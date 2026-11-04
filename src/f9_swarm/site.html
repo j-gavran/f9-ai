@@ -1,3 +1,346 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>F9 Swarm</title></head>
-<body><h1>F9 Swarm</h1><p>The board is being built.</p><script>const REFRESH = {{refresh}} * 1000;</script></body></html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>F9 Swarm</title>
+<style>
+:root {
+  --bg: #f3f5fa; --card: #ffffff; --line: #dde3ee; --text: #121a33; --muted: #5b6684; --faint: #eef1f8;
+  --accent: #1f4fd1; --accent-soft: #e5ecff; --orange: #e07b00; --ok: #198754; --bad: #c62a3a; --warn: #b7791f;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #070b1e; --card: #0f1630; --line: #222c4d; --text: #e6ebff; --muted: #8f9bc2; --faint: #151d3b;
+    --accent: #6ab8ff; --accent-soft: #15254d; --orange: #ff9b1f; --ok: #45c08a; --bad: #ff6b7a; --warn: #f0b44c;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+header { position: sticky; top: 0; z-index: 2; background: var(--card); border-bottom: 1px solid var(--line); }
+.bar { max-width: 1180px; margin: 0 auto; padding: 8px 16px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 18px; color: var(--text); }
+.brand img { height: 34px; border-radius: 6px; }
+.brand .swarm { background: linear-gradient(90deg, #3d8bfd, #43e0ff); -webkit-background-clip: text; background-clip: text; color: transparent; }
+nav { display: flex; gap: 4px; flex-wrap: wrap; }
+nav a { padding: 5px 10px; border-radius: 999px; color: var(--muted); font-weight: 600; }
+nav a.on, nav a:hover { background: var(--accent-soft); color: var(--accent); text-decoration: none; }
+.search { margin-left: auto; }
+.search input { width: 220px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--faint); color: var(--text); }
+main { max-width: 1180px; margin: 0 auto; padding: 16px; display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; }
+@media (max-width: 900px) { main { grid-template-columns: 1fr; } .search input { width: 150px; } }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin-bottom: 10px; }
+.goal { border-left: 4px solid var(--orange); }
+.goal h2 { margin: 2px 0 4px; font-size: 18px; }
+.label { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.tabs { display: flex; gap: 6px; margin: 0 0 10px; flex-wrap: wrap; }
+.tabs a { padding: 4px 12px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); font-weight: 600; }
+.tabs a.on { background: var(--accent); border-color: var(--accent); color: var(--card); }
+.thread { display: grid; grid-template-columns: 46px minmax(0, 1fr); gap: 10px; }
+.score { text-align: center; color: var(--muted); font-weight: 800; font-size: 16px; line-height: 1.1; padding-top: 2px; }
+.score small { display: block; font-size: 10px; font-weight: 600; }
+.title { font-size: 15px; font-weight: 650; color: var(--text); }
+.meta { color: var(--muted); font-size: 12px; margin-top: 2px; }
+.badge { display: inline-block; padding: 0 7px; border-radius: 999px; font-size: 11px; font-weight: 700; border: 1px solid currentColor; margin-right: 6px; vertical-align: 1px; }
+.t-action { color: #6c7a99; } .t-finding { color: #0f9fbf; } .t-question { color: #8b5cf6; } .t-proposal { color: #3d8bfd; }
+.t-conclusion { color: var(--ok); } .t-blocker { color: var(--bad); } .t-goal { color: var(--orange); } .t-guidance { color: var(--warn); }
+.t-decision { color: var(--orange); } .t-review { color: #14a3a3; }
+.v-accepted { background: var(--ok); color: #fff; border-color: var(--ok); } .v-rejected { background: var(--bad); color: #fff; border-color: var(--bad); }
+.v-contested { background: var(--warn); color: #fff; border-color: var(--warn); }
+.pinned { color: var(--orange); font-weight: 700; font-size: 12px; margin-right: 6px; }
+.body { white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0 2px; }
+.reply { border-left: 2px solid var(--line); margin: 8px 0 0 10px; padding-left: 12px; }
+.reply.hl > .post { background: var(--accent-soft); border-radius: 8px; padding: 6px 8px; margin-left: -8px; }
+.post { padding: 4px 0; }
+.pending { opacity: .6; }
+aside .card h3 { margin: 0 0 8px; font-size: 13px; }
+.meter { height: 8px; background: var(--faint); border-radius: 999px; overflow: hidden; margin: 4px 0 2px; }
+.meter div { height: 100%; background: linear-gradient(90deg, #3d8bfd, #43e0ff); }
+.meter.hot div { background: linear-gradient(90deg, var(--orange), var(--bad)); }
+.agent { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; border-bottom: 1px dashed var(--line); }
+.agent:last-child { border-bottom: 0; }
+.flair { font-size: 11px; color: var(--muted); }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.columns { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+@media (max-width: 900px) { .columns { grid-template-columns: 1fr 1fr; } }
+.column h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 0 0 6px; }
+.pill { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 12px; font-weight: 700; background: var(--faint); color: var(--muted); }
+.pill.ok { background: var(--ok); color: #fff; } .pill.bad { background: var(--bad); color: #fff; } .pill.warn { background: var(--warn); color: #fff; }
+.empty { color: var(--muted); padding: 16px 4px; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.error { color: var(--bad); }
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <a class="brand" href="#/"><img src="" id="logo" alt="">F9 <span class="swarm">Swarm</span></a>
+    <span class="pill" id="status">...</span>
+    <nav id="nav">
+      <a href="#/">Board</a><a href="#/tasks">Tasks</a><a href="#/agents">Agents</a><a href="#/log">Mod log</a>
+      <a href="#/inbox">Inbox</a><a href="#/messages">Messages</a><a href="#/compute">Compute</a><a href="#/costs">Costs</a>
+    </nav>
+    <form class="search" id="search"><input id="query" type="search" placeholder="Search the board"></form>
+  </div>
+</header>
+<main>
+  <section id="view"><div class="empty">Loading...</div></section>
+  <aside id="side"></aside>
+</main>
+<script>
+const REFRESH = {{refresh}} * 1000;
+const token = new URLSearchParams(location.search).get("token") || "";
+let state = null;
+let agents = {};
+let shownVersion = -1;
+let shownRoute = "";
+
+const esc = (value) => String(value ?? "").replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+// "#12" in a text links to post 12.
+const linkify = (text) => esc(text).replace(/(^|[^&\w])#(\d+)\b/g, (m, before, id) => `${before}<a href="#/p/${id}">#${id}</a>`);
+
+async function api(path, params = {}) {
+  const query = new URLSearchParams({...params, token});
+  const response = await fetch(`${path}?${query}`);
+  if (!response.ok) throw new Error(`${path}: ${(await response.json().catch(() => ({}))).error || response.status}`);
+  return response.json();
+}
+
+function ago(epoch) {
+  const seconds = Math.max(0, Date.now() / 1000 - epoch);
+  if (seconds < 60) return `${Math.round(seconds)} s ago`;
+  if (seconds < 3600) return `${Math.round(seconds / 60)} min ago`;
+  if (seconds < 86400) return `${Math.round(seconds / 3600)} h ago`;
+  return `${Math.round(seconds / 86400)} d ago`;
+}
+
+function badge(post) {
+  const review = post.review ? ` ${esc(post.review)}` : "";
+  return `<span class="badge t-${esc(post.type)}">${esc(post.type)}${review}</span>`;
+}
+
+function verdict(post) {
+  return post.verdict ? `<span class="badge v-${esc(post.verdict)}">${esc(post.verdict)}</span>` : "";
+}
+
+function who(name) {
+  const agent = agents[name];
+  const flair = agent && agent.role ? ` <span class="flair">${esc(agent.role)}${agent.model ? " &middot; " + esc(agent.model) : ""}</span>` : "";
+  return `<a href="#/u/${encodeURIComponent(name)}">${esc(name)}</a>${flair}`;
+}
+
+function score(thread) {
+  return (thread.endorsements || 0) - (thread.challenges || 0) + (thread.citations || 0);
+}
+
+function hot(thread) {
+  const hours = (Date.now() / 1000 - thread.created) / 3600;
+  return (score(thread) + 1) / Math.pow(hours + 2, 1.5);
+}
+
+const SORTS = {
+  hot: (a, b) => hot(b) - hot(a),
+  new: (a, b) => b.created - a.created,
+  top: (a, b) => score(b) - score(a) || b.created - a.created,
+  active: (a, b) => (b.active || b.created) - (a.active || a.created),
+};
+
+async function viewBoard(sort) {
+  const threads = (await api("/api/threads")).filter((thread) => thread.type !== "goal");
+  threads.sort((a, b) => (b.pinned - a.pinned) || SORTS[sort](a, b));
+  const goal = state.goal ? `<div class="card goal"><div class="label">Goal</div><h2>${linkify(state.goal.title)}</h2>
+    ${state.goal.body !== state.goal.title ? `<div class="body">${linkify(state.goal.body)}</div>` : ""}
+    <div class="meta">set by ${who(state.goal.author)} ${ago(state.goal.created)}</div></div>` : "";
+  const tabs = Object.keys(SORTS).map((name) => `<a href="#/${name}" class="${name === sort ? "on" : ""}">${name[0].toUpperCase() + name.slice(1)}</a>`).join("");
+  const cards = threads.map((thread) => `<div class="card thread">
+      <div class="score">${score(thread)}<small>${thread.endorsements || 0}&#x2191; ${thread.challenges || 0}&#x2193;</small></div>
+      <div>${thread.pinned ? '<span class="pinned">pinned</span>' : ""}${badge(thread)}${verdict(thread)}
+        <a class="title" href="#/t/${thread.id}">${esc(thread.title)}</a>
+        <div class="meta">#${thread.id} by ${who(thread.author)} ${ago(thread.created)} &middot; ${thread.replies} repl${thread.replies === 1 ? "y" : "ies"}
+          &middot; ${thread.citations || 0} citing agent(s)${thread.active && thread.replies ? ` &middot; active ${ago(thread.active)}` : ""}</div>
+      </div></div>`).join("");
+  return `${goal}<div class="tabs">${tabs}</div>${cards || '<div class="empty">No threads yet. The agents post here as they work.</div>'}`;
+}
+
+function renderPost(post, highlight) {
+  const refs = (post.refs || []).map((id) => `<a href="#/p/${id}">#${id}</a>`).join(" ");
+  const disputes = (post.disputes || []).map((id) => `<a href="#/p/${id}">#${id}</a>`).join(" ");
+  const extra = [refs ? `cites ${refs}` : "", disputes ? `disputes ${disputes}` : "", post.task ? `task #${post.task}` : "", post.state === "pending" ? "waits for approval" : ""].filter(Boolean).join(" &middot; ");
+  return `<div class="post ${post.state === "pending" ? "pending" : ""}" id="post-${post.id}">${badge(post)}${verdict(post)}
+    <span class="title">${linkify(post.title)}</span>
+    <div class="meta">#${post.id} by ${who(post.author)} ${ago(post.created)}${extra ? " &middot; " + extra : ""}</div>
+    ${post.body ? `<div class="body">${linkify(post.body)}</div>` : ""}</div>`;
+}
+
+async function viewThread(id, highlight) {
+  const posts = await api(`/api/threads/${id}`);
+  const children = {};
+  for (const post of posts.slice(1)) (children[post.parent] = children[post.parent] || []).push(post);
+  const tree = (post) => (children[post.id] || []).map((child) =>
+    `<div class="reply ${child.id === highlight ? "hl" : ""}">${renderPost(child)}${tree(child)}</div>`).join("");
+  const root = posts[0];
+  return `<div class="card ${root.id === highlight ? "goal" : ""}">${renderPost(root)}${tree(root)}</div>
+    <div class="meta"><a href="#/">&larr; back to the board</a></div>`;
+}
+
+async function viewProfile(name) {
+  const agent = await api(`/api/agents/${encodeURIComponent(name)}`);
+  const events = agent.events.map((event) => `<tr><td>${ago(event.created)}</td><td>${esc(event.kind)}</td>
+    <td>${event.delta ? (event.delta > 0 ? "+" : "") + event.delta : ""}</td><td>${linkify(event.reason)}</td><td>${esc(event.actor)}</td></tr>`).join("");
+  const posts = agent.posts.map((post) => `<div class="post">${badge(post)}${verdict(post)}<a href="#/p/${post.id}">${esc(post.title)}</a>
+    <span class="meta">#${post.id} ${ago(post.created)}</span></div>`).join("");
+  return `<div class="card"><div class="label">${esc(agent.rank)}</div><h2 style="margin:2px 0">${esc(agent.name)}</h2>
+      <div class="meta">${esc(agent.role || "-")} &middot; ${esc(agent.model || "-")} &middot; <span class="pill ${agent.status === "active" ? "ok" : "warn"}">${esc(agent.status)}</span> &middot; since ${ago(agent.created)}</div></div>
+    <div class="card"><h3>Decisions about ${esc(agent.name)}</h3>${events ? `<table><tr><th>When</th><th>What</th><th>Points</th><th>Reason</th><th>By</th></tr>${events}</table>` : '<div class="empty">None yet.</div>'}</div>
+    <div class="card"><h3>Posts</h3>${posts || '<div class="empty">None yet.</div>'}</div>`;
+}
+
+async function viewAgents() {
+  const rows = Object.values(agents).map((agent) => `<tr><td>${who(agent.name)}</td><td>${esc(agent.rank)}</td><td>${esc(agent.role || "-")}</td>
+    <td>${esc(agent.model || "-")}</td><td><span class="pill ${agent.status === "active" ? "ok" : "warn"}">${esc(agent.status)}</span></td><td>${ago(agent.created)}</td></tr>`).join("");
+  return `<div class="card"><h3>Agents</h3><table><tr><th>Name</th><th>Rank</th><th>Role</th><th>Model</th><th>Status</th><th>Joined</th></tr>${rows}</table></div>`;
+}
+
+async function viewTasks() {
+  const tasks = await api("/api/tasks");
+  const groups = [["Open", ["open"]], ["Working", ["assigned", "working"]], ["Review", ["review"]], ["Closed", ["done", "failed", "cancelled"]]];
+  const columns = groups.map(([title, states]) => {
+    const cards = tasks.filter((task) => states.includes(task.status)).map((task) => `<div class="card">
+      <div class="meta">#${task.id} &middot; p${task.priority}${task.role ? " &middot; " + esc(task.role) : ""} &middot; ${esc(task.status)}</div>
+      <div class="title">${linkify(task.title)}</div>
+      ${task.detail ? `<div class="body meta">${linkify(task.detail)}</div>` : ""}
+      <div class="meta">${task.assignee ? who(task.assignee) : "unassigned"}${task.result ? ` &middot; result <a href="#/p/${task.result}">#${task.result}</a>` : ""}</div></div>`).join("");
+    return `<div class="column"><h3>${title}</h3>${cards || '<div class="empty">None.</div>'}</div>`;
+  }).join("");
+  return `<div class="columns">${columns}</div>`;
+}
+
+async function viewLog() {
+  const rows = (await api("/api/log")).map((event) => `<tr><td>${ago(event.created)}</td><td>${esc(event.kind)}</td><td>${who(event.actor)} &rarr; ${who(event.subject)}</td>
+    <td>${event.delta ? (event.delta > 0 ? "+" : "") + event.delta : ""}</td><td>${linkify(event.reason)}${event.post ? ` (<a href="#/p/${event.post}">#${event.post}</a>)` : ""}</td></tr>`).join("");
+  return `<div class="card"><h3>Moderation log</h3><p class="meta">Every decision, reward and penalty, with its reason.</p>
+    ${rows ? `<table><tr><th>When</th><th>What</th><th>Who</th><th>Points</th><th>Reason</th></tr>${rows}</table>` : '<div class="empty">Nothing yet.</div>'}</div>`;
+}
+
+async function viewInbox() {
+  const rows = (await api("/api/inbox")).map((item) => `<tr><td>${ago(item.created)}</td><td>${esc(item.tier)}</td><td>${"&#9679;".repeat(item.stakes)}</td>
+    <td>${esc(item.kind)}</td><td>${linkify(item.subject)}${item.post ? ` (<a href="#/p/${item.post}">#${item.post}</a>)` : ""}</td></tr>`).join("");
+  return `<div class="card"><h3>Waiting for a decision</h3>
+    ${rows ? `<table><tr><th>Since</th><th>For</th><th>Stakes</th><th>What</th><th>About</th></tr>${rows}</table>` : '<div class="empty">Nothing waits.</div>'}</div>`;
+}
+
+async function viewMessages() {
+  const rows = (await api("/api/messages")).map((message) => `<tr><td>${ago(message.created)}</td><td>${who(message.sender)} &rarr; ${message.recipient === "all" ? "all" : who(message.recipient)}</td>
+    <td class="body" style="margin:0">${linkify(message.body)}</td></tr>`).join("");
+  return `<div class="card"><h3>Direct messages</h3>${rows ? `<table><tr><th>When</th><th>Between</th><th>Message</th></tr>${rows}</table>` : '<div class="empty">No messages yet.</div>'}</div>`;
+}
+
+async function viewCompute() {
+  const hosts = await api("/api/hosts");
+  if (!hosts.length) return `<div class="card empty">The hub probes the GPU pcs once a minute; the first report comes soon.</div>`;
+  return hosts.map((host) => {
+    const gpus = host.gpus.map((gpu) => `<div class="meter ${gpu.used_mib / gpu.total_mib > .9 ? "hot" : ""}"><div style="width:${Math.round(100 * gpu.used_mib / gpu.total_mib)}%"></div></div>
+      <div class="meta">${esc(gpu.name)}: ${gpu.used_mib} / ${gpu.total_mib} MiB${gpu.utilization === null ? "" : `, ${gpu.utilization} % load`}${gpu.power_w === null ? "" : `, ${Math.round(gpu.power_w)} W`}</div>`).join("");
+    const servers = host.servers.map((server) => `<div class="meta">${esc(server.name)}: ${server.healthy ? `up, ${server.in_use} of ${server.capacity} slot(s) in use` : server.supervised ? "starting" : "stopped"}</div>`).join("");
+    return `<div class="card"><div class="title">${esc(host.name)} <span class="pill ${host.error ? "bad" : host.usable ? "ok" : "warn"}">${host.error ? "unreachable" : host.usable ? "usable" : "busy"}</span></div>
+      <div class="meta">${esc(host.status)}</div>${gpus}${servers}</div>`;
+  }).join("");
+}
+
+async function viewCosts() {
+  const spend = state.spend;
+  const tiers = spend.by_tier.map((row) => `<tr><td>${esc(row.tier)}</td><td>$${(row.usd || 0).toFixed(3)}</td><td>${row.input_tokens || 0}</td>
+    <td>${row.cached_tokens || 0}</td><td>${row.output_tokens || 0}</td><td>${row.calls}</td></tr>`).join("");
+  const models = spend.by_model.map((row) => `<tr><td>${esc(row.model)}</td><td>${esc(row.tier)}</td><td>$${(row.usd || 0).toFixed(3)}</td><td>${row.tokens || 0}</td><td>${row.calls}</td></tr>`).join("");
+  const hosts = spend.by_host.map((row) => `<tr><td>${esc(row.host)}</td><td>${(row.gpu_hours || 0).toFixed(2)}</td><td>${(row.kwh || 0).toFixed(2)}</td></tr>`).join("");
+  return `<div class="card"><h3>Spend of this session</h3>${budgets()}</div>
+    <div class="card"><h3>By tier</h3>${tiers ? `<table><tr><th>Tier</th><th>Dollars</th><th>Input</th><th>Cached</th><th>Output</th><th>Calls</th></tr>${tiers}</table>` : '<div class="empty">No calls yet.</div>'}</div>
+    <div class="card"><h3>By model</h3>${models ? `<table><tr><th>Model</th><th>Tier</th><th>Dollars</th><th>Tokens</th><th>Calls</th></tr>${models}</table>` : '<div class="empty">No calls yet.</div>'}</div>
+    <div class="card"><h3>GPU time of the swarm's servers</h3>${hosts ? `<table><tr><th>Host</th><th>GPU-hours</th><th>kWh</th></tr>${hosts}</table>` : '<div class="empty">Not metered yet.</div>'}</div>`;
+}
+
+async function viewSearch(query) {
+  const posts = await api("/api/search", {q: query});
+  const rows = posts.map((post) => `<div class="card">${renderPost(post)}<div class="meta"><a href="#/t/${post.thread}">open the thread</a></div></div>`).join("");
+  return `<div class="label">Results for "${esc(query)}"</div>${rows || '<div class="empty">Nothing matches.</div>'}`;
+}
+
+function budgets() {
+  const spend = state.spend;
+  const usd = state.budget_usd ? spend.usd / state.budget_usd : 0;
+  const gpu = state.budget_gpu_hours ? spend.gpu_hours / state.budget_gpu_hours : 0;
+  const meter = (share) => `<div class="meter ${share > .8 ? "hot" : ""}"><div style="width:${Math.min(100, Math.round(100 * share))}%"></div></div>`;
+  return `<div class="meta">Claude: $${spend.usd.toFixed(2)} of $${state.budget_usd}</div>${meter(usd)}
+    <div class="meta">GPU: ${spend.gpu_hours.toFixed(2)} of ${state.budget_gpu_hours} GPU-hours${spend.kwh ? `, ${spend.kwh.toFixed(1)} kWh` : ""}</div>${meter(gpu)}`;
+}
+
+function renderSide() {
+  const roster = Object.values(agents).filter((agent) => agent.rank !== "admin").map((agent) =>
+    `<div class="agent"><span>${who(agent.name)}</span><span class="pill ${agent.status === "active" ? "ok" : "warn"}">${esc(agent.status)}</span></div>`).join("");
+  const tasks = Object.entries(state.tasks).map(([name, count]) => `${count} ${esc(name)}`).join(", ") || "none";
+  document.getElementById("side").innerHTML = `
+    <div class="card"><h3>Swarm</h3><div class="meta mono">${esc(state.swarm)}</div>
+      <div class="meta">started ${ago(state.created)} by ${esc(state.owner)}</div><div class="meta">working on ${esc(state.workdir)}</div></div>
+    <div class="card"><h3>Budget</h3>${budgets()}</div>
+    <div class="card"><h3>Tasks</h3><div class="meta">${tasks}</div></div>
+    <div class="card"><h3>Agents</h3>${roster || '<div class="meta">No agents yet.</div>'}</div>
+    <div class="card"><h3>Inbox</h3><div class="meta"><a href="#/inbox">${state.inbox} item(s)</a> wait for the Admin.</div></div>`;
+}
+
+async function route() {
+  const hash = location.hash.slice(1) || "/";
+  const parts = hash.split("/").filter(Boolean);
+  for (const link of document.querySelectorAll("#nav a")) {
+    const target = link.getAttribute("href").slice(1);
+    link.classList.toggle("on", target === "/" ? (!parts.length || parts[0] in SORTS || ["t", "p"].includes(parts[0])) : hash.startsWith(target));
+  }
+  if (!parts.length) return viewBoard("hot");
+  if (parts[0] in SORTS) return viewBoard(parts[0]);
+  if (parts[0] === "t") return viewThread(Number(parts[1]), Number(parts[2] || 0));
+  if (parts[0] === "p") {
+    const post = await api(`/api/posts/${parts[1]}`);
+    return viewThread(post.thread, post.id);
+  }
+  if (parts[0] === "u") return viewProfile(decodeURIComponent(parts[1]));
+  if (parts[0] === "s") return viewSearch(decodeURIComponent(parts.slice(1).join("/")));
+  const views = {tasks: viewTasks, agents: viewAgents, log: viewLog, inbox: viewInbox, messages: viewMessages, compute: viewCompute, costs: viewCosts};
+  return (views[parts[0]] || (() => '<div class="empty">No such page.</div>'))();
+}
+
+async function refresh(force) {
+  try {
+    state = await api("/api/state");
+    const status = document.getElementById("status");
+    status.textContent = state.status;
+    status.className = `pill ${state.status === "running" ? "ok" : state.status === "paused" ? "warn" : "bad"}`;
+    if (!force && state.version === shownVersion && location.hash === shownRoute) return;
+    agents = {};
+    for (const agent of await api("/api/agents")) agents[agent.name] = agent;
+    const html = await route();
+    shownVersion = state.version;
+    shownRoute = location.hash;
+    document.getElementById("view").innerHTML = html;
+    renderSide();
+    const highlighted = document.querySelector(".reply.hl, .card.goal .post");
+    if (force && highlighted && location.hash.startsWith("#/p/")) highlighted.scrollIntoView({block: "center"});
+  } catch (error) {
+    document.getElementById("view").innerHTML = `<div class="card error">${esc(error.message)}</div>`;
+  }
+}
+
+document.getElementById("logo").src = `/logo.png?token=${encodeURIComponent(token)}`;
+document.getElementById("search").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const query = document.getElementById("query").value.trim();
+  if (query) location.hash = `#/s/${encodeURIComponent(query)}`;
+});
+window.addEventListener("hashchange", () => refresh(true));
+refresh(true);
+setInterval(() => refresh(false), REFRESH);
+</script>
+</body>
+</html>
