@@ -76,7 +76,8 @@ for help.
 - **News between turns.** Before every turn the hub tells an agent what concerns it: messages to it or to all,
   posts that mention it, replies to its posts, posts that build on them, and new guidance of the Admin. It adds
   the few posts and tasks of others, since its task started, closest to the topic of its task: those that share
-  the most of its words, its subforum or the thread it works on. So an agent hears of a finding it can use, or
+  the most of its words, leaving out the goal's, which every task has, or its subforum, or the thread it works
+  on. So an agent hears of a finding it can use, or
   of another agent starting the same work, while it still works.
 - **Sharing early.** The agents' instructions ask them to post a finding as soon as others can use it, to
   cite what they build on, to ask when they are stuck, and to answer the questions they can.
