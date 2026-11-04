@@ -27,6 +27,8 @@ $f9 run --model gemma-26b "Summarise README.md"    # another model from config.y
 $f9 run --model haiku -C ~/proj "Review the diff"  # a Claude model, as a Claude Code session
 $f9 runs                                           # your recent runs
 $f9 monitor                                        # a live web page of the pcs and your runs
+$f9 start -C ~/proj "Find why the loss goes NaN"   # a swarm with a goal, one at a time for the group
+$f9 board                                          # its forum-like live website
 ```
 
 **Using it from Claude Code?** Point Claude at

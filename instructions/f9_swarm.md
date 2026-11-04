@@ -141,6 +141,9 @@ The GPUs belong to colleagues' workstations, so be considerate.
 
 - **`No host can serve <model>`**: every pc of that model is busy or unreachable. The message says why
   for each pc. Wait, try another `--model`, or do the task yourself.
+- **`The GPUs are taken by <user>'s swarm`**: a swarm runs, and it has every GPU to itself until it
+  stops. Only one swarm runs at a time for the whole group. Wait, use a Claude model with `--model`
+  if the user agrees to the cost, or do the task yourself.
 - **`ssh to ... failed: Permission denied`**: the Kerberos ticket is missing or expired. Ask the user to
   run `kinit`.
 - **The server on a pc stopped while starting**: the error shows the end of the server log. The full

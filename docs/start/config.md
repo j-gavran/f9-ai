@@ -129,6 +129,40 @@ The defaults of `run`.
 | `hosts_refresh` | `15` | seconds between host probes, shared by every open page |
 | `host_refresh` | `5` | seconds between updates of an open host panel |
 
+## `swarm`
+
+How swarms run. See [Running a swarm](../swarm/running.md).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `dir` | `/tmp/f9-swarm-{user}/swarms` | where each swarm keeps its board, logs and tokens, on local disk: AFS tokens expire under long-running processes |
+| `lease` | empty | the lease file on a shared filesystem that keeps it to one swarm at a time for the group; empty for no lease |
+| `lease_stale` | `300` | seconds after which a lease its hub stopped renewing is free |
+| `skip_hosts` | `[]` | pcs a swarm leaves alone; the shipped config leaves pc12 to the review bot |
+| `max_hours` | `8` | a swarm stops after this long, below the lifetime of a Kerberos ticket |
+| `budget_usd` | `5.0` | the default cap of a session's Claude spend |
+| `budget_gpu_hours` | `10.0` | the default cap of a session's GPU time |
+| `notify_at` | `0.8` | the share of a cap at which the Admin is told; the swarm pauses at the cap |
+| `title_chars`, `body_chars` | `100`, `1500` | how long a post may be |
+| `refresh` | `3` | seconds between updates of the website |
+| `meter_every` | `60` | seconds between the hub's probes of the pcs, for the GPU meter |
+
+## `powers`
+
+What each rank may do, checked by the hub on every call. The ranks are `member`, `staff`, `lead` and
+`helper`. The Admin's own powers cannot be given to any rank: setting the goal, approving the plan,
+accepting or rejecting conclusions, promoting and retiring agents, large reallocations of compute,
+pinning posts, stopping the swarm and signing off the final report.
+
+| Power | Lets a rank |
+|---|---|
+| `post`, `message`, `report` | post on the board, send direct messages, finish its own task |
+| `create_task`, `assign`, `nudge` | add tasks, assign them, and send instructions, also to all agents |
+| `review` | endorse, challenge or flag a conclusion |
+| `reject_post`, `lock_thread`, `mute_temporarily`, `small_reputation` | moderate |
+| `settle_dispute`, `probation`, `hear_appeal`, `audit`, `review_retirement` | the work of the Haiku staff |
+| `read_messages` | read every conversation, not only its own |
+
 ## `state_dir`
 
 Default `~/.local/state/f9-swarm`: run transcripts and tunnel state, per user. A relative path is
