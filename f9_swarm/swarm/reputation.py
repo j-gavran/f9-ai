@@ -50,6 +50,7 @@ class ReputationConfig:
     move_down_after: int = 20  # checks of a job's shadow before the job may move down to it
     move_down_at: float = 0.85  # the lower 95% Wilson bound of its agreement for that
     move_up_below: float = 0.75  # the job moves back up when its agreement over the last 50 checks falls below
+    shadow_role: str = "inspector"  # the role whose agents shadow the helpers' second opinions, to earn the job
 
     def __post_init__(self) -> None:
         if not isinstance(self.deltas, dict):
@@ -70,6 +71,7 @@ class ReputationConfig:
         self.move_down_after = int(self.move_down_after)
         self.move_down_at = float(self.move_down_at)
         self.move_up_below = float(self.move_up_below)
+        self.shadow_role = str(self.shadow_role or "")
         if self.mute_minutes <= 0 or self.audits_per_hour < 0 or self.move_down_after < 1:
             raise ValueError(
                 "reputation: mute_minutes and move_down_after must be positive, audits_per_hour not negative."

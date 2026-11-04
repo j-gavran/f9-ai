@@ -53,7 +53,7 @@ Digest
 
 def task_text(client: HubClient, task: dict[str, Any]) -> str:
     """Return the task for the model: the work itself, or the conclusion to review, or the thread to summarize."""
-    if task["kind"] == "review":
+    if task["kind"] in ("review", "opinion"):
         conclusion = client.get(f"/api/posts/{task['post']}")
         cited = []
         for ref in conclusion["refs"][:5]:
@@ -206,7 +206,7 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
         found = worktree(workdir, directory, task, agent["name"])
         if found is not None:
             workdir, branch = found
-    elif task["kind"] == "review":
+    elif task["kind"] in ("review", "opinion"):
         # A review reads the work where it was done: the worktree of the task the conclusion reports.
         source = client.get(f"/api/posts/{task['post']}")["task"]
         if source is not None and (directory / "worktrees" / f"t{source}").is_dir():

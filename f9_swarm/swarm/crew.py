@@ -16,6 +16,7 @@ from f9_swarm.agents.claude import ClaudeModel
 from f9_swarm.compute.hosts import LocalModel
 from f9_swarm.config import Config, check_effort
 from f9_swarm.swarm.board import Board, BoardError
+from f9_swarm.swarm.ladder import Ladder
 from f9_swarm.swarm.powers import Actor, Forbidden
 from f9_swarm.swarm.reputation import LEVELS, Reputation
 from f9_swarm.swarm.roles import TASK_KINDS, CrewAgent, slots, spec_of
@@ -32,6 +33,7 @@ OUTCOMES = {
     "dispatch": ("done",),
     "moderate": ("done",),
     "brief": ("done",),
+    "opinion": ("endorse", "challenge", "flag"),  # a second opinion on a disputed conclusion
 }
 DISPATCH_EVERY = 600.0  # seconds between proposals of new tasks when the queue runs dry
 
@@ -44,6 +46,7 @@ class Crew:
     ) -> None:
         self.config = config
         self.reputation = reputation
+        self.ladder = Ladder(config, board, reputation.records)
         self.settings = config.swarm
         self.board = board
         self.directory = directory
@@ -518,6 +521,23 @@ class Crew:
             status = {"done": "review", "failed": "failed", "blocked": "open"}[outcome]
             if outcome == "done" and not self.ask_review(task, post_id):
                 self.board.raise_item("admin", "conclusion", f"{actor.name}: {title}", stakes=2, post=post_id)
+        elif task["kind"] == "opinion":
+            target = int(task["post"])
+            local = self.ladder.local()
+            post_id = self.board.post(
+                actor.name, "review", title, body, reply_to=target, review=outcome, task=task["id"],
+                state="visible" if local else "hidden",
+            )  # fmt: skip
+            if local:
+                # The local holder of the job passes the case up to the Admin, as a helper would.
+                verdict = {"endorse": "holds", "challenge": "fails", "flag": "unsure"}[outcome]
+                subject = f"{actor.name}: #{target} {verdict}: {title}"[: self.settings.title_chars * 2]
+                if outcome == "flag":
+                    self.board.raise_item("admin", "contested", subject, stakes=3, post=target)
+                else:
+                    self.board.raise_item("admin", "conclusion", subject, stakes=2, post=target)
+            else:
+                self.ladder.compare(target)
         elif task["kind"] == "review":
             target = int(task["post"])
             post_id = self.board.post(
@@ -551,9 +571,16 @@ class Crew:
         return {"post": post_id, "status": status}
 
     def escalate(self, kind: str, subject: str, stakes: int, post: int) -> None:
-        """Raise a disputed conclusion for a second opinion of the helpers, or for the Admin when there are none."""
+        """Raise a disputed conclusion for a second opinion: of the helpers, of the local configuration that
+        earned their job, or of the Admin when there are no helpers.
+        """
+        if self.ladder.local():
+            self.ladder.queue(post, subject)  # the local holder of the job gives the second opinion
+            return
         tier = "helper" if self.config.of_kind("helper") is not None else "admin"
         self.board.raise_item(tier, kind, subject, stakes=stakes, post=post)
+        if tier == "helper":
+            self.ladder.queue(post, subject)  # its shadow, to earn the job
 
     def ask_review(self, task: dict[str, Any], conclusion: int) -> bool:
         """Queue a review of `conclusion`, and return whether the swarm has a reviewing role to do it."""

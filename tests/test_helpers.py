@@ -46,13 +46,13 @@ def fake_processes(monkeypatch):
     monkeypatch.setattr(crew_module, "subprocess", fake)
 
 
-def make_hub(config_file, tmp_path, command, roles=ROLES, claude_only=False, audits=0, **swarm):
+def make_hub(config_file, tmp_path, command, roles=ROLES, claude_only=False, audits=0, reputation=None, **swarm):
     path = config_file(
         models=MODELS,
         roles=roles,
         claude={"command": str(command), "run_usd": 0.5},
         swarm={"dir": str(tmp_path / "swarms"), "helper_per_hour": 2, "helper_wait_minutes": 30, **swarm},
-        reputation={"audits_per_hour": audits},
+        reputation={"audits_per_hour": audits, **(reputation or {})},
     )
     config = load_config(path)
     directory = lifecycle.create(config.swarm, "Find the NaN", tmp_path, 1.0, 10.0, claude_only=claude_only)
@@ -290,3 +290,42 @@ def test_an_agent_whose_score_fell_low_is_reviewed_then_retired_and_replaced(hub
 
 def tmp_path_of(hub):
     return hub.directory.parents[1]
+
+
+def test_a_local_configuration_earns_the_second_opinions_by_shadowing_the_helpers(
+    config_file, tmp_path, fake_claude, monkeypatch
+):
+    fake_processes(monkeypatch)
+    roles = {**ROLES, "inspector": {"rank": "staff", "kind": "review", "models": ["small"], "mode": "read"}}
+    settings = {"move_down_after": 2, "move_down_at": 0.1, "shadow_role": "inspector"}
+    hub = make_hub(config_file, tmp_path, fake_claude[0], roles, reputation=settings)
+    inspector = Actor("inspector-1", "staff")
+
+    def opinion(conclusion, verdict):
+        hub.crew.schedule()
+        task = next(entry for entry in hub.board.tasks("working") if entry["kind"] == "opinion")
+        assert (task["post"], task["assignee"]) == (conclusion, "inspector-1")
+        data = {"task": task["id"], "outcome": verdict, "title": "My view", "body": "Checked."}
+        return hub.crew.report(inspector, data, hub.post)["post"]
+
+    for _ in range(2):
+        conclusion = challenged(hub)
+        shadow = opinion(conclusion, "endorse")
+        assert hub.board.get_post(shadow)["state"] == "hidden"  # a shadow is not published
+        item = hub.board.inbox("helper")[0]
+        answer(monkeypatch, {"case": item["id"], "verdict": "holds", "reason": "It holds."})
+        hub.helpers.tick()
+        hub.helpers.join(10)
+    key = hub.crew.ladder.key(hub.board.get_post(shadow))
+    assert hub.records.agreement(key, "second_opinion") == (2, 2)
+    assert hub.records.holder("second_opinion") == key
+    assert "move down" in next(item for item in hub.board.inbox("admin") if item["kind"] == "ladder")["subject"]
+    conclusion = challenged(hub)
+    assert hub.board.inbox("helper") == []  # the local holder gives the second opinion now
+    published = opinion(conclusion, "endorse")
+    assert hub.board.get_post(published)["state"] == "visible"
+    passed = [item for item in hub.board.inbox("admin") if item["post"] == conclusion]
+    assert [(item["kind"], item["subject"].split(":")[0]) for item in passed] == [("conclusion", "inspector-1")]
+    hub.decide(ADMIN, {"posts": [conclusion], "verdict": "rejected", "reason": "The run shows NaN still"})
+    assert hub.records.holder("second_opinion") == "helper"  # a serious miss moves it back up at once
+    hub.board.close()

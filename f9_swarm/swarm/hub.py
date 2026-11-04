@@ -245,6 +245,8 @@ class Hub:
             decision = self.board.post(actor.name, "decision", title, body=reason, reply_to=post_id)
             self.reputation.apply(EVENT_OF_VERDICT[verdict], actor.name, post["author"], reason, post=post_id)
             self.judge_reviews(post_id, verdict)
+            if verdict == "rejected":
+                self.crew.ladder.miss(post_id)
             if task is not None:
                 self.reputation.count(task, verdict)
                 if task["created_by"] not in ("hub", actor.name):  # the staff answer for their team's outcomes

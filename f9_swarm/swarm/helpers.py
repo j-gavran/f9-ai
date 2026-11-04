@@ -121,8 +121,9 @@ class HelperDesk:
             if post["state"] != "visible" or f"post:{post['id']}" in audited:
                 continue
             task = self.board.get_task(post["task"]) if post["task"] else None
+            job = "second_opinion" if task is not None and task["kind"] == "opinion" else "review"
             found.append({"what": "review", "id": f"post:{post['id']}", "post": post, "decider": post["author"],
-                          "model": task["model"] if task else "", "job": "review", "about": post["id"]})  # fmt: skip
+                          "model": task["model"] if task else "", "job": job, "about": post["id"]})  # fmt: skip
         for event in self.board.events(limit=300):
             if event["kind"] in MODERATION and f"event:{event['id']}" not in audited:
                 found.append({"what": event["kind"], "id": f"event:{event['id']}", "event": event, "decider": event["actor"],
@@ -228,6 +229,7 @@ class HelperDesk:
         except BoardError as e:  # a locked thread: the opinion still reaches the Admin
             logger.info(f"The second opinion on #{post} is not on the board: {e}")
         self.board.resolve(item["id"], f"{verdict}: {reason}"[:500])
+        self.crew.ladder.compare(post)
         subject = f"helper: #{post} {verdict}: {reason}"[: self.settings.title_chars * 2]
         if verdict == "unsure":
             self.board.raise_item("admin", "contested", subject, stakes=3, post=post)
@@ -241,6 +243,8 @@ class HelperDesk:
         self.board.log("audit", "helper", decision["decider"], f"{verdict}: {reason}", post=decision["about"])
         if verdict != "unsure":
             self.reputation.records.check(decision["key"], decision["job"], verdict == "agree")
+            if decision["job"] == "second_opinion":
+                self.crew.ladder.update(decision["key"])
         if verdict == "disagree":
             self.reputation.apply("audit_miss", "helper", decision["decider"], reason, post=decision["about"])
             subject = f"helper: an audit disagrees with {decision['decider']}'s {decision['what']}: {reason}"

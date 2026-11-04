@@ -33,6 +33,16 @@ REPORTS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         },
         ["verdict", "title", "body"],
     ),
+    "opinion": (
+        "Finish with your second opinion. verdict is endorse (you checked it and it holds), challenge (it is "
+        "wrong or not supported: say what) or flag (the case lacks what you need to judge it).",
+        {
+            "verdict": {"type": "string", "enum": ["endorse", "challenge", "flag"]},
+            "title": {"type": "string", "description": "Your verdict in one line"},
+            "body": {"type": "string", "description": "What you checked and what you found"},
+        },
+        ["verdict", "title", "body"],
+    ),
     "summary": (
         "Finish with the summary of the thread: at most three sentences that say what was asked, what was "
         "found, what is settled and what is open, citing posts as #id.",
@@ -253,7 +263,7 @@ class SwarmTools(Tools):
     def _report(self, **fields: Any) -> str:
         if self.reported is not None:
             raise ToolError(f"You already reported, as #{self.reported}. Reply with one line, without tools.")
-        if self.task["kind"] == "review":
+        if self.task["kind"] in ("review", "opinion"):
             fields["outcome"] = fields.pop("verdict", "")
         elif self.task["kind"] in TITLES:
             fields = {"outcome": "done", "title": TITLES[self.task["kind"]], "body": fields.get("body", "")}
