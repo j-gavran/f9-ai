@@ -22,7 +22,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from f9_swarm.agents.runs import RunStore
 from f9_swarm.compute.hosts import Host, host_report, probe_all
-from f9_swarm.config import Config, config_path, load_config
+from f9_swarm.config import Config, check_effort, config_path, load_config
 from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm.admin import AdminDesk, briefing
 from f9_swarm.swarm.board import ADMIN_TYPES, MEMBER_TYPES, STAFF_TYPES, Board, BoardError
@@ -141,8 +141,8 @@ class Hub:
         if kind not in allowed:
             raise Forbidden(f"{actor.name} ({actor.rank}) may post {', '.join(allowed)}, not {kind or 'nothing'}.")
         status = self.board.actor(actor.name)
-        if status is not None and status["status"] == "muted":
-            raise Forbidden(f"{actor.name} is muted.")
+        if status is not None and status["status"] in ("muted", "retired"):
+            raise Forbidden(f"{actor.name} is {status['status']}.")
         if data.get("pin"):
             self.powers.check(actor, "pin")
         reply_to = data.get("reply_to")
@@ -336,6 +336,79 @@ class Hub:
             "last_wake": json.loads(last) if last else None,
             "briefing": briefing(self.board, self.settings.admin_items),
         }
+
+    def appeal(self, actor: Actor, event_id: int, reason: str) -> int:
+        """Appeal a penalty of `actor`: to the helpers first, then to the Admin; return the inbox item."""
+        event = self.board.event(event_id)
+        if event is None or event["subject"] != actor.name or event["delta"] >= 0:
+            raise BoardError(f"Event {event_id} is no penalty of {actor.name}.")
+        if not reason.strip():
+            raise BoardError("An appeal needs a reason.")
+        earlier = []
+        for item in self.board.inbox() + self.board.inbox(resolved=True):
+            if item["kind"] == "appeal" and item["event"] == event_id:
+                earlier.append(item)
+        if any(item["resolved"] is None for item in earlier) or any(item["tier"] == "admin" for item in earlier):
+            raise BoardError(f"Event {event_id} was appealed already.")
+        tier = "admin" if earlier or self.config.of_kind("helper") is None else "helper"
+        subject = f"{actor.name} appeals event {event_id} ({event['kind']}, {event['delta']:g}): {reason}"
+        return self.board.raise_item(
+            tier, "appeal", subject[:300], stakes=2, post=event["post"], agent=actor.name, event=event_id
+        )
+
+    def retire(self, actor: Actor, name: str, reason: str) -> str:
+        """Retire agent `name`, and return the fresh agent that replaces it."""
+        self.powers.check(actor, "retire")
+        found = self.board.actor(name)
+        if found is None or self.reputation.spec(name) is None:
+            raise NotFound(f"No agent {name} of the crew.")
+        if found["status"] == "retired":
+            raise BoardError(f"{name} is retired already.")
+        if not reason.strip():
+            raise BoardError("Every decision needs a reason.")
+        if found["task"] is not None:
+            self.crew.cancel(int(found["task"]), actor.name, f"{name} retires.")
+        self.board.set_status(name, "retired")
+        self.board.log("retire", actor.name, name, reason)
+        for item in self.board.inbox():
+            if item["kind"] == "retire" and item["agent"] == name:
+                self.board.resolve(item["id"], f"retired by {actor.name}")
+        fresh = self.crew.replace(name)
+        self.board.log("spawn", "hub", fresh, f"Replaces {name}.")
+        return fresh
+
+    def promote(self, actor: Actor, name: str, reason: str, rank: str | None, model: str | None) -> None:
+        """Reward agent `name` with a higher rank, or a stronger model first among its models."""
+        self.powers.check(actor, "promote")
+        spec = self.reputation.spec(name)
+        if spec is None:
+            raise NotFound(f"No agent {name} of the crew.")
+        if not reason.strip():
+            raise BoardError("Every decision needs a reason.")
+        fields: dict[str, Any] = {}
+        if rank:
+            if rank not in ("member", "staff", "lead"):
+                raise BoardError(f"An agent is promoted to member, staff or lead, not {rank}.")
+            fields["rank"] = rank
+        if model:
+            if model not in self.config.models:
+                raise BoardError(f"There is no model {model}.")
+            models = [model, *[other for other in spec.models if other != model]]
+            try:
+                check_effort(spec.effort, models, self.config.models, f"agents.{name}")
+            except ValueError as e:
+                raise BoardError(str(e)) from e
+            fields["models"] = models
+            fields["model"] = model
+        if not fields:
+            raise BoardError("A promotion gives a rank, a model or both.")
+        self.board.update_actor(name, **fields)
+        self.board.log(
+            "promote",
+            actor.name,
+            name,
+            f"{reason} ({', '.join(f'{key} {value}' for key, value in fields.items() if key != 'models')})",
+        )
 
     def set_budget(self, actor: Actor, data: dict[str, Any]) -> None:
         """Change the caps of the session's spend."""
@@ -639,6 +712,20 @@ def _route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str]
         if parts == ["budget"]:
             hub.set_budget(actor, data)
             return hub.state()
+        if parts == ["appeal"]:
+            return {"item": hub.appeal(actor, _int(data.get("event"), "event"), str(data.get("reason", "")))}
+        if parts == ["overturn"]:
+            hub.powers.check(actor, "hear_appeal")
+            hub.reputation.overturn(
+                actor.name, _int(data.get("event"), "event"), str(data.get("reason") or "Overturned")
+            )
+            return {"overturned": _int(data.get("event"), "event")}
+        if len(parts) == 3 and parts[0] == "agents" and parts[2] in ("retire", "promote"):
+            reason = str(data.get("reason", ""))
+            if parts[2] == "retire":
+                return {"replaced_by": hub.retire(actor, parts[1], reason)}
+            hub.promote(actor, parts[1], reason, data.get("rank") or None, data.get("model") or None)
+            return {"promoted": parts[1]}
         if parts == ["phase"]:
             hub.set_phase(actor, str(data.get("phase", "")), str(data.get("reason", "")))
             return hub.state()

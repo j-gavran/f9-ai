@@ -127,6 +127,12 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         {"to": {"type": "string"}, "text": {"type": "string"}},
         ["to", "text"],
     ),
+    "appeal": (
+        "Appeal a penalty of yours that you think unfair, by its event id from your digest, and say why. A helper "
+        "hears it, then the Admin.",
+        {"event": {"type": "integer"}, "reason": {"type": "string"}},
+        ["event", "reason"],
+    ),
 }
 
 
@@ -219,6 +225,10 @@ class SwarmTools(Tools):
     def _message(self, to: str, text: str) -> str:
         self.client.post("/api/messages", {"to": to, "body": text})
         return f"Sent to {to}."
+
+    def _appeal(self, event: int, reason: str) -> str:
+        self.client.post("/api/appeal", {"event": event, "reason": reason})
+        return f"Your appeal of event {event} is in."
 
     def _create_task(self, title: str, detail: str, role: str, priority: int = 2) -> str:
         data = {"title": title, "detail": detail, "role": role, "priority": priority, "parent": self.task["id"]}

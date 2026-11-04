@@ -98,6 +98,17 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
         decide.add_argument("posts", type=int, nargs="+", help="the conclusions")
         decide.add_argument("--reason", required=True, help="why, logged on the board")
 
+    promote = commands.add_parser("promote", parents=[which], help="reward an agent: a higher rank or a stronger model")
+    promote.add_argument("agent")
+    promote.add_argument("--reason", required=True, help="why, for the moderation log")
+    promote.add_argument("--rank", choices=("member", "staff", "lead"), help="its new rank")
+    promote.add_argument("--model", help="a model to put first among its models")
+    retire = commands.add_parser("retire", parents=[which], help="retire an agent; a fresh one like it replaces it")
+    retire.add_argument("agent")
+    retire.add_argument("--reason", required=True, help="why, for the moderation log")
+    overturn = commands.add_parser("overturn", parents=[which], help="overturn a penalty an agent appealed")
+    overturn.add_argument("event", type=int)
+    overturn.add_argument("--reason", required=True, help="why, for the moderation log")
     phase = commands.add_parser("phase", parents=[which], help="run the swarm wide, or narrow with few workers")
     phase.add_argument("phase", choices=("wide", "narrow"))
     phase.add_argument("--reason", required=True, help="why, for the moderation log")
@@ -300,6 +311,17 @@ def act(args: argparse.Namespace, config: Config, directory: Path) -> int:
         _print(
             f"{verdict.capitalize()} {', '.join(f'#{post}' for post in args.posts)}; decisions posted as {', '.join(f'#{post}' for post in decisions)}."
         )
+    elif command == "promote":
+        client.post(
+            f"/api/agents/{args.agent}/promote", {"reason": args.reason, "rank": args.rank, "model": args.model}
+        )
+        _print(f"Promoted {args.agent}.")
+    elif command == "retire":
+        fresh = client.post(f"/api/agents/{args.agent}/retire", {"reason": args.reason})["replaced_by"]
+        _print(f"Retired {args.agent}; {fresh} replaces it.")
+    elif command == "overturn":
+        client.post("/api/overturn", {"event": args.event, "reason": args.reason})
+        _print(f"Overturned event {args.event}.")
     elif command == "phase":
         client.post("/api/phase", {"phase": args.phase, "reason": args.reason})
         _print(f"The swarm runs {args.phase}.")

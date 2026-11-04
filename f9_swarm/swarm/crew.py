@@ -73,6 +73,14 @@ class Crew:
         )  # fmt: skip
         self.reputation.start(agent.name)
 
+    def replace(self, name: str) -> str:
+        """Add a fresh agent like retired agent `name`: its role, models and effort, a new name and a new score."""
+        actor = self.board.actor(name)
+        if actor is None:
+            raise BoardError(f"There is no agent {name}.")
+        spec = self.spec_of(name)
+        return self._add(spec, str(actor["spec"] or name), 1, spec.models, spec.effort)[0]
+
     def spawn(self, role: str, count: int, model: str | None = None, effort: str | None = None) -> list[str]:
         """Add `count` agents like the first agent of `role` in the crew, on `model` and at `effort` if given.
 
@@ -93,6 +101,11 @@ class Crew:
             check_effort(effort, models, self.config.models, f"The new {role}")
         except ValueError as e:
             raise BoardError(str(e)) from e
+        return self._add(like, like.name, count, models, effort or like.effort)
+
+    def _add(self, like: CrewAgent, spec: str, count: int, models: list[str], effort: str | None) -> list[str]:
+        """Add `count` agents like `like`, named after its role, and return their names."""
+        role = like.role
         taken = set()
         for actor in self.board.actors():
             taken.add(actor["name"])
@@ -103,9 +116,8 @@ class Crew:
             name = f"{role}-{number}"
             if name not in taken:
                 self.board.add_actor(
-                    name, like.rank, role=role, model=models[0], models=models, effort=effort or like.effort,
-                    spec=like.name,
-                )  # fmt: skip
+                    name, like.rank, role=role, model=models[0], models=models, effort=effort, spec=spec
+                )
                 self.reputation.start(name)
                 names.append(name)
         return names
@@ -612,6 +624,16 @@ class Crew:
             threads.append(f"- #{thread['id']} [{thread['type']}] {thread['title']}: {about}")
         if threads:
             sections.append("Active threads:\n" + "\n".join(threads[:5]))
+        if self.reputation.spec(actor.name) is not None:
+            standing = self.reputation.standing(actor.name)
+            lines = [f"Your standing: {standing['level']}, score {standing['score']:g}."]
+            for event in self.reputation.penalties(actor.name):
+                lines.append(
+                    f"- [event {event['id']}] {event['kind']} by {event['actor']} ({event['delta']:g}): {event['reason'][:160]}"
+                )
+            if len(lines) > 1:
+                lines.insert(1, "Penalties you may appeal with the appeal tool, if you think them unfair:")
+            sections.append("\n".join(lines))
         others = []
         for other in board.tasks("working"):
             if other["id"] != task["id"]:

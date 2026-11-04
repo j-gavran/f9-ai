@@ -49,6 +49,10 @@ that says when it is done. Message an agent only to correct it.
 no longer makes progress worth its cost. A progress item says no conclusion was accepted for a while: stop, or \
 change the course with tasks, guidance or the phase.
 - Run the swarm wide while it explores, and narrow, with few workers, while it converges and reviews.
+- Reward agents that earn it with promote: a higher rank, or a stronger model. A retire item says an agent's \
+score fell low, with a helper's view of its record: retire it, which replaces it with a fresh one, or keep it. \
+An audit item says a helper found a local decision wrong; an appeal item that an agent contests a penalty, \
+which you may overturn.
 
 Before you finish, replace your notes with the notes tool: your priorities, what you wait for, what to check next \
 time. Then reply with one line on what you decided."""
@@ -128,6 +132,26 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         "Run the swarm wide (every worker) while it explores, or narrow (few workers) while it converges and reviews.",
         {"phase": {"type": "string", "enum": ["wide", "narrow"]}, "reason": {"type": "string"}},
         ["phase", "reason"],
+    ),
+    "promote": (
+        "Reward an agent that earned it: a higher rank (member, staff or lead), a stronger model first, or both.",
+        {
+            "agent": {"type": "string"},
+            "reason": {"type": "string"},
+            "rank": {"type": "string"},
+            "model": {"type": "string"},
+        },
+        ["agent", "reason"],
+    ),
+    "retire": (
+        "Retire an agent that does not earn its place; a fresh agent like it, with a new score, replaces it.",
+        {"agent": {"type": "string"}, "reason": {"type": "string"}},
+        ["agent", "reason"],
+    ),
+    "overturn": (
+        "Overturn a penalty that an agent appealed: it gets its points back.",
+        {"event": {"type": "integer"}, "reason": {"type": "string"}},
+        ["event", "reason"],
     ),
     "stop_swarm": (
         "Stop the swarm and its servers: when the goal is met, or no longer worth its cost.",
@@ -253,6 +277,18 @@ class AdminTools:
     def _set_phase(self, phase: str, reason: str) -> str:
         self.client.post("/api/phase", {"phase": phase, "reason": reason})
         return f"The swarm runs {phase}."
+
+    def _promote(self, agent: str, reason: str, rank: str = "", model: str = "") -> str:
+        self.client.post(f"/api/agents/{agent}/promote", {"reason": reason, "rank": rank, "model": model})
+        return f"Promoted {agent}."
+
+    def _retire(self, agent: str, reason: str) -> str:
+        fresh = self.client.post(f"/api/agents/{agent}/retire", {"reason": reason})["replaced_by"]
+        return f"Retired {agent}; {fresh} replaces it."
+
+    def _overturn(self, event: int, reason: str) -> str:
+        self.client.post("/api/overturn", {"event": event, "reason": reason})
+        return f"Overturned event {event}."
 
     def _stop_swarm(self, reason: str) -> str:
         self.client.post("/api/stop", {"reason": reason})

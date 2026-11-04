@@ -9,7 +9,7 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from f9_swarm.swarm.board import Board
+from f9_swarm.swarm.board import Board, BoardError
 from f9_swarm.swarm.records import Records, config_key
 from f9_swarm.swarm.roles import TASK_KINDS, CrewAgent, spec_of
 
@@ -155,6 +155,34 @@ class Reputation:
         elif score > settings.probation_at and actor["status"] == "probation":
             self.board.set_status(name, "active")
             self.board.log("probation", "hub", name, f"Its score rose to {score:g}: probation is over")
+
+    def overturn(self, by: str, event_id: int, reason: str) -> None:
+        """Give an agent back the points of penalty `event_id`, once, and lift the mute it brought."""
+        event = self.board.event(event_id)
+        if event is None or event["delta"] >= 0:
+            raise BoardError(f"Event {event_id} is no penalty.")
+        name = str(event["subject"])
+        for earlier in self.board.events(name):
+            if earlier["kind"] == "overturned" and earlier["reason"].startswith(f"Event {event_id} "):
+                raise BoardError(f"Event {event_id} was overturned already.")
+        why = f"Event {event_id} overturned: {reason}"
+        self.board.reward("overturned", by, name, why, -float(event["delta"]), post=event["post"])
+        actor = self.board.actor(name)
+        if event["kind"] == "mute" and actor is not None and actor["status"] == "muted":
+            self.board.set_status(name, "active")
+        self.enforce(name)
+
+    def penalties(self, name: str) -> list[dict[str, Any]]:
+        """Return the latest penalties of agent `name` that it has not appealed yet."""
+        appealed = set()
+        for item in self.board.inbox() + self.board.inbox(resolved=True):
+            if item["kind"] == "appeal" and item["agent"] == name:
+                appealed.add(item["event"])
+        found = []
+        for event in self.board.events(name, limit=50):
+            if event["delta"] < 0 and event["id"] not in appealed:
+                found.append(event)
+        return found[:3]
 
     def retirement_raised(self, name: str) -> bool:
         """Return whether a review before retiring `name` already waits."""
