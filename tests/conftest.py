@@ -1,3 +1,5 @@
+import stat
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -69,3 +71,14 @@ def running(swarm_config, monkeypatch):
     yield hub, admin, directory
     hub.stop()
     thread.join(timeout=10)
+
+
+@pytest.fixture
+def fake_claude(tmp_path, monkeypatch):
+    """Return a `claude` command that runs tests/fake_claude.py, which writes its arguments to the file returned too."""
+    command = tmp_path / "claude"
+    command.write_text(f'#!/bin/sh\nexec {sys.executable} {Path(__file__).with_name("fake_claude.py")} "$@"\n')
+    command.chmod(command.stat().st_mode | stat.S_IEXEC)
+    arguments = tmp_path / "arguments.json"
+    monkeypatch.setenv("FAKE_CLAUDE_ARGS", str(arguments))
+    return command, arguments

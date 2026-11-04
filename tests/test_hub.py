@@ -134,6 +134,13 @@ def test_stopping_archives_the_board_and_frees_the_lease(running, tmp_path):
     assert archive.is_file()
 
 
+def test_on_claude_alone_every_role_needs_a_claude_model(config_file, tmp_path, capsys):
+    roles = {"worker": {"models": ["m"]}}
+    config = ["--config", str(config_file(roles=roles, swarm={"dir": str(tmp_path / "swarms")}))]
+    assert cli.main(["start", "Find the NaN", "--claude-only", "--agents", "worker=1", *config]) == 1
+    assert "Role worker has no Claude model" in capsys.readouterr().err
+
+
 def test_the_commands_run_a_whole_swarm(swarm_config, capsys, monkeypatch):
     monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: HostState(error="no ssh in tests"))
     config = ["--config", str(swarm_config)]
@@ -163,6 +170,9 @@ def test_the_commands_run_a_whole_swarm(swarm_config, capsys, monkeypatch):
         assert cli.main(["brief", *config]) == 0
         assert capsys.readouterr().out.startswith("Goal: Find the NaN\n")
         assert cli.main(["close", "99", "--note", "Nothing to do", *config]) == 1  # no such item
+        assert cli.main(["phase", "narrow", "--reason", "Converging", *config]) == 0
+        assert cli.main(["status", *config]) == 0
+        assert ", running, narrow, started" in capsys.readouterr().out
     finally:
         assert cli.main(["stop", *config]) == 0
     assert "stopped" in capsys.readouterr().out

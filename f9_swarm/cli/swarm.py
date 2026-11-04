@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from f9_swarm.agents.claude import ClaudeModel
 from f9_swarm.config import Config
 from f9_swarm.swarm import lifecycle
 from f9_swarm.swarm.client import HubClient, HubError
@@ -34,6 +35,11 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
         "--admin",
         choices=lifecycle.ADMIN_MODES,
         help="headless: the hub wakes the Admin as a Claude session; manual: you are the Admin (default: swarm.admin_mode)",
+    )
+    start.add_argument(
+        "--claude-only",
+        action="store_true",
+        help="run every role on its Claude models: no GPU, and no lease to wait for",
     )
 
     stop = commands.add_parser("stop", parents=[which], help="stop the swarm, its servers, and archive its board")
@@ -88,6 +94,9 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
         decide.add_argument("posts", type=int, nargs="+", help="the conclusions")
         decide.add_argument("--reason", required=True, help="why, logged on the board")
 
+    phase = commands.add_parser("phase", parents=[which], help="run the swarm wide, or narrow with few workers")
+    phase.add_argument("phase", choices=("wide", "narrow"))
+    phase.add_argument("--reason", required=True, help="why, for the moderation log")
     budget = commands.add_parser("budget", parents=[which], help="change the caps of the session's spend")
     budget.add_argument("--usd", type=float, help="the cap of the API spend")
     budget.add_argument("--gpu-hours", type=float, help="the cap of the GPU time")
@@ -135,7 +144,7 @@ def parse_roster(text: str, config: Config) -> dict[str, int]:
 def start(args: argparse.Namespace, config: Config, config_file: Path) -> int:
     """Start a swarm and print its website."""
     lease = config.swarm.make_lease()
-    holder = lease.holder() if lease is not None else None
+    holder = lease.holder() if lease is not None and not args.claude_only else None
     if holder is not None:
         raise LeaseTaken(f"The GPUs are taken by {describe(holder)}. Only one swarm runs at a time.")
     running = lifecycle.current(config.swarm)
@@ -147,7 +156,13 @@ def start(args: argparse.Namespace, config: Config, config_file: Path) -> int:
     budget_usd = args.budget_usd if args.budget_usd is not None else config.swarm.budget_usd
     gpu_hours = args.gpu_hours if args.gpu_hours is not None else config.swarm.budget_gpu_hours
     roster = parse_roster(args.agents, config) if args.agents else config.swarm.roster
-    directory = lifecycle.create(config.swarm, args.goal, workdir, budget_usd, gpu_hours, roster, args.admin)
+    if args.claude_only:
+        for role in roster:
+            if not any(isinstance(config.models[model], ClaudeModel) for model in config.roles[role].models):
+                raise HubError(f"Role {role} has no Claude model, so it cannot run on Claude alone.")
+    directory = lifecycle.create(
+        config.swarm, args.goal, workdir, budget_usd, gpu_hours, roster, args.admin, args.claude_only
+    )
     lifecycle.start_hub(directory, config_file)
     lifecycle.set_current(config.swarm, directory)
     client = HubClient.admin(directory)
@@ -179,7 +194,10 @@ def status(args: argparse.Namespace, config: Config, directory: Path) -> int:
     spend = state["spend"]
     goal = state["goal"]["body"] if state["goal"] else "(none)"
     tasks = ", ".join(f"{count} {name}" for name, count in sorted(state["tasks"].items())) or "none"
-    _print(f"swarm    {state['swarm']}, {state['status']}, started {_time(state['created'])} by {state['owner']}")
+    alone = ", on Claude alone" if state["claude_only"] else ""
+    _print(
+        f"swarm    {state['swarm']}, {state['status']}, {state['phase']}{alone}, started {_time(state['created'])} by {state['owner']}"
+    )
     _print(f"goal     {goal}")
     _print(f"workdir  {state['workdir']}")
     _print(
@@ -277,8 +295,8 @@ def act(args: argparse.Namespace, config: Config, directory: Path) -> int:
     elif command == "brief":
         _print(client.get("/api/admin")["briefing"])
     elif command == "close":
-        client.post(f"/api/inbox/{args.item}/close", {"note": args.note})
-        _print(f"Closed item {args.item}.")
+        answer = client.post(f"/api/inbox/{args.item}/close", {"note": args.note})
+        _print(f"Closed item {args.item}." if answer["was_open"] else f"Item {args.item} was closed already.")
     elif command == "wait":
         return wait(client, args.timeout)
     elif command in ("accept", "reject"):
@@ -289,6 +307,9 @@ def act(args: argparse.Namespace, config: Config, directory: Path) -> int:
         _print(
             f"{verdict.capitalize()} {', '.join(f'#{post}' for post in args.posts)}; decisions posted as {', '.join(f'#{post}' for post in decisions)}."
         )
+    elif command == "phase":
+        client.post("/api/phase", {"phase": args.phase, "reason": args.reason})
+        _print(f"The swarm runs {args.phase}.")
     elif command == "budget":
         state = client.post("/api/budget", {"budget_usd": args.usd, "budget_gpu_hours": args.gpu_hours})
         _print(

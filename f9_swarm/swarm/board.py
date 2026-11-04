@@ -469,6 +469,11 @@ class Board:
             )
         return int(cursor.lastrowid or 0)
 
+    def event_time(self, kind: str) -> float:
+        """Return when the latest event of `kind` happened, or 0 when none did."""
+        row = self._one("SELECT MAX(created) AS created FROM events WHERE kind = ?", kind)
+        return float(row["created"] or 0.0) if row else 0.0
+
     def events(self, subject: str | None = None, limit: int = 200) -> list[dict[str, Any]]:
         """Return the latest events, newest first, about `subject` only if given."""
         if subject is None:
@@ -493,6 +498,10 @@ class Board:
         if tier is None:
             return self._all(f"SELECT * FROM inbox WHERE {state} ORDER BY {order}")  # noqa: S608  fixed text
         return self._all(f"SELECT * FROM inbox WHERE tier = ? AND {state} ORDER BY {order}", tier)  # noqa: S608
+
+    def inbox_item(self, item: int) -> dict[str, Any] | None:
+        """Return inbox item `item`, open or resolved."""
+        return self._one("SELECT * FROM inbox WHERE id = ?", item)
 
     def resolve(self, item: int, resolution: str) -> None:
         """Close inbox item `item`."""

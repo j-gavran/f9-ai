@@ -195,6 +195,11 @@ swarm:
                              # conclusions and a paused swarm wake the Admin at once
   admin_wakes_per_hour: 4    # at most, the rest wait
   admin_items: 10            # inbox items in the Admin's briefing, most important first
+  helper_per_hour: 20        # cases the helpers (Haiku staff) answer at most in an hour; the rest wait, by stakes
+  helper_batch: 5            # cases in one call of the helpers
+  helper_wait_minutes: 30    # a case no helper answered within this long goes to the Admin as it is
+  stall_hours: 2             # without a conclusion accepted for this long, the Admin decides: stop or continue
+  narrow_workers: 1          # work tasks at once in the narrow phase, while the swarm converges and reviews
 
 # The roles of the swarm, the whole hierarchy: who plays each, which models, cheapest first, and what they
 # may do. A task goes to the first model of its role with a free slot, and a review never to a model of the

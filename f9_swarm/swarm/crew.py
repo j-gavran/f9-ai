@@ -119,17 +119,32 @@ class Crew:
                 count += 1
         return count
 
-    def choose_model(self, role: RoleConfig, avoid_family: str | None) -> str | None:
-        """Return the first model of `role` with a free slot that is not of `avoid_family`, or None."""
+    def usable(self, role: RoleConfig) -> list[str]:
+        """Return the models `role` may use in this swarm: Claude ones only with a fallback, only them on Claude alone."""
+        names = []
         for name in role.models:
-            model = self.config.models[name]
-            if avoid_family is not None and model.family == avoid_family:
-                continue  # models of one family do not review each other
-            if isinstance(model, ClaudeModel):
-                if self.settings.claude_fallback:
-                    return name
+            claude = isinstance(self.config.models[name], ClaudeModel)
+            if self.board.get("claude_only") and not claude:
                 continue
-            if self.running(name) < self.capacity(model):
+            if claude and not (self.settings.claude_fallback or self.board.get("claude_only")):
+                continue
+            names.append(name)
+        return names
+
+    def choose_model(self, role: RoleConfig, avoid_family: str | None) -> str | None:
+        """Return the first usable model of `role` with a free slot that is not of `avoid_family`, or None.
+
+        When the role has no usable model of another family, as on Claude alone, a review goes to the same
+        family rather than nowhere.
+        """
+        usable = self.usable(role)
+        if all(self.config.models[name].family == avoid_family for name in usable):
+            avoid_family = None
+        for name in usable:
+            model = self.config.models[name]
+            if model.family == avoid_family:
+                continue  # models of one family do not review each other
+            if isinstance(model, ClaudeModel) or self.running(name) < self.capacity(model):
                 return name
         return None
 
@@ -218,10 +233,18 @@ class Crew:
         self.keep_busy()
         started = []
         busy: set[str] = set()
+        working = 0
+        for task in self.board.tasks("working"):
+            if task["kind"] == "work":
+                working += 1
         for task in self.board.tasks("open") + self.board.tasks("assigned"):
             role = self.role_for(task)
             if role is None:
                 continue
+            if task["kind"] == "work" and self.board.get("phase") == "narrow":
+                if working >= self.settings.narrow_workers:
+                    continue  # the narrow phase runs few work tasks, while the swarm converges and reviews
+                working += 1
             agent = task["assignee"] if task["status"] == "assigned" else self.idle_agent(role.name, busy)
             if agent is None or agent in busy:
                 continue
@@ -415,17 +438,9 @@ class Crew:
                 )
             elif outcome == "challenge":
                 self.board.update_post(target, verdict="contested")
-                self.board.raise_item(
-                    "admin", "contested", f"{actor.name} challenges #{target}: {title}", stakes=3, post=target
-                )
+                self.escalate("contested", f"{actor.name} challenges #{target}: {title}", 3, target)
             elif outcome == "flag":
-                self.board.raise_item(
-                    "admin",
-                    "flagged",
-                    f"{actor.name} flags #{target} for a second opinion: {title}",
-                    stakes=2,
-                    post=target,
-                )
+                self.escalate("flagged", f"{actor.name} flags #{target} for a second opinion: {title}", 2, target)
         elif task["kind"] == "summary":
             root = int(task["post"])
             size = len(self.board.thread(root))
@@ -443,6 +458,11 @@ class Crew:
             self.board.update_task(task["id"], status=status, result=post_id)
         self.board.set_task(actor.name, None)
         return {"post": post_id, "status": status}
+
+    def escalate(self, kind: str, subject: str, stakes: int, post: int) -> None:
+        """Raise a disputed conclusion for a second opinion of the helpers, or for the Admin when there are none."""
+        tier = "helper" if self.role_of_kind("helper") is not None else "admin"
+        self.board.raise_item(tier, kind, subject, stakes=stakes, post=post)
 
     def ask_review(self, task: dict[str, Any], conclusion: int) -> bool:
         """Queue a review of `conclusion`, and return whether the swarm has a reviewing role to do it."""

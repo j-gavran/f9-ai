@@ -345,6 +345,7 @@ class ScriptedModel:
 def test_a_member_does_its_task_end_to_end(swarm, monkeypatch):
     monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: HostState(error="no ssh in tests"))
     monkeypatch.setattr(member, "connect", lambda *args: ScriptedModel())
+    monkeypatch.setattr(Hub, "meter", lambda hub: None)  # no probe: the crew trusts the config's slots
     server_thread = threading.Thread(target=swarm.run, daemon=True)
     swarm.board.set("status", "running")
     server_thread.start()

@@ -1,0 +1,215 @@
+import json
+import subprocess
+import time
+from types import SimpleNamespace
+
+import pytest
+from conftest import BASE
+
+from f9_swarm.config import load_config
+from f9_swarm.swarm import crew as crew_module
+from f9_swarm.swarm import lifecycle
+from f9_swarm.swarm.helpers import RULES
+from f9_swarm.swarm.hub import Hub
+from f9_swarm.swarm.powers import Actor, Forbidden
+
+MODELS = {**BASE["models"], "sonnet": {"backend": "claude", "family": "c", "id": "claude-sonnet"}}
+ROLES = {
+    "helper": {"rank": "helper", "kind": "helper", "models": ["claude", "sonnet"]},
+    "worker": {"models": ["m", "claude"], "mode": "read"},
+    "reviewer": {"kind": "review", "models": ["small", "claude"], "mode": "read"},
+}
+ADMIN = Actor("admin", "admin")
+
+
+class FakeProcess:
+    """Stand-in for the process of a task."""
+
+    def __init__(self, command, **kwargs):
+        self.code = None
+
+    def poll(self):
+        return self.code
+
+    def terminate(self):
+        self.code = -15
+
+    def wait(self, timeout=None):
+        return self.code
+
+
+def fake_processes(monkeypatch):
+    """Start the tasks' processes as fakes, in the crew only: the helpers' calls run the fake `claude`."""
+    fake = SimpleNamespace(Popen=FakeProcess, TimeoutExpired=subprocess.TimeoutExpired, DEVNULL=subprocess.DEVNULL)
+    monkeypatch.setattr(crew_module, "subprocess", fake)
+
+
+def make_hub(config_file, tmp_path, command, roles=ROLES, claude_only=False, **swarm):
+    path = config_file(
+        models=MODELS,
+        roles=roles,
+        claude={"command": str(command), "budget_usd": 0.5},
+        swarm={"dir": str(tmp_path / "swarms"), "helper_per_hour": 2, "helper_wait_minutes": 30, **swarm},
+    )
+    config = load_config(path)
+    directory = lifecycle.create(config.swarm, "Find the NaN", tmp_path, 1.0, 10.0, roster={}, claude_only=claude_only)
+    hub = Hub(config, directory, path)
+    hub.board.set("status", "running")
+    hub.set_goal(ADMIN, "Find the NaN")
+    for role in roles:
+        if roles[role].get("kind", "work") in ("work", "review"):
+            hub.crew.spawn(role, 1)
+    return hub
+
+
+@pytest.fixture
+def hub(config_file, tmp_path, fake_claude, monkeypatch):
+    """Return a hub, not serving, with helpers on the fake `claude`, a worker and a reviewer."""
+    fake_processes(monkeypatch)
+    hub = make_hub(config_file, tmp_path, fake_claude[0])
+    yield hub
+    hub.helpers.join(10)
+    hub.board.close()
+
+
+def challenged(hub, verdict="challenge"):
+    """Have the worker conclude and the reviewer `verdict` it, and return the conclusion."""
+    task = hub.add_task(ADMIN, {"title": "Find where the loss becomes NaN", "role": "worker"})
+    hub.crew.schedule()
+    report = {"task": task, "outcome": "done", "title": "Clamp p", "body": "log(0) at epoch 3."}
+    conclusion = hub.crew.report(Actor("worker-1", "member"), report, hub.post)["post"]
+    review = hub.crew.schedule()[0]
+    data = {"task": review, "outcome": verdict, "title": "No test shows it", "body": "The run is not attached."}
+    hub.crew.report(Actor("reviewer-1", "member"), data, hub.post)
+    return conclusion
+
+
+def answer(monkeypatch, *cases):
+    monkeypatch.setenv("FAKE_CLAUDE_OUTPUT", json.dumps({"cases": [dict(case) for case in cases]}))
+
+
+def test_a_challenge_gets_a_second_opinion_before_it_reaches_the_admin(hub, fake_claude, monkeypatch):
+    conclusion = challenged(hub)
+    assert hub.board.inbox("admin") == []
+    item = hub.board.inbox("helper")[0]
+    assert (item["kind"], item["stakes"], item["post"]) == ("contested", 3, conclusion)
+    answer(monkeypatch, {"case": item["id"], "verdict": "holds", "reason": "The clamp removes log(0), see #2."})
+    hub.helpers.tick()
+    hub.helpers.join(10)
+    arguments = json.loads(fake_claude[1].read_text())
+    assert arguments[arguments.index("--model") + 1] == "claude-test"
+    assert arguments[arguments.index("--system-prompt") + 1] == RULES
+    assert arguments[arguments.index("--tools") + 1] == ""
+    assert arguments[-1].startswith(f"Case {item['id']} (contested): reviewer-1 challenges #{conclusion}")
+    assert "The reviews:\n  #" in arguments[-1] and "challenge by reviewer-1: No test shows it" in arguments[-1]
+    opinion = hub.board.thread(conclusion)[-1]
+    assert (opinion["author"], opinion["review"], opinion["title"]) == (
+        "helper",
+        "endorse",
+        f"Second opinion: #{conclusion} holds",
+    )
+    assert hub.board.actor("helper")["rank"] == "helper"
+    assert hub.board.inbox("helper") == []
+    passed = hub.board.inbox("admin")
+    assert [(entry["kind"], entry["stakes"], entry["post"]) for entry in passed] == [("conclusion", 2, conclusion)]
+    assert passed[0]["subject"] == f"helper: #{conclusion} holds: The clamp removes log(0), see #2."
+    tiers = {row["tier"]: row for row in hub.board.spend()["by_tier"]}
+    assert (tiers["helper"]["usd"], tiers["helper"]["input_tokens"]) == (0.0004, 1302)
+
+
+def test_what_the_helpers_cannot_judge_goes_to_the_admin_at_once(hub, monkeypatch):
+    conclusion = challenged(hub, "flag")
+    item = hub.board.inbox("helper")[0]
+    assert (item["kind"], item["stakes"]) == ("flagged", 2)
+    answer(monkeypatch, {"case": item["id"], "verdict": "unsure", "reason": "The run's log is not on the board."})
+    hub.helpers.tick()
+    hub.helpers.join(10)
+    passed = hub.board.inbox("admin")[0]
+    assert (passed["kind"], passed["stakes"], passed["post"]) == ("contested", 3, conclusion)
+    assert hub.board.thread(conclusion)[-1]["review"] == "flag"
+
+
+def test_the_helpers_keep_to_their_quota_and_pass_up_what_waits_too_long(hub, monkeypatch):
+    for _ in range(3):
+        challenged(hub)
+    items = hub.board.inbox("helper")
+    answer(monkeypatch, *({"case": item["id"], "verdict": "fails", "reason": "No run backs it."} for item in items))
+    hub.helpers.tick()
+    hub.helpers.join(10)
+    assert len(hub.board.inbox("helper")) == 1  # two an hour
+    hub.helpers.tick()
+    assert not hub.helpers.busy
+    with hub.board._write() as db:
+        db.execute("UPDATE inbox SET created = ? WHERE tier = 'helper'", (time.time() - 31 * 60,))
+    hub.helpers.tick()
+    assert hub.board.inbox("helper") == []
+    kinds = [(item["kind"], item["subject"].split(":")[0]) for item in hub.board.inbox("admin")]
+    assert ("contested", "reviewer-1 challenges #6") in kinds  # the third, passed up as it was
+    assert sum(1 for kind, _ in kinds if kind == "conclusion") == 2
+
+
+def test_a_failed_call_is_tried_again_later(hub, monkeypatch):
+    challenged(hub)
+    monkeypatch.setenv("FAKE_CLAUDE_END", "crash")
+    hub.helpers.tick()
+    hub.helpers.join(10)
+    assert "not logged in" in hub.board.events("helper")[0]["reason"]
+    assert float(hub.board.get("helper_retry")) > time.time()
+    hub.helpers.tick()
+    assert not hub.helpers.busy and len(hub.board.inbox("helper")) == 1
+
+
+def test_without_helpers_a_challenge_goes_to_the_admin(config_file, tmp_path, fake_claude, monkeypatch):
+    fake_processes(monkeypatch)
+    roles = {name: role for name, role in ROLES.items() if name != "helper"}
+    hub = make_hub(config_file, tmp_path, fake_claude[0], roles)
+    conclusion = challenged(hub)
+    assert [(item["kind"], item["post"]) for item in hub.board.inbox("admin")] == [("contested", conclusion)]
+    hub.board.close()
+
+
+def test_on_claude_alone_every_role_runs_on_claude_and_reviews_its_own_family(
+    config_file, tmp_path, fake_claude, monkeypatch
+):
+    fake_processes(monkeypatch)
+    hub = make_hub(config_file, tmp_path, fake_claude[0], claude_only=True)
+    assert (hub.lease, hub.hosts) == (None, [])  # no GPU, so no lease and nothing to probe
+    task = hub.add_task(ADMIN, {"title": "Find it", "role": "worker"})
+    hub.crew.schedule()
+    assert hub.board.get_task(task)["model"] == "claude"  # not m, though claude_fallback is off
+    report = {"task": task, "outcome": "done", "title": "Clamp p", "body": "Checked."}
+    hub.crew.report(Actor("worker-1", "member"), report, hub.post)
+    review = hub.crew.schedule()[0]
+    assert hub.board.get_task(review)["model"] == "claude"  # the only family there is
+    assert hub.state()["claude_only"] is True
+    hub.board.close()
+
+
+def test_the_narrow_phase_runs_few_workers(hub):
+    hub.crew.spawn("worker", 2)
+    tasks = [hub.add_task(ADMIN, {"title": f"Task {number}", "role": "worker"}) for number in range(3)]
+    with pytest.raises(Forbidden, match="may not reallocate"):
+        hub.set_phase(Actor("worker-1", "member"), "narrow", "Fewer")
+    hub.set_phase(ADMIN, "narrow", "Converging on the clamp")
+    hub.settings.claude_fallback = True
+    hub.crew.schedule()
+    assert [hub.board.get_task(task)["status"] for task in tasks] == ["working", "open", "open"]
+    assert hub.board.events("swarm")[0]["reason"] == "narrow: Converging on the clamp"
+    hub.set_phase(ADMIN, "wide", "Exploring again")
+    hub.crew.schedule()
+    assert [hub.board.get_task(task)["status"] for task in tasks] == ["working"] * 3
+
+
+def test_a_stalled_swarm_asks_the_admin_to_stop_or_continue(hub):
+    hub.check_progress()
+    assert hub.board.inbox("admin") == []
+    hub.board.set("created", str(time.time() - 3 * 3600))
+    hub.check_progress()
+    hub.check_progress()  # once per stall
+    items = hub.board.inbox("admin")
+    assert [item["kind"] for item in items] == ["progress"]
+    assert items[0]["subject"].startswith("No conclusion accepted for 2 hours")
+    hub.board.log("accept", "admin", "worker-1", "Verified")
+    hub.board.set("stall_notified", "0")
+    hub.check_progress()
+    assert len(hub.board.inbox("admin")) == 1  # progress was made

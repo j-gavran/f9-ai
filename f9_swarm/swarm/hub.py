@@ -27,6 +27,7 @@ from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm.admin import AdminDesk, briefing
 from f9_swarm.swarm.board import ADMIN_TYPES, MEMBER_TYPES, STAFF_TYPES, Board, BoardError
 from f9_swarm.swarm.crew import Crew
+from f9_swarm.swarm.helpers import HelperDesk
 from f9_swarm.swarm.lease import LeaseTaken
 from f9_swarm.swarm.powers import Actor, Forbidden, PowersConfig
 from f9_swarm.web.monitor import RUN_ID, run_events
@@ -35,6 +36,7 @@ SITE = Path(__file__).resolve().parents[1] / "web" / "site.html"
 LOGO = Path(__file__).resolve().parents[2] / "docs" / "images" / "f9swarm_emblem.png"
 TYPES_OF_RANK = {"admin": ADMIN_TYPES, "staff": STAFF_TYPES, "lead": STAFF_TYPES}  # others post member types
 EVENT_OF_VERDICT = {"accepted": "accept", "rejected": "reject"}
+PHASES = ("wide", "narrow")
 MENTION = re.compile(r"(?<![\w@])@admin\b")
 WAKE_TIMEOUT = 120.0  # seconds a stopping hub waits for the Admin's wake to end
 
@@ -73,12 +75,17 @@ class Hub:
         for host in config.make_hosts():
             if host.name not in self.settings.skip_hosts:
                 self.hosts.append(host)
+        if self.board.get("claude_only"):
+            # On Claude alone the swarm takes no GPU: no lease, no probes, no servers to stop.
+            self.lease = None
+            self.hosts = []
         self._hosts_report: list[dict[str, Any]] = []
         self._stopping = threading.Event()
         self._last_meter = time.time()
         self._last_lease = 0.0
         self.crew = Crew(config, self.board, directory, config_file)
         self.desk = AdminDesk(config, self.board, directory, self.crew)
+        self.helpers = HelperDesk(config, self.board, self.crew, directory)
 
     # Callers.
 
@@ -112,6 +119,8 @@ class Hub:
             "tasks": tasks,
             "agents": len(board.actors()) - 1,  # the Admin is not counted
             "inbox": len(board.inbox("admin")),
+            "phase": board.get("phase") or "wide",
+            "claude_only": bool(board.get("claude_only")),
             "version": board.version,
             "refresh": self.settings.refresh,
         }
@@ -253,15 +262,19 @@ class Hub:
         self.board.log("mute", actor.name, name, f"{reason} ({minutes} min)")
         return {"agent": name, "minutes": minutes}
 
-    def close_item(self, actor: Actor, item: int, note: str) -> None:
-        """Close an open item of the Admin's inbox, with a note of what was done about it."""
+    def close_item(self, actor: Actor, item: int, note: str) -> bool:
+        """Close an item of the Admin's inbox, with a note of what was done, and return whether it was open."""
         if actor.rank != "admin":
             raise Forbidden("Only the Admin closes the items of its inbox.")
         if not note.strip():
             raise BoardError("Closing an item needs a note.")
-        if not any(open_item["id"] == item for open_item in self.board.inbox()):
-            raise NotFound(f"No open inbox item {item}.")
+        found = self.board.inbox_item(item)
+        if found is None:
+            raise NotFound(f"No inbox item {item}.")
+        if found["resolved"] is not None:
+            return False  # closed already, such as by the decision on its post
         self.board.resolve(item, note.strip())
+        return True
 
     def set_notes(self, actor: Actor, text: str) -> None:
         """Replace the Admin's notes for its next wake."""
@@ -331,6 +344,37 @@ class Hub:
                 self.board.set(f"notified_{kind}", str(cap))
                 self.board.raise_item("admin", "budget", f"{used:g} of {cap:g} {unit} used.", stakes=2)
 
+    def check_progress(self) -> None:
+        """Ask the Admin to stop or continue when no conclusion was accepted for `stall_hours`."""
+        if self.board.get("status") != "running":
+            return
+        since = max(
+            float(self.board.get("created", "0")),
+            self.board.event_time("accept"),
+            float(self.board.get("stall_notified", "0")),
+        )
+        if time.time() - since < self.settings.stall_hours * 3600:
+            return
+        self.board.set("stall_notified", str(time.time()))
+        spend = self.board.spend()
+        self.board.raise_item(
+            "admin",
+            "progress",
+            f"No conclusion accepted for {self.settings.stall_hours:g} hours, with ${spend['usd']:g} and "
+            f"{spend['gpu_hours']:g} GPU-hours spent in all: stop the swarm, or change its course.",
+            stakes=2,
+        )
+
+    def set_phase(self, actor: Actor, phase: str, reason: str) -> None:
+        """Run the swarm wide, while it explores, or narrow, while it converges and reviews."""
+        self.powers.check(actor, "reallocate")
+        if phase not in PHASES:
+            raise BoardError(f"The phase is {' or '.join(PHASES)}, not {phase or 'nothing'}.")
+        if not reason.strip():
+            raise BoardError("Every decision needs a reason.")
+        self.board.set("phase", phase)
+        self.board.log("phase", actor.name, "swarm", f"{phase}: {reason}")
+
     def hosts_report(self) -> list[dict[str, Any]]:
         """Return the last host report of the meter."""
         return self._hosts_report
@@ -345,8 +389,10 @@ class Hub:
         self.check_caps()
         for name in self.board.expire_statuses():
             self.board.log("unmute", "hub", name, "The mute ran out.")
+        self.check_progress()
         self.crew.check()
         self.crew.schedule()
+        self.helpers.tick()
         self.desk.tick()
         age_hours = (time.time() - float(self.board.get("created", str(time.time())))) / 3600
         if age_hours >= self.settings.max_hours:
@@ -368,7 +414,8 @@ class Hub:
         """Stop the swarm's tasks and servers, archive the board, give the lease up."""
         self.board.set("status", "stopped")
         self.crew.stop_all()
-        self.desk.join(WAKE_TIMEOUT)  # its usage goes on the board before the board closes
+        self.desk.join(WAKE_TIMEOUT)  # their usage goes on the board before the board closes
+        self.helpers.join(WAKE_TIMEOUT)
         for host in self.hosts:
             state = host.probe()
             for name, server in host.servers.items():
@@ -400,6 +447,10 @@ class Hub:
         thread.start()
         (self.directory / "hub.json").write_text(json.dumps({"pid": os.getpid(), "port": server.server_address[1]}))
         logger.info(f"Hub of {self.swarm} on port {server.server_address[1]}")
+        try:
+            self.meter()  # the free slots of the pcs, before the first task is given out
+        except Exception as e:  # noqa: BLE001  without a probe, the crew trusts the config
+            logger.warning(f"The first probe failed: {type(e).__name__}: {e}")
         try:
             while not self._stopping.wait(self.settings.refresh):
                 try:
@@ -531,13 +582,16 @@ def _route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str]
             hub.crew.cancel(task_id, actor.name, str(data.get("reason", "")))
             return {"cancelled": task_id}
         if len(parts) == 3 and parts[0] == "inbox" and parts[2] == "close":
-            hub.close_item(actor, _int(parts[1], "item"), str(data.get("note", "")))
-            return {"closed": _int(parts[1], "item")}
+            item = _int(parts[1], "item")
+            return {"closed": item, "was_open": hub.close_item(actor, item, str(data.get("note", "")))}
         if parts == ["notes"]:
             hub.set_notes(actor, str(data.get("text", "")))
             return {"saved": True}
         if parts == ["budget"]:
             hub.set_budget(actor, data)
+            return hub.state()
+        if parts == ["phase"]:
+            hub.set_phase(actor, str(data.get("phase", "")), str(data.get("reason", "")))
             return hub.state()
         if parts == ["stop"]:
             hub.powers.check(actor, "stop")

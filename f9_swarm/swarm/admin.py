@@ -41,12 +41,14 @@ How to decide
 Reject it with what is wrong. When a reviewer challenged or flagged it, read its thread first, and add a task to \
 check it when you cannot tell.
 - Every decision needs a short reason, which the whole swarm reads.
-- Close each inbox item you handled with close_item. Leave open only what waits for more work, and say in your \
-notes what you wait for.
+- Accepting or rejecting a conclusion closes its items. Close the other items you handled with close_item: \
+blockers, mentions, notices. Leave open only what waits for more work, and say in your notes what you wait for.
 - Steer with guidance posts (pin what every agent must know) and with tasks: small, one goal each, with a check \
 that says when it is done. Message an agent only to correct it.
 - Spending is real money. Add tasks and agents only for the goal. Stop the swarm when the goal is met, or when it \
-no longer makes progress worth its cost.
+no longer makes progress worth its cost. A progress item says no conclusion was accepted for a while: stop, or \
+change the course with tasks, guidance or the phase.
+- Run the swarm wide while it explores, and narrow, with few workers, while it converges and reviews.
 
 Before you finish, replace your notes with the notes tool: your priorities, what you wait for, what to check next \
 time. Then reply with one line on what you decided."""
@@ -111,6 +113,11 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         "Replace your notes for your next wake: priorities, what you wait for, what to check. A few lines.",
         {"text": {"type": "string"}},
         ["text"],
+    ),
+    "set_phase": (
+        "Run the swarm wide (every worker) while it explores, or narrow (few workers) while it converges and reviews.",
+        {"phase": {"type": "string", "enum": ["wide", "narrow"]}, "reason": {"type": "string"}},
+        ["phase", "reason"],
     ),
     "stop_swarm": (
         "Stop the swarm and its servers: when the goal is met, or no longer worth its cost.",
@@ -198,8 +205,8 @@ class AdminTools:
         return self._decide(posts, reason, "rejected")
 
     def _close_item(self, item: int, note: str) -> str:
-        self.client.post(f"/api/inbox/{int(item)}/close", {"note": note})
-        return f"Closed item {item}."
+        answer = self.client.post(f"/api/inbox/{int(item)}/close", {"note": note})
+        return f"Closed item {item}." if answer["was_open"] else f"Item {item} was closed already."
 
     def _add_task(self, title: str, detail: str, role: str = "", priority: int = 2) -> str:
         data = {"title": title, "detail": detail, "role": role, "priority": priority}
@@ -231,6 +238,10 @@ class AdminTools:
     def _notes(self, text: str) -> str:
         self.client.post("/api/notes", {"text": text})
         return "Your notes are saved for your next wake."
+
+    def _set_phase(self, phase: str, reason: str) -> str:
+        self.client.post("/api/phase", {"phase": phase, "reason": reason})
+        return f"The swarm runs {phase}."
 
     def _stop_swarm(self, reason: str) -> str:
         self.client.post("/api/stop", {"reason": reason})
@@ -273,7 +284,8 @@ def briefing(board: Board, items: int) -> str:
         tasks[task["status"]] = tasks.get(task["status"], 0) + 1
     lines = [
         f"Goal: {board.get('goal')}",
-        f"Status: {board.get('status')}. Spend: ${spend['usd']:g} of ${float(board.get('budget_usd', '0')):g}, "
+        f"Status: {board.get('status')}, {board.get('phase') or 'wide'}. "
+        f"Spend: ${spend['usd']:g} of ${float(board.get('budget_usd', '0')):g}, "
         f"{spend['gpu_hours']:g} of {float(board.get('budget_gpu_hours', '0')):g} GPU-hours.",
         f"Tasks: {', '.join(f'{count} {name}' for name, count in sorted(tasks.items())) or 'none'}.",
         f"\nYour notes from your last wake:\n{board.get('admin_notes') or '(none: this is your first wake)'}",
@@ -297,6 +309,9 @@ def briefing(board: Board, items: int) -> str:
         if about is not None:
             excerpt = " ".join(about["body"].split())[:EXCERPT_CHARS]
             lines.append(f"  {_post_line(about)[2:]}: {excerpt}")
+            for reply in board.thread(about["thread"]):
+                if reply["type"] == "review" and reply["parent"] == about["id"]:
+                    lines.append(f"  #{reply['id']} {reply['review']} by {reply['author']}: {reply['title']}")
     if len(waiting) > items:
         lines.append(f"({len(waiting) - items} more wait; the inbox tool lists them.)")
     text = "\n".join(lines)

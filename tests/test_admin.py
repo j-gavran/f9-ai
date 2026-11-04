@@ -1,6 +1,5 @@
 import json
 import stat
-import sys
 import time
 from pathlib import Path
 
@@ -14,7 +13,6 @@ from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.hub import Hub
 from f9_swarm.swarm.powers import Actor
 
-FAKE_CLAUDE = Path(__file__).with_name("fake_claude.py")
 MODELS = {**BASE["models"], "big": {"backend": "claude", "family": "c", "id": "claude-big", "effort": "high"}}
 ROLES = {
     "admin": {"rank": "admin", "kind": "admin", "models": ["claude", "big"]},
@@ -26,12 +24,9 @@ WORKER = Actor("worker-1", "member")
 
 
 @pytest.fixture
-def hub(config_file, tmp_path, monkeypatch):
+def hub(config_file, tmp_path, fake_claude):
     """Return a hub, not serving, whose Admin wakes headless on the fake `claude`, with a worker and a Clerk."""
-    command = tmp_path / "claude"
-    command.write_text(f'#!/bin/sh\nexec {sys.executable} {FAKE_CLAUDE} "$@"\n')
-    command.chmod(command.stat().st_mode | stat.S_IEXEC)
-    monkeypatch.setenv("FAKE_CLAUDE_ARGS", str(tmp_path / "arguments.json"))
+    command, _ = fake_claude
     path = config_file(
         models=MODELS,
         roles=ROLES,
@@ -62,7 +57,7 @@ def test_the_briefing_has_the_state_the_notes_and_what_waits_most(hub):
     for number in range(11):
         hub.post(WORKER, {"type": "question", "title": f"Q{number}", "body": "@admin which loss?"})
     text = briefing(hub.board, 10)
-    assert text.startswith("Goal: Find the NaN\nStatus: running. Spend: $0 of $1, 0 of 10 GPU-hours.")
+    assert text.startswith("Goal: Find the NaN\nStatus: running, wide. Spend: $0 of $1, 0 of 10 GPU-hours.")
     assert "Your notes from your last wake:\n(none: this is your first wake)" in text
     assert f"- #{finding} [finding] p underflows (worker-1)" in text  # new since the last wake, as no Clerk briefed
     assert (
@@ -194,7 +189,8 @@ def test_the_admin_tools_act_through_the_hub_with_its_powers(running):
     assert tools.call("read_post", json.dumps({"post": blocker})) == f"#{blocker} [blocker] No data -- worker-1\n"
     assert tools.call("close_item", json.dumps({"item": 1, "note": "Told it where the data is"})) == "Closed item 1."
     assert tools.call("inbox", "{}") == "Nothing waits."
-    assert tools.call("close_item", json.dumps({"item": 1, "note": "again"})) == "Error: No open inbox item 1."
+    assert tools.call("close_item", json.dumps({"item": 1, "note": "again"})) == "Item 1 was closed already."
+    assert tools.call("close_item", json.dumps({"item": 9, "note": "x"})) == "Error: No inbox item 9."
     assert tools.call("notes", json.dumps({"text": "Check the clamp."})) == "Your notes are saved for your next wake."
     assert hub.board.get("admin_notes") == "Check the clamp."
     assert tools.call("notes", json.dumps({"text": "x" * 2000})).startswith("Error: The notes have 2000 characters")

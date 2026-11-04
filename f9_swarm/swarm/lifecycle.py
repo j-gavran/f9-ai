@@ -43,6 +43,11 @@ class SwarmConfig:
     admin_wait_minutes: float = 20.0  # an item waits this long, so that one wake handles several
     admin_wakes_per_hour: int = 4
     admin_items: int = 10  # inbox items in the Admin's briefing, most important first; the rest wait
+    helper_per_hour: int = 20  # cases the helpers answer at most in an hour; the rest wait, by stakes
+    helper_batch: int = 5  # cases in one call of the helpers
+    helper_wait_minutes: float = 30.0  # a case no helper answered within this long goes to the Admin as it is
+    stall_hours: float = 2.0  # without a conclusion accepted for this long, the Admin decides: stop or continue
+    narrow_workers: int = 1  # work tasks at once in the narrow phase, while the swarm converges and reviews
 
     def __post_init__(self) -> None:
         if not isinstance(self.skip_hosts, list):
@@ -62,6 +67,14 @@ class SwarmConfig:
         self.admin_wait_minutes = float(self.admin_wait_minutes)
         self.admin_wakes_per_hour = int(self.admin_wakes_per_hour)
         self.admin_items = int(self.admin_items)
+        for name in ("helper_per_hour", "helper_batch", "narrow_workers"):
+            setattr(self, name, int(getattr(self, name)))
+            if getattr(self, name) < 1:
+                raise ValueError(f"swarm.{name} must be at least 1, got {getattr(self, name)}.")
+        self.helper_wait_minutes = float(self.helper_wait_minutes)
+        self.stall_hours = float(self.stall_hours)
+        if self.helper_wait_minutes <= 0 or self.stall_hours <= 0:
+            raise ValueError("swarm.helper_wait_minutes and swarm.stall_hours must be positive.")
         if self.admin_wait_minutes < 0 or self.admin_wakes_per_hour < 1 or self.admin_items < 1:
             raise ValueError(
                 "swarm.admin_wakes_per_hour and admin_items must be positive, admin_wait_minutes not negative."
@@ -102,6 +115,7 @@ def create(
     budget_gpu_hours: float,
     roster: dict[str, int] | None = None,
     admin_mode: str | None = None,
+    claude_only: bool = False,
 ) -> Path:
     """Make the directory and the board of a new swarm, with the Admin's and the viewer's tokens, and return it."""
     admin_mode = admin_mode or settings.admin_mode
@@ -120,6 +134,8 @@ def create(
             ("budget_gpu_hours", str(budget_gpu_hours)),
             ("roster", json.dumps(roster if roster is not None else settings.roster)),
             ("admin_mode", admin_mode),
+            ("claude_only", "1" if claude_only else ""),
+            ("phase", "wide"),
         ):
             board.set(key, value)
         for name, rank in (("admin", "admin"), ("viewer", "viewer")):
