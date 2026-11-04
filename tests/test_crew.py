@@ -1,0 +1,323 @@
+import json
+import threading
+import time
+from typing import ClassVar
+
+import pytest
+
+from f9_swarm.agents.model import Reply, ToolCall
+from f9_swarm.compute import hosts
+from f9_swarm.compute.hosts import HostState
+from f9_swarm.config import load_config
+from f9_swarm.swarm import crew as crew_module
+from f9_swarm.swarm import lifecycle, member
+from f9_swarm.swarm.board import BoardError
+from f9_swarm.swarm.client import HubClient
+from f9_swarm.swarm.hub import Hub
+from f9_swarm.swarm.powers import Actor, Forbidden
+
+ROLES = {
+    "worker": {"models": ["m", "claude"], "mode": "read", "task_tokens": 1000, "task_minutes": 30},
+    "reviewer": {"kind": "review", "models": ["small", "m"], "mode": "read"},
+    "scribe": {"kind": "summary", "models": ["small"], "mode": "none"},
+}
+
+
+class FakeProcess:
+    """Stand-in for the process of a task: records how it was started, and exits when told."""
+
+    started: ClassVar[list["FakeProcess"]] = []
+
+    def __init__(self, command, env, **kwargs):
+        self.command = command
+        self.env = env
+        self.code = None
+        FakeProcess.started.append(self)
+
+    def poll(self):
+        return self.code
+
+    def terminate(self):
+        self.code = -15
+
+    def kill(self):
+        self.code = -9
+
+    def wait(self, timeout=None):
+        return self.code
+
+
+@pytest.fixture
+def swarm(config_file, tmp_path, monkeypatch):
+    """Return a hub, not serving, with the roster spawned and the swarm running; task processes are fakes."""
+    FakeProcess.started = []
+    monkeypatch.setattr(crew_module.subprocess, "Popen", FakeProcess)
+    roster = {"worker": 2, "reviewer": 1, "scribe": 1}
+    path = config_file(roles=ROLES, swarm={"dir": str(tmp_path / "swarms"), "roster": roster, "claude_fallback": False})
+    config = load_config(path)
+    directory = lifecycle.create(config.swarm, "Find the NaN", tmp_path, 5.0, 10.0)
+    hub = Hub(config, directory, path)
+    hub.board.set("status", "running")
+    hub.set_goal(Actor("admin", "admin"), "Find the NaN")
+    for role, count in roster.items():
+        hub.crew.spawn(role, count)
+    yield hub
+    hub.board.close()
+
+
+def add_task(hub, title, priority=2, role="worker"):
+    return hub.add_task(Actor("admin", "admin"), {"title": title, "priority": priority, "role": role})
+
+
+def test_tasks_go_to_idle_agents_by_priority_within_the_free_slots(swarm):
+    low = add_task(swarm, "Low", priority=3)
+    normal = add_task(swarm, "Normal")
+    high = add_task(swarm, "High", priority=1)
+    started = swarm.crew.schedule()
+    assert started == [high, normal]  # model m has one slot on each of its two hosts
+    first = swarm.board.get_task(high)
+    assert (first["status"], first["assignee"], first["model"], first["attempts"]) == ("working", "worker-1", "m", 1)
+    assert swarm.board.actor("worker-1")["task"] == high
+    process = FakeProcess.started[0]
+    assert process.command[2:4] == ["f9_swarm.swarm.member", str(swarm.directory)]
+    assert process.env["F9_SWARM_TOKEN"] == swarm.board.token("worker-1")
+    assert swarm.board.get_task(low)["status"] == "open"
+    assert swarm.crew.schedule() == []  # no idle worker, no free slot
+
+
+def test_a_role_falls_back_to_claude_only_when_allowed(swarm):
+    for title in ("One", "Two"):
+        add_task(swarm, title)
+    swarm.crew.schedule()
+    swarm.crew.spawn("worker", 1)
+    third = add_task(swarm, "Three")
+    assert swarm.crew.schedule() == []
+    swarm.settings.claude_fallback = True
+    assert swarm.crew.schedule() == [third]
+    assert swarm.board.get_task(third)["model"] == "claude"
+
+
+def test_nothing_starts_while_the_swarm_is_paused(swarm):
+    add_task(swarm, "Wait")
+    swarm.board.set("status", "paused")
+    assert swarm.crew.schedule() == []
+
+
+def finish(hub, task_id, outcome="done", **fields):
+    task = hub.board.get_task(task_id)
+    actor = Actor(task["assignee"], "member")
+    data = {"task": task_id, "outcome": outcome, "title": fields.pop("title", "Clamp p"), "body": "Checked.", **fields}
+    return hub.crew.report(actor, data, hub.post)
+
+
+def test_a_conclusion_is_reviewed_by_another_model_family(swarm):
+    task = add_task(swarm, "Find where the loss becomes NaN")
+    swarm.crew.schedule()
+    report = finish(swarm, task)
+    assert report["status"] == "review"
+    conclusion = swarm.board.get_post(report["post"])
+    assert (conclusion["type"], conclusion["task"]) == ("conclusion", task)
+    review = [entry for entry in swarm.board.tasks() if entry["kind"] == "review"]
+    assert [(entry["role"], entry["post"]) for entry in review] == [("reviewer", conclusion["id"])]
+    assert swarm.crew.schedule() == [review[0]["id"]]
+    assert swarm.board.get_task(review[0]["id"])["model"] == "small"  # not m, the family of the author
+    # A second review must wait for small: m is free, but of the author's family.
+    other = add_task(swarm, "Second finding")
+    swarm.crew.schedule()
+    finish(swarm, other, title="Second")
+    swarm.crew.spawn("reviewer", 1)
+    assert swarm.crew.schedule() == []
+
+
+def test_reviews_endorse_challenge_or_flag(swarm):
+    task = add_task(swarm, "Find it")
+    swarm.crew.schedule()
+    conclusion = finish(swarm, task)["post"]
+    review = swarm.crew.schedule()[0]
+    with pytest.raises(BoardError, match="reports endorse, challenge, flag"):
+        swarm.crew.report(Actor("reviewer-1", "member"), {"task": review, "outcome": "done"}, swarm.post)
+    challenge = finish(swarm, review, "challenge", title="The test is missing")
+    post = swarm.board.get_post(challenge["post"])
+    assert (post["type"], post["review"], post["parent"]) == ("review", "challenge", conclusion)
+    assert swarm.board.get_post(conclusion)["verdict"] == "contested"
+    kinds = [item["kind"] for item in swarm.board.inbox("admin")]
+    assert "contested" in kinds
+
+
+def test_failed_and_blocked_tasks(swarm):
+    failing = add_task(swarm, "Hard one")
+    blocked = add_task(swarm, "Needs data")
+    swarm.crew.schedule()
+    assert finish(swarm, failing, "failed", title="No luck")["status"] == "failed"
+    assert swarm.board.get_post(swarm.board.get_task(failing)["result"])["title"].startswith("Could not finish #")
+    assert finish(swarm, blocked, "blocked", title="The data is on a dead disk")["status"] == "open"
+    task = swarm.board.get_task(blocked)
+    assert (task["status"], task["assignee"]) == ("open", None)
+    assert swarm.board.actor("worker-2")["task"] is None
+    assert [item["kind"] for item in swarm.board.inbox("admin")] == ["blocker"]
+
+
+def test_only_the_assignee_reports_and_beats(swarm):
+    task = add_task(swarm, "Mine")
+    swarm.crew.schedule()
+    with pytest.raises(Forbidden, match="worker-2 is not working on task"):
+        swarm.crew.heartbeat(Actor("worker-2", "member"), {"task": task})
+
+
+def test_heartbeats_meter_usage_bring_news_and_enforce_the_budget(swarm):
+    task = add_task(swarm, "Find it")
+    swarm.crew.schedule()
+    worker = Actor("worker-1", "member")
+    swarm.board.message("admin", "worker-1", "Look at losses.py first.")
+    swarm.post(Actor("worker-2", "member"), {"type": "question", "title": "@worker-1 is it the focal loss?"})
+    answer = swarm.crew.heartbeat(
+        worker, {"task": task, "turns": 1, "prompt_tokens": 300, "cached_tokens": 50, "completion_tokens": 100}
+    )
+    assert answer["stop"] is None
+    assert answer["messages"] == [
+        "[message from admin] Look at losses.py first.",
+        "[worker-2 mentions you in #2] @worker-1 is it the focal loss?",
+    ]
+    totals = {"task": task, "turns": 2, "prompt_tokens": 400, "cached_tokens": 50, "completion_tokens": 100}
+    assert swarm.crew.heartbeat(worker, totals)["messages"] == []  # heartbeats carry running totals
+    spend = swarm.board.spend()
+    local = next(row for row in spend["by_tier"] if row["tier"] == "local")
+    assert (local["input_tokens"], local["cached_tokens"], local["output_tokens"]) == (400, 50, 100)
+    answer = swarm.crew.heartbeat(worker, {"task": task, "turns": 3, "prompt_tokens": 900, "completion_tokens": 150})
+    assert answer["stop"] == "Your budget of 1000 tokens for this task is spent."
+
+
+def test_a_loop_is_warned_once_then_stopped(swarm):
+    task = add_task(swarm, "Loop")
+    swarm.crew.schedule()
+    worker = Actor("worker-1", "member")
+    call = 'grep({"pattern": "x"})'
+    answer = swarm.crew.heartbeat(worker, {"task": task, "calls": [call] * 3})
+    assert answer["messages"][-1].startswith("[hub] You made the same tool call 3 times in a row.")
+    assert not any(
+        line.startswith("[hub]")
+        for line in swarm.crew.heartbeat(worker, {"task": task, "calls": [call] * 4})["messages"]
+    )
+    assert (
+        swarm.crew.heartbeat(worker, {"task": task, "calls": [call] * 5})["stop"]
+        == "You made the same tool call 5 times in a row."
+    )
+    assert swarm.board.events("worker-1")[0]["kind"] == "loop"
+
+
+def test_a_dead_process_is_retried_then_the_task_fails(swarm):
+    task = add_task(swarm, "Crashes")
+    swarm.crew.schedule()
+    FakeProcess.started[-1].code = 1
+    swarm.crew.check()
+    assert (swarm.board.get_task(task)["status"], swarm.board.actor("worker-1")["task"]) == ("open", None)
+    swarm.crew.schedule()
+    FakeProcess.started[-1].code = 1
+    swarm.crew.check()
+    assert swarm.board.get_task(task)["status"] == "failed"
+    assert swarm.board.inbox("admin")[0]["kind"] == "failed"
+    assert [event["kind"] for event in swarm.board.events()] == ["fail", "retry"]
+
+
+def test_a_task_without_signs_of_life_is_given_up(swarm):
+    task = add_task(swarm, "Hangs")
+    swarm.crew.schedule()
+    swarm.board.update_task(task, heartbeat=time.time() - 3600)
+    swarm.crew.check()
+    assert FakeProcess.started[-1].code == -9
+    assert swarm.board.get_task(task)["status"] == "open"
+
+
+def test_threads_are_summarized_every_three_posts(swarm):
+    worker = Actor("worker-1", "member")
+    root = swarm.post(worker, {"type": "finding", "title": "Loss is NaN"})
+    swarm.post(worker, {"type": "finding", "title": "Only after epoch 3", "reply_to": root})
+    assert not [task for task in swarm.board.tasks() if task["kind"] == "summary"]
+    swarm.post(worker, {"type": "question", "title": "fp32 too?", "reply_to": root})
+    summaries = [task for task in swarm.board.tasks() if task["kind"] == "summary"]
+    assert [(task["role"], task["post"]) for task in summaries] == [("scribe", root)]
+    swarm.post(worker, {"type": "finding", "title": "Yes", "reply_to": root})
+    assert len([task for task in swarm.board.tasks() if task["kind"] == "summary"]) == 1  # one at a time
+    started = swarm.crew.schedule()
+    assert summaries[0]["id"] in started
+    swarm.crew.report(
+        Actor("scribe-1", "member"),
+        {"task": summaries[0]["id"], "outcome": "done", "body": "NaN from epoch 3, in fp32 too."},
+        swarm.post,
+    )
+    assert swarm.board.get_post(root)["summary"] == "NaN from epoch 3, in fp32 too."
+    assert swarm.board.get_post(root)["summarized"] == 4
+
+
+def test_the_digest_has_the_goal_related_posts_and_the_work_of_others(swarm):
+    worker = Actor("worker-2", "member")
+    related = swarm.post(worker, {"type": "finding", "title": "The focal loss takes log(p) without a floor"})
+    swarm.post(worker, {"type": "finding", "title": "The GPU fan is loud"})
+    first = add_task(swarm, "Fix the focal loss")
+    add_task(swarm, "Check the loader")
+    swarm.crew.schedule()
+    digest = swarm.crew.digest(Actor("worker-1", "member"), first)
+    assert digest.startswith("Goal of the swarm: Find the NaN")
+    assert f"#{related} [finding] The focal loss takes log(p) without a floor" in digest
+    assert "fan" not in digest.split("Related posts")[1].split("Active threads")[0]
+    assert "Check the loader (worker-2)" in digest
+
+
+class ScriptedModel:
+    """A model that searches the board, reports, then replies, as a worker would."""
+
+    n_ctx = 32768
+
+    def __init__(self):
+        self.turn = 0
+
+    def chat(self, messages, tools):
+        self.turn += 1
+        if self.turn == 1:
+            return Reply(
+                tool_calls=[ToolCall("c1", "board_search", '{"query": "focal"}')],
+                prompt_tokens=500,
+                completion_tokens=20,
+            )
+        if self.turn == 2:
+            report = {"outcome": "done", "title": "Clamp p before the log", "body": "log(0) at epoch 3.", "refs": [2]}
+            return Reply(
+                tool_calls=[ToolCall("c2", "report", json.dumps(report))], prompt_tokens=600, completion_tokens=40
+            )
+        return Reply(content="Reported the clamp.", prompt_tokens=700, completion_tokens=5)
+
+
+def test_a_member_does_its_task_end_to_end(swarm, monkeypatch):
+    monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: HostState(error="no ssh in tests"))
+    monkeypatch.setattr(member, "connect", lambda *args: ScriptedModel())
+    server_thread = threading.Thread(target=swarm.run, daemon=True)
+    swarm.board.set("status", "running")
+    server_thread.start()
+    deadline = time.monotonic() + 5
+    while not (swarm.directory / "hub.json").exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    try:
+        swarm.post(Actor("worker-2", "member"), {"type": "finding", "title": "The focal loss underflows"})
+        task = add_task(swarm, "Find where the loss becomes NaN")
+        deadline = time.monotonic() + 5
+        while swarm.board.get_task(task)["status"] != "working" and time.monotonic() < deadline:
+            time.sleep(0.05)  # the hub's loop schedules it, with a fake process
+        agent = swarm.board.get_task(task)["assignee"]
+        client = HubClient(json.loads((swarm.directory / "hub.json").read_text())["port"], swarm.board.token(agent))
+        assert member.work(swarm.config, swarm.directory, client, task, "m") == 0
+        done = swarm.board.get_task(task)
+        assert done["status"] == "review"
+        conclusion = swarm.board.get_post(done["result"])
+        assert (conclusion["type"], conclusion["title"], conclusion["refs"]) == (
+            "conclusion",
+            "Clamp p before the log",
+            [2],
+        )
+        assert done["turns"] == 3 and done["tokens"] > 0
+        run = json.loads((swarm.directory / "runs" / f"{done['run']}.json").read_text())
+        assert run["messages"][0]["content"].startswith(f"You are {agent}, a worker in a swarm")
+        assert "Goal of the swarm: Find the NaN" in run["messages"][0]["content"]
+        assert "#2 [finding] The focal loss underflows" in run["messages"][3]["content"]  # the board_search result
+    finally:
+        swarm.stop()
+        server_thread.join(timeout=15)

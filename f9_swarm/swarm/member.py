@@ -162,7 +162,8 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
     tools = SwarmTools(workdir, role.mode, config.tools, client, task)
     settings = dataclasses.replace(config.agent, max_turns=role.max_turns, mode=role.mode)
     chat = connect(config, role, model_name, run, store)
-    final = Agent(run, chat, tools, store, settings, before_turn=heartbeat(client, task_id)).execute()
+    beat = heartbeat(client, task_id)
+    final = Agent(run, chat, tools, store, settings, before_turn=beat).execute()
     if tools.reported is None:
         # The model ended without the report tool: its last reply is the report.
         title = next((line for line in final.splitlines() if line.strip()), "Report").strip()[:100]
@@ -178,6 +179,7 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
         else:
             fields = {"outcome": "done", "title": "Summary", "body": final[:500]}
         tools.reported = client.post("/api/report", {**fields, "task": task_id})["post"]
+    beat(run)  # a heartbeat comes before each turn, this one meters the last
     if branch is not None:
         made = commit(workdir, task, agent["name"])
         if made is not None:

@@ -241,16 +241,19 @@ class Crew:
 
     # What a working agent hears from the hub.
 
-    def own_task(self, actor: Actor, task_id: Any) -> dict[str, Any]:
-        """Return the task `task_id`, which `actor` must be working on."""
+    def own_task(self, actor: Actor, task_id: Any, working: bool = True) -> dict[str, Any]:
+        """Return the task `task_id` of `actor`, which must still be working on it if `working`."""
         task = self.board.get_task(int(task_id))
-        if task is None or task["assignee"] != actor.name or task["status"] != "working":
+        if task is None or task["assignee"] != actor.name or (working and task["status"] != "working"):
             raise Forbidden(f"{actor.name} is not working on task {task_id}.")
         return task
 
     def heartbeat(self, actor: Actor, data: dict[str, Any]) -> dict[str, Any]:
-        """Record a working agent's progress and answer with its news, and whether it must stop."""
-        task = self.own_task(actor, data.get("task"))
+        """Record a working agent's progress and answer with its news, and whether it must stop.
+
+        An agent that already reported still beats once, before its closing reply, to meter it.
+        """
+        task = self.own_task(actor, data.get("task"), working=False)
         role = self.role_of(actor.name)
         prompt_tokens = int(data.get("prompt_tokens") or 0)
         cached_tokens = int(data.get("cached_tokens") or 0)
@@ -271,6 +274,8 @@ class Crew:
             task["id"], heartbeat=time.time(), turns=int(data.get("turns") or 0), tokens=tokens, usd=dollars,
             calls=calls, run=str(data.get("run") or task["run"] or ""),
         )  # fmt: skip
+        if task["status"] != "working":
+            return {"messages": [], "stop": None}
         news = self.board.news(actor.name)
         minutes = (time.time() - (task["started"] or time.time())) / 60
         stop = None
