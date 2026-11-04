@@ -6,18 +6,12 @@ import threading
 
 import httpx
 import pytest
-import yaml
 
-from local_agents import hosts
-from local_agents.config import load_config
-from local_agents.hosts import GpuInfo, Host, HostState, SlotState
-from local_agents.monitor import Monitor, MonitorConfig, MonitorServer
-from local_agents.runs import Run, RunStore
-
-CONFIG = {
-    "server": {"binary": "/opt/llama-server", "model": "/m.gguf", "args": []},
-    "hosts": [{"name": "a", "ssh": "a.example"}],
-}
+from f9_swarm.agents.runs import Run, RunStore
+from f9_swarm.compute import hosts
+from f9_swarm.compute.hosts import GpuInfo, Host, HostState, ServerState, SlotState
+from f9_swarm.config import load_config
+from f9_swarm.web.monitor import Monitor, MonitorConfig, MonitorServer
 
 
 def make_run(store: RunStore, run_id: str, status: str, pid: int = 0) -> Run:
@@ -46,28 +40,20 @@ def make_run(store: RunStore, run_id: str, status: str, pid: int = 0) -> Run:
 
 
 @pytest.fixture
-def monitor(tmp_path, monkeypatch):
+def monitor(config_file, monkeypatch):
     probes = []
 
     def probe(host: Host, with_log: bool = False) -> HostState:
         probes.append((host.name, with_log))
         slots = [SlotState(0, True, 5, 131072, 900, 900, 0, 40)]
         log = ["server log line"] if with_log else []
-        return HostState(
-            healthy=True,
-            gpus=[GpuInfo(0, "RTX", 900, 24564, 7)],
-            logged_in=["anja"],
-            clients=["jang"],
-            slots=slots,
-            log=log,
-        )
+        server = ServerState(healthy=True, model="m", clients=["jang"], slots=slots, log=log)
+        return HostState(servers={"m": server}, gpus=[GpuInfo(0, "RTX", 900, 24564, 7)], logged_in=["anja"])
 
     monkeypatch.setattr(hosts.Host, "probe", probe)
-    path = tmp_path / "config.yaml"
-    path.write_text(yaml.safe_dump({**CONFIG, "state_dir": str(tmp_path / "state")}))
-    config = load_config(path)
+    config = load_config(config_file())
     store = RunStore(config.state_dir / "runs")
-    host_list = [Host(config.hosts[0], config.ssh_options, config.state_dir)]
+    host_list = config.make_hosts()[:1]
     monitor = Monitor(host_list, store, MonitorConfig(port=0, runs_refresh=2, hosts_refresh=60))
     server = MonitorServer(("127.0.0.1", 0), monitor)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -90,7 +76,7 @@ def test_every_request_needs_the_token(monitor):
     assert get(monitor, "/api/runs", auth="")[0] == 403
     status, body = get(monitor, "/")
     assert status == 200
-    assert b"<title>Local agents</title>" in body
+    assert b"<title>F9 swarm</title>" in body
     assert b"{{" not in body
     assert b"const RUNS_EVERY = 2.0 * 1000;" in body
 
@@ -142,15 +128,16 @@ def test_hosts_are_probed_once_per_refresh_interval(monitor):
     assert report[0]["usable"] is True
     assert report[0]["gpus"][0]["utilization"] == 7
     assert report[0]["logged_in"] == ["anja"]
+    assert [(server["name"], server["port"], server["in_use"]) for server in report[0]["servers"]] == [("m", 8080, 1)]
 
 
 def test_host_panel_shows_activity_and_log(monitor):
     status, body = get(monitor, "/api/hosts/a")
-    host = json.loads(body)
+    server = json.loads(body)["servers"][0]
     assert status == 200
-    assert host["slot_activity"] == ["generating, 40 tokens so far, after a 900-token prompt"]
-    assert host["clients"] == ["jang"]
-    assert host["log"] == ["server log line"]
+    assert server["slot_activity"] == ["generating, 40 tokens so far, after a 900-token prompt"]
+    assert server["clients"] == ["jang"]
+    assert server["log"] == ["server log line"]
     get(monitor, "/api/hosts/a")  # within host_refresh, served from the cache
     assert monitor.probes == [("a", True)]
     assert get(monitor, "/api/hosts/nope")[0] == 404

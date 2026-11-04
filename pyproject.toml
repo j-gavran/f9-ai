@@ -1,7 +1,7 @@
 [project]
-name = "local-agents"
+name = "f9-swarm"
 version = "0.1.0"
-description = "Run a locally served LLM as a tool-using sub-agent"
+description = "A swarm of locally served LLM agents working toward one goal, on the group's GPU pcs"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
@@ -11,7 +11,7 @@ dependencies = [
 ]
 
 [project.scripts]
-local-agent = "local_agents.cli:main"
+f9-swarm = "f9_swarm.cli.main:main"
 
 [dependency-groups]
 dev = [
@@ -20,16 +20,24 @@ dev = [
     "ruff>=0.8",
     "types-pyyaml>=6.0",
 ]
+docs = [
+    "mkdocs-glightbox==0.5.2",
+    "mkdocstrings[python]==1.0.7",
+    "zensical==0.0.29",
+]
 
 [build-system]
 requires = ["uv_build>=0.12,<0.13"]
 build-backend = "uv_build"
 
+[tool.uv.build-backend]
+module-root = ""  # the package is f9_swarm/ at the root, with no src/
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
 [tool.ruff]
-src = ["src"]
+src = ["."]
 target-version = "py313"  # must not exceed the `requires-python` floor
 line-length = 120
 

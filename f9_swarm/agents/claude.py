@@ -1,0 +1,262 @@
+"""Run a task as a headless Claude Code session, for work given to a Claude model.
+
+The session runs with the user's Claude Code login, so no API key is needed. Its file tools are confined
+to the working directory, it loads no settings files or MCP servers, and anything that would need a
+permission prompt is refused.
+"""
+
+import json
+import os
+import signal
+import subprocess
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from f9_swarm.agents.agent import DELEGATED, REPORT, Directive
+from f9_swarm.agents.runs import Run, RunStore
+from f9_swarm.log import logger
+
+# The Claude Code tools of each permission mode, the counterparts of `tools.MODE_TOOLS`.
+CLAUDE_TOOLS = {
+    "none": [],
+    "read": ["Read", "Glob", "Grep"],
+    "write": ["Read", "Glob", "Grep", "Edit", "Write"],
+    "full": ["Read", "Glob", "Grep", "Edit", "Write", "Bash"],
+}
+REFUSED = ["Bash(git push *)", "Bash(sudo *)"]  # a speed bump, as the bash guard of the local tools
+EFFORTS = ("low", "medium", "high", "xhigh", "max")  # what `claude --effort` takes
+
+
+@dataclass
+class ClaudeModel:
+    """A Claude model, from the `models` section of the config. Prices are dollars per million tokens."""
+
+    name: str
+    family: str
+    id: str  # the model id, such as the one `claude --model` takes
+    input_usd: float = 0.0
+    output_usd: float = 0.0
+    cache_read_usd: float = 0.0
+    effort: str | None = None  # its default effort, when the role sets none
+    backend: str = "claude"
+
+    def __post_init__(self) -> None:
+        self.name = str(self.name)
+        self.family = str(self.family)
+        self.id = str(self.id)
+        self.input_usd = float(self.input_usd)
+        self.output_usd = float(self.output_usd)
+        self.cache_read_usd = float(self.cache_read_usd)
+        if not self.family or not self.id:
+            raise ValueError(f"models.{self.name}.family and id must be set.")
+        self.effort = None if self.effort is None else str(self.effort)
+        if self.effort is not None and self.effort not in EFFORTS:
+            raise ValueError(f"models.{self.name}.effort '{self.effort}' is not one of {', '.join(EFFORTS)}.")
+
+
+@dataclass
+class ClaudeConfig:
+    """How Claude Code sessions run, from the `claude` section of the config."""
+
+    command: str = "claude"
+    budget_usd: float = 1.0  # most one session may spend, Claude Code stops it there
+
+    def __post_init__(self) -> None:
+        self.command = str(self.command)
+        self.budget_usd = float(self.budget_usd)
+        if self.budget_usd <= 0:
+            raise ValueError(f"claude.budget_usd must be positive, got {self.budget_usd}.")
+
+
+@dataclass
+class SessionOptions:
+    """What a session gets besides its mode: its instructions, and MCP tools such as the board's."""
+
+    instructions: str = f"{DELEGATED}\n\nFinishing\n{REPORT}"  # appended to Claude Code's system prompt
+    mcp_config: Path | None = None  # a JSON file of MCP servers, the only ones the session may use
+    mcp_tools: list[str] = field(default_factory=list)  # the MCP tools it may call, such as mcp__swarm__post
+
+
+def session_command(
+    config: ClaudeConfig, model: ClaudeModel, mode: str, effort: str | None, options: SessionOptions | None = None
+) -> list[str]:
+    """Return the `claude` command line of a headless session in permission `mode`."""
+    options = options or SessionOptions()
+    tools = ",".join(CLAUDE_TOOLS[mode])
+    allowed = ",".join([*CLAUDE_TOOLS[mode], *options.mcp_tools])
+    command = [
+        config.command, "-p",
+        "--model", model.id,
+        "--output-format", "stream-json", "--verbose",
+        "--restricted", "--strict-mcp-config", "--no-session-persistence",
+        "--tools", tools,
+        "--permission-prompts", "none",
+        "--max-budget-usd", f"{config.budget_usd:g}",
+        "--append-system-prompt", options.instructions,
+    ]  # fmt: skip
+    if options.mcp_config is not None:
+        command += ["--mcp-config", str(options.mcp_config)]
+    if allowed:
+        command += ["--allowedTools", allowed, "--disallowedTools", *REFUSED]
+    if effort:
+        command += ["--effort", effort]
+    return command
+
+
+def _text(content: Any) -> str:
+    """Return the text of a tool result, which is a string or a list of text blocks."""
+    if isinstance(content, str):
+        return content
+    parts = []
+    for block in content or []:
+        if isinstance(block, dict) and block.get("type") == "text":
+            parts.append(str(block.get("text", "")))
+    return "\n".join(parts)
+
+
+class ClaudeSession:
+    """Run one task as a headless Claude Code session and keep its transcript in the run record."""
+
+    def __init__(
+        self,
+        config: ClaudeConfig,
+        model: ClaudeModel,
+        effort: str | None = None,
+        options: SessionOptions | None = None,
+        before_turn: Callable[[Run], Directive] | None = None,
+    ) -> None:
+        self.config = config
+        self.model = model
+        self.effort = effort
+        self.options = options or SessionOptions()
+        self.before_turn = before_turn  # asked at every new turn; it can stop the session, not talk to it
+
+    def execute(self, run: Run, store: RunStore) -> str:
+        """Run the session for the last user message of `run` and return its final report."""
+        start = time.monotonic()
+        command = session_command(self.config, self.model, run.mode, self.effort, self.options)
+        task = str(run.messages[-1]["content"])
+        logger.debug(f"Starting {self.model.name}: {' '.join(command[:4])} ...")
+        # A new session lets an interrupt stop Claude Code and whatever it runs.
+        process = subprocess.Popen(
+            [*command, task],
+            cwd=run.workdir,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        result: dict[str, Any] | None = None
+        stopped: str | None = None
+        try:
+            if process.stdout is None:
+                raise RuntimeError("Claude Code has no output stream.")
+            for line in process.stdout:
+                event = self._event(line)
+                if event is None:
+                    continue
+                if event.get("type") == "result":
+                    result = event
+                    continue
+                turns = run.turns
+                self._record(run, event)
+                store.save(run)
+                if self.before_turn is not None and run.turns > turns:
+                    stopped = self.before_turn(run).stop
+                    if stopped is not None:
+                        logger.info(f"Stopping: {stopped}")
+                        os.killpg(process.pid, signal.SIGTERM)
+                        break
+            process.wait()
+        except BaseException:
+            os.killpg(process.pid, signal.SIGTERM)
+            process.wait()
+            raise
+        run.elapsed_s = round(run.elapsed_s + time.monotonic() - start, 1)
+        if stopped is not None:
+            # A stopped session ends without its result: the last text it wrote is its report.
+            run.status = "stopped"
+            for message in reversed(run.messages):
+                if message["role"] == "assistant" and message["content"]:
+                    run.final = f"Stopped: {stopped}\n\n{message['content']}"
+                    break
+            else:
+                run.final = f"Stopped: {stopped}"
+            store.save(run)
+            return run.final
+        if result is None:
+            stderr = process.stderr.read().strip() if process.stderr else ""
+            raise RuntimeError(f"Claude Code exited with code {process.returncode}: {stderr[-500:] or 'no result'}")
+        self._finish(run, result)
+        store.save(run)
+        if run.status == "error":
+            raise RuntimeError(run.error)
+        return run.final or ""
+
+    @staticmethod
+    def _event(line: str) -> dict[str, Any] | None:
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            return None
+        return event if isinstance(event, dict) else None
+
+    def _record(self, run: Run, event: dict[str, Any]) -> None:
+        """Add a stream event to the transcript, in the shape the local agent loop writes."""
+        message = event.get("message") or {}
+        if event.get("type") == "assistant":
+            text = []
+            calls = []
+            for block in message.get("content") or []:
+                if block.get("type") == "text":
+                    text.append(block.get("text", ""))
+                elif block.get("type") == "tool_use":
+                    arguments = json.dumps(block.get("input") or {}, ensure_ascii=False)
+                    calls.append(
+                        {
+                            "id": block["id"],
+                            "type": "function",
+                            "function": {"name": block["name"], "arguments": arguments},
+                        }
+                    )
+            last = run.messages[-1]
+            # Claude Code streams one event per content block of a turn, all with the turn's message id.
+            if last["role"] == "assistant" and last.get("id") == message.get("id"):
+                last["content"] = "\n".join(filter(None, [last["content"], *text]))
+                last.setdefault("tool_calls", []).extend(calls)
+            else:
+                entry: dict[str, Any] = {"role": "assistant", "id": message.get("id"), "content": "\n".join(text)}
+                if calls:
+                    entry["tool_calls"] = calls
+                run.messages.append(entry)
+                run.turns += 1
+            run.tool_calls += len(calls)
+            if calls:
+                logger.info(f"turn {run.turns}: {', '.join(call['function']['name'] for call in calls)}")
+        elif event.get("type") == "user":
+            for block in message.get("content") or []:
+                if isinstance(block, dict) and block.get("type") == "tool_result":
+                    output = _text(block.get("content"))
+                    if block.get("is_error"):
+                        output = f"Error: {output}"
+                    run.messages.append({"role": "tool", "tool_call_id": block.get("tool_use_id"), "content": output})
+
+    def _finish(self, run: Run, result: dict[str, Any]) -> None:
+        usage = result.get("usage") or {}
+        run.prompt_tokens += int(usage.get("input_tokens") or 0) + int(usage.get("cache_creation_input_tokens") or 0)
+        run.cached_tokens += int(usage.get("cache_read_input_tokens") or 0)
+        run.completion_tokens += int(usage.get("output_tokens") or 0)
+        run.cost_usd = round(run.cost_usd + float(result.get("total_cost_usd") or 0.0), 6)
+        final = str(result.get("result") or "")
+        if result.get("is_error") or result.get("subtype") != "success":
+            run.status = "error"
+            run.error = f"Claude Code ended with {result.get('subtype')}: {final[:500]}"
+        else:
+            run.status = "done"
+        run.final = final
+        if not run.messages or run.messages[-1]["role"] != "assistant" or run.messages[-1]["content"] != final:
+            run.messages.append({"role": "assistant", "content": final})

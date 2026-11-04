@@ -1,33 +1,36 @@
-# local-agents
+# f9-swarm
 
-Harness that runs a locally served LLM as a tool-using sub-agent for the F9 group. `local-agent` picks a
-GPU pc from `config.yaml`, starts the model server there on demand, reaches it through an ssh tunnel, runs
-the tools the model calls on the local machine and returns the model's final report. The server stops by
-itself when idle or when someone else needs the GPU. `--check` and `--monitor` (a live web page) show the
-hosts and the runs. Other people's assistants use it through
-`instructions/local_agents.md`. Today the model is Qwen3.8-27B served by llama.cpp from ceph. That is
-configuration, not design: nothing in the code may depend on the model.
+F9 Swarm runs locally served LLMs as tool-using agents for the F9 group, and is growing into a swarm of
+agents that work toward one goal under a Claude Admin: the design is in `docs/swarm/design.md`, the cost plan in
+`docs/swarm/cost-plan.md`. `f9-swarm` picks a GPU pc for a model from `config.yaml`, starts its server there on
+demand, reaches it through an ssh tunnel, runs the tools the model calls on the local machine and returns
+the model's final report. A Claude model runs instead as a headless Claude Code session. A server stops by
+itself when idle or when someone else needs the GPU. `check` and `monitor` (a live web page) show the
+hosts and the runs. Other people's assistants use it through `instructions/f9_swarm.md`. Which models
+run, and which role each plays, is configuration, not design: nothing in the code may depend on a model.
 
 These guidelines trade speed for caution. For a trivial task, use judgment. Every rule is a
 default, not a goal.
 
 ## Setup
 
-Run everything through `uv` from the repo root: `uv sync` once, then `uv run local-agent ...`.
-Usage, flags and the design are in `README.md`, every setting is in `config.yaml`.
+Run everything through `uv` from the repo root: `uv sync` once, then `uv run f9-swarm ...`.
+Usage, commands and the design are in `docs/` (built with Zensical, see `docs/develop/docs.md`),
+every setting is in `config.yaml`.
 
-- The shared install is this checkout on `/ceph/grid/home/atlas/jang/local_llm/local-agents`, and
-  everyone runs `/ceph/grid/home/atlas/jang/local_llm/bin/local-agent`. A change here is live for all
+- The shared install is this checkout on `/ceph/grid/home/atlas/jang/local_llm/f9-swarm`, and
+  everyone runs `/ceph/grid/home/atlas/jang/local_llm/bin/f9-swarm`. A change here is live for all
   users at once, so run the checks before saving. After a dependency change, rebuild the shared venv
   with `uv sync --python /usr/bin/python3.14`.
-- ssh to the GPU pcs needs a valid Kerberos ticket (`klist`). `uv run local-agent --hosts` shows the
+- ssh to the GPU pcs needs a valid Kerberos ticket (`klist`). `uv run f9-swarm hosts` shows the
   state of every pc.
-- The GPU pcs are colleagues' workstations. Live tests start a 22 GB server there: keep them short,
-  and stop your server with `--stop` afterwards.
+- The GPU pcs are colleagues' workstations. Live tests start servers of up to 23 GB there: keep them
+  short, and stop your servers with `server stop` afterwards. Runs on a Claude model cost money, keep their
+  tests to a single small task.
 - The server on f9pc12 was started by hand and also serves the `@f9service review` merge request bot.
   Do not stop, restart or reconfigure it without asking.
-- Run transcripts are in `~/.local/state/local-agents/runs/<id>.json`. Read them to see what the model
-  actually did. The supervisor log is `/tmp/local-agents-$USER/server-8080.log` on each pc.
+- Run transcripts are in `~/.local/state/f9-swarm/runs/<id>.json`. Read them to see what the model
+  actually did. The supervisor log is `/tmp/f9-swarm-$USER/server-<port>.log` on each pc, one per model.
 
 ## 1. Think before coding
 
@@ -83,14 +86,16 @@ A strong check lets you work alone. "Make it work" needs constant clarification.
 
 ## Style
 
+- Each component has its own folder in `f9_swarm/`: `agents/`, `compute/`, `swarm/`, `web/` and `cli/`.
+  There is no `src/`.
 - Prefer OOP for stateful components: keep state and the logic that uses it in one class
-  (`Host`, `Tunnel`, `ModelClient`, `Tools`, `Agent`, `RunStore`). Stateless helpers stay plain functions. Split
-  classes across files rather than piling them into one.
+  (`Host`, `Tunnel`, `ModelClient`, `Tools`, `Agent`, `RunStore`, `Hub`, `Board`, `Crew`). Stateless helpers
+  stay plain functions. Split classes across files rather than piling them into one.
 - Keep it model-agnostic: no model names in code, prompts or identifiers. Server-specific extras
   (llama.cpp `timings`, `meta.n_ctx`, `chat_template_kwargs`) are optional, never required.
 - Annotate every function. Use `list[int]` and `X | None`, never `List` or `Optional`.
 - Absolute imports only. `from __future__ import annotations` only for a forward reference.
-- Log with `from local_agents.log import logger` and f-strings: `logger.info(f"...")`. Output meant
+- Log with `from f9_swarm.log import logger` and f-strings: `logger.info(f"...")`. Output meant
   for the user goes through `sys.stdout.write`, never `print`.
 - Explicit `for` loops once a comprehension needs arithmetic, nesting or a condition. No clever
   one-liners like `next(iter(x.values()))`.
@@ -121,20 +126,21 @@ A strong check lets you work alone. "Make it work" needs constant clarification.
   symlinks, CRLF files, an empty or cut-off model reply, the turn limit, a resumed run.
 - New tests go in `tests/`. Agent-loop tests use a fake model (`FakeModel` in `tests/test_agent.py`)
   and need no server.
-- Document in `README.md` what a user can see: new or changed behaviour, flags, commands and
-  config keys. When the command line or the behaviour other assistants rely on changes, update
-  `instructions/local_agents.md` too. Say what it does, why it is needed and how to use it, in short, plain
-  sentences for a first-time reader. Internal changes need no docs unless they make existing docs wrong.
+- Document in `docs/` what a user can see: new or changed behaviour, commands, options and config
+  keys (`docs/start/commands.md`, `docs/start/config.md`). Keep `README.md` to the quick start. When the
+  command line or the behaviour other assistants rely on changes, update `instructions/f9_swarm.md` too.
+  Say what it does, why it is needed and how to use it, in short, plain sentences for a first-time
+  reader. Internal changes need no docs unless they make existing docs wrong.
 
 Check in proportion to the change:
 
-- Python: `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy src tests` and the
+- Python: `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy f9_swarm tests` and the
   relevant `uv run pytest` pass. Run the narrowest tests first, then widen.
 - The agent loop, the model client, the tunnel or the host handling: also a live run, for example
-  `--hosts` and a small fix-and-test task in a scratch directory with `-m full`. Changes
-  to `remote.py` need a real start on a pc with a free GPU (`--start`, then `--stop`). This needs a
+  `hosts` and a small fix-and-test task in a scratch directory with `run -m full`. Changes
+  to `remote.py` need a real start on a pc with a free GPU (`server start`, then `server stop`). This needs a
   Kerberos ticket.
-- Docs only: reread the rendered Markdown.
+- Docs: `uv sync --group docs && uv run zensical build` builds without warnings, and reread the pages.
 - Never claim a pass you did not see. If a check could not run (no ticket, server down or busy), say
   why.
 

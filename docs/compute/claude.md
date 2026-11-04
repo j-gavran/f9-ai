@@ -1,0 +1,41 @@
+# Claude Models
+
+A model with `backend: claude` runs a task as a headless Claude Code session instead of a local agent
+loop. It needs no API key: the session uses your Claude Code login.
+
+```bash
+f9-swarm run --model haiku -C ~/proj "Review the diff of this branch against main"
+```
+
+## What the session may do
+
+`f9-swarm` starts `claude -p` in the working directory with:
+
+| Flag | Why |
+|---|---|
+| `--tools` and `--allowedTools` | only the Claude Code tools of the run's mode: `Read`, `Glob`, `Grep`, then `Edit` and `Write`, then `Bash` |
+| `--disallowedTools "Bash(git push *)" "Bash(sudo *)"` | the same speed bump as the bash guard of the local tools |
+| `--permission-prompts none` | anything that would need a permission prompt is refused |
+| `--restricted` | no settings files, and the file tools stay inside the working directory |
+| `--strict-mcp-config` | no MCP servers |
+| `--no-session-persistence` | the session does not appear in your Claude Code history |
+| `--max-budget-usd` | the most the session may spend, from `claude.budget_usd` |
+| `--effort` | the run's reasoning effort |
+
+The session gets the same instructions as a local agent: work alone, and end with a self-contained final
+report.
+
+## What is recorded
+
+The session streams its events, and `f9-swarm` writes them into the run transcript in the same shape as a
+local run: each turn with its text and tool calls, each tool output, and the final report. The run
+records the prompt tokens, the cached tokens, the output tokens and the cost Claude Code reports.
+
+## Costs
+
+Claude models cost money, unlike the local ones. The prices in the config are for the cost meter; the
+cost of a run is what Claude Code reports. Use a Claude model when the user asks for it, and prefer the
+local models otherwise. See the [cost plan](../swarm/cost-plan.md) for how the swarm keeps its Claude
+spend low.
+
+A run on a Claude model cannot be resumed: start a new one, with the earlier report in the task.

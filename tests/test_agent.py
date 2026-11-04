@@ -3,10 +3,10 @@ from pathlib import Path
 
 import pytest
 
-from local_agents.agent import ELIDED, TURN_LIMIT, Agent, AgentConfig, compact, preview, system_prompt
-from local_agents.model import Reply, ToolCall
-from local_agents.runs import Run, RunStore
-from local_agents.tools import Tools
+from f9_swarm.agents.agent import ELIDED, TURN_LIMIT, Agent, AgentConfig, Directive, compact, preview, system_prompt
+from f9_swarm.agents.model import Reply, ToolCall
+from f9_swarm.agents.runs import Run, RunStore
+from f9_swarm.agents.tools import Tools
 
 
 class FakeModel:
@@ -149,9 +149,52 @@ def test_a_resumed_run_gets_its_turns_counted_from_where_it_is(tmp_path, store):
     assert (run.turns, run.max_turns) == (2, 6)
 
 
-def test_runs_saved_with_steps_still_load(tmp_path, store):
-    old = {"id": "20261104-1-old", "created": "", "mode": "read", "workdir": "/w", "messages": [], "steps": 7}
-    store.directory.mkdir(parents=True)
-    (store.directory / "20261104-1-old.json").write_text(json.dumps({**old, "status": "max_steps"}))
-    run = store.load("20261104-1-old")
-    assert (run.turns, run.status) == (7, "max_turns")
+def test_cached_prompt_tokens_are_counted_apart(tmp_path, store):
+    replies = [
+        Reply(tool_calls=[ToolCall("c1", "list_dir", "{}")], prompt_tokens=1000, cached_tokens=0),
+        Reply(content="Done.", prompt_tokens=1200, cached_tokens=1000, completion_tokens=30),
+    ]
+    run = new_run(tmp_path)
+    Agent(run, FakeModel(replies), Tools(tmp_path, "read"), store, AgentConfig(max_turns=5)).execute()
+    assert (run.prompt_tokens, run.cached_tokens, run.completion_tokens) == (1200, 1000, 30)
+
+
+def test_the_swarm_can_send_messages_and_stop_a_run(tmp_path, store):
+    seen: list[int] = []
+
+    def before_turn(run):
+        seen.append(run.turns)
+        if run.turns == 1:
+            return Directive(messages=["[worker-2] The clamp is in losses.py."])
+        if run.turns == 2:
+            return Directive(stop="Your token budget is spent.")
+        return Directive()
+
+    replies = [
+        Reply(tool_calls=[ToolCall("c1", "list_dir", "{}")]),
+        Reply(tool_calls=[ToolCall("c2", "list_dir", "{}")]),
+        Reply(content="Partial report."),
+    ]
+    run = new_run(tmp_path)
+    model = FakeModel(replies)
+    final = Agent(
+        run, model, Tools(tmp_path, "read"), store, AgentConfig(max_turns=10), before_turn=before_turn
+    ).execute()
+    assert (final, run.status, seen) == ("Partial report.", "stopped", [0, 1, 2])
+    assert run.messages[4] == {"role": "user", "content": "[worker-2] The clamp is in losses.py."}
+    assert run.messages[-2]["content"].startswith("Your token budget is spent. Do not call any more tools.")
+    assert model.sent[-1][-1]["role"] == "user"  # the report was asked for without tools
+
+
+def test_a_message_joins_the_task_rather_than_follow_it(tmp_path, store):
+    run = new_run(tmp_path)
+    Agent(
+        run,
+        FakeModel([Reply(content="Done.")]),
+        Tools(tmp_path, "read"),
+        store,
+        AgentConfig(max_turns=3),
+        before_turn=lambda run: Directive(messages=["Note from the Admin."]),
+    ).execute()
+    assert [message["role"] for message in run.messages] == ["system", "user", "assistant"]
+    assert run.messages[1]["content"] == "Look around.\n\nNote from the Admin."

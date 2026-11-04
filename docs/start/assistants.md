@@ -1,0 +1,1 @@
+--8<-- "instructions/f9_swarm.md"

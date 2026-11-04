@@ -5,43 +5,50 @@ import threading
 import time
 
 import pytest
-import yaml
 
-from local_agents import hosts
-from local_agents.config import load_config
-from local_agents.hosts import BUSY, SHARED, STARTING, GpuInfo, Host, HostState, HostUnavailable, SlotState, choose_host
-from local_agents.runs import Run, RunStore
+from f9_swarm.agents.runs import Run, RunStore
+from f9_swarm.compute import hosts
+from f9_swarm.compute.hosts import (
+    BUSY,
+    SHARED,
+    STARTING,
+    GpuInfo,
+    Host,
+    HostState,
+    HostUnavailable,
+    Server,
+    ServerState,
+    SlotState,
+    choose_server,
+)
+from f9_swarm.config import load_config
 
-CONFIG = {
-    "server": {"binary": "/opt/llama-server", "model": "/m.gguf", "args": []},
-    "hosts": [{"name": "a", "ssh": "a.example"}, {"name": "b", "ssh": "b.example"}],
-}
 
-
-def idle_with_two_slots() -> HostState:
+def idle_with_two_slots() -> ServerState:
     slots = [SlotState(0, False, 1, 65536, 0, 0, 0, 0), SlotState(1, False, 2, 65536, 0, 0, 0, 0)]
-    return HostState(healthy=True, gpus=[GpuInfo(0, "RTX", 22000, 24564, 0)], slots=slots)
+    return ServerState(healthy=True, slots=slots)
+
+
+def host_state(**servers: ServerState) -> HostState:
+    return HostState(servers=servers, gpus=[GpuInfo(0, "RTX", 22000, 24564, 0)])
 
 
 @pytest.fixture
-def placement(tmp_path, monkeypatch):
+def placement(config_file, monkeypatch):
     failing: set[str] = set()
 
     def probe(host: Host, with_log: bool = False) -> HostState:
         time.sleep(0.02)  # long enough for picks to overlap if the lock did not serialize them
-        return idle_with_two_slots()
+        return host_state(m=idle_with_two_slots(), small=idle_with_two_slots())
 
-    def ensure(host: Host, state: HostState | None = None) -> None:
-        if host.name in failing:
-            raise HostUnavailable(f"{host.name} is broken")
+    def ensure(server: Server, state: HostState | None = None) -> None:
+        if server.host.name in failing:
+            raise HostUnavailable(f"{server.host.name} is broken")
 
     monkeypatch.setattr(hosts.Host, "probe", probe)
-    monkeypatch.setattr(hosts.Host, "ensure", ensure)
-    path = tmp_path / "config.yaml"
-    path.write_text(yaml.safe_dump({**CONFIG, "state_dir": str(tmp_path / "state")}))
-    config = load_config(path)
-    host_list = [Host(host, config.ssh_options, config.state_dir) for host in config.hosts]
-    return host_list, RunStore(config.state_dir / "runs"), failing
+    monkeypatch.setattr(hosts.Server, "ensure", ensure)
+    config = load_config(config_file())
+    return config, config.make_hosts(), RunStore(config.state_dir / "runs"), failing
 
 
 def new_run(index: int) -> Run:
@@ -51,24 +58,35 @@ def new_run(index: int) -> Run:
     return run
 
 
+def place(config, host_list, store, run: Run, model: str = "m") -> str:
+    return choose_server(host_list, config.model(model), run, store).host.name
+
+
 def test_runs_spread_over_hosts_first_then_share_them(placement):
-    host_list, store, _ = placement
+    config, host_list, store, _ = placement
     chosen = []
     for index in range(4):
-        chosen.append(choose_host(host_list, new_run(index), store).name)
+        chosen.append(place(config, host_list, store, new_run(index)))
     assert chosen == ["a", "b", "a", "b"]
 
 
+def test_a_model_runs_only_on_the_hosts_it_lists(placement):
+    config, host_list, store, _ = placement
+    run = new_run(1)
+    assert place(config, host_list, store, run, "small") == "b"
+    assert (run.host, run.model) == ("b", "small")
+
+
 def test_runs_started_together_spread_over_the_slots(placement):
-    host_list, store, _ = placement
+    config, host_list, store, _ = placement
     chosen = []
 
-    def place(index: int) -> None:
-        chosen.append(choose_host(host_list, new_run(index), store).name)
+    def place_one(index: int) -> None:
+        chosen.append(place(config, host_list, store, new_run(index)))
 
     threads = []
     for index in range(4):
-        threads.append(threading.Thread(target=place, args=(index,)))
+        threads.append(threading.Thread(target=place_one, args=(index,)))
     for thread in threads:
         thread.start()
     for thread in threads:
@@ -76,48 +94,59 @@ def test_runs_started_together_spread_over_the_slots(placement):
     assert sorted(chosen) == ["a", "a", "b", "b"]
 
 
+def test_runs_of_another_model_hold_no_slot_of_this_one(placement):
+    config, host_list, store, _ = placement
+    for index in range(2):
+        run = new_run(index)
+        run.host, run.model = "b", "small"
+        store.save(run)
+    assert store.placed(exclude="none") == {("b", "small"): 2}
+    assert place(config, host_list, store, new_run(5)) == "a"
+    assert place(config, host_list, store, new_run(6)) == "b"  # small's runs do not count against m
+
+
 def test_finished_and_dead_runs_hold_no_slot(placement):
-    host_list, store, _ = placement
+    config, host_list, store, _ = placement
     done = new_run(1)
-    done.host = "a"
-    done.status = "done"
+    done.host, done.model, done.status = "a", "m", "done"
     store.save(done)
     dead_process = subprocess.Popen(["true"])
     dead_process.wait()
     dead = new_run(2)
-    dead.host = "a"
+    dead.host, dead.model = "a", "m"
     dead.pid = dead_process.pid
     store.save(dead)
     elsewhere = new_run(3)
-    elsewhere.host = "a"
+    elsewhere.host, elsewhere.model = "a", "m"
     elsewhere.client = "another-machine"  # this machine cannot tell whether it runs, so it holds no slot
     store.save(elsewhere)
     assert store.placed(exclude="none") == {}
-    assert choose_host(host_list, new_run(4), store).name == "a"
+    assert place(config, host_list, store, new_run(4)) == "a"
 
 
 def test_a_failing_host_is_skipped(placement):
-    host_list, store, failing = placement
+    config, host_list, store, failing = placement
     failing.add("a")
     run = new_run(1)
-    assert choose_host(host_list, run, store).name == "b"
+    assert place(config, host_list, store, run) == "b"
     assert store.load(run.id).host == "b"
     failing.add("b")
     with pytest.raises(HostUnavailable, match="b is broken"):
-        choose_host(host_list, new_run(2), store)
+        place(config, host_list, store, new_run(2))
 
 
 def test_a_resumed_run_goes_back_to_its_host(placement):
-    host_list, store, _ = placement
+    config, host_list, store, _ = placement
     run = new_run(1)
-    run.host = "b"
-    assert choose_host(host_list, run, store).name == "b"
+    run.host, run.model = "b", "m"
+    assert place(config, host_list, store, run) == "b"
 
 
-def test_reserved_runs_take_slots_in_the_ranking():
-    state = idle_with_two_slots()
-    assert state.rank(1000, reserved=1) == SHARED
-    assert state.rank(1000, reserved=2) == BUSY
-    stopped = HostState(gpus=[GpuInfo(0, "RTX", 15, 24564, 0)])
-    assert stopped.rank(1000, reserved=1) == BUSY  # a run of yours is starting its server
-    assert HostState(supervised=True).rank(1000) == STARTING
+def test_reserved_runs_take_slots_in_the_ranking(config_file):
+    model = load_config(config_file()).model("m")
+    state = host_state(m=idle_with_two_slots())
+    assert state.rank(model, 1000, reserved=1) == SHARED
+    assert state.rank(model, 1000, reserved=2) == BUSY
+    stopped = HostState(servers={"m": ServerState()}, gpus=[GpuInfo(0, "RTX", 15, 24564, 0)])
+    assert stopped.rank(model, 1000, reserved=1) == BUSY  # a run of yours is starting its server
+    assert HostState(servers={"m": ServerState(supervised=True)}).rank(model, 1000) == STARTING

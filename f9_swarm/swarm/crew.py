@@ -1,0 +1,497 @@
+"""The members of a swarm: who takes which task on which model, the process of each task, and what the hub
+tells a working agent between its turns.
+
+Plain code, no model: assignment by priority, budgets, loops and stalls are all mechanical.
+"""
+
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+from f9_swarm.agents.claude import ClaudeModel
+from f9_swarm.compute.hosts import LocalModel
+from f9_swarm.config import Config
+from f9_swarm.swarm.board import Board, BoardError
+from f9_swarm.swarm.powers import Actor, Forbidden
+from f9_swarm.swarm.roles import RoleConfig, slots
+
+LOOP_WARN = 3  # the same tool call this many times in a row earns a warning
+LOOP_STOP = 5  # and this many ends the task
+SUMMARY_EVERY = 3  # new posts in a thread before the scribe summarizes it again
+DIGEST_CHARS = 8000  # about 2000 tokens
+WORD = re.compile(r"[A-Za-z0-9_]{4,}")
+OUTCOMES = {
+    "work": ("done", "failed", "blocked"),
+    "review": ("endorse", "challenge", "flag"),
+    "summary": ("done",),
+    "dispatch": ("done",),
+    "moderate": ("done",),
+}
+DISPATCH_EVERY = 600.0  # seconds between proposals of new tasks when the queue runs dry
+
+
+class Crew:
+    """Assign tasks to agents, run each task in its own process, and answer the agents between turns."""
+
+    def __init__(self, config: Config, board: Board, directory: Path, config_file: Path) -> None:
+        self.config = config
+        self.settings = config.swarm
+        self.board = board
+        self.directory = directory
+        self.config_file = config_file
+        self.hosts_report: list[dict[str, Any]] = []  # the hub's last probe, for the free slots
+        self._processes: dict[int, subprocess.Popen[bytes]] = {}
+        self._last: dict[int, tuple[int, int, int, float]] = {}  # per task: tokens and dollars at the last heartbeat
+        (directory / "logs").mkdir(exist_ok=True)
+
+    # The roster.
+
+    def role_of(self, name: str) -> RoleConfig:
+        """Return the role of agent `name`."""
+        actor = self.board.actor(name)
+        if actor is None or actor["role"] not in self.config.roles:
+            raise BoardError(f"{name} has no role of this swarm.")
+        return self.config.roles[actor["role"]]
+
+    def spawn(self, role: str, count: int) -> list[str]:
+        """Add `count` agents of `role` and return their names."""
+        if role not in self.config.roles:
+            raise BoardError(f"Role {role} is not one of {', '.join(self.config.roles) or 'the configured roles'}.")
+        config = self.config.roles[role]
+        if config.kind in ("admin", "helper"):
+            raise BoardError(f"Role {role} is the Admin's or a helper's: they are not agents of the crew.")
+        existing = 0
+        for actor in self.board.actors():
+            if actor["role"] == role:
+                existing += 1
+        names = []
+        for number in range(existing + 1, existing + count + 1):
+            name = f"{role}-{number}"
+            self.board.add_actor(name, config.rank, role=role, model=config.models[0])
+            names.append(name)
+        return names
+
+    def recover(self) -> None:
+        """Reopen the tasks a previous hub left working, since their processes are gone."""
+        for task in self.board.tasks("working"):
+            self._release(task, "the hub restarted")
+
+    # Assignment.
+
+    def role_for(self, task: dict[str, Any]) -> RoleConfig | None:
+        """Return the role that does `task`: the one it names, or the first role of its kind."""
+        if task["role"] and task["role"] in self.config.roles:
+            return self.config.roles[task["role"]]
+        for role in self.config.roles.values():
+            if role.kind == task["kind"]:
+                return role
+        return None
+
+    def capacity(self, model: LocalModel) -> int:
+        """Return how many requests the servers of `model` can take at once, from the last probe."""
+        per_server = slots(model.args)
+        total = 0
+        if not self.hosts_report:  # not probed yet: trust the config
+            for host_name in model.hosts:
+                if host_name not in self.settings.skip_hosts:
+                    total += per_server
+            return total
+        for host in self.hosts_report:
+            for server in host["servers"]:
+                if server["name"] != model.name or host["error"]:
+                    continue
+                if server["healthy"]:
+                    total += server["capacity"]
+                elif server["usable"]:
+                    total += per_server
+        return total
+
+    def running(self, model: str) -> int:
+        """Return how many tasks run on `model` now."""
+        count = 0
+        for task in self.board.tasks("working"):
+            if task["model"] == model:
+                count += 1
+        return count
+
+    def choose_model(self, role: RoleConfig, avoid_family: str | None) -> str | None:
+        """Return the first model of `role` with a free slot that is not of `avoid_family`, or None."""
+        for name in role.models:
+            model = self.config.models[name]
+            if avoid_family is not None and model.family == avoid_family:
+                continue  # models of one family do not review each other
+            if isinstance(model, ClaudeModel):
+                if self.settings.claude_fallback:
+                    return name
+                continue
+            if self.running(name) < self.capacity(model):
+                return name
+        return None
+
+    def family_of_author(self, task: dict[str, Any]) -> str | None:
+        """Return the model family behind the post a review task is about."""
+        if task["kind"] != "review" or task["post"] is None:
+            return None
+        post = self.board.get_post(task["post"])
+        if post is None or post["task"] is None:
+            return None
+        source = self.board.get_task(post["task"])
+        if source is None or source["model"] not in self.config.models:
+            return None
+        return self.config.models[source["model"]].family
+
+    def role_of_kind(self, kind: str) -> RoleConfig | None:
+        """Return the first role whose tasks are of `kind`."""
+        for role in self.config.roles.values():
+            if role.kind == kind:
+                return role
+        return None
+
+    def in_flight(self, kind: str) -> list[dict[str, Any]]:
+        """Return the tasks of `kind` that are open or being worked on."""
+        found = []
+        for task in self.board.tasks():
+            if task["kind"] == kind and task["status"] in ("open", "assigned", "working"):
+                found.append(task)
+        return found
+
+    def dispatch(self, title: str, detail: str = "", post: int | None = None) -> int | None:
+        """Queue a task for the dispatcher, when the swarm has one, and return it."""
+        role = self.role_of_kind("dispatch")
+        if role is None:
+            return None
+        self.board.set("last_dispatch", str(time.time()))
+        return self.board.add_task("hub", title, detail, role=role.name, priority=1, kind="dispatch", post=post)
+
+    def keep_busy(self) -> None:
+        """Ask the dispatcher for the next tasks when there is no work left and agents are idle."""
+        if self.in_flight("work") or self.in_flight("dispatch"):
+            return
+        if time.time() - float(self.board.get("last_dispatch", "0")) < DISPATCH_EVERY:
+            return
+        work = self.role_of_kind("work")
+        if work is None or self.idle_agent(work.name, set()) is None:
+            return
+        self.dispatch("Propose the next tasks toward the goal")
+
+    def flag(self, agent: str, task: dict[str, Any], what: str, calls: list[str]) -> None:
+        """Queue a task for the moderator about what the hub saw `agent` do, one at a time per agent."""
+        role = self.role_of_kind("moderate")
+        if role is None:
+            return
+        for open_task in self.in_flight("moderate"):
+            if open_task["detail"].startswith(f"Agent {agent} "):
+                return
+        title = f"Look into {agent}: {what}"[: self.settings.title_chars]
+        detail = (
+            f"Agent {agent} {what} on task #{task['id']} ({task['title']}). Its last tool calls: "
+            f"{'; '.join(calls[-3:]) or 'none'}. Decide: nudge it, hide its noise, or mute it for a while."
+        )
+        self.board.add_task("hub", title, detail, role=role.name, priority=2, kind="moderate")
+
+    def schedule(self) -> list[int]:
+        """Give open tasks, highest priority first, to idle agents with a free model slot; return the tasks started."""
+        if self.board.get("status") != "running":
+            return []
+        self.keep_busy()
+        started = []
+        busy: set[str] = set()
+        for task in self.board.tasks("open") + self.board.tasks("assigned"):
+            role = self.role_for(task)
+            if role is None:
+                continue
+            agent = task["assignee"] if task["status"] == "assigned" else self.idle_agent(role.name, busy)
+            if agent is None or agent in busy:
+                continue
+            model = self.choose_model(role, self.family_of_author(task))
+            if model is None:
+                continue
+            busy.add(agent)
+            self.start(task, agent, model)
+            started.append(task["id"])
+        return started
+
+    def idle_agent(self, role: str, busy: set[str]) -> str | None:
+        """Return an idle agent of `role` that may work, or None."""
+        for actor in self.board.actors():
+            if actor["role"] != role or actor["status"] not in ("active", "probation") or actor["name"] in busy:
+                continue
+            if actor["task"] is None:
+                return str(actor["name"])
+        return None
+
+    def start(self, task: dict[str, Any], agent: str, model: str) -> None:
+        """Start the process of `agent` on `task` with `model`."""
+        now = time.time()
+        self.board.update_task(
+            task["id"], status="working", assignee=agent, model=model, started=now, heartbeat=now,
+            attempts=task["attempts"] + 1, turns=0, tokens=0, usd=0.0, calls=[], warned=0,
+        )  # fmt: skip
+        self.board.set_task(agent, task["id"])
+        self._last[task["id"]] = (0, 0, 0, 0.0)
+        log = (self.directory / "logs" / f"t{task['id']}-{agent}.log").open("ab")
+        command = [
+            sys.executable,
+            "-m",
+            "f9_swarm.swarm.member",
+            str(self.directory),
+            str(task["id"]),
+            model,
+            str(self.config_file),
+        ]
+        # The token goes in the environment, not on the command line, which other users can read.
+        env = {**os.environ, "F9_SWARM_TOKEN": self.board.token(agent)}
+        self._processes[task["id"]] = subprocess.Popen(
+            command, stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env, start_new_session=True
+        )
+
+    # Life signs.
+
+    def check(self) -> None:
+        """Release the tasks whose process died without a report, or that showed no sign of life for too long."""
+        now = time.time()
+        for task_id, process in list(self._processes.items()):
+            task = self.board.get_task(task_id)
+            code = process.poll()
+            if code is None:
+                if task is not None and task["status"] == "working":
+                    last = task["heartbeat"] or task["started"] or now
+                    if now - last > self.settings.stall_minutes * 60:
+                        process.kill()
+                        process.wait()
+                        del self._processes[task_id]
+                        self._release(task, f"it showed no sign of life for {self.settings.stall_minutes:g} minutes")
+                continue
+            del self._processes[task_id]
+            if task is not None and task["status"] == "working":
+                self._release(task, f"its process ended with code {code} before it reported")
+
+    def stop_all(self) -> None:
+        """Stop every task process, for a stopping swarm."""
+        for process in self._processes.values():
+            process.terminate()
+        for task_id, process in list(self._processes.items()):
+            try:
+                process.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                process.kill()
+            task = self.board.get_task(task_id)
+            if task is not None and task["status"] == "working":
+                self._release(task, "the swarm stopped")
+        self._processes.clear()
+
+    def _release(self, task: dict[str, Any], reason: str) -> None:
+        """Give a task up: back to open for another try, or failed after its last attempt."""
+        if task["assignee"]:
+            self.board.set_task(task["assignee"], None)
+        if task["attempts"] < self.settings.attempts and reason != "the swarm stopped":
+            self.board.update_task(task["id"], status="open", assignee=None)
+            self.board.log(
+                "retry", "hub", task["assignee"] or "hub", f"Task #{task['id']} goes back to open: {reason}."
+            )
+            return
+        self.board.update_task(task["id"], status="failed")
+        self.board.log("fail", "hub", task["assignee"] or "hub", f"Task #{task['id']} failed: {reason}.")
+        self.board.raise_item("admin", "failed", f"Task #{task['id']} failed: {reason}.", stakes=2)
+
+    # What a working agent hears from the hub.
+
+    def own_task(self, actor: Actor, task_id: Any, working: bool = True) -> dict[str, Any]:
+        """Return the task `task_id` of `actor`, which must still be working on it if `working`."""
+        task = self.board.get_task(int(task_id))
+        if task is None or task["assignee"] != actor.name or (working and task["status"] != "working"):
+            raise Forbidden(f"{actor.name} is not working on task {task_id}.")
+        return task
+
+    def heartbeat(self, actor: Actor, data: dict[str, Any]) -> dict[str, Any]:
+        """Record a working agent's progress and answer with its news, and whether it must stop.
+
+        An agent that already reported still beats once, before its closing reply, to meter it.
+        """
+        task = self.own_task(actor, data.get("task"), working=False)
+        role = self.role_of(actor.name)
+        prompt_tokens = int(data.get("prompt_tokens") or 0)
+        cached_tokens = int(data.get("cached_tokens") or 0)
+        output_tokens = int(data.get("completion_tokens") or 0)
+        dollars = float(data.get("usd") or 0.0)
+        last = self._last.get(task["id"], (0, 0, 0, 0.0))
+        model = self.config.models.get(task["model"])
+        tier = "claude" if isinstance(model, ClaudeModel) else "local"
+        if (prompt_tokens, cached_tokens, output_tokens, dollars) != last:
+            self.board.record_usage(
+                actor.name, task["model"], tier, input_tokens=prompt_tokens - last[0], cached_tokens=cached_tokens - last[1],
+                output_tokens=output_tokens - last[2], usd=dollars - last[3], role=role.name, task=task["id"],
+            )  # fmt: skip
+            self._last[task["id"]] = (prompt_tokens, cached_tokens, output_tokens, dollars)
+        calls = [str(call) for call in data.get("calls") or []][-LOOP_STOP:]
+        tokens = prompt_tokens + output_tokens
+        self.board.update_task(
+            task["id"], heartbeat=time.time(), turns=int(data.get("turns") or 0), tokens=tokens, usd=dollars,
+            calls=calls, run=str(data.get("run") or task["run"] or ""),
+        )  # fmt: skip
+        if task["status"] != "working":
+            return {"messages": [], "stop": None}
+        news = self.board.news(actor.name)
+        minutes = (time.time() - (task["started"] or time.time())) / 60
+        stop = None
+        if self.board.get("status") != "running":
+            stop = "The swarm is pausing."
+        elif tokens >= role.task_tokens:
+            stop = f"Your budget of {role.task_tokens} tokens for this task is spent."
+            self.flag(actor.name, task, f"spent its {role.task_tokens} tokens", calls)
+        elif minutes >= role.task_minutes:
+            stop = f"Your {role.task_minutes:g} minutes for this task are up."
+        elif len(calls) >= LOOP_STOP and len(set(calls[-LOOP_STOP:])) == 1:
+            stop = f"You made the same tool call {LOOP_STOP} times in a row."
+            self.board.log("loop", "hub", actor.name, f"Task #{task['id']} stopped: the same call {LOOP_STOP} times.")
+            self.flag(actor.name, task, f"made the same tool call {LOOP_STOP} times in a row", calls)
+        elif len(calls) >= LOOP_WARN and len(set(calls[-LOOP_WARN:])) == 1 and not task["warned"]:
+            self.board.update_task(task["id"], warned=1)
+            news.append(
+                f"[hub] You made the same tool call {LOOP_WARN} times in a row. Change your approach, or report what blocks you."
+            )
+        return {"messages": news, "stop": stop}
+
+    def report(self, actor: Actor, data: dict[str, Any], post: Any) -> dict[str, Any]:
+        """Finish an agent's task with its report, and return the post that holds it.
+
+        `post` is the hub's posting function, so a report goes through the same checks as any post.
+        """
+        task = self.own_task(actor, data.get("task"))
+        outcome = str(data.get("outcome", ""))
+        if outcome not in OUTCOMES[task["kind"]]:
+            raise BoardError(
+                f"A {task['kind']} task reports {', '.join(OUTCOMES[task['kind']])}, not {outcome or 'nothing'}."
+            )
+        title = str(data.get("title", "")).strip() or "Report"
+        body = str(data.get("body", ""))
+        refs = data.get("refs") or []
+        post_id = None
+        status = "done"
+        if task["kind"] == "work":
+            kind = {"done": "conclusion", "failed": "finding", "blocked": "blocker"}[outcome]
+            if outcome == "failed":
+                title = f"Could not finish #{task['id']}: {title}"[: self.settings.title_chars]
+            post_id = post(actor, {"type": kind, "title": title, "body": body, "refs": refs, "task": task["id"]})
+            status = {"done": "review", "failed": "failed", "blocked": "open"}[outcome]
+            if outcome == "done":
+                self.ask_review(task, post_id)
+        elif task["kind"] == "review":
+            target = int(task["post"])
+            post_id = self.board.post(
+                actor.name, "review", title, body, reply_to=target, review=outcome, task=task["id"]
+            )
+            if outcome == "challenge":
+                self.board.update_post(target, verdict="contested")
+                self.board.raise_item(
+                    "admin", "contested", f"{actor.name} challenges #{target}: {title}", stakes=3, post=target
+                )
+            elif outcome == "flag":
+                self.board.raise_item(
+                    "admin",
+                    "flagged",
+                    f"{actor.name} flags #{target} for a second opinion: {title}",
+                    stakes=2,
+                    post=target,
+                )
+        elif task["kind"] == "summary":
+            root = int(task["post"])
+            size = len(self.board.thread(root))
+            self.board.update_post(root, summary=body.strip()[: self.settings.body_chars // 3], summarized=size)
+        else:
+            # What the staff did is on the board, so the swarm sees why.
+            post_id = self.board.post(
+                actor.name, "action", f"{title}: {task['title']}"[: self.settings.title_chars], body, task=task["id"]
+            )
+        if status == "open":
+            self.board.update_task(task["id"], status="open", assignee=None, result=post_id)
+        else:
+            self.board.update_task(task["id"], status=status, result=post_id)
+        self.board.set_task(actor.name, None)
+        return {"post": post_id, "status": status}
+
+    def ask_review(self, task: dict[str, Any], conclusion: int) -> None:
+        """Queue a review of `conclusion`, when the swarm has a reviewing role."""
+        for role in self.config.roles.values():
+            if role.kind == "review":
+                post = self.board.get_post(conclusion)
+                title = f"Review #{conclusion}: {post['title'] if post else ''}"[: self.settings.title_chars]
+                self.board.add_task(
+                    "hub", title, role=role.name, priority=task["priority"], kind="review", post=conclusion
+                )
+                return
+
+    def after_post(self, post_id: int) -> None:
+        """Queue a summary of the thread of `post_id` once it has grown enough since the last one."""
+        role = None
+        for candidate in self.config.roles.values():
+            if candidate.kind == "summary":
+                role = candidate
+        post = self.board.get_post(post_id)
+        if role is None or post is None:
+            return
+        root = self.board.get_post(post["thread"])
+        if root is None or len(self.board.thread(root["id"])) - root["summarized"] < SUMMARY_EVERY:
+            return
+        for task in self.board.tasks():
+            if (
+                task["kind"] == "summary"
+                and task["post"] == root["id"]
+                and task["status"] in ("open", "assigned", "working")
+            ):
+                return
+        title = f"Summarize thread #{root['id']}: {root['title']}"[: self.settings.title_chars]
+        self.board.add_task("hub", title, role=role.name, priority=3, kind="summary", post=root["id"])
+
+    # The digest a task starts from.
+
+    def digest(self, actor: Actor, task_id: Any) -> str:
+        """Return what `actor` needs to know to start its task, in about 2000 tokens: goal, guidance, related posts."""
+        task = self.own_task(actor, task_id)
+        board = self.board
+        sections = []
+        goal = board.get("goal")
+        if goal:
+            sections.append(f"Goal of the swarm: {goal}")
+        pinned = []
+        for post in board.latest_posts(limit=200):
+            if post["pinned"] and post["type"] != "goal" and post["state"] == "visible":
+                pinned.append(f"- #{post['id']} [{post['type']}] {post['title']} (by {post['author']})")
+        if pinned:
+            sections.append("Pinned:\n" + "\n".join(pinned[:5]))
+        decisions = []
+        for post in board.latest_posts("decision", limit=5):
+            decisions.append(f"- #{post['id']} {post['title']}: {post['body'][:160]}")
+        if decisions:
+            sections.append("Latest decisions of the Admin:\n" + "\n".join(decisions))
+        words = WORD.findall(f"{task['title']} {task['detail']}")
+        related = []
+        if words:
+            for post in board.search(" ".join(words[:12]), limit=8, any_word=True):
+                if post["task"] != task["id"]:
+                    verdict = f" [{post['verdict']}]" if post["verdict"] else ""
+                    related.append(f"- #{post['id']} [{post['type']}]{verdict} {post['title']} (by {post['author']})")
+        if related:
+            sections.append(
+                "Related posts on the board, read them with board_read before you repeat work:\n" + "\n".join(related)
+            )
+        threads = []
+        for thread in board.threads(limit=6):
+            if thread["type"] == "goal":
+                continue
+            about = thread["summary"] or f"{thread['replies']} replies"
+            threads.append(f"- #{thread['id']} [{thread['type']}] {thread['title']}: {about}")
+        if threads:
+            sections.append("Active threads:\n" + "\n".join(threads[:5]))
+        others = []
+        for other in board.tasks("working"):
+            if other["id"] != task["id"]:
+                others.append(f"- #{other['id']} {other['title']} ({other['assignee']})")
+        if others:
+            sections.append("Tasks others are working on now, do not duplicate them:\n" + "\n".join(others[:8]))
+        text = "\n\n".join(sections)
+        return text if len(text) <= DIGEST_CHARS else text[: DIGEST_CHARS - 20] + "\n[digest cut short]"

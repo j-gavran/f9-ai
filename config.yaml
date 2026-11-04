@@ -1,34 +1,128 @@
-# local-agents configuration. Every setting the harness uses is here; command line flags override the
-# `agent` section. Paths in `server` are as seen from the GPU hosts. Point at another file with
-# --config or $LOCAL_AGENT_CONFIG.
+# f9-swarm configuration. Every setting the harness uses is here; command line flags override the
+# `agent` section. Paths of the model servers are as seen from the GPU hosts. Point at another file
+# with --config or $F9_SWARM_CONFIG.
 
-# The model server, started on demand on a GPU host. A host can override any of these keys.
+# How model servers run on the GPU hosts, shared by every local model. A host can override any of these.
 server:
-  binary: /ceph/grid/home/atlas/jang/local_llm/llama.cpp/llama-server
-  model: /ceph/grid/home/atlas/jang/local_llm/unsloth/Qwen3.8-27B-GGUF/Qwen3.8-27B-UD-Q4_K_XL.gguf
-  port: 8080                 # on the GPU host, bound to 127.0.0.1 and shared by all users
-  # The command line is `binary` followed by these, with {model} and {port} filled in.
-  args: [--model, "{model}", --host, 127.0.0.1, --port, "{port}",
-         --jinja, -ngl, "99", -c, "131072", --parallel, "2", -ub, "2048",
-         --cache-type-k, q8_0, --cache-type-v, q8_0,
-         --temp, "1.0", --top-p, "0.95", --top-k, "20", --min-p, "0.0",
-         --reasoning-preserve, --chat-template-kwargs, '{"reasoning_effort":"high"}']
-  env: {}                    # extra environment variables for the server
-  idle_timeout: 600          # seconds without a connected client before the server stops
-  startup_timeout: 300       # seconds for the model to load
+  # A portable build: CPU code for AVX2 (every pc), CUDA code for the 4090s (sm_89) and the 2060s (sm_75).
+  binary: /ceph/grid/home/atlas/jang/local_llm/llama.cpp/portable/llama-server
+  env: {}                    # extra environment variables for the servers
+  idle_timeout: 600          # seconds without a connected client before a server stops
+  startup_timeout: 600       # seconds for a model to load, a cold read from ceph on a busy pc is slow
   poll_interval: 10          # seconds between the supervisor's checks
-  yield_to_others: true      # stop an idle server as soon as another process uses the GPU
-  max_gpu_used_mib: 1000     # a GPU with more memory in use (desktop excluded) counts as busy
+  yield_to_others: true      # stop an idle server as soon as someone else's job uses the GPU
+  max_gpu_used_mib: 1000     # memory a GPU may have in use (the desktop) and still count as free
   python: python3            # runs the supervisor on the host, standard library only
-  remote_dir: /tmp/local-agents-{user}   # supervisor script, state and server log on each host
+  remote_dir: /tmp/f9-swarm-{user}   # supervisor script, state and server logs on each host
 
 ssh:
   # accept-new trusts a host key the first time it is seen, so new users need no manual ssh first.
   options: [-o, BatchMode=yes, -o, GSSAPIAuthentication=yes, -o, ConnectTimeout=10,
             -o, StrictHostKeyChecking=accept-new]
 
-# GPU hosts, tried in this order when several are equally good.
+# The models. A local model runs in llama.cpp on the hosts it lists, best first, on its own port; the
+# server command line is `binary` followed by `args`, with {model} (the file), {port} and {name} filled in.
+# `vram_mib` is the GPU memory its server takes, so two small servers can share a GPU; 0 means the server
+# needs the GPU to itself. `family` keeps models with the same blind spots from reviewing each other.
+# A Claude model runs as a headless Claude Code session; its prices, in dollars per million tokens,
+# are for the cost meter, and its `effort` is its default reasoning effort. A role's own `effort` wins.
+models:
+  qwen-27b:
+    family: qwen
+    file: /ceph/grid/home/atlas/jang/local_llm/unsloth/Qwen3.8-27B-GGUF/Qwen3.8-27B-UD-Q4_K_XL.gguf
+    port: 8080               # pc12 serves this model on 8080 for the review bot too
+    hosts: [pc12, pc13, pc14, pc16]
+    vram_mib: 22600            # measured 22.5 GB with 4 slots of 32k
+    # 4 slots: 46 tok/s alone, 38 each with 4 at once (144 in all). A 4-bit V cache (--cache-type-v q4_0)
+    # would give each slot 44k in the same memory, but drops 4 at once to 6 tok/s each.
+    args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
+           --jinja, -ngl, "99", -c, "131072", --parallel, "4", -ub, "2048",
+           --cache-type-k, q8_0, --cache-type-v, q8_0,
+           --temp, "1.0", --top-p, "0.95", --top-k, "20", --min-p, "0.0",
+           --reasoning-preserve, --chat-template-kwargs, '{"reasoning_effort":"high"}']
+    template_kwargs: {reasoning_effort: "{effort}"}
+  gemma-31b:
+    family: gemma
+    file: /ceph/grid/home/atlas/jang/local_llm/unsloth/gemma-4-31B-it-qat-GGUF/gemma-4-31B-it-qat-UD-Q4_K_XL.gguf
+    port: 8081
+    hosts: [pc17]
+    vram_mib: 22200            # measured 22.1 GB with 2 slots of 32k, 41 tok/s alone, 40 each with 2
+    args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
+           --jinja, -ngl, "99", -c, "65536", --parallel, "2", -ub, "1024",
+           --cache-type-k, q8_0, --cache-type-v, q8_0,
+           --temp, "1.0", --top-p, "0.95", --top-k, "64", --min-p, "0.0"]
+    template_kwargs: {enable_thinking: true}
+  gemma-26b:
+    family: gemma
+    file: /ceph/grid/home/atlas/jang/local_llm/google/gemma-4-26B-A4B-it-qat-q4_0-gguf/gemma-4-26B_q4_0-it.gguf
+    port: 8082
+    hosts: [pc18]
+    vram_mib: 19500            # measured 19.0 GB with 4 slots of 64k, 179 tok/s alone, 117 each with 4
+    args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
+           --jinja, -ngl, "99", -c, "262144", --parallel, "4", -ub, "1024",
+           --cache-type-k, q8_0, --cache-type-v, q8_0,
+           --temp, "1.0", --top-p, "0.95", --top-k, "64", --min-p, "0.0"]
+    template_kwargs: {enable_thinking: true}
+  qwen-embed:
+    family: qwen
+    kind: embedding
+    file: /ceph/grid/home/atlas/jang/local_llm/Qwen/Qwen3-Embedding-0.6B-GGUF/Qwen3-Embedding-0.6B-Q8_0.gguf
+    port: 8083
+    hosts: [pc10, pc11, pc18]
+    vram_mib: 2100             # measured 1.8 GB on a 2060, 2.1 GB on a 4090
+    args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
+           --embedding, --pooling, last, -ngl, "99", -c, "4096", --parallel, "4", -ub, "1024", -b, "1024"]
+  gemma-e4b:
+    family: gemma
+    file: /ceph/grid/home/atlas/jang/local_llm/google/gemma-4-E4B-it-qat-q4_0-gguf/gemma-4-E4B_q4_0-it.gguf
+    port: 8084
+    hosts: [pc11, pc10]
+    vram_mib: 3500             # measured 3.3 GB with 2 slots of 16k, 78 tok/s alone, 72 each with 2 on a 2060
+    args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
+           --jinja, -ngl, "99", -c, "32768", --parallel, "2", -ub, "512",
+           --cache-type-k, q8_0, --cache-type-v, q8_0,
+           --temp, "1.0", --top-p, "0.95", --top-k, "64", --min-p, "0.0"]
+    template_kwargs: {enable_thinking: true}
+  haiku:
+    backend: claude
+    family: claude
+    id: claude-haiku-5-5
+    effort: low              # its default effort when the role sets none: low, medium, high, xhigh or max
+    input_usd: 0.10          # for prompts up to 100K tokens, 0.50 beyond
+    output_usd: 0.50
+    cache_read_usd: 0.01
+  sonnet:
+    backend: claude
+    family: claude
+    id: claude-sonnet-5-5
+    effort: medium
+    input_usd: 2.0
+    output_usd: 10.0
+    cache_read_usd: 0.20
+  opus:
+    backend: claude
+    family: claude
+    id: claude-opus-5-5
+    effort: medium
+    input_usd: 4.0
+    output_usd: 20.0
+    cache_read_usd: 0.20
+  fable:
+    backend: claude
+    family: claude
+    id: claude-fable-5-1
+    effort: high
+    input_usd: 10.0
+    output_usd: 50.0
+    cache_read_usd: 0.25
+
+# GPU hosts, tried in the order a model lists them when several are equally good. pc10 and pc11 have an
+# RTX 2060 SUPER (8 GB), pc12 to pc18 an RTX 4090 (24 GB).
 hosts:
+  - name: pc10
+    ssh: f9pc10.ijs.si
+  - name: pc11
+    ssh: f9pc11.ijs.si
   - name: pc12
     ssh: f9pc12.ijs.si
   - name: pc13
@@ -42,14 +136,16 @@ hosts:
   - name: pc18
     ssh: f9pc18.ijs.si
 
+# The defaults of `f9-swarm run`, which takes its models from a role (`--role`, default: the first role
+# whose kind is work), and the settings of every request of an agent to a local model.
 agent:
   mode: read                 # none, read, write or full
   max_turns: 40              # model turns per run, the monitor shows progress against it
   max_tokens: 32768          # output tokens per model turn
-  effort: medium             # reasoning effort for the chat template (low, medium, high), null leaves the
-                             # server default, which is high. medium is much faster for routine tasks
+  effort: medium             # reasoning effort (low, medium, high), for chat templates that read it and for
+                             # Claude; null leaves the default. medium is much faster for routine tasks
   temperature: null          # null leaves the server default
-  compact_at: 0.75           # trim old tool outputs when the context is this full
+  compact_at: 0.85           # trim old tool outputs when the context is this full
   request_timeout: 1800      # seconds, a request may queue behind others
 
 tools:
@@ -62,12 +158,137 @@ tools:
   skip_dirs: [.git, .hg, .svn, node_modules, __pycache__, .venv, venv, .mypy_cache, .pytest_cache,
               .ruff_cache, .tox, .idea, .vscode, build, dist]
 
-# The live web page of `local-agent --monitor`, served on 127.0.0.1 with a secret token in the URL.
+# Headless Claude Code sessions, for work given to a Claude model. They use your Claude Code login.
+claude:
+  command: claude            # the Claude Code command
+  budget_usd: 1.0            # most one session may spend, Claude Code stops it there
+
+# The live web page of `f9-swarm monitor`, served on 127.0.0.1 with a secret token in the URL.
 monitor:
   port: 8765                 # a free port is used instead when this one is taken
   runs_refresh: 3            # seconds between updates of the runs on the page
   hosts_refresh: 15          # seconds between host probes, shared by every open page
   host_refresh: 5            # seconds between updates of an open host panel
 
+# Swarms: agents working toward one goal, run by a hub process on your machine. Only one swarm runs at a
+# time, for the whole group, because a swarm takes every GPU of its layout.
+swarm:
+  dir: /tmp/f9-swarm-{user}/swarms   # local disk, not AFS: each swarm's board, logs and tokens
+  lease: /ceph/grid/home/atlas/jang/local_llm/state/swarm.lease   # one swarm at a time, shared by the group
+  lease_stale: 300           # seconds after which a lease its hub stopped renewing is free
+  skip_hosts: [pc12]         # left to the review bot, whose server has one slot
+  max_hours: 8               # a swarm stops after this long, below the lifetime of a Kerberos ticket
+  budget_usd: 5.0            # the default cap of a session's Claude spend, `start --budget-usd` overrides it
+  budget_gpu_hours: 10.0     # the default cap of a session's GPU time, `start --gpu-hours` overrides it
+  notify_at: 0.8             # the Admin is told at this share of a cap, and the swarm pauses at the cap
+  title_chars: 100           # posts are short: a title
+  body_chars: 1500           # and a body, citing other posts rather than repeating them
+  refresh: 3                 # seconds between the hub's rounds, and between updates of the website
+  meter_every: 60            # seconds between the hub's probes of the hosts, for the GPU meter
+  roster: {dispatcher: 1, inspector: 1, moderator: 1, clerk: 1, worker: 3, scribe: 1}   # agents per role at the start
+  claude_fallback: false     # let a role fall back to its Claude models when no local slot is free
+  stall_minutes: 20          # a task without a sign of life for this long has failed
+  attempts: 2                # tries of a task before it fails for good
+
+# The roles of the swarm, the whole hierarchy: who plays each, which models, cheapest first, and what they
+# may do. A task goes to the first model of its role with a free slot, and a review never to a model of the
+# family of the work it reviews. `kind` is what the role does: the Admin, the helpers (Haiku staff), or the
+# tasks the crew gives to agents (dispatch, review, moderate, brief, work, summary). `rank` sets the powers,
+# `mode` the tools, as for `f9-swarm run`; agents that write work in their own git worktree. A task stops
+# when its budget of tokens (processed or generated, cache hits excluded) or minutes is spent.
+roles:
+  admin:                     # the Admin: a fresh Claude session for each wake, see swarm.admin_*
+    rank: admin
+    kind: admin
+    models: [opus, fable]    # routine wakes, then the high-stakes ones: the plan and the final report
+    # effort: high           # the effort of the role on any of its models; unset, each model's own effort
+  helper:                    # the Haiku staff: single-shot calls of the hub, see swarm.helper_*
+    rank: helper
+    kind: helper
+    models: [haiku, sonnet]  # routine cases, then the high-stakes ones
+  dispatcher:
+    rank: staff
+    kind: dispatch
+    models: [gemma-26b, qwen-27b, haiku]
+    mode: read
+    max_turns: 15
+    task_tokens: 30000
+    task_minutes: 10
+    prompt: >-
+      You turn the goal, or a plan the Admin approved, into tasks: small, with one goal and a check that says
+      when it is done. Read the board first; never repeat a task that exists or a conclusion that is accepted.
+  inspector:
+    rank: staff
+    kind: review
+    models: [gemma-31b, qwen-27b, haiku]
+    mode: read
+    max_turns: 20
+    task_tokens: 30000
+    task_minutes: 15
+    prompt: >-
+      You give every conclusion its first review: you check that what it cites exists and says what it
+      claims, and that its evidence supports the claim. Endorse only what you verified, challenge with what is
+      wrong, and flag what you cannot judge for a second opinion.
+  moderator:
+    rank: staff
+    kind: moderate
+    models: [gemma-26b, haiku]
+    mode: none
+    max_turns: 8
+    task_tokens: 15000
+    task_minutes: 5
+    prompt: >-
+      You keep the board useful: you look into what the hub flags about an agent (loops, spent budgets) and
+      decide, with a reason each time: nudge it, hide its noise, or mute it for a while.
+  clerk:
+    rank: staff
+    kind: brief
+    models: [gemma-26b, haiku]
+    mode: none
+    max_turns: 3
+    task_tokens: 15000
+    task_minutes: 5
+    effort: low
+    prompt: >-
+      You write the Admin's briefing: what changed since its last wake and what waits for a decision, with
+      post ids, most important first.
+  worker:
+    models: [qwen-27b, gemma-26b, haiku]
+    mode: full
+    max_turns: 40
+    task_tokens: 50000
+    task_minutes: 30
+    prompt: >-
+      You work on the goal: investigate, change code and run checks. Your conclusion states what you found or
+      changed, and the evidence: what you ran and what it showed.
+  reviewer:
+    kind: review
+    models: [gemma-31b, qwen-27b, haiku]
+    mode: read
+    max_turns: 20
+    task_tokens: 30000
+    task_minutes: 15
+    prompt: >-
+      You review conclusions in depth when the Inspector asks: you check the evidence, not the wording, and
+      rerun what you can.
+  scribe:
+    kind: summary
+    models: [gemma-26b, gemma-e4b, haiku]
+    mode: none
+    max_turns: 2
+    task_tokens: 8000
+    task_minutes: 5
+    effort: low
+    prompt: You summarize threads in at most three sentences, citing posts as #id.
+
+# The powers of each rank, checked by the hub on every call. The Admin's own powers (the goal, the plan,
+# accepting conclusions, promotions and retirement, large reallocations, the final report) cannot be given.
+powers:
+  member: [post, message, report]
+  staff: [post, message, report, create_task, assign, nudge, review, reject_post, lock_thread,
+          mute_temporarily, small_reputation, read_messages]
+  lead: [post, message, report, create_task, assign, nudge, small_reputation]
+  helper: [post, message, settle_dispute, probation, hear_appeal, audit, review_retirement, read_messages]
+
 # Run transcripts and tunnel state, per user. Relative paths are relative to this file.
-state_dir: ~/.local/state/local-agents
+state_dir: ~/.local/state/f9-swarm

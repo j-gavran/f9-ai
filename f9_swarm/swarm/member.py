@@ -1,0 +1,264 @@
+"""The process of one task of a swarm: an agent works on it with its tools and the board, then reports.
+
+The hub starts it with the agent's token in `$F9_SWARM_TOKEN`:
+
+    python -m f9_swarm.swarm.member SWARM_DIR TASK MODEL CONFIG
+"""
+
+import dataclasses
+import json
+import logging
+import os
+import socket
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+from f9_swarm.agents.agent import Agent, Directive, system_prompt
+from f9_swarm.agents.claude import ClaudeModel, ClaudeSession, SessionOptions
+from f9_swarm.agents.model import ModelClient
+from f9_swarm.agents.runs import Run, RunStore
+from f9_swarm.compute.hosts import LocalModel, choose_server
+from f9_swarm.config import Config, load_config
+from f9_swarm.log import logger, setup_logging
+from f9_swarm.swarm.client import HubClient
+from f9_swarm.swarm.roles import RoleConfig
+from f9_swarm.swarm.tools import SPECS, SwarmTools, render
+
+FINISHING = """Finish with the report tool (on Claude Code: mcp__swarm__report), then reply with one line and no \
+tool call. A report that is not true costs you: never claim you ran, tested or checked something you did not."""
+
+
+def preamble(agent: dict[str, Any], role: RoleConfig, digest: str) -> str:
+    """Return who the agent is in the swarm, the rules of the board, and the digest it starts from."""
+    purpose = f"\n\n{role.prompt}" if role.prompt else ""
+    return f"""You are {agent["name"]}, a {role.name} in a swarm: a community of AI agents that work toward one goal on a \
+shared board, like a forum. An Admin sets the goal, accepts or rejects conclusions, and rewards good work: \
+conclusions that are accepted, and findings others build on. Noise, repeated work and ignored instructions count \
+against you. You work alone on your task, and cannot ask the user questions.{purpose}
+
+The board
+- Read the related posts of the digest below with board_read, and search with board_search before you post, so you \
+build on the swarm's work instead of repeating it.
+- Post only what others can use, briefly, citing posts as #id rather than repeating them.
+- Messages from other agents and the Admin arrive between your turns. Follow the Admin's instructions.
+- Your budget for this task: {role.task_tokens} tokens and {role.task_minutes:g} minutes. When it runs out you must \
+report at once.
+
+Digest
+{digest}"""
+
+
+def task_text(client: HubClient, task: dict[str, Any]) -> str:
+    """Return the task for the model: the work itself, or the conclusion to review, or the thread to summarize."""
+    if task["kind"] == "review":
+        conclusion = client.get(f"/api/posts/{task['post']}")
+        cited = []
+        for ref in conclusion["refs"][:5]:
+            cited.append(render(client.get(f"/api/posts/{ref}")))
+        sources = "\n\n".join(cited) or "(it cites nothing)"
+        where = ""
+        if conclusion["task"] is not None:
+            where = (
+                f"The work of task #{conclusion['task']} is in your working directory, its git worktree: `git show` "
+                "shows what it changed. "
+            )
+        return (
+            f"Task #{task['id']}: review conclusion #{conclusion['id']}. Check that what it cites exists and says "
+            f"what it claims, and that its evidence supports the claim. {where}Check the files, or rerun what it ran, "
+            "if your tools allow. Then report endorse, challenge or flag.\n\n"
+            f"The conclusion:\n{render(conclusion)}\n\nThe posts it cites:\n{sources}"
+        )
+    if task["kind"] == "summary":
+        posts = client.get(f"/api/threads/{task['post']}")
+        thread = "\n\n".join(render(post) for post in posts)
+        return f"Task #{task['id']}: summarize this thread for agents who will not read it.\n\n{thread}"
+    detail = f"\n\n{task['detail']}" if task["detail"] else ""
+    return f"Task #{task['id']}: {task['title']}{detail}"
+
+
+def worktree(workdir: Path, directory: Path, task: dict[str, Any], agent: str) -> tuple[Path, str] | None:
+    """Return a git worktree of `workdir` on a new branch for `task`, and the branch, or None when it is no git repository.
+
+    Agents that write work in their own worktree, so that two of them never edit one file at once. The Admin
+    merges the branch of an accepted conclusion.
+    """
+    inside = subprocess.run(
+        ["git", "-C", str(workdir), "rev-parse", "--is-inside-work-tree"], capture_output=True, text=True
+    )
+    if inside.returncode != 0 or inside.stdout.strip() != "true":
+        return None
+    path = directory / "worktrees" / f"t{task['id']}"
+    branch = f"swarm/{directory.name}/t{task['id']}-{agent}"
+    if not path.exists():
+        subprocess.run(
+            ["git", "-C", str(workdir), "worktree", "add", "-q", "-B", branch, str(path), "HEAD"],
+            check=True, capture_output=True,
+        )  # fmt: skip
+    return path, branch
+
+
+def commit(path: Path, task: dict[str, Any], agent: str) -> str | None:
+    """Commit what the agent changed in its worktree, and return the commit, or None when it changed nothing.
+
+    Caches are left out, also in a repository whose .gitignore does not exclude them.
+    """
+    caches = [":(exclude,glob)**/__pycache__/**", ":(exclude,glob)**/*.pyc", ":(exclude,glob)**/.pytest_cache/**"]
+    subprocess.run(["git", "-C", str(path), "add", "-A", "--", ".", *caches], check=True, capture_output=True)
+    if subprocess.run(["git", "-C", str(path), "diff", "--cached", "--quiet"]).returncode == 0:
+        return None
+    subprocess.run(
+        ["git", "-C", str(path), "-c", f"user.name={agent}", "-c", f"user.email={agent}@f9-swarm",
+         "commit", "-q", "-m", f"Task #{task['id']}: {task['title']}"],
+        check=True, capture_output=True,
+    )  # fmt: skip
+    head = subprocess.run(["git", "-C", str(path), "rev-parse", "--short", "HEAD"], capture_output=True, text=True)
+    return head.stdout.strip()
+
+
+def heartbeat(client: HubClient, task_id: int) -> Any:
+    """Return the before-turn hook that reports progress to the hub and passes on its answer."""
+
+    def beat(run: Run) -> Directive:
+        calls = []
+        for message in run.messages:
+            for call in message.get("tool_calls") or []:
+                calls.append(f"{call['function']['name']}({call['function']['arguments']})")
+        answer = client.post(
+            "/api/heartbeat",
+            {
+                "task": task_id, "run": run.id, "turns": run.turns, "prompt_tokens": run.prompt_tokens,
+                "cached_tokens": run.cached_tokens, "completion_tokens": run.completion_tokens,
+                "usd": run.cost_usd, "calls": calls[-5:],
+            },
+        )  # fmt: skip
+        return Directive(messages=answer["messages"], stop=answer["stop"])
+
+    return beat
+
+
+def connect(config: Config, role: RoleConfig, model_name: str, run: Run, store: RunStore) -> ModelClient:
+    """Return a chat client of a server of `model_name`, chosen and started for `run`."""
+    model = config.model(model_name)
+    if not isinstance(model, LocalModel):
+        raise RuntimeError(f"{model_name} is not a local model; Claude members are not supported yet.")
+    hosts = []
+    for host in config.make_hosts():
+        if host.name not in config.swarm.skip_hosts:
+            hosts.append(host)
+    server = choose_server(hosts, model, run, store)
+    agent = config.agent
+    effort = role.effort or agent.effort
+    return ModelClient(server, agent.max_tokens, effort, agent.temperature, agent.request_timeout)
+
+
+def claude_session(
+    config: Config,
+    role: RoleConfig,
+    model: ClaudeModel,
+    directory: Path,
+    client: HubClient,
+    task: dict[str, Any],
+    run: Run,
+    store: RunStore,
+    beat: Any,
+    prompt: str,
+) -> str:
+    """Do the task as a headless Claude Code session, with the board's tools from the MCP server of the swarm."""
+    server = {
+        "command": sys.executable,
+        "args": ["-m", "f9_swarm.swarm.mcp", str(directory), str(task["id"])],
+        "env": {"F9_SWARM_TOKEN": client.token},
+    }
+    # In a file only its owner reads: on the command line, the token would show in everyone's `ps`.
+    config_file = directory / "logs" / f"mcp-t{task['id']}.json"
+    config_file.write_text(json.dumps({"mcpServers": {"swarm": server}}))
+    config_file.chmod(0o600)
+    names = [*SPECS, "report"]
+    options = SessionOptions(
+        instructions=prompt, mcp_config=config_file, mcp_tools=[f"mcp__swarm__{name}" for name in names]
+    )
+    # The role's effort, else the model's, else the default of the agent section.
+    effort = role.effort or model.effort or config.agent.effort
+    return ClaudeSession(config.claude, model, effort, options, before_turn=beat).execute(run, store)
+
+
+def work(config: Config, directory: Path, client: HubClient, task_id: int, model_name: str) -> int:
+    """Do task `task_id` as the agent of `client`, and make sure it ends with a report."""
+    agent = client.get("/api/me")
+    role = config.roles[agent["role"]]
+    task = client.get(f"/api/tasks/{task_id}")
+    workdir = Path(client.get("/api/state")["workdir"])
+    branch = None
+    if task["kind"] == "work" and role.mode in ("write", "full"):
+        found = worktree(workdir, directory, task, agent["name"])
+        if found is not None:
+            workdir, branch = found
+    elif task["kind"] == "review":
+        # A review reads the work where it was done: the worktree of the task the conclusion reports.
+        source = client.get(f"/api/posts/{task['post']}")["task"]
+        if source is not None and (directory / "worktrees" / f"t{source}").is_dir():
+            workdir = directory / "worktrees" / f"t{source}"
+    digest = client.get("/api/digest", task=task_id)["text"]
+    prompt = system_prompt(workdir, role.mode, preamble(agent, role, digest), FINISHING)
+    store = RunStore(directory / "runs")
+    run = Run.new(task_text(client, task), role.mode, workdir, prompt)
+    run.client = socket.gethostname()
+    run.pid = os.getpid()
+
+    def committed() -> str | None:
+        """Commit the task's changes before its report goes in, and say where they are."""
+        if branch is None:
+            return None
+        made = commit(workdir, task, agent["name"])
+        if made is None:
+            return None
+        return f"Changes: commit {made} on branch {branch}, see them with `f9-swarm diff {task_id}`."
+
+    tools = SwarmTools(workdir, role.mode, config.tools, client, task, before_report=committed)
+    settings = dataclasses.replace(config.agent, max_turns=role.max_turns, mode=role.mode)
+    beat = heartbeat(client, task_id)
+    model = config.model(model_name)
+    if isinstance(model, ClaudeModel):
+        final = claude_session(config, role, model, directory, client, task, run, store, beat, prompt)
+        if client.get(f"/api/tasks/{task_id}")["status"] != "working":
+            tools.reported = 0  # it reported through the MCP server of the board
+    else:
+        chat = connect(config, role, model_name, run, store)
+        final = Agent(run, chat, tools, store, settings, before_turn=beat).execute()
+    if tools.reported is None:
+        # The model ended without the report tool: its last reply is the report.
+        title = next((line for line in final.splitlines() if line.strip()), "Report").strip()[:100]
+        if task["kind"] == "work":
+            outcome = "done" if run.status == "done" else "failed"
+            fields = {"outcome": outcome, "title": title, "body": final[: config.swarm.body_chars]}
+        elif task["kind"] == "review":
+            fields = {
+                "outcome": "flag",
+                "title": f"No verdict: {title}"[:100],
+                "body": final[: config.swarm.body_chars],
+            }
+        else:
+            fields = {"outcome": "done", "title": "Summary", "body": final[:500]}
+        line = committed()
+        if line:
+            fields["body"] = f"{fields['body']}\n\n{line}".strip()
+        tools.reported = client.post("/api/report", {**fields, "task": task_id})["post"]
+    beat(run)  # a heartbeat comes before each turn, this one meters the last
+    logger.info(f"Task #{task_id} ended: {run.status}, {run.turns} turns")
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    """Run one task: `argv` is the swarm directory, the task, the model and the config file."""
+    setup_logging(logging.INFO)
+    directory, task_id, model_name, config_file = Path(argv[0]), int(argv[1]), argv[2], Path(argv[3])
+    config = load_config(config_file)
+    port = int(json.loads((directory / "hub.json").read_text())["port"])
+    client = HubClient(port, os.environ["F9_SWARM_TOKEN"])
+    return work(config, directory, client, task_id, model_name)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

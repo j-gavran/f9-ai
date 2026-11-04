@@ -1,0 +1,304 @@
+"""The swarm commands of `f9-swarm`: start and stop a swarm, and act on its board as the Admin."""
+
+import argparse
+import datetime as dt
+import os
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+from f9_swarm.config import Config
+from f9_swarm.swarm import lifecycle
+from f9_swarm.swarm.client import HubClient, HubError
+from f9_swarm.swarm.lease import LeaseTaken, describe
+
+STOP_WAIT = 120.0  # seconds for the hub to stop the swarm's servers and exit
+WAIT_POLL = 5.0  # seconds between looks at the inbox in `wait`
+
+
+def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
+    """Add the swarm commands to the subparsers `commands`."""
+    which = argparse.ArgumentParser(add_help=False, parents=[common])
+    which.add_argument("--swarm", help="the swarm directory or id (default: your running swarm)")
+
+    start = commands.add_parser("start", parents=[common], help="start a swarm with a goal")
+    start.add_argument("goal", help="the goal of the swarm, pinned on its board")
+    start.add_argument("-C", "--workdir", help="the directory the swarm works on (default: the current directory)")
+    start.add_argument("--budget-usd", type=float, help="the cap of the session's API spend (default: from the config)")
+    start.add_argument("--gpu-hours", type=float, help="the cap of the session's GPU time (default: from the config)")
+    start.add_argument("--agents", help="agents per role, such as worker=3,reviewer=1 (default: swarm.roster)")
+
+    stop = commands.add_parser("stop", parents=[which], help="stop the swarm, its servers, and archive its board")
+    stop.add_argument("--reason", default="stopped by the Admin", help="why, for the moderation log")
+
+    commands.add_parser("status", parents=[which], help="show the goal, spend, tasks and inbox of the swarm")
+    commands.add_parser("board", parents=[which], help="print the URL of the swarm's live website")
+
+    post = commands.add_parser("post", parents=[which], help="post on the board as the Admin")
+    post.add_argument("type", help="goal, guidance, or one of the members' types: action, finding, question, ...")
+    post.add_argument("title")
+    post.add_argument("--body", default="", help="the text of the post")
+    post.add_argument("--reply-to", type=int, help="the post this one answers, which puts it in its thread")
+    post.add_argument("--refs", default="", help="the posts it cites, comma-separated")
+    post.add_argument("--pin", action="store_true", help="pin it to the top of the board")
+
+    say = commands.add_parser("say", parents=[which], help="send a direct message to an agent, or to all")
+    say.add_argument("to", help="an agent's name, or all")
+    say.add_argument("text")
+
+    task = commands.add_parser("task", parents=[which], help="add a task")
+    task.add_argument("title")
+    task.add_argument("--detail", default="", help="what done means and how to check it")
+    task.add_argument("--role", default="", help="the role that should do it, such as worker or reviewer")
+    task.add_argument("--priority", type=int, default=2, help="1 high, 2 normal, 3 low")
+    task.add_argument("--to", help="assign it to this agent")
+
+    commands.add_parser("tasks", parents=[which], help="list the tasks of the swarm")
+    commands.add_parser("agents", parents=[which], help="list the agents of the swarm and what they do")
+    spawn = commands.add_parser("spawn", parents=[which], help="add agents of a role")
+    spawn.add_argument("role")
+    spawn.add_argument("-n", "--count", type=int, default=1)
+    cancel = commands.add_parser("cancel", parents=[which], help="cancel a task, stopping its agent")
+    cancel.add_argument("task", type=int)
+    cancel.add_argument("--reason", default="", help="why, for the moderation log")
+    diff = commands.add_parser("diff", parents=[which], help="show what a task changed, on its git branch")
+    diff.add_argument("task", type=int)
+    read = commands.add_parser("read", parents=[which], help="show a post with its whole thread")
+    read.add_argument("post", type=int)
+    search = commands.add_parser("search", parents=[which], help="search the board")
+    search.add_argument("query")
+    commands.add_parser("inbox", parents=[which], help="show what waits for the Admin")
+    wait = commands.add_parser("wait", parents=[which], help="wait until something waits for the Admin")
+    wait.add_argument("--timeout", type=float, default=3600, help="seconds to wait at most (default 3600)")
+
+    for verdict in ("accept", "reject"):
+        decide = commands.add_parser(verdict, parents=[which], help=f"{verdict} conclusions, with a reason")
+        decide.add_argument("posts", type=int, nargs="+", help="the conclusions")
+        decide.add_argument("--reason", required=True, help="why, logged on the board")
+
+    budget = commands.add_parser("budget", parents=[which], help="change the caps of the session's spend")
+    budget.add_argument("--usd", type=float, help="the cap of the API spend")
+    budget.add_argument("--gpu-hours", type=float, help="the cap of the GPU time")
+
+
+def find_swarm(config: Config, ref: str | None) -> Path:
+    """Return the directory of the swarm `ref`, a path or an id, or of your running swarm."""
+    if ref is None:
+        directory = lifecycle.current(config.swarm)
+        if directory is None:
+            raise HubError("No swarm of yours is running. Start one with `f9-swarm start`.")
+        return directory
+    path = Path(ref)
+    if path.is_dir():
+        return path
+    directory = config.swarm.directory() / ref
+    if not directory.is_dir():
+        raise HubError(f"No swarm {ref} in {config.swarm.directory()}.")
+    return directory
+
+
+def _time(epoch: float) -> str:
+    return f"{dt.datetime.fromtimestamp(epoch).astimezone():%H:%M}"
+
+
+def _print(text: str) -> None:
+    sys.stdout.write(f"{text}\n")
+
+
+def parse_roster(text: str, config: Config) -> dict[str, int]:
+    """Return the roster written as `role=count,...`."""
+    roster = {}
+    for part in text.split(","):
+        role, _, count = part.partition("=")
+        role = role.strip()
+        if role not in config.roles:
+            raise HubError(f"Role {role} is not one of {', '.join(config.roles)}.")
+        try:
+            roster[role] = int(count or 1)
+        except ValueError as e:
+            raise HubError(f"The count of {role} must be a number, got {count!r}.") from e
+    return roster
+
+
+def start(args: argparse.Namespace, config: Config, config_file: Path) -> int:
+    """Start a swarm and print its website."""
+    lease = config.swarm.make_lease()
+    holder = lease.holder() if lease is not None else None
+    if holder is not None:
+        raise LeaseTaken(f"The GPUs are taken by {describe(holder)}. Only one swarm runs at a time.")
+    running = lifecycle.current(config.swarm)
+    if running is not None and lifecycle.hub_alive(running):
+        raise HubError(f"Your swarm {running.name} is running. Stop it first with `f9-swarm stop`.")
+    workdir = Path(args.workdir or os.getcwd()).expanduser().resolve()
+    if not workdir.is_dir():
+        raise HubError(f"Working directory {workdir} does not exist.")
+    budget_usd = args.budget_usd if args.budget_usd is not None else config.swarm.budget_usd
+    gpu_hours = args.gpu_hours if args.gpu_hours is not None else config.swarm.budget_gpu_hours
+    roster = parse_roster(args.agents, config) if args.agents else config.swarm.roster
+    directory = lifecycle.create(config.swarm, args.goal, workdir, budget_usd, gpu_hours, roster)
+    lifecycle.start_hub(directory, config_file)
+    lifecycle.set_current(config.swarm, directory)
+    client = HubClient.admin(directory)
+    goal = client.post("/api/goal", {"text": args.goal})["id"]
+    _print(f"Swarm {directory.name} started, goal pinned as post {goal}.")
+    _print(f"Budget: ${budget_usd:g} of API spend, {gpu_hours:g} GPU-hours.")
+    board(args, config, directory)
+    return 0
+
+
+def stop(args: argparse.Namespace, config: Config, directory: Path) -> int:
+    """Stop the swarm and wait for its hub to exit."""
+    HubClient.admin(directory).post("/api/stop", {"reason": args.reason})
+    deadline = time.monotonic() + STOP_WAIT
+    while lifecycle.hub_alive(directory) and time.monotonic() < deadline:
+        time.sleep(0.5)
+    if lifecycle.hub_alive(directory):
+        raise HubError(f"The hub of {directory.name} is still stopping, see {directory / 'hub.log'}.")
+    _print(f"Swarm {directory.name} stopped, its board is archived in {config.state_dir / 'swarms'}.")
+    return 0
+
+
+def status(args: argparse.Namespace, config: Config, directory: Path) -> int:
+    """Print the goal, status, spend, tasks and inbox of the swarm."""
+    state = HubClient.admin(directory).get("/api/state")
+    spend = state["spend"]
+    goal = state["goal"]["body"] if state["goal"] else "(none)"
+    tasks = ", ".join(f"{count} {name}" for name, count in sorted(state["tasks"].items())) or "none"
+    _print(f"swarm    {state['swarm']}, {state['status']}, started {_time(state['created'])} by {state['owner']}")
+    _print(f"goal     {goal}")
+    _print(f"workdir  {state['workdir']}")
+    _print(
+        f"spend    ${spend['usd']:g} of ${state['budget_usd']:g}, {spend['gpu_hours']:g} of {state['budget_gpu_hours']:g} GPU-hours"
+    )
+    _print(f"tasks    {tasks}")
+    _print(f"agents   {state['agents']}")
+    _print(f"inbox    {state['inbox']} item(s) wait for the Admin")
+    return 0
+
+
+def board(args: argparse.Namespace, config: Config, directory: Path) -> int:
+    """Print the URL of the swarm's website, and how to reach it from another machine."""
+    port = HubClient.admin(directory).port
+    token = (directory / "viewer.token").read_text().strip()
+    _print(f"Board: http://127.0.0.1:{port}/?token={token}")
+    _print(f"From another machine: ssh -L {port}:127.0.0.1:{port} {socket.gethostname()}, then open the URL.")
+    return 0
+
+
+def _post_line(post: dict[str, Any]) -> str:
+    verdict = f" [{post['verdict']}]" if post.get("verdict") else ""
+    review = f" ({post['review']})" if post.get("review") else ""
+    return f"#{post['id']:<5} {_time(post['created'])} {post['type']:<10} {post['author']:<12} {post['title']}{review}{verdict}"
+
+
+def act(args: argparse.Namespace, config: Config, directory: Path) -> int:
+    """Run one of the Admin's commands on the board."""
+    client = HubClient.admin(directory)
+    command = args.command
+    if command == "post":
+        refs = [int(ref) for ref in args.refs.split(",") if ref.strip()]
+        data = {
+            "type": args.type,
+            "title": args.title,
+            "body": args.body,
+            "reply_to": args.reply_to,
+            "refs": refs,
+            "pin": args.pin,
+        }
+        _print(f"Posted #{client.post('/api/posts', data)['id']}.")
+    elif command == "say":
+        client.post("/api/messages", {"to": args.to, "body": args.text})
+        _print(f"Sent to {args.to}.")
+    elif command == "task":
+        data = {"title": args.title, "detail": args.detail, "role": args.role, "priority": args.priority, "to": args.to}
+        _print(f"Task #{client.post('/api/tasks', data)['id']} added.")
+    elif command == "tasks":
+        for task in client.get("/api/tasks"):
+            assignee = task["assignee"] or "-"
+            _print(
+                f"#{task['id']:<4} p{task['priority']} {task['status']:<9} {assignee:<12} {task['role'] or '-':<10} {task['title']}"
+            )
+    elif command == "agents":
+        tasks = {}
+        for task in client.get("/api/tasks"):
+            tasks[task["id"]] = task
+        for agent in client.get("/api/agents"):
+            if agent["rank"] == "admin":
+                continue
+            doing = "idle"
+            task = tasks.get(agent["task"])
+            if task is not None:
+                doing = f"task #{task['id']} on {task['model']}, turn {task['turns']}, {task['tokens']} tokens: {task['title']}"
+            _print(f"{agent['name']:<14} {agent['role']:<10} {agent['status']:<10} {doing}")
+    elif command == "spawn":
+        names = client.post("/api/agents", {"role": args.role, "count": args.count})["agents"]
+        _print(f"Added {', '.join(names)}.")
+    elif command == "cancel":
+        client.post(f"/api/tasks/{args.task}/cancel", {"reason": args.reason})
+        _print(f"Task #{args.task} cancelled; its agent stops before its next turn.")
+    elif command == "diff":
+        return show_diff(client, directory, args.task)
+    elif command == "read":
+        post = client.get(f"/api/posts/{args.post}")
+        for item in client.get(f"/api/threads/{post['thread']}"):
+            marker = ">" if item["id"] == args.post else " "
+            _print(f"{marker}{_post_line(item)}")
+            if item["body"]:
+                for line in item["body"].splitlines():
+                    _print(f"        {line}")
+    elif command == "search":
+        for post in client.get("/api/search", q=args.query):
+            _print(_post_line(post))
+    elif command == "inbox":
+        for item in client.get("/api/inbox", tier="admin"):
+            about = f" (post #{item['post']})" if item["post"] else ""
+            _print(f"[{item['id']}] stakes {item['stakes']} {item['kind']:<10} {item['subject']}{about}")
+    elif command == "wait":
+        return wait(client, args.timeout)
+    elif command in ("accept", "reject"):
+        verdict = "accepted" if command == "accept" else "rejected"
+        decisions = client.post("/api/decide", {"posts": args.posts, "verdict": verdict, "reason": args.reason})[
+            "decisions"
+        ]
+        _print(
+            f"{verdict.capitalize()} {', '.join(f'#{post}' for post in args.posts)}; decisions posted as {', '.join(f'#{post}' for post in decisions)}."
+        )
+    elif command == "budget":
+        state = client.post("/api/budget", {"budget_usd": args.usd, "budget_gpu_hours": args.gpu_hours})
+        _print(
+            f"Budget: ${state['budget_usd']:g}, {state['budget_gpu_hours']:g} GPU-hours; the swarm is {state['status']}."
+        )
+    return 0
+
+
+def show_diff(client: HubClient, directory: Path, task_id: int) -> int:
+    """Print what task `task_id` changed on its branch, against the commit it started from."""
+    task = client.get(f"/api/tasks/{task_id}")
+    if not task["assignee"]:
+        raise HubError(f"Task #{task_id} was never worked on.")
+    branch = f"swarm/{directory.name}/t{task_id}-{task['assignee']}"
+    workdir = client.get("/api/state")["workdir"]
+    result = subprocess.run(["git", "-C", workdir, "diff", f"HEAD...{branch}"], capture_output=True, text=True)
+    if result.returncode != 0:
+        raise HubError(f"No changes of task #{task_id}: {result.stderr.strip() or 'no branch ' + branch}")
+    sys.stdout.write(result.stdout or f"Task #{task_id} changed nothing.\n")
+    return 0
+
+
+def wait(client: HubClient, timeout: float) -> int:
+    """Wait until the Admin's inbox has items and print them, or return 3 when `timeout` passes first."""
+    deadline = time.monotonic() + timeout
+    while True:
+        items = client.get("/api/inbox", tier="admin")
+        if items:
+            for item in items:
+                about = f" (post #{item['post']})" if item["post"] else ""
+                _print(f"[{item['id']}] stakes {item['stakes']} {item['kind']:<10} {item['subject']}{about}")
+            return 0
+        if time.monotonic() >= deadline:
+            _print("Nothing waits for the Admin.")
+            return 3
+        time.sleep(min(WAIT_POLL, max(0.0, deadline - time.monotonic())))

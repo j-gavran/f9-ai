@@ -1,0 +1,120 @@
+"""SSH port forwards from this machine to the model server on a GPU host."""
+
+import fcntl
+import json
+import os
+import signal
+import socket
+import subprocess
+import time
+from pathlib import Path
+
+import httpx
+
+from f9_swarm.log import logger
+
+OPEN_TIMEOUT = 20.0  # seconds for ssh to log in and bind the local port
+
+
+def port_open(port: int) -> bool:
+    """Return whether something listens on local `port`."""
+    with socket.socket() as sock:
+        sock.settimeout(1)
+        return sock.connect_ex(("127.0.0.1", port)) == 0
+
+
+def free_port() -> int:
+    """Return a local port that is free right now."""
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port: int = sock.getsockname()[1]
+        return port
+
+
+class Tunnel:
+    """A persistent `ssh -L` forward from a free local port to `127.0.0.1:remote_port` on `target`.
+
+    The forward is left running after this process exits, so later runs reuse it. Its pid and local
+    port are kept in a state file per user and client machine, because home directories are shared.
+    """
+
+    def __init__(self, target: str, ssh_options: list[str], remote_port: int, state_dir: Path, name: str) -> None:
+        self.target = target
+        self.ssh_options = ssh_options
+        self.remote_port = remote_port
+        prefix = f"tunnel-{socket.gethostname().split('.')[0]}-{name}"
+        self.state_file = state_dir / f"{prefix}.json"
+        self.log_file = state_dir / f"{prefix}.log"
+        self.lock_file = state_dir / f"{prefix}.lock"
+
+    def running(self) -> tuple[int, int] | None:
+        """Return the pid and local port of the forward, if it runs."""
+        try:
+            state = json.loads(self.state_file.read_text())
+        except (OSError, ValueError):
+            return None
+        try:
+            os.kill(int(state["pid"]), 0)
+        except (ProcessLookupError, PermissionError):
+            return None
+        return int(state["pid"]), int(state["port"])
+
+    @property
+    def root(self) -> str:
+        """Return the local URL of the forwarded server."""
+        running = self.running()
+        if running is None:
+            raise RuntimeError(f"The tunnel to {self.target} is not open.")
+        return f"http://127.0.0.1:{running[1]}"
+
+    def healthy(self, timeout: float = 5.0) -> bool:
+        """Return whether the server answers `/health` with 200 through the tunnel."""
+        if self.running() is None:
+            return False
+        try:
+            return httpx.get(f"{self.root}/health", timeout=timeout).status_code == 200
+        except httpx.HTTPError:
+            return False
+
+    def open(self) -> None:
+        """Start the forward unless it already runs."""
+        self.state_file.parent.mkdir(parents=True, exist_ok=True)
+        with self.lock_file.open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)  # one opener at a time across concurrent runs
+            running = self.running()
+            if running is not None:
+                if port_open(running[1]):
+                    return
+                self.close()  # the ssh process lost its forward
+            port = free_port()
+            command = [
+                "ssh", "-N", "-L", f"127.0.0.1:{port}:127.0.0.1:{self.remote_port}",
+                *self.ssh_options,
+                "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=3",
+                self.target,
+            ]  # fmt: skip
+            logger.debug(f"Opening ssh tunnel 127.0.0.1:{port} -> {self.target}:{self.remote_port}")
+            with self.log_file.open("ab") as log:
+                # A new session keeps the forward alive after this process exits.
+                process = subprocess.Popen(
+                    command, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True
+                )
+            deadline = time.monotonic() + OPEN_TIMEOUT
+            while not port_open(port):
+                if process.poll() is not None:
+                    raise RuntimeError(
+                        f"ssh to {self.target} exited with code {process.returncode}, see {self.log_file}."
+                    )
+                if time.monotonic() > deadline:
+                    process.terminate()
+                    raise RuntimeError(f"ssh to {self.target} did not open a tunnel within {OPEN_TIMEOUT:.0f} s.")
+                time.sleep(0.2)
+            self.state_file.write_text(json.dumps({"pid": process.pid, "port": port}))
+
+    def close(self) -> int | None:
+        """Stop the forward and return its pid."""
+        running = self.running()
+        if running is not None:
+            os.kill(running[0], signal.SIGTERM)
+        self.state_file.unlink(missing_ok=True)
+        return running[0] if running else None
