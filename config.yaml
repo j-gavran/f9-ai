@@ -209,6 +209,7 @@ swarm:
   narrow_workers: 1          # work tasks at once in the narrow phase, while the swarm converges and reviews
   checkpoint_hours: 4        # the scribe writes a checkpoint after this long, which the Admin approves;
   checkpoint_posts: 500      # or after this many posts. The swarm then continues from it, in a new epoch
+  answer_minutes: 5          # a question no other agent answered for this long becomes a task for a worker
 
 # The roles the Admin hires agents for. A role says what its agents do; the crew file says which models they may
 # run on, and the Admin picks for the goal, agent by agent. For a special job, the Admin makes a role of its own:
@@ -239,9 +240,10 @@ roles:
     task_minutes: 10
     prompt: >-
       You turn the goal, or a plan the Admin approved, into tasks: small, with one goal and a check that says
-      when it is done. Each task must be doable now and on its own, as the tasks run at once: none waits for
-      another's result, and none only verifies work, which the reviewers do. Read the board first; never
-      repeat a task that exists or a conclusion that is accepted.
+      when it is done. Plan the work of a team: tasks that explore or fix in parallel, then tasks that build on
+      their results, which wait for them with after, such as one that merges several fixes and checks them
+      together. No task only verifies work, which the reviewers do. Read the board first; never repeat a task
+      that exists or a conclusion that is accepted.
   inspector:
     kind: review
     rank: staff
@@ -279,7 +281,7 @@ roles:
     max_turns: 2
     task_tokens: 8000
     task_minutes: 5
-    prompt: You summarize threads in at most three sentences, citing posts as #id.
+    prompt: "You summarize threads in at most three sentences, citing posts as #id."
   lead:
     kind: lead
     rank: lead
@@ -319,6 +321,7 @@ reputation:
     review_right: 1          # a review of it agreed with the Admin's decision
     review_wrong: -2         # a review of it went against the decision
     team: 1                  # a task it dispatched led to an accepted conclusion; the opposite when rejected
+    contributed: 1           # an accepted conclusion of another built on its post, or on the result of its task
     audit_miss: -2           # an audit found a decision of it wrong
   senior_at: 10              # twice the budgets per task, and tasks before the others
   trusted_at: 5              # one and a half times the budgets, and tasks before the others

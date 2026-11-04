@@ -18,7 +18,7 @@ STAFF_TYPES = (*MEMBER_TYPES, "guidance")
 ADMIN_TYPES = (*STAFF_TYPES, "goal")
 SYSTEM_TYPES = ("review", "decision", "report", "checkpoint")  # written by the hub, never posted directly
 LONG = 8  # a final report or a checkpoint may be this many times as long as a post
-VERDICTS = ("", "accepted", "rejected", "contested")
+VERDICTS = ("", "accepted", "rejected", "contested", "revised")  # revised: a fix after a challenge replaced it
 REVIEWS = ("endorse", "challenge", "flag")
 TASK_STATES = ("open", "assigned", "working", "review", "done", "failed", "cancelled")
 
@@ -54,7 +54,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     created REAL NOT NULL, updated REAL NOT NULL, kind TEXT NOT NULL DEFAULT 'work', post INTEGER,
     model TEXT NOT NULL DEFAULT '', started REAL, heartbeat REAL, turns INTEGER NOT NULL DEFAULT 0,
     tokens INTEGER NOT NULL DEFAULT 0, usd REAL NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0,
-    calls TEXT NOT NULL DEFAULT '[]', warned INTEGER NOT NULL DEFAULT 0
+    calls TEXT NOT NULL DEFAULT '[]', warned INTEGER NOT NULL DEFAULT 0, after TEXT NOT NULL DEFAULT '[]'
 );
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY, kind TEXT NOT NULL, actor TEXT NOT NULL, subject TEXT NOT NULL,
@@ -82,11 +82,21 @@ class BoardError(ValueError):
     """A request the board refuses, such as a post that is too long or cites a post that does not exist."""
 
 
+def teamwork_text(teamwork: dict[str, int]) -> str:
+    """Return the teamwork measures of `Board.teamwork` as a sentence."""
+    return (
+        f"{teamwork['citations']} citations of another agent's post; {teamwork['answered']} of "
+        f"{teamwork['questions']} questions answered by another agent; {teamwork['revised_accepted']} of "
+        f"{teamwork['revised']} challenged conclusions fixed and accepted; {teamwork['building_on_others']} tasks "
+        "built on the results of others."
+    )
+
+
 def _row(row: sqlite3.Row | None) -> dict[str, Any] | None:
     if row is None:
         return None
     data = dict(row)
-    for key in ("refs", "disputes", "calls"):
+    for key in ("refs", "disputes", "calls", "after"):
         if isinstance(data.get(key), str):  # JSON lists; `calls` is also the count of calls in the meters
             data[key] = json.loads(data[key])
     return data
@@ -211,37 +221,31 @@ class Board:
         with self._write() as db:
             db.execute("UPDATE actors SET task = ? WHERE name = ?", (task, name))
 
-    def news(self, name: str) -> list[str]:
-        """Return what `name` has not seen yet, as lines: messages to it or to all, and posts that mention it."""
+    def unseen(self, name: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Return what `name` has not seen yet, and mark it seen: the messages to it or to all, and the visible
+        posts of others, oldest first.
+        """
         actor = self._one("SELECT seen_message, seen_post FROM actors WHERE name = ?", name)
         if actor is None:
-            return []
+            return [], []
         messages = self._all(
             "SELECT * FROM messages WHERE id > ? AND sender != ? AND (recipient = ? OR recipient = 'all') ORDER BY id",
             actor["seen_message"],
             name,
             name,
         )
-        mentions = self._all(
-            "SELECT * FROM posts WHERE id > ? AND author != ? AND state = 'visible' AND (title LIKE ? OR body LIKE ?) ORDER BY id",
+        posts = self._all(
+            "SELECT * FROM posts WHERE id > ? AND author != ? AND state = 'visible' ORDER BY id",
             actor["seen_post"],
             name,
-            f"%@{name}%",
-            f"%@{name}%",
         )
-        lines = []
-        for message in messages:
-            to = " (to all)" if message["recipient"] == "all" else ""
-            lines.append(f"[message from {message['sender']}{to}] {message['body']}")
-        for post in mentions:
-            lines.append(f"[{post['author']} mentions you in #{post['id']}] {post['title']}")
         last_post = self._one("SELECT MAX(id) AS id FROM posts")
         with self._write() as db:
             db.execute(
                 "UPDATE actors SET seen_message = COALESCE((SELECT MAX(id) FROM messages), 0), seen_post = ? WHERE name = ?",
                 ((last_post or {}).get("id") or 0, name),
             )
-        return lines
+        return messages, posts
 
     def actor_by_token(self, token: str) -> dict[str, Any] | None:
         """Return the actor whose token is `token`, unless the token expired."""
@@ -377,10 +381,9 @@ class Board:
         """  # noqa: S608  where is built from fixed text
         return self._all(query, *args, limit)
 
-    def search(self, query: str, limit: int = 20, any_word: bool = False) -> list[dict[str, Any]]:
-        """Return the visible posts that match `query`, best first, with every word or, if `any_word`, any of them.
-
-        Words are matched as prefixes.
+    def search(self, query: str, limit: int = 20, any_word: bool = False, since: int = 0) -> list[dict[str, Any]]:
+        """Return the visible posts after post `since` that match `query`, best first, with every word or, if
+        `any_word`, any of them. Words are matched as prefixes.
         """
         words = []
         for word in query.split():
@@ -391,8 +394,9 @@ class Board:
             return []
         return self._all(
             "SELECT p.* FROM posts_fts f JOIN posts p ON p.id = f.rowid WHERE posts_fts MATCH ? AND p.state = 'visible'"
-            " ORDER BY bm25(posts_fts) LIMIT ?",
+            " AND p.id > ? ORDER BY bm25(posts_fts) LIMIT ?",
             (" OR " if any_word else " ").join(words),
+            since,
             limit,
         )
 
@@ -444,21 +448,30 @@ class Board:
         subforum: str = "",
         kind: str = "work",
         post: int | None = None,
+        after: list[int] | None = None,
     ) -> int:
-        """Add a task and return its id. A review or summary task is about `post`."""
+        """Add a task and return its id. A review or summary task is about `post`; a task waits for the tasks of
+        `after` to be over, and starts with their results.
+        """
         title = " ".join(title.split())
         if not title:
             raise BoardError("A task needs a title.")
         if not 1 <= priority <= 3:
             raise BoardError(f"Priority {priority} is not 1 (high), 2 or 3 (low).")
+        for earlier in after or []:
+            if self.get_task(earlier) is None:
+                raise BoardError(f"There is no task {earlier} to wait for.")
         now = time.time()
         status = "assigned" if assignee else "open"
         with self._write() as db:
             cursor = db.execute(
                 "INSERT INTO tasks (title, detail, role, priority, status, assignee, created_by, parent, subforum, created,"
-                " updated, kind, post) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (title, detail, role, priority, status, assignee, created_by, parent, subforum, now, now, kind, post),
-            )
+                " updated, kind, post, after) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    title, detail, role, priority, status, assignee, created_by, parent, subforum, now, now, kind, post,
+                    json.dumps(sorted(set(after or []))),
+                ),
+            )  # fmt: skip
         return int(cursor.lastrowid or 0)
 
     def busy_times(self) -> dict[str, float]:
@@ -667,6 +680,35 @@ class Board:
             **decided,
             "usd_per_accepted": round(spend["usd"] / accepted, 4) if accepted else None,
             "gpu_hours_per_accepted": round(spend["gpu_hours"] / accepted, 3) if accepted else None,
+            "teamwork": self.teamwork(),
+        }
+
+    def teamwork(self) -> dict[str, int]:
+        """Return how much the agents work together: citations of each other's posts, questions asked and answered
+        by another, conclusions fixed after a challenge and accepted, and tasks that build on others.
+        """
+        citations = self._one(
+            "SELECT COUNT(*) AS n FROM posts p, json_each(p.refs) r JOIN posts q ON q.id = r.value"
+            " WHERE q.author != p.author AND p.author NOT IN ('admin', 'hub') AND p.state = 'visible'"
+        )
+        questions = self._one(
+            "SELECT COUNT(*) AS asked, SUM(EXISTS (SELECT 1 FROM posts a WHERE a.parent = q.id AND a.author != q.author"
+            " AND a.state = 'visible')) AS answered FROM posts q WHERE q.type = 'question' AND q.state = 'visible'"
+            " AND q.author NOT IN ('admin', 'hub')"
+        )
+        fixed = self._one(
+            "SELECT COUNT(*) AS revised, SUM(EXISTS (SELECT 1 FROM tasks t WHERE t.parent = p.task AND t.kind = 'revise'"
+            " AND t.result IN (SELECT id FROM posts WHERE verdict = 'accepted'))) AS accepted FROM posts p"
+            " WHERE p.type = 'conclusion' AND p.verdict = 'revised'"
+        )
+        after = self._one("SELECT COUNT(*) AS n FROM tasks WHERE after != '[]'")
+        return {
+            "citations": int((citations or {}).get("n") or 0),
+            "questions": int((questions or {}).get("asked") or 0),
+            "answered": int((questions or {}).get("answered") or 0),
+            "revised": int((fixed or {}).get("revised") or 0),
+            "revised_accepted": int((fixed or {}).get("accepted") or 0),
+            "building_on_others": int((after or {}).get("n") or 0),
         }
 
     def spend(self) -> dict[str, Any]:

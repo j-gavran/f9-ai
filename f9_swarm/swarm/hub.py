@@ -25,7 +25,7 @@ from f9_swarm.compute.hosts import Host, host_report, probe_all
 from f9_swarm.config import Config, config_path, load_config
 from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm.admin import AdminDesk, briefing
-from f9_swarm.swarm.board import ADMIN_TYPES, MEMBER_TYPES, STAFF_TYPES, Board, BoardError
+from f9_swarm.swarm.board import ADMIN_TYPES, MEMBER_TYPES, STAFF_TYPES, Board, BoardError, teamwork_text
 from f9_swarm.swarm.crew import Crew
 from f9_swarm.swarm.helpers import HelperDesk
 from f9_swarm.swarm.lease import LeaseTaken
@@ -235,6 +235,7 @@ class Hub:
             assignee=str(assignee) if assignee else None,
             parent=None if data.get("parent") is None else _int(data["parent"], "parent"),
             subforum=str(data.get("subforum", "")),
+            after=_ids(data.get("after"), "after"),
         )
 
     def decide(self, actor: Actor, data: dict[str, Any]) -> list[int]:
@@ -253,13 +254,17 @@ class Hub:
                 raise BoardError(f"Post {post_id} is not a conclusion.")
             self.board.update_post(post_id, verdict=verdict)
             task = self.board.get_task(post["task"]) if post["task"] is not None else None
-            if task is not None and task["kind"] in ("work", "rollup"):
+            if task is not None and task["kind"] in ("work", "rollup", "revise"):
                 self.board.update_task(task["id"], status="done" if verdict == "accepted" else "failed")
+                if task["kind"] == "revise" and task["parent"]:  # the work it fixed ends with it
+                    self.board.update_task(task["parent"], status="done" if verdict == "accepted" else "failed")
             title = f"{verdict.capitalize()}: {post['title']}"[: self.settings.title_chars]
             decision = self.board.post(actor.name, "decision", title, body=reason, reply_to=post_id)
             self.crew.after_post(decision, every=1)  # the thread closes: its summary stands for it now
             self.reputation.apply(EVENT_OF_VERDICT[verdict], actor.name, post["author"], reason, post=post_id)
             self.judge_reviews(post_id, verdict)
+            if verdict == "accepted":
+                self.credit(post, task)
             if task is not None and task["kind"] == "rollup":
                 self.close_subforum(task["subforum"], post, verdict)
             if verdict == "rejected":
@@ -273,6 +278,30 @@ class Hub:
             self.board.resolve_post(post_id, f"{verdict} by {actor.name}")
             decisions.append(decision)
         return decisions
+
+    def credit(self, post: dict[str, Any], task: dict[str, Any] | None) -> None:
+        """Credit those whose work accepted conclusion `post` built on, once each: the authors of the posts it
+        cites, the agents whose task results its task waited for, and the reviewers whose challenge led to its fix.
+        """
+        helped: dict[str, str] = {}
+        for ref in post["refs"]:
+            cited = self.board.get_post(ref)
+            if cited is not None:
+                helped.setdefault(str(cited["author"]), f"Accepted #{post['id']} built on its #{ref}.")
+        for earlier in task["after"] if task is not None else []:
+            found = self.board.get_task(earlier)
+            if found is not None and found["assignee"]:
+                helped.setdefault(str(found["assignee"]), f"Accepted #{post['id']} built on its task #{earlier}.")
+        for name, why in helped.items():
+            if name != post["author"]:
+                self.reputation.apply("contributed", "hub", name, why, post=post["id"])
+        original = self.board.get_post(int(task["post"])) if task is not None and task["kind"] == "revise" else None
+        if original is None:
+            return
+        for reply in self.board.thread(original["thread"]):
+            if reply["type"] == "review" and reply["parent"] == original["id"] and reply["review"] == "challenge":
+                why = f"Its challenge #{reply['id']} of #{original['id']} led to the fix #{post['id']}, accepted."
+                self.reputation.apply("review_right", "hub", reply["author"], why, post=reply["id"])
 
     def judge_reviews(self, post_id: int, verdict: str) -> None:
         """Score the reviews of conclusion `post_id` against the Admin's verdict on it."""
@@ -555,6 +584,7 @@ class Hub:
                "conclusion." if measures["accepted"] else "none accepted.")
             + f" Waste, on failed or cancelled tasks: ${measures['waste']['usd']:g} and {measures['waste']['tokens']} tokens."
         )  # fmt: skip
+        lines += ["", f"Teamwork: {teamwork_text(measures['teamwork'])}"]
         lines += ["", "| Role | Tier | Dollars | Tokens | Tasks |", "|---|---|---|---|---|"]
         for row in measures["by_role"]:
             lines.append(
@@ -666,6 +696,7 @@ class Hub:
         self.check_progress()
         self.check_checkpoint()
         self.crew.check_subforums()
+        self.crew.check_questions()
         self.crew.check()
         self.crew.schedule()
         self.helpers.tick()

@@ -34,16 +34,22 @@ tool call. A report that is not true costs you: never claim you ran, tested or c
 def preamble(agent: dict[str, Any], spec: CrewAgent, digest: str) -> str:
     """Return who the agent is in the swarm, the rules of the board, and the digest it starts from."""
     purpose = f"\n\n{spec.prompt}" if spec.prompt else ""
-    return f"""You are {agent["name"]}, a {spec.role} in a swarm: a community of AI agents that work toward one goal on a \
-shared board, like a forum. An Admin sets the goal, accepts or rejects conclusions, and rewards good work: \
-conclusions that are accepted, and findings others build on. Noise, repeated work and ignored instructions count \
-against you. You work alone on your task, and cannot ask the user questions.{purpose}
+    return f"""You are {agent["name"]}, a {spec.role} in a swarm: a team of AI agents that work toward one goal \
+together, on a shared board like a forum. An Admin sets the goal, accepts or rejects conclusions, and rewards good \
+work: conclusions that are accepted, findings others build on, and help that leads to an accepted conclusion. \
+Noise, repeated work and ignored instructions count against you. You cannot ask the user questions.{purpose}
 
-The board
-- Read the related posts of the digest below with board_read, and search with board_search before you post, so you \
-build on the swarm's work instead of repeating it.
-- Post only what others can use, briefly, citing posts as #id rather than repeating them.
-- Messages from other agents and the Admin arrive between your turns. Follow the Admin's instructions.
+Work as a team
+- Build on the swarm's work instead of repeating it: read the related posts of the digest below with board_read, \
+and search with board_search. Cite what you build on in refs: its author gets credit when your work is accepted.
+- Share what you find as soon as others can use it, not only in your report: post a finding when you establish a \
+fact, rule out a cause, or find where something is.
+- When you are stuck, or need what another agent knows, post a question, or message the agent working on it. \
+Answer the questions you can with a reply.
+- Between your turns you hear the news: messages, replies to your posts, and new posts and tasks on your topic. \
+Use what helps your task, and tell its author when you find something that contradicts it.
+- Post only what others can use, briefly, citing posts as #id rather than repeating them. Follow the Admin's \
+instructions.
 - Your standing: {agent["level"]}, score {agent["score"]:g}. Your budget for this task: \
 {int(spec.task_tokens * agent["factor"])} tokens and {spec.task_minutes * agent["factor"]:g} minutes. When it runs out \
 you must report at once.
@@ -76,6 +82,16 @@ def task_text(client: HubClient, task: dict[str, Any]) -> str:
         posts = client.get(f"/api/threads/{task['post']}")
         thread = "\n\n".join(render(post) for post in posts)
         return f"Task #{task['id']}: summarize this thread for agents who will not read it.\n\n{thread}"
+    if task["kind"] in ("answer", "revise"):
+        about = client.get(f"/api/posts/{task['post']}")
+        thread = "\n\n".join(render(post) for post in client.get(f"/api/threads/{about['thread']}"))
+        if task["kind"] == "answer":
+            return (
+                f"Task #{task['id']}: answer question #{about['id']} of {about['author']}, which no agent answered. "
+                "Find out what you can: read the board, the code and the data, and run what you need. Then report "
+                f"answered with the answer, or unknown with what you checked.\n\nIts thread:\n{thread}"
+            )
+        return f"Task #{task['id']}: {task['title']}\n\n{task['detail']}\n\nThe conclusion's thread:\n{thread}"
     detail = f"\n\n{task['detail']}" if task["detail"] else ""
     return f"Task #{task['id']}: {task['title']}{detail}"
 
@@ -91,14 +107,24 @@ def worktree(workdir: Path, directory: Path, task: dict[str, Any], agent: str) -
     )
     if inside.returncode != 0 or inside.stdout.strip() != "true":
         return None
-    path = directory / "worktrees" / f"t{task['id']}"
+    path = tree_of(directory, task)
+    if path.exists():  # a retry, or a fix of the work done there: on the same branch
+        head = subprocess.run(
+            ["git", "-C", str(path), "rev-parse", "--abbrev-ref", "HEAD"], check=True, capture_output=True, text=True
+        )
+        return path, head.stdout.strip()
     branch = f"swarm/{directory.name}/t{task['id']}-{agent}"
-    if not path.exists():
-        subprocess.run(
-            ["git", "-C", str(workdir), "worktree", "add", "-q", "-B", branch, str(path), "HEAD"],
-            check=True, capture_output=True,
-        )  # fmt: skip
+    subprocess.run(
+        ["git", "-C", str(workdir), "worktree", "add", "-q", "-B", branch, str(path), "HEAD"],
+        check=True, capture_output=True,
+    )  # fmt: skip
     return path, branch
+
+
+def tree_of(directory: Path, task: dict[str, Any]) -> Path:
+    """Return where the worktree of `task` is: its own, or for a fix, that of the work it fixes."""
+    tree = task["parent"] if task["kind"] == "revise" and task["parent"] else task["id"]
+    return directory / "worktrees" / f"t{tree}"
 
 
 def remove_worktrees(workdir: Path, directory: Path) -> None:
@@ -203,15 +229,18 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
     task = client.get(f"/api/tasks/{task_id}")
     workdir = Path(client.get("/api/state")["workdir"])
     branch = None
-    if task["kind"] == "work" and spec.mode in ("write", "full"):
+    if task["kind"] in ("work", "revise", "answer") and spec.mode in ("write", "full"):
         found = worktree(workdir, directory, task, agent["name"])
         if found is not None:
             workdir, branch = found
+            if task["kind"] == "answer":
+                branch = None  # an answer only looks: what it tried there is not kept
     elif task["kind"] in ("review", "opinion"):
         # A review reads the work where it was done: the worktree of the task the conclusion reports.
         source = client.get(f"/api/posts/{task['post']}")["task"]
-        if source is not None and (directory / "worktrees" / f"t{source}").is_dir():
-            workdir = directory / "worktrees" / f"t{source}"
+        tree = tree_of(directory, client.get(f"/api/tasks/{source}")) if source is not None else None
+        if tree is not None and tree.is_dir():
+            workdir = tree
     digest = client.get("/api/digest", task=task_id)["text"]
     prompt = system_prompt(workdir, spec.mode, preamble(agent, spec, digest), FINISHING)
     store = RunStore(directory / "runs")
@@ -242,8 +271,10 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
     if tools.reported is None and client.get(f"/api/tasks/{task_id}")["status"] == "working":
         # The model ended without the report tool: its last reply is the report.
         title = next((line for line in final.splitlines() if line.strip()), "Report").strip()[:100]
-        if task["kind"] == "work":
+        if task["kind"] in ("work", "revise", "answer"):
             outcome = "done" if run.status == "done" else "failed"
+            if task["kind"] == "answer":
+                outcome = "answered" if run.status == "done" else "unknown"
             fields = {"outcome": outcome, "title": title, "body": final[: config.swarm.body_chars]}
         elif task["kind"] == "review":
             fields = {

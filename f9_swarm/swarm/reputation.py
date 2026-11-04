@@ -29,6 +29,7 @@ DELTAS = {
     "review_right": 1.0,  # a review of it agreed with the Admin's decision
     "review_wrong": -2.0,  # a review of it went against the decision
     "team": 1.0,  # a task it dispatched led to an accepted conclusion; the opposite for a rejected one
+    "contributed": 1.0,  # an accepted conclusion of another built on its post or on the result of its task
     "audit_miss": -2.0,  # an audit found a decision of it wrong
 }
 LEVELS = ("probation", "reduced", "normal", "trusted", "senior")  # lowest first

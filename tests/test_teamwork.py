@@ -1,0 +1,220 @@
+import json
+
+import pytest
+from test_crew import ROLES, STAFF, add_task, finish, make_swarm
+
+from f9_swarm.agents.tools import ToolsConfig
+from f9_swarm.swarm import member
+from f9_swarm.swarm.admin import AdminTools
+from f9_swarm.swarm.board import BoardError
+from f9_swarm.swarm.hub import _route
+from f9_swarm.swarm.powers import Actor
+from f9_swarm.swarm.roles import spec_of
+from f9_swarm.swarm.tools import SwarmTools
+
+ADMIN = Actor("admin", "admin")
+
+
+class Direct:
+    """A client of the hub that calls its routes directly, as `actor`."""
+
+    def __init__(self, hub, actor):
+        self.hub = hub
+        self.actor = actor
+
+    def get(self, path, **query):
+        return _route(self.hub, self.actor, "GET", path, query, {})
+
+    def post(self, path, data):
+        return _route(self.hub, self.actor, "POST", path, {}, data)
+
+
+@pytest.fixture
+def team(config_file, tmp_path, monkeypatch):
+    """Return a hub with three workers on Claude, a reviewer on another family, and a dispatcher."""
+    roster = {"worker": ("claude", 3), "reviewer": ("small", 1), "dispatcher": ("m", 1)}
+    hub = make_swarm(config_file, tmp_path, monkeypatch, {**ROLES, **STAFF}, roster)
+    yield hub
+    hub.board.close()
+
+
+def working(hub, kind):
+    """Schedule, and return the newest task of `kind` that is working."""
+    hub.crew.schedule()
+    return max(task["id"] for task in hub.board.tasks("working") if task["kind"] == kind)
+
+
+def number(text):
+    """Return the number after the first # of a tool's answer, such as 'Created task #4.'."""
+    return int(text.split("#")[1].rstrip("."))
+
+
+def beat(hub, name, task):
+    """Return the news that agent `name` hears at its next turn on `task`."""
+    return hub.crew.heartbeat(Actor(name, "member"), {"task": task, "turns": 1})["messages"]
+
+
+def test_a_working_agent_hears_what_concerns_it_and_its_topic(team):
+    task = add_task(team, "Find where the focal loss underflows")
+    team.crew.schedule()
+    me, other = Actor("worker-1", "member"), Actor("worker-2", "member")
+    mine = team.post(me, {"type": "finding", "title": "log of zero in the focal term"})
+    assert beat(team, "worker-1", task) == []
+    reply = team.post(other, {"type": "finding", "title": "Only in float16", "reply_to": mine})
+    built = team.post(other, {"type": "proposal", "title": "Clamp it at 1e-7", "refs": [mine]})
+    mention = team.post(other, {"type": "question", "title": "@worker-1 which epoch?"})
+    near = team.post(other, {"type": "finding", "title": "The focal loss underflows at epoch 3 in float16"})
+    team.post(other, {"type": "finding", "title": "The data loader is slow"})  # another topic
+    team.post(other, {"type": "action", "title": "Moved the focal loss underflow notes"})  # actions are no news
+    team.message(other, {"to": "worker-1", "body": "I take the scheduler"})
+    later = add_task(team, "Check the focal loss underflows with the clamp")
+    team.crew.schedule()
+    news = beat(team, "worker-1", task)
+    assert news[0] == "[message from worker-2] I take the scheduler"
+    assert news[1:5] == [
+        f"[worker-2 replied to your #{mine} in #{reply}] Only in float16",
+        f"[worker-2 built on your #{mine} in #{built}] Clamp it at 1e-7",
+        f"[worker-2 mentions you in #{mention}] @worker-1 which epoch?",
+        f"[worker-2 started task #{later} on your topic] Check the focal loss underflows with the clamp",
+    ]  # the task shares more of the topic than the finding does, so it comes first
+    assert news[5:] == [
+        f"[on your topic: #{near} [finding] The focal loss underflows at epoch 3 in float16 (by worker-2)]"
+    ]
+    assert beat(team, "worker-1", task) == []  # heard once
+    for number in range(5):
+        team.post(other, {"type": "finding", "title": f"The focal loss underflows on run {number}"})
+    assert len(beat(team, "worker-1", task)) == 3  # the closest few per turn
+
+
+def test_a_task_waits_for_the_tasks_it_builds_on_and_starts_with_their_results(team):
+    fix = add_task(team, "Fix the focal loss")
+    check = add_task(team, "Check the scheduler")
+    merge = team.add_task(
+        ADMIN, {"title": "Merge the fixes and run the tests", "role": "worker", "after": [fix, check]}
+    )
+    with pytest.raises(BoardError, match="There is no task 99 to wait for"):
+        team.add_task(ADMIN, {"title": "Wait for nothing", "after": [99]})
+    assert set(team.crew.schedule()) == {fix, check}  # the merge waits
+    finish(team, fix, title="Clamped p in the focal loss")
+    assert merge not in team.crew.schedule()  # the check still works
+    finish(team, check, "failed", title="The scheduler is constant")
+    assert merge in team.crew.schedule()
+    digest = team.crew.digest(Actor(team.board.get_task(merge)["assignee"], "member"), merge)
+    assert "Your task builds on the results of these tasks; read them with board_read:" in digest
+    assert f"- task #{fix} review: #" in digest and "[conclusion] Clamped p in the focal loss (by worker-1)" in digest
+    assert f"- task #{check} failed: #" in digest and f"Could not finish #{check}: The scheduler is constant" in digest
+    assert team.board.teamwork()["building_on_others"] == 1
+
+
+def test_the_staff_and_the_admin_create_tasks_that_wait_for_others(team):
+    planning = team.crew.dispatch("Plan the work")
+    team.crew.schedule()
+    client = Direct(team, Actor("dispatcher-1", "staff"))
+    tools = SwarmTools(team.directory, "none", ToolsConfig(), client, team.board.get_task(planning))
+    first = number(tools.call("create_task", json.dumps({"title": "Fix it", "detail": "Tests pass", "role": "worker"})))
+    merge = {"title": "Merge", "detail": "All pass", "role": "worker", "after": [first]}
+    assert team.board.get_task(number(tools.call("create_task", json.dumps(merge))))["after"] == [first]
+    admin = AdminTools(Direct(team, ADMIN))
+    answer = admin.call("add_task", json.dumps({"title": "Report", "detail": "Sum it up", "after": [first, first]}))
+    assert team.board.get_task(number(answer))["after"] == [first]
+
+
+def test_a_question_nobody_answers_becomes_a_task_for_another_worker(team):
+    tasks = [add_task(team, f"Task {number}") for number in range(3)]
+    team.crew.schedule()  # each worker has one
+    asker = Actor("worker-1", "member")
+    question = team.post(asker, {"type": "question", "title": "Which epoch first shows NaN?"})
+    answered = team.post(asker, {"type": "question", "title": "Is the clamp in place?"})
+    team.post(Actor("worker-2", "member"), {"type": "finding", "title": "Yes, since #1", "reply_to": answered})
+    team.crew.check_questions()
+    assert not [task for task in team.board.tasks() if task["kind"] == "answer"]  # it waits answer_minutes
+    team.settings.answer_minutes = 0
+    team.crew.check_questions()
+    team.crew.check_questions()  # one task per question
+    asked = [(task["post"], task["role"]) for task in team.board.tasks() if task["kind"] == "answer"]
+    assert asked == [(question, "worker")]
+    finish(team, tasks[0])
+    team.crew.schedule()  # the asker is idle now, but does not answer its own question
+    assert not [task for task in team.board.tasks("working") if task["kind"] == "answer"]
+    finish(team, tasks[1])
+    answer = working(team, "answer")
+    assert team.board.get_task(answer)["assignee"] == "worker-2"
+    reply = finish(team, answer, "answered", title="Epoch 3, see the log")["post"]
+    assert team.board.get_post(reply)["parent"] == question
+    measures = team.board.teamwork()
+    assert (measures["questions"], measures["answered"]) == (2, 2)
+    news = beat(team, "worker-3", tasks[2])
+    assert all("Epoch 3" not in line for line in news)  # not its post, nor its topic
+    later = add_task(team, "Task 4")
+    team.crew.schedule()
+    assert f"[worker-2 replied to your #{question} in #{reply}] Epoch 3, see the log" in beat(team, "worker-1", later)
+    other = team.post(asker, {"type": "question", "title": "Who wrote the loader?"})
+    team.crew.check_questions()
+    finish(team, working(team, "answer"), "unknown", title="The history does not say")
+    items = [item for item in team.board.inbox("admin") if item["kind"] == "question"]
+    assert [item["post"] for item in items] == [other]
+    assert items[0]["subject"].startswith(f"Nobody could answer #{other}; worker-2 tried: The history does not say")
+
+
+def test_a_challenged_conclusion_goes_back_to_be_fixed_once(team):
+    task = add_task(team, "Find the NaN")
+    team.crew.schedule()
+    first = finish(team, task, title="Blame the scheduler")["post"]
+    finish(team, working(team, "review"), "challenge", title="The scheduler is constant")
+    assert team.board.inbox("admin") == []
+    fix = working(team, "revise")
+    assert team.board.get_task(fix)["parent"] == task
+    revised = finish(team, fix, title="Clamp p in the focal loss")["post"]
+    assert team.board.get_post(first)["verdict"] == "revised"
+    assert team.board.get_post(revised)["refs"] == [first]
+    review = working(team, "review")
+    assert team.board.get_task(review)["post"] == revised
+    finish(team, review, "challenge", title="No run shows it")  # a revision goes back no more
+    assert [task["post"] for task in team.board.tasks() if task["kind"] == "revise"] == [first]
+    assert [(item["kind"], item["post"]) for item in team.board.inbox("admin")] == [("contested", revised)]
+    team.decide(ADMIN, {"posts": [revised], "verdict": "accepted", "reason": "The 10-epoch run stays finite"})
+    assert (team.board.get_task(fix)["status"], team.board.get_task(task)["status"]) == ("done", "done")
+    events = {(event["kind"], event["subject"]) for event in team.board.events(limit=100)}
+    assert ("review_right", "reviewer-1") in events  # its first challenge led to the fix
+    reviser = team.board.get_task(fix)["assignee"]
+    assert ("contributed", "worker-1") in events and reviser != "worker-1"  # the fix built on its work
+    assert team.board.teamwork()["revised"] == team.board.teamwork()["revised_accepted"] == 1
+
+
+@pytest.mark.parametrize(
+    ("outcome", "said", "status"), [("holds", "#{} holds", "done"), ("failed", "Could not fix #{}", "failed")]
+)
+def test_a_defended_or_hopeless_conclusion_goes_on_up_with_its_answer(team, outcome, said, status):
+    task = add_task(team, "Find the NaN")
+    team.crew.schedule()
+    conclusion = finish(team, task, title="Clamp p")["post"]
+    finish(team, working(team, "review"), "challenge", title="No run shows it")
+    fix = working(team, "revise")
+    answer = finish(team, fix, outcome, title="The run is in the log")["post"]
+    reply = team.board.get_post(answer)
+    assert (reply["title"], reply["parent"]) == (f"{said.format(conclusion)}: The run is in the log", conclusion)
+    assert team.board.get_task(fix)["status"] == status
+    item = team.board.inbox("admin")[0]
+    assert (item["kind"], item["post"]) == ("contested", conclusion)  # without helpers, to the Admin
+
+
+def test_an_accepted_conclusion_credits_those_it_built_on(team):
+    measure = add_task(team, "Measure the loss per epoch")
+    team.crew.schedule()
+    finding = team.post(Actor("worker-3", "member"), {"type": "finding", "title": "NaN from epoch 3"})
+    finish(team, measure, title="The loss is finite until epoch 3")
+    fix = team.add_task(ADMIN, {"title": "Fix the loss", "role": "worker", "after": [measure]})
+    team.crew.schedule()
+    assert team.board.get_task(fix)["assignee"] == "worker-2"
+    conclusion = finish(team, fix, title="Clamp p", refs=[finding])["post"]
+    team.decide(ADMIN, {"posts": [conclusion], "verdict": "accepted", "reason": "The run stays finite"})
+    credited = sorted(event["subject"] for event in team.board.events(limit=100) if event["kind"] == "contributed")
+    assert credited == ["worker-1", "worker-3"]  # its task's result, and the finding it cites; not its own
+    assert team.board.teamwork()["citations"] == 1
+
+
+def test_the_preamble_asks_for_teamwork(team):
+    actor = {**team.board.actor("worker-1"), "level": "normal", "factor": 1.0}
+    text = member.preamble(actor, spec_of(team.config.roles, actor), "Digest")
+    assert "Work as a team" in text and "Share what you find as soon as others can use it" in text
+    assert "You work alone" not in text
