@@ -50,6 +50,11 @@ Before the first task, run `local-agent --hosts`. It prints one line per GPU pc:
 `local-agent` picks the pc by itself. It prefers one whose server is ready, then one with a free GPU,
 then a busy server. You do not need `--host` unless you want a specific pc.
 
+`local-agent --check` prints a fuller report per pc: the server, each GPU's memory and load, every
+process on the GPU with its user, who is logged in, and whether a run could use the pc. Add `--json`
+for the same data as JSON. Use it when a run cannot find a host, or when the user asks who is using
+the GPUs.
+
 ## Permission modes
 
 | mode | what the model may do |

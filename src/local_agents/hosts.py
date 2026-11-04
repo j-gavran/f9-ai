@@ -2,6 +2,7 @@
 
 import getpass
 import json
+import os
 import shlex
 import subprocess
 import time
@@ -23,6 +24,13 @@ IDLE = 0  # the server runs and nobody is connected
 STARTING = 1  # a supervisor is loading the model
 STARTABLE = 2  # the server is stopped and the GPU is free
 BUSY = 3  # the server runs but is serving someone, a request will queue
+VERDICTS = {
+    IDLE: "usable, a run starts at once",
+    STARTING: "usable, a run waits for the model to load",
+    STARTABLE: "usable, a run starts a server here first (1 to 3 min)",
+    BUSY: "usable, a run waits for the current request to finish",
+    None: "not usable now",
+}
 
 
 class HostUnavailable(RuntimeError):
@@ -98,6 +106,17 @@ class HostConfig:
 
 
 @dataclass
+class GpuInfo:
+    """One GPU of a host."""
+
+    index: int
+    name: str
+    used_mib: int
+    total_mib: int
+    utilization: int | None  # percent, None when the driver does not report it
+
+
+@dataclass
 class GpuProcess:
     """A compute process on the GPU of a host."""
 
@@ -115,35 +134,54 @@ class HostState:
     connections: int = 0  # clients connected to the server
     supervised: bool = False  # the server was started by local-agents, so it stops when idle
     server_pid: int | None = None
-    gpu_used_mib: int = 0
-    gpu_total_mib: int = 0
+    gpus: list[GpuInfo] = field(default_factory=list)
     processes: list[GpuProcess] = field(default_factory=list)
     missing: list[str] = field(default_factory=list)  # server files that do not exist on the host
+    logged_in: list[str] = field(default_factory=list)
     gpu_error: str | None = None
     error: str | None = None  # the probe itself failed
 
     @classmethod
     def from_probe(cls, data: dict[str, Any]) -> Self:
         """Build the state from the JSON printed by `remote.py probe`."""
+        gpus = []
+        for gpu in data["gpus"]:
+            gpus.append(GpuInfo(**gpu))
         processes = []
         for process in data["processes"]:
             processes.append(GpuProcess(**process))
-        used = 0
-        total = 0
-        for gpu in data["gpus"]:
-            used += gpu["used_mib"]
-            total += gpu["total_mib"]
         return cls(
             healthy=data["healthy"],
             connections=data["connections"],
             supervised=data["supervised"],
             server_pid=data["server_pid"],
-            gpu_used_mib=used,
-            gpu_total_mib=total,
+            gpus=gpus,
             processes=processes,
             missing=data["missing"],
+            logged_in=data["logged_in"],
             gpu_error=data["gpu_error"],
         )
+
+    @property
+    def gpu_used_mib(self) -> int:
+        """Return the GPU memory in use, over all GPUs."""
+        used = 0
+        for gpu in self.gpus:
+            used += gpu.used_mib
+        return used
+
+    @property
+    def gpu_total_mib(self) -> int:
+        """Return the GPU memory, over all GPUs."""
+        total = 0
+        for gpu in self.gpus:
+            total += gpu.total_mib
+        return total
+
+    @property
+    def owner(self) -> str:
+        """Return who manages the server: this user's local-agent, which stops it when idle, or not."""
+        return "managed by you" if self.supervised else "not managed by you"
 
     def others(self) -> list[GpuProcess]:
         """Return the GPU processes that are not the managed server."""
@@ -174,9 +212,7 @@ class HostState:
         if self.error is not None:
             return f"unreachable: {self.error}"
         if self.healthy:
-            # Managed means started by this user's local-agent, so it stops by itself when idle.
-            owner = "managed by you" if self.supervised else "not managed by you"
-            return f"server up ({owner}), {self.connections} client(s) connected"
+            return f"server up ({self.owner}), {self.connections} client(s) connected"
         if self.supervised:
             return "server starting"
         if self.missing:
@@ -190,6 +226,33 @@ class HostState:
                 users.append(f"{process.user} ({process.name}, {process.used_mib} MiB)")
             return f"GPU busy, {memory}" + (f" by {', '.join(users)}" if users else "")
         return f"server stopped, GPU free ({memory})"
+
+    def details(self, max_used_mib: int) -> list[str]:
+        """Return the lines of a full report: server, GPUs, GPU processes, logged-in users and the verdict."""
+        if self.error is not None:
+            return [f"unreachable  {self.error}"]
+        if self.healthy:
+            lines = [f"server       up, {self.owner}, {self.connections} client(s) connected"]
+        elif self.supervised:
+            lines = ["server       starting, managed by you"]
+        else:
+            lines = ["server       stopped"]
+        if self.gpu_error is not None:
+            lines.append(f"gpu          {self.gpu_error}")
+        for gpu in self.gpus:
+            busy = "" if gpu.utilization is None else f", {gpu.utilization} % busy"
+            lines.append(f"gpu {gpu.index}        {gpu.name}, {gpu.used_mib}/{gpu.total_mib} MiB used{busy}")
+        for process in self.processes:
+            server = " (the model server)" if process.pid == self.server_pid else ""
+            name = os.path.basename(process.name)
+            lines.append(f"gpu process  {process.user}, pid {process.pid}, {process.used_mib} MiB, {name}{server}")
+        if not self.processes and self.gpu_error is None:
+            lines.append("gpu process  none")
+        lines.append(f"logged in    {', '.join(self.logged_in) or 'nobody'}")
+        if self.missing:
+            lines.append(f"missing      {', '.join(self.missing)}")
+        lines.append(f"verdict      {VERDICTS[self.rank(max_used_mib)]}")
+        return lines
 
 
 def _last_line(text: bytes) -> str:

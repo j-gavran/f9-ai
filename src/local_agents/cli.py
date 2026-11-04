@@ -2,6 +2,7 @@
 
 import argparse
 import dataclasses
+import datetime as dt
 import json
 import logging
 import os
@@ -27,6 +28,7 @@ EPILOG = """examples:
   local-agent -m none "Explain the difference between X and Y"
   local-agent --resume 20261104-1102 "Now also add type hints"
   local-agent --hosts                                         which GPU hosts are up, free or busy
+  local-agent --check                                         full report: GPU use, who uses it, who is logged in
   local-agent --start pc13                                    start the server there and print its URL
 
 The final report goes to stdout (or a JSON object with --json), progress to stderr.
@@ -56,12 +58,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--temperature", type=float, help="sampling temperature")
     parser.add_argument("--allow-outside", action="store_true", help="allow edits outside the working directory")
     parser.add_argument("--no-guard", action="store_true", help="disable the bash command guard")
-    parser.add_argument("--json", action="store_true", help="print a JSON result object instead of the report")
+    parser.add_argument("--json", action="store_true", help="print JSON instead of text, for a run or --check")
     parser.add_argument("-v", "--verbose", action="store_true", help="stream the model output to stderr")
     parser.add_argument("-q", "--quiet", action="store_true", help="print only warnings and errors to stderr")
     parser.add_argument("--config", help="YAML config (default: $LOCAL_AGENT_CONFIG, then config.yaml in the repo)")
     parser.add_argument("--list", action="store_true", help="list your recent runs and exit")
-    parser.add_argument("--hosts", action="store_true", help="show the state of every host and exit")
+    parser.add_argument("--hosts", action="store_true", help="show the state of every host, one line each, and exit")
+    parser.add_argument("--check", action="store_true", help="report GPU use, its users and the server on every host")
     parser.add_argument("--start", metavar="HOST", help="start the model server on HOST, print its URL and exit")
     parser.add_argument("--stop", metavar="HOST", help="stop the model server you started on HOST and exit")
     return parser
@@ -75,6 +78,33 @@ def show_hosts(hosts: list[Host]) -> None:
         sys.stdout.write(
             f"{host.name:<8} {host.config.ssh:<16} {tunnel:<15} {state.describe(host.server.max_gpu_used_mib)}\n"
         )
+
+
+def check_hosts(hosts: list[Host], as_json: bool) -> None:
+    """Print a full report of every host: the server, GPU use, who uses the GPU and who is logged in."""
+    states = probe_all(hosts)
+    if as_json:
+        report = []
+        for host, state in zip(hosts, states, strict=True):
+            running = host.tunnel.running()
+            max_used = host.server.max_gpu_used_mib
+            entry = {
+                "name": host.name,
+                "ssh": host.config.ssh,
+                "tunnel_port": running[1] if running else None,
+                "status": state.describe(max_used),
+                "usable": state.rank(max_used) is not None,
+            }
+            report.append({**entry, **dataclasses.asdict(state)})
+        sys.stdout.write(f"{json.dumps(report, indent=1)}\n")
+        return
+    sys.stdout.write(f"GPU hosts at {dt.datetime.now().astimezone():%Y-%m-%d %H:%M:%S %Z}\n")
+    for host, state in zip(hosts, states, strict=True):
+        running = host.tunnel.running()
+        tunnel = f", tunnel on local port {running[1]}" if running else ""
+        sys.stdout.write(f"\n{host.name} ({host.config.ssh}{tunnel})\n")
+        for line in state.details(host.server.max_gpu_used_mib):
+            sys.stdout.write(f"  {line}\n")
 
 
 def list_runs(store: RunStore, limit: int = 20) -> None:
@@ -167,6 +197,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.hosts:
         show_hosts(hosts)
+        return 0
+    if args.check:
+        check_hosts(hosts, args.json)
         return 0
     if args.list:
         list_runs(store)

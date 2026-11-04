@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from local_agents import remote
-from local_agents.hosts import BUSY, IDLE, STARTABLE, STARTING, GpuProcess, HostState
+from local_agents.hosts import BUSY, IDLE, STARTABLE, STARTING, GpuInfo, GpuProcess, HostState
 
 FAKE_SERVER = Path(__file__).with_name("fake_server.py")
 
@@ -27,7 +27,15 @@ def test_count_connections_counts_established_server_sockets_only():
 
 
 def test_parse_nvidia_smi():
-    assert remote.parse_gpus("22491, 24564\n") == [{"used_mib": 22491, "total_mib": 24564}]
+    gpus = remote.parse_gpus("0, NVIDIA GeForce RTX 4090, 22491, 24564, 3\n1, Tesla, X, 15, 81920, [N/A]\n")
+    assert gpus[0] == {
+        "index": 0,
+        "name": "NVIDIA GeForce RTX 4090",
+        "used_mib": 22491,
+        "total_mib": 24564,
+        "utilization": 3,
+    }
+    assert (gpus[1]["name"], gpus[1]["utilization"]) == ("Tesla, X", None)
     processes = remote.parse_processes("4242, 22468, /usr/bin/llama-server\n4343, [N/A], python, train.py\n")
     assert processes[0]["pid"] == 4242
     assert processes[0]["used_mib"] == 22468
@@ -40,8 +48,9 @@ def test_payload_round_trip():
     assert remote.decode(remote.encode(settings)) == settings
 
 
-def state(**kwargs: object) -> HostState:
-    return HostState(gpu_total_mib=24564, **kwargs)  # type: ignore[arg-type]
+def state(used: int = 15, **kwargs: object) -> HostState:
+    gpus = [GpuInfo(0, "NVIDIA GeForce RTX 4090", used, 24564, 0)]
+    return HostState(gpus=gpus, **kwargs)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(
@@ -54,10 +63,10 @@ def state(**kwargs: object) -> HostState:
             "server up (managed by you), 2 client(s) connected",
         ),
         (state(supervised=True), STARTING, "server starting"),
-        (state(gpu_used_mib=15), STARTABLE, "server stopped, GPU free (15/24564 MiB used)"),
-        (state(gpu_used_mib=3000), None, "GPU busy, 3000/24564 MiB used"),
+        (state(used=15), STARTABLE, "server stopped, GPU free (15/24564 MiB used)"),
+        (state(used=3000), None, "GPU busy, 3000/24564 MiB used"),
         (
-            state(gpu_used_mib=900, processes=[GpuProcess(7, 900, "python", "anja")]),
+            state(used=900, processes=[GpuProcess(7, 900, "python", "anja")]),
             None,
             "GPU busy, 900/24564 MiB used by anja (python, 900 MiB)",
         ),
@@ -72,7 +81,7 @@ def test_rank_and_describe(host_state, rank, text):
 
 
 def test_own_server_does_not_make_the_gpu_busy():
-    host_state = state(supervised=True, server_pid=7, gpu_used_mib=900, processes=[GpuProcess(7, 900, "llama", "me")])
+    host_state = state(supervised=True, server_pid=7, used=900, processes=[GpuProcess(7, 900, "llama", "me")])
     assert host_state.gpu_free(1000)
 
 
@@ -117,6 +126,7 @@ def test_supervisor_stops_the_server_after_it_is_idle(tmp_path):
             found = json.loads(probe.stdout)
             assert (found["supervised"], found["server_pid"], found["connections"]) == (True, server_pid, 1)
             assert found["missing"] == ["/nonexistent/model.gguf"]
+            assert isinstance(found["logged_in"], list)
             time.sleep(2.5)
             assert supervisor.poll() is None
         # Once the client is gone, the server stops after idle_timeout.
@@ -184,3 +194,30 @@ def test_idle_time_counts_only_once_the_model_has_loaded(tmp_path):
     log = (tmp_path / "remote" / f"server-{port}.log").read_text()
     assert "The server is ready" in log
     assert "Stopped the server: idle for" in log
+
+
+def test_details_report_the_gpu_its_users_and_the_verdict():
+    managed = state(
+        used=22500,
+        healthy=True,
+        supervised=True,
+        server_pid=7,
+        connections=1,
+        processes=[GpuProcess(7, 22400, "/ceph/llama.cpp/llama-server", "jang")],
+        logged_in=["anja", "jang"],
+    )
+    assert managed.details(1000) == [
+        "server       up, managed by you, 1 client(s) connected",
+        "gpu 0        NVIDIA GeForce RTX 4090, 22500/24564 MiB used, 0 % busy",
+        "gpu process  jang, pid 7, 22400 MiB, llama-server (the model server)",
+        "logged in    anja, jang",
+        "verdict      usable, a run waits for the current request to finish",
+    ]
+    busy = state(used=9000, processes=[GpuProcess(8, 9000, "python3", "lesi")])
+    assert busy.details(1000)[2:] == [
+        "gpu process  lesi, pid 8, 9000 MiB, python3",
+        "logged in    nobody",
+        "verdict      not usable now",
+    ]
+    assert state().details(1000)[2] == "gpu process  none"
+    assert HostState(error="ssh failed").details(1000) == ["unreachable  ssh failed"]

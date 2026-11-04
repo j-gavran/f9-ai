@@ -45,13 +45,23 @@ def decode(payload: str) -> dict[str, Any]:
     return settings
 
 
-def parse_gpus(text: str) -> list[dict[str, int]]:
-    """Parse `nvidia-smi --query-gpu=memory.used,memory.total` CSV output."""
+def parse_gpus(text: str) -> list[dict[str, Any]]:
+    """Parse `nvidia-smi --query-gpu=index,name,memory.used,memory.total,utilization.gpu` CSV output."""
     gpus = []
     for line in text.splitlines():
-        if line.strip():
-            used, total = line.split(",")
-            gpus.append({"used_mib": int(used), "total_mib": int(total)})
+        if not line.strip():
+            continue
+        index, rest = line.split(",", 1)
+        name, used, total, utilization = (part.strip() for part in rest.rsplit(",", 3))
+        gpus.append(
+            {
+                "index": int(index),
+                "name": name,
+                "used_mib": int(used),
+                "total_mib": int(total),
+                "utilization": int(utilization) if utilization.isdigit() else None,  # "[N/A]" on some drivers
+            }
+        )
     return gpus
 
 
@@ -74,9 +84,12 @@ def _owner(pid: int) -> str:
         return "?"
 
 
-def gpu_state() -> tuple[list[dict[str, int]], list[dict[str, Any]], str | None]:
+def gpu_state() -> tuple[list[dict[str, Any]], list[dict[str, Any]], str | None]:
     """Return the GPUs, the compute processes on them, and an error message if nvidia-smi failed."""
-    queries = ["--query-gpu=memory.used,memory.total", "--query-compute-apps=pid,used_memory,process_name"]
+    queries = [
+        "--query-gpu=index,name,memory.used,memory.total,utilization.gpu",
+        "--query-compute-apps=pid,used_memory,process_name",
+    ]
     outputs = []
     for query in queries:
         try:
@@ -91,6 +104,19 @@ def gpu_state() -> tuple[list[dict[str, int]], list[dict[str, Any]], str | None]
             return [], [], f"nvidia-smi failed: {e}"
         outputs.append(result.stdout)
     return parse_gpus(outputs[0]), parse_processes(outputs[1]), None
+
+
+def logged_in_users() -> list[str]:
+    """Return the users logged in on this host, from `who`."""
+    try:
+        output = subprocess.run(["who"], capture_output=True, text=True, timeout=10, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    users = set()
+    for line in output.splitlines():
+        if line.split():
+            users.add(line.split()[0])
+    return sorted(users)
 
 
 def count_connections(table: str, port: int) -> int:
@@ -162,6 +188,7 @@ def probe(settings: dict[str, Any]) -> dict[str, Any]:
         "processes": processes,
         "missing": missing,
         "gpu_error": gpu_error,
+        "logged_in": logged_in_users(),
     }
 
 

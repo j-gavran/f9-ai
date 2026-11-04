@@ -42,7 +42,8 @@ local-agent -m full  -C ~/proj -f task.md                       # may also run b
 local-agent -m none "Explain X vs Y"                            # plain chat, no tools
 local-agent --resume 20261104-1058 "Follow-up instruction"      # continue a run (id prefix is enough)
 local-agent --list                                              # your recent runs
-local-agent --hosts                                             # state of every GPU pc
+local-agent --hosts                                             # state of every GPU pc, one line each
+local-agent --check                                             # full report: GPU use, who uses it, who is logged in
 local-agent --start pc13 | --stop pc13                          # start a server, or stop yours
 ```
 
