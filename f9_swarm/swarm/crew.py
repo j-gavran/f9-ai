@@ -34,7 +34,11 @@ OUTCOMES = {
     "moderate": ("done",),
     "brief": ("done",),
     "opinion": ("endorse", "challenge", "flag"),  # a second opinion on a disputed conclusion
+    "report": ("done",),  # the scribe's draft of the final report
+    "checkpoint": ("done",),  # the scribe's checkpoint, which the swarm continues from
 }
+LONG_KINDS = ("report", "checkpoint")  # drafts that read the whole knowledge base: four times the budget
+MATERIAL_CHARS = 12000
 DISPATCH_EVERY = 600.0  # seconds between proposals of new tasks when the queue runs dry
 
 
@@ -277,6 +281,59 @@ class Crew:
         self.board.update_task(task_id, status="cancelled")
         self.board.log("cancel", by, task["assignee"] or "hub", reason or f"Task #{task_id} cancelled")
 
+    def draft(self, kind: str, guidance: str = "") -> int | None:
+        """Queue the scribe's draft of the final report or of a checkpoint, and return it; one at a time."""
+        scribe = self.config.of_kind("summary")
+        if scribe is None:
+            return None
+        for task in self.in_flight(kind):
+            return int(task["id"])
+        board = self.board
+        accepted = []
+        rejected = []
+        for post in reversed(board.latest_posts("conclusion", limit=500)):
+            if post["verdict"] == "accepted":
+                accepted.append(
+                    f"- #{post['id']} {post['title']} ({post['author']}): {' '.join(post['body'].split())[:400]}"
+                )
+            elif post["verdict"] == "rejected":
+                rejected.append(f"- #{post['id']} {post['title']}")
+        open_tasks = []
+        for task in board.tasks():
+            if task["kind"] == "work" and task["status"] in ("open", "assigned", "working", "review"):
+                open_tasks.append(f"- #{task['id']} {task['status']}: {task['title']}")
+        if kind == "report":
+            title = "Draft the final report"
+            ask = (
+                "Write the final report of the swarm, for the user: the goal; what the swarm established, citing "
+                "the conclusions as #id; where the work is, with its branches; what failed or is still open. Short "
+                f"paragraphs and lists, at most {board.body_chars * 4} characters."
+            )
+        else:
+            title = "Write a checkpoint"
+            ask = (
+                "Write the checkpoint the swarm continues from: what is established, citing the conclusions as #id; "
+                f"what is open; and the plan from here. At most {board.body_chars * 2} characters."
+            )
+        if guidance.strip():
+            ask += f"\nThe Admin asks: {guidance.strip()}"
+        material = [
+            f"The goal: {board.get('goal')}",
+            "",
+            "Accepted conclusions, the knowledge base:",
+            *(accepted or ["- none"]),
+        ]
+        material += [
+            "",
+            "Rejected conclusions:",
+            *(rejected or ["- none"]),
+            "",
+            "Work still open:",
+            *(open_tasks or ["- none"]),
+        ]
+        detail = f"{ask}\n\n" + "\n".join(material)
+        return board.add_task("hub", title, detail[:MATERIAL_CHARS], role=scribe.role, priority=1, kind=kind)
+
     def keep_busy(self) -> None:
         """Ask the dispatcher for the next tasks when there is no work left and agents are idle."""
         if self.in_flight("work") or self.in_flight("dispatch"):
@@ -425,10 +482,10 @@ class Crew:
 
     # What a working agent hears from the hub.
 
-    def budget(self, name: str) -> dict[str, Any]:
-        """Return the budget of a task of agent `name`: its tokens and minutes, as its level scales them."""
+    def budget(self, name: str, kind: str = "work") -> dict[str, Any]:
+        """Return the budget of a task of `kind` of agent `name`: its tokens and minutes, as its level scales them."""
         spec = self.spec_of(name)
-        factor = self.reputation.standing(name)["factor"]
+        factor = self.reputation.standing(name)["factor"] * (4 if kind in LONG_KINDS else 1)
         return {"tokens": int(spec.task_tokens * factor), "minutes": spec.task_minutes * factor}
 
     def own_task(self, actor: Actor, task_id: Any, working: bool = True) -> dict[str, Any]:
@@ -470,7 +527,7 @@ class Crew:
             return {"messages": [], "stop": None}
         news = self.board.news(actor.name)
         minutes = (time.time() - (task["started"] or time.time())) / 60
-        budget = self.budget(actor.name)
+        budget = self.budget(actor.name, task["kind"])
         stop = None
         if self.board.get("status") != "running":
             stop = "The swarm is pausing."
@@ -556,6 +613,15 @@ class Crew:
             root = int(task["post"])
             size = len(self.board.thread(root))
             self.board.update_post(root, summary=body.strip()[: self.settings.body_chars // 3], summarized=size)
+        elif task["kind"] in LONG_KINDS:
+            # A draft for the Admin to sign off, or to approve: the swarm continues from a checkpoint.
+            heading = "Final report" if task["kind"] == "report" else "Checkpoint"
+            post_id = self.board.post(actor.name, task["kind"], heading, body, task=task["id"], long=True)
+            what = "the final report" if task["kind"] == "report" else "a checkpoint"
+            action = "sign it off, or draft it again" if task["kind"] == "report" else "approve it, or not"
+            self.board.raise_item(
+                "admin", task["kind"], f"{actor.name} wrote {what} as #{post_id}: {action}", stakes=2, post=post_id
+            )
         elif task["kind"] == "brief":
             self.board.set("clerk_note", body.strip()[: self.settings.body_chars])  # for the Admin, not the board
         else:
@@ -592,14 +658,14 @@ class Crew:
         self.board.add_task("hub", title, role=role.role, priority=task["priority"], kind="review", post=conclusion)
         return True
 
-    def after_post(self, post_id: int) -> None:
-        """Queue a summary of the thread of `post_id` once it has grown enough since the last one."""
+    def after_post(self, post_id: int, every: int = SUMMARY_EVERY) -> None:
+        """Queue a summary of the thread of `post_id` once it has grown by `every` posts since the last one."""
         role = self.config.of_kind("summary")
         post = self.board.get_post(post_id)
         if role is None or post is None:
             return
         root = self.board.get_post(post["thread"])
-        if root is None or len(self.board.thread(root["id"])) - root["summarized"] < SUMMARY_EVERY:
+        if root is None or len(self.board.thread(root["id"])) - root["summarized"] < every:
             return
         for task in self.board.tasks():
             if (
@@ -621,22 +687,41 @@ class Crew:
         goal = board.get("goal")
         if goal:
             sections.append(f"Goal of the swarm: {goal}")
+        checkpoint = board.get_post(int(board.get("checkpoint_post") or 0))
+        if checkpoint is not None:
+            sections.append(
+                f"The checkpoint #{checkpoint['id']} the swarm continues from:\n{checkpoint['body'][:1500]}"
+            )
         pinned = []
         for post in board.latest_posts(limit=200):
-            if post["pinned"] and post["type"] != "goal" and post["state"] == "visible":
+            if post["pinned"] and post["type"] not in ("goal", "checkpoint", "report") and post["state"] == "visible":
                 pinned.append(f"- #{post['id']} [{post['type']}] {post['title']} (by {post['author']})")
         if pinned:
             sections.append("Pinned:\n" + "\n".join(pinned[:5]))
-        decisions = []
-        for post in board.latest_posts("decision", limit=5):
-            decisions.append(f"- #{post['id']} {post['title']}: {post['body'][:160]}")
-        if decisions:
-            sections.append("Latest decisions of the Admin:\n" + "\n".join(decisions))
         words = WORD.findall(f"{task['title']} {task['detail']}")
+        # The knowledge base: what the Admin accepted, the most relevant first, stands for the threads behind it.
+        relevant = set()
+        if words:
+            for post in board.search(" ".join(words[:12]), limit=50, any_word=True):
+                relevant.add(post["id"])
+        accepted = []
+        rejected = []
+        for post in board.latest_posts("conclusion", limit=300):
+            if post["verdict"] == "accepted":
+                accepted.append(post)
+            elif post["verdict"] == "rejected":
+                rejected.append(post)
+        accepted.sort(key=lambda post: post["id"] not in relevant)  # stable: the relevant first, newest first
+        if accepted:
+            lines = [f"- #{post['id']} {post['title']}" for post in accepted[:8]]
+            sections.append("Established, accepted by the Admin; build on it:\n" + "\n".join(lines))
+        if rejected:
+            lines = [f"- #{post['id']} {post['title']}" for post in rejected[:3]]
+            sections.append("Rejected by the Admin; do not repeat it:\n" + "\n".join(lines))
         related = []
         if words:
             for post in board.search(" ".join(words[:12]), limit=8, any_word=True):
-                if post["task"] != task["id"]:
+                if post["task"] != task["id"] and post["type"] != "conclusion":
                     verdict = f" [{post['verdict']}]" if post["verdict"] else ""
                     related.append(f"- #{post['id']} [{post['type']}]{verdict} {post['title']} (by {post['author']})")
         if related:
@@ -644,9 +729,9 @@ class Crew:
                 "Related posts on the board, read them with board_read before you repeat work:\n" + "\n".join(related)
             )
         threads = []
-        for thread in board.threads(limit=6):
-            if thread["type"] == "goal":
-                continue
+        for thread in board.threads(limit=30):
+            if thread["type"] in ("goal", "checkpoint", "report") or board.closed(thread["id"]):
+                continue  # a closed thread lives on in its summary and in the knowledge base
             about = thread["summary"] or f"{thread['replies']} replies"
             threads.append(f"- #{thread['id']} [{thread['type']}] {thread['title']}: {about}")
         if threads:

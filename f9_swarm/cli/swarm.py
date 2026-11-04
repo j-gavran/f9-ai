@@ -99,6 +99,17 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
         decide.add_argument("posts", type=int, nargs="+", help="the conclusions")
         decide.add_argument("--reason", required=True, help="why, logged on the board")
 
+    report = commands.add_parser(
+        "report", parents=[which], help="print the final report, or ask the scribe for a draft"
+    )
+    report.add_argument("--draft", action="store_true", help="ask the scribe to draft it from the accepted conclusions")
+    report.add_argument("--guidance", default="", help="what the draft should do better")
+    sign = commands.add_parser("sign-off", parents=[which], help="sign off the final report")
+    sign.add_argument("post", type=int)
+    sign.add_argument("--reason", required=True, help="why, for the moderation log")
+    checkpoint = commands.add_parser("approve-checkpoint", parents=[which], help="approve a checkpoint of the scribe")
+    checkpoint.add_argument("post", type=int)
+    checkpoint.add_argument("--reason", required=True, help="why, for the moderation log")
     promote = commands.add_parser("promote", parents=[which], help="reward an agent: a higher rank or a stronger model")
     promote.add_argument("agent")
     promote.add_argument("--reason", required=True, help="why, for the moderation log")
@@ -217,6 +228,32 @@ def status(args: argparse.Namespace, config: Config, directory: Path) -> int:
     return 0
 
 
+def last_report(config: Config) -> int:
+    """Print the newest final report in the archive, for when no swarm runs."""
+    reports = sorted((config.state_dir / "swarms").glob("*-report.md"), key=lambda path: path.stat().st_mtime)
+    if not reports:
+        raise HubError("No swarm of yours left a report yet.")
+    sys.stdout.write(reports[-1].read_text())
+    return 0
+
+
+def report(args: argparse.Namespace, config: Config, directory: Path) -> int:
+    """Print the final report of the swarm, or ask its scribe for a draft; a stopped swarm's comes from its archive."""
+    archived = config.state_dir / "swarms" / f"{directory.name}-report.md"
+    if not lifecycle.hub_alive(directory):
+        if not archived.is_file():
+            raise HubError(f"Swarm {directory.name} left no report.")
+        sys.stdout.write(archived.read_text())
+        return 0
+    client = HubClient.admin(directory)
+    if args.draft:
+        task = client.post("/api/report/draft", {"guidance": args.guidance})["task"]
+        _print(f"The scribe drafts the report in task #{task}; `f9-swarm wait` tells you when it is in.")
+        return 0
+    sys.stdout.write(client.get("/api/report")["text"])
+    return 0
+
+
 def board(args: argparse.Namespace, config: Config, directory: Path) -> int:
     """Print the URL of the swarm's website, and how to reach it from another machine."""
     port = HubClient.admin(directory).port
@@ -312,6 +349,12 @@ def act(args: argparse.Namespace, config: Config, directory: Path) -> int:
         _print(
             f"{verdict.capitalize()} {', '.join(f'#{post}' for post in args.posts)}; decisions posted as {', '.join(f'#{post}' for post in decisions)}."
         )
+    elif command == "sign-off":
+        client.post("/api/report/sign", {"post": args.post, "reason": args.reason})
+        _print(f"Signed off #{args.post}.")
+    elif command == "approve-checkpoint":
+        client.post("/api/checkpoint", {"post": args.post, "reason": args.reason})
+        _print(f"Approved checkpoint #{args.post}.")
     elif command == "promote":
         client.post(
             f"/api/agents/{args.agent}/promote", {"reason": args.reason, "rank": args.rank, "model": args.model}

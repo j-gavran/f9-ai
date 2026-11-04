@@ -23,6 +23,7 @@ from f9_swarm.cli import swarm as commands
 from f9_swarm.compute.hosts import Host, HostUnavailable, LocalModel, Server, choose_server, host_report, probe_all
 from f9_swarm.config import Config, config_path, load_config
 from f9_swarm.log import logger, setup_logging
+from f9_swarm.swarm import lifecycle
 from f9_swarm.swarm.client import HubError
 from f9_swarm.swarm.lease import LeaseTaken, describe
 from f9_swarm.web.monitor import Monitor
@@ -53,7 +54,7 @@ OVERRIDES = ("max_turns", "max_tokens")  # flags that override the agent config
 SWARM_COMMANDS = {
     "start", "stop", "status", "board", "post", "say", "task", "tasks", "read", "search", "inbox", "wait",
     "accept", "reject", "budget", "agents", "spawn", "cancel", "diff", "brief", "close", "phase", "promote",
-    "retire", "overturn",
+    "retire", "overturn", "report", "sign-off", "approve-checkpoint",
 }  # fmt: skip
 
 
@@ -375,6 +376,8 @@ def main(argv: list[str] | None = None) -> int:
         try:
             if args.command == "start":
                 return commands.start(args, config, path.resolve())
+            if args.command == "report" and args.swarm is None and lifecycle.current(config.swarm) is None:
+                return commands.last_report(config)
             directory = commands.find_swarm(config, args.swarm)
             if args.command == "stop":
                 return commands.stop(args, config, directory)
@@ -382,6 +385,8 @@ def main(argv: list[str] | None = None) -> int:
                 return commands.status(args, config, directory)
             if args.command == "board":
                 return commands.board(args, config, directory)
+            if args.command == "report":
+                return commands.report(args, config, directory)
             return commands.act(args, config, directory)
         except (HubError, LeaseTaken) as e:
             logger.error(str(e))

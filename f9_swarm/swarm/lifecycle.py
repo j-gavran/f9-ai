@@ -48,6 +48,8 @@ class SwarmConfig:
     helper_wait_minutes: float = 30.0  # a case no helper answered within this long goes to the Admin as it is
     stall_hours: float = 2.0  # without a conclusion accepted for this long, the Admin decides: stop or continue
     narrow_workers: int = 1  # work tasks at once in the narrow phase, while the swarm converges and reviews
+    checkpoint_hours: float = 4.0  # the scribe writes a checkpoint after this long
+    checkpoint_posts: int = 500  # or after this many posts, whichever comes first
 
     def __post_init__(self) -> None:
         if not isinstance(self.skip_hosts, list):
@@ -69,6 +71,10 @@ class SwarmConfig:
             if getattr(self, name) < 1:
                 raise ValueError(f"swarm.{name} must be at least 1, got {getattr(self, name)}.")
         self.helper_wait_minutes = float(self.helper_wait_minutes)
+        self.checkpoint_hours = float(self.checkpoint_hours)
+        self.checkpoint_posts = int(self.checkpoint_posts)
+        if self.checkpoint_hours <= 0 or self.checkpoint_posts < 1:
+            raise ValueError("swarm.checkpoint_hours and checkpoint_posts must be positive.")
         self.stall_hours = float(self.stall_hours)
         if self.helper_wait_minutes <= 0 or self.stall_hours <= 0:
             raise ValueError("swarm.helper_wait_minutes and swarm.stall_hours must be positive.")

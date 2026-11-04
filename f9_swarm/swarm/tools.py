@@ -65,8 +65,21 @@ REPORTS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         {"body": {"type": "string"}},
         ["body"],
     ),
+    "report": (
+        "Finish with the final report, its whole text in body, as your task says.",
+        {"body": {"type": "string"}},
+        ["body"],
+    ),
+    "checkpoint": (
+        "Finish with the checkpoint, its whole text in body, as your task says.",
+        {"body": {"type": "string"}},
+        ["body"],
+    ),
 }
-TITLES = {"summary": "Summary", "dispatch": "Dispatched", "moderate": "Moderated", "brief": "Briefing"}
+TITLES = {
+    "summary": "Summary", "dispatch": "Dispatched", "moderate": "Moderated", "brief": "Briefing",
+    "report": "Final report", "checkpoint": "Checkpoint",
+}  # fmt: skip
 # The tools of the staff, by the kind of their task. The hub checks the powers behind each.
 STAFF: dict[str, dict[str, tuple[str, dict[str, Any], list[str]]]] = {
     "dispatch": {
@@ -204,13 +217,18 @@ class SwarmTools(Tools):
     def _board_search(self, query: str) -> str:
         lines = []
         for post in self.client.get("/api/search", q=query):
-            lines.append(f"#{post['id']} [{post['type']}] {post['title']} ({post['author']})")
+            verdict = f" [{post['verdict']}]" if post.get("verdict") else ""
+            lines.append(f"#{post['id']} [{post['type']}]{verdict} {post['title']} ({post['author']})")
         return "\n".join(lines) or "Nothing on the board matches."
 
     def _board_read(self, post: int) -> str:
-        found = self.client.get(f"/api/posts/{int(post)}")
-        posts = self.client.get(f"/api/threads/{found['thread']}")
-        return "\n\n".join(render(item) for item in posts)
+        found = self.client.get(f"/api/read/{int(post)}")
+        text = "\n\n".join(render(item) for item in found["posts"])
+        if found["closed"]:
+            # A closed thread is warm: its summary stands for it, and search finds its other posts.
+            summary = found["summary"] or "none yet"
+            text = f"This thread is closed. Its summary: {summary}\nIts other posts are archived; board_search finds them.\n\n{text}"
+        return text
 
     def _post(
         self,

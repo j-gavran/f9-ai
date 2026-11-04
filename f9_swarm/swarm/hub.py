@@ -243,6 +243,7 @@ class Hub:
                 self.board.update_task(task["id"], status="done" if verdict == "accepted" else "failed")
             title = f"{verdict.capitalize()}: {post['title']}"[: self.settings.title_chars]
             decision = self.board.post(actor.name, "decision", title, body=reason, reply_to=post_id)
+            self.crew.after_post(decision, every=1)  # the thread closes: its summary stands for it now
             self.reputation.apply(EVENT_OF_VERDICT[verdict], actor.name, post["author"], reason, post=post_id)
             self.judge_reviews(post_id, verdict)
             if verdict == "rejected":
@@ -412,6 +413,80 @@ class Hub:
             f"{reason} ({', '.join(f'{key} {value}' for key, value in fields.items() if key != 'models')})",
         )
 
+    def sign_off(self, actor: Actor, post_id: int, reason: str) -> None:
+        """Sign off the final report `post_id`, and write it next to the archived board."""
+        self.powers.check(actor, "sign_off")
+        post = self.board.get_post(post_id)
+        if post is None or post["type"] != "report":
+            raise BoardError(f"Post {post_id} is no final report.")
+        if not reason.strip():
+            raise BoardError("Every decision needs a reason.")
+        self.board.update_post(post_id, verdict="accepted", pinned=1)
+        self.board.set("report_post", str(post_id))
+        self.board.set("report_reason", reason.strip())
+        self.board.log("sign_off", actor.name, "swarm", reason, post=post_id)
+        self.board.resolve_post(post_id, f"signed off by {actor.name}")
+        self.write_report()
+
+    def approve_checkpoint(self, actor: Actor, post_id: int, reason: str) -> None:
+        """Approve checkpoint `post_id`: the swarm continues from it, and the threads quiet since close."""
+        self.powers.check(actor, "approve_plan")
+        post = self.board.get_post(post_id)
+        if post is None or post["type"] != "checkpoint":
+            raise BoardError(f"Post {post_id} is no checkpoint.")
+        if not reason.strip():
+            raise BoardError("Every decision needs a reason.")
+        earlier = self.board.get("checkpoint_post")
+        if earlier:
+            self.board.update_post(int(earlier), pinned=0)
+        self.board.update_post(post_id, verdict="accepted", pinned=1)
+        self.board.set("checkpoint_post", str(post_id))
+        self.board.set("checkpoint_at", str(time.time()))
+        self.board.set("epoch", str(int(self.board.get("epoch") or "0") + 1))
+        self.board.log("checkpoint", actor.name, "swarm", reason, post=post_id)
+        self.board.resolve_post(post_id, f"approved by {actor.name}")
+
+    def check_checkpoint(self) -> None:
+        """Ask the scribe for a checkpoint every `checkpoint_hours`, or every `checkpoint_posts` posts."""
+        if self.board.get("status") != "running" or self.config.of_kind("summary") is None:
+            return
+        since = max(float(self.board.get("created", "0")), float(self.board.get("checkpoint_asked", "0")))
+        posts = 0
+        for post in self.board.latest_posts(limit=self.settings.checkpoint_posts):
+            if post["created"] > since:
+                posts += 1
+        if time.time() - since >= self.settings.checkpoint_hours * 3600 or posts >= self.settings.checkpoint_posts:
+            self.board.set("checkpoint_asked", str(time.time()))
+            self.crew.draft("checkpoint")
+
+    def report(self) -> str:
+        """Return the final report as Markdown: the one the Admin signed off, else the accepted conclusions."""
+        board = self.board
+        spend = board.spend()
+        created = time.strftime("%Y-%m-%d %H:%M", time.localtime(float(board.get("created", "0"))))
+        lines = [
+            f"# {board.get('goal')}",
+            "",
+            f"Swarm {self.swarm}, started {created} by {board.get('owner')}. Spent ${spend['usd']:g} and "
+            f"{spend['gpu_hours']:g} GPU-hours.",
+            "",
+        ]
+        signed = board.get_post(int(board.get("report_post") or 0))
+        if signed is not None:
+            lines += [signed["body"], "", f"Signed off by the Admin: {board.get('report_reason')}"]
+        else:
+            lines += ["No report was signed off. The conclusions the Admin accepted:", ""]
+            for post in reversed(board.latest_posts("conclusion", limit=500)):
+                if post["verdict"] == "accepted":
+                    lines.append(f"- #{post['id']} {post['title']} ({post['author']})")
+        return "\n".join(lines) + "\n"
+
+    def write_report(self) -> None:
+        """Write the final report next to the archive of the board."""
+        archive = self.config.state_dir / "swarms"
+        archive.mkdir(parents=True, exist_ok=True)
+        (archive / f"{self.swarm}-report.md").write_text(self.report())
+
     def set_budget(self, actor: Actor, data: dict[str, Any]) -> None:
         """Change the caps of the session's spend."""
         self.powers.check(actor, "reallocate")
@@ -508,6 +583,7 @@ class Hub:
         for name in self.board.expire_statuses():
             self.board.log("unmute", "hub", name, "The mute ran out.")
         self.check_progress()
+        self.check_checkpoint()
         self.crew.check()
         self.crew.schedule()
         self.helpers.tick()
@@ -542,7 +618,7 @@ class Hub:
                 if state.error is None and state.servers.get(name) is not None and state.servers[name].supervised:
                     logger.info(f"Stopping {name} on {host.name}: {server.stop()}")
         archive = self.config.state_dir / "swarms"
-        archive.mkdir(parents=True, exist_ok=True)
+        self.write_report()  # every swarm leaves its report, signed off or not
         self.board.close()
         shutil.copy2(self.directory / "swarm.db", archive / f"{self.swarm}.db")
         if self.lease is not None:
@@ -659,6 +735,19 @@ def _route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str]
             if actor.rank not in ("admin", "viewer"):
                 raise Forbidden("Only the Admin and the viewer read the Admin's briefing.")
             return hub.admin()
+        if len(parts) == 2 and parts[0] == "read":
+            # What an agent reads: a closed thread is its summary, and the post asked for, with the decisions.
+            post = board.get_post(_int(parts[1], "post"))
+            if post is None:
+                raise NotFound(f"No post {parts[1]}.")
+            root = int(post["thread"])
+            posts = board.thread(root, pending=actor.rank in ("admin", "viewer", "staff"))
+            if not board.closed(root):
+                return {"closed": False, "summary": "", "posts": posts}
+            kept = [item for item in posts if item["id"] in (root, post["id"]) or item["type"] == "decision"]
+            return {"closed": True, "summary": posts[0]["summary"] if posts else "", "posts": kept}
+        if parts == ["report"]:
+            return {"text": hub.report()}
         if parts == ["spend"]:
             return board.spend()
         if parts == ["hosts"]:
@@ -729,6 +818,18 @@ def _route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str]
                 return {"replaced_by": hub.retire(actor, parts[1], reason)}
             hub.promote(actor, parts[1], reason, data.get("rank") or None, data.get("model") or None)
             return {"promoted": parts[1]}
+        if parts == ["report", "draft"]:
+            hub.powers.check(actor, "sign_off")
+            drafted = hub.crew.draft("report", str(data.get("guidance", "")))
+            if drafted is None:
+                raise BoardError("The crew has no scribe to draft the report.")
+            return {"task": drafted}
+        if parts == ["report", "sign"]:
+            hub.sign_off(actor, _int(data.get("post"), "post"), str(data.get("reason", "")))
+            return {"signed": _int(data.get("post"), "post")}
+        if parts == ["checkpoint"]:
+            hub.approve_checkpoint(actor, _int(data.get("post"), "post"), str(data.get("reason", "")))
+            return {"approved": _int(data.get("post"), "post")}
         if parts == ["phase"]:
             hub.set_phase(actor, str(data.get("phase", "")), str(data.get("reason", "")))
             return hub.state()

@@ -24,7 +24,7 @@ from f9_swarm.swarm.crew import Crew
 from f9_swarm.swarm.roles import CrewAgent
 
 URGENT = 3  # items of these stakes wake the Admin at once: blockers, challenged conclusions, a paused swarm
-HIGH_STAKES = ("contested",)  # items that wake the role's last model: a conclusion a reviewer challenged
+HIGH_STAKES = ("contested", "report")  # items for the Admin's last model: a challenged conclusion, the final report
 BRIEFING_CHARS = 8000  # about 2000 tokens
 EXCERPT_CHARS = 300  # of the post an inbox item is about
 NEW_POSTS = 20  # new posts listed for the Clerk, or for the Admin when no Clerk briefed it
@@ -49,6 +49,9 @@ that says when it is done. Message an agent only to correct it.
 no longer makes progress worth its cost. A progress item says no conclusion was accepted for a while: stop, or \
 change the course with tasks, guidance or the phase.
 - Run the swarm wide while it explores, and narrow, with few workers, while it converges and reviews.
+- When the goal is met, ask the scribe for the final report with draft_report. Read it in full, then sign it \
+off, or draft it again with guidance, and stop the swarm. A checkpoint item: approve it when it states rightly \
+what is established and what is open; the swarm continues from it, and the threads quiet since close.
 - Reward agents that earn it with promote: a higher rank, or a stronger model. A retire item says an agent's \
 score fell low, with a helper's view of its record: retire it, which replaces it with a fresh one, or keep it. \
 An audit item says a helper found a local decision wrong; an appeal item that an agent contests a penalty, \
@@ -152,6 +155,21 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         "Overturn a penalty that an agent appealed: it gets its points back.",
         {"event": {"type": "integer"}, "reason": {"type": "string"}},
         ["event", "reason"],
+    ),
+    "draft_report": (
+        "Ask the scribe to draft the final report from the accepted conclusions, with guidance if a draft fell short.",
+        {"guidance": {"type": "string"}},
+        [],
+    ),
+    "sign_off": (
+        "Sign off the final report: it becomes the swarm's result, written next to its archived board.",
+        {"post": {"type": "integer"}, "reason": {"type": "string"}},
+        ["post", "reason"],
+    ),
+    "approve_checkpoint": (
+        "Approve a checkpoint: the swarm continues from it, and the threads quiet since it close.",
+        {"post": {"type": "integer"}, "reason": {"type": "string"}},
+        ["post", "reason"],
     ),
     "stop_swarm": (
         "Stop the swarm and its servers: when the goal is met, or no longer worth its cost.",
@@ -290,6 +308,18 @@ class AdminTools:
         self.client.post("/api/overturn", {"event": event, "reason": reason})
         return f"Overturned event {event}."
 
+    def _draft_report(self, guidance: str = "") -> str:
+        task = self.client.post("/api/report/draft", {"guidance": guidance})["task"]
+        return f"The scribe drafts the report in task #{task}; it comes back as an item of your inbox."
+
+    def _sign_off(self, post: int, reason: str) -> str:
+        self.client.post("/api/report/sign", {"post": post, "reason": reason})
+        return f"Signed off #{post}."
+
+    def _approve_checkpoint(self, post: int, reason: str) -> str:
+        self.client.post("/api/checkpoint", {"post": post, "reason": reason})
+        return f"Approved checkpoint #{post}."
+
     def _stop_swarm(self, reason: str) -> str:
         self.client.post("/api/stop", {"reason": reason})
         return "The swarm stops. Reply with one line."
@@ -307,6 +337,15 @@ def new_posts(board: Board, since: float) -> list[dict[str, Any]]:
 def _post_line(post: dict[str, Any]) -> str:
     verdict = f" [{post['verdict']}]" if post["verdict"] else ""
     return f"- #{post['id']} [{post['type']}]{verdict} {post['title']} ({post['author']})"
+
+
+def established(board: Board) -> int:
+    """Return how many conclusions the Admin accepted: the size of the knowledge base."""
+    count = 0
+    for post in board.latest_posts("conclusion", limit=1000):
+        if post["verdict"] == "accepted":
+            count += 1
+    return count
 
 
 def clerk_task(board: Board, items: int) -> str:
@@ -335,6 +374,7 @@ def briefing(board: Board, items: int) -> str:
         f"Spend: ${spend['usd']:g} of ${float(board.get('budget_usd', '0')):g}, "
         f"{spend['gpu_hours']:g} of {float(board.get('budget_gpu_hours', '0')):g} GPU-hours.",
         f"Tasks: {', '.join(f'{count} {name}' for name, count in sorted(tasks.items())) or 'none'}.",
+        f"Established: {established(board)} conclusions accepted; epoch {board.get('epoch') or '0'}.",
         f"\nYour notes from your last wake:\n{board.get('admin_notes') or '(none: this is your first wake)'}",
     ]
     note = board.get("clerk_note")

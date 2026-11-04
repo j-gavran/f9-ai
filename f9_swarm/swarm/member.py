@@ -22,6 +22,7 @@ from f9_swarm.agents.runs import Run, RunStore
 from f9_swarm.compute.hosts import LocalModel, choose_server
 from f9_swarm.config import Config, load_config
 from f9_swarm.log import logger, setup_logging
+from f9_swarm.swarm.board import LONG
 from f9_swarm.swarm.client import HubClient
 from f9_swarm.swarm.roles import CrewAgent, spec_of
 from f9_swarm.swarm.tools import SPECS, TITLES, SwarmTools, render
@@ -251,7 +252,8 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
                 "body": final[: config.swarm.body_chars],
             }
         else:
-            fields = {"outcome": "done", "title": TITLES[task["kind"]], "body": final[: config.swarm.body_chars]}
+            limit = config.swarm.body_chars * (LONG if task["kind"] in ("report", "checkpoint") else 1)
+            fields = {"outcome": "done", "title": TITLES[task["kind"]], "body": final[:limit]}
         line = committed()
         if line:
             fields["body"] = f"{fields['body']}\n\n{line}".strip()

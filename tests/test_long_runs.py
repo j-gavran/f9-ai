@@ -1,0 +1,143 @@
+import subprocess
+import time
+from types import SimpleNamespace
+
+import pytest
+
+from f9_swarm.config import load_config
+from f9_swarm.swarm import crew as crew_module
+from f9_swarm.swarm import lifecycle
+from f9_swarm.swarm.admin import AdminDesk
+from f9_swarm.swarm.board import BoardError
+from f9_swarm.swarm.hub import Hub, _route
+from f9_swarm.swarm.powers import Actor, Forbidden
+
+ROLES = {
+    "admin": {"rank": "admin", "kind": "admin", "models": ["claude"]},
+    "worker": {"models": ["m", "claude"], "mode": "read"},
+    "scribe": {"kind": "summary", "models": ["claude"], "mode": "none"},
+}
+ADMIN = Actor("admin", "admin")
+WORKER = Actor("worker-1", "member")
+
+
+class FakeProcess:
+    """Stand-in for the process of a task."""
+
+    def __init__(self, command, **kwargs):
+        self.code = None
+
+    def poll(self):
+        return self.code
+
+    def terminate(self):
+        self.code = -15
+
+    def wait(self, timeout=None):
+        return self.code
+
+
+@pytest.fixture
+def hub(config_file, tmp_path, monkeypatch):
+    """Return a hub, not serving, with two workers and a scribe, and a conclusion accepted and one rejected."""
+    fake = SimpleNamespace(Popen=FakeProcess, TimeoutExpired=subprocess.TimeoutExpired, DEVNULL=subprocess.DEVNULL)
+    monkeypatch.setattr(crew_module, "subprocess", fake)
+    path = config_file(roles=ROLES, swarm={"dir": str(tmp_path / "swarms"), "checkpoint_posts": 6})
+    config = load_config(path)
+    directory = lifecycle.create(config.swarm, "Find the NaN", tmp_path, 5.0, 10.0)
+    hub = Hub(config, directory, path)
+    hub.board.set("status", "running")
+    hub.set_goal(ADMIN, "Find the NaN")
+    hub.crew.spawn("worker", 2)
+    hub.crew.spawn("scribe", 1)
+    good = hub.post(WORKER, {"type": "conclusion", "title": "Clamp p in the focal loss", "body": "log(0) at epoch 3."})
+    bad = hub.post(WORKER, {"type": "conclusion", "title": "Blame the scheduler", "body": "A guess."})
+    hub.decide(ADMIN, {"posts": [good], "verdict": "accepted", "reason": "The 10-epoch run stays finite"})
+    hub.decide(ADMIN, {"posts": [bad], "verdict": "rejected", "reason": "No evidence"})
+    hub.good, hub.bad = good, bad
+    yield hub
+    hub.board.close()
+
+
+def finish(hub, kind, body):
+    """Have the scribe start and report its task of `kind` with `body`; return the post of the report."""
+    hub.crew.schedule()
+    task = next(entry for entry in hub.board.tasks("working") if entry["kind"] == kind)
+    data = {"task": task["id"], "outcome": "done", "title": "x", "body": body}
+    return hub.crew.report(Actor(task["assignee"], "member"), data, hub.post)["post"]
+
+
+def test_the_scribe_drafts_the_final_report_and_the_admin_signs_it_off(hub):
+    task = hub.crew.draft("report", "Name the branches")
+    assert hub.crew.draft("report") == task  # one at a time
+    detail = hub.board.get_task(task)["detail"]
+    assert "The Admin asks: Name the branches" in detail
+    assert f"- #{hub.good} Clamp p in the focal loss (worker-1): log(0) at epoch 3." in detail
+    assert f"- #{hub.bad} Blame the scheduler" in detail.split("Rejected conclusions:")[1]
+    assert hub.crew.budget("scribe-1", "report")["tokens"] == 4 * hub.crew.budget("scribe-1")["tokens"]
+    body = "The swarm found the NaN: " + "x" * 3000  # a report may be longer than a post
+    report = finish(hub, "report", body)
+    assert (hub.board.get_post(report)["type"], hub.board.get_post(report)["body"]) == ("report", body)
+    item = hub.board.inbox("admin")[0]
+    assert (item["kind"], item["post"]) == ("report", report)
+    assert AdminDesk(hub.config, hub.board, hub.directory, hub.crew).model([item]).name == "claude"  # its last model
+    with pytest.raises(Forbidden, match="may not sign off"):
+        hub.sign_off(WORKER, report, "Mine")
+    with pytest.raises(BoardError, match="is no final report"):
+        hub.sign_off(ADMIN, hub.good, "Wrong post")
+    hub.sign_off(ADMIN, report, "It says what the swarm established")
+    written = (hub.config.state_dir / "swarms" / f"{hub.swarm}-report.md").read_text()
+    assert written.startswith("# Find the NaN\n") and body in written
+    assert written.rstrip().endswith("Signed off by the Admin: It says what the swarm established")
+    assert hub.board.inbox("admin") == []
+
+
+def test_without_a_signed_report_a_stopped_swarm_leaves_its_accepted_conclusions(hub):
+    text = hub.report()
+    assert "No report was signed off." in text
+    assert f"- #{hub.good} Clamp p in the focal loss (worker-1)" in text and "scheduler" not in text
+
+
+def test_a_digest_holds_the_knowledge_base_and_only_open_threads(hub):
+    open_thread = hub.post(WORKER, {"type": "question", "title": "Which loss term underflows?"})
+    task = hub.add_task(ADMIN, {"title": "Check the focal loss clamp", "role": "worker"})
+    hub.crew.schedule()
+    agent = hub.board.get_task(task)["assignee"]
+    digest = hub.crew.digest(Actor(agent, "member"), task)
+    assert f"Established, accepted by the Admin; build on it:\n- #{hub.good} Clamp p in the focal loss" in digest
+    assert f"Rejected by the Admin; do not repeat it:\n- #{hub.bad} Blame the scheduler" in digest
+    active = digest.split("Active threads:")[1].split("\n\n")[0]
+    assert f"#{open_thread}" in active and f"#{hub.good}" not in active  # a decided thread is closed
+
+
+def test_an_agent_reads_a_closed_thread_through_its_summary(hub):
+    reply = hub.post(Actor("worker-2", "member"), {"type": "finding", "title": "Seen at epoch 3", "reply_to": hub.good})
+    hub.board.update_post(hub.good, summary="The clamp holds; accepted.")
+    hub.board.add_actor("reader", "member", role="worker")
+    found = _route(hub, Actor("reader", "member"), "GET", f"/api/read/{reply}", {}, {})
+    assert found["closed"] and found["summary"] == "The clamp holds; accepted."
+    assert [post["type"] for post in found["posts"]] == ["conclusion", "decision", "finding"]
+    question = hub.post(WORKER, {"type": "question", "title": "Open"})
+    assert _route(hub, Actor("reader", "member"), "GET", f"/api/read/{question}", {}, {})["closed"] is False
+
+
+def test_a_checkpoint_comes_after_enough_posts_and_starts_a_new_epoch(hub):
+    hub.check_checkpoint()
+    assert not hub.crew.in_flight("checkpoint")
+    for number in range(6):
+        hub.post(WORKER, {"type": "finding", "title": f"Finding {number}"})
+    hub.check_checkpoint()
+    hub.check_checkpoint()
+    assert len(hub.crew.in_flight("checkpoint")) == 1
+    quiet = hub.post(WORKER, {"type": "question", "title": "An old open question"})
+    checkpoint = finish(hub, "checkpoint", "Established: #3. Open: which term. Plan: bisect.")
+    assert hub.board.inbox("admin")[-1]["kind"] == "checkpoint"
+    time.sleep(0.01)
+    hub.approve_checkpoint(ADMIN, checkpoint, "It states what is established")
+    assert (hub.board.get("epoch"), hub.board.get("checkpoint_post")) == ("1", str(checkpoint))
+    assert hub.board.closed(quiet)  # quiet since the checkpoint
+    task = hub.add_task(ADMIN, {"title": "Bisect the loss terms", "role": "worker"})
+    hub.crew.schedule()
+    agent = hub.board.get_task(task)["assignee"]
+    digest = hub.crew.digest(Actor(agent, "member"), task)
+    assert f"The checkpoint #{checkpoint} the swarm continues from:\nEstablished: #3." in digest
