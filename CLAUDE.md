@@ -1,0 +1,146 @@
+# local-agents
+
+Harness that runs a locally served LLM as a tool-using sub-agent for the F9 group. `local-agent` picks a
+GPU pc from `config.yaml`, starts the model server there on demand, reaches it through an ssh tunnel, runs
+the tools the model calls on the local machine and returns the model's final report. The server stops by
+itself when idle or when someone else needs the GPU. `--check` and `--monitor` (a live web page) show the
+hosts and the runs. Other people's assistants use it through
+`instructions/local_agents.md`. Today the model is Qwen3.8-27B served by llama.cpp from ceph. That is
+configuration, not design: nothing in the code may depend on the model.
+
+These guidelines trade speed for caution. For a trivial task, use judgment. Every rule is a
+default, not a goal.
+
+## Setup
+
+Run everything through `uv` from the repo root: `uv sync` once, then `uv run local-agent ...`.
+Usage, flags and the design are in `README.md`, every setting is in `config.yaml`.
+
+- The shared install is this checkout on `/ceph/grid/home/atlas/jang/local_llm/local-agents`, and
+  everyone runs `/ceph/grid/home/atlas/jang/local_llm/bin/local-agent`. A change here is live for all
+  users at once, so run the checks before saving. After a dependency change, rebuild the shared venv
+  with `uv sync --python /usr/bin/python3.14`.
+- ssh to the GPU pcs needs a valid Kerberos ticket (`klist`). `uv run local-agent --hosts` shows the
+  state of every pc.
+- The GPU pcs are colleagues' workstations. Live tests start a 22 GB server there: keep them short,
+  and stop your server with `--stop` afterwards.
+- The server on f9pc12 was started by hand and also serves the `@f9service review` merge request bot.
+  Do not stop, restart or reconfigure it without asking.
+- Run transcripts are in `~/.local/state/local-agents/runs/<id>.json`. Read them to see what the model
+  actually did. The supervisor log is `/tmp/local-agents-$USER/server-8080.log` on each pc.
+
+## 1. Think before coding
+
+**Do not assume. Do not hide confusion. Surface the tradeoffs.**
+
+- Read enough of the surrounding module and its tests to understand what the change touches.
+  Read more as the risk grows.
+- State your assumptions. If the request has several readings or something is unclear, name
+  exactly what and ask. Do not pick one silently.
+- If a simpler approach exists, say so and push back.
+- Model behaviour fails silently: a report that claims the tests passed, an edit applied twice, a tool
+  output cut by truncation or elided by compaction. Check the transcript and the files, do not trust
+  the report.
+
+## 2. Simplicity first
+
+**The minimum code that solves the problem. Nothing speculative.**
+
+- No features, flags or "flexibility" nobody asked for.
+- No helper with one caller, no base class with one subclass, no unused parameters.
+- No error handling for cases that cannot happen.
+- If 200 lines could be 50, rewrite it. Would a senior engineer call it overcomplicated?
+- Simple must not mean slow. A slowdown needs a reason and a benchmark.
+
+## 3. Surgical changes
+
+**Touch only what you must. Clean up only your own mess.**
+
+- Every changed line traces to the request.
+- Do not "improve" adjacent code, comments or formatting. Do not refactor what is not broken.
+- Match the existing style, even where you would write it differently.
+- Remove the imports, variables and functions your change orphaned. Pre-existing dead code:
+  mention it, do not delete it.
+- Commit or push only when the author asks.
+
+## 4. Goal-driven execution
+
+**Turn the task into a check, then loop until it passes.**
+
+- Fix a bug: write a test that reproduces it, then make it pass.
+- Add validation: write tests for the invalid inputs, then make them pass.
+- Refactor: the same tests pass before and after.
+- Speed up: benchmark before and after, report both numbers.
+
+For multi-step work, state a short plan first:
+
+```text
+1. <step> -> verify: <check>
+2. <step> -> verify: <check>
+```
+
+A strong check lets you work alone. "Make it work" needs constant clarification.
+
+## Style
+
+- Prefer OOP for stateful components: keep state and the logic that uses it in one class
+  (`Host`, `Tunnel`, `ModelClient`, `Tools`, `Agent`, `RunStore`). Stateless helpers stay plain functions. Split
+  classes across files rather than piling them into one.
+- Keep it model-agnostic: no model names in code, prompts or identifiers. Server-specific extras
+  (llama.cpp `timings`, `meta.n_ctx`, `chat_template_kwargs`) are optional, never required.
+- Annotate every function. Use `list[int]` and `X | None`, never `List` or `Optional`.
+- Absolute imports only. `from __future__ import annotations` only for a forward reference.
+- Log with `from local_agents.log import logger` and f-strings: `logger.info(f"...")`. Output meant
+  for the user goes through `sys.stdout.write`, never `print`.
+- Explicit `for` loops once a comprehension needs arithmetic, nesting or a condition. No clever
+  one-liners like `next(iter(x.values()))`.
+- Every setting lives in `config.yaml`, as a dataclass next to the code that uses it (`ServerConfig`,
+  `AgentConfig`, `ToolsConfig`). `__post_init__` casts and validates the YAML values, and unknown keys
+  are an error. A new setting gets a default in the dataclass, a commented line in `config.yaml` and a
+  mention in the README. CLI flags are parsed in `cli.py` and override the `agent` section.
+- `monitor.html` is one self-contained page, with no external scripts, fonts or styles. The monitor binds
+  to 127.0.0.1 and checks the token on every request, because transcripts contain users' code.
+- `remote.py` runs on the GPU pcs with their system `python3`: standard library only, no imports from
+  the package. It is also the only code that runs there, so keep it small.
+- Runtime checks are `if` plus `raise`, never `assert`. Signal a failure by raising, not by
+  returning `None`. A result that can legitimately be missing returns `X | None`.
+- Inside a tool, raise `ToolError`. `Tools.call` turns it into `Error: ...` text for the model, so one
+  bad tool call never stops a run.
+- Error messages are short and concise: one sentence that names the bad value and what was wrong.
+- No `try`/`except` unless you can handle the error right there. A broad `except Exception` only
+  where one failure must not stop the run, such as tool dispatch or saving the transcript.
+- Numpy-style docstrings, one line in imperative mood with single backticks. A `Parameters` block
+  only when the signature is not enough. No semicolons or em dashes.
+- Comments are short and say why.
+- Python files are plain ASCII: write `->`, not arrows.
+- One module, one job.
+
+## Before saying done
+
+- Tests cover the edges that bite: paths outside the working directory or through a symlink, broken
+  symlinks, CRLF files, an empty or cut-off model reply, the step limit, a resumed run.
+- New tests go in `tests/`. Agent-loop tests use a fake model (`FakeModel` in `tests/test_agent.py`)
+  and need no server.
+- Document in `README.md` what a user can see: new or changed behaviour, flags, commands and
+  config keys. When the command line or the behaviour other assistants rely on changes, update
+  `instructions/local_agents.md` too. Say what it does, why it is needed and how to use it, in short, plain
+  sentences for a first-time reader. Internal changes need no docs unless they make existing docs wrong.
+
+Check in proportion to the change:
+
+- Python: `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy src tests` and the
+  relevant `uv run pytest` pass. Run the narrowest tests first, then widen.
+- The agent loop, the model client, the tunnel or the host handling: also a live run, for example
+  `--hosts` and a small fix-and-test task in a scratch directory with `-m full --effort medium`. Changes
+  to `remote.py` need a real start on a pc with a free GPU (`--start`, then `--stop`). This needs a
+  Kerberos ticket.
+- Docs only: reread the rendered Markdown.
+- Never claim a pass you did not see. If a check could not run (no ticket, server down or busy), say
+  why.
+
+Reread the diff as a stranger, then end with a short report:
+
+- What changed, and why.
+- What ran, and the result.
+- What is unverified or risky.
+- What you left out on purpose.

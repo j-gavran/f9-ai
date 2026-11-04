@@ -1,93 +1,117 @@
-# LocalAgents
+# local-agents
 
+`local-agent` runs a locally served LLM as a tool-using sub-agent. You give it a task, and it reads and
+edits files, optionally runs shell commands, and returns a final report. It was built so that Claude Code
+can hand work off to a local model, and it works just as well run by hand.
 
+The model server runs on the F9 GPU pcs and starts only when someone needs it. `local-agent` picks a pc
+whose server is ready or whose GPU is free, starts the server there if needed, and reaches it through an
+ssh tunnel. The server stops by itself when nobody uses it, or when a colleague starts using the GPU.
 
-## Getting started
+The harness is not tied to one model. It talks to any OpenAI-compatible chat server with tool calling.
+Today that is Qwen3.8-27B (Q4 GGUF) served by llama.cpp.
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
-
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
-
-## Add your files
-
-* [Create](https://docs.gitlab.com/user/project/repository/web_editor/#create-a-file) or [upload](https://docs.gitlab.com/user/project/repository/web_editor/#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
-
-```
-cd existing_repo
-git remote add origin https://gitlab.cern.ch/ijs-f9-ljubljana/local-agents.git
-git branch -M master
-git push -uf origin master
+```text
+this machine                                 GPU pc (f9pc12 to f9pc18)
+local-agent  -- ssh: probe, start ------->   remote.py supervisor, in screen
+             -- ssh tunnel: chat -------->   llama-server on 127.0.0.1:8080
+tools run here, on local files               binary and model read from /ceph
 ```
 
-## Integrate with your tools
+**Using it from Claude Code?** Point Claude at
+[`instructions/local_agents.md`](instructions/local_agents.md). On ceph that file is at
+`/ceph/grid/home/atlas/jang/local_llm/instructions/local_agents.md`.
 
-* [Set up project integrations](https://gitlab.cern.ch/ijs-f9-ljubljana/local-agents/-/settings/integrations)
+## Shared install
 
-## Collaborate with your team
+Everyone runs the same checkout on ceph, with a venv built from the system Python:
 
-* [Invite team members and collaborators](https://docs.gitlab.com/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/user/project/merge_requests/creating_merge_requests/)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/user/project/issues/managing_issues/#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+```bash
+/ceph/grid/home/atlas/jang/local_llm/bin/local-agent --hosts
+```
 
-## Test and Deploy
-
-Use the built-in continuous integration in GitLab.
-
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/topics/autodevops/requirements/)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ci/environments/protected_environments/)
-
-***
-
-# Editing this README
-
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
-
-## Suggestions for a good README
-
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
-
-## Name
-Choose a self-explaining name for your project.
-
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
-
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
-
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
-
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
+You need a Kerberos ticket (`klist`). No other setup is needed. Your run transcripts and tunnel state go
+to `~/.local/state/local-agents`.
 
 ## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
 
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
+```bash
+local-agent "What does src/foo.py do?"                          # mode read (default)
+local-agent -m write -C ~/proj "Add docstrings to utils.py"     # may create and edit files in ~/proj
+local-agent -m full  -C ~/proj -f task.md                       # may also run bash
+local-agent -m none "Explain X vs Y"                            # plain chat, no tools
+local-agent --resume 20261104-1058 "Follow-up instruction"      # continue a run (id prefix is enough)
+local-agent --list                                              # your recent runs
+local-agent --hosts                                             # state of every GPU pc, one line each
+local-agent --check                                             # full report: GPU use, who uses it, who is logged in
+local-agent --monitor                                           # live web page of the hosts and your runs
+local-agent --start pc13 | --stop pc13                          # start a server, or stop yours
+```
 
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
+| mode    | tools                                                                              |
+|---------|------------------------------------------------------------------------------------|
+| `none`  | none                                                                               |
+| `read`  | `read_file`, `list_dir`, `glob`, `grep`                                            |
+| `write` | + `write_file`, `edit_file`, only inside the `-C` directory unless `--allow-outside` |
+| `full`  | + `bash` (runs in the working directory, light command guard)                       |
 
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
+Other flags: `--host NAME` pins a run to one pc, `--effort low|medium|high` sets the reasoning effort,
+`--json` prints a machine-readable result, `-v` streams the model output to stderr and `-q` keeps stderr
+quiet. Exit codes: `0` done, `1` error, `2` step limit reached (a report is still printed), `130`
+interrupted.
 
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
+## Monitor
 
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
+`local-agent --monitor` serves a live page on `127.0.0.1` and prints its URL. The page shows every GPU pc
+(server, GPU memory and load, who uses the GPU, who is logged in) and your runs (status, host, step, last
+tool call). Click a run to follow its timeline: the task, each model step with its reasoning and tool
+calls, the tool outputs and the final report. A run whose process died shows as `lost`, and
+`#run=ID` in the URL links straight to one run. The URL carries a secret token, because other users of
+the same machine can reach `127.0.0.1` too. From another machine, forward the port with the `ssh -L`
+command that the monitor prints.
 
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
+## Configuration
 
-## License
-For open source projects, say how it is licensed.
+Everything is set in [`config.yaml`](config.yaml): the GPU hosts, the server binary, model and command
+line, the idle timeout, what counts as a busy GPU, the agent defaults, the tool limits and the state
+directory. Each host can override any key of the `server` section. Command line flags override the
+`agent` section. Use another file with `--config PATH` or `$LOCAL_AGENT_CONFIG`.
 
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+To add a GPU pc, add a `name` and `ssh` entry under `hosts`. The pc needs `screen`, `python3` and
+`nvidia-smi`, and must see the binary and model paths.
+
+## How it works
+
+1. `local-agent` probes all hosts at once over ssh with `remote.py probe`. Each probe reports whether
+   the server answers, how many clients are connected, the GPU memory in use and who uses it.
+2. It ranks the hosts: an idle server first, then one that is starting, then a free GPU, then a busy
+   server. A resumed run prefers the pc it ran on, whose server still caches its prompt.
+3. On a pc with a free GPU it copies `remote.py` to `/tmp/local-agents-$USER` there and starts
+   `remote.py supervise` in a detached `screen` session. The supervisor runs the server and stops it
+   after `idle_timeout` seconds without a connected client, or when another process starts using the
+   GPU while the server is idle.
+4. The tunnel runs from a free local port to the server port on the pc, and stays open for later runs.
+5. The agent loop streams the model's replies, runs the tools it calls and saves the transcript after
+   every step. When the connection drops, for example because the server stopped during a long tool
+   call, it starts the server again and continues.
+
+All users share one server per pc, because the server port is fixed. A server started by hand, like the
+one on f9pc12 that also serves the `@f9service review` bot, is used but never stopped.
+
+## Things to know
+
+* Each server handles one request at a time (`--parallel 1`), and other requests wait.
+* It generates about 45 tokens/s. A small fix-and-test task takes 15 to 60 s at `--effort medium`.
+  Loading the model from ceph on a pc that has not cached it takes about 3 minutes.
+* The context is 131k tokens. Past `compact_at` (75 %), old tool outputs and reasoning are trimmed.
+* The bash guard is a speed bump, not a sandbox: `full` mode can do anything your user can.
+* Check the agent's work: read the diff and rerun the tests.
+
+## Development
+
+```bash
+uv sync
+uv run ruff check . && uv run ruff format --check . && uv run mypy src tests && uv run pytest
+```
+
+See `CLAUDE.md` for the coding guidelines.

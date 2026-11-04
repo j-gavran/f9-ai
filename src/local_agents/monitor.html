@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Local agents</title>
+<style>
+:root {
+  --bg: #f5f6f8; --panel: #ffffff; --text: #1c2229; --muted: #657083; --border: #e2e5ea;
+  --accent: #2f6fde; --ok: #1d9a54; --warn: #b87708; --bad: #d14343; --idle: #6b7280; --bar: #e8ecf1;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #101317; --panel: #191e24; --text: #e5e8ec; --muted: #98a2b1; --border: #29303a;
+    --accent: #6d9fff; --ok: #3dbd7b; --warn: #dfa03a; --bad: #ee6a6a; --idle: #8891a0; --bar: #29303a;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, sans-serif; }
+header {
+  position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: 4px 16px;
+  justify-content: space-between; align-items: baseline;
+  padding: 14px 16px; background: var(--panel); border-bottom: 1px solid var(--border);
+}
+h1 { margin: 0; font-size: 18px; }
+h2 { margin: 22px 16px 10px; font-size: 13px; font-weight: 600; color: var(--muted);
+     text-transform: uppercase; letter-spacing: 0.05em; }
+.meta { color: var(--muted); font-size: 12px; }
+.meta.error { color: var(--bad); }
+.hosts { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; padding: 0 16px; }
+.card, .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
+.card { padding: 12px 14px; }
+.row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.name { font-weight: 600; }
+.pill { font-size: 12px; padding: 1px 8px; border-radius: 999px; color: #fff; white-space: nowrap; }
+.ok { background: var(--ok); } .warn { background: var(--warn); } .bad { background: var(--bad); }
+.idle { background: var(--idle); } .accent { background: var(--accent); }
+.bar { height: 6px; margin: 8px 0 4px; background: var(--bar); border-radius: 3px; overflow: hidden; }
+.bar > div { height: 100%; background: var(--accent); }
+.small { font-size: 12px; color: var(--muted); }
+.mono { font-family: var(--mono); font-size: 12px; }
+.panel { margin: 0 16px; overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: 8px 10px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--border); }
+tr:last-child td { border-bottom: 0; }
+th { font-size: 12px; font-weight: 500; color: var(--muted); white-space: nowrap; }
+tr.run { cursor: pointer; }
+tr.run:hover { background: var(--bg); }
+tr.selected { box-shadow: inset 3px 0 0 var(--accent); background: var(--bg); }
+.task { max-width: 380px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.empty { padding: 12px 16px; color: var(--muted); }
+.summary { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 12px 14px; border-bottom: 1px solid var(--border); }
+.event { padding: 10px 14px; border-bottom: 1px solid var(--border); }
+.event:last-child { border-bottom: 0; }
+.kind { margin-bottom: 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.kind.final { color: var(--ok); }
+pre {
+  margin: 4px 0; padding: 8px 10px; max-height: 340px; overflow: auto; white-space: pre-wrap;
+  word-break: break-word; background: var(--bg); border-radius: 6px; font: 12px/1.45 var(--mono);
+}
+details > summary { cursor: pointer; font-size: 12px; color: var(--muted); }
+@media (max-width: 700px) { .wide { display: none; } .task { max-width: 160px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Local agents</h1>
+  <div class="meta" id="meta">connecting...</div>
+</header>
+
+<h2>GPU hosts</h2>
+<div class="hosts" id="hosts"><div class="empty">Probing the hosts...</div></div>
+
+<h2>Your runs</h2>
+<div class="panel" id="runs"><div class="empty">Loading...</div></div>
+
+<h2 id="detail-title" hidden>Run</h2>
+<div class="panel" id="detail" hidden></div>
+
+<script>
+const RUNS_EVERY = {{runs_refresh}} * 1000;
+const HOSTS_EVERY = {{hosts_refresh}} * 1000;
+const token = new URLSearchParams(location.search).get("token") || "";
+let selected = new URLSearchParams(location.hash.slice(1)).get("run");  // run in the detail panel, from #run=ID
+let shownEvents = 0;      // events of that run already rendered, new ones are appended
+let lastUpdate = null;
+
+const esc = (value) => String(value ?? "").replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+
+async function api(path) {
+  const response = await fetch(`${path}?token=${encodeURIComponent(token)}`);
+  if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`);
+  return response.json();
+}
+
+function ago(epoch) {
+  const seconds = Math.max(0, Date.now() / 1000 - epoch);
+  if (seconds < 60) return `${Math.round(seconds)} s ago`;
+  if (seconds < 3600) return `${Math.round(seconds / 60)} min ago`;
+  if (seconds < 86400) return `${Math.round(seconds / 3600)} h ago`;
+  return `${Math.round(seconds / 86400)} d ago`;
+}
+
+function duration(seconds) {
+  if (!seconds) return "";
+  return seconds < 90 ? `${Math.round(seconds)} s` : `${Math.round(seconds / 60)} min`;
+}
+
+function hostPill(host) {
+  if (host.error) return ["unreachable", "bad"];
+  if (host.healthy) return host.connections ? ["busy", "warn"] : ["ready", "ok"];
+  if (host.supervised) return ["starting", "accent"];
+  if (host.usable) return ["GPU free", "idle"];
+  return ["GPU in use", "bad"];
+}
+
+function renderHosts(hosts) {
+  const cards = hosts.map((host) => {
+    const [label, tone] = hostPill(host);
+    if (host.error) {
+      return `<div class="card"><div class="row"><span class="name">${esc(host.name)}</span><span class="pill ${tone}">${label}</span></div>
+        <div class="small">${esc(host.error)}</div></div>`;
+    }
+    const gpus = host.gpus.map((gpu) => {
+      const percent = gpu.total_mib ? Math.round(100 * gpu.used_mib / gpu.total_mib) : 0;
+      const load = gpu.utilization === null ? "" : `, ${gpu.utilization} % load`;
+      return `<div class="bar"><div style="width:${percent}%"></div></div>
+        <div class="small">${esc(gpu.name)}: ${gpu.used_mib} / ${gpu.total_mib} MiB${load}</div>`;
+    }).join("");
+    const processes = host.processes.length
+      ? host.processes.map((p) => `<div class="mono">${esc(p.user)} &middot; ${p.used_mib} MiB &middot; ${esc(p.name.split("/").pop())}${p.pid === host.server_pid ? " (model server)" : ""}</div>`).join("")
+      : `<div class="small">no process on the GPU</div>`;
+    const server = host.healthy
+      ? `server up, ${host.supervised ? "managed by you" : "not managed by you"}, ${host.connections} client(s)`
+      : host.supervised ? "server starting" : "server stopped";
+    return `<div class="card">
+      <div class="row"><span class="name">${esc(host.name)}</span><span class="pill ${tone}">${label}</span></div>
+      ${gpus}
+      <div class="small" style="margin-top:6px">${server}</div>
+      <div style="margin-top:6px">${processes}</div>
+      <div class="small" style="margin-top:6px">logged in: ${esc(host.logged_in.join(", ") || "nobody")}</div>
+    </div>`;
+  });
+  document.getElementById("hosts").innerHTML = cards.join("") || `<div class="empty">No hosts in the config.</div>`;
+}
+
+const STATUS_TONE = {running: "accent", done: "ok", error: "bad", lost: "bad", interrupted: "warn", max_steps: "warn"};
+
+function renderRuns(runs) {
+  if (!runs.length) {
+    document.getElementById("runs").innerHTML = `<div class="empty">No runs yet. Start one with local-agent "task".</div>`;
+    return;
+  }
+  const rows = runs.map((run) => `<tr class="run ${run.id === selected ? "selected" : ""}" data-id="${esc(run.id)}">
+      <td><span class="pill ${STATUS_TONE[run.status] || "idle"}">${esc(run.status.replace("_", " "))}</span></td>
+      <td class="task" title="${esc(run.task)}">${esc(run.task)}</td>
+      <td>${esc(run.host || "-")}</td>
+      <td class="wide">${esc(run.mode)}</td>
+      <td class="wide">${run.steps}</td>
+      <td class="wide mono task" title="${esc(run.last_action)}">${esc(run.last_action)}</td>
+      <td class="wide">${duration(run.elapsed_s)}</td>
+      <td>${ago(run.updated)}</td>
+    </tr>`).join("");
+  document.getElementById("runs").innerHTML = `<table>
+    <thead><tr><th>status</th><th>task</th><th>host</th><th class="wide">mode</th><th class="wide">steps</th>
+    <th class="wide">last action</th><th class="wide">time</th><th>updated</th></tr></thead>
+    <tbody>${rows}</tbody></table>`;
+  for (const row of document.querySelectorAll("tr.run")) {
+    row.addEventListener("click", () => select(row.dataset.id));
+  }
+}
+
+function renderEvent(event) {
+  if (event.kind === "user") {
+    return `<div class="event"><div class="kind">task</div><pre>${esc(event.text)}</pre></div>`;
+  }
+  if (event.kind === "tool") {
+    return `<div class="event"><details><summary>output of ${esc(event.name)} (${event.length} chars)</summary><pre>${esc(event.output)}</pre></details></div>`;
+  }
+  const reasoning = event.reasoning
+    ? `<details><summary>reasoning (${event.reasoning.length} chars)</summary><pre>${esc(event.reasoning)}</pre></details>` : "";
+  const calls = event.calls.map((call) => `<div class="mono">&rarr; ${esc(call.name)}(${esc(call.preview)})</div>`).join("");
+  const label = event.calls.length ? `step ${event.step}` : `step ${event.step}, final report`;
+  const text = event.text ? `<pre>${esc(event.text)}</pre>` : "";
+  return `<div class="event"><div class="kind ${event.calls.length ? "" : "final"}">${label}</div>${reasoning}${text}${calls}</div>`;
+}
+
+function renderDetail(detail) {
+  const panel = document.getElementById("detail");
+  document.getElementById("detail-title").hidden = false;
+  document.getElementById("detail-title").textContent = `Run ${detail.id}`;
+  panel.hidden = false;
+  const summary = `<div class="summary small">
+    <span>status <b>${esc(detail.status)}</b></span><span>host ${esc(detail.host || "-")}</span>
+    <span>mode ${esc(detail.mode)}</span><span>model ${esc(detail.model)}</span>
+    <span>workdir <span class="mono">${esc(detail.workdir)}</span></span>
+    <span>${detail.steps} steps, ${detail.tool_calls} tool calls, ${detail.completion_tokens} tokens</span>
+    ${detail.files_changed.length ? `<span>changed: <span class="mono">${esc(detail.files_changed.join(", "))}</span></span>` : ""}
+    ${detail.error ? `<span style="color:var(--bad)">${esc(detail.error)}</span>` : ""}
+  </div>`;
+  if (panel.dataset.id !== detail.id || detail.events.length < shownEvents) {
+    panel.dataset.id = detail.id;
+    panel.innerHTML = summary + `<div id="events"></div>`;
+    shownEvents = 0;
+  } else {
+    panel.firstElementChild.outerHTML = summary;
+  }
+  const events = document.getElementById("events");
+  // Append only the new events, so open sections stay open while the run goes on.
+  events.insertAdjacentHTML("beforeend", detail.events.slice(shownEvents).map(renderEvent).join(""));
+  shownEvents = detail.events.length;
+}
+
+function select(id) {
+  selected = id;
+  history.replaceState(null, "", `${location.pathname}${location.search}#run=${encodeURIComponent(id)}`);
+  shownEvents = 0;
+  document.getElementById("detail").dataset.id = "";
+  refreshRuns();
+}
+
+function setMeta(error) {
+  const meta = document.getElementById("meta");
+  meta.className = error ? "meta error" : "meta";
+  meta.textContent = error ? `update failed: ${error.message}` : `updated ${new Date(lastUpdate).toLocaleTimeString()}, runs every ${RUNS_EVERY / 1000} s, hosts every ${HOSTS_EVERY / 1000} s`;
+}
+
+async function refreshRuns() {
+  try {
+    renderRuns(await api("/api/runs"));
+    if (selected) renderDetail(await api(`/api/runs/${encodeURIComponent(selected)}`));
+    lastUpdate = Date.now();
+    setMeta();
+  } catch (error) {
+    setMeta(error);
+  }
+}
+
+async function refreshHosts() {
+  try {
+    renderHosts(await api("/api/hosts"));
+  } catch (error) {
+    setMeta(error);
+  }
+}
+
+refreshRuns();
+refreshHosts();
+setInterval(refreshRuns, RUNS_EVERY);
+setInterval(refreshHosts, HOSTS_EVERY);
+</script>
+</body>
+</html>

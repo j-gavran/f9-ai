@@ -1,0 +1,32 @@
+import json
+
+import yaml
+
+from local_agents import cli, hosts
+from local_agents.hosts import GpuInfo, HostState
+
+CONFIG = {
+    "server": {"binary": "/opt/llama-server", "model": "/m.gguf", "args": []},
+    "hosts": [{"name": "a", "ssh": "a.example"}, {"name": "b", "ssh": "b.example"}],
+}
+
+
+def test_check_reports_every_host(tmp_path, monkeypatch, capsys):
+    probed = {
+        "a": HostState(healthy=True, gpus=[GpuInfo(0, "RTX", 15, 24564, 0)]),
+        "b": HostState(error="ssh failed"),
+    }
+    monkeypatch.setattr(hosts.Host, "probe", lambda host: probed[host.name])
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump({**CONFIG, "state_dir": str(tmp_path / "state")}))
+
+    assert cli.main(["--config", str(path), "--check"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("GPU hosts at ")
+    assert "\na (a.example)\n  server       up, not managed by you, 0 client(s) connected\n" in out
+    assert "\nb (b.example)\n  unreachable  ssh failed\n" in out
+
+    assert cli.main(["--config", str(path), "--check", "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert [(entry["name"], entry["usable"]) for entry in report] == [("a", True), ("b", False)]
+    assert report[0]["gpus"][0]["name"] == "RTX"

@@ -1,0 +1,68 @@
+# local-agents configuration. Every setting the harness uses is here; command line flags override the
+# `agent` section. Paths in `server` are as seen from the GPU hosts. Point at another file with
+# --config or $LOCAL_AGENT_CONFIG.
+
+# The model server, started on demand on a GPU host. A host can override any of these keys.
+server:
+  binary: /ceph/grid/home/atlas/jang/local_llm/llama.cpp/llama-server
+  model: /ceph/grid/home/atlas/jang/local_llm/unsloth/Qwen3.8-27B-GGUF/Qwen3.8-27B-UD-Q4_K_XL.gguf
+  port: 8080                 # on the GPU host, bound to 127.0.0.1 and shared by all users
+  # The command line is `binary` followed by these, with {model} and {port} filled in.
+  args: [--model, "{model}", --host, 127.0.0.1, --port, "{port}",
+         --jinja, -ngl, "99", -c, "131072", --parallel, "1", -ub, "2048",
+         --cache-type-k, q8_0, --cache-type-v, q8_0,
+         --temp, "1.0", --top-p, "0.95", --top-k, "20", --min-p, "0.0",
+         --reasoning-preserve, --chat-template-kwargs, '{"reasoning_effort":"high"}']
+  env: {}                    # extra environment variables for the server
+  idle_timeout: 600          # seconds without a connected client before the server stops
+  startup_timeout: 300       # seconds for the model to load
+  poll_interval: 10          # seconds between the supervisor's checks
+  yield_to_others: true      # stop an idle server as soon as another process uses the GPU
+  max_gpu_used_mib: 1000     # a GPU with more memory in use (desktop excluded) counts as busy
+  python: python3            # runs the supervisor on the host, standard library only
+  remote_dir: /tmp/local-agents-{user}   # supervisor script, state and server log on each host
+
+ssh:
+  # accept-new trusts a host key the first time it is seen, so new users need no manual ssh first.
+  options: [-o, BatchMode=yes, -o, GSSAPIAuthentication=yes, -o, ConnectTimeout=10,
+            -o, StrictHostKeyChecking=accept-new]
+
+# GPU hosts, tried in this order when several are equally good.
+hosts:
+  - name: pc12
+    ssh: f9pc12.ijs.si
+  - name: pc13
+    ssh: f9pc13.ijs.si
+  - name: pc14
+    ssh: f9pc14.ijs.si
+  - name: pc16
+    ssh: f9pc16.ijs.si
+  - name: pc17
+    ssh: f9pc17.ijs.si
+  - name: pc18
+    ssh: f9pc18.ijs.si
+
+agent:
+  mode: read                 # none, read, write or full
+  max_steps: 40
+  max_tokens: 32768          # output tokens per model turn
+  effort: null               # reasoning effort for the chat template, null leaves the server default
+  temperature: null          # null leaves the server default
+  compact_at: 0.75           # trim old tool outputs when the context is this full
+  request_timeout: 1800      # seconds, a request may queue behind others
+
+tools:
+  max_output_chars: 30000    # tool output handed back to the model per call
+  max_bash_timeout: 900      # seconds
+  guard: true                # block git push, sudo, rm -rf / and similar in bash
+  skip_dirs: [.git, .hg, .svn, node_modules, __pycache__, .venv, venv, .mypy_cache, .pytest_cache,
+              .ruff_cache, .tox, .idea, .vscode, build, dist]
+
+# The live web page of `local-agent --monitor`, served on 127.0.0.1 with a secret token in the URL.
+monitor:
+  port: 8765                 # a free port is used instead when this one is taken
+  runs_refresh: 3            # seconds between updates of the runs on the page
+  hosts_refresh: 15          # seconds between host probes, shared by every open page
+
+# Run transcripts and tunnel state, per user. Relative paths are relative to this file.
+state_dir: ~/.local/state/local-agents
