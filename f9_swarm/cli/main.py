@@ -53,7 +53,7 @@ RESULT_FIELDS = (
 OVERRIDES = ("max_turns", "max_tokens")  # flags that override the agent config
 SWARM_COMMANDS = {
     "start", "stop", "status", "board", "post", "say", "task", "tasks", "read", "search", "inbox", "wait",
-    "accept", "reject", "budget", "agents", "spawn", "cancel", "diff", "brief", "close", "phase", "promote",
+    "accept", "reject", "budget", "agents", "hire", "cancel", "diff", "brief", "close", "phase", "promote",
     "retire", "overturn", "report", "sign-off", "approve-checkpoint", "subforum",
 }  # fmt: skip
 
@@ -78,10 +78,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("-m", "--mode", choices=list(MODE_TOOLS), help="tool permissions (default: from the config)")
     run.add_argument("-C", "--workdir", help="working directory of the tools (default: cwd)")
     run.add_argument("--resume", metavar="RUN", help="continue a run, given by id, id prefix or path")
-    run.add_argument("--model", help="model of the run, a name from the config (default: the models of --role)")
-    run.add_argument(
-        "--role", help="take the models of the first agent of the crew with this role (default: the first worker)"
-    )
+    run.add_argument("--model", help="model of the run, a name from the config (default: agent.models)")
     run.add_argument("--host", help="run on this host only (default: the best available one)")
     run.add_argument("--max-turns", type=int, help="max model turns per run")
     run.add_argument("--max-tokens", type=int, help="max output tokens per turn")
@@ -212,26 +209,19 @@ def _interrupt(signum: int, frame: FrameType | None) -> None:
 
 
 def run_models(args: argparse.Namespace, config: Config, resumed: Run | None) -> list[LocalModel | ClaudeModel]:
-    """Return the models to try for a run: the one asked for, the one a resumed run used, or a role's local ones."""
+    """Return the models to try for a run: the one asked for, the one a resumed run used, or `agent.models`.
+
+    Claude models cost money: a run uses one only when it is named with --model.
+    """
     if args.model:
         return [config.model(args.model)]
     if resumed is not None:
         return [config.model(resumed.model)]
-    role = None
-    for candidate in config.crew.values():
-        if (candidate.role == args.role) if args.role else candidate.kind == "work":
-            role = candidate
-            break
-    if role is None:
-        wanted = f"plays {args.role}" if args.role else "works"
-        raise ValueError(f"No agent of the crew {wanted}: name a model with --model.")
+    if not config.agent.models:
+        raise ValueError("agent.models of the config is empty: name a model with --model.")
     models: list[LocalModel | ClaudeModel] = []
-    for name in role.models:
-        model = config.model(name)
-        if isinstance(model, LocalModel):  # Claude models cost money: only when named with --model
-            models.append(model)
-    if not models:
-        raise ValueError(f"Role {role.name} has no local model: name a model with --model.")
+    for name in config.agent.models:
+        models.append(config.model(name))
     return models
 
 

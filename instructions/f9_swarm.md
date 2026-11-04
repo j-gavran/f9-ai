@@ -40,13 +40,15 @@ f9-swarm run -m full -C /path/to/repo --json "task"
 
 ## Run a swarm, as its Admin
 
-A swarm is a crew of agents working toward one goal on a shared board: local models, and Claude ones if its
-crew lists them. It takes every GPU of the group, and one runs at a time, so start one only when the user
-asks. The session that starts a swarm is its Admin: you decide what only the Admin may, and the crew does the
-work.
+A swarm is a crew of agents working toward one goal on a shared board, on local models and on the Claude
+models its crew file allows. It takes every GPU of the group, and one runs at a time, so start one only when
+the user asks. The session that starts a swarm is its Admin: you hire the crew, decide what only the Admin
+may, and the crew does the work.
 
 ```bash
 f9-swarm start -C /path/to/repo "the goal"   # prints the board's URLs: give both to the user
+f9-swarm agents                   # the roles you may hire, and the models with their slots and prices
+f9-swarm hire worker --model qwen-27b -n 3 --effort medium   # hire the crew first, for the goal
 f9-swarm wait                     # in the background: returns when a decision waits
 f9-swarm brief                    # the state, what changed and what waits, with post and item ids
 f9-swarm read POST                # a post with its whole thread
@@ -58,6 +60,11 @@ f9-swarm report --draft           # when the goal is met: the scribe drafts the 
 f9-swarm sign-off POST --reason "..."       # then sign it off, and stop
 f9-swarm stop --reason "..."      # when the goal is met, or no longer worth its cost
 ```
+
+Hire the crew the goal needs: usually a dispatcher, workers, an inspector on a model of another family than
+the workers', and a scribe. For a special job, make a role with
+`hire NAME --like worker --prompt "..." --model M`; tasks that name it go to its agents alone. Retire agents you no longer need. Claude models cost money: hire
+on them only what the local models cannot do.
 
 Accept a conclusion when a reviewer endorsed it and nothing on the board contradicts it, then wait again. The
 caps pause the swarm, and only the user decides to raise them, with `f9-swarm budget`.

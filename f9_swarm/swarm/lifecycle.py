@@ -13,10 +13,9 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import yaml
-
 from f9_swarm.swarm.board import Board
 from f9_swarm.swarm.lease import Lease
+from f9_swarm.swarm.roles import RESERVED
 
 HUB_START_TIMEOUT = 30.0  # seconds for the hub to bind its port
 ADMIN_MODES = ("headless", "manual")
@@ -38,7 +37,6 @@ class SwarmConfig:
     body_chars: int = 1500
     refresh: float = 3.0  # seconds between the hub's rounds, and between updates of the website
     meter_every: float = 60.0  # seconds between the hub's probes of the hosts, for the GPU meter
-    claude_fallback: bool = True  # a role may fall back to its Claude models when no local slot is free
     stall_minutes: float = 20.0  # a task without a sign of life for this long has failed
     attempts: int = 2  # tries of a task before it fails for good
     admin_mode: str = "headless"  # headless: the hub wakes the Admin as a Claude session; manual: you are the Admin
@@ -56,8 +54,6 @@ class SwarmConfig:
     def __post_init__(self) -> None:
         if not isinstance(self.skip_hosts, list):
             raise ValueError(f"swarm.skip_hosts must be a list, got {self.skip_hosts!r}.")
-        if not isinstance(self.claude_fallback, bool):
-            raise ValueError(f"swarm.claude_fallback must be true or false, got {self.claude_fallback!r}.")
         self.stall_minutes = float(self.stall_minutes)
         self.attempts = int(self.attempts)
         if self.stall_minutes <= 0 or self.attempts < 1:
@@ -124,7 +120,7 @@ def create(
 ) -> Path:
     """Make the directory and the board of a new swarm, with the Admin's and the viewer's tokens, and return it.
 
-    A copy of the crew file goes into the directory: the swarm keeps its crew while the file changes.
+    A copy of the crew file goes into the directory: the swarm keeps the models of its crew while the file changes.
     """
     admin_mode = admin_mode or settings.admin_mode
     if admin_mode not in ADMIN_MODES:
@@ -149,13 +145,8 @@ def create(
             token_file = directory / f"{name}.token"
             token_file.write_text(board.add_actor(name, rank))
             token_file.chmod(0o600)
-        # The owner comments on the board under their own name, unless an agent of the crew has it.
-        names = set()
-        if crew is not None:
-            for entry in (yaml.safe_load(crew.read_text()) or {}).get("agents") or []:
-                if isinstance(entry, dict):
-                    names.add(str(entry.get("name")))
-        user = getpass.getuser() if getpass.getuser() not in names else "user"
+        # The owner comments on the board under their own name, which no agent the Admin hires may take.
+        user = getpass.getuser() if getpass.getuser() not in RESERVED else "user"
         token_file = directory / "user.token"
         token_file.write_text(board.add_actor(user, "user"))
         token_file.chmod(0o600)

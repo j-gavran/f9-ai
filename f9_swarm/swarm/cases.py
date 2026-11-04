@@ -121,7 +121,7 @@ def retirement(board: Board, item: dict[str, Any]) -> str:
     if actor is None:
         return f"Case {item['id']}: {item['subject']} (the agent is gone)."
     lines = [
-        f"Case {item['id']} (retirement): {name}, a {actor['role']} on {', '.join(actor['models'])}, "
+        f"Case {item['id']} (retirement): {name}, a {actor['role']} on {actor['model']}, "
         f"has a score of {actor['score']:g}.",
         "Its record, newest first:",
     ]

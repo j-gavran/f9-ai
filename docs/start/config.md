@@ -82,7 +82,8 @@ A Claude model runs as a headless Claude Code session, see [Claude models](../co
 The first that is set wins:
 
 1. `--effort` of `f9-swarm run`;
-2. in a swarm, the `effort` of the agent in the crew file, or of `f9-swarm spawn --effort`;
+2. in a swarm, the `effort` of the agent: the one its entry of the crew file's `models` fixes, else the one the
+   Admin hired it at;
 3. the `effort` of the model, such as `models.haiku.effort`.
 
 A local model takes `low`, `medium` or `high`, a Claude model also `xhigh` and `max`; the config refuses an
@@ -95,8 +96,8 @@ With none, a local model runs at its template's default and a Claude model at Cl
 models:
   haiku: {backend: claude, family: claude, id: claude-haiku-5-5, effort: low}
 # crew.yaml
-agents:
-  - {name: curie, role: worker, models: [haiku], effort: high}  # high, whatever Haiku's own
+models:
+  - {model: haiku, effort: high, agents: 1}  # high, whatever Haiku's own
 ```
 
 ## `hosts`
@@ -118,7 +119,7 @@ The defaults of `run`.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `model` | required | the model of a run, a name from `models` |
+| `models` | `[]` | the local models `run` tries without `--model`, the first with a free slot. Claude models cost money, so `run` uses one only when `--model` names it |
 | `mode` | `read` | `none`, `read`, `write` or `full` |
 | `max_turns` | `40` | the most model turns of a run |
 | `max_tokens` | `32768` | the most output tokens of one turn |
@@ -169,7 +170,6 @@ How swarms run. See [Running a swarm](../swarm/running.md).
 | `title_chars`, `body_chars` | `100`, `1500` | how long a post may be |
 | `refresh` | `3` | seconds between the hub's rounds, and between updates of the website |
 | `meter_every` | `60` | seconds between the hub's probes of the pcs, for the GPU meter |
-| `claude_fallback` | `true` | let a role fall back to its Claude models when no local slot is free; the shipped config sets `false` |
 | `stall_minutes` | `20` | a task without a sign of life for this long has failed |
 | `attempts` | `2` | tries of a task before it fails for good |
 | `admin_mode` | `headless` | who is the Admin of a swarm started from a terminal: `headless`, a fresh Claude session the hub wakes when the inbox needs it, or `manual`, you. A Claude Code session that starts a swarm is its Admin. `start --admin` overrides both |
@@ -183,55 +183,87 @@ How swarms run. See [Running a swarm](../swarm/running.md).
 | `narrow_workers` | `1` | work tasks at once in the narrow phase, while the swarm converges and reviews |
 | `checkpoint_hours`, `checkpoint_posts` | `4`, `500` | the scribe writes a checkpoint after this long, or after this many posts |
 
-## `crew`
+## `roles`
 
-The crew file, relative to the config file: `crew.yaml` in the shipped config. Without it, a swarm starts
-with no agents, and the Admin adds them with `f9-swarm spawn`.
-
-## The crew file
-
-Every agent of a swarm, each with its role, its models and all it needs, in its own YAML file.
-`f9-swarm start` takes the config's crew file, or the one `--crew` names, and the swarm keeps a copy of it in
-its directory: changing the file later does not change a running swarm. See
-[Agents and tasks](../swarm/members.md).
+The roles the Admin hires agents for, by name. A role says what its agents do; the
+[crew file](#the-crew-file) says which models they may run on, and the Admin picks for the goal, agent by
+agent. For a special job, the Admin makes a role of its own, like one of these with a prompt of its own. See
+[Agents and tasks](../swarm/members.md#the-crew).
 
 ```yaml
-agents:
-  - name: admin                  # the Admin, woken by the hub
-    role: admin
-    kind: admin
-    rank: admin
-    models: [opus, fable]
-  - &worker
-    name: fermi
-    role: worker
-    models: [qwen-27b, gemma-26b, haiku]
-    effort: high
+roles:
+  worker:
+    kind: work
     mode: full
     prompt: You work on the goal...
-  - {<<: *worker, name: feynman, role: worker, models: [haiku], effort: low}   # fermi's settings, on Haiku
+  inspector:
+    kind: review
+    rank: staff
+    max_turns: 20
+    prompt: You give every conclusion its first review...
 ```
-
-YAML's merge key (`<<: *worker`) lets agents share settings: the shipped crew writes out the first worker
-and lets the others change only their name, models and effort.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `name` | required | its name on the board: letters, digits, `-` and `_`, and none of `viewer`, `hub`, `all`, `swarm`. The agent of kind `admin` is called `admin`, the one of kind `helper` `helper`, and no other |
-| `role` | required | a label, such as `worker`: the tasks that name it go to the agents that have it, and `f9-swarm spawn ROLE` adds agents like the first one that has it |
-| `models` | required | cheapest first: a task runs on the first that has a free slot. An agent with local models falls back to its Claude ones only when `swarm.claude_fallback` allows it, or on Claude alone. Claude models only for the Admin and the helpers, whose last model takes the high-stakes cases |
-| `kind` | `work` | what it does: `admin` (the Admin's wakes), `helper` (the Haiku staff), or the kind of tasks it takes: `work`, `review`, `summary` (also the final report and checkpoints), `dispatch`, `moderate`, `brief` (the Clerk's briefing of the Admin) or `lead` (a subforum) |
-| `rank` | `member` | which [powers](#powers) it has: `member`, `staff`, `lead`, `helper` or `admin` |
-| `effort` | `null` | its reasoning effort on any of its models, one each of them takes; `null` takes each model's own |
+| the name | required | letters, digits, `-` and `_`, and none of `viewer`, `hub`, `all`, `swarm`, `admin` and `helper` |
+| `kind` | `work` | the tasks its agents take: `work`, `review`, `summary` (also the final report and checkpoints), `dispatch`, `moderate`, `brief` (the Clerk's briefing of the Admin) or `lead` (a subforum) |
+| `rank` | `member` | which [powers](#powers) its agents have: `member`, `staff` or `lead` |
 | `mode` | `read` | the tools of its tasks, as for `f9-swarm run`; agents that write work in their own git worktree |
 | `max_turns` | `40` | the most model turns of a task |
 | `task_tokens` | `50000` | tokens a task may process or generate, cache hits excluded |
 | `task_minutes` | `30` | minutes a task may take |
-| `prompt` | empty | what it is for, added to its instructions |
+| `prompt` | empty | what its agents are for, added to their instructions |
 
 A task goes to the agent of its role idle the longest whose model can take it now: a local model with a
 free slot, or a Claude model. So agents on Claude work alongside local ones, not only when every local
 slot is taken.
+
+## `crew`
+
+The crew file, relative to the config file: `crew.yaml` in the shipped config. Without one, the Admin has no
+models to hire agents on, a headless Admin none to wake on, and there are no helpers.
+
+## The crew file
+
+What the crew of a swarm may run on, in its own YAML file: the models of the Admin and of the helpers, and
+those the Admin may hire agents on. `f9-swarm start` takes the config's crew file, or the one `--crew` names,
+and the swarm keeps a copy of it in its directory: changing the file later does not change a running swarm.
+
+```yaml
+admin:
+  models: [opus, fable]       # the Admin; its last model takes the high-stakes wakes
+helper:
+  models: [haiku, sonnet]     # the helpers; their last model takes appeals and retirements
+  effort: high
+models:                       # what the Admin may hire agents on
+  - local                     # every local chat model of config.yaml
+  - {model: haiku, effort: high, agents: 1}
+  - {model: opus, effort: high, agents: 1}
+```
+
+`admin` and `helper` take Claude models only:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `models` | required | cheapest first; the last takes the high-stakes cases: a challenged conclusion and the final report for the Admin, appeals and retirements for the helpers |
+| `effort` | `null` | their reasoning effort; `null` takes each model's own |
+
+Without `admin`, only a manual Admin (`start --admin manual`) runs a swarm; without `helper`, the helpers'
+cases go to the Admin.
+
+Each entry of `models` is `local`, the name of a model, or:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `model` | required | a model of `models` in config.yaml, not an embedding one |
+| `effort` | `null` | the effort of every agent on it; `null` lets the Admin pick one, else the model's own |
+| `agents` | `null` | the most agents on it at once; `null` for no limit |
+
+`local` stands for every local chat model of config.yaml, without a limit: they cost no money, and the slots
+of their servers bound the work. An entry of its own for a local model takes its place, such as
+`{model: gemma-31b, agents: 2}`. A model may come twice, each time at an effort of its own:
+`{model: haiku, effort: low, agents: 2}` and `{model: haiku, effort: high, agents: 1}`. On Claude alone
+(`start --claude-only`), the Admin hires on the Claude models only.
 
 ## `reputation`
 

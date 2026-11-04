@@ -37,19 +37,12 @@ def test_hosts_lists_the_models_of_each_host(config_file, monkeypatch, capsys):
     assert lines[1].split()[:3] == ["b", "b.example", "m,small"]
 
 
-def test_run_takes_the_local_models_of_a_role(config_file):
-    roles = {"worker": {"models": ["claude", "m", "small"]}, "fixer": {"models": ["small"]}}
-    config = load_config(config_file(roles=roles))
+def test_run_takes_its_models_from_the_config(config_file):
+    config = load_config(config_file(agent={"models": ["m", "small"]}))
     parse = cli.build_parser().parse_args
-    names = [model.name for model in cli.run_models(parse(["run", "task"]), config, None)]
-    assert names == ["m", "small"]  # Claude models cost money, they are used only when named
-    assert [model.name for model in cli.run_models(parse(["run", "--role", "fixer", "task"]), config, None)] == [
-        "small"
-    ]
+    assert [model.name for model in cli.run_models(parse(["run", "task"]), config, None)] == ["m", "small"]
     assert [model.name for model in cli.run_models(parse(["run", "--model", "claude", "task"]), config, None)] == [
         "claude"
-    ]
-    with pytest.raises(ValueError, match="No agent of the crew plays nope"):
-        cli.run_models(parse(["run", "--role", "nope", "task"]), config, None)
-    with pytest.raises(ValueError, match="No agent of the crew works"):
+    ]  # a Claude model costs money: only when named
+    with pytest.raises(ValueError, match=r"agent\.models of the config is empty"):
         cli.run_models(parse(["run", "task"]), load_config(config_file()), None)

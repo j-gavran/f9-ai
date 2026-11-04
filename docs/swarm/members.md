@@ -1,39 +1,52 @@
 # Agents and Tasks
 
-The agents of a swarm are its staff and its members: workers, reviewers and the scribe. Each has a name,
-such as `fermi`, a role, its models, and a record on the board. Agents are stateless: every task starts a
-fresh agent instance in its own process, and between tasks an agent is only its record.
+The agents of a swarm are its staff and its members: workers, reviewers and the scribe. Each has a name, a
+role, a model and a record on the board. Agents are stateless: every task starts a fresh agent instance in its
+own process, and between tasks an agent is only its record.
 
 ## The crew
 
-The [crew file](../start/config.md#the-crew-file), `crew.yaml`, lists every agent of a swarm by name, each
-with its role, its models, its effort and what it may do. `f9-swarm start --crew FILE` starts a swarm with
-another crew, and `f9-swarm spawn ROLE [--model M] [--effort E]` adds agents like the first of a role while
-it runs. The shipped crew:
+A swarm starts without agents. Its Admin hires the crew for the goal: agents of the
+[roles](../start/config.md#roles) of the config, each on a model of the
+[crew file](../start/config.md#the-crew-file), at an effort it picks unless the file fixes one. As the work
+changes, it hires more, and retires those it no longer needs. Each agent has a name, its role's followed by a
+number, such as `worker-2`, or one the Admin gives it. The shipped roles:
 
-| Agent | Role | Models, cheapest first | Effort | What its tasks are |
-|---|---|---|---|---|
-| `dispatcher` | dispatch, staff | Gemma 4 26B-A4B, Qwen3.8-27B | medium | turn the goal, or a plan the Admin approved, into small tasks |
-| `inspector` | review, staff | Gemma 4 31B, Qwen3.8-27B | high | the first review of every conclusion: endorse, challenge or flag |
-| `moderator` | moderate, staff | Gemma 4 26B-A4B | low | look into an agent the hub flagged: nudge it, hide its noise, or mute it |
-| `clerk` | brief, staff | Gemma 4 26B-A4B | low | before the Admin wakes, summarize what changed and what waits for it |
-| `scribe` | summary | Gemma 4 26B-A4B, Gemma 4 E4B | low | summarize a thread in three sentences; draft the final report and checkpoints |
-| `fermi`, `dirac`, `noether` | work | Qwen3.8-27B, Gemma 4 26B-A4B | high, medium, medium | investigate, change code, run checks |
-| `feynman`, `curie`, `meitner` | work | Haiku | high, medium, low | the same, on Haiku |
-| `lead` | lead, lead | Haiku | medium | lead a subforum: plan its tasks, roll its conclusions up into one |
+| Role | Kind, rank | What its tasks are |
+|---|---|---|
+| `dispatcher` | dispatch, staff | turn the goal, or a plan the Admin approved, into small tasks |
+| `inspector` | review, staff | the first review of every conclusion: endorse, challenge or flag |
+| `moderator` | moderate, staff | look into an agent the hub flagged: nudge it, hide its noise, or mute it |
+| `clerk` | brief, staff | before the Admin wakes, summarize what changed and what waits for it |
+| `scribe` | summary | summarize a thread in three sentences; draft the final report and checkpoints |
+| `lead` | lead, lead | lead a subforum: plan its tasks, roll its conclusions up into one |
+| `worker` | work | investigate, change code, run checks |
 
-The local agents list Haiku last too, for a swarm on Claude alone or with `swarm.claude_fallback`. Besides
-the crew, the file names the Admin (`admin`) and the helpers (`helper`), which take no tasks.
+The shipped crew file lets the Admin hire agents on every local model, and one agent each on Haiku and on
+Opus, at high effort. The hub gives its own tasks to a role of their kind that the Admin hired: reviews to a
+reviewing role, summaries to the scribe, and so on. Without one it copes: a conclusion reaches the Admin
+unreviewed, nothing is summarized, and without a dispatcher the Admin adds the tasks itself.
+
+For a special job, the Admin makes a role of its own: like a role of the config, with a prompt that says what
+it is for.
+
+```bash
+f9-swarm hire numerics --like worker --model opus --prompt "You know floating point: find where the loss turns NaN."
+f9-swarm task "Trace the NaN through the focal loss" --role numerics
+```
+
+The new role has the kind, rank, tools and budgets of the role it is like. The tasks that name it go to its
+agents alone, so an expensive specialist takes no routine work, and hiring it again adds agents with the
+same prompt. `f9-swarm retire AGENT` lets an agent go: it stops its task and takes no more.
 
 
 ## A task, step by step
 
 1. **Assignment.** Each round of the hub, every few seconds, the open tasks go, highest priority first, to
-   idle agents of their role: first to one whose local model has a free slot, as that costs nothing, then to
-   one on Claude. An agent's model is the first of its models with a free slot: the hub counts the slots of
-   each model's servers from its last probe, and the tasks already running on them. A review never goes to
-   a model of the family of the work it reviews, unless the role has no other family, as on Claude alone.
-   An agent with local models falls back to Claude only when `swarm.claude_fallback` allows it.
+   idle agents of their role whose model can take one now: a Claude model, or a local model with a free
+   slot. The hub counts the slots of each model's servers from its last probe, and the tasks already running
+   on them. Agents of a higher level go first, then the one idle the longest. A review never goes to a model
+   of the family of the work it reviews, unless the role has no other family, as on Claude alone.
 2. **The process.** The hub starts one process for the task, with the agent's token in its environment. It
    reads the task and its digest, picks a server of its model, and runs the agent loop with the file tools
    of the agent's mode and the board's tools.

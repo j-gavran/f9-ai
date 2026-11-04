@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from f9_swarm.swarm.board import Board, BoardError
 from f9_swarm.swarm.records import Records, config_key
-from f9_swarm.swarm.roles import TASK_KINDS, CrewAgent, spec_of
+from f9_swarm.swarm.roles import CrewAgent, spec_of
 
 if TYPE_CHECKING:
     from f9_swarm.config import Config  # which imports this module for `ReputationConfig`
@@ -104,21 +104,21 @@ class Reputation:
         return {"senior": 2.0, "trusted": 1.5, "normal": 1.0, "reduced": 0.5, "probation": 0.5}[self.level(score)]
 
     def spec(self, name: str) -> CrewAgent | None:
-        """Return the settings of crew agent `name`, or None for the Admin, the helpers and the hub."""
+        """Return the settings of crew agent `name`, or None for the Admin, the helpers, the user and the hub."""
         actor = self.board.actor(name)
-        if actor is None or actor["rank"] in ("admin", "helper", "viewer", "user"):
+        if actor is None or not actor["spec"]:
             return None
         try:
-            return spec_of(self.config.crew, actor)
+            return spec_of(self.config.roles, actor)
         except ValueError:
             return None
 
     def start(self, name: str) -> None:
         """Give a new agent its starting score, from the record of its configuration."""
         spec = self.spec(name)
-        if spec is None or spec.kind not in TASK_KINDS:
+        if spec is None:
             return
-        key = config_key(spec, spec.models[0])
+        key = config_key(spec, spec.model)
         score = self.records.start_score(key)
         if score:
             self.board.reward("record", "hub", name, f"Starts from the record of {key}.", score)
@@ -145,7 +145,7 @@ class Reputation:
         score = float(actor["score"])
         settings = self.settings
         if score <= settings.retire_at and not self.retirement_raised(name):
-            tier = "helper" if self.config.of_kind("helper") is not None else "admin"
+            tier = "helper" if self.config.crew.helper is not None else "admin"
             subject = f"{name}'s score fell to {score:g}: retire it, or keep it?"
             self.board.raise_item(tier, "retire", subject, stakes=2, agent=name)
         if score <= settings.mute_at and actor["status"] != "muted":

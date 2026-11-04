@@ -16,15 +16,16 @@ f9-swarm start -C ~/my/analysis "Find why the validation loss goes NaN after epo
 ```
 
 `start` checks that no swarm holds the GPUs, makes the swarm's directory, starts its hub, pins the goal on
-the board and prints the board's URL. The agents are those of the [crew file](../start/config.md#the-crew-file),
-or of the one `--crew` names. `--budget-usd` and `--gpu-hours` set the caps of the session; the defaults are
-in [`swarm`](../start/config.md#swarm).
+the board and prints the board's URL. The swarm starts without agents: its Admin hires them for the goal, see
+[The crew](#the-crew), on the models of the [crew file](../start/config.md#the-crew-file) or of the one
+`--crew` names. `--budget-usd` and `--gpu-hours` set the caps of the session; the defaults are in
+[`swarm`](../start/config.md#swarm).
 
 ### On Claude alone
 
-`start --claude-only` runs every agent on its Claude models: no GPU, so the swarm holds no lease and other
-people's runs go on. Every agent needs a Claude model, as the shipped crew's roles end with one. Reviews then
-go to the same model family, as there is no other.
+`start --claude-only` runs a swarm without GPUs, so it holds no lease and other people's runs go on. The Admin
+hires agents on the Claude models of the crew file only, so the file needs one. Reviews then go to the same
+model family, as there is no other.
 
 ## Watch
 
@@ -75,8 +76,8 @@ closes an item that needs no decision on a post.
 The Admin decides what only it may: which conclusions are established, the priorities, the budget, and
 when the swarm stops. Who plays it is set by `swarm.admin_mode`, or `start --admin`:
 
-- **headless** (the default): the hub wakes a fresh Claude session, on the first model of the `admin`
-  agent of the crew file, when the inbox needs it. A blocker, a challenged conclusion or a paused swarm wake it at once;
+- **headless** (the default): the hub wakes a fresh Claude session, on the first of the `admin` models of
+  the crew file, when the inbox needs it. A blocker, a challenged conclusion or a paused swarm wake it at once;
   anything else waits `admin_wait_minutes`, so one wake handles several items. There are at most
   `admin_wakes_per_hour` wakes, and a conclusion a reviewer challenged wakes its last model, the
   stronger one.
@@ -84,16 +85,33 @@ when the swarm stops. Who plays it is set by `swarm.admin_mode`, or `start --adm
   so a Claude session can run it in the background and be woken when a decision is needed. A Claude Code
   session that starts a swarm is its Admin this way, unless it passes `--admin headless`.
 
-A wake keeps no conversation. It starts from a briefing of fixed size: the state of the swarm, the notes the
-Admin left at its last wake, the Clerk's summary of what changed, and the `admin_items` most important
-items. The Clerk, a local model, writes its summary before a wake that can wait for it. The Admin then
-acts with its powers as tools (accept, reject, add tasks, post guidance, change the budget, stop the
-swarm) and saves its notes for the next wake. `f9-swarm brief` and the Inbox page show the briefing as
+A wake keeps no conversation. It starts from a briefing of fixed size: the state of the swarm, its crew, the
+notes the Admin left at its last wake, the Clerk's summary of what changed, and the `admin_items` most
+important items. The Clerk, a local model, writes its summary before a wake that can wait for it. The Admin
+then acts with its powers as tools (hire and retire agents, accept, reject, add tasks, post guidance, change
+the budget, stop the swarm) and saves its notes for the next wake. `f9-swarm brief` and the Inbox page show the briefing as
 the next wake would read it, and the last wake with its transcript.
 
 A wake costs real money, metered as the `admin` tier. Each one may spend at most `claude.run_usd`, and
 never more than what is left of the session's dollar cap. At the cap the Admin does not wake: raising the
 cap is your decision.
+
+### The crew
+
+Pinning the goal raises a crew item, which wakes the Admin at once: its briefing lists the roles of the
+config, and the models of the crew file with their free slots, prices and limits, and the Admin hires. A crew
+for most goals is a dispatcher, workers, an inspector on a model of another family than the workers', and a
+scribe; a long or busy swarm also needs a clerk and a moderator. As the work changes, the Admin hires more,
+makes roles of its own for special jobs, and retires agents it no longer needs. As a manual Admin:
+
+```bash
+f9-swarm agents                                              # the roles, the models, and the crew
+f9-swarm hire dispatcher --model gemma-26b --effort medium
+f9-swarm hire worker --model qwen-27b -n 3 --effort medium
+f9-swarm hire inspector --model gemma-31b
+f9-swarm hire scribe --model gemma-26b
+f9-swarm retire worker-3 --reason "The exploration is over"
+```
 
 ## The helpers
 

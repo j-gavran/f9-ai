@@ -30,7 +30,9 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     start.add_argument("-C", "--workdir", help="the directory the swarm works on (default: the current directory)")
     start.add_argument("--budget-usd", type=float, help="the cap of the session's API spend (default: from the config)")
     start.add_argument("--gpu-hours", type=float, help="the cap of the session's GPU time (default: from the config)")
-    start.add_argument("--crew", help="the crew file: its roles and agents (default: the crew of the config)")
+    start.add_argument(
+        "--crew", help="the crew file: the models of the Admin, of the helpers and of the crew (default: the config's)"
+    )
     start.add_argument(
         "--admin",
         choices=lifecycle.ADMIN_MODES,
@@ -69,14 +71,17 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     task.add_argument("--to", help="assign it to this agent")
 
     commands.add_parser("tasks", parents=[which], help="list the tasks of the swarm")
-    commands.add_parser("agents", parents=[which], help="list the agents of the swarm and what they do")
-    spawn = commands.add_parser("spawn", parents=[which], help="add agents of a role")
-    spawn.add_argument("role")
-    spawn.add_argument("-n", "--count", type=int, default=1)
-    spawn.add_argument("--model", help="the model of the new agents (default: the role's models)")
-    spawn.add_argument(
-        "--effort", help="the reasoning effort of the new agents (default: the role's, else the model's)"
+    commands.add_parser(
+        "agents", parents=[which], help="list the roles and models the Admin may hire, and the agents of the crew"
     )
+    hire = commands.add_parser("hire", parents=[which], help="hire agents of a role on a model")
+    hire.add_argument("role", help="a role that `agents` lists, or a new one made --like one")
+    hire.add_argument("--model", required=True, help="a model that `agents` lists")
+    hire.add_argument("--effort", help="their reasoning effort (default: the crew file's, else the model's)")
+    hire.add_argument("-n", "--count", type=int, default=1)
+    hire.add_argument("--name", help="the name of a single agent (default: after its role)")
+    hire.add_argument("--like", help="for a new role: the role whose kind, tools and budgets it has")
+    hire.add_argument("--prompt", help="for a new role: what its agents are for")
     cancel = commands.add_parser("cancel", parents=[which], help="cancel a task, stopping its agent")
     cancel.add_argument("task", type=int)
     cancel.add_argument("--reason", default="", help="why, for the moderation log")
@@ -117,8 +122,11 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     promote.add_argument("agent")
     promote.add_argument("--reason", required=True, help="why, for the moderation log")
     promote.add_argument("--rank", choices=("member", "staff", "lead"), help="its new rank")
-    promote.add_argument("--model", help="a model to put first among its models")
-    retire = commands.add_parser("retire", parents=[which], help="retire an agent; a fresh one like it replaces it")
+    promote.add_argument("--model", help="a model that `agents` lists, to move it to")
+    promote.add_argument(
+        "--effort", help="its reasoning effort on that model (default: the crew file's, else the model's)"
+    )
+    retire = commands.add_parser("retire", parents=[which], help="retire an agent: it stops its task and takes no more")
     retire.add_argument("agent")
     retire.add_argument("--reason", required=True, help="why, for the moderation log")
     overturn = commands.add_parser("overturn", parents=[which], help="overturn a penalty an agent appealed")
@@ -171,11 +179,15 @@ def start(args: argparse.Namespace, config: Config, config_file: Path) -> int:
     budget_usd = args.budget_usd if args.budget_usd is not None else config.swarm.budget_usd
     gpu_hours = args.gpu_hours if args.gpu_hours is not None else config.swarm.budget_gpu_hours
     crew = Path(args.crew).expanduser().resolve() if args.crew else config.crew_file
-    agents = load_crew(crew, config.models) if crew is not None else {}
-    if args.claude_only:
-        for agent in agents.values():
-            if not any(isinstance(config.models[model], ClaudeModel) for model in agent.models):
-                raise HubError(f"Agent {agent.name} has no Claude model, so it cannot run on Claude alone.")
+    offers = load_crew(crew, config.models).models if crew is not None else []
+    claude = False
+    for offer in offers:
+        if isinstance(config.models[offer.model], ClaudeModel):
+            claude = True
+    if args.claude_only and not claude:
+        raise HubError(
+            "The crew file offers no Claude model to hire agents on, so the swarm cannot run on Claude alone."
+        )
     # A Claude Code session that starts a swarm is its Admin; Claude Code marks the commands it runs.
     admin = args.admin or ("manual" if os.environ.get("CLAUDECODE") == "1" else config.swarm.admin_mode)
     directory = lifecycle.create(config.swarm, args.goal, workdir, budget_usd, gpu_hours, crew, admin, args.claude_only)
@@ -186,7 +198,10 @@ def start(args: argparse.Namespace, config: Config, config_file: Path) -> int:
     _print(f"Swarm {directory.name} started, goal pinned as post {goal}.")
     _print(f"Budget: ${budget_usd:g} of API spend, {gpu_hours:g} GPU-hours.")
     if admin == "manual":
-        _print("You are the Admin: run `f9-swarm wait` in the background; it returns when a decision waits.")
+        _print("You are the Admin. Hire the crew first: `f9-swarm agents` lists the roles and models, `f9-swarm hire`")
+        _print("hires. Then run `f9-swarm wait` in the background; it returns when a decision waits.")
+    else:
+        _print("The Admin hires the crew for the goal now, then decides what its inbox needs.")
     board(args, config, directory)
     return 0
 
@@ -313,23 +328,13 @@ def act(args: argparse.Namespace, config: Config, directory: Path) -> int:
                 f"#{task['id']:<4} p{task['priority']} {task['status']:<9} {assignee:<12} {task['role'] or '-':<10} {task['title']}"
             )
     elif command == "agents":
-        tasks = {}
-        for task in client.get("/api/tasks"):
-            tasks[task["id"]] = task
-        for agent in client.get("/api/agents"):
-            if agent["rank"] in ("admin", "user"):
-                continue
-            doing = "idle"
-            task = tasks.get(agent["task"])
-            if task is not None:
-                doing = f"task #{task['id']} on {task['model']}, turn {task['turns']}, {task['tokens']} tokens: {task['title']}"
-            models = ",".join(agent["models"]) or "-"
-            effort = agent["effort"] or "-"
-            _print(f"{agent['name']:<14} {agent['role']:<11} {models:<12} {effort:<7} {agent['status']:<10} {doing}")
-    elif command == "spawn":
-        data = {"role": args.role, "count": args.count, "model": args.model, "effort": args.effort}
-        names = client.post("/api/agents", data)["agents"]
-        _print(f"Added {', '.join(names)}.")
+        _print(client.get("/api/crew")["text"])
+    elif command == "hire":
+        data = {
+            "role": args.role, "model": args.model, "effort": args.effort, "count": args.count, "name": args.name,
+            "like": args.like, "prompt": args.prompt,
+        }  # fmt: skip
+        _print(f"Hired {', '.join(client.post('/api/agents', data)['agents'])}.")
     elif command == "cancel":
         client.post(f"/api/tasks/{args.task}/cancel", {"reason": args.reason})
         _print(f"Task #{args.task} cancelled; its agent stops before its next turn.")
@@ -375,13 +380,12 @@ def act(args: argparse.Namespace, config: Config, directory: Path) -> int:
         client.post("/api/checkpoint", {"post": args.post, "reason": args.reason})
         _print(f"Approved checkpoint #{args.post}.")
     elif command == "promote":
-        client.post(
-            f"/api/agents/{args.agent}/promote", {"reason": args.reason, "rank": args.rank, "model": args.model}
-        )
+        data = {"reason": args.reason, "rank": args.rank, "model": args.model, "effort": args.effort}
+        client.post(f"/api/agents/{args.agent}/promote", data)
         _print(f"Promoted {args.agent}.")
     elif command == "retire":
-        fresh = client.post(f"/api/agents/{args.agent}/retire", {"reason": args.reason})["replaced_by"]
-        _print(f"Retired {args.agent}; {fresh} replaces it.")
+        client.post(f"/api/agents/{args.agent}/retire", {"reason": args.reason})
+        _print(f"Retired {args.agent}.")
     elif command == "overturn":
         client.post("/api/overturn", {"event": args.event, "reason": args.reason})
         _print(f"Overturned event {args.event}.")

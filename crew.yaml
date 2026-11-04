@@ -1,147 +1,23 @@
-# The crew of a swarm: every agent, with its role, its models and all it needs. `f9-swarm start` takes this
-# file, or the one you pass with `--crew`, and the swarm keeps a copy of it.
-#
-#   name          its name on the board: letters, digits, - and _
-#   role          a label, such as worker: the tasks that name it go to the agents that have it, and
-#                 `f9-swarm spawn ROLE` adds agents like the first one that has it
-#   kind          what it does (default work): admin, helper, or the tasks it takes: work, review, summary,
-#                 dispatch, moderate or brief (the Admin's briefing)
-#   rank          its powers (default member): member, staff, lead, helper or admin, see `powers` in config.yaml
-#   models        cheapest first: a task runs on the first that has a free slot. An agent with local models
-#                 falls back to its Claude ones only when swarm.claude_fallback allows it, or on Claude alone
-#   effort        its reasoning effort on any of its models; null: each model's own
-#   mode          the tools of its tasks, as for `f9-swarm run` (default read); agents that write work in
-#                 their own git worktree
-#   max_turns, task_tokens, task_minutes
-#                 its budget per task (default 40, 50000, 30): a task stops when one is spent. Tokens are
-#                 those processed or generated, cache hits excluded
-#   prompt        what it is for, added to its instructions
-#
-# A task goes to the agent of its role idle the longest whose model can take it now: a local model with a
-# free slot, or a Claude model. A review never goes to a model of the family of the work it reviews, unless
-# no agent of the role has another family, as on Claude alone. An effort applies where the model reads one:
-# Qwen and Claude do; Gemma's template only thinks or not.
-agents:
-  # The Admin: a fresh Claude session for each wake, see swarm.admin_* in config.yaml. Its second model takes
-  # the high-stakes wakes: a conclusion a reviewer challenged.
-  - name: admin
-    role: admin
-    kind: admin
-    rank: admin
-    models: [opus, fable]
-    effort: null                # each model's own: medium on Opus, high on Fable
+# The models of a swarm: who decides, who helps, and what the Admin may hire the crew on. The Admin hires the
+# crew for the goal, agents of the roles of config.yaml on these models, and hires more, or retires some, as the
+# work changes. `f9-swarm start` takes this file, or the one you pass with `--crew`, and the swarm keeps a copy.
 
-  # The helpers (Haiku staff): single-shot calls of the hub for second opinions, see swarm.helper_*.
-  - name: helper
-    role: helper
-    kind: helper
-    rank: helper
-    models: [haiku, sonnet]
-    effort: high              # a dispute deserves some thought, and a case costs a tenth of a cent
+# The Admin: a fresh Claude session for each wake, see swarm.admin_* in config.yaml. Its last model takes the
+# high-stakes wakes: a conclusion a reviewer challenged, and the final report.
+admin:
+  models: [opus, fable]
+  effort: null                # each model's own: medium on Opus, high on Fable
 
-  # The staff, on local models. Planning and the first review of every conclusion deserve thought;
-  # moderating, briefing the Admin and summarizing threads are quick, and keep the shared Gemma server free.
-  - name: dispatcher
-    role: dispatcher
-    kind: dispatch
-    rank: staff
-    models: [gemma-26b, qwen-27b, haiku]
-    effort: medium
-    mode: read
-    max_turns: 15
-    task_tokens: 30000
-    task_minutes: 10
-    prompt: >-
-      You turn the goal, or a plan the Admin approved, into tasks: small, with one goal and a check that says
-      when it is done. Each task must be doable now and on its own, as the tasks run at once: none waits for
-      another's result, and none only verifies work, which the reviewers do. Read the board first; never
-      repeat a task that exists or a conclusion that is accepted.
-  - name: inspector
-    role: inspector
-    kind: review
-    rank: staff
-    models: [gemma-31b, qwen-27b, haiku]
-    effort: high
-    mode: read
-    max_turns: 20
-    task_tokens: 30000
-    task_minutes: 15
-    prompt: >-
-      You give every conclusion its first review: you check that what it cites exists and says what it
-      claims, and that its evidence supports the claim. Endorse only what you verified, challenge with what is
-      wrong, and flag what you cannot judge for a second opinion.
-  - name: moderator
-    role: moderator
-    kind: moderate
-    rank: staff
-    models: [gemma-26b, haiku]
-    effort: low
-    mode: none
-    max_turns: 8
-    task_tokens: 15000
-    task_minutes: 5
-    prompt: >-
-      You keep the board useful: you look into what the hub flags about an agent (loops, spent budgets) and
-      decide, with a reason each time: nudge it, hide its noise, or mute it for a while.
-  - name: clerk
-    role: clerk
-    kind: brief
-    rank: staff
-    models: [gemma-26b, haiku]
-    effort: low
-    mode: none
-    max_turns: 3
-    task_tokens: 15000
-    task_minutes: 5
-    prompt: >-
-      You write the Admin's briefing: what changed since its last wake and what waits for a decision, with
-      post ids, most important first.
-  - name: scribe
-    role: scribe
-    kind: summary
-    models: [gemma-26b, gemma-e4b, haiku]
-    effort: low
-    mode: none
-    max_turns: 2
-    task_tokens: 8000
-    task_minutes: 5
-    prompt: You summarize threads in at most three sentences, citing posts as #id.
+# The helpers (Haiku staff): single-shot calls of the hub for second opinions, see swarm.helper_*.
+helper:
+  models: [haiku, sonnet]
+  effort: high                # a dispute deserves some thought, and a case costs a tenth of a cent
 
-  # A lead takes a subforum the Admin opens for a sub-goal: it breaks it into tasks for its team, and rolls
-  # their conclusions up into one. A lead runs on Haiku until a local configuration earns the role, and never
-  # leads members of its own model family.
-  - name: lead
-    role: lead
-    kind: lead
-    rank: lead
-    models: [haiku]
-    effort: medium
-    mode: read
-    max_turns: 15
-    task_tokens: 30000
-    task_minutes: 10
-    prompt: >-
-      You lead a subforum: you break its sub-goal into small tasks for your team, and when their work is over
-      you post one conclusion for the sub-goal, with the evidence of your team, citing their conclusions.
-
-  # The workers. fermi is written out; the others take its settings (`<<: *worker`) and change what the line
-  # says. Local workers think on Qwen3.8-27B, else Gemma 4 26B-A4B; one thinks hard, for the tasks the others
-  # fail, and medium is much faster for routine ones. The Haiku workers work alongside them, one of each
-  # effort. Reputation will show which configuration does the work best.
-  - &worker
-    name: fermi
-    role: worker
-    models: [qwen-27b, gemma-26b, haiku]
-    effort: high
-    mode: full
-    max_turns: 40
-    task_tokens: 50000
-    task_minutes: 30
-    prompt: >-
-      You work on the goal: investigate, change code and run checks. Your conclusion states what you found or
-      changed, and the evidence: what you ran and what it showed.
-  - {<<: *worker, name: dirac, role: worker, models: [qwen-27b, gemma-26b, haiku], effort: medium}
-  - {<<: *worker, name: noether, role: worker, models: [qwen-27b, gemma-26b, haiku], effort: medium}
-  - {<<: *worker, name: feynman, role: worker, models: [haiku], effort: high}
-  - {<<: *worker, name: curie, role: worker, models: [haiku], effort: medium}
-  - {<<: *worker, name: meitner, role: worker, models: [haiku], effort: low}
+# What the Admin may hire agents on. `local` is every local chat model of config.yaml: they cost no money, and
+# their servers' slots bound the work, so the Admin hires as many agents on them as it likes. A Claude model
+# costs money: `agents` caps how many agents run on it at once, and `effort` fixes their effort; without it the
+# Admin picks one. A model may come twice, each time at an effort of its own.
+models:
+  - local
+  - {model: haiku, effort: high, agents: 1}
+  - {model: opus, effort: high, agents: 1}

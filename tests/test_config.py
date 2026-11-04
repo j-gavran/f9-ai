@@ -17,8 +17,14 @@ def test_repo_config_loads():
         served[host.name] = list(host.servers)
     assert served["pc18"] == ["gemma-26b", "qwen-embed"]
     assert served["pc10"] == ["qwen-embed", "gemma-e4b"]  # the small models fit on the 8 GB cards
-    assert [agent.kind for agent in config.crew.values()][:2] == ["admin", "helper"]
-    model = config.model(config.crew["fermi"].models[0])
+    assert list(config.roles) == ["dispatcher", "inspector", "moderator", "clerk", "scribe", "lead", "worker"]
+    assert (config.crew.admin.models, config.crew.helper.models) == (["opus", "fable"], ["haiku", "sonnet"])
+    offers = [(offer.model, offer.effort, offer.agents) for offer in config.crew.models]
+    assert offers == [
+        ("qwen-27b", None, None), ("gemma-31b", None, None), ("gemma-26b", None, None), ("gemma-e4b", None, None),
+        ("haiku", "high", 1), ("opus", "high", 1),
+    ]  # every local chat model, and one Haiku and one Opus agent  # fmt: skip
+    model = config.model(config.agent.models[0])
     assert isinstance(model, LocalModel)
     command = model.command(config.hosts[0].server.binary)
     assert command[:3] == [config.hosts[0].server.binary, "--model", model.file]
@@ -64,6 +70,15 @@ def models(**changes: dict) -> dict:
     return result
 
 
+def test_the_crew_file_offers_every_local_model_unless_an_entry_names_it(config_file):
+    claude = [{"model": "claude", "effort": "low"}, {"model": "claude", "effort": "high"}]
+    crew = {"models": ["local", {"model": "m", "agents": 2}, *claude]}
+    config = load_config(config_file(crew=crew))
+    offers = [(offer.model, offer.effort, offer.agents) for offer in config.crew.models]
+    assert offers == [("small", None, None), ("m", None, 2), ("claude", "low", None), ("claude", "high", None)]
+    assert (config.crew.admin, config.crew.helper) == (None, None)
+
+
 @pytest.mark.parametrize(
     ("change", "message"),
     [
@@ -71,24 +86,32 @@ def models(**changes: dict) -> dict:
         ({"agent": {"max_step": 3}}, r"Unknown key\(s\) max_step in agent"),
         ({"agent": {"mode": "root"}}, "agent.mode"),
         ({"agent": {"model": "m"}}, r"Unknown key\(s\) model in agent"),
-        ({"roles": {"w": {"models": ["nope"]}}}, "agents.w.models names nope"),
-        ({"roles": {"w": {"models": ["m"], "kind": "admin"}}}, "the admin kind goes with the admin rank"),
-        ({"roles": {"w": {"models": ["m"], "rank": "helper"}}}, "the helper kind goes with the helper rank"),
+        ({"roles": {"w": {"models": ["m"]}}}, r"Unknown key\(s\) models in roles.w"),
+        ({"roles": {"w": {"kind": "admin"}}}, "roles.w.kind 'admin' is not one of work"),
+        ({"roles": {"w": {"rank": "helper"}}}, "roles.w.rank 'helper' is not one of member, staff, lead"),
+        ({"roles": {"w": {"mode": "root"}}}, "roles.w.mode 'root'"),
+        ({"roles": {"w": {"max_turns": 0}}}, "roles.w: max_turns, task_tokens and task_minutes must be positive"),
+        ({"roles": {"all": {}}}, "Role name 'all' must be"),
+        ({"roles": {"x y": {}}}, "Role name 'x y' must be"),
+        ({"crew": {"agents": []}}, r"Unknown key\(s\) agents at the top of the crew file"),
+        ({"crew": {"models": {"m": 1}}}, "models of the crew file must be a list"),
+        ({"crew": {"models": ["nope"]}}, r"models\[0\] names nope, which is not in models"),
+        ({"crew": {"models": [{"model": "m", "seats": 2}]}}, r"Unknown key\(s\) seats in models\[0\]"),
+        ({"crew": {"models": [{"model": "m", "agents": 0}]}}, "allows 0 agents"),
+        ({"crew": {"models": [{"model": "m", "effort": "max"}]}}, r"models\[0\].effort 'max' does not suit m"),
         (
-            {"roles": {"boss": {"models": ["claude"], "rank": "admin", "kind": "admin"}}},
-            "the agent of kind admin, and only it, is called admin",
+            {"crew": {"models": ["claude", {"model": "claude", "effort": "low"}]}},
+            "claude is in the crew's models 2 times",
         ),
-        ({"agents": [{"name": "admin", "role": "w", "models": ["m"]}]}, "of kind admin, and only it, is called admin"),
-        ({"agents": [{"name": "x", "role": "w", "models": ["m"]}] * 2}, "Two agents are called x"),
-        ({"agents": [{"name": "all", "role": "w", "models": ["m"]}]}, "Agent name 'all' must be"),
-        ({"agents": [{"name": "x y", "role": "w", "models": ["m"]}]}, "Agent name 'x y' must be"),
-        ({"agents": [{"name": "x", "role": "w"}]}, r"Invalid agents\[0\]"),
-        ({"agents": [{"name": "x", "role": "w", "models": ["m"], "colour": 1}]}, r"colour in agents\[0\]"),
-        ({"agents": {"x": "w"}}, "agents must be a list"),
         (
-            {"roles": {"admin": {"models": ["m"], "rank": "admin", "kind": "admin"}}},
-            "agents.admin runs on Claude models only, and m is not one",
+            {"models": models(small={"kind": "embedding"}), "crew": {"models": ["small"]}},
+            "names small, an embedding model, which no agent runs on",
         ),
+        ({"crew": {"admin": {"models": ["m"]}}}, "admin runs on Claude models only, and m is not one"),
+        ({"crew": {"helper": {"models": []}}}, "models must be a non-empty list"),
+        ({"crew": {"helper": {"models": ["claude"], "effort": "huge"}}}, "helper.effort 'huge' does not suit claude"),
+        ({"agent": {"models": "m"}}, "agent.models must be a list"),
+        ({"agent": {"models": ["claude"]}}, "agent.models names claude, which is not a local chat model"),
         ({"swarm": {"admin_mode": "auto"}}, "swarm.admin_mode 'auto' is not one of headless, manual"),
         ({"swarm": {"admin_wakes_per_hour": 0}}, "admin_wakes_per_hour and admin_items must be positive"),
         ({"tools": {"guard": "yes"}}, "tools.guard"),
@@ -108,11 +131,6 @@ def models(**changes: dict) -> dict:
         ({"models": models(claude={"effort": "huge"})}, "models.claude.effort 'huge' is not one of low, medium"),
         ({"models": models(m={"effort": "max"})}, "models.m.effort 'max' is not one of low, medium, high"),
         ({"agent": {"effort": "medium"}}, r"Unknown key\(s\) effort in agent"),
-        (
-            {"agents": [{"name": "x", "role": "w", "models": ["m"], "effort": "max"}]},
-            "agents.x.effort 'max' does not suit m, which takes low, medium, high",
-        ),
-        ({"roles": {"w": {"models": ["claude"], "effort": "huge"}}}, "agents.w.effort 'huge' does not suit claude"),
         ({"claude": {"run_usd": 0}}, "claude.run_usd must be positive"),
     ],
 )

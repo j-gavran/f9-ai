@@ -22,7 +22,7 @@ from f9_swarm.swarm.board import Board, BoardError
 from f9_swarm.swarm.cases import JOB_OF_ITEM, JOBS
 from f9_swarm.swarm.crew import Crew
 from f9_swarm.swarm.records import config_key
-from f9_swarm.swarm.roles import CrewAgent
+from f9_swarm.swarm.roles import DeskModels
 
 CALL_TIMEOUT = 300.0  # seconds for one call
 RETRY_SECONDS = 300.0  # after a failed call
@@ -77,9 +77,9 @@ class HelperDesk:
         self._thread: threading.Thread | None = None
 
     @property
-    def role(self) -> CrewAgent | None:
-        """Return the helper of the crew, if it has one."""
-        return self.config.of_kind("helper")
+    def role(self) -> DeskModels | None:
+        """Return the helpers' models and effort, from the crew file, if it names them."""
+        return self.config.crew.helper
 
     @property
     def busy(self) -> bool:
@@ -131,7 +131,7 @@ class HelperDesk:
         local = []
         for decision in found:
             spec = self.reputation.spec(decision["decider"])
-            model = self.config.models.get(decision["model"] or (spec.models[0] if spec else ""))
+            model = self.config.models.get(decision["model"] or (spec.model if spec else ""))
             if spec is None or model is None or isinstance(model, ClaudeModel):
                 continue  # the audits check local agents
             decision["key"] = config_key(spec, model.name)
@@ -169,13 +169,13 @@ class HelperDesk:
             if batch:
                 self.start(role, "audit", batch, left)
 
-    def start(self, role: CrewAgent, job: str, batch: dict[int, tuple[str, dict[str, Any]]], left: float) -> None:
+    def start(self, role: DeskModels, job: str, batch: dict[int, tuple[str, dict[str, Any]]], left: float) -> None:
         """Start the call of `job` on the cases of `batch`, by number, with what is left of the budget as its cap."""
         model = self.config.models[role.models[-1] if job in HIGH_STAKES else role.models[0]]
         if not isinstance(model, ClaudeModel):
             raise RuntimeError(f"The helpers' model {model.name} is not a Claude model.")
-        if self.board.actor(role.name) is None:
-            self.board.add_actor(role.name, role.rank, role=role.role, model=model.name, models=role.models)
+        if self.board.actor("helper") is None:
+            self.board.add_actor("helper", "helper", role="helper", model=model.name)
         claude = dataclasses.replace(self.config.claude, run_usd=min(self.config.claude.run_usd, left))
         self._thread = threading.Thread(target=self._call, args=(claude, model, job, batch), daemon=True)
         self._thread.start()
@@ -200,7 +200,7 @@ class HelperDesk:
             input_tokens=int(usage.get("input_tokens") or 0) + int(usage.get("cache_creation_input_tokens") or 0),
             cached_tokens=int(usage.get("cache_read_input_tokens") or 0),
             output_tokens=int(usage.get("output_tokens") or 0), usd=float(result.get("total_cost_usd") or 0.0),
-            seconds=time.monotonic() - started, role=role.role if role else "",
+            seconds=time.monotonic() - started, role="helper",
         )  # fmt: skip
         left = dict(batch)
         for answer in (result.get("structured_output") or {}).get("cases") or []:

@@ -199,7 +199,7 @@ def claude_session(
 def work(config: Config, directory: Path, client: HubClient, task_id: int, model_name: str) -> int:
     """Do task `task_id` as the agent of `client`, and make sure it ends with a report."""
     agent = client.get("/api/me")
-    spec = spec_of(config.crew, agent)  # its entry in the crew, with its own models and effort
+    spec = spec_of(config.roles, agent)  # its role, model and effort
     task = client.get(f"/api/tasks/{task_id}")
     workdir = Path(client.get("/api/state")["workdir"])
     branch = None

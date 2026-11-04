@@ -15,10 +15,10 @@ from f9_swarm.swarm.powers import Actor
 
 MODELS = {**BASE["models"], "big": {"backend": "claude", "family": "c", "id": "claude-big", "effort": "high"}}
 ROLES = {
-    "admin": {"rank": "admin", "kind": "admin", "models": ["claude", "big"]},
-    "worker": {"models": ["m"], "mode": "read"},
-    "clerk": {"rank": "staff", "kind": "brief", "models": ["small"], "mode": "none", "task_minutes": 5},
+    "worker": {"mode": "read"},
+    "clerk": {"rank": "staff", "kind": "brief", "mode": "none", "task_minutes": 5},
 }
+CREW = {"admin": {"models": ["claude", "big"]}, "models": ["local", "claude"]}
 ADMIN = Actor("admin", "admin")
 WORKER = Actor("worker-1", "member")
 
@@ -30,6 +30,7 @@ def hub(config_file, tmp_path, fake_claude):
     path = config_file(
         models=MODELS,
         roles=ROLES,
+        crew=CREW,
         claude={"command": str(command), "run_usd": 0.5},
         swarm={"dir": str(tmp_path / "swarms"), "admin_wait_minutes": 20, "admin_wakes_per_hour": 2},
     )
@@ -38,8 +39,8 @@ def hub(config_file, tmp_path, fake_claude):
     hub = Hub(config, directory, path)
     hub.board.set("status", "running")
     hub.set_goal(ADMIN, "Find the NaN")
-    hub.crew.spawn("worker", 1)
-    hub.crew.spawn("clerk", 1)
+    hub.crew.hire("admin", "worker", "m")
+    hub.crew.hire("admin", "clerk", "small")
     yield hub
     hub.desk.join(10)
     hub.board.close()
@@ -56,24 +57,24 @@ def test_the_briefing_has_the_state_the_notes_and_what_waits_most(hub):
     hub.post(WORKER, {"type": "blocker", "title": "No data", "body": "The dataset path is gone. " * 30})
     for number in range(11):
         hub.post(WORKER, {"type": "question", "title": f"Q{number}", "body": "@admin which loss?"})
-    text = briefing(hub.board, 10)
+    text = briefing(hub.crew, 10)
     assert text.startswith("Goal: Find the NaN\nStatus: running, wide. Spend: $0 of $1, 0 of 10 GPU-hours.")
     assert "Your notes from your last wake:\n(none: this is your first wake)" in text
     assert f"- #{finding} [finding] p underflows (worker-1)" in text  # new since the last wake, as no Clerk briefed
     assert (
-        "Waiting for your decision: 12 item(s), most important first.\n- [1] stakes 3 blocker: worker-1: No data"
+        "Waiting for your decision: 12 item(s), most important first.\n- [2] stakes 3 blocker: worker-1: No data"
         in text
     )
     assert "The dataset path is gone. " * 11 + "The" in text  # an excerpt of 300 characters
     assert "(2 more wait; the inbox tool lists them.)" in text
     hub.set_notes(ADMIN, "Wait for the review of #12.")
     hub.board.set("clerk_note", "Only the blocker matters.")
-    text = briefing(hub.board, 10)
+    text = briefing(hub.crew, 10)
     assert "Your notes from your last wake:\nWait for the review of #12." in text
     assert "The Clerk's briefing:\nOnly the blocker matters." in text
     assert "p underflows" not in text  # the Clerk's briefing replaces the list of new posts
     hub.board.set("clerk_note", "x" * 9000)
-    text = briefing(hub.board, 10)
+    text = briefing(hub.crew, 10)
     assert len(text) == BRIEFING_CHARS and text.endswith("\n[the briefing is cut]")
 
 
@@ -108,7 +109,7 @@ def test_the_clerk_briefs_the_admin_before_a_wake(hub):
     assert not hub.desk.briefed(waiting)
     brief = hub.board.get_task(int(hub.board.get("brief_task")))
     assert (brief["kind"], brief["role"], brief["priority"], brief["title"]) == ("brief", "clerk", 1, "Brief the Admin")
-    assert f"- [1] stakes 2 mention: worker-1: Which loss? (post #{question})" in brief["detail"]
+    assert f"- [2] stakes 2 mention: worker-1: Which loss? (post #{question})" in brief["detail"]
     assert f"- #{question} [question] Which loss? (worker-1)" in brief["detail"]
     assert not hub.desk.briefed(waiting)  # the Clerk is on it
     hub.board.update_task(brief["id"], status="working", assignee="clerk-1")  # as if its process had started

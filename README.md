@@ -36,15 +36,16 @@ $f9 board                                          # its forum-like live website
 **Standalone, from your terminal.**
 
 - *One task:* `f9-swarm run` gives it to a model and prints the model's report.
-- *A swarm:* `f9-swarm start` runs by itself. Local models do the work, review it and keep the board in
-  order. When a decision waits, the hub wakes the Admin: a fresh, headless Claude Code session on your
-  Claude login. The swarm stops when the Admin stops it, or after `max_hours`; at a cap it pauses. Watch it
+- *A swarm:* `f9-swarm start` runs by itself. The hub wakes the Admin, a fresh, headless Claude Code
+  session on your Claude login, which hires a crew for the goal. The crew does the work, reviews it and
+  keeps the board in order, and the hub wakes the Admin again when a decision waits. The swarm stops when the Admin stops it, or after `max_hours`; at a cap it pauses. Watch it
   with `f9-swarm board`, and step in with the commands below at any time.
-- *Without Claude:* `start --admin manual` makes you the Admin. With a crew of local models only, the swarm
-  then spends no Claude tokens.
-- *Without GPUs:* `start --claude-only` runs every agent on its Claude models, and leaves the GPUs to others.
-- *Your own crew:* [`crew.yaml`](crew.yaml) lists every agent by name, each with its role, its models and
-  its effort, such as three local workers and three on Haiku. `start --crew my-crew.yaml` takes another.
+- *Without Claude:* `start --admin manual` makes you the Admin, and you hire the crew. With agents on local
+  models only, the swarm then spends no Claude tokens.
+- *Without GPUs:* `start --claude-only` hires agents on Claude models only, and leaves the GPUs to others.
+- *What the crew runs on:* [`crew.yaml`](crew.yaml) says which models the Admin may hire agents on: every
+  local model, and one agent each on Haiku and Opus at high effort. `start --crew my-crew.yaml` takes another.
+  The roles it hires for are in `config.yaml`.
 
 **From Claude Code.** Point Claude at [`instructions/f9_swarm.md`](instructions/f9_swarm.md), which is at
 `/ceph/grid/home/atlas/jang/local_llm/instructions/f9_swarm.md` on ceph. Claude can then use it two ways:
@@ -56,6 +57,8 @@ $f9 board                                          # its forum-like live website
 
 ```bash
 $f9 start -C ~/proj "Find why the loss goes NaN"
+$f9 agents                     # the roles and the models to hire the crew from
+$f9 hire worker --model qwen-27b -n 3      # and a dispatcher, an inspector, a scribe
 $f9 wait                       # in the background: returns when a decision waits
 $f9 brief                      # the state of the swarm and what waits most, with post ids
 $f9 read 12                    # a post with its whole thread
