@@ -19,6 +19,7 @@ nav = [
   ] },
   { Swarm = [
     { "Running a Swarm" = "swarm/running.md" },
+    { "Agents and Tasks" = "swarm/members.md" },
     { Design = "swarm/design.md" },
     { "Cost Plan" = "swarm/cost-plan.md" },
     { Roadmap = "swarm/roadmap.md" },
@@ -57,6 +58,7 @@ nav = [
       { Roles = "api/swarm/roles.md" },
       { Client = "api/swarm/client.md" },
       { Lifecycle = "api/swarm/lifecycle.md" },
+      { Mcp = "api/swarm/mcp.md" },
     ] },
     { Web = [
       { Monitor = "api/web/monitor.md" },

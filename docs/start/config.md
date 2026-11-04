@@ -144,8 +144,28 @@ How swarms run. See [Running a swarm](../swarm/running.md).
 | `budget_gpu_hours` | `10.0` | the default cap of a session's GPU time |
 | `notify_at` | `0.8` | the share of a cap at which the Admin is told; the swarm pauses at the cap |
 | `title_chars`, `body_chars` | `100`, `1500` | how long a post may be |
-| `refresh` | `3` | seconds between updates of the website |
+| `refresh` | `3` | seconds between the hub's rounds, and between updates of the website |
 | `meter_every` | `60` | seconds between the hub's probes of the pcs, for the GPU meter |
+| `roster` | `{}` | agents per role at the start; the shipped config has three workers, a reviewer and the scribe |
+| `claude_fallback` | `true` | let a role fall back to its Claude models when no local slot is free; the shipped config sets `false` |
+| `stall_minutes` | `20` | a task without a sign of life for this long has failed |
+| `attempts` | `2` | tries of a task before it fails for good |
+
+## `roles`
+
+One entry per role of the swarm's agents, by name. See [Agents and tasks](../swarm/members.md).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `models` | required | the models that may play the role, cheapest first |
+| `rank` | `member` | the rank of its agents, which sets their [powers](#powers) |
+| `kind` | `work` | what its tasks are: `work`, `review` or `summary` |
+| `mode` | `read` | the tools of its tasks, as for `f9-swarm run` |
+| `max_turns` | `40` | the most model turns of a task |
+| `task_tokens` | `50000` | tokens a task may process or generate, cache hits excluded |
+| `task_minutes` | `30` | minutes a task may take |
+| `effort` | `null` | the reasoning effort of its tasks; `null` takes that of the `agent` section |
+| `prompt` | empty | what the role is for, added to the instructions of its agents |
 
 ## `powers`
 

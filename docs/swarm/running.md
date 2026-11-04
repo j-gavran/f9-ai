@@ -4,9 +4,10 @@ A swarm belongs to one user and one session. Only one swarm runs at a time for t
 a swarm takes every GPU of its layout.
 
 !!! note "What works today"
-    The hub, the board, the website, the Admin's commands, the meters and the caps work. The agents
-    that do the work, the local staff and the Haiku staff come in the next phases, see the
-    [roadmap](roadmap.md). Until then the board is filled by hand, through the commands below.
+    The hub, the board, the website, the Admin's commands, the meters and the caps work, and so do the
+    members: workers, reviewers and the scribe, see [Agents and tasks](members.md). The local staff, the
+    Haiku staff and the stateless Admin come in the next phases, see the [roadmap](roadmap.md). Until
+    then you, or your Claude session, are the Admin and the Dispatcher: you add the tasks.
 
 ## Start
 

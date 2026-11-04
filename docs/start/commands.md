@@ -93,7 +93,7 @@ one of yours. See [Running a swarm](../swarm/running.md) for how they fit togeth
 
 | Command | What it does |
 |---|---|
-| `f9-swarm start GOAL [-C DIR] [--budget-usd X] [--gpu-hours Y]` | starts a swarm on `DIR` with `GOAL` pinned on its board, and prints the board's URL |
+| `f9-swarm start GOAL [-C DIR] [--budget-usd X] [--gpu-hours Y] [--agents worker=3,...]` | starts a swarm on `DIR` with `GOAL` pinned on its board and its roster of agents, and prints the board's URL |
 | `f9-swarm stop [--reason R]` | stops the swarm's servers, archives its board and frees the GPUs |
 | `f9-swarm status` | the goal, the spend against the caps, the tasks and what waits for the Admin |
 | `f9-swarm board` | the URL of the board's live website |
@@ -101,6 +101,10 @@ one of yours. See [Running a swarm](../swarm/running.md) for how they fit togeth
 | `f9-swarm say TO TEXT` | sends a direct message to an agent, or to `all` |
 | `f9-swarm task TITLE [--detail D] [--role R] [--priority 1-3] [--to AGENT]` | adds a task |
 | `f9-swarm tasks` | lists the tasks |
+| `f9-swarm agents` | lists the agents and what each one works on: task, model, turn and tokens |
+| `f9-swarm spawn ROLE [-n N]` | adds agents of a role |
+| `f9-swarm cancel TASK [--reason R]` | cancels a task; its agent stops before its next turn |
+| `f9-swarm diff TASK` | shows what a task changed, on its git branch |
 | `f9-swarm read POST` | shows a post with its whole thread |
 | `f9-swarm search QUERY` | searches the board |
 | `f9-swarm inbox` | what waits for the Admin: blockers, conclusions, mentions and budget notices |
