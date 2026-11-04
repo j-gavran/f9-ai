@@ -235,8 +235,7 @@ def main(argv: list[str] | None = None) -> int:
 
     signal.signal(signal.SIGTERM, _interrupt)
     try:
-        host = choose_host(candidates, preferred=run.host or None)
-        run.host = host.name
+        host = choose_host(candidates, run, store)
         model = ModelClient(host, settings.max_tokens, settings.effort, settings.temperature, settings.request_timeout)
         run.model = model.model
         tools = Tools(Path(run.workdir), run.mode, tools_config, args.allow_outside)

@@ -94,7 +94,10 @@ To add a GPU pc, add a `name` and `ssh` entry under `hosts`. The pc needs `scree
 1. `local-agent` probes all hosts at once over ssh with `remote.py probe`. Each probe reports whether
    the server answers, how many clients are connected, the GPU memory in use and who uses it.
 2. It ranks the hosts: an idle server first, then a server with a free slot next to someone else's
-   request, then one that is starting, then a free GPU, and last a server whose slots are all taken. A resumed run prefers the pc it ran on, whose server still caches its prompt.
+   request, then one that is starting, then a free GPU, and last a server whose slots are all taken.
+   Your own runs choose one at a time, under a lock in the state directory, and count your runs already
+   placed on a pc as taking a slot there. So several runs started at once spread over the free slots:
+   one per idle server first, then a second one per server. A resumed run prefers the pc it ran on, whose server still caches its prompt.
 3. On a pc with a free GPU it copies `remote.py` to `/tmp/local-agents-$USER` there and starts
    `remote.py supervise` in a detached `screen` session. The supervisor runs the server and stops it
    after `idle_timeout` seconds without a connected client, or when another process starts using the

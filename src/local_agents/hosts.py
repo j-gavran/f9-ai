@@ -15,6 +15,7 @@ from typing import Any, Self
 
 from local_agents import remote
 from local_agents.log import logger
+from local_agents.runs import Run, RunStore
 from local_agents.tunnel import Tunnel
 
 REMOTE_SCRIPT = Path(remote.__file__).read_bytes()  # sent to the hosts over ssh
@@ -252,14 +253,21 @@ class HostState:
         """Return whether nobody else uses the GPU."""
         return self.gpu_error is None and not self.others() and self.gpu_used_mib <= max_used_mib
 
-    def rank(self, max_used_mib: int) -> int | None:
-        """Return how good the host is for a new run, lower is better, or None when it cannot serve."""
+    def rank(self, max_used_mib: int, reserved: int = 0) -> int | None:
+        """Return how good the host is for a new run, lower is better, or None when it cannot serve.
+
+        `reserved` counts your runs already placed on the host. They hold a slot even between two turns,
+        when they have no connection open.
+        """
         if self.error is not None:
             return None
         if self.healthy:
-            if self.in_use == 0:
+            used = min(max(self.in_use, reserved), self.capacity)
+            if used == 0:
                 return IDLE
-            return SHARED if self.in_use < self.capacity else BUSY
+            return SHARED if used < self.capacity else BUSY
+        if reserved:
+            return BUSY  # one of your runs is starting a server here, whose slots are not known yet
         if self.supervised:
             return STARTING
         if self.missing or not self.gpu_free(max_used_mib):
@@ -475,32 +483,48 @@ def probe_all(hosts: list[Host]) -> list[HostState]:
         return list(pool.map(Host.probe, hosts))
 
 
-def choose_host(hosts: list[Host], preferred: str | None = None) -> Host:
-    """Pick the best host for a run, start its server if needed, and return it.
+def choose_host(hosts: list[Host], run: Run, store: RunStore) -> Host:
+    """Pick the best host for `run`, record it in the run, start its server if needed, and return it.
 
-    A resumed run goes back to its previous host (`preferred`) unless that host is busy, so the server
-    can reuse the prompt it has cached.
+    Your runs pick one at a time, under a lock, and count your runs already placed on a host as taking a
+    slot there, so runs started together spread over the free slots. The lock covers the probe and the
+    pick, not the server start, which can take minutes. A resumed run goes back to its previous host
+    unless that host is busy, so the server can reuse the prompt it has cached.
     """
-    states = probe_all(hosts)
-    candidates = []
-    reasons = []
-    for index, (host, state) in enumerate(zip(hosts, states, strict=True)):
-        max_used = host.server.max_gpu_used_mib
-        logger.debug(f"{host.name}: {state.describe(max_used)}")
-        reasons.append(f"{host.name}: {state.describe(max_used)}")
-        rank = state.rank(max_used)
-        if rank is None:
-            continue
-        if host.name == preferred and rank < BUSY:
-            rank = -1
-        candidates.append((rank, index, host, state))
-    for _, _, host, state in sorted(candidates, key=lambda candidate: candidate[:2]):
+    preferred = run.host or None
+    failed: set[str] = set()
+    reasons: list[str] = []
+    while True:
+        remaining = []
+        for host in hosts:
+            if host.name not in failed:
+                remaining.append(host)
+        if not remaining:
+            raise HostUnavailable(f"No host can serve the model. {'; '.join(reasons)}")
+        with store.placement():
+            placed = store.placed(exclude=run.id)
+            candidates = []
+            for index, (host, state) in enumerate(zip(remaining, probe_all(remaining), strict=True)):
+                max_used = host.server.max_gpu_used_mib
+                logger.debug(f"{host.name}: {state.describe(max_used)}, {placed.get(host.name, 0)} of your runs")
+                rank = state.rank(max_used, placed.get(host.name, 0))
+                if rank is None:
+                    reasons.append(f"{host.name}: {state.describe(max_used)}")
+                    continue
+                if host.name == preferred and rank < BUSY:
+                    rank = -1
+                candidates.append((rank, index, host, state))
+            if not candidates:
+                raise HostUnavailable(f"No host can serve the model. {'; '.join(reasons)}")
+            _, _, host, state = min(candidates, key=lambda candidate: candidate[:2])
+            run.host = host.name
+            store.save(run)  # from here on, the other runs count this one on its host
         try:
             host.ensure(state)
         except HostUnavailable as e:
             logger.warning(str(e))
             reasons.append(str(e))
+            failed.add(host.name)
             continue
         logger.info(f"Using {host.name} ({state.describe(host.server.max_gpu_used_mib)})")
         return host
-    raise HostUnavailable(f"No host can serve the model. {'; '.join(reasons)}")

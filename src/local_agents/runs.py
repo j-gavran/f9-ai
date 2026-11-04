@@ -2,9 +2,14 @@
 
 import dataclasses
 import datetime as dt
+import fcntl
 import json
+import os
 import re
 import secrets
+import socket
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Self
@@ -51,6 +56,16 @@ class Run:
             messages=messages,
         )
 
+    def process_alive(self) -> bool | None:
+        """Return whether the local-agent process of this run runs, or None when this machine cannot tell."""
+        if self.client != socket.gethostname() or not self.pid:
+            return None
+        try:
+            os.kill(self.pid, 0)
+        except (ProcessLookupError, PermissionError):  # PermissionError: the pid was reused by another user
+            return False
+        return True
+
     @property
     def task(self) -> str:
         """Return the first user message."""
@@ -89,6 +104,27 @@ class RunStore:
         if data.get("status") == "max_steps":
             data["status"] = "max_turns"
         return Run(**data)
+
+    @contextmanager
+    def placement(self) -> Iterator[None]:
+        """Hold the lock under which your runs choose their host one at a time."""
+        self.directory.mkdir(parents=True, exist_ok=True)
+        with (self.directory / "placement.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)  # released when the file closes
+            yield
+
+    def placed(self, exclude: str) -> dict[str, int]:
+        """Return how many of your running runs on this machine use each host, leaving out run `exclude`."""
+        counts: dict[str, int] = {}
+        for path in self.directory.glob("*.json"):
+            try:
+                run = self.load(str(path))
+            except (OSError, ValueError, TypeError):  # being replaced, or unreadable: it holds no slot
+                continue
+            if run.id == exclude or run.status != "running" or not run.host or not run.process_alive():
+                continue
+            counts[run.host] = counts.get(run.host, 0) + 1
+        return counts
 
     def recent(self, limit: int) -> list[Run]:
         """Return the `limit` most recent runs, oldest first."""

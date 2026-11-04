@@ -5,7 +5,6 @@ transcripts contain code, so every request must carry the random token printed a
 """
 
 import json
-import os
 import re
 import secrets
 import socket
@@ -50,12 +49,8 @@ class MonitorConfig:
 
 
 def run_status(run: Run) -> str:
-    """Return the status to show, with `lost` for a run whose process died on this machine."""
-    if run.status != "running" or run.client != socket.gethostname() or not run.pid:
-        return run.status
-    try:
-        os.kill(run.pid, 0)
-    except (ProcessLookupError, PermissionError):  # PermissionError: the pid was reused by another user
+    """Return the status to show, with `lost` for a running run whose process died on this machine."""
+    if run.status == "running" and run.process_alive() is False:
         return "lost"
     return run.status
 

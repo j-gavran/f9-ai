@@ -124,7 +124,9 @@ The GPUs belong to colleagues' workstations, so be considerate.
 - `local-agent` starts a server only on a pc whose GPU is free. The server stops by itself after 10
   minutes without clients, or as soon as someone else starts using the GPU while it is idle.
 - Each server has two slots, so two people, or two runs, share one GPU, and a third request waits.
-  Do not run more agents at once than there are free slots.
+  You can start several runs at once, for example one per part of a review: they pick their pcs one
+  at a time, one per idle server first, then a second one per server. Runs beyond the free slots wait,
+  so do not start many more than that.
 - `local-agent --stop HOST` stops only a server that you started. Never kill other people's servers.
   The server on f9pc12 was started by hand and also serves the GitLab review bot, so leave it alone.
 
