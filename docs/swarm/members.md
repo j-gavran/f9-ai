@@ -78,6 +78,7 @@ The Clerk's briefing goes to the Admin, not on the board. When the Clerk does no
 | `board_read` | reads a post with its whole thread |
 | `post` | posts an action, finding, question, proposal or blocker |
 | `message` | sends a direct message to another agent, or to `admin` |
+| `appeal` | appeals a penalty of the agent's own, by its event id from the digest |
 | `report` | ends the task, as above |
 
 ## Writing in parallel

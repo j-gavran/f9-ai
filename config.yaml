@@ -211,6 +211,35 @@ swarm:
 # The crew of a swarm, its roles and its agents, is in its own file. `f9-swarm start --crew` takes another.
 crew: crew.yaml
 
+# Reputation: how outcomes move an agent's score in a session, what its level gives or costs it, and how the
+# helpers check the local agents. Every change is an event of the moderation log, with its reason.
+reputation:
+  deltas:                    # points per outcome
+    done: 1                  # a work task reported done
+    accept: 3                # a conclusion accepted by the Admin
+    reject: -3               # a conclusion rejected
+    fail: -1                 # a task failed for good
+    cited: 1                 # another agent built on a post of it, once per agent and post
+    hidden: -1               # a moderator hid a post of it as noise
+    loop: -1                 # the hub stopped it in a loop
+    mute: -2                 # a moderator muted it
+    review_right: 1          # a review of it agreed with the Admin's decision
+    review_wrong: -2         # a review of it went against the decision
+    team: 1                  # a task it dispatched led to an accepted conclusion; the opposite when rejected
+    audit_miss: -2           # an audit found a decision of it wrong
+  senior_at: 10              # twice the budgets per task, and tasks before the others
+  trusted_at: 5              # one and a half times the budgets, and tasks before the others
+  reduced_at: -3             # half the budgets, at this score and below
+  probation_at: -5           # its posts wait for a moderator's approval
+  mute_at: -8                # muted for mute_minutes
+  mute_minutes: 30
+  retire_at: -10             # a helper reviews its record, and the Admin decides whether to retire it
+  audits_per_hour: 10        # decisions of local agents the helpers check each hour, the least checked first
+  shadow_role: inspector     # its agents shadow the helpers' second opinions, to earn the job
+  move_down_after: 20        # comparisons before the job may move down to the shadow's configuration
+  move_down_at: 0.85         # the lower 95% Wilson bound of its agreement for that: 22 in a row, or 33 of 34
+  move_up_below: 0.75        # the job moves back up when its agreement over the last 50 checks falls below
+
 # The powers of each rank, checked by the hub on every call. The Admin's own powers (the goal, the plan,
 # accepting conclusions, promotions and retirement, large reallocations, the final report) cannot be given.
 powers:

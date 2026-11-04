@@ -625,7 +625,8 @@ def _route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str]
             found = board.actor(parts[1])
             if found is None:
                 raise NotFound(f"No agent {parts[1]}.")
-            return {**found, "posts": board.posts_by(parts[1]), "events": board.events(parts[1])}
+            level = hub.reputation.level(float(found["score"]))
+            return {**found, "level": level, "posts": board.posts_by(parts[1]), "events": board.events(parts[1])}
         if parts == ["tasks"]:
             return board.tasks(query.get("status"))
         if len(parts) == 2 and parts[0] == "tasks":

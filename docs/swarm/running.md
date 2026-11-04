@@ -99,6 +99,10 @@ cannot judge it, as a dispute that wakes the Admin at once. A case no helper ans
 `helper_wait_minutes` reaches the Admin as it is. Helpers never accept or reject a conclusion. Their calls
 are metered as the `helper` tier; a case costs about a tenth of a cent.
 
+The helpers have three more jobs, in the same way: audits of local decisions, appeals of penalties, and
+reviews of agents whose score fell low. A local configuration can earn their second opinions by shadowing
+them. See [Reputation](reputation.md).
+
 ## Phases and progress
 
 The swarm runs **wide**, with every worker, while it explores, and **narrow**, with `swarm.narrow_workers`
