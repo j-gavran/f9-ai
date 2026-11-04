@@ -4,6 +4,7 @@ import dataclasses
 import datetime as dt
 import json
 import re
+import secrets
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Self
@@ -33,12 +34,16 @@ class Run:
 
     @classmethod
     def new(cls, task: str, mode: str, workdir: Path, system_prompt: str) -> Self:
-        """Start a run for `task`, with an id made of the start time and a slug of the task."""
+        """Start a run for `task`, with an id made of the start time, a slug of the task and a random suffix.
+
+        The suffix keeps apart runs that start in the same second with the same task, such as a job split
+        over several hosts. Without it they would share, and overwrite, one transcript file.
+        """
         now = dt.datetime.now().astimezone()
         slug = re.sub(r"[^a-z0-9]+", "-", task.lower()).strip("-")[:28].strip("-") or "task"
         messages = [{"role": "system", "content": system_prompt}, {"role": "user", "content": task}]
         return cls(
-            id=f"{now:%Y%m%d-%H%M%S}-{slug}",
+            id=f"{now:%Y%m%d-%H%M%S}-{slug}-{secrets.token_hex(3)}",
             created=now.isoformat(timespec="seconds"),
             mode=mode,
             workdir=str(workdir),

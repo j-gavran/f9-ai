@@ -10,7 +10,7 @@ import yaml
 
 from local_agents import hosts
 from local_agents.config import load_config
-from local_agents.hosts import GpuInfo, Host, HostState
+from local_agents.hosts import GpuInfo, Host, HostState, SlotState
 from local_agents.monitor import Monitor, MonitorConfig, MonitorServer
 from local_agents.runs import Run, RunStore
 
@@ -48,9 +48,18 @@ def make_run(store: RunStore, run_id: str, status: str, pid: int = 0) -> Run:
 def monitor(tmp_path, monkeypatch):
     probes = []
 
-    def probe(host: Host) -> HostState:
-        probes.append(host.name)
-        return HostState(healthy=True, gpus=[GpuInfo(0, "RTX", 900, 24564, 7)], logged_in=["anja"])
+    def probe(host: Host, with_log: bool = False) -> HostState:
+        probes.append((host.name, with_log))
+        slots = [SlotState(0, True, 5, 131072, 900, 900, 0, 40)]
+        log = ["server log line"] if with_log else []
+        return HostState(
+            healthy=True,
+            gpus=[GpuInfo(0, "RTX", 900, 24564, 7)],
+            logged_in=["anja"],
+            clients=["jang"],
+            slots=slots,
+            log=log,
+        )
 
     monkeypatch.setattr(hosts.Host, "probe", probe)
     path = tmp_path / "config.yaml"
@@ -126,8 +135,20 @@ def test_hosts_are_probed_once_per_refresh_interval(monitor):
         status, body = get(monitor, "/api/hosts")
         assert status == 200
     report = json.loads(body)
-    assert monitor.probes == ["a"]
+    assert monitor.probes == [("a", False)]
     assert report[0]["name"] == "a"
     assert report[0]["usable"] is True
     assert report[0]["gpus"][0]["utilization"] == 7
     assert report[0]["logged_in"] == ["anja"]
+
+
+def test_host_panel_shows_activity_and_log(monitor):
+    status, body = get(monitor, "/api/hosts/a")
+    host = json.loads(body)
+    assert status == 200
+    assert host["slot_activity"] == ["generating, 40 tokens so far, after a 900-token prompt"]
+    assert host["clients"] == ["jang"]
+    assert host["log"] == ["server log line"]
+    get(monitor, "/api/hosts/a")  # within host_refresh, served from the cache
+    assert monitor.probes == [("a", True)]
+    assert get(monitor, "/api/hosts/nope")[0] == 404

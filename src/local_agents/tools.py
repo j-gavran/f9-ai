@@ -6,6 +6,7 @@ import os
 import re
 import signal
 import subprocess
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -26,6 +27,7 @@ BASH_GUARD = [
     (r"\bmkfs\b|\bdd\s+.*\bof=/dev/", "raw disk write"),
     (r"\b(shutdown|reboot|poweroff|halt)\b", "power control"),
     (r":\(\)\s*\{", "fork bomb"),
+    (r"\bfind\s+(/|~/?|\$HOME/?)(\s|$)", "a filesystem-wide find, search a specific directory"),
 ]
 
 READ_TOOLS = ["read_file", "list_dir", "glob", "grep"]
@@ -60,7 +62,8 @@ TOOL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "glob": (
         "Find files by glob pattern, recursively. A pattern without '/' matches file names anywhere ('*.py'), "
         "with '/' it matches the relative path ('src/**/test_*.py'). Skips .git, node_modules, venvs, build "
-        "and dist directories.",
+        "and dist directories. Search the working directory or a specific directory: a directory above the "
+        "working directory, such as /, is refused, and a slow search stops early.",
         {
             "pattern": {"type": "string"},
             "path": {"type": "string", "description": "Directory to search (default: the working directory)"},
@@ -69,7 +72,8 @@ TOOL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     ),
     "grep": (
         "Search file contents with a Python regular expression, recursively. Returns 'path:line: text'. "
-        "Skips binary files and .git, node_modules, venv, build and dist directories.",
+        "Skips binary files and .git, node_modules, venv, build and dist directories. Search the working "
+        "directory, a specific directory or one file: a directory above the working directory is refused.",
         {
             "pattern": {"type": "string", "description": "Python regex"},
             "path": {"type": "string", "description": "File or directory to search (default: the working directory)"},
@@ -115,6 +119,7 @@ class ToolsConfig:
     max_output_chars: int = 30_000  # tool output handed back to the model per call
     max_bash_timeout: int = 900  # seconds
     guard: bool = True  # block obviously destructive bash commands
+    search_timeout: float = 15.0  # seconds before glob or grep stops and returns what it found
     skip_dirs: list[str] = field(default_factory=DEFAULT_SKIP_DIRS.copy)  # ignored by glob and grep
 
     def __post_init__(self) -> None:
@@ -124,6 +129,9 @@ class ToolsConfig:
             raise ValueError(f"tools.skip_dirs must be a list, got {self.skip_dirs!r}.")
         self.max_output_chars = int(self.max_output_chars)
         self.max_bash_timeout = int(self.max_bash_timeout)
+        self.search_timeout = float(self.search_timeout)
+        if self.search_timeout <= 0:
+            raise ValueError(f"tools.search_timeout must be positive, got {self.search_timeout}.")
         self.skip_dirs = [str(name) for name in self.skip_dirs]
         if self.max_output_chars < 1000 or self.max_bash_timeout < 1:
             raise ValueError("tools.max_output_chars must be at least 1000 and tools.max_bash_timeout positive.")
@@ -190,6 +198,20 @@ class Tools:
         if not self.allow_outside and resolved != self.workdir and self.workdir not in resolved.parents:
             raise ToolError(f"{resolved} is outside the working directory {self.workdir}.")
         return resolved
+
+    def _search_root(self, path: str) -> Path:
+        """Return the directory to search, refusing one that contains the working directory."""
+        base = self._path(path).resolve()
+        # A search of /, $HOME or /data0 walks network filesystems such as /afs and /ceph, and never ends.
+        if base != self.workdir and self.workdir.is_relative_to(base):
+            raise ToolError(
+                f"{base} contains the working directory and much more. Search {self.workdir}, a directory "
+                "inside it, or another specific directory."
+            )
+        return base
+
+    def _stopped(self) -> str:
+        return f"[search stopped after {self.config.search_timeout:g} s, search a narrower directory]"
 
     def _show(self, path: Path) -> str:
         if path.is_relative_to(self.workdir):
@@ -258,11 +280,15 @@ class Tools:
 
     def glob(self, pattern: str, path: str = ".") -> str:
         """Return the files under `path` that match `pattern`."""
-        base = self._path(path)
+        base = self._search_root(path)
         if not base.is_dir():
             raise ToolError(f"{base} is not a directory.")
+        deadline = time.monotonic() + self.config.search_timeout
         matches = []
         for file in self._walk(base):
+            if time.monotonic() > deadline:
+                matches.append(self._stopped())
+                break
             if "/" in pattern:
                 matched = PurePosixPath(file.relative_to(base).as_posix()).full_match(pattern)
             else:
@@ -290,10 +316,14 @@ class Tools:
         base = self._path(path)
         if not base.exists():
             raise ToolError(f"{base} does not exist.")
-        files = [base] if base.is_file() else self._walk(base)
+        files = [base] if base.is_file() else self._walk(self._search_root(path))
         max_results = max(1, int(max_results))
+        deadline = time.monotonic() + self.config.search_timeout
         hits = []
         for file in files:
+            if time.monotonic() > deadline:
+                hits.append(self._stopped())
+                break
             if include and not fnmatch.fnmatch(file.name, include):
                 continue
             try:

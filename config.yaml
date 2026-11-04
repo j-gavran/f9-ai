@@ -46,7 +46,8 @@ agent:
   mode: read                 # none, read, write or full
   max_steps: 40
   max_tokens: 32768          # output tokens per model turn
-  effort: null               # reasoning effort for the chat template, null leaves the server default
+  effort: medium             # reasoning effort for the chat template (low, medium, high), null leaves the
+                             # server default, which is high. medium is much faster for routine tasks
   temperature: null          # null leaves the server default
   compact_at: 0.75           # trim old tool outputs when the context is this full
   request_timeout: 1800      # seconds, a request may queue behind others
@@ -54,7 +55,8 @@ agent:
 tools:
   max_output_chars: 30000    # tool output handed back to the model per call
   max_bash_timeout: 900      # seconds
-  guard: true                # block git push, sudo, rm -rf / and similar in bash
+  guard: true                # block git push, sudo, rm -rf /, find / and similar in bash
+  search_timeout: 15         # seconds before glob or grep stops and returns what it found
   skip_dirs: [.git, .hg, .svn, node_modules, __pycache__, .venv, venv, .mypy_cache, .pytest_cache,
               .ruff_cache, .tox, .idea, .vscode, build, dist]
 
@@ -63,6 +65,7 @@ monitor:
   port: 8765                 # a free port is used instead when this one is taken
   runs_refresh: 3            # seconds between updates of the runs on the page
   hosts_refresh: 15          # seconds between host probes, shared by every open page
+  host_refresh: 5            # seconds between updates of an open host panel
 
 # Run transcripts and tunnel state, per user. Relative paths are relative to this file.
 state_dir: ~/.local/state/local-agents

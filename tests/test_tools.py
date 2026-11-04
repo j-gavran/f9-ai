@@ -135,3 +135,36 @@ def test_config_limits_apply(workdir):
     assert call(tools, "glob", pattern="**/*.txt") == "no matches"
     with pytest.raises(ValueError, match=r"tools\.guard"):
         ToolsConfig(guard="no")
+
+
+@pytest.mark.parametrize("path", ["/", "..", "~"])
+def test_searches_above_the_workdir_are_refused(workdir, path, monkeypatch):
+    monkeypatch.setenv("HOME", str(workdir.parent))
+    tools = Tools(workdir, "read")
+    assert "contains the working directory" in call(tools, "glob", pattern="**/autotuner.py", path=path)
+    assert "contains the working directory" in call(tools, "grep", pattern="def", path=path)
+
+
+def test_focused_searches_outside_the_workdir_still_work(workdir, tmp_path_factory):
+    elsewhere = tmp_path_factory.mktemp("site-packages")
+    (elsewhere / "plot.py").write_text("def histplot():\n")
+    tools = Tools(workdir, "read")
+    assert call(tools, "glob", pattern="*.py", path=str(elsewhere)) == str(elsewhere / "plot.py")
+    assert call(tools, "grep", pattern="histplot", path=str(elsewhere)).endswith("plot.py:1: def histplot():")
+
+
+def test_searches_stop_after_the_timeout(workdir):
+    for i in range(300):
+        (workdir / "sub" / f"f{i}.txt").write_text("needle\n")
+    tools = Tools(workdir, "read", ToolsConfig(search_timeout=1e-6))
+    assert call(tools, "glob", pattern="*.txt").endswith("[search stopped after 1e-06 s, search a narrower directory]")
+    assert call(tools, "grep", pattern="needle").endswith("[search stopped after 1e-06 s, search a narrower directory]")
+
+
+@pytest.mark.parametrize("command", ["find / -name autotuner.py", "find ~ -name x", "find $HOME -type f"])
+def test_bash_guard_blocks_filesystem_wide_find(workdir, command):
+    assert "blocked by the harness" in call(Tools(workdir, "full"), "bash", command=command)
+
+
+def test_bash_allows_a_focused_find(workdir):
+    assert call(Tools(workdir, "full"), "bash", command="find . -name stats.py") == "[exit code 0]\n./stats.py\n"

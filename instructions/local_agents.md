@@ -73,6 +73,8 @@ guard blocks `git push`, `sudo`, `rm -rf /` and a few others, but it is not a sa
 The model sees only the task text and the files it reads. It knows nothing of your conversation.
 
 - Name the files or directories to look at, with paths relative to the working directory.
+- Set `-C` to the directory the task is about. The model cannot search above it (for example `/`),
+  so give other locations explicitly, such as the install path of a package it needs to read.
 - Say what done means and how to check it, for example "run `pytest tests/test_io.py` and make it pass".
 - Say what must not change, for example "do not edit the tests".
 - Keep one goal per task. Split a big job into several runs.
@@ -80,11 +82,12 @@ The model sees only the task text and the files it reads. It knows nothing of yo
 ## Running it
 
 ```bash
-local-agent -m full -C /path/to/repo --effort medium --json "task"
+local-agent -m full -C /path/to/repo --json "task"
 ```
 
 - `-C DIR` sets the working directory. Writes are confined to it. The default is the current directory.
-- `--effort medium` is a good default. `high` (the server default) thinks longer and is slower.
+- The reasoning effort defaults to `medium`. Pass `--effort high` for a hard task, which thinks longer
+  and is slower, or `--effort low` for a trivial one.
 - `--json` prints a JSON object with `id`, `status`, `host`, `files_changed` and `final` (the report)
   on stdout. Progress lines go to stderr.
 - Exit codes: `0` done, `2` step limit reached (a report is still printed), `1` error, `130` interrupted.

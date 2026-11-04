@@ -126,3 +126,12 @@ def test_system_prompt_names_mode_and_tools(tmp_path):
     assert "Tools available: read_file, list_dir, glob, grep, write_file, edit_file." in prompt
     assert "No tools." in system_prompt(tmp_path, "none")
     assert prompt.isascii()
+
+
+def test_runs_started_together_get_different_ids(tmp_path, store):
+    # Several agents started at once with the same task used to share one transcript file.
+    runs = [new_run(tmp_path) for _ in range(3)]
+    assert len({run.id for run in runs}) == 3
+    for run in runs:
+        store.save(run)
+    assert len(store.recent(10)) == 3
