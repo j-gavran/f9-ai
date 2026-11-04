@@ -118,7 +118,7 @@ A strong check lets you work alone. "Make it work" needs constant clarification.
 ## Before saying done
 
 - Tests cover the edges that bite: paths outside the working directory or through a symlink, broken
-  symlinks, CRLF files, an empty or cut-off model reply, the step limit, a resumed run.
+  symlinks, CRLF files, an empty or cut-off model reply, the turn limit, a resumed run.
 - New tests go in `tests/`. Agent-loop tests use a fake model (`FakeModel` in `tests/test_agent.py`)
   and need no server.
 - Document in `README.md` what a user can see: new or changed behaviour, flags, commands and

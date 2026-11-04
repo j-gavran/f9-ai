@@ -41,15 +41,16 @@ Before the first task, run `local-agent --hosts`. It prints one line per GPU pc:
 
 | state | meaning |
 |---|---|
-| `server up (...), 0 client(s) connected` | ready, a run starts at once |
-| `server up (...), N client(s) connected` | busy, a run waits until the current request is done |
+| `server up (...), 0 of 2 slot(s) in use` | ready, a run starts at once |
+| `server up (...), 1 of 2 slot(s) in use` | someone is using it, a run shares the server with them |
+| `server up (...), 2 of 2 slot(s) in use` | full, a run waits until a slot is free |
 | `server starting` | the model is loading |
 | `server stopped, GPU free` | a run starts the server here, which takes 1 to 3 minutes |
 | `GPU busy ... by <user>` | a colleague is using the GPU, so this pc is skipped |
 | `unreachable: ...` | ssh failed, usually a Kerberos problem |
 
-`local-agent` picks the pc by itself. It prefers one whose server is ready, then one with a free GPU,
-then a busy server. You do not need `--host` unless you want a specific pc.
+`local-agent` picks the pc by itself. It prefers one whose server is ready, then one with a free slot
+next to someone else's run, then one with a free GPU, and last a full server. You do not need `--host` unless you want a specific pc.
 
 `local-agent --check` prints a fuller report per pc: the server, each GPU's memory and load, every
 process on the GPU with its user, who is logged in, and whether a run could use the pc. Add `--json`
@@ -89,9 +90,10 @@ local-agent -m full -C /path/to/repo --json "task"
 - `-C DIR` sets the working directory. Writes are confined to it. The default is the current directory.
 - The reasoning effort defaults to `medium`. Pass `--effort high` for a hard task, which thinks longer
   and is slower, or `--effort low` for a trivial one.
+- `--max-turns N` caps the model turns of a run (default 40). The old name `--max-steps` still works.
 - `--json` prints a JSON object with `id`, `status`, `host`, `files_changed` and `final` (the report)
   on stdout. Progress lines go to stderr.
-- Exit codes: `0` done, `2` step limit reached (a report is still printed), `1` error, `130` interrupted.
+- Exit codes: `0` done, `2` turn limit reached (a report is still printed), `1` error, `130` interrupted.
 - A task can take minutes, plus up to 3 minutes when a server has to start first. Run it in the
   background if your environment allows that, and keep working meanwhile.
 - `--resume ID "follow-up"` continues a run with its full history, on the same pc when possible.
@@ -101,7 +103,7 @@ local-agent -m full -C /path/to/repo --json "task"
 ## Letting the user watch
 
 `local-agent --monitor` serves a live web page of the GPU pcs and of the user's runs, with each run's
-steps, tool calls and outputs. It runs until interrupted, so suggest that the user starts it in their
+progress against its turn limit, its turns, tool calls and outputs. It runs until interrupted, so suggest that the user starts it in their
 own terminal rather than starting it yourself. A run can be linked directly by adding `#run=ID` to the
 URL it prints.
 
@@ -121,8 +123,12 @@ The GPUs belong to colleagues' workstations, so be considerate.
 
 - `local-agent` starts a server only on a pc whose GPU is free. The server stops by itself after 10
   minutes without clients, or as soon as someone else starts using the GPU while it is idle.
-- Each server handles one request at a time, and other requests wait. Do not run more agents at once
-  than there are pcs.
+- Each server has two slots, so two people, or two runs, share one GPU, and a third request waits.
+  Each run has a 64k-token context, and old tool outputs are trimmed past about 48k, so keep each
+  task to one part of a job rather than a whole repository.
+  You can start several runs at once, for example one per part of a review: they pick their pcs one
+  at a time, one per idle server first, then a second one per server. Runs beyond the free slots wait,
+  so do not start many more than that.
 - `local-agent --stop HOST` stops only a server that you started. Never kill other people's servers.
   The server on f9pc12 was started by hand and also serves the GitLab review bot, so leave it alone.
 

@@ -24,6 +24,8 @@ header {
   padding: 14px 16px; background: var(--panel); border-bottom: 1px solid var(--border);
 }
 h1 { margin: 0; font-size: 18px; }
+h1 a { color: inherit; text-decoration: none; }
+h1 a:hover { color: var(--accent); }
 h2 { margin: 22px 16px 10px; font-size: 13px; font-weight: 600; color: var(--muted);
      text-transform: uppercase; letter-spacing: 0.05em; }
 h2 .hint { margin-left: 8px; font-weight: 400; text-transform: none; letter-spacing: 0; }
@@ -60,6 +62,7 @@ th { font-size: 12px; font-weight: 500; color: var(--muted); white-space: nowrap
 tr.run { cursor: pointer; }
 tr.run:hover { background: var(--bg); }
 tr.selected { box-shadow: inset 3px 0 0 var(--accent); background: var(--bg); }
+.turns { min-width: 110px; }
 .task { max-width: 380px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .empty { padding: 12px 16px; color: var(--muted); }
 .summary { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 12px 14px; border-bottom: 1px solid var(--border); }
@@ -77,7 +80,7 @@ details > summary { cursor: pointer; font-size: 12px; color: var(--muted); }
 </head>
 <body>
 <header>
-  <h1>Local agents</h1>
+  <h1><a id="home" href="">Local agents</a></h1>
   <div class="meta" id="meta">connecting...</div>
 </header>
 
@@ -139,8 +142,20 @@ function working(host) {
   return (host.slots || []).some((slot) => slot.processing);
 }
 
-function runningOn(name) {
-  return allRuns.filter((run) => run.status === "running" && run.host === name).length;
+function runsOn(name) {
+  return allRuns.filter((run) => run.status === "running" && run.host === name);
+}
+
+function turnBar(run) {
+  const percent = Math.min(100, Math.round(100 * run.turns / run.max_turns));
+  return `<div class="bar"><div style="width:${percent}%"></div></div>`;
+}
+
+function progress(run) {
+  // A running run with a known limit gets a bar, the others just their number of turns.
+  if (run.status !== "running") return `${run.turns}`;
+  if (!run.max_turns) return `turn ${run.turns}`;  // started before runs recorded their limit
+  return `${turnBar(run)}<span class="small">turn ${run.turns} of ${run.max_turns}</span>`;
 }
 
 function hostPill(host) {
@@ -148,7 +163,7 @@ function hostPill(host) {
   if (host.healthy) {
     if (working(host)) return ["working", "warn"];
     // A run between two requests (running a tool) has no open connection but still uses the host.
-    if (host.connections || runningOn(host.name)) return ["in use", "accent"];
+    if (host.connections || runsOn(host.name).length) return ["in use", "accent"];
     // The model stays loaded on the GPU while the server is up, so "idle" means up but serving nobody.
     return ["idle", "ok"];
   }
@@ -160,7 +175,7 @@ function hostPill(host) {
 function serverText(host) {
   if (host.healthy) {
     const owner = host.supervised ? "managed by you, stops when idle" : "not managed by you";
-    return `server up, ${owner}, ${host.connections} client(s) connected`;
+    return `server up, ${owner}, ${host.in_use} of ${host.capacity} slot(s) in use`;
   }
   return host.supervised ? "server starting, loading the model" : "server stopped";
 }
@@ -194,7 +209,10 @@ function renderHosts() {
     const clients = host.clients.length ? `<div class="small gap">clients: ${esc(clientsText(host.clients))}</div>` : "";
     const slots = host.slot_activity || [];
     const activity = slots.length ? `<div class="small gap">${esc(slots.join("; "))}</div>` : "";
-    const mine = runningOn(host.name) ? `<div class="small gap">your runs here: ${runningOn(host.name)} running</div>` : "";
+    const mine = runsOn(host.name).map((run) => {
+      const limit = run.max_turns ? ` of ${run.max_turns}` : "";
+      return `<div class="small gap">your run: turn ${run.turns}${limit}</div>${run.max_turns ? turnBar(run) : ""}`;
+    }).join("");
     return `<div ${attributes}>${head}${gpuBars(host)}
       <div class="small gap">${serverText(host)}</div>${clients}${activity}${mine}
       <div class="gap">${processLines(host)}</div>
@@ -246,7 +264,7 @@ function renderHostDetail(host) {
   if (log) log.scrollTop = log.scrollHeight;  // follow the end of the log
 }
 
-const STATUS_TONE = {running: "accent", done: "ok", error: "bad", lost: "bad", interrupted: "warn", max_steps: "warn"};
+const STATUS_TONE = {running: "accent", done: "ok", error: "bad", lost: "bad", interrupted: "warn", max_turns: "warn"};
 
 function renderRuns() {
   // With a host selected, only the runs on that host are listed.
@@ -266,13 +284,13 @@ function renderRuns() {
       <td class="task" title="${esc(run.task)}">${esc(run.task)}</td>
       <td>${esc(run.host || "-")}</td>
       <td class="wide">${esc(run.mode)}</td>
-      <td class="wide">${run.steps}</td>
+      <td class="wide turns">${progress(run)}</td>
       <td class="wide mono task" title="${esc(run.last_action)}">${esc(run.last_action)}</td>
       <td class="wide">${duration(run.elapsed_s)}</td>
       <td>${ago(run.updated)}</td>
     </tr>`).join("");
   document.getElementById("runs").innerHTML = `<table>
-    <thead><tr><th>status</th><th>task</th><th>host</th><th class="wide">mode</th><th class="wide">steps</th>
+    <thead><tr><th>status</th><th>task</th><th>host</th><th class="wide">mode</th><th class="wide">turns</th>
     <th class="wide">last action</th><th class="wide">time</th><th>updated</th></tr></thead>
     <tbody>${rows}</tbody></table>`;
   for (const row of document.querySelectorAll("#runs tr.run")) {
@@ -290,7 +308,7 @@ function renderEvent(event) {
   const reasoning = event.reasoning
     ? `<details><summary>reasoning (${event.reasoning.length} chars)</summary><pre>${esc(event.reasoning)}</pre></details>` : "";
   const calls = event.calls.map((call) => `<div class="mono">&rarr; ${esc(call.name)}(${esc(call.preview)})</div>`).join("");
-  const label = event.calls.length ? `step ${event.step}` : `step ${event.step}, final report`;
+  const label = event.calls.length ? `turn ${event.turn}` : `turn ${event.turn}, final report`;
   const text = event.text ? `<pre>${esc(event.text)}</pre>` : "";
   return `<div class="event"><div class="kind ${event.calls.length ? "" : "final"}">${label}</div>${reasoning}${text}${calls}</div>`;
 }
@@ -304,7 +322,8 @@ function renderDetail(detail) {
     <span>status <b>${esc(detail.status)}</b></span><span>host ${esc(detail.host || "-")}</span>
     <span>mode ${esc(detail.mode)}</span><span>model ${esc(detail.model)}</span>
     <span>workdir <span class="mono">${esc(detail.workdir)}</span></span>
-    <span>${detail.steps} steps, ${detail.tool_calls} tool calls, ${detail.completion_tokens} tokens</span>
+    <span class="turns">${progress(detail)}</span>
+    <span>${detail.turns} turns, ${detail.tool_calls} tool calls, ${detail.completion_tokens} tokens</span>
     ${detail.files_changed.length ? `<span>changed: <span class="mono">${esc(detail.files_changed.join(", "))}</span></span>` : ""}
     ${detail.error ? `<span style="color:var(--bad)">${esc(detail.error)}</span>` : ""}
   </div>`;
@@ -344,6 +363,24 @@ function selectHost(name) {
   }
   renderRuns();
   refreshHost();
+}
+
+function goHome(event) {
+  // The front page: no host or run selected, all runs listed. A plain click stays on the page,
+  // a click to open a new tab follows the link, which keeps the token.
+  if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  event.preventDefault();
+  selected = null;
+  selectedHost = null;
+  shownEvents = 0;
+  updateHash();
+  for (const id of ["host-title", "host-detail", "detail-title", "detail"]) {
+    document.getElementById(id).hidden = true;
+  }
+  document.getElementById("detail").dataset.id = "";
+  renderHosts();
+  renderRuns();
+  window.scrollTo({top: 0, behavior: "smooth"});
 }
 
 function setMeta(error) {
@@ -388,6 +425,9 @@ async function refreshHost() {
   }
 }
 
+const home = document.getElementById("home");
+home.href = `${location.pathname}${location.search}`;
+home.addEventListener("click", goHome);
 refreshRuns();
 refreshHosts();
 refreshHost();

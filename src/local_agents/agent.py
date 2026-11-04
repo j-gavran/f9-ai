@@ -21,7 +21,7 @@ ELIDED = "[... older tool output elided to save context, re-run the tool if you 
 
 CUT_OFF = "Your reply was cut off by the output token limit. Continue, and be more concise."
 ASK_REPORT = "Please give your final report now."
-STEP_LIMIT = "Step limit reached. Do not call any more tools. Give your final report now, including what is unfinished."
+TURN_LIMIT = "Turn limit reached. Do not call any more tools. Give your final report now, including what is unfinished."
 
 
 @dataclass
@@ -29,7 +29,7 @@ class AgentConfig:
     """Defaults of a run, from the `agent` section of the config. Command line flags override them."""
 
     mode: str = "read"
-    max_steps: int = 40
+    max_turns: int = 40
     max_tokens: int = 32768
     effort: str | None = None  # passed to the chat template as `reasoning_effort`
     temperature: float | None = None  # None leaves it to the server
@@ -39,14 +39,14 @@ class AgentConfig:
     def __post_init__(self) -> None:
         if self.mode not in MODE_TOOLS:
             raise ValueError(f"agent.mode '{self.mode}' is not one of {', '.join(MODE_TOOLS)}.")
-        self.max_steps = int(self.max_steps)
+        self.max_turns = int(self.max_turns)
         self.max_tokens = int(self.max_tokens)
         self.effort = None if self.effort is None else str(self.effort)
         self.temperature = None if self.temperature is None else float(self.temperature)
         self.compact_at = float(self.compact_at)
         self.request_timeout = float(self.request_timeout)
-        if self.max_steps < 1 or self.max_tokens < 1 or self.request_timeout <= 0:
-            raise ValueError("agent.max_steps, agent.max_tokens and agent.request_timeout must be positive.")
+        if self.max_turns < 1 or self.max_tokens < 1 or self.request_timeout <= 0:
+            raise ValueError("agent.max_turns, agent.max_tokens and agent.request_timeout must be positive.")
         if not 0 < self.compact_at <= 1:
             raise ValueError(f"agent.compact_at must be in (0, 1], got {self.compact_at}.")
 
@@ -122,14 +122,16 @@ class Agent:
         self.model = model
         self.tools = tools
         self.store = store
-        self.max_steps = config.max_steps
+        self.max_turns = config.max_turns
         self.budget = int(model.n_ctx * config.compact_at)
 
     def execute(self) -> str:
         """Run the loop and return the final report."""
         start = time.monotonic()
         nudges = 0
-        for _ in range(self.max_steps):
+        # A resumed run gets max_turns more turns, counted from where it is.
+        self.run.max_turns = self.run.turns + self.max_turns
+        for _ in range(self.max_turns):
             reply = self._ask(self.tools.schemas())
             if reply.tool_calls:
                 self._run_tools(reply)
@@ -142,10 +144,10 @@ class Agent:
             self.run.status = "done"
             break
         else:
-            logger.info(f"Step limit ({self.max_steps}) reached, asking for a final report")
-            self.run.messages.append({"role": "user", "content": STEP_LIMIT})
+            logger.info(f"Turn limit ({self.max_turns}) reached, asking for a final report")
+            self.run.messages.append({"role": "user", "content": TURN_LIMIT})
             self._ask([])
-            self.run.status = "max_steps"
+            self.run.status = "max_turns"
         final = str(self.run.messages[-1]["content"])
         self.run.final = final
         self.run.elapsed_s = round(self.run.elapsed_s + time.monotonic() - start, 1)
@@ -154,12 +156,12 @@ class Agent:
 
     def _ask(self, tools: list[dict[str, Any]]) -> Reply:
         """Get one model turn, append it to the transcript and save."""
-        self.run.steps += 1
+        self.run.turns += 1
         start = time.monotonic()
         try:
             reply = self.model.chat(self.run.messages, tools)
         except openai.BadRequestError as e:
-            # Several large tool outputs in one step can overflow the window before compaction kicks in.
+            # Several large tool outputs in one turn can overflow the window before compaction kicks in.
             if "context" not in str(e).lower() or compact(self.run.messages, keep_recent=2) == 0:
                 raise
             logger.info("Context overflow, compacted the history and retrying")
@@ -179,7 +181,7 @@ class Agent:
         speed = f", {reply.tokens_per_second:.0f} tok/s" if reply.tokens_per_second else ""
         action = f"{len(reply.tool_calls)} tool call(s)" if reply.tool_calls else "final reply"
         elapsed = time.monotonic() - start
-        logger.info(f"step {self.run.steps}: {elapsed:.0f}s, ctx {context / 1000:.1f}k{speed}, {action}")
+        logger.info(f"turn {self.run.turns}: {elapsed:.0f}s, ctx {context / 1000:.1f}k{speed}, {action}")
         if context > self.budget:
             changed = compact(self.run.messages)
             logger.info(
