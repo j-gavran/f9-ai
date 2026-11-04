@@ -1,10 +1,10 @@
-# local-agents
+# local-swarm
 
-`local-agent` runs a locally served LLM as a tool-using sub-agent. You give it a task, and it reads and
+`local-swarm` runs a locally served LLM as a tool-using sub-agent. You give it a task, and it reads and
 edits files, optionally runs shell commands, and returns a final report. It was built so that Claude Code
 can hand work off to a local model, and it works just as well run by hand.
 
-The model server runs on the F9 GPU pcs and starts only when someone needs it. `local-agent` picks a pc
+The model server runs on the F9 GPU pcs and starts only when someone needs it. `local-swarm` picks a pc
 whose server is ready or whose GPU is free, starts the server there if needed, and reaches it through an
 ssh tunnel. The server stops by itself when nobody uses it, or when a colleague starts using the GPU.
 
@@ -13,39 +13,39 @@ Today that is Qwen3.8-27B (Q4 GGUF) served by llama.cpp.
 
 ```text
 this machine                                 GPU pc (f9pc12 to f9pc18)
-local-agent  -- ssh: probe, start ------->   remote.py supervisor, in screen
+local-swarm  -- ssh: probe, start ------->   remote.py supervisor, in screen
              -- ssh tunnel: chat -------->   llama-server on 127.0.0.1:8080
 tools run here, on local files               binary and model read from /ceph
 ```
 
 **Using it from Claude Code?** Point Claude at
-[`instructions/local_agents.md`](instructions/local_agents.md). On ceph that file is at
-`/ceph/grid/home/atlas/jang/local_llm/instructions/local_agents.md`.
+[`instructions/local_swarm.md`](instructions/local_swarm.md). On ceph that file is at
+`/ceph/grid/home/atlas/jang/local_llm/instructions/local_swarm.md`.
 
 ## Shared install
 
 Everyone runs the same checkout on ceph, with a venv built from the system Python:
 
 ```bash
-/ceph/grid/home/atlas/jang/local_llm/bin/local-agent --hosts
+/ceph/grid/home/atlas/jang/local_llm/bin/local-swarm --hosts
 ```
 
 You need a Kerberos ticket (`klist`). No other setup is needed. Your run transcripts and tunnel state go
-to `~/.local/state/local-agents`.
+to `~/.local/state/local-swarm`.
 
 ## Usage
 
 ```bash
-local-agent "What does src/foo.py do?"                          # mode read (default)
-local-agent -m write -C ~/proj "Add docstrings to utils.py"     # may create and edit files in ~/proj
-local-agent -m full  -C ~/proj -f task.md                       # may also run bash
-local-agent -m none "Explain X vs Y"                            # plain chat, no tools
-local-agent --resume 20261104-1058 "Follow-up instruction"      # continue a run (id prefix is enough)
-local-agent --list                                              # your recent runs
-local-agent --hosts                                             # state of every GPU pc, one line each
-local-agent --check                                             # full report: GPU use, who uses it, who is logged in
-local-agent --monitor                                           # live web page of the hosts and your runs
-local-agent --start pc13 | --stop pc13                          # start a server, or stop yours
+local-swarm "What does src/foo.py do?"                          # mode read (default)
+local-swarm -m write -C ~/proj "Add docstrings to utils.py"     # may create and edit files in ~/proj
+local-swarm -m full  -C ~/proj -f task.md                       # may also run bash
+local-swarm -m none "Explain X vs Y"                            # plain chat, no tools
+local-swarm --resume 20261104-1058 "Follow-up instruction"      # continue a run (id prefix is enough)
+local-swarm --list                                              # your recent runs
+local-swarm --hosts                                             # state of every GPU pc, one line each
+local-swarm --check                                             # full report: GPU use, who uses it, who is logged in
+local-swarm --monitor                                           # live web page of the hosts and your runs
+local-swarm --start pc13 | --stop pc13                          # start a server, or stop yours
 ```
 
 | mode    | tools                                                                              |
@@ -70,7 +70,7 @@ interrupted.
 
 ## Monitor
 
-`local-agent --monitor` serves a live page on `127.0.0.1` and prints its URL. The page shows every GPU pc
+`local-swarm --monitor` serves a live page on `127.0.0.1` and prints its URL. The page shows every GPU pc
 (server, GPU memory and load, who uses the GPU, who is logged in) and your runs (status, host, a progress bar of
 turns against the turn limit, last tool call). Click a run to follow its timeline: the task, each model
 turn with its reasoning and tool
@@ -84,21 +84,21 @@ command that the monitor prints.
 Everything is set in [`config.yaml`](config.yaml): the GPU hosts, the server binary, model and command
 line, the idle timeout, what counts as a busy GPU, the agent defaults, the tool limits and the state
 directory. Each host can override any key of the `server` section. Command line flags override the
-`agent` section. Use another file with `--config PATH` or `$LOCAL_AGENT_CONFIG`.
+`agent` section. Use another file with `--config PATH` or `$LOCAL_SWARM_CONFIG`.
 
 To add a GPU pc, add a `name` and `ssh` entry under `hosts`. The pc needs `screen`, `python3` and
 `nvidia-smi`, and must see the binary and model paths.
 
 ## How it works
 
-1. `local-agent` probes all hosts at once over ssh with `remote.py probe`. Each probe reports whether
+1. `local-swarm` probes all hosts at once over ssh with `remote.py probe`. Each probe reports whether
    the server answers, how many clients are connected, the GPU memory in use and who uses it.
 2. It ranks the hosts: an idle server first, then a server with a free slot next to someone else's
    request, then one that is starting, then a free GPU, and last a server whose slots are all taken.
    Your own runs choose one at a time, under a lock in the state directory, and count your runs already
    placed on a pc as taking a slot there. So several runs started at once spread over the free slots:
    one per idle server first, then a second one per server. A resumed run prefers the pc it ran on, whose server still caches its prompt.
-3. On a pc with a free GPU it copies `remote.py` to `/tmp/local-agents-$USER` there and starts
+3. On a pc with a free GPU it copies `remote.py` to `/tmp/local-swarm-$USER` there and starts
    `remote.py supervise` in a detached `screen` session. The supervisor runs the server and stops it
    after `idle_timeout` seconds without a connected client, or when another process starts using the
    GPU while the server is idle.
@@ -115,7 +115,7 @@ one on f9pc12 that also serves the `@f9service review` bot, is used but never st
 * Each server handles two requests at a time (`--parallel 2`), from one user or two, so two people share
   one GPU. A new run takes a free slot on a running server before it starts a server on another pc, and
   a third request waits. The 131k context is split, so each slot, and so each run, has 65,536 tokens.
-  `local-agent` reads that size from the server and trims a run's history at 75 % of it.
+  `local-swarm` reads that size from the server and trims a run's history at 75 % of it.
   Measured on pc13: one request alone generates 46 tokens/s, two at once about 42 tokens/s each,
   1.8 times the throughput of one.
 * It generates about 45 tokens/s. A small fix-and-test task takes 15 to 60 s at the default effort.

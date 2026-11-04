@@ -1,4 +1,4 @@
-"""Command line entry point `local-agent`."""
+"""Command line entry point `local-swarm`."""
 
 import argparse
 import dataclasses
@@ -14,25 +14,25 @@ from types import FrameType
 
 import yaml
 
-from local_agents.agent import Agent, AgentConfig, system_prompt
-from local_agents.config import config_path, load_config
-from local_agents.hosts import Host, HostUnavailable, choose_host, host_report, probe_all
-from local_agents.log import logger, setup_logging
-from local_agents.model import ModelClient
-from local_agents.monitor import Monitor
-from local_agents.runs import Run, RunStore
-from local_agents.tools import MODE_TOOLS, Tools
+from local_swarm.agent import Agent, AgentConfig, system_prompt
+from local_swarm.config import config_path, load_config
+from local_swarm.hosts import Host, HostUnavailable, choose_host, host_report, probe_all
+from local_swarm.log import logger, setup_logging
+from local_swarm.model import ModelClient
+from local_swarm.monitor import Monitor
+from local_swarm.runs import Run, RunStore
+from local_swarm.tools import MODE_TOOLS, Tools
 
 EPILOG = """examples:
-  local-agent "Summarise what src/foo.py does"               read-only (default mode)
-  local-agent -m write -C ~/proj "Add docstrings to utils.py"
-  local-agent -m full -C ~/proj -f task.md                    may also run bash commands
-  local-agent -m none "Explain the difference between X and Y"
-  local-agent --resume 20261104-1102 "Now also add type hints"
-  local-agent --hosts                                         which GPU hosts are up, free or busy
-  local-agent --check                                         full report: GPU use, who uses it, who is logged in
-  local-agent --monitor                                       live web page of the hosts and your runs
-  local-agent --start pc13                                    start the server there and print its URL
+  local-swarm "Summarise what src/foo.py does"               read-only (default mode)
+  local-swarm -m write -C ~/proj "Add docstrings to utils.py"
+  local-swarm -m full -C ~/proj -f task.md                    may also run bash commands
+  local-swarm -m none "Explain the difference between X and Y"
+  local-swarm --resume 20261104-1102 "Now also add type hints"
+  local-swarm --hosts                                         which GPU hosts are up, free or busy
+  local-swarm --check                                         full report: GPU use, who uses it, who is logged in
+  local-swarm --monitor                                       live web page of the hosts and your runs
+  local-swarm --start pc13                                    start the server there and print its URL
 
 The final report goes to stdout (or a JSON object with --json), progress to stderr.
 Exit codes: 0 done, 1 error, 2 turn limit reached, 130 interrupted."""
@@ -42,9 +42,9 @@ OVERRIDES = ("max_turns", "max_tokens", "effort", "temperature")  # flags that o
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """Return the argument parser of `local-agent`."""
+    """Return the argument parser of `local-swarm`."""
     parser = argparse.ArgumentParser(
-        prog="local-agent",
+        prog="local-swarm",
         description="Run a locally served model as a tool-using agent on the first free GPU host.",
         epilog=EPILOG,
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -67,7 +67,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--json", action="store_true", help="print JSON instead of text, for a run or --check")
     parser.add_argument("-v", "--verbose", action="store_true", help="stream the model output to stderr")
     parser.add_argument("-q", "--quiet", action="store_true", help="print only warnings and errors to stderr")
-    parser.add_argument("--config", help="YAML config (default: $LOCAL_AGENT_CONFIG, then config.yaml in the repo)")
+    parser.add_argument("--config", help="YAML config (default: $LOCAL_SWARM_CONFIG, then config.yaml in the repo)")
     parser.add_argument("--list", action="store_true", help="list your recent runs and exit")
     parser.add_argument("--hosts", action="store_true", help="show the state of every host, one line each, and exit")
     parser.add_argument("--check", action="store_true", help="report GPU use, its users and the server on every host")
@@ -169,7 +169,7 @@ def _interrupt(signum: int, frame: FrameType | None) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Run `local-agent` and return its exit code."""
+    """Run `local-swarm` and return its exit code."""
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.quiet:

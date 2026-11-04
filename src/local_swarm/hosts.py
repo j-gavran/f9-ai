@@ -13,10 +13,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Self
 
-from local_agents import remote
-from local_agents.log import logger
-from local_agents.runs import Run, RunStore
-from local_agents.tunnel import Tunnel
+from local_swarm import remote
+from local_swarm.log import logger
+from local_swarm.runs import Run, RunStore
+from local_swarm.tunnel import Tunnel
 
 REMOTE_SCRIPT = Path(remote.__file__).read_bytes()  # sent to the hosts over ssh
 SSH_TIMEOUT = 30.0  # seconds for one ssh command
@@ -63,7 +63,7 @@ class ServerConfig:
     yield_to_others: bool = True
     max_gpu_used_mib: int = 1000
     python: str = "python3"
-    remote_dir: str = "/tmp/local-agents-{user}"  # noqa: S108  `start` checks that the directory is ours
+    remote_dir: str = "/tmp/local-swarm-{user}"  # noqa: S108  `start` checks that the directory is ours
 
     def __post_init__(self) -> None:
         if not isinstance(self.args, list):
@@ -162,7 +162,7 @@ class HostState:
     healthy: bool = False  # the server answers /health
     connections: int = 0  # clients connected to the server
     clients: list[str] = field(default_factory=list)  # the user behind each connection
-    supervised: bool = False  # the server was started by local-agents, so it stops when idle
+    supervised: bool = False  # the server was started by local-swarm, so it stops when idle
     server_pid: int | None = None
     gpus: list[GpuInfo] = field(default_factory=list)
     processes: list[GpuProcess] = field(default_factory=list)
@@ -238,7 +238,7 @@ class HostState:
 
     @property
     def owner(self) -> str:
-        """Return who manages the server: this user's local-agent, which stops it when idle, or not."""
+        """Return who manages the server: this user's local-swarm, which stops it when idle, or not."""
         return "managed by you" if self.supervised else "not managed by you"
 
     def others(self) -> list[GpuProcess]:
@@ -395,7 +395,7 @@ class Host:
             [
                 "screen",
                 "-dmS",
-                f"local-agents-{self.server.port}",
+                f"local-swarm-{self.server.port}",
                 self.server.python,
                 script,
                 "supervise",

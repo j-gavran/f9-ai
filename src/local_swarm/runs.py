@@ -25,8 +25,8 @@ class Run:
     workdir: str
     messages: list[dict[str, Any]]
     host: str = ""  # where the model ran, a resumed run goes back there
-    client: str = ""  # machine of the local-agent process
-    pid: int = 0  # of the local-agent process
+    client: str = ""  # machine of the local-swarm process
+    pid: int = 0  # of the local-swarm process
     model: str = ""
     status: str = "running"  # running, done, max_turns, interrupted or error
     turns: int = 0  # model turns so far, over every resume
@@ -57,7 +57,7 @@ class Run:
         )
 
     def process_alive(self) -> bool | None:
-        """Return whether the local-agent process of this run runs, or None when this machine cannot tell."""
+        """Return whether the local-swarm process of this run runs, or None when this machine cannot tell."""
         if self.client != socket.gethostname() or not self.pid:
             return None
         try:

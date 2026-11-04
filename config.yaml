@@ -1,6 +1,6 @@
-# local-agents configuration. Every setting the harness uses is here; command line flags override the
+# local-swarm configuration. Every setting the harness uses is here; command line flags override the
 # `agent` section. Paths in `server` are as seen from the GPU hosts. Point at another file with
-# --config or $LOCAL_AGENT_CONFIG.
+# --config or $LOCAL_SWARM_CONFIG.
 
 # The model server, started on demand on a GPU host. A host can override any of these keys.
 server:
@@ -20,7 +20,7 @@ server:
   yield_to_others: true      # stop an idle server as soon as another process uses the GPU
   max_gpu_used_mib: 1000     # a GPU with more memory in use (desktop excluded) counts as busy
   python: python3            # runs the supervisor on the host, standard library only
-  remote_dir: /tmp/local-agents-{user}   # supervisor script, state and server log on each host
+  remote_dir: /tmp/local-swarm-{user}   # supervisor script, state and server log on each host
 
 ssh:
   # accept-new trusts a host key the first time it is seen, so new users need no manual ssh first.
@@ -62,7 +62,7 @@ tools:
   skip_dirs: [.git, .hg, .svn, node_modules, __pycache__, .venv, venv, .mypy_cache, .pytest_cache,
               .ruff_cache, .tox, .idea, .vscode, build, dist]
 
-# The live web page of `local-agent --monitor`, served on 127.0.0.1 with a secret token in the URL.
+# The live web page of `local-swarm --monitor`, served on 127.0.0.1 with a secret token in the URL.
 monitor:
   port: 8765                 # a free port is used instead when this one is taken
   runs_refresh: 3            # seconds between updates of the runs on the page
@@ -70,4 +70,4 @@ monitor:
   host_refresh: 5            # seconds between updates of an open host panel
 
 # Run transcripts and tunnel state, per user. Relative paths are relative to this file.
-state_dir: ~/.local/state/local-agents
+state_dir: ~/.local/state/local-swarm

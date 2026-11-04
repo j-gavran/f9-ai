@@ -8,11 +8,11 @@ import httpx
 import pytest
 import yaml
 
-from local_agents import hosts
-from local_agents.config import load_config
-from local_agents.hosts import GpuInfo, Host, HostState, SlotState
-from local_agents.monitor import Monitor, MonitorConfig, MonitorServer
-from local_agents.runs import Run, RunStore
+from local_swarm import hosts
+from local_swarm.config import load_config
+from local_swarm.hosts import GpuInfo, Host, HostState, SlotState
+from local_swarm.monitor import Monitor, MonitorConfig, MonitorServer
+from local_swarm.runs import Run, RunStore
 
 CONFIG = {
     "server": {"binary": "/opt/llama-server", "model": "/m.gguf", "args": []},
@@ -90,7 +90,7 @@ def test_every_request_needs_the_token(monitor):
     assert get(monitor, "/api/runs", auth="")[0] == 403
     status, body = get(monitor, "/")
     assert status == 200
-    assert b"<title>Local agents</title>" in body
+    assert b"<title>Local swarm</title>" in body
     assert b"{{" not in body
     assert b"const RUNS_EVERY = 2.0 * 1000;" in body
 

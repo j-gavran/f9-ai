@@ -1,7 +1,7 @@
 [project]
-name = "local-agents"
+name = "local-swarm"
 version = "0.1.0"
-description = "Run a locally served LLM as a tool-using sub-agent"
+description = "A swarm of locally served LLM agents working toward one goal, on the group's GPU pcs"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
@@ -11,7 +11,8 @@ dependencies = [
 ]
 
 [project.scripts]
-local-agent = "local_agents.cli:main"
+local-swarm = "local_swarm.cli:main"
+local-agent = "local_swarm.cli:main"  # the old name, for scripts and instructions that still use it
 
 [dependency-groups]
 dev = [

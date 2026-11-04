@@ -3,10 +3,10 @@ from pathlib import Path
 
 import pytest
 
-from local_agents.agent import ELIDED, TURN_LIMIT, Agent, AgentConfig, compact, preview, system_prompt
-from local_agents.model import Reply, ToolCall
-from local_agents.runs import Run, RunStore
-from local_agents.tools import Tools
+from local_swarm.agent import ELIDED, TURN_LIMIT, Agent, AgentConfig, compact, preview, system_prompt
+from local_swarm.model import Reply, ToolCall
+from local_swarm.runs import Run, RunStore
+from local_swarm.tools import Tools
 
 
 class FakeModel:

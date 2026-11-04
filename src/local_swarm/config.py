@@ -8,14 +8,14 @@ from typing import Any
 
 import yaml
 
-from local_agents.agent import AgentConfig
-from local_agents.hosts import HostConfig, ServerConfig
-from local_agents.monitor import MonitorConfig
-from local_agents.tools import ToolsConfig
+from local_swarm.agent import AgentConfig
+from local_swarm.hosts import HostConfig, ServerConfig
+from local_swarm.monitor import MonitorConfig
+from local_swarm.tools import ToolsConfig
 
 DEFAULT_PATH = Path(__file__).resolve().parents[2] / "config.yaml"
 TOP_LEVEL_KEYS = {"server", "ssh", "hosts", "agent", "tools", "monitor", "state_dir"}
-DEFAULT_STATE_DIR = "~/.local/state/local-agents"  # per user, the config may be shared
+DEFAULT_STATE_DIR = "~/.local/state/local-swarm"  # per user, the config may be shared
 DEFAULT_SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "GSSAPIAuthentication=yes", "-o", "ConnectTimeout=10"]
 
 
@@ -32,10 +32,11 @@ class Config:
 
 
 def config_path(explicit: str | None) -> Path:
-    """Return the config file to use: `explicit`, then `$LOCAL_AGENT_CONFIG`, then the one in the repo."""
+    """Return the config file to use: `explicit`, then `$LOCAL_SWARM_CONFIG`, then the one in the repo."""
     if explicit:
         return Path(explicit)
-    from_env = os.environ.get("LOCAL_AGENT_CONFIG")
+    # $LOCAL_AGENT_CONFIG is the old name of the variable.
+    from_env = os.environ.get("LOCAL_SWARM_CONFIG") or os.environ.get("LOCAL_AGENT_CONFIG")
     return Path(from_env) if from_env else DEFAULT_PATH
 
 

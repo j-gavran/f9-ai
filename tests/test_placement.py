@@ -7,10 +7,10 @@ import time
 import pytest
 import yaml
 
-from local_agents import hosts
-from local_agents.config import load_config
-from local_agents.hosts import BUSY, SHARED, STARTING, GpuInfo, Host, HostState, HostUnavailable, SlotState, choose_host
-from local_agents.runs import Run, RunStore
+from local_swarm import hosts
+from local_swarm.config import load_config
+from local_swarm.hosts import BUSY, SHARED, STARTING, GpuInfo, Host, HostState, HostUnavailable, SlotState, choose_host
+from local_swarm.runs import Run, RunStore
 
 CONFIG = {
     "server": {"binary": "/opt/llama-server", "model": "/m.gguf", "args": []},

@@ -2,9 +2,9 @@ import json
 
 import yaml
 
-from local_agents import cli, hosts
-from local_agents.config import load_config
-from local_agents.hosts import GpuInfo, HostState
+from local_swarm import cli, hosts
+from local_swarm.config import load_config
+from local_swarm.hosts import GpuInfo, HostState
 
 CONFIG = {
     "server": {"binary": "/opt/llama-server", "model": "/m.gguf", "args": []},

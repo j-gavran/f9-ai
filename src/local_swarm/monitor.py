@@ -16,11 +16,11 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from local_agents.agent import preview
-from local_agents.hosts import Host, host_report, probe_all
-from local_agents.log import logger
-from local_agents.runs import Run, RunStore
-from local_agents.tools import truncate
+from local_swarm.agent import preview
+from local_swarm.hosts import Host, host_report, probe_all
+from local_swarm.log import logger
+from local_swarm.runs import Run, RunStore
+from local_swarm.tools import truncate
 
 PAGE = Path(__file__).with_name("monitor.html")
 RUN_ID = re.compile(r"^[\w.-]+$")
@@ -226,7 +226,7 @@ class MonitorHandler(BaseHTTPRequestHandler):
         monitor = self.server.monitor
         token = parse_qs(url.query).get("token", [""])[0]
         if not secrets.compare_digest(token, monitor.token):
-            self._send(403, b"Forbidden: open the URL with the token that local-agent --monitor printed.", "text/plain")
+            self._send(403, b"Forbidden: open the URL with the token that local-swarm --monitor printed.", "text/plain")
             return
         if url.path == "/":
             self._send(200, monitor.page(), "text/html; charset=utf-8")

@@ -367,7 +367,7 @@ wheels = [
 ]
 
 [[package]]
-name = "local-agents"
+name = "local-swarm"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

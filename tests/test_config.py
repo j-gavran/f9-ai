@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from local_agents.config import DEFAULT_PATH, load_config
+from local_swarm.config import DEFAULT_PATH, load_config
 
 MINIMAL = {
     "server": {"binary": "/opt/llama-server", "model": "/m.gguf", "args": ["--model", "{model}", "--port", "{port}"]},
@@ -23,7 +23,7 @@ def test_repo_config_loads():
     command = config.hosts[0].server.command()
     assert command[:3] == [config.hosts[0].server.binary, "--model", config.hosts[0].server.model]
     assert '{"reasoning_effort":"high"}' in command  # JSON braces survive the placeholder filling
-    assert config.state_dir == Path("~/.local/state/local-agents").expanduser()
+    assert config.state_dir == Path("~/.local/state/local-swarm").expanduser()
     assert config.agent.effort == "medium"
 
 
@@ -35,7 +35,7 @@ def test_defaults_and_host_overrides(tmp_path):
     assert first.server.model == second.server.model
     assert config.agent.mode == "read"
     assert config.tools.guard is True
-    assert config.state_dir == Path("~/.local/state/local-agents").expanduser()
+    assert config.state_dir == Path("~/.local/state/local-swarm").expanduser()
 
 
 def test_relative_state_dir_is_next_to_the_config(tmp_path):

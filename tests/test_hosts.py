@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from local_agents import remote
-from local_agents.hosts import BUSY, IDLE, SHARED, STARTABLE, STARTING, GpuInfo, GpuProcess, HostState, SlotState
+from local_swarm import remote
+from local_swarm.hosts import BUSY, IDLE, SHARED, STARTABLE, STARTING, GpuInfo, GpuProcess, HostState, SlotState
 
 FAKE_SERVER = Path(__file__).with_name("fake_server.py")
 
