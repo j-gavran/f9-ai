@@ -12,10 +12,10 @@ from f9_swarm.swarm.powers import Actor
 from f9_swarm.swarm.records import Records, config_key, wilson_lower
 
 ROLES = {
-    "worker": {"models": ["m", "claude"], "mode": "read", "task_tokens": 1000, "task_minutes": 10},
-    "reviewer": {"kind": "review", "models": ["small"], "mode": "read"},
-    "dispatcher": {"kind": "dispatch", "rank": "staff", "models": ["claude"]},  # no slot to take from the reviewer
-    "moderator": {"kind": "moderate", "rank": "staff", "models": ["small"], "mode": "none"},
+    "worker": {"mode": "read", "task_tokens": 1000, "task_minutes": 10},
+    "reviewer": {"kind": "review", "mode": "read"},
+    "dispatcher": {"kind": "dispatch", "rank": "staff"},
+    "moderator": {"kind": "moderate", "rank": "staff", "mode": "none"},
 }
 ADMIN = Actor("admin", "admin")
 
@@ -44,14 +44,20 @@ def hub(config_file, tmp_path, monkeypatch):
     """Return a hub, not serving, with two workers, a reviewer, a dispatcher and a moderator."""
     fake = SimpleNamespace(Popen=FakeProcess, TimeoutExpired=subprocess.TimeoutExpired, DEVNULL=subprocess.DEVNULL)
     monkeypatch.setattr(crew_module, "subprocess", fake)
-    path = config_file(roles=ROLES, swarm={"dir": str(tmp_path / "swarms"), "claude_fallback": False})
+    path = config_file(roles=ROLES, swarm={"dir": str(tmp_path / "swarms")})
     config = load_config(path)
     directory = lifecycle.create(config.swarm, "Find the NaN", tmp_path, 5.0, 10.0)
     hub = Hub(config, directory, path)
     hub.board.set("status", "running")
     hub.set_goal(ADMIN, "Find the NaN")
-    for role, count in (("worker", 2), ("reviewer", 1), ("dispatcher", 1), ("moderator", 1)):
-        hub.crew.spawn(role, count)
+    # The dispatcher on Claude takes no slot from the reviewer.
+    for role, model, count in (
+        ("worker", "m", 2),
+        ("reviewer", "small", 1),
+        ("dispatcher", "claude", 1),
+        ("moderator", "small", 1),
+    ):
+        hub.crew.hire("admin", role, model, count=count)
     yield hub
     hub.board.close()
 
@@ -140,7 +146,7 @@ def test_records_last_across_sessions_and_give_a_starting_score(hub, tmp_path):
     again = Records(hub.records.path)
     assert again.config(key)["accepted"] == 5 and again.start_score(key) == 2.0
     hub.reputation.records = again
-    assert hub.crew.spawn("worker", 1) == ["worker-3"]
+    assert hub.crew.hire("admin", "worker", "m") == ["worker-3"]
     assert score(hub, "worker-3") == 2.0  # its configuration earned it
     assert json.loads(hub.records.path.read_text())["configs"][key]["accepted"] == 5
 

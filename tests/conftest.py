@@ -39,13 +39,9 @@ def config_file(tmp_path: Path) -> Callable[..., Path]:
     """Return a function that writes the base config, with top-level keys replaced, and returns its path."""
 
     def write(**changes: Any) -> Path:
-        """Write the config, and a crew file of `agents`, after one agent per entry of `roles` named like it."""
-        if "roles" in changes or "agents" in changes:
-            agents = []
-            for role, settings in changes.pop("roles", {}).items():
-                agents.append({"name": role, "role": role, **settings})
-            given = changes.pop("agents", [])
-            crew = {"agents": agents + given if isinstance(given, list) else given}
+        """Write the config, with `crew` as its crew file: by default every local model and Claude, for `roles`."""
+        if "roles" in changes or "crew" in changes:
+            crew = changes.pop("crew", {"models": ["local", "claude"]})
             (tmp_path / "crew.yaml").write_text(yaml.safe_dump(crew, sort_keys=False))
             changes["crew"] = "crew.yaml"
         data: dict[str, Any] = {**BASE, "state_dir": str(tmp_path / "state"), **changes}

@@ -22,7 +22,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from f9_swarm.agents.runs import RunStore
 from f9_swarm.compute.hosts import Host, host_report, probe_all
-from f9_swarm.config import Config, check_effort, config_path, load_config
+from f9_swarm.config import Config, config_path, load_config
 from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm.admin import AdminDesk, briefing
 from f9_swarm.swarm.board import ADMIN_TYPES, MEMBER_TYPES, STAFF_TYPES, Board, BoardError
@@ -33,7 +33,7 @@ from f9_swarm.swarm.member import remove_worktrees
 from f9_swarm.swarm.powers import Actor, Forbidden, PowersConfig
 from f9_swarm.swarm.records import Records
 from f9_swarm.swarm.reputation import Reputation
-from f9_swarm.swarm.roles import NAME, TASK_KINDS
+from f9_swarm.swarm.roles import NAME
 from f9_swarm.web.monitor import RUN_ID, run_events
 
 SITE = Path(__file__).resolve().parents[1] / "web" / "site.html"
@@ -129,7 +129,7 @@ class Hub:
             "budget_gpu_hours": float(board.get("budget_gpu_hours", "0")),
             "spend": spend,
             "tasks": tasks,
-            "agents": len([found for found in board.actors() if found["rank"] not in ("admin", "user", "helper")]),
+            "agents": len(self.crew.agents()),
             "inbox": len(board.inbox("admin")),
             "phase": board.get("phase") or "wide",
             "subforums": self.crew.subforums(),
@@ -201,6 +201,11 @@ class Hub:
             self.board.update_post(int(old), pinned=0)
         self.board.set("goal_post", str(post_id))
         self.board.set("goal", text)
+        if self.config.roles and not self.board.get("crew_asked") and not self.crew.agents():
+            # A swarm starts without a crew: the Admin hires the agents its goal needs.
+            self.board.set("crew_asked", "1")
+            subject = "The swarm has no crew yet: hire the agents its goal needs"
+            self.board.raise_item("admin", "crew", subject, stakes=3)
         return post_id
 
     def message(self, actor: Actor, data: dict[str, Any]) -> int:
@@ -348,7 +353,7 @@ class Hub:
             "mode": self.desk.mode(),
             "awake": self.desk.awake,
             "last_wake": json.loads(last) if last else None,
-            "briefing": briefing(self.board, self.settings.admin_items),
+            "briefing": briefing(self.crew, self.settings.admin_items),
         }
 
     def appeal(self, actor: Actor, event_id: int, reason: str) -> int:
@@ -364,14 +369,14 @@ class Hub:
                 earlier.append(item)
         if any(item["resolved"] is None for item in earlier) or any(item["tier"] == "admin" for item in earlier):
             raise BoardError(f"Event {event_id} was appealed already.")
-        tier = "admin" if earlier or self.config.of_kind("helper") is None else "helper"
+        tier = "admin" if earlier or self.config.crew.helper is None else "helper"
         subject = f"{actor.name} appeals event {event_id} ({event['kind']}, {event['delta']:g}): {reason}"
         return self.board.raise_item(
             tier, "appeal", subject[:300], stakes=2, post=event["post"], agent=actor.name, event=event_id
         )
 
-    def retire(self, actor: Actor, name: str, reason: str) -> str:
-        """Retire agent `name`, and return the fresh agent that replaces it."""
+    def retire(self, actor: Actor, name: str, reason: str) -> None:
+        """Retire agent `name`: it stops its task and takes no more. The Admin hires another if the work needs one."""
         self.powers.check(actor, "retire")
         found = self.board.actor(name)
         if found is None or self.reputation.spec(name) is None:
@@ -387,12 +392,11 @@ class Hub:
         for item in self.board.inbox():
             if item["kind"] == "retire" and item["agent"] == name:
                 self.board.resolve(item["id"], f"retired by {actor.name}")
-        fresh = self.crew.replace(name)
-        self.board.log("spawn", "hub", fresh, f"Replaces {name}.")
-        return fresh
 
-    def promote(self, actor: Actor, name: str, reason: str, rank: str | None, model: str | None) -> None:
-        """Reward agent `name` with a higher rank, or a stronger model first among its models."""
+    def promote(
+        self, actor: Actor, name: str, reason: str, rank: str | None, model: str | None, effort: str | None = None
+    ) -> None:
+        """Reward agent `name` with a higher rank, or a stronger model of the crew's models, at `effort` if given."""
         self.powers.check(actor, "promote")
         spec = self.reputation.spec(name)
         if spec is None:
@@ -407,22 +411,18 @@ class Hub:
         if model:
             if model not in self.config.models:
                 raise BoardError(f"There is no model {model}.")
-            models = [model, *[other for other in spec.models if other != model]]
-            try:
-                check_effort(spec.effort, models, self.config.models, f"agents.{name}")
-            except ValueError as e:
-                raise BoardError(str(e)) from e
-            fields["models"] = models
+            offer = self.crew.offer(model, effort)
+            # An agent that has a place on that entry of the crew's models already keeps it.
+            placed = spec.model == offer.model and offer.effort in (None, spec.effort)
+            fields["effort"] = self.crew.seat(model, effort, 0 if placed else 1)
             fields["model"] = model
         if not fields:
             raise BoardError("A promotion gives a rank, a model or both.")
         self.board.update_actor(name, **fields)
-        self.board.log(
-            "promote",
-            actor.name,
-            name,
-            f"{reason} ({', '.join(f'{key} {value}' for key, value in fields.items() if key != 'models')})",
-        )
+        changes = []
+        for key, value in fields.items():
+            changes.append(f"{key} {value or 'its own'}")
+        self.board.log("promote", actor.name, name, f"{reason} ({', '.join(changes)})")
 
     def open_subforum(self, actor: Actor, name: str, goal: str) -> int:
         """Open subforum `name` for sub-goal `goal`, give it a lead, and return the lead's task."""
@@ -441,7 +441,7 @@ class Hub:
             if agent["status"] in ("active", "probation"):
                 free.append(agent)
         if not free:
-            raise BoardError("No lead of the crew is free to lead a subforum: spawn one, or wait.")
+            raise BoardError("No lead of the crew is free to lead a subforum: hire one, or wait.")
         lead = free[0]
         post = self.board.post(
             actor.name, "guidance", f"Sub-goal: {name}"[: self.settings.title_chars], goal, subforum=name
@@ -515,7 +515,7 @@ class Hub:
 
     def check_checkpoint(self) -> None:
         """Ask the scribe for a checkpoint every `checkpoint_hours`, or every `checkpoint_posts` posts."""
-        if self.board.get("status") != "running" or self.config.of_kind("summary") is None:
+        if self.board.get("status") != "running" or self.crew.role_of_kind("summary") is None:
             return
         since = max(float(self.board.get("created", "0")), float(self.board.get("checkpoint_asked", "0")))
         posts = 0
@@ -717,10 +717,6 @@ class Hub:
             self._last_lease = time.time()
         self.board.set("status", "running")
         self.crew.recover()
-        if not any(actor["rank"] not in ("admin", "user") for actor in self.board.actors()):  # a first start
-            for agent in self.config.crew.values():
-                if agent.kind in TASK_KINDS:  # the Admin and the helpers take no tasks
-                    self.crew.enlist(agent)
         server = HubServer(("127.0.0.1", 0), self)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -817,6 +813,10 @@ def _route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str]
             if actor.rank not in READERS:
                 raise Forbidden("Only the Admin and the viewer read the Admin's briefing.")
             return hub.admin()
+        if parts == ["crew"]:
+            if actor.rank not in READERS:
+                raise Forbidden("Only the Admin and the viewer read what the Admin may hire.")
+            return {"text": hub.crew.describe()}
         if len(parts) == 2 and parts[0] == "read":
             # What an agent reads: a closed thread is its summary, and the post asked for, with the decisions.
             post = board.get_post(_int(parts[1], "post"))
@@ -855,11 +855,13 @@ def _route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str]
             hub.powers.check(actor, "report")
             return hub.crew.report(actor, data, hub.post)
         if parts == ["agents"]:
-            hub.powers.check(actor, "spawn")
-            model = str(data["model"]) if data.get("model") else None
-            effort = str(data["effort"]) if data.get("effort") else None
-            count = _int(data.get("count", 1), "count")
-            return {"agents": hub.crew.spawn(str(data.get("role", "")), count, model, effort)}
+            hub.powers.check(actor, "hire")
+            names = hub.crew.hire(
+                actor.name, str(data.get("role") or ""), str(data.get("model") or ""),
+                str(data["effort"]) if data.get("effort") else None, _int(data.get("count", 1), "count"),
+                str(data.get("name") or ""), str(data.get("like") or ""), str(data.get("prompt") or ""),
+            )  # fmt: skip
+            return {"agents": names}
         if len(parts) == 3 and parts[0] == "posts" and parts[2] in ("reject", "lock"):
             return hub.moderate_post(actor, _int(parts[1], "post"), parts[2], str(data.get("reason", "")))
         if len(parts) == 3 and parts[0] == "agents" and parts[2] == "mute":
@@ -901,8 +903,11 @@ def _route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str]
         if len(parts) == 3 and parts[0] == "agents" and parts[2] in ("retire", "promote"):
             reason = str(data.get("reason", ""))
             if parts[2] == "retire":
-                return {"replaced_by": hub.retire(actor, parts[1], reason)}
-            hub.promote(actor, parts[1], reason, data.get("rank") or None, data.get("model") or None)
+                hub.retire(actor, parts[1], reason)
+                return {"retired": parts[1]}
+            hub.promote(
+                actor, parts[1], reason, data.get("rank") or None, data.get("model") or None, data.get("effort") or None
+            )
             return {"promoted": parts[1]}
         if parts == ["subforums"]:
             task_id = hub.open_subforum(actor, str(data.get("name", "")), str(data.get("goal", "")))

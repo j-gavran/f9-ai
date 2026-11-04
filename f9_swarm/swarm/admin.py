@@ -21,7 +21,7 @@ from f9_swarm.log import logger
 from f9_swarm.swarm.board import Board
 from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.crew import Crew
-from f9_swarm.swarm.roles import CrewAgent
+from f9_swarm.swarm.roles import DeskModels
 
 URGENT = 3  # items of these stakes wake the Admin at once: blockers, challenged conclusions, a paused swarm
 HIGH_STAKES = ("contested", "report")  # items for the Admin's last model: a challenged conclusion, the final report
@@ -30,11 +30,24 @@ EXCERPT_CHARS = 300  # of the post an inbox item is about
 NEW_POSTS = 20  # new posts listed for the Clerk, or for the Admin when no Clerk briefed it
 
 MANUAL = """You are the Admin of a swarm: a community of AI agents that work toward one goal on a shared board, \
-like a forum. Local models do the work, review it and keep the board in order. You decide what only you may: \
-which conclusions are established, the priorities, the budget, and when the swarm stops.
+like a forum. Your crew does the work, reviews it and keeps the board in order. You decide what only you may: \
+who is in the crew, which conclusions are established, the priorities, the budget, and when the swarm stops.
 
 Each wake starts fresh: you remember only your notes, which are in the briefing. Work from the briefing, and read \
 the board only where a decision needs it.
+
+Your crew
+- A swarm starts without a crew: hire it first, for its goal, with hire. Hire agents of the roles the crew tool \
+lists, on the models it lists; a Claude model costs money, a local one only GPU time.
+- A crew for most goals: a dispatcher, which turns the goal into tasks; workers, as many as the work can use at \
+once; an inspector for the first review of each conclusion, on a model of another family than the workers'; and a \
+scribe for summaries and the final report. A long or busy swarm also needs a clerk, who briefs you, and a moderator. \
+Without a dispatcher you add the tasks; without a reviewer conclusions come to you unreviewed; without a scribe \
+nothing is summarized and no report is drafted.
+- Pick the effort for the work: low for quick and routine tasks, high for hard ones.
+- For a special job, make a role of its own: hire it with like, a role of the crew tool, and a prompt that says \
+what it is for. Tasks that name it go to its agents alone.
+- Hire more agents as the work grows, and retire those you no longer need, or that do not earn their place.
 
 How to decide
 - A user item is a comment of the user on the board: read it first, and act on it.
@@ -46,7 +59,7 @@ check it when you cannot tell.
 blockers, mentions, notices. Leave open only what waits for more work, and say in your notes what you wait for.
 - Steer with guidance posts (pin what every agent must know) and with tasks: small, one goal each, with a check \
 that says when it is done. Message an agent only to correct it.
-- Spending is real money. Add tasks and agents only for the goal. Stop the swarm when the goal is met, or when it \
+- Spending is real money. Add tasks and hire agents only for the goal. Stop the swarm when the goal is met, or when it \
 no longer makes progress worth its cost. A progress item says no conclusion was accepted for a while: stop, or \
 change the course with tasks, guidance or the phase.
 - Run the swarm wide while it explores, and narrow, with few workers, while it converges and reviews.
@@ -56,8 +69,8 @@ rolled-up conclusion for you to decide instead of many.
 off, or draft it again with guidance, and stop the swarm. A checkpoint item: approve it when it states rightly \
 what is established and what is open; the swarm continues from it, and the threads quiet since close.
 - Reward agents that earn it with promote: a higher rank, or a stronger model. A retire item says an agent's \
-score fell low, with a helper's view of its record: retire it, which replaces it with a fresh one, or keep it. \
-An audit item says a helper found a local decision wrong; an appeal item that an agent contests a penalty, \
+score fell low, with a helper's view of its record: retire it, and hire another if the work needs one, or keep \
+it. An audit item says a helper found a local decision wrong; an appeal item that an agent contests a penalty, \
 which you may overturn.
 
 Before you finish, replace your notes with the notes tool: your priorities, what you wait for, what to check next \
@@ -89,6 +102,7 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
             "title": {"type": "string", "description": "At most 100 characters"},
             "detail": {"type": "string"},
             "role": {"type": "string", "description": "The role that does it, such as worker"},
+            "agent": {"type": "string", "description": "The agent that does it, instead of any of its role"},
             "priority": {"type": "integer", "description": "1 high, 2 normal, 3 low"},
         },
         ["title", "detail"],
@@ -113,16 +127,24 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         {"usd": {"type": "number"}, "gpu_hours": {"type": "number"}},
         [],
     ),
-    "spawn": (
-        "Add agents of a role, on the role's models or on one model you name, such as a stronger one, and at an "
-        "effort you name (low, medium, high) or the role's.",
+    "crew": (
+        "List the roles you may hire, the models you may hire agents on with what they cost, and your agents.",
+        {},
+        [],
+    ),
+    "hire": (
+        "Hire agents of a role on a model. For a special job, make a new role: like an existing one, with a prompt "
+        "that says what it is for; tasks that name it go to its agents alone.",
         {
-            "role": {"type": "string"},
-            "count": {"type": "integer"},
-            "model": {"type": "string"},
-            "effort": {"type": "string"},
+            "role": {"type": "string", "description": "A role of the crew tool, or a new one"},
+            "model": {"type": "string", "description": "A model of the crew tool"},
+            "effort": {"type": "string", "description": "low, medium or high, up to max on Claude; else the model's"},
+            "count": {"type": "integer", "description": "How many agents, named after the role (default 1)"},
+            "name": {"type": "string", "description": "The name of a single agent"},
+            "like": {"type": "string", "description": "For a new role: the role whose kind, tools and budgets it has"},
+            "prompt": {"type": "string", "description": "For a new role: what its agents are for"},
         },
-        ["role"],
+        ["role", "model"],
     ),
     "cancel_task": (
         "Cancel a task; its agent stops before its next turn.",
@@ -140,17 +162,18 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         ["phase", "reason"],
     ),
     "promote": (
-        "Reward an agent that earned it: a higher rank (member, staff or lead), a stronger model first, or both.",
+        "Reward an agent that earned it: a higher rank (member, staff or lead), a stronger model, or both.",
         {
             "agent": {"type": "string"},
             "reason": {"type": "string"},
             "rank": {"type": "string"},
-            "model": {"type": "string"},
+            "model": {"type": "string", "description": "A model of the crew tool"},
+            "effort": {"type": "string", "description": "Its effort on that model; else the model's"},
         },
         ["agent", "reason"],
     ),
     "retire": (
-        "Retire an agent that does not earn its place; a fresh agent like it, with a new score, replaces it.",
+        "Retire an agent you no longer need, or that does not earn its place: it stops its task and takes no more.",
         {"agent": {"type": "string"}, "reason": {"type": "string"}},
         ["agent", "reason"],
     ),
@@ -269,8 +292,8 @@ class AdminTools:
         answer = self.client.post(f"/api/inbox/{int(item)}/close", {"note": note})
         return f"Closed item {item}." if answer["was_open"] else f"Item {item} was closed already."
 
-    def _add_task(self, title: str, detail: str, role: str = "", priority: int = 2) -> str:
-        data = {"title": title, "detail": detail, "role": role, "priority": priority}
+    def _add_task(self, title: str, detail: str, role: str = "", agent: str = "", priority: int = 2) -> str:
+        data = {"title": title, "detail": detail, "role": role, "to": agent, "priority": priority}
         return f"Added task #{self.client.post('/api/tasks', data)['id']}."
 
     def _post(self, title: str, body: str = "", pin: bool = False) -> str:
@@ -289,9 +312,22 @@ class AdminTools:
         state = self.client.post("/api/budget", {"budget_usd": usd, "budget_gpu_hours": gpu_hours})
         return f"The caps are ${state['budget_usd']:g} and {state['budget_gpu_hours']:g} GPU-hours; the swarm is {state['status']}."
 
-    def _spawn(self, role: str, count: int = 1, model: str = "", effort: str = "") -> str:
-        data = {"role": role, "count": count, "model": model, "effort": effort}
-        return f"Added {', '.join(self.client.post('/api/agents', data)['agents'])}."
+    def _crew(self) -> str:
+        return str(self.client.get("/api/crew")["text"])
+
+    def _hire(
+        self, role: str, model: str, effort: str = "", count: int = 1, name: str = "", like: str = "", prompt: str = ""
+    ) -> str:
+        data = {
+            "role": role,
+            "model": model,
+            "effort": effort,
+            "count": count,
+            "name": name,
+            "like": like,
+            "prompt": prompt,
+        }
+        return f"Hired {', '.join(self.client.post('/api/agents', data)['agents'])}."
 
     def _cancel_task(self, task: int, reason: str) -> str:
         self.client.post(f"/api/tasks/{int(task)}/cancel", {"reason": reason})
@@ -305,13 +341,14 @@ class AdminTools:
         self.client.post("/api/phase", {"phase": phase, "reason": reason})
         return f"The swarm runs {phase}."
 
-    def _promote(self, agent: str, reason: str, rank: str = "", model: str = "") -> str:
-        self.client.post(f"/api/agents/{agent}/promote", {"reason": reason, "rank": rank, "model": model})
+    def _promote(self, agent: str, reason: str, rank: str = "", model: str = "", effort: str = "") -> str:
+        data = {"reason": reason, "rank": rank, "model": model, "effort": effort}
+        self.client.post(f"/api/agents/{agent}/promote", data)
         return f"Promoted {agent}."
 
     def _retire(self, agent: str, reason: str) -> str:
-        fresh = self.client.post(f"/api/agents/{agent}/retire", {"reason": reason})["replaced_by"]
-        return f"Retired {agent}; {fresh} replaces it."
+        self.client.post(f"/api/agents/{agent}/retire", {"reason": reason})
+        return f"Retired {agent}."
 
     def _overturn(self, event: int, reason: str) -> str:
         self.client.post("/api/overturn", {"event": event, "reason": reason})
@@ -375,8 +412,11 @@ def clerk_task(board: Board, items: int) -> str:
     return "\n".join(lines)
 
 
-def briefing(board: Board, items: int) -> str:
-    """Return the Admin's briefing: the state of the swarm, its notes, the Clerk's briefing and what waits most."""
+def briefing(crew: Crew, items: int) -> str:
+    """Return the Admin's briefing: the state of the swarm, its crew, its notes, the Clerk's briefing and what waits
+    most. The roles it may hire are in it while the crew is empty; the crew tool lists them at any time.
+    """
+    board = crew.board
     spend = board.spend()
     tasks: dict[str, int] = {}
     for task in board.tasks():
@@ -388,6 +428,7 @@ def briefing(board: Board, items: int) -> str:
         f"{spend['gpu_hours']:g} of {float(board.get('budget_gpu_hours', '0')):g} GPU-hours.",
         f"Tasks: {', '.join(f'{count} {name}' for name, count in sorted(tasks.items())) or 'none'}.",
         f"Established: {established(board)} conclusions accepted; epoch {board.get('epoch') or '0'}.",
+        f"\n{crew.describe(roles=not crew.agents())}",
         f"\nYour notes from your last wake:\n{board.get('admin_notes') or '(none: this is your first wake)'}",
     ]
     note = board.get("clerk_note")
@@ -430,9 +471,9 @@ class AdminDesk:
         self._thread: threading.Thread | None = None
 
     @property
-    def role(self) -> CrewAgent | None:
-        """Return the admin role of the config, if it has one."""
-        return self.config.of_kind("admin")
+    def role(self) -> DeskModels | None:
+        """Return the Admin's models and effort, from the crew file, if it names them."""
+        return self.config.crew.admin
 
     @property
     def awake(self) -> bool:
@@ -471,10 +512,9 @@ class AdminDesk:
 
     def briefed(self, waiting: list[dict[str, Any]]) -> bool:
         """Return whether the Admin may wake: the Clerk briefed it, or cannot in time. Queue the briefing first."""
-        clerk = self.config.of_kind("brief")
-        if clerk is None or self.board.get("status") != "running" or any(item["stakes"] >= URGENT for item in waiting):
-            return True
-        if not any(actor["role"] == clerk.name for actor in self.board.actors()):
+        clerk = self.crew.role_of_kind("brief")
+        base = self.crew.base(clerk) if clerk is not None else None
+        if base is None or self.board.get("status") != "running" or any(item["stakes"] >= URGENT for item in waiting):
             return True
         pending = self.board.get("brief_task")
         task = self.board.get_task(int(pending)) if pending else None
@@ -483,13 +523,13 @@ class AdminDesk:
             self.board.set("brief_task", str(self.crew.brief(clerk_task(self.board, self.settings.admin_items))))
             return False
         in_flight = task["status"] in ("open", "assigned", "working")
-        return not in_flight or time.time() - task["created"] >= clerk.task_minutes * 60
+        return not in_flight or time.time() - task["created"] >= base.task_minutes * 60
 
     def model(self, waiting: list[dict[str, Any]]) -> ClaudeModel:
-        """Return the model of a wake for `waiting`: the role's last one for high stakes, else its first."""
+        """Return the model of a wake for `waiting`: the Admin's last one for high stakes, else its first."""
         role = self.role
         if role is None:
-            raise RuntimeError("The config has no admin role.")
+            raise RuntimeError("The crew file names no models for the Admin.")
         high = any(item["kind"] in HIGH_STAKES for item in waiting)
         model = self.config.models[role.models[-1] if high else role.models[0]]
         if not isinstance(model, ClaudeModel):
@@ -513,7 +553,7 @@ class AdminDesk:
             if task is not None and task["status"] in ("open", "assigned", "working"):
                 self.crew.cancel(task["id"], "hub", "The Admin woke before the briefing was done.")
             self.board.set("brief_task", "")
-        text = briefing(self.board, self.settings.admin_items)
+        text = briefing(self.crew, self.settings.admin_items)
         self.board.set("clerk_note", "")
         left = float(self.board.get("budget_usd", "0")) - self.board.spend()["usd"]
         budget = min(self.config.claude.run_usd, left)
@@ -552,7 +592,7 @@ class AdminDesk:
             self.board.log("error", "hub", "swarm", f"The Admin's wake failed: {str(e)[:300]}")
         self.board.record_usage(
             "admin", model.name, "admin", input_tokens=run.prompt_tokens, cached_tokens=run.cached_tokens,
-            output_tokens=run.completion_tokens, usd=run.cost_usd, seconds=run.elapsed_s, role=role.role,
+            output_tokens=run.completion_tokens, usd=run.cost_usd, seconds=run.elapsed_s, role="admin",
         )  # fmt: skip
         if run.status == "done":
             self.board.set("admin_handled", str(started))

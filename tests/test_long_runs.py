@@ -12,11 +12,8 @@ from f9_swarm.swarm.board import BoardError
 from f9_swarm.swarm.hub import Hub, _route
 from f9_swarm.swarm.powers import Actor, Forbidden
 
-ROLES = {
-    "admin": {"rank": "admin", "kind": "admin", "models": ["claude"]},
-    "worker": {"models": ["m", "claude"], "mode": "read"},
-    "scribe": {"kind": "summary", "models": ["claude"], "mode": "none"},
-}
+ROLES = {"worker": {"mode": "read"}, "scribe": {"kind": "summary", "mode": "none"}}
+CREW = {"admin": {"models": ["claude"]}, "models": ["local", "claude"]}
 ADMIN = Actor("admin", "admin")
 WORKER = Actor("worker-1", "member")
 
@@ -42,14 +39,14 @@ def hub(config_file, tmp_path, monkeypatch):
     """Return a hub, not serving, with two workers and a scribe, and a conclusion accepted and one rejected."""
     fake = SimpleNamespace(Popen=FakeProcess, TimeoutExpired=subprocess.TimeoutExpired, DEVNULL=subprocess.DEVNULL)
     monkeypatch.setattr(crew_module, "subprocess", fake)
-    path = config_file(roles=ROLES, swarm={"dir": str(tmp_path / "swarms"), "checkpoint_posts": 6})
+    path = config_file(roles=ROLES, crew=CREW, swarm={"dir": str(tmp_path / "swarms"), "checkpoint_posts": 6})
     config = load_config(path)
     directory = lifecycle.create(config.swarm, "Find the NaN", tmp_path, 5.0, 10.0)
     hub = Hub(config, directory, path)
     hub.board.set("status", "running")
     hub.set_goal(ADMIN, "Find the NaN")
-    hub.crew.spawn("worker", 2)
-    hub.crew.spawn("scribe", 1)
+    hub.crew.hire("admin", "worker", "m", count=2)
+    hub.crew.hire("admin", "scribe", "claude")
     good = hub.post(WORKER, {"type": "conclusion", "title": "Clamp p in the focal loss", "body": "log(0) at epoch 3."})
     bad = hub.post(WORKER, {"type": "conclusion", "title": "Blame the scheduler", "body": "A guess."})
     hub.decide(ADMIN, {"posts": [good], "verdict": "accepted", "reason": "The 10-epoch run stays finite"})
@@ -146,13 +143,14 @@ def test_a_checkpoint_comes_after_enough_posts_and_starts_a_new_epoch(hub):
 def test_a_subforum_has_a_lead_whose_team_works_on_its_sub_goal_and_rolls_it_up(config_file, tmp_path, monkeypatch):
     fake = SimpleNamespace(Popen=FakeProcess, TimeoutExpired=subprocess.TimeoutExpired, DEVNULL=subprocess.DEVNULL)
     monkeypatch.setattr(crew_module, "subprocess", fake)
-    roles = {**ROLES, "lead": {"kind": "lead", "rank": "lead", "models": ["claude"]}}
-    path = config_file(roles=roles, swarm={"dir": str(tmp_path / "swarms")})
+    roles = {**ROLES, "lead": {"kind": "lead", "rank": "lead"}}
+    path = config_file(roles=roles, crew=CREW, swarm={"dir": str(tmp_path / "swarms")})
     config = load_config(path)
     hub = Hub(config, lifecycle.create(config.swarm, "Find the NaN", tmp_path, 5.0, 10.0), path)
     hub.board.set("status", "running")
-    hub.crew.spawn("worker", 2)
-    hub.crew.spawn("lead", 1)
+    hub.crew.hire("admin", "worker", "m")
+    hub.crew.hire("admin", "worker", "claude")
+    hub.crew.hire("admin", "lead", "claude")
     lead = Actor("lead-1", "lead")
     planning = hub.open_subforum(ADMIN, "loss", "Find which term of the loss underflows")
     with pytest.raises(BoardError, match="new name"):

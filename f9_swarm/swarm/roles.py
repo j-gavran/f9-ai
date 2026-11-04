@@ -1,83 +1,128 @@
-"""The crew of a swarm: its agents, each with its role, what it does, its models, its powers and its budgets."""
+"""The roles of a swarm, the models its crew may run on, and the agents the Admin hires.
 
-import dataclasses
+A role of the config says what its agents do, with which powers and budgets per task. The crew file says which
+models the Admin and the helpers run on, and which the Admin may hire agents on. The Admin hires the crew for its
+goal: agents of a role on a model. For a special job it makes a role of its own, like one of the config.
+"""
+
 import re
 from dataclasses import dataclass
 from typing import Any
 
 from f9_swarm.agents.tools import MODE_TOOLS
-from f9_swarm.swarm.powers import RANKS
 
-# What an agent does. The first kinds are tasks the crew gives to agents: work on the goal, review a conclusion,
-# summarize a thread, turn the goal or a plan into tasks, handle what the hub flags about an agent, write the
-# Admin's briefing, and lead a subforum: break its sub-goal into tasks and roll its conclusions up into one. The Admin and the helpers take no tasks: the hub wakes the one and calls the others.
-TASK_KINDS = ("work", "review", "summary", "dispatch", "moderate", "brief", "lead")
-KINDS = (*TASK_KINDS, "admin", "helper")
-ROLE_RANKS = ("admin", *RANKS)
+# What an agent does: work on the goal, review a conclusion, summarize a thread, turn the goal or a plan into
+# tasks, handle what the hub flags about an agent, write the Admin's briefing, and lead a subforum: break its
+# sub-goal into tasks and roll its conclusions up into one.
+KINDS = ("work", "review", "summary", "dispatch", "moderate", "brief", "lead")
+ROLE_RANKS = ("member", "staff", "lead")
 PARALLEL = re.compile(r"^(-np|--parallel)$")
 NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,31}$")  # @-mentionable on the board
-RESERVED = ("viewer", "hub", "all", "swarm")  # names the hub uses itself; `admin` and `helper` name those kinds
+RESERVED = ("viewer", "hub", "all", "swarm", "admin", "helper")  # the hub's own actors
 
 
 @dataclass
-class CrewAgent:
-    """One agent of the crew file: its role, what it does, on which models, its powers and its budgets per task."""
+class Role:
+    """A role of the config: what its agents do, with which powers, tools and budgets per task."""
 
     name: str
-    role: str  # a label, such as worker: the tasks that name it go to the agents that have it
-    models: list[str]  # cheapest first: the first with a free slot that may do the task
-    kind: str = "work"  # what it does: the Admin, a helper, or the kind of tasks it takes
-    rank: str = "member"  # which powers it has
-    effort: str | None = None  # its reasoning effort on any of its models; else each model's own
-    mode: str = "read"  # the tools of its tasks, as for `f9-swarm run`
+    kind: str = "work"  # the tasks its agents take
+    rank: str = "member"  # their powers
+    mode: str = "read"  # the tools of their tasks, as for `f9-swarm run`
     max_turns: int = 40
     task_tokens: int = 50_000  # tokens a task may process or generate, cache hits excluded
     task_minutes: float = 30.0
-    prompt: str = ""  # what it is for, added to its instructions
+    prompt: str = ""  # what its agents are for, added to their instructions
 
     def __post_init__(self) -> None:
-        if not isinstance(self.models, list) or not self.models:
-            raise ValueError(f"agents.{self.name}.models must be a non-empty list.")
         self.name = str(self.name)
-        self.role = str(self.role)
-        self.models = [str(model) for model in self.models]
         self.kind = str(self.kind)
         self.rank = str(self.rank)
-        self.effort = None if self.effort is None else str(self.effort)
         self.mode = str(self.mode)
         self.max_turns = int(self.max_turns)
         self.task_tokens = int(self.task_tokens)
         self.task_minutes = float(self.task_minutes)
         self.prompt = str(self.prompt).strip()
-        if self.kind not in KINDS:
-            raise ValueError(f"agents.{self.name}.kind '{self.kind}' is not one of {', '.join(KINDS)}.")
-        if self.rank not in ROLE_RANKS:
-            raise ValueError(f"agents.{self.name}.rank '{self.rank}' is not one of {', '.join(ROLE_RANKS)}.")
-        for special in ("admin", "helper"):
-            if (self.kind == special) != (self.rank == special):
-                raise ValueError(f"agents.{self.name}: the {special} kind goes with the {special} rank, and only it.")
-            if (self.kind == special) != (self.name == special):
-                raise ValueError(f"agents.{self.name}: the agent of kind {special}, and only it, is called {special}.")
         if not NAME.match(self.name) or self.name in RESERVED:
             raise ValueError(
-                f"Agent name {self.name!r} must be letters, digits, - and _, and none of {', '.join(RESERVED)}."
+                f"Role name {self.name!r} must be letters, digits, - and _, and none of {', '.join(RESERVED)}."
             )
+        if self.kind not in KINDS:
+            raise ValueError(f"roles.{self.name}.kind '{self.kind}' is not one of {', '.join(KINDS)}.")
+        if self.rank not in ROLE_RANKS:
+            raise ValueError(f"roles.{self.name}.rank '{self.rank}' is not one of {', '.join(ROLE_RANKS)}.")
         if self.mode not in MODE_TOOLS:
-            raise ValueError(f"agents.{self.name}.mode '{self.mode}' is not one of {', '.join(MODE_TOOLS)}.")
+            raise ValueError(f"roles.{self.name}.mode '{self.mode}' is not one of {', '.join(MODE_TOOLS)}.")
         if self.max_turns < 1 or self.task_tokens < 1 or self.task_minutes <= 0:
-            raise ValueError(f"agents.{self.name}: max_turns, task_tokens and task_minutes must be positive.")
+            raise ValueError(f"roles.{self.name}: max_turns, task_tokens and task_minutes must be positive.")
 
 
-def spec_of(crew: dict[str, CrewAgent], actor: dict[str, Any]) -> CrewAgent:
-    """Return the settings of agent `actor` of the board: its entry in `crew`, or the one it was added like.
+@dataclass
+class DeskModels:
+    """The Claude models of the Admin or of the helpers, cheapest first, and their effort."""
 
-    Its own models and effort, which `f9-swarm spawn` may set, win over those of the entry.
-    """
-    base = crew.get(actor["spec"] or actor["name"])
+    models: list[str]
+    effort: str | None = None  # None: each model's own
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.models, list) or not self.models:
+            raise ValueError("models must be a non-empty list.")
+        self.models = [str(model) for model in self.models]
+        self.effort = None if self.effort is None else str(self.effort)
+
+
+@dataclass
+class CrewModel:
+    """A model the Admin may hire agents on: at a fixed effort or any, and for at most `agents` agents at once."""
+
+    model: str
+    effort: str | None = None  # the effort of its agents; None: the Admin picks one, or the model's own
+    agents: int | None = None  # None: no limit, as on a local model, whose GPU slots bound the work
+
+    def __post_init__(self) -> None:
+        self.model = str(self.model)
+        self.effort = None if self.effort is None else str(self.effort)
+        self.agents = None if self.agents is None else int(self.agents)
+        if self.agents is not None and self.agents < 1:
+            raise ValueError(f"The crew's {self.model} allows {self.agents} agents: at least 1, or no limit.")
+
+
+@dataclass
+class CrewFile:
+    """The crew file: who decides, who helps, and the models the Admin may hire agents on."""
+
+    admin: DeskModels | None
+    helper: DeskModels | None
+    models: list[CrewModel]
+
+
+@dataclass
+class CrewAgent:
+    """An agent the Admin hired: the settings of its role, its model and its effort."""
+
+    name: str
+    role: str  # the role its tasks name: one of the config, or one the Admin made like one
+    model: str
+    effort: str | None  # its reasoning effort; None: the model's own
+    kind: str
+    mode: str
+    max_turns: int
+    task_tokens: int
+    task_minutes: float
+    prompt: str
+
+
+def spec_of(roles: dict[str, Role], actor: dict[str, Any]) -> CrewAgent:
+    """Return the settings of agent `actor` of the board: its role, with the prompt of a role the Admin made."""
+    base = roles.get(actor["spec"])
     if base is None:
-        raise ValueError(f"{actor['name']} has no entry in the crew of this swarm.")
-    models = list(actor["models"]) or base.models
-    return dataclasses.replace(base, name=actor["name"], models=models, effort=actor["effort"] or base.effort)
+        raise ValueError(f"{actor['name']} plays {actor['spec'] or 'nothing'}, which is not a role of the config.")
+    prompt = f"{base.prompt}\n\n{actor['prompt']}".strip() if actor["prompt"] else base.prompt
+    return CrewAgent(
+        name=actor["name"], role=actor["role"], model=actor["model"], effort=actor["effort"], kind=base.kind,
+        mode=base.mode, max_turns=base.max_turns, task_tokens=base.task_tokens, task_minutes=base.task_minutes,
+        prompt=prompt,
+    )  # fmt: skip
 
 
 def slots(args: list[str]) -> int:

@@ -20,7 +20,7 @@ from f9_swarm.swarm.board import Board, BoardError
 from f9_swarm.swarm.ladder import Ladder
 from f9_swarm.swarm.powers import Actor, Forbidden
 from f9_swarm.swarm.reputation import LEVELS, Reputation
-from f9_swarm.swarm.roles import TASK_KINDS, CrewAgent, slots, spec_of
+from f9_swarm.swarm.roles import NAME, RESERVED, CrewAgent, CrewModel, Role, slots, spec_of
 
 LOOP_WARN = 3  # the same tool call this many times in a row earns a warning
 LOOP_STOP = 5  # and this many ends the task
@@ -63,74 +63,228 @@ class Crew:
         self._last: dict[int, tuple[int, int, int, float]] = {}  # per task: tokens and dollars at the last heartbeat
         (directory / "logs").mkdir(exist_ok=True)
 
-    # The crew.
+    # The crew: the agents the Admin hired, of the roles of the config or of roles it made, on the crew's models.
 
     def spec_of(self, name: str) -> CrewAgent:
-        """Return the settings of agent `name`: its entry in the crew, with its own models and effort."""
+        """Return the settings of agent `name`: its role, model and effort."""
         actor = self.board.actor(name)
         if actor is None:
             raise BoardError(f"There is no agent {name}.")
         try:
-            return spec_of(self.config.crew, actor)
+            return spec_of(self.config.roles, actor)
         except ValueError as e:
             raise BoardError(str(e)) from e
 
-    def enlist(self, agent: CrewAgent) -> None:
-        """Add an agent of the crew file."""
-        self.board.add_actor(
-            agent.name, agent.rank, role=agent.role, model=agent.models[0], models=agent.models,
-            effort=agent.effort, spec=agent.name,
-        )  # fmt: skip
-        self.reputation.start(agent.name)
+    def agents(self) -> list[dict[str, Any]]:
+        """Return the agents the Admin hired and did not retire, in the order of their hiring."""
+        found = []
+        for actor in self.board.actors():
+            if actor["spec"] and actor["status"] != "retired":
+                found.append(actor)
+        return found
 
-    def replace(self, name: str) -> str:
-        """Add a fresh agent like retired agent `name`: its role, models and effort, a new name and a new score."""
-        actor = self.board.actor(name)
-        if actor is None:
-            raise BoardError(f"There is no agent {name}.")
-        spec = self.spec_of(name)
-        return self._add(spec, str(actor["spec"] or name), 1, spec.models, spec.effort)[0]
+    def made_roles(self) -> dict[str, tuple[str, str]]:
+        """Return the roles the Admin made, by name: the role of the config each is like, and its own prompt."""
+        made = {}
+        for actor in self.board.actors():
+            if actor["spec"] and actor["role"] not in self.config.roles:
+                made[str(actor["role"])] = (str(actor["spec"]), str(actor["prompt"]))
+        return made
 
-    def spawn(self, role: str, count: int, model: str | None = None, effort: str | None = None) -> list[str]:
-        """Add `count` agents like the first agent of `role` in the crew, on `model` and at `effort` if given.
+    def base(self, role: str) -> Role | None:
+        """Return the role of the config that `role` is, or that the Admin made it like, or None."""
+        if role in self.config.roles:
+            return self.config.roles[role]
+        made = self.made_roles().get(role)
+        return self.config.roles.get(made[0]) if made is not None else None
 
-        Return their names.
-        """
-        like = None
-        for agent in self.config.crew.values():
-            if agent.role == role and agent.kind in TASK_KINDS:
-                like = agent
-                break
-        if like is None:
-            roles = sorted({agent.role for agent in self.config.crew.values() if agent.kind in TASK_KINDS})
-            raise BoardError(f"No agent of the crew plays {role}; the roles are {', '.join(roles) or 'none'}.")
-        if model is not None and model not in self.config.models:
+    def role_of_kind(self, kind: str) -> str | None:
+        """Return the role of hired agents that takes the hub's tasks of `kind`: a role of the config first."""
+        made = None
+        for actor in self.agents():
+            base = self.config.roles.get(actor["spec"])
+            if base is None or base.kind != kind:
+                continue
+            if actor["role"] in self.config.roles:
+                return str(actor["role"])
+            if made is None:
+                made = str(actor["role"])
+        return made
+
+    def offers(self) -> list[CrewModel]:
+        """Return the models the Admin may hire agents on: on Claude alone, only the Claude ones."""
+        found = []
+        for offer in self.config.crew.models:
+            if isinstance(self.config.models[offer.model], ClaudeModel) or not self.board.get("claude_only"):
+                found.append(offer)
+        return found
+
+    def offer(self, model: str, effort: str | None) -> CrewModel:
+        """Return the entry of the crew's models that hires agents on `model` at `effort`."""
+        found = []
+        names: list[str] = []
+        for offer in self.offers():
+            if offer.model == model:
+                found.append(offer)
+            if offer.model not in names:
+                names.append(offer.model)
+        if not found:
+            raise BoardError(f"The crew may not run on {model}, only on {', '.join(names) or 'nothing'}.")
+        if len(found) == 1 and effort in (None, found[0].effort):
+            return found[0]
+        for offer in found:
+            if offer.effort in (None, effort):
+                return offer
+        efforts = []
+        for offer in found:
+            efforts.append(str(offer.effort))
+        raise BoardError(f"Agents on {model} work at {' or '.join(efforts)} effort; name one, not {effort or 'none'}.")
+
+    def hired(self, offer: CrewModel) -> int:
+        """Return how many agents the crew has on `offer`."""
+        count = 0
+        for actor in self.agents():
+            if actor["model"] == offer.model and offer.effort in (None, actor["effort"]):
+                count += 1
+        return count
+
+    def seat(self, model: str, effort: str | None, count: int = 1) -> str | None:
+        """Return the effort of `count` more agents on `model` at `effort`, if the crew's models allow them."""
+        if model not in self.config.models:
             raise BoardError(f"There is no model {model}.")
-        models = [model] if model else like.models
+        offer = self.offer(model, effort)
+        effort = offer.effort or effort
         try:
-            check_effort(effort, models, self.config.models, f"The new {role}")
+            check_effort(effort, [model], self.config.models, "hire")
         except ValueError as e:
             raise BoardError(str(e)) from e
-        return self._add(like, like.name, count, models, effort or like.effort)
+        hired = self.hired(offer)
+        if offer.agents is not None and hired + count > offer.agents:
+            at = f" at {offer.effort} effort" if offer.effort else ""
+            raise BoardError(
+                f"The crew may have {offer.agents} agent(s) on {model}{at}, and has {hired}: retire one first."
+            )
+        return effort
 
-    def _add(self, like: CrewAgent, spec: str, count: int, models: list[str], effort: str | None) -> list[str]:
-        """Add `count` agents like `like`, named after its role, and return their names."""
-        role = like.role
+    def role_spec(self, role: str, like: str = "", prompt: str = "") -> tuple[str, str]:
+        """Return the role of the config that `role` follows, and its own prompt.
+
+        `role` is a role of the config, a role the Admin made earlier, or a new one: made like role `like` of the
+        config, with `prompt`.
+        """
+        like = like.strip()
+        prompt = prompt.strip()
+        made = self.made_roles()
+        if role in self.config.roles or role in made:
+            spec, own = (role, "") if role in self.config.roles else made[role]
+            if like not in ("", spec) or prompt not in ("", own):
+                raise BoardError(f"Role {role} exists already: hire it as it is, or make a role of another name.")
+            return spec, own
+        if like not in self.config.roles:
+            roles = ", ".join(self.config.roles) or "none"
+            raise BoardError(f"There is no role {role}: hire one of {roles}, or make {role} like one, with a prompt.")
+        if not NAME.match(role) or role in RESERVED:
+            raise BoardError(f"A new role needs a name of letters, digits, - and _, not {role!r}.")
+        if not prompt:
+            raise BoardError(f"The new role {role} needs a prompt: what its agents are for.")
+        return like, prompt
+
+    def hire(
+        self,
+        by: str,
+        role: str,
+        model: str,
+        effort: str | None = None,
+        count: int = 1,
+        name: str = "",
+        like: str = "",
+        prompt: str = "",
+    ) -> list[str]:
+        """Hire `count` agents of `role` on `model`, and return their names.
+
+        A new role is made like role `like` of the config, with `prompt` added to its instructions: a special job,
+        whose tasks go to its agents alone.
+        """
+        if count < 1:
+            raise BoardError("Hire at least one agent.")
+        if name and count > 1:
+            raise BoardError("Hire a named agent alone; agents hired together are named after their role.")
+        spec, own = self.role_spec(role, like, prompt)
+        effort = self.seat(model, effort, count)
         taken = set()
         for actor in self.board.actors():
             taken.add(actor["name"])
-        names: list[str] = []
+        names = []
+        if name:
+            if not NAME.match(name) or name in RESERVED or name in taken:
+                raise BoardError(f"An agent needs a new name of letters, digits, - and _, not {name!r}.")
+            names.append(name)
         number = 0
         while len(names) < count:
             number += 1
-            name = f"{role}-{number}"
-            if name not in taken:
-                self.board.add_actor(
-                    name, like.rank, role=role, model=models[0], models=models, effort=effort, spec=spec
-                )
-                self.reputation.start(name)
-                names.append(name)
+            if f"{role}-{number}" not in taken:
+                names.append(f"{role}-{number}")
+        at = f" at {effort} effort" if effort else ""
+        for new in names:
+            self.board.add_actor(
+                new, self.config.roles[spec].rank, role=role, model=model, effort=effort, spec=spec, prompt=own
+            )
+            self.reputation.start(new)
+            self.board.log("hire", by, new, f"Hired as {role} on {model}{at}.")
+        for item in self.board.inbox("admin"):
+            if item["kind"] == "crew":
+                self.board.resolve(item["id"], f"hired {', '.join(names)}")
         return names
+
+    def describe(self, roles: bool = True) -> str:
+        """Return the crew as the Admin reads it: the roles it may hire if `roles`, the models it may hire agents
+        on, and its agents with what they do now.
+        """
+        lines = []
+        if roles:
+            lines.append("Roles you may hire, with the kind of tasks they take and their tools:")
+            for role in self.config.roles.values():
+                about = f": {' '.join(role.prompt.split())}" if role.prompt else ""
+                lines.append(f"- {role.name} ({role.kind}, {role.mode} tools, {role.rank}){about}")
+            for name, (like, prompt) in self.made_roles().items():
+                lines.append(f"- {name} (made like {like}): {' '.join(prompt.split())}")
+            lines.append("")
+        lines.append("Models you may hire agents on:")
+        for offer in self.offers():
+            model = self.config.models[offer.model]
+            if isinstance(model, ClaudeModel):
+                where = f"Claude, ${model.input_usd:g} and ${model.output_usd:g} per million tokens in and out"
+                efforts = "low to max"
+            else:
+                where = f"local, {self.capacity(model)} slot(s) now"
+                efforts = "low, medium or high"
+            if offer.effort:
+                effort = f"effort {offer.effort}"
+            elif model.effort is None and not isinstance(model, ClaudeModel):
+                effort = "no effort levels"
+            else:
+                effort = f"effort {efforts}, else {model.effort}" if model.effort else f"effort {efforts}"
+            limit = f" of {offer.agents}" if offer.agents is not None else ""
+            lines.append(
+                f"- {offer.model} ({where}; family {model.family}): {effort}; {self.hired(offer)}{limit} agent(s)"
+            )
+        agents = self.agents()
+        working = {}
+        for task in self.board.tasks("working"):
+            working[task["id"]] = task
+        lines.append(f"\nThe crew: {len(agents)} agent(s).")
+        for actor in agents:
+            effort = f" at {actor['effort']}" if actor["effort"] else ""
+            level = self.reputation.level(float(actor["score"]))
+            found = working.get(actor["task"])
+            doing = "idle"
+            if found is not None:
+                doing = f"working on #{found['id']}, turn {found['turns']}, {found['tokens']} tokens: {found['title']}"
+            status = f", {actor['status']}" if actor["status"] != "active" else ""
+            lines.append(
+                f"- {actor['name']}: {actor['role']} on {actor['model']}{effort}; {level}, score {actor['score']:g}{status}; {doing}"
+            )
+        return "\n".join(lines)
 
     def recover(self) -> None:
         """Reopen the tasks a previous hub left working, since their processes are gone."""
@@ -140,14 +294,10 @@ class Crew:
     # Assignment.
 
     def role_for(self, task: dict[str, Any]) -> str | None:
-        """Return the role that does `task`: the one it names, else the role of the first agent of its kind."""
-        roles = set()
-        for agent in self.config.crew.values():
-            roles.add(agent.role)
-        if task["role"] and task["role"] in roles:
+        """Return the role that does `task`: the one it names, else the role that takes the hub's tasks of its kind."""
+        if task["role"] and (task["role"] in self.config.roles or task["role"] in self.made_roles()):
             return str(task["role"])
-        first = self.config.of_kind(task["kind"])
-        return first.role if first is not None else None
+        return self.role_of_kind(task["kind"])
 
     def capacity(self, model: LocalModel) -> int:
         """Return how many requests the servers of `model` can take at once, from the last probe."""
@@ -176,32 +326,12 @@ class Crew:
                 count += 1
         return count
 
-    def models_of(self, actor: dict[str, Any]) -> list[str]:
-        """Return the models of agent `actor`."""
-        return list(actor["models"])
-
-    def usable(self, names: list[str]) -> list[str]:
-        """Return the models of `names` an agent may use in this swarm.
-
-        On Claude alone, only the Claude ones. An agent of Claude models alone uses them; one with local models
-        falls back to its Claude ones only when `claude_fallback` allows it.
-        """
-        claude = [name for name in names if isinstance(self.config.models[name], ClaudeModel)]
-        if self.board.get("claude_only") or len(claude) == len(names):
-            return claude
-        if self.settings.claude_fallback:
-            return list(names)
-        return [name for name in names if name not in claude]
-
-    def choose_model(self, names: list[str], avoid_family: str | None) -> str | None:
-        """Return the first usable model of `names` with a free slot that is not of `avoid_family`, or None."""
-        for name in self.usable(names):
-            model = self.config.models[name]
-            if model.family == avoid_family:
-                continue  # models of one family do not review each other
-            if isinstance(model, ClaudeModel) or self.running(name) < self.capacity(model):
-                return name
-        return None
+    def free(self, model: str, avoid_family: str | None) -> bool:
+        """Return whether a task may start on `model` now: it is not of `avoid_family`, and has a free slot."""
+        found = self.config.models[model]
+        if found.family == avoid_family:
+            return False  # models of one family do not review each other
+        return isinstance(found, ClaudeModel) or self.running(model) < self.capacity(found)
 
     def idle(self, role: str) -> list[dict[str, Any]]:
         """Return the idle agents of `role` that may work, in the order of the crew."""
@@ -215,14 +345,13 @@ class Crew:
         """Return the agent of `role` idle the longest whose model can take a task now, and that model.
 
         Every agent of the crew works, whatever its model: a local one needs a free slot, a Claude one none.
-        When no agent of the role has a usable model of another family, as on Claude alone, a review goes to the
-        same family rather than nowhere.
+        When no agent of the role has a model of another family, as on Claude alone, a review goes to the same
+        family rather than nowhere.
         """
         families = set()
-        for actor in self.board.actors():
+        for actor in self.agents():
             if actor["role"] == role:
-                for name in self.usable(self.models_of(actor)):
-                    families.add(self.config.models[name].family)
+                families.add(self.config.models[actor["model"]].family)
         if families <= {avoid_family}:
             avoid_family = None
         last = self.board.busy_times()
@@ -234,9 +363,8 @@ class Crew:
         for actor in sorted(self.idle(role), key=rank):
             if actor["name"] in busy:
                 continue
-            model = self.choose_model(self.models_of(actor), avoid_family)
-            if model is not None:
-                return str(actor["name"]), model
+            if self.free(actor["model"], avoid_family):
+                return str(actor["name"]), str(actor["model"])
         return None
 
     def family_of_author(self, task: dict[str, Any]) -> str | None:
@@ -262,9 +390,9 @@ class Crew:
         """Return the model family of the lead of the subforum of work task `task`, which its team avoids."""
         forum = self.subforums().get(task["subforum"]) if task["kind"] == "work" and task["subforum"] else None
         lead = self.board.actor(forum["lead"]) if forum else None
-        if lead is None or not lead["models"] or lead["models"][0] not in self.config.models:
+        if lead is None or lead["model"] not in self.config.models:
             return None
-        return self.config.models[lead["models"][0]].family
+        return self.config.models[lead["model"]].family
 
     def awaits_rollup(self, post_id: int) -> bool:
         """Return whether conclusion `post_id` belongs to an open subforum, whose lead rolls it up."""
@@ -326,18 +454,18 @@ class Crew:
 
     def dispatch(self, title: str, detail: str = "", post: int | None = None) -> int | None:
         """Queue a task for the dispatcher, when the swarm has one, and return it."""
-        role = self.config.of_kind("dispatch")
+        role = self.role_of_kind("dispatch")
         if role is None:
             return None
         self.board.set("last_dispatch", str(time.time()))
-        return self.board.add_task("hub", title, detail, role=role.role, priority=1, kind="dispatch", post=post)
+        return self.board.add_task("hub", title, detail, role=role, priority=1, kind="dispatch", post=post)
 
     def brief(self, detail: str) -> int | None:
         """Queue the Admin's briefing for the Clerk, when the swarm has one, and return the task."""
-        role = self.config.of_kind("brief")
+        role = self.role_of_kind("brief")
         if role is None:
             return None
-        return self.board.add_task("hub", "Brief the Admin", detail, role=role.role, priority=1, kind="brief")
+        return self.board.add_task("hub", "Brief the Admin", detail, role=role, priority=1, kind="brief")
 
     def cancel(self, task_id: int, by: str, reason: str) -> None:
         """Cancel a task that is not over: its agent stops before its next turn."""
@@ -351,7 +479,7 @@ class Crew:
 
     def draft(self, kind: str, guidance: str = "") -> int | None:
         """Queue the scribe's draft of the final report or of a checkpoint, and return it; one at a time."""
-        scribe = self.config.of_kind("summary")
+        scribe = self.role_of_kind("summary")
         if scribe is None:
             return None
         for task in self.in_flight(kind):
@@ -400,7 +528,7 @@ class Crew:
             *(open_tasks or ["- none"]),
         ]
         detail = f"{ask}\n\n" + "\n".join(material)
-        return board.add_task("hub", title, detail[:MATERIAL_CHARS], role=scribe.role, priority=1, kind=kind)
+        return board.add_task("hub", title, detail[:MATERIAL_CHARS], role=scribe, priority=1, kind=kind)
 
     def keep_busy(self) -> None:
         """Ask the dispatcher for the next tasks when there is no work left and agents are idle."""
@@ -408,14 +536,14 @@ class Crew:
             return
         if time.time() - float(self.board.get("last_dispatch", "0")) < DISPATCH_EVERY:
             return
-        work = self.config.of_kind("work")
-        if work is None or not self.idle(work.role):
+        work = self.role_of_kind("work")
+        if work is None or not self.idle(work):
             return
         self.dispatch("Propose the next tasks toward the goal")
 
     def flag(self, agent: str, task: dict[str, Any], what: str, calls: list[str]) -> None:
         """Queue a task for the moderator about what the hub saw `agent` do, one at a time per agent."""
-        role = self.config.of_kind("moderate")
+        role = self.role_of_kind("moderate")
         if role is None:
             return
         for open_task in self.in_flight("moderate"):
@@ -426,7 +554,7 @@ class Crew:
             f"Agent {agent} {what} on task #{task['id']} ({task['title']}). Its last tool calls: "
             f"{'; '.join(calls[-3:]) or 'none'}. Decide: nudge it, hide its noise, or mute it for a while."
         )
-        self.board.add_task("hub", title, detail, role=role.role, priority=2, kind="moderate")
+        self.board.add_task("hub", title, detail, role=role, priority=2, kind="moderate")
 
     def schedule(self) -> list[int]:
         """Give open tasks, highest priority first, to idle agents with a free model slot; return the tasks started."""
@@ -453,9 +581,14 @@ class Crew:
             choice = None
             if task["status"] == "assigned":
                 actor = self.board.actor(task["assignee"])
-                if actor is not None and actor["task"] is None and actor["name"] not in busy:
-                    model = self.choose_model(self.models_of(actor), family)
-                    choice = (str(actor["name"]), model) if model is not None else None
+                if (
+                    actor is not None
+                    and actor["status"] in ("active", "probation")
+                    and actor["task"] is None
+                    and actor["name"] not in busy
+                    and self.free(actor["model"], family)
+                ):
+                    choice = (str(actor["name"]), str(actor["model"]))
             else:
                 choice = self.pick(role, family, busy)
             if choice is None:
@@ -723,24 +856,24 @@ class Crew:
         if self.ladder.local():
             self.ladder.queue(post, subject)  # the local holder of the job gives the second opinion
             return
-        tier = "helper" if self.config.of_kind("helper") is not None else "admin"
+        tier = "helper" if self.config.crew.helper is not None else "admin"
         self.board.raise_item(tier, kind, subject, stakes=stakes, post=post)
         if tier == "helper":
             self.ladder.queue(post, subject)  # its shadow, to earn the job
 
     def ask_review(self, task: dict[str, Any], conclusion: int) -> bool:
         """Queue a review of `conclusion`, and return whether the swarm has a reviewing role to do it."""
-        role = self.config.of_kind("review")
+        role = self.role_of_kind("review")
         if role is None:
             return False
         post = self.board.get_post(conclusion)
         title = f"Review #{conclusion}: {post['title'] if post else ''}"[: self.settings.title_chars]
-        self.board.add_task("hub", title, role=role.role, priority=task["priority"], kind="review", post=conclusion)
+        self.board.add_task("hub", title, role=role, priority=task["priority"], kind="review", post=conclusion)
         return True
 
     def after_post(self, post_id: int, every: int = SUMMARY_EVERY) -> None:
         """Queue a summary of the thread of `post_id` once it has grown by `every` posts since the last one."""
-        role = self.config.of_kind("summary")
+        role = self.role_of_kind("summary")
         post = self.board.get_post(post_id)
         if role is None or post is None:
             return
@@ -755,7 +888,7 @@ class Crew:
             ):
                 return
         title = f"Summarize thread #{root['id']}: {root['title']}"[: self.settings.title_chars]
-        self.board.add_task("hub", title, role=role.role, priority=3, kind="summary", post=root["id"])
+        self.board.add_task("hub", title, role=role, priority=3, kind="summary", post=root["id"])
 
     # The digest a task starts from.
 

@@ -16,11 +16,9 @@ from f9_swarm.swarm.powers import Actor, Forbidden
 from f9_swarm.swarm.records import config_key
 
 MODELS = {**BASE["models"], "sonnet": {"backend": "claude", "family": "c", "id": "claude-sonnet"}}
-ROLES = {
-    "helper": {"rank": "helper", "kind": "helper", "models": ["claude", "sonnet"]},
-    "worker": {"models": ["m", "claude"], "mode": "read"},
-    "reviewer": {"kind": "review", "models": ["small", "claude"], "mode": "read"},
-}
+ROLES = {"worker": {"mode": "read"}, "reviewer": {"kind": "review", "mode": "read"}}
+CREW = {"helper": {"models": ["claude", "sonnet"]}, "models": ["local", "claude"]}
+ROSTER = {"worker": "m", "reviewer": "small"}
 ADMIN = Actor("admin", "admin")
 
 
@@ -46,10 +44,23 @@ def fake_processes(monkeypatch):
     monkeypatch.setattr(crew_module, "subprocess", fake)
 
 
-def make_hub(config_file, tmp_path, command, roles=ROLES, claude_only=False, audits=0, reputation=None, **swarm):
+def make_hub(
+    config_file,
+    tmp_path,
+    command,
+    roles=ROLES,
+    crew=CREW,
+    roster=ROSTER,
+    claude_only=False,
+    audits=0,
+    reputation=None,
+    **swarm,
+):
+    """Return a hub, not serving, with one agent of each role of `roster` hired on its model."""
     path = config_file(
         models=MODELS,
         roles=roles,
+        crew=crew,
         claude={"command": str(command), "run_usd": 0.5},
         swarm={"dir": str(tmp_path / "swarms"), "helper_per_hour": 2, "helper_wait_minutes": 30, **swarm},
         reputation={"audits_per_hour": audits, **(reputation or {})},
@@ -59,9 +70,8 @@ def make_hub(config_file, tmp_path, command, roles=ROLES, claude_only=False, aud
     hub = Hub(config, directory, path)
     hub.board.set("status", "running")
     hub.set_goal(ADMIN, "Find the NaN")
-    for role in roles:
-        if roles[role].get("kind", "work") in ("work", "review"):
-            hub.crew.spawn(role, 1)
+    for role, model in roster.items():
+        hub.crew.hire("admin", role, model)
     return hub
 
 
@@ -164,22 +174,24 @@ def test_a_failed_call_is_tried_again_later(hub, monkeypatch):
 
 def test_without_helpers_a_challenge_goes_to_the_admin(config_file, tmp_path, fake_claude, monkeypatch):
     fake_processes(monkeypatch)
-    roles = {name: role for name, role in ROLES.items() if name != "helper"}
-    hub = make_hub(config_file, tmp_path, fake_claude[0], roles)
+    hub = make_hub(config_file, tmp_path, fake_claude[0], crew={"models": ["local", "claude"]})
     conclusion = challenged(hub)
     assert [(item["kind"], item["post"]) for item in hub.board.inbox("admin")] == [("contested", conclusion)]
     hub.board.close()
 
 
-def test_on_claude_alone_every_role_runs_on_claude_and_reviews_its_own_family(
+def test_on_claude_alone_the_crew_runs_on_claude_and_reviews_its_own_family(
     config_file, tmp_path, fake_claude, monkeypatch
 ):
     fake_processes(monkeypatch)
-    hub = make_hub(config_file, tmp_path, fake_claude[0], claude_only=True)
+    roster = {"worker": "claude", "reviewer": "claude"}
+    hub = make_hub(config_file, tmp_path, fake_claude[0], roster=roster, claude_only=True)
     assert (hub.lease, hub.hosts) == (None, [])  # no GPU, so no lease and nothing to probe
+    with pytest.raises(BoardError, match=r"may not run on m, only on claude\."):
+        hub.crew.hire("admin", "worker", "m")
     task = hub.add_task(ADMIN, {"title": "Find it", "role": "worker"})
     hub.crew.schedule()
-    assert hub.board.get_task(task)["model"] == "claude"  # not m, though claude_fallback is off
+    assert hub.board.get_task(task)["model"] == "claude"
     report = {"task": task, "outcome": "done", "title": "Clamp p", "body": "Checked."}
     hub.crew.report(Actor("worker-1", "member"), report, hub.post)
     review = hub.crew.schedule()[0]
@@ -189,12 +201,11 @@ def test_on_claude_alone_every_role_runs_on_claude_and_reviews_its_own_family(
 
 
 def test_the_narrow_phase_runs_few_workers(hub):
-    hub.crew.spawn("worker", 2)
+    hub.crew.hire("admin", "worker", "claude", count=2)
     tasks = [hub.add_task(ADMIN, {"title": f"Task {number}", "role": "worker"}) for number in range(3)]
     with pytest.raises(Forbidden, match="may not reallocate"):
         hub.set_phase(Actor("worker-1", "member"), "narrow", "Fewer")
     hub.set_phase(ADMIN, "narrow", "Converging on the clamp")
-    hub.settings.claude_fallback = True
     hub.crew.schedule()
     assert [hub.board.get_task(task)["status"] for task in tasks] == ["working", "open", "open"]
     assert hub.board.events("swarm")[0]["reason"] == "narrow: Converging on the clamp"
@@ -265,7 +276,7 @@ def test_an_appeal_is_heard_by_a_helper_then_by_the_admin(hub, monkeypatch):
         hub.appeal(Actor("worker-2", "member"), penalty, "Not mine")
 
 
-def test_an_agent_whose_score_fell_low_is_reviewed_then_retired_and_replaced(hub, monkeypatch):
+def test_an_agent_whose_score_fell_low_is_reviewed_then_retired(hub, monkeypatch):
     for _ in range(4):
         hub.reputation.apply("reject", "admin", "worker-1", "Wrong again")
     item = hub.board.inbox("helper")[0]
@@ -276,14 +287,21 @@ def test_an_agent_whose_score_fell_low_is_reviewed_then_retired_and_replaced(hub
     arguments = json.loads((tmp_path_of(hub) / "arguments.json").read_text())
     assert arguments[arguments.index("--model") + 1] == "claude-sonnet"  # a penalty is high stakes
     assert [(entry["kind"], entry["agent"]) for entry in hub.board.inbox("admin")] == [("retire", "worker-1")]
-    fresh = hub.retire(ADMIN, "worker-1", "Four wrong claims in a row")
-    assert fresh == "worker-2" and hub.board.actor("worker-1")["status"] == "retired"
-    assert (hub.board.actor(fresh)["score"], hub.board.actor(fresh)["role"]) == (0, "worker")
+    hub.retire(ADMIN, "worker-1", "Four wrong claims in a row")
+    assert hub.board.actor("worker-1")["status"] == "retired"
+    assert [actor["name"] for actor in hub.crew.agents()] == ["reviewer-1"]  # nobody replaces it unless hired
     assert hub.board.inbox("admin") == []
     with pytest.raises(Forbidden, match="is retired"):
         hub.post(Actor("worker-1", "member"), {"type": "finding", "title": "Still here"})
-    hub.promote(ADMIN, fresh, "A clean start", "staff", "claude")
-    assert (hub.board.actor(fresh)["rank"], hub.board.actor(fresh)["models"]) == ("staff", ["claude", "m"])
+    with pytest.raises(BoardError, match="retired already"):
+        hub.retire(ADMIN, "worker-1", "Again")
+    fresh = hub.crew.hire("admin", "worker", "m")[0]
+    assert (fresh, hub.board.actor(fresh)["score"]) == ("worker-2", 0)
+    hub.promote(ADMIN, fresh, "A clean start", "staff", "claude", "high")
+    found = hub.board.actor(fresh)
+    assert (found["rank"], found["model"], found["effort"]) == ("staff", "claude", "high")
+    with pytest.raises(BoardError, match="may not run on sonnet, only on m, small, claude"):
+        hub.promote(ADMIN, fresh, "Stronger still", None, "sonnet")  # the helpers' model, not the crew's
     with pytest.raises(Forbidden, match="may not promote"):
         hub.promote(Actor("reviewer-1", "member"), fresh, "Me too", "lead", None)
 
@@ -296,9 +314,10 @@ def test_a_local_configuration_earns_the_second_opinions_by_shadowing_the_helper
     config_file, tmp_path, fake_claude, monkeypatch
 ):
     fake_processes(monkeypatch)
-    roles = {**ROLES, "inspector": {"rank": "staff", "kind": "review", "models": ["small"], "mode": "read"}}
+    roles = {**ROLES, "inspector": {"rank": "staff", "kind": "review", "mode": "read"}}
+    roster = {"worker": "m", "reviewer": "claude", "inspector": "small"}
     settings = {"move_down_after": 2, "move_down_at": 0.1, "shadow_role": "inspector"}
-    hub = make_hub(config_file, tmp_path, fake_claude[0], roles, reputation=settings)
+    hub = make_hub(config_file, tmp_path, fake_claude[0], roles, roster=roster, reputation=settings)
     inspector = Actor("inspector-1", "staff")
 
     def opinion(conclusion, verdict):

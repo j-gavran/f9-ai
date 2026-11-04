@@ -29,7 +29,7 @@ ADMIN_ONLY = {
     "accept",  # accept or reject conclusions as established
     "promote",
     "retire",
-    "spawn",
+    "hire",
     "reallocate",  # large compute reallocations: budgets, phases, which models play which roles
     "sign_off",  # the final report
     "pin",

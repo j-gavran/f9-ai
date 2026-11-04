@@ -45,6 +45,7 @@ class Directive:
 class AgentConfig:
     """Defaults of a run, from the `agent` section of the config. Command line flags override them."""
 
+    models: list[str] = field(default_factory=list)  # local models to try without --model, the first with a free slot
     mode: str = "read"
     max_turns: int = 40
     max_tokens: int = 32768
@@ -52,6 +53,9 @@ class AgentConfig:
     request_timeout: float = 1800.0  # seconds, a request can queue behind others on a busy server
 
     def __post_init__(self) -> None:
+        if not isinstance(self.models, list):
+            raise ValueError(f"agent.models must be a list of local models, got {self.models!r}.")
+        self.models = [str(model) for model in self.models]
         if self.mode not in MODE_TOOLS:
             raise ValueError(f"agent.mode '{self.mode}' is not one of {', '.join(MODE_TOOLS)}.")
         self.max_turns = int(self.max_turns)

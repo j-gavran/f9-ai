@@ -11,6 +11,7 @@ from f9_swarm.compute import hosts
 from f9_swarm.compute.hosts import HostState
 from f9_swarm.config import load_config
 from f9_swarm.swarm import lifecycle
+from f9_swarm.swarm.board import BoardError
 from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.hub import Hub
 
@@ -139,16 +140,13 @@ def test_stopping_archives_the_board_and_frees_the_lease(running, tmp_path):
     assert archive.is_file()
 
 
-def test_a_swarm_keeps_a_copy_of_its_crew_and_enlists_it(config_file, tmp_path, monkeypatch):
+def test_a_swarm_keeps_a_copy_of_its_crew_file_and_starts_without_agents(config_file, tmp_path, monkeypatch):
     monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: HostState(error="no ssh in tests"))
-    agents = [
-        {"name": "fermi", "role": "worker", "models": ["m"]},
-        {"name": "feynman", "role": "worker", "models": ["claude"]},
-    ]
-    path = config_file(agents=agents, swarm={"dir": str(tmp_path / "swarms"), "refresh": 0.2})
+    crew = {"models": ["m", {"model": "claude", "agents": 1}]}
+    path = config_file(roles={"worker": {}}, crew=crew, swarm={"dir": str(tmp_path / "swarms"), "refresh": 0.2})
     config = load_config(path)
     directory = lifecycle.create(config.swarm, "Find the NaN", tmp_path, 1.0, 2.0, config.crew_file)
-    (tmp_path / "crew.yaml").write_text("agents: []\n")  # a later change of the file does not reach the swarm
+    (tmp_path / "crew.yaml").write_text("models: []\n")  # a later change of the file does not reach the swarm
     hub = Hub(load_config(path, directory / "crew.yaml"), directory, path)
     thread = threading.Thread(target=hub.run, daemon=True)
     thread.start()
@@ -156,36 +154,52 @@ def test_a_swarm_keeps_a_copy_of_its_crew_and_enlists_it(config_file, tmp_path, 
         deadline = time.monotonic() + 5
         while not (directory / "hub.json").exists() and time.monotonic() < deadline:
             time.sleep(0.05)
-        actors = [
-            (actor["name"], actor["role"], actor["models"]) for actor in hub.board.actors() if actor["rank"] != "admin"
-        ]
-        actors = [found for found in actors if found[1]]  # the crew: the user has no role
-        assert actors == [("fermi", "worker", ["m"]), ("feynman", "worker", ["claude"])]
+        admin = HubClient.admin(directory)
+        admin.post("/api/goal", {"text": "Find the NaN"})
+        assert admin.get("/api/state")["agents"] == 0
+        item = admin.get("/api/inbox", tier="admin")[0]
+        assert (item["kind"], item["stakes"]) == ("crew", 3)  # it wakes the Admin at once, to hire
+        text = admin.get("/api/crew")["text"]
+        assert "- worker (work, read tools, member)" in text
+        assert "- m (local" in text and "- claude (Claude" in text and "0 of 1 agent(s)" in text
+        assert admin.post("/api/agents", {"role": "worker", "model": "claude"}) == {"agents": ["worker-1"]}
+        assert admin.get("/api/inbox", tier="admin") == []
+        with pytest.raises(HubError, match="may have 1 agent"):
+            admin.post("/api/agents", {"role": "worker", "model": "claude"})
+        assert admin.post("/api/agents/worker-1/retire", {"reason": "Not needed"}) == {"retired": "worker-1"}
+        assert admin.get("/api/state")["agents"] == 0
     finally:
         hub.stop()
         thread.join(timeout=10)
 
 
-def test_on_claude_alone_every_agent_needs_a_claude_model(config_file, tmp_path, capsys):
-    agents = [
-        {"name": "ada", "role": "worker", "models": ["claude"]},
-        {"name": "bob", "role": "worker", "models": ["m"]},
-    ]
-    config = ["--config", str(config_file(agents=agents, swarm={"dir": str(tmp_path / "swarms")}))]
-    assert cli.main(["start", "Find the NaN", "--claude-only", *config]) == 1
-    assert "Agent bob has no Claude model" in capsys.readouterr().err
+def test_on_claude_alone_the_crew_file_needs_a_claude_model(config_file, tmp_path, capsys):
+    path = config_file(roles={"worker": {}}, crew={"models": ["local"]}, swarm={"dir": str(tmp_path / "swarms")})
+    assert cli.main(["start", "Find the NaN", "--claude-only", "--config", str(path)]) == 1
+    assert "The crew file offers no Claude model" in capsys.readouterr().err
 
 
-def test_the_commands_run_a_whole_swarm(swarm_config, capsys, monkeypatch):
+def test_the_commands_run_a_whole_swarm(config_file, tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: HostState(error="no ssh in tests"))
-    config = ["--config", str(swarm_config)]
+    swarm = {"dir": str(tmp_path / "swarms"), "lease": str(tmp_path / "swarm.lease"), "refresh": 0.2}
+    config = ["--config", str(config_file(roles={"worker": {}}, swarm=swarm))]
     assert cli.main(["start", "Find the NaN", "--admin", "manual", *config]) == 0
     out = capsys.readouterr().out
     assert "goal pinned as post 1" in out
-    assert "You are the Admin" in out
+    assert "You are the Admin. Hire the crew first" in out
     assert "Board: http://127.0.0.1:" in out
     try:
         assert cli.main(["start", "Another goal", *config]) == 1  # one swarm at a time
+        assert cli.main(["wait", "--timeout", "0", *config]) == 0  # the crew waits to be hired
+        assert cli.main(["agents", *config]) == 0
+        assert "Roles you may hire" in capsys.readouterr().out
+        assert cli.main(["hire", "worker", "--model", "m", "-n", "2", *config]) == 0
+        assert "Hired worker-1, worker-2." in capsys.readouterr().out
+        assert cli.main(["retire", "worker-2", "--reason", "One is enough", *config]) == 0
+        assert "Retired worker-2." in capsys.readouterr().out
+        assert cli.main(["agents", *config]) == 0
+        out = capsys.readouterr().out
+        assert "- worker-1: worker on m" in out and "worker-2" not in out
         assert cli.main(["post", "finding", "log(0) in the loss", "--body", "p underflows", *config]) == 0
         assert cli.main(["post", "conclusion", "Clamp p", "--reply-to", "2", *config]) == 0
         assert cli.main(["task", "Check the clamp", "--priority", "1", *config]) == 0
@@ -255,17 +269,19 @@ def test_the_user_comments_on_posts_from_a_private_url(running, tmp_path):
         with pytest.raises(HubError, match=message):
             user.post(path, data)
     assert user.get("/api/inbox")  # the user reads what the viewer reads
-    assert admin.get("/api/state")["agents"] == 1  # the user is no agent of the crew
+    assert admin.get("/api/state")["agents"] == 0  # the user is no agent of the crew
     page = httpx.get(f"{admin.base}/", params={"token": token.read_text()}, timeout=5).text
     assert "reply-link" in page and "openReply" in page
 
 
-def test_the_user_is_called_user_when_an_agent_has_the_owners_name(config_file, tmp_path):
-    path = config_file(
-        agents=[{"name": getpass.getuser(), "role": "worker", "models": ["m"]}], swarm={"dir": str(tmp_path / "swarms")}
-    )
+def test_the_user_keeps_their_name_from_the_agents_the_admin_hires(config_file, tmp_path, monkeypatch):
+    path = config_file(roles={"worker": {}}, swarm={"dir": str(tmp_path / "swarms")})
     config = load_config(path)
-    directory = lifecycle.create(config.swarm, "Find the NaN", tmp_path, 1.0, 2.0, config.crew_file)
-    hub = Hub(config, directory, path)
-    assert hub.board.actor("user")["rank"] == "user"
+    hub = Hub(config, lifecycle.create(config.swarm, "Find the NaN", tmp_path, 1.0, 2.0, config.crew_file), path)
+    with pytest.raises(BoardError, match="new name"):
+        hub.crew.hire("admin", "worker", "m", name=getpass.getuser())
+    hub.board.close()
+    monkeypatch.setattr(getpass, "getuser", lambda: "admin")
+    hub = Hub(config, lifecycle.create(config.swarm, "Find the NaN", tmp_path, 1.0, 2.0, config.crew_file), path)
+    assert hub.board.actor("user")["rank"] == "user"  # an owner called like the hub's own actors
     hub.board.close()

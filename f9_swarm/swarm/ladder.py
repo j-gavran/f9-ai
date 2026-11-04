@@ -31,10 +31,10 @@ class Ladder:
 
     @property
     def role(self) -> str:
-        """Return the role whose agents shadow the job, or "" when no agent of the crew has it."""
-        for agent in self.config.crew.values():
-            if agent.role == self.settings.shadow_role:
-                return agent.role
+        """Return the role whose agents shadow the job, or "" when the Admin hired no agent of it."""
+        for actor in self.board.actors():
+            if actor["role"] == self.settings.shadow_role and actor["spec"] and actor["status"] != "retired":
+                return str(actor["role"])
         return ""
 
     def local(self) -> bool:
@@ -53,7 +53,7 @@ class Ladder:
         actor = self.board.actor(review["author"])
         if task is None or actor is None or not task["model"]:
             return None
-        return config_key(spec_of(self.config.crew, actor), task["model"])
+        return config_key(spec_of(self.config.roles, actor), task["model"])
 
     def review_of(self, post: int, opinion: bool) -> dict[str, Any] | None:
         """Return the latest review of `post`, of any state: the shadow role's opinion, or else the helper's."""
