@@ -118,7 +118,9 @@ def test_named_agents_all_take_tasks_on_their_own_models(config_file, tmp_path, 
         {"name": "dirac", "role": "worker", "models": ["m", "claude"]},
     ]
     hub = make_swarm(config_file, tmp_path, monkeypatch, ROLES, {}, agents)
-    assert [(actor["name"], actor["models"]) for actor in hub.board.actors()][1:] == [
+    assert [
+        (actor["name"], actor["models"]) for actor in hub.board.actors() if actor["rank"] not in ("admin", "user")
+    ] == [
         ("fermi", ["m", "claude"]),
         ("feynman", ["claude"]),
         ("dirac", ["m", "claude"]),

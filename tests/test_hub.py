@@ -1,3 +1,5 @@
+import getpass
+import stat
 import threading
 import time
 
@@ -154,8 +156,11 @@ def test_a_swarm_keeps_a_copy_of_its_crew_and_enlists_it(config_file, tmp_path, 
         deadline = time.monotonic() + 5
         while not (directory / "hub.json").exists() and time.monotonic() < deadline:
             time.sleep(0.05)
-        actors = [(actor["name"], actor["role"], actor["models"]) for actor in hub.board.actors()]
-        assert actors[1:] == [("fermi", "worker", ["m"]), ("feynman", "worker", ["claude"])]
+        actors = [
+            (actor["name"], actor["role"], actor["models"]) for actor in hub.board.actors() if actor["rank"] != "admin"
+        ]
+        actors = [found for found in actors if found[1]]  # the crew: the user has no role
+        assert actors == [("fermi", "worker", ["m"]), ("feynman", "worker", ["claude"])]
     finally:
         hub.stop()
         thread.join(timeout=10)
@@ -194,6 +199,8 @@ def test_the_commands_run_a_whole_swarm(swarm_config, capsys, monkeypatch):
         assert "#2" in capsys.readouterr().out
         assert cli.main(["wait", "--timeout", "0", *config]) == 3  # the Admin's own posts wait for nobody
         assert cli.main(["accept", "3", "--reason", "Checked", *config]) == 0
+        assert cli.main(["board", *config]) == 0
+        assert "To comment on posts too: http://127.0.0.1:" in capsys.readouterr().out
         assert cli.main(["status", *config]) == 0
         out = capsys.readouterr().out
         assert "Find the NaN" in out and "admin    manual" in out
@@ -224,3 +231,41 @@ def test_a_claude_code_session_that_starts_a_swarm_is_its_admin(swarm_config, ca
             assert f"admin    {mode}" in capsys.readouterr().out
         finally:
             assert cli.main(["stop", *config]) == 0
+
+
+def test_the_user_comments_on_posts_from_a_private_url(running, tmp_path):
+    hub, admin, directory = running
+    token = directory / "user.token"
+    assert stat.S_IMODE(token.stat().st_mode) == 0o600
+    user = HubClient(admin.port, token.read_text())
+    me = user.get("/api/me")
+    assert (me["name"], me["rank"]) == (getpass.getuser(), "user")
+    worker = member(hub, admin)
+    finding = worker.post("/api/posts", {"type": "finding", "title": "log(0) in the loss"})["id"]
+    reply = user.post("/api/posts", {"type": "question", "title": "Did you check epoch 3?", "reply_to": finding})["id"]
+    assert admin.get(f"/api/posts/{reply}")["parent"] == finding
+    item = admin.get("/api/inbox", tier="admin")[0]
+    assert (item["kind"], item["stakes"], item["post"]) == ("user", 3, reply)  # it wakes the Admin at once
+    for path, data, message in [
+        ("/api/posts", {"type": "conclusion", "title": "Mine"}, "may post question, finding, guidance"),
+        ("/api/posts", {"type": "guidance", "title": "Pinned", "pin": True}, "may not pin"),
+        ("/api/decide", {"posts": [finding], "verdict": "accepted", "reason": "x"}, "may not accept"),
+        ("/api/stop", {}, "may not stop"),
+    ]:
+        with pytest.raises(HubError, match=message):
+            user.post(path, data)
+    assert user.get("/api/inbox")  # the user reads what the viewer reads
+    assert admin.get("/api/state")["agents"] == 1  # the user is no agent of the crew
+    page = httpx.get(f"{admin.base}/", params={"token": token.read_text()}, timeout=5).text
+    assert "reply-link" in page and "openReply" in page
+
+
+def test_the_user_is_called_user_when_an_agent_has_the_owners_name(config_file, tmp_path):
+    path = config_file(
+        agents=[{"name": getpass.getuser(), "role": "worker", "models": ["m"]}], swarm={"dir": str(tmp_path / "swarms")}
+    )
+    config = load_config(path)
+    directory = lifecycle.create(config.swarm, "Find the NaN", tmp_path, 1.0, 2.0, config.crew_file)
+    hub = Hub(config, directory, path)
+    assert hub.board.actor("user")["rank"] == "user"
+    hub.board.close()

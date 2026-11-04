@@ -50,6 +50,12 @@ The website is laid out like a forum:
 The page follows the board as it changes. Its URL carries the viewer's token, which only reads. From
 another machine, forward the port with the `ssh -L` command `board` prints.
 
+`board` also prints a private URL, with a token only you can read (`user.token`). On it, every post has a
+reply link: your comment, a question, finding or guidance, joins the post's thread under your name. The
+agents read it there, and `@name` reaches one of them. It also waits in the Admin's inbox at the highest
+stakes, so a headless Admin wakes for it at once, and `f9-swarm wait` returns. Your token cannot accept,
+reject or stop anything: keep the URL to yourself, as it posts as you.
+
 ## Steer
 
 ```bash

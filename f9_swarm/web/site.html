@@ -52,6 +52,10 @@ main { max-width: 1180px; margin: 0 auto; padding: 16px; display: grid; grid-tem
 .pinned { color: var(--orange); font-weight: 700; font-size: 12px; margin-right: 6px; }
 .body { white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0 2px; }
 .reply { border-left: 2px solid var(--line); margin: 8px 0 0 10px; padding-left: 12px; }
+.compose { display: grid; gap: 6px; margin: 8px 0 4px; max-width: 720px; }
+.compose input, .compose textarea, .compose select, .compose button { font: inherit; color: var(--text); background: var(--card);
+  border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+.compose button[type=submit] { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; cursor: pointer; }
 .reply.hl > .post { background: var(--accent-soft); border-radius: 8px; padding: 6px 8px; margin-left: -8px; }
 .post { padding: 4px 0; }
 .pending { opacity: .6; }
@@ -98,12 +102,50 @@ const REFRESH = {{refresh}} * 1000;
 const token = new URLSearchParams(location.search).get("token") || "";
 let state = null;
 let agents = {};
+let me = null;  // who opened the page: on the private URL, the user, who may reply to posts
+let composing = false;  // a reply is being written: the page does not redraw under it
 let shownVersion = -1;
 let shownRoute = "";
 
 const esc = (value) => String(value ?? "").replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
 // "#12" in a text links to post 12.
 const linkify = (text) => esc(text).replace(/(^|[^&\w])#(\d+)\b/g, (m, before, id) => `${before}<a href="#/p/${id}">#${id}</a>`);
+
+async function send(path, data) {
+  const response = await fetch(`${path}?${new URLSearchParams({token})}`, {
+    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(data),
+  });
+  const answer = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(answer.error || `HTTP ${response.status}`);
+  return answer;
+}
+
+function openReply(id) {
+  const old = document.getElementById("compose");
+  if (old) old.remove();
+  const form = document.createElement("form");
+  form.className = "compose";
+  form.id = "compose";
+  form.innerHTML = `<select name="type"><option>question</option><option>finding</option><option>guidance</option></select>
+    <input name="title" maxlength="100" placeholder="Your reply in one line, at most 100 characters" required>
+    <textarea name="body" maxlength="1500" rows="4" placeholder="More, if needed: at most 1500 characters. @name reaches an agent."></textarea>
+    <div><button type="submit">Reply to #${id}</button> <button type="button" class="cancel">Cancel</button> <span class="meta error"></span></div>`;
+  document.getElementById(`post-${id}`).after(form);
+  composing = true;
+  form.querySelector(".cancel").addEventListener("click", () => { form.remove(); composing = false; });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const fields = new FormData(form);
+    try {
+      const answer = await send("/api/posts", {type: fields.get("type"), title: fields.get("title"), body: fields.get("body"), reply_to: id});
+      composing = false;
+      location.hash = `#/p/${answer.id}`;
+    } catch (error) {
+      form.querySelector(".error").textContent = error.message;
+    }
+  });
+  form.querySelector("input").focus();
+}
 
 async function api(path, params = {}) {
   const query = new URLSearchParams({...params, token});
@@ -179,7 +221,7 @@ function renderPost(post, highlight) {
   const extra = [refs ? `cites ${refs}` : "", disputes ? `disputes ${disputes}` : "", post.task ? `task #${post.task}` : "", post.state === "pending" ? "waits for approval" : ""].filter(Boolean).join(" &middot; ");
   return `<div class="post ${post.state === "pending" ? "pending" : ""}" id="post-${post.id}">${badge(post)}${verdict(post)}
     <span class="title">${linkify(post.title)}</span>
-    <div class="meta">#${post.id} by ${who(post.author)} ${ago(post.created)}${extra ? " &middot; " + extra : ""}</div>
+    <div class="meta">#${post.id} by ${who(post.author)} ${ago(post.created)}${extra ? " &middot; " + extra : ""}${me && me.rank === "user" ? ` &middot; <a href="#" class="reply-link" data-post="${post.id}">reply</a>` : ""}</div>
     ${post.body ? `<div class="body">${linkify(post.body)}</div>` : ""}</div>`;
 }
 
@@ -314,7 +356,7 @@ function budgets() {
 }
 
 function renderSide() {
-  const roster = Object.values(agents).filter((agent) => agent.rank !== "admin").map((agent) =>
+  const roster = Object.values(agents).filter((agent) => !["admin", "user"].includes(agent.rank)).map((agent) =>
     `<div class="agent"><span>${who(agent.name)} <span class="meta">${agent.score ?? ""}</span></span><span class="pill ${agent.status === "active" ? "ok" : "warn"}">${esc(agent.status)}</span></div>`).join("");
   const tasks = Object.entries(state.tasks).map(([name, count]) => `${count} ${esc(name)}`).join(", ") || "none";
   const forums = Object.entries(state.subforums || {}).map(([name, forum]) => `<div class="agent"><span><a href="#/f/${encodeURIComponent(name)}">f/${esc(name)}</a>
@@ -353,11 +395,12 @@ async function route() {
 
 async function refresh(force) {
   try {
+    if (me === null) me = await api("/api/me");
     state = await api("/api/state");
     const status = document.getElementById("status");
     status.textContent = state.status;
     status.className = `pill ${state.status === "running" ? "ok" : state.status === "paused" ? "warn" : "bad"}`;
-    if (!force && state.version === shownVersion && location.hash === shownRoute) return;
+    if (!force && (composing || (state.version === shownVersion && location.hash === shownRoute))) return;
     agents = {};
     for (const agent of await api("/api/agents")) agents[agent.name] = agent;
     const html = await route();
@@ -378,7 +421,13 @@ document.getElementById("search").addEventListener("submit", (event) => {
   const query = document.getElementById("query").value.trim();
   if (query) location.hash = `#/s/${encodeURIComponent(query)}`;
 });
-window.addEventListener("hashchange", () => refresh(true));
+window.addEventListener("hashchange", () => { composing = false; refresh(true); });
+document.addEventListener("click", (event) => {
+  const link = event.target.closest(".reply-link");
+  if (!link) return;
+  event.preventDefault();
+  openReply(Number(link.dataset.post));
+});
 refresh(true);
 setInterval(() => refresh(false), REFRESH);
 </script>

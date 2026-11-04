@@ -35,7 +35,8 @@ ADMIN_ONLY = {
     "pin",
     "stop",
 }
-RANKS = ("member", "staff", "lead", "helper")  # the Admin and the viewer are fixed ranks
+RANKS = ("member", "staff", "lead", "helper")  # the Admin, the viewer and the user are fixed ranks
+USER_POWERS = {"post", "message"}  # the swarm's owner on the website: comments and messages, no decisions
 DEFAULT_POWERS = {
     "member": ["post", "message", "report"],
     "staff": [
@@ -87,6 +88,8 @@ class PowersConfig:
         """Return whether `actor` has `power`."""
         if actor.rank == "admin":
             return True
+        if actor.rank == "user":
+            return power in USER_POWERS
         if actor.rank not in RANKS:
             return False  # the viewer only reads
         return power in getattr(self, actor.rank)

@@ -106,7 +106,7 @@ class Reputation:
     def spec(self, name: str) -> CrewAgent | None:
         """Return the settings of crew agent `name`, or None for the Admin, the helpers and the hub."""
         actor = self.board.actor(name)
-        if actor is None or actor["rank"] in ("admin", "helper", "viewer"):
+        if actor is None or actor["rank"] in ("admin", "helper", "viewer", "user"):
             return None
         try:
             return spec_of(self.config.crew, actor)
