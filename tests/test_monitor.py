@@ -37,7 +37,8 @@ def make_run(store: RunStore, run_id: str, status: str, pid: int = 0) -> Run:
     ]
     if status == "done":
         run.messages.append({"role": "assistant", "content": "All fixed."})
-    run.steps = 2
+    run.turns = 2
+    run.max_turns = 40
     run.client = socket.gethostname()
     run.pid = pid
     store.save(run)
@@ -111,6 +112,7 @@ def test_runs_show_status_last_action_and_lost_processes(monitor):
         ("20261104-100000-done", "done"),
     ]
     assert runs[0]["task"] == "Fix the tests."
+    assert (runs[0]["turns"], runs[0]["max_turns"]) == (2, 40)
     assert runs[0]["last_action"] == "bash(command='pytest')"
     assert runs[2]["last_action"] == "final report"
 
@@ -152,3 +154,11 @@ def test_host_panel_shows_activity_and_log(monitor):
     get(monitor, "/api/hosts/a")  # within host_refresh, served from the cache
     assert monitor.probes == [("a", True)]
     assert get(monitor, "/api/hosts/nope")[0] == 404
+
+
+def test_an_unreadable_run_does_not_hide_the_others(monitor):
+    make_run(monitor.store, "20261104-100000-done", "done")
+    (monitor.store.directory / "20261104-110000-broken.json").write_text("{not json")
+    status, body = get(monitor, "/api/runs")
+    assert status == 200
+    assert [run["id"] for run in json.loads(body)] == ["20261104-100000-done"]

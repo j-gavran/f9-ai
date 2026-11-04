@@ -83,7 +83,8 @@ def run_summary(run: Run, updated: float) -> dict[str, Any]:
         "status": run_status(run),
         "host": run.host,
         "mode": run.mode,
-        "steps": run.steps,
+        "turns": run.turns,
+        "max_turns": run.max_turns,
         "elapsed_s": run.elapsed_s,
         "updated": updated,
         "last_action": last_action(run),
@@ -94,20 +95,20 @@ def run_events(run: Run) -> list[dict[str, Any]]:
     """Return the transcript as events for the timeline: tasks, model turns and tool outputs."""
     names = {}
     events: list[dict[str, Any]] = []
-    step = 0
+    turn = 0
     for message in run.messages[1:]:  # the system prompt is the same for every run
         role = message["role"]
         if role == "user":
             events.append({"kind": "user", "text": message["content"]})
         elif role == "assistant":
-            step += 1
+            turn += 1
             calls = []
             for call in message.get("tool_calls") or []:
                 names[call["id"]] = call["function"]["name"]
                 calls.append({"name": call["function"]["name"], "preview": preview(call["function"]["arguments"])})
             reasoning = truncate(message.get("reasoning_content") or "", MAX_SHOWN)
             events.append(
-                {"kind": "assistant", "step": step, "text": message["content"], "reasoning": reasoning, "calls": calls}
+                {"kind": "assistant", "turn": turn, "text": message["content"], "reasoning": reasoning, "calls": calls}
             )
         elif role == "tool":
             output = message["content"]
@@ -164,7 +165,12 @@ class Monitor:
         """Return the summaries of the most recent runs, newest first."""
         summaries = []
         for path in sorted(self.store.directory.glob("*.json"), reverse=True)[:MAX_RUNS]:
-            summaries.append(run_summary(self.store.load(str(path)), path.stat().st_mtime))
+            try:
+                run = self.store.load(str(path))
+            except (OSError, ValueError, TypeError) as e:  # one unreadable run must not hide the others
+                logger.debug(f"monitor: skipping {path.name}: {e}")
+                continue
+            summaries.append(run_summary(run, path.stat().st_mtime))
         return summaries
 
     def run(self, run_id: str) -> dict[str, Any] | None:
@@ -180,7 +186,8 @@ class Monitor:
             "mode": run.mode,
             "model": Path(run.model).name,
             "workdir": run.workdir,
-            "steps": run.steps,
+            "turns": run.turns,
+            "max_turns": run.max_turns,
             "tool_calls": run.tool_calls,
             "completion_tokens": run.completion_tokens,
             "files_changed": run.files_changed,

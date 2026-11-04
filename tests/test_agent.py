@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from local_agents.agent import ELIDED, STEP_LIMIT, Agent, AgentConfig, compact, preview, system_prompt
+from local_agents.agent import ELIDED, TURN_LIMIT, Agent, AgentConfig, compact, preview, system_prompt
 from local_agents.model import Reply, ToolCall
 from local_agents.runs import Run, RunStore
 from local_agents.tools import Tools
@@ -41,10 +41,10 @@ def test_loop_runs_tools_nudges_and_finishes(tmp_path, store):
         ]
     )
     run = new_run(tmp_path)
-    final = Agent(run, model, Tools(tmp_path, "read"), store, AgentConfig(max_steps=5)).execute()
+    final = Agent(run, model, Tools(tmp_path, "read"), store, AgentConfig(max_turns=5)).execute()
 
     assert final == "All done."
-    assert (run.status, run.steps, run.tool_calls) == ("done", 3, 1)
+    assert (run.status, run.turns, run.max_turns, run.tool_calls) == ("done", 3, 5, 1)
     roles = [message["role"] for message in run.messages]
     assert roles == ["system", "user", "assistant", "tool", "assistant", "user", "assistant"]
     assert run.messages[2]["reasoning_content"] == "hmm"
@@ -56,15 +56,15 @@ def test_loop_runs_tools_nudges_and_finishes(tmp_path, store):
     assert store.load(run.id[:15]).final == "All done."
 
 
-def test_step_limit_asks_for_a_report_without_tools(tmp_path, store):
+def test_turn_limit_asks_for_a_report_without_tools(tmp_path, store):
     looping = [Reply(tool_calls=[ToolCall(f"c{i}", "list_dir", "{}")]) for i in range(2)]
     model = FakeModel([*looping, Reply(content="Unfinished.")])
     run = new_run(tmp_path)
-    final = Agent(run, model, Tools(tmp_path, "read"), store, AgentConfig(max_steps=2)).execute()
+    final = Agent(run, model, Tools(tmp_path, "read"), store, AgentConfig(max_turns=2)).execute()
 
     assert final == "Unfinished."
-    assert run.status == "max_steps"
-    assert model.sent[-1][-1] == {"role": "user", "content": STEP_LIMIT}
+    assert run.status == "max_turns"
+    assert model.sent[-1][-1] == {"role": "user", "content": TURN_LIMIT}
 
 
 def test_compaction_kicks_in_over_budget(tmp_path, store):
@@ -92,7 +92,7 @@ def test_agent_config_validates():
         AgentConfig(mode="root")
     with pytest.raises(ValueError, match="compact_at"):
         AgentConfig(compact_at=1.5)
-    assert AgentConfig(max_steps="3").max_steps == 3
+    assert AgentConfig(max_turns="3").max_turns == 3
 
 
 def test_compact_shortens_old_messages_once():
@@ -137,3 +137,21 @@ def test_runs_started_together_get_different_ids(tmp_path, store):
     for run in runs:
         store.save(run)
     assert len(store.recent(10)) == 3
+
+
+def test_a_resumed_run_gets_its_turns_counted_from_where_it_is(tmp_path, store):
+    run = new_run(tmp_path)
+    Agent(run, FakeModel([Reply(content="First.")]), Tools(tmp_path, "read"), store, AgentConfig(max_turns=5)).execute()
+    run.messages.append({"role": "user", "content": "More."})
+    Agent(
+        run, FakeModel([Reply(content="Second.")]), Tools(tmp_path, "read"), store, AgentConfig(max_turns=5)
+    ).execute()
+    assert (run.turns, run.max_turns) == (2, 6)
+
+
+def test_runs_saved_with_steps_still_load(tmp_path, store):
+    old = {"id": "20261104-1-old", "created": "", "mode": "read", "workdir": "/w", "messages": [], "steps": 7}
+    store.directory.mkdir(parents=True)
+    (store.directory / "20261104-1-old.json").write_text(json.dumps({**old, "status": "max_steps"}))
+    run = store.load("20261104-1-old")
+    assert (run.turns, run.status) == (7, "max_turns")

@@ -65,14 +65,15 @@ local-agent --start pc13 | --stop pc13                          # start a server
 Other flags: `--host NAME` pins a run to one pc, `--effort low|medium|high` sets the reasoning effort
 (default `medium`, from the config),
 `--json` prints a machine-readable result, `-v` streams the model output to stderr and `-q` keeps stderr
-quiet. Exit codes: `0` done, `1` error, `2` step limit reached (a report is still printed), `130`
+quiet. Exit codes: `0` done, `1` error, `2` turn limit reached (a report is still printed), `130`
 interrupted.
 
 ## Monitor
 
 `local-agent --monitor` serves a live page on `127.0.0.1` and prints its URL. The page shows every GPU pc
-(server, GPU memory and load, who uses the GPU, who is logged in) and your runs (status, host, step, last
-tool call). Click a run to follow its timeline: the task, each model step with its reasoning and tool
+(server, GPU memory and load, who uses the GPU, who is logged in) and your runs (status, host, a progress bar of
+turns against the turn limit, last tool call). Click a run to follow its timeline: the task, each model
+turn with its reasoning and tool
 calls, the tool outputs and the final report. A run whose process died shows as `lost`, and
 `#run=ID` in the URL links straight to one run. The URL carries a secret token, because other users of
 the same machine can reach `127.0.0.1` too. From another machine, forward the port with the `ssh -L`
@@ -92,15 +93,15 @@ To add a GPU pc, add a `name` and `ssh` entry under `hosts`. The pc needs `scree
 
 1. `local-agent` probes all hosts at once over ssh with `remote.py probe`. Each probe reports whether
    the server answers, how many clients are connected, the GPU memory in use and who uses it.
-2. It ranks the hosts: an idle server first, then one that is starting, then a free GPU, then a busy
-   server. A resumed run prefers the pc it ran on, whose server still caches its prompt.
+2. It ranks the hosts: an idle server first, then a server with a free slot next to someone else's
+   request, then one that is starting, then a free GPU, and last a server whose slots are all taken. A resumed run prefers the pc it ran on, whose server still caches its prompt.
 3. On a pc with a free GPU it copies `remote.py` to `/tmp/local-agents-$USER` there and starts
    `remote.py supervise` in a detached `screen` session. The supervisor runs the server and stops it
    after `idle_timeout` seconds without a connected client, or when another process starts using the
    GPU while the server is idle.
 4. The tunnel runs from a free local port to the server port on the pc, and stays open for later runs.
 5. The agent loop streams the model's replies, runs the tools it calls and saves the transcript after
-   every step. When the connection drops, for example because the server stopped during a long tool
+   every turn. When the connection drops, for example because the server stopped during a long tool
    call, it starts the server again and continues.
 
 All users share one server per pc, because the server port is fixed. A server started by hand, like the
@@ -108,11 +109,12 @@ one on f9pc12 that also serves the `@f9service review` bot, is used but never st
 
 ## Things to know
 
-* Each server handles two requests at a time (`--parallel 2`), and further requests wait. The two share
-  the 131k-token context, so two long runs on the same pc can together run out of it.
+* Each server handles two requests at a time (`--parallel 2`), from one user or two, so two people share
+  one GPU. A new run takes a free slot on a running server before it starts a server on another pc, and
+  a third request waits. `local-agent` reads the context size of one slot from the server.
 * It generates about 45 tokens/s. A small fix-and-test task takes 15 to 60 s at the default effort.
   Loading the model from ceph on a pc that has not cached it takes about 3 minutes.
-* The context is 131k tokens. Past `compact_at` (75 %), old tool outputs and reasoning are trimmed.
+* Past `compact_at` (75 %) of a slot's context, old tool outputs and reasoning are trimmed.
 * `glob` and `grep` refuse to search a directory above the working directory, such as `/`, and stop after
   `search_timeout` seconds. A search of the whole filesystem walks `/afs`, `/cvmfs` and `/ceph` and never ends.
 * The bash guard is a speed bump, not a sandbox: `full` mode can do anything your user can.

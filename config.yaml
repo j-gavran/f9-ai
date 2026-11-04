@@ -44,7 +44,7 @@ hosts:
 
 agent:
   mode: read                 # none, read, write or full
-  max_steps: 40
+  max_turns: 40              # model turns per run, the monitor shows progress against it
   max_tokens: 32768          # output tokens per model turn
   effort: medium             # reasoning effort for the chat template (low, medium, high), null leaves the
                              # server default, which is high. medium is much faster for routine tasks

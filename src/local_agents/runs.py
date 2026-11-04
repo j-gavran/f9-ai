@@ -23,8 +23,9 @@ class Run:
     client: str = ""  # machine of the local-agent process
     pid: int = 0  # of the local-agent process
     model: str = ""
-    status: str = "running"  # running, done, max_steps, interrupted or error
-    steps: int = 0
+    status: str = "running"  # running, done, max_turns, interrupted or error
+    turns: int = 0  # model turns so far, over every resume
+    max_turns: int = 0  # the turn at which the current execution stops, 0 when unknown
     tool_calls: int = 0
     completion_tokens: int = 0
     elapsed_s: float = 0.0
@@ -81,7 +82,13 @@ class RunStore:
             if len(matches) != 1:
                 raise ValueError(f"Run '{ref}' matches {len(matches)} runs in {self.directory}, expected one.")
             path = matches[0]
-        return Run(**json.loads(path.read_text()))
+        data = json.loads(path.read_text())
+        # Runs saved before steps were renamed to turns, also by agents still running the old code.
+        if "steps" in data:
+            data["turns"] = data.pop("steps")
+        if data.get("status") == "max_steps":
+            data["status"] = "max_turns"
+        return Run(**data)
 
     def recent(self, limit: int) -> list[Run]:
         """Return the `limit` most recent runs, oldest first."""

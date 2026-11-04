@@ -22,12 +22,14 @@ SSH_TIMEOUT = 30.0  # seconds for one ssh command
 PROBE_EVERY = 15.0  # seconds between checks that a starting server is still alive
 
 # Host ranks, best first.
-IDLE = 0  # the server runs and nobody is connected
-STARTING = 1  # a supervisor is loading the model
-STARTABLE = 2  # the server is stopped and the GPU is free
-BUSY = 3  # the server runs but is serving someone, a request will queue
+IDLE = 0  # the server runs and nobody uses it
+SHARED = 1  # the server runs and has a free slot next to someone else's request
+STARTING = 2  # a supervisor is loading the model
+STARTABLE = 3  # the server is stopped and the GPU is free
+BUSY = 4  # every slot of the server is taken, a request will queue
 VERDICTS = {
     IDLE: "usable, a run starts at once",
+    SHARED: "usable, a run shares the server with whoever uses it now",
     STARTING: "usable, a run waits for the model to load",
     STARTABLE: "usable, a run starts a server here first (1 to 3 min)",
     BUSY: "usable, a run waits for the current request to finish",
@@ -216,6 +218,24 @@ class HostState:
         return total
 
     @property
+    def capacity(self) -> int:
+        """Return how many requests the server handles at once, 1 when it does not say."""
+        return len(self.slots) if self.slots else 1
+
+    @property
+    def in_use(self) -> int:
+        """Return how many slots are taken: one per connected client, or per request in progress if more.
+
+        A run between two turns, while it runs a tool, may have no open connection. Another probe's
+        short-lived health check can count as a client, so the count is capped at the number of slots.
+        """
+        processing = 0
+        for slot in self.slots or []:
+            if slot.processing:
+                processing += 1
+        return min(max(self.connections, processing), self.capacity)
+
+    @property
     def owner(self) -> str:
         """Return who manages the server: this user's local-agent, which stops it when idle, or not."""
         return "managed by you" if self.supervised else "not managed by you"
@@ -237,7 +257,9 @@ class HostState:
         if self.error is not None:
             return None
         if self.healthy:
-            return BUSY if self.connections else IDLE
+            if self.in_use == 0:
+                return IDLE
+            return SHARED if self.in_use < self.capacity else BUSY
         if self.supervised:
             return STARTING
         if self.missing or not self.gpu_free(max_used_mib):
@@ -249,7 +271,7 @@ class HostState:
         if self.error is not None:
             return f"unreachable: {self.error}"
         if self.healthy:
-            return f"server up ({self.owner}), {self.connections} client(s) connected"
+            return f"server up ({self.owner}), {self.in_use} of {self.capacity} slot(s) in use"
         if self.supervised:
             return "server starting"
         if self.missing:
@@ -269,7 +291,7 @@ class HostState:
         if self.error is not None:
             return [f"unreachable  {self.error}"]
         if self.healthy:
-            lines = [f"server       up, {self.owner}, {self.connections} client(s) connected"]
+            lines = [f"server       up, {self.owner}, {self.in_use} of {self.capacity} slot(s) in use"]
         elif self.supervised:
             lines = ["server       starting, managed by you"]
         else:
@@ -440,6 +462,8 @@ def host_report(hosts: list[Host], states: list[HostState]) -> list[dict[str, An
             "status": state.describe(max_used),
             "usable": state.rank(max_used) is not None,
             "slot_activity": [slot.describe() for slot in state.slots or []],
+            "capacity": state.capacity,
+            "in_use": state.in_use,
         }
         report.append({**entry, **dataclasses.asdict(state)})
     return report

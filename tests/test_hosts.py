@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from local_agents import remote
-from local_agents.hosts import BUSY, IDLE, STARTABLE, STARTING, GpuInfo, GpuProcess, HostState, SlotState
+from local_agents.hosts import BUSY, IDLE, SHARED, STARTABLE, STARTING, GpuInfo, GpuProcess, HostState, SlotState
 
 FAKE_SERVER = Path(__file__).with_name("fake_server.py")
 
@@ -58,11 +58,11 @@ def state(used: int = 15, **kwargs: object) -> HostState:
 @pytest.mark.parametrize(
     ("host_state", "rank", "text"),
     [
-        (state(healthy=True), IDLE, "server up (not managed by you), 0 client(s) connected"),
+        (state(healthy=True), IDLE, "server up (not managed by you), 0 of 1 slot(s) in use"),
         (
             state(healthy=True, connections=2, supervised=True),
             BUSY,
-            "server up (managed by you), 2 client(s) connected",
+            "server up (managed by you), 1 of 1 slot(s) in use",
         ),
         (state(supervised=True), STARTING, "server starting"),
         (state(used=15), STARTABLE, "server stopped, GPU free (15/24564 MiB used)"),
@@ -212,7 +212,7 @@ def test_details_report_the_gpu_its_users_and_the_verdict():
         logged_in=["anja", "jang"],
     )
     assert managed.details(1000) == [
-        "server       up, managed by you, 1 client(s) connected",
+        "server       up, managed by you, 1 of 1 slot(s) in use",
         "gpu 0        NVIDIA GeForce RTX 4090, 22500/24564 MiB used, 0 % busy",
         "gpu process  jang, pid 7, 22400 MiB, llama-server (the model server)",
         "logged in    anja, jang",
@@ -291,3 +291,25 @@ def test_details_show_clients_and_slots():
     lines = busy.details(1000)
     assert lines[1] == "clients      anja, jang (2)"
     assert lines[2] == "slot 0       generating, 40 tokens so far, after a 900-token prompt"
+
+
+def two_slots(*processing: bool) -> list[SlotState]:
+    slots = []
+    for index, busy in enumerate(processing):
+        slots.append(SlotState(index, busy, index, 65536, 900, 900, 0, 10 if busy else 0))
+    return slots
+
+
+@pytest.mark.parametrize(
+    ("connections", "processing", "rank", "text"),
+    [
+        (0, (False, False), IDLE, "0 of 2 slot(s) in use"),
+        (1, (True, False), SHARED, "1 of 2 slot(s) in use"),
+        (0, (True, False), SHARED, "1 of 2 slot(s) in use"),  # a request whose client the probe missed
+        (2, (True, True), BUSY, "2 of 2 slot(s) in use"),
+    ],
+)
+def test_a_second_user_shares_a_server_with_a_free_slot(connections, processing, rank, text):
+    host_state = state(healthy=True, connections=connections, slots=two_slots(*processing))
+    assert host_state.rank(1000) == rank
+    assert host_state.describe(1000).endswith(text)

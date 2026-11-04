@@ -16,11 +16,18 @@ DEFAULT_CONTEXT = 32768  # tokens, when the server does not report its context s
 
 
 def model_info(root: str) -> tuple[str, int]:
-    """Return the id and the context size in tokens of the model served at `root`."""
+    """Return the id of the model served at `root` and the context size of one request, in tokens."""
     response = httpx.get(f"{root}/v1/models", timeout=10)
     response.raise_for_status()
     model = response.json()["data"][0]
-    n_ctx = (model.get("meta") or {}).get("n_ctx")  # reported by llama.cpp
+    # llama.cpp reports the context of one slot in /props. With several slots it can be smaller than the
+    # n_ctx of /v1/models, which is that of the whole server.
+    props = httpx.get(f"{root}/props", timeout=10)
+    n_ctx = None
+    if props.status_code == 200:
+        n_ctx = (props.json().get("default_generation_settings") or {}).get("n_ctx")
+    if n_ctx is None:
+        n_ctx = (model.get("meta") or {}).get("n_ctx")
     if n_ctx is None:
         logger.warning(f"Server does not report its context size, assuming {DEFAULT_CONTEXT} tokens")
         return model["id"], DEFAULT_CONTEXT

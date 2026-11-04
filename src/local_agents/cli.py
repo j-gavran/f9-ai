@@ -35,10 +35,10 @@ EPILOG = """examples:
   local-agent --start pc13                                    start the server there and print its URL
 
 The final report goes to stdout (or a JSON object with --json), progress to stderr.
-Exit codes: 0 done, 1 error, 2 step limit reached, 130 interrupted."""
+Exit codes: 0 done, 1 error, 2 turn limit reached, 130 interrupted."""
 
-RESULT_FIELDS = ("id", "status", "host", "mode", "workdir", "steps", "tool_calls", "files_changed", "elapsed_s")
-OVERRIDES = ("max_steps", "max_tokens", "effort", "temperature")  # flags that override the agent config
+RESULT_FIELDS = ("id", "status", "host", "mode", "workdir", "turns", "tool_calls", "files_changed", "elapsed_s")
+OVERRIDES = ("max_turns", "max_tokens", "effort", "temperature")  # flags that override the agent config
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -55,7 +55,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("-C", "--workdir", help="working directory of the tools (default: cwd)")
     parser.add_argument("--resume", metavar="RUN", help="continue a run, given by id, id prefix or path")
     parser.add_argument("--host", help="run on this host only (default: the best available one)")
-    parser.add_argument("--max-steps", type=int, help="max model turns")
+    # --max-steps is the old name, kept for scripts and other assistants that still use it.
+    parser.add_argument("--max-turns", "--max-steps", dest="max_turns", type=int, help="max model turns per run")
     parser.add_argument("--max-tokens", type=int, help="max output tokens per turn")
     parser.add_argument(
         "--effort", help="reasoning effort for the chat template: low, medium, high (default: from the config)"
@@ -106,7 +107,7 @@ def list_runs(store: RunStore, limit: int = 20) -> None:
     for run in store.recent(limit):
         first_line = run.task.splitlines()[0][:60] if run.task else ""
         sys.stdout.write(
-            f"{run.id:<42} {run.status:<12} {run.host:<6} {run.mode:<5} steps={run.steps:<3} {first_line}\n"
+            f"{run.id:<42} {run.status:<12} {run.host:<6} {run.mode:<5} turns={run.turns:<3} {first_line}\n"
         )
 
 
@@ -255,7 +256,7 @@ def main(argv: list[str] | None = None) -> int:
 
     changed = f", files changed: {', '.join(run.files_changed)}" if run.files_changed else ""
     logger.info(
-        f"{run.status}: run {run.id} on {run.host}, {run.steps} steps, {run.tool_calls} tool calls, {run.elapsed_s:.0f}s{changed}"
+        f"{run.status}: run {run.id} on {run.host}, {run.turns} turns, {run.tool_calls} tool calls, {run.elapsed_s:.0f}s{changed}"
     )
     if args.json:
         result = {}
