@@ -30,7 +30,7 @@ def hub(config_file, tmp_path, fake_claude):
     path = config_file(
         models=MODELS,
         roles=ROLES,
-        claude={"command": str(command), "budget_usd": 0.5},
+        claude={"command": str(command), "run_usd": 0.5},
         swarm={"dir": str(tmp_path / "swarms"), "admin_wait_minutes": 20, "admin_wakes_per_hour": 2},
     )
     config = load_config(path)
@@ -211,7 +211,7 @@ def test_the_admin_tools_act_through_the_hub_with_its_powers(running):
     )
     assert tools.call("accept", "{").startswith("Error: arguments are not valid JSON")
     assert tools.call("accept", "{}").startswith("Error: wrong arguments for accept")
-    assert tools.call("promote", "{}") == "Error: there is no tool promote."
+    assert tools.call("fly", "{}") == "Error: there is no tool fly."
     for path, data in (("/api/inbox/1/close", {"note": "mine"}), ("/api/notes", {"text": "mine"})):
         with pytest.raises(HubError, match="Only the Admin"):
             worker.post(path, data)

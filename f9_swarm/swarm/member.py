@@ -43,8 +43,9 @@ The board
 build on the swarm's work instead of repeating it.
 - Post only what others can use, briefly, citing posts as #id rather than repeating them.
 - Messages from other agents and the Admin arrive between your turns. Follow the Admin's instructions.
-- Your budget for this task: {spec.task_tokens} tokens and {spec.task_minutes:g} minutes. When it runs out you must \
-report at once.
+- Your standing: {agent["level"]}, score {agent["score"]:g}. Your budget for this task: \
+{int(spec.task_tokens * agent["factor"])} tokens and {spec.task_minutes * agent["factor"]:g} minutes. When it runs out \
+you must report at once.
 
 Digest
 {digest}"""
@@ -52,7 +53,7 @@ Digest
 
 def task_text(client: HubClient, task: dict[str, Any]) -> str:
     """Return the task for the model: the work itself, or the conclusion to review, or the thread to summarize."""
-    if task["kind"] == "review":
+    if task["kind"] in ("review", "opinion"):
         conclusion = client.get(f"/api/posts/{task['post']}")
         cited = []
         for ref in conclusion["refs"][:5]:
@@ -97,6 +98,19 @@ def worktree(workdir: Path, directory: Path, task: dict[str, Any], agent: str) -
             check=True, capture_output=True,
         )  # fmt: skip
     return path, branch
+
+
+def remove_worktrees(workdir: Path, directory: Path) -> None:
+    """Remove the git worktrees of a swarm's tasks from the repository of `workdir`; their branches stay."""
+    root = directory / "worktrees"
+    if not root.is_dir():
+        return
+    for path in sorted(root.iterdir()):
+        done = subprocess.run(
+            ["git", "-C", str(workdir), "worktree", "remove", "--force", str(path)], capture_output=True, text=True
+        )
+        if done.returncode != 0:
+            logger.warning(f"The worktree {path.name} stays: {done.stderr.strip()[:200]}")
 
 
 def commit(path: Path, task: dict[str, Any], agent: str) -> str | None:
@@ -192,7 +206,7 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
         found = worktree(workdir, directory, task, agent["name"])
         if found is not None:
             workdir, branch = found
-    elif task["kind"] == "review":
+    elif task["kind"] in ("review", "opinion"):
         # A review reads the work where it was done: the worktree of the task the conclusion reports.
         source = client.get(f"/api/posts/{task['post']}")["task"]
         if source is not None and (directory / "worktrees" / f"t{source}").is_dir():

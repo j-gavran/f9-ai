@@ -141,7 +141,7 @@ The defaults of `run`.
 | Key | Default | Meaning |
 |---|---|---|
 | `command` | `claude` | the Claude Code command |
-| `budget_usd` | `1.0` | the most one session may spend, Claude Code stops it there |
+| `run_usd` | `1.0` | the most one run of Claude Code may spend: a run of `f9-swarm run`, a task of a Claude agent, a wake of the Admin or a call of the helpers. Claude Code stops it there. The cap of a whole swarm is [`swarm.budget_usd`](#swarm) |
 
 ## `monitor`
 
@@ -163,7 +163,7 @@ How swarms run. See [Running a swarm](../swarm/running.md).
 | `lease_stale` | `300` | seconds after which a lease its hub stopped renewing is free |
 | `skip_hosts` | `[]` | pcs a swarm leaves alone; the shipped config leaves pc12 to the review bot |
 | `max_hours` | `8` | a swarm stops after this long, below the lifetime of a Kerberos ticket |
-| `budget_usd` | `5.0` | the default cap of a session's Claude spend |
+| `budget_usd` | `5.0` | the default cap of a whole swarm's Claude spend, `start --budget-usd` sets another; each of its runs also keeps to `claude.run_usd` |
 | `budget_gpu_hours` | `10.0` | the default cap of a session's GPU time |
 | `notify_at` | `0.8` | the share of a cap at which the Admin is told; the swarm pauses at the cap |
 | `title_chars`, `body_chars` | `100`, `1500` | how long a post may be |
@@ -231,6 +231,24 @@ and lets the others change only their name, models and effort.
 A task goes to the agent of its role idle the longest whose model can take it now: a local model with a
 free slot, or a Claude model. So agents on Claude work alongside local ones, not only when every local
 slot is taken.
+
+## `reputation`
+
+How outcomes move an agent's score, and what its level gives or costs it. See [Reputation](../swarm/reputation.md).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `deltas` | see the page | the points of each outcome: `done`, `accept`, `reject`, `fail`, `cited`, `hidden`, `loop`, `mute`, `review_right`, `review_wrong`, `team`, `audit_miss` |
+| `senior_at`, `trusted_at` | `10`, `5` | the scores of the levels that get twice and one and a half times the budgets per task, and tasks first |
+| `reduced_at` | `-3` | at this score and below, half the budgets |
+| `probation_at` | `-5` | its posts wait for a moderator's approval |
+| `mute_at`, `mute_minutes` | `-8`, `30` | the hub mutes the agent, for this long |
+| `retire_at` | `-10` | a helper reviews its record, and the Admin decides whether to retire it |
+| `audits_per_hour` | `10` | decisions of local agents the helpers check each hour |
+| `shadow_role` | `inspector` | the role whose agents shadow the helpers' second opinions, to earn the job |
+| `move_down_after` | `20` | comparisons before the job may move down |
+| `move_down_at` | `0.85` | the lower 95% Wilson bound of the agreement it needs |
+| `move_up_below` | `0.75` | the job moves back up when the agreement over the last 50 checks falls below |
 
 ## `powers`
 

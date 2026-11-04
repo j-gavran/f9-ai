@@ -16,7 +16,9 @@ from f9_swarm.agents.claude import ClaudeModel
 from f9_swarm.compute.hosts import LocalModel
 from f9_swarm.config import Config, check_effort
 from f9_swarm.swarm.board import Board, BoardError
+from f9_swarm.swarm.ladder import Ladder
 from f9_swarm.swarm.powers import Actor, Forbidden
+from f9_swarm.swarm.reputation import LEVELS, Reputation
 from f9_swarm.swarm.roles import TASK_KINDS, CrewAgent, slots, spec_of
 
 LOOP_WARN = 3  # the same tool call this many times in a row earns a warning
@@ -31,6 +33,7 @@ OUTCOMES = {
     "dispatch": ("done",),
     "moderate": ("done",),
     "brief": ("done",),
+    "opinion": ("endorse", "challenge", "flag"),  # a second opinion on a disputed conclusion
 }
 DISPATCH_EVERY = 600.0  # seconds between proposals of new tasks when the queue runs dry
 
@@ -38,8 +41,12 @@ DISPATCH_EVERY = 600.0  # seconds between proposals of new tasks when the queue 
 class Crew:
     """Assign tasks to agents, run each task in its own process, and answer the agents between turns."""
 
-    def __init__(self, config: Config, board: Board, directory: Path, config_file: Path) -> None:
+    def __init__(
+        self, config: Config, board: Board, directory: Path, config_file: Path, reputation: Reputation
+    ) -> None:
         self.config = config
+        self.reputation = reputation
+        self.ladder = Ladder(config, board, reputation.records)
         self.settings = config.swarm
         self.board = board
         self.directory = directory
@@ -67,6 +74,15 @@ class Crew:
             agent.name, agent.rank, role=agent.role, model=agent.models[0], models=agent.models,
             effort=agent.effort, spec=agent.name,
         )  # fmt: skip
+        self.reputation.start(agent.name)
+
+    def replace(self, name: str) -> str:
+        """Add a fresh agent like retired agent `name`: its role, models and effort, a new name and a new score."""
+        actor = self.board.actor(name)
+        if actor is None:
+            raise BoardError(f"There is no agent {name}.")
+        spec = self.spec_of(name)
+        return self._add(spec, str(actor["spec"] or name), 1, spec.models, spec.effort)[0]
 
     def spawn(self, role: str, count: int, model: str | None = None, effort: str | None = None) -> list[str]:
         """Add `count` agents like the first agent of `role` in the crew, on `model` and at `effort` if given.
@@ -88,6 +104,11 @@ class Crew:
             check_effort(effort, models, self.config.models, f"The new {role}")
         except ValueError as e:
             raise BoardError(str(e)) from e
+        return self._add(like, like.name, count, models, effort or like.effort)
+
+    def _add(self, like: CrewAgent, spec: str, count: int, models: list[str], effort: str | None) -> list[str]:
+        """Add `count` agents like `like`, named after its role, and return their names."""
+        role = like.role
         taken = set()
         for actor in self.board.actors():
             taken.add(actor["name"])
@@ -98,9 +119,9 @@ class Crew:
             name = f"{role}-{number}"
             if name not in taken:
                 self.board.add_actor(
-                    name, like.rank, role=role, model=models[0], models=models, effort=effort or like.effort,
-                    spec=like.name,
-                )  # fmt: skip
+                    name, like.rank, role=role, model=models[0], models=models, effort=effort, spec=spec
+                )
+                self.reputation.start(name)
                 names.append(name)
         return names
 
@@ -198,8 +219,12 @@ class Crew:
         if families <= {avoid_family}:
             avoid_family = None
         last = self.board.busy_times()
-        # Never busy first, in the order of the crew; then the one idle the longest. The sort keeps ties in order.
-        for actor in sorted(self.idle(role), key=lambda actor: last.get(actor["name"], 0.0)):
+
+        # A higher level first, as a reward. Then never busy, in the order of the crew, then idle the longest.
+        def rank(actor: dict[str, Any]) -> tuple[int, float]:
+            return -LEVELS.index(self.reputation.level(float(actor["score"]))), last.get(actor["name"], 0.0)
+
+        for actor in sorted(self.idle(role), key=rank):
             if actor["name"] in busy:
                 continue
             model = self.choose_model(self.models_of(actor), avoid_family)
@@ -327,6 +352,7 @@ class Crew:
         )  # fmt: skip
         self.board.set_task(agent, task["id"])
         self._last[task["id"]] = (0, 0, 0, 0.0)
+        self.reputation.count({**task, "assignee": agent, "model": model}, "tasks")
         log = (self.directory / "logs" / f"t{task['id']}-{agent}.log").open("ab")
         command = [
             sys.executable,
@@ -393,10 +419,17 @@ class Crew:
             )
             return
         self.board.update_task(task["id"], status="failed")
-        self.board.log("fail", "hub", task["assignee"] or "hub", f"Task #{task['id']} failed: {reason}.")
+        self.reputation.apply("fail", "hub", task["assignee"] or "hub", f"Task #{task['id']} failed: {reason}.")
+        self.reputation.count(task, "failed")
         self.board.raise_item("admin", "failed", f"Task #{task['id']} failed: {reason}.", stakes=2)
 
     # What a working agent hears from the hub.
+
+    def budget(self, name: str) -> dict[str, Any]:
+        """Return the budget of a task of agent `name`: its tokens and minutes, as its level scales them."""
+        spec = self.spec_of(name)
+        factor = self.reputation.standing(name)["factor"]
+        return {"tokens": int(spec.task_tokens * factor), "minutes": spec.task_minutes * factor}
 
     def own_task(self, actor: Actor, task_id: Any, working: bool = True) -> dict[str, Any]:
         """Return the task `task_id` of `actor`, which must still be working on it if `working`."""
@@ -437,17 +470,20 @@ class Crew:
             return {"messages": [], "stop": None}
         news = self.board.news(actor.name)
         minutes = (time.time() - (task["started"] or time.time())) / 60
+        budget = self.budget(actor.name)
         stop = None
         if self.board.get("status") != "running":
             stop = "The swarm is pausing."
-        elif tokens >= spec.task_tokens:
-            stop = f"Your budget of {spec.task_tokens} tokens for this task is spent."
-            self.flag(actor.name, task, f"spent its {spec.task_tokens} tokens", calls)
-        elif minutes >= spec.task_minutes:
-            stop = f"Your {spec.task_minutes:g} minutes for this task are up."
+        elif tokens >= budget["tokens"]:
+            stop = f"Your budget of {budget['tokens']} tokens for this task is spent."
+            self.flag(actor.name, task, f"spent its {budget['tokens']} tokens", calls)
+        elif minutes >= budget["minutes"]:
+            stop = f"Your {budget['minutes']:g} minutes for this task are up."
         elif len(calls) >= LOOP_STOP and len(set(calls[-LOOP_STOP:])) == 1:
             stop = f"You made the same tool call {LOOP_STOP} times in a row."
-            self.board.log("loop", "hub", actor.name, f"Task #{task['id']} stopped: the same call {LOOP_STOP} times.")
+            self.reputation.apply(
+                "loop", "hub", actor.name, f"Task #{task['id']} stopped: the same call {LOOP_STOP} times."
+            )
             self.flag(actor.name, task, f"made the same tool call {LOOP_STOP} times in a row", calls)
         elif len(calls) >= LOOP_WARN and len(set(calls[-LOOP_WARN:])) == 1 and not task["warned"]:
             self.board.update_task(task["id"], warned=1)
@@ -473,6 +509,11 @@ class Crew:
         post_id = None
         status = "done"
         if task["kind"] == "work":
+            if outcome in ("done", "failed"):
+                self.reputation.apply(
+                    "done" if outcome == "done" else "fail", "hub", actor.name, f"Task #{task['id']} {outcome}: {title}"
+                )
+                self.reputation.count(task, outcome)
             kind = {"done": "conclusion", "failed": "finding", "blocked": "blocker"}[outcome]
             if outcome == "failed":
                 title = f"Could not finish #{task['id']}: {title}"[: self.settings.title_chars]
@@ -480,6 +521,23 @@ class Crew:
             status = {"done": "review", "failed": "failed", "blocked": "open"}[outcome]
             if outcome == "done" and not self.ask_review(task, post_id):
                 self.board.raise_item("admin", "conclusion", f"{actor.name}: {title}", stakes=2, post=post_id)
+        elif task["kind"] == "opinion":
+            target = int(task["post"])
+            local = self.ladder.local()
+            post_id = self.board.post(
+                actor.name, "review", title, body, reply_to=target, review=outcome, task=task["id"],
+                state="visible" if local else "hidden",
+            )  # fmt: skip
+            if local:
+                # The local holder of the job passes the case up to the Admin, as a helper would.
+                verdict = {"endorse": "holds", "challenge": "fails", "flag": "unsure"}[outcome]
+                subject = f"{actor.name}: #{target} {verdict}: {title}"[: self.settings.title_chars * 2]
+                if outcome == "flag":
+                    self.board.raise_item("admin", "contested", subject, stakes=3, post=target)
+                else:
+                    self.board.raise_item("admin", "conclusion", subject, stakes=2, post=target)
+            else:
+                self.ladder.compare(target)
         elif task["kind"] == "review":
             target = int(task["post"])
             post_id = self.board.post(
@@ -513,9 +571,16 @@ class Crew:
         return {"post": post_id, "status": status}
 
     def escalate(self, kind: str, subject: str, stakes: int, post: int) -> None:
-        """Raise a disputed conclusion for a second opinion of the helpers, or for the Admin when there are none."""
+        """Raise a disputed conclusion for a second opinion: of the helpers, of the local configuration that
+        earned their job, or of the Admin when there are no helpers.
+        """
+        if self.ladder.local():
+            self.ladder.queue(post, subject)  # the local holder of the job gives the second opinion
+            return
         tier = "helper" if self.config.of_kind("helper") is not None else "admin"
         self.board.raise_item(tier, kind, subject, stakes=stakes, post=post)
+        if tier == "helper":
+            self.ladder.queue(post, subject)  # its shadow, to earn the job
 
     def ask_review(self, task: dict[str, Any], conclusion: int) -> bool:
         """Queue a review of `conclusion`, and return whether the swarm has a reviewing role to do it."""
@@ -586,6 +651,16 @@ class Crew:
             threads.append(f"- #{thread['id']} [{thread['type']}] {thread['title']}: {about}")
         if threads:
             sections.append("Active threads:\n" + "\n".join(threads[:5]))
+        if self.reputation.spec(actor.name) is not None:
+            standing = self.reputation.standing(actor.name)
+            lines = [f"Your standing: {standing['level']}, score {standing['score']:g}."]
+            for event in self.reputation.penalties(actor.name):
+                lines.append(
+                    f"- [event {event['id']}] {event['kind']} by {event['actor']} ({event['delta']:g}): {event['reason'][:160]}"
+                )
+            if len(lines) > 1:
+                lines.insert(1, "Penalties you may appeal with the appeal tool, if you think them unfair:")
+            sections.append("\n".join(lines))
         others = []
         for other in board.tasks("working"):
             if other["id"] != task["id"]:
