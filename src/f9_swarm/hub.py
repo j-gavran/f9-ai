@@ -22,6 +22,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from f9_swarm.board import ADMIN_TYPES, MEMBER_TYPES, STAFF_TYPES, Board, BoardError
 from f9_swarm.config import Config, config_path, load_config
+from f9_swarm.crew import Crew
 from f9_swarm.hosts import Host, host_report, probe_all
 from f9_swarm.lease import LeaseTaken
 from f9_swarm.log import logger, setup_logging
@@ -56,7 +57,7 @@ def _ids(values: Any, name: str) -> list[int]:
 class Hub:
     """One swarm: its board, its powers, its lease and its meters."""
 
-    def __init__(self, config: Config, directory: Path) -> None:
+    def __init__(self, config: Config, directory: Path, config_file: Path) -> None:
         self.config = config
         self.settings = config.swarm
         self.directory = directory
@@ -71,6 +72,8 @@ class Hub:
         self._hosts_report: list[dict[str, Any]] = []
         self._stopping = threading.Event()
         self._last_meter = time.time()
+        self._last_lease = 0.0
+        self.crew = Crew(config, self.board, directory, config_file)
 
     # Callers.
 
@@ -139,6 +142,7 @@ class Hub:
         )
         if data.get("pin"):
             self.board.update_post(post_id, pinned=1)
+        self.crew.after_post(post_id)
         # What needs the Admin waits in its inbox.
         if kind == "blocker":
             self.board.raise_item("admin", "blocker", f"{actor.name}: {title}", stakes=3, post=post_id)
@@ -233,6 +237,7 @@ class Hub:
         self._last_meter = now
         states = probe_all(self.hosts)
         self._hosts_report = host_report(self.hosts, states)
+        self.crew.hosts_report = self._hosts_report
         for host, state in zip(self.hosts, states, strict=True):
             if state.error is not None:
                 continue
@@ -265,12 +270,15 @@ class Hub:
         return self._hosts_report
 
     def tick(self) -> None:
-        """Do the periodic work of the hub: renew the lease, meter, check the caps and the age."""
-        if self.lease is not None:
+        """Do one round of the hub: renew the lease, meter, check the caps and the age, and run the crew."""
+        if self.lease is not None and time.time() - self._last_lease >= 60:
             self.lease.renew(self.swarm)
+            self._last_lease = time.time()
         if time.time() - self._last_meter >= self.settings.meter_every:
             self.meter()
         self.check_caps()
+        self.crew.check()
+        self.crew.schedule()
         age_hours = (time.time() - float(self.board.get("created", str(time.time())))) / 3600
         if age_hours >= self.settings.max_hours:
             self.board.log("stop", "hub", "swarm", f"the swarm ran for its {self.settings.max_hours:g} hours")
@@ -288,8 +296,9 @@ class Hub:
         return self._stopping.is_set()
 
     def shutdown(self) -> None:
-        """Stop the swarm's servers, archive the board, give the lease up."""
+        """Stop the swarm's tasks and servers, archive the board, give the lease up."""
         self.board.set("status", "stopped")
+        self.crew.stop_all()
         for host in self.hosts:
             state = host.probe()
             for name, server in host.servers.items():
@@ -310,14 +319,19 @@ class Hub:
         """Serve the API and the website, and do the periodic work, until stopped."""
         if self.lease is not None:
             self.lease.acquire(self.swarm)
+            self._last_lease = time.time()
         self.board.set("status", "running")
+        self.crew.recover()
+        if not any(actor["rank"] != "admin" for actor in self.board.actors()):
+            for role, count in json.loads(self.board.get("roster", "{}")).items():
+                self.crew.spawn(role, int(count))
         server = HubServer(("127.0.0.1", 0), self)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         (self.directory / "hub.json").write_text(json.dumps({"pid": os.getpid(), "port": server.server_address[1]}))
         logger.info(f"Hub of {self.swarm} on port {server.server_address[1]}")
         try:
-            while not self._stopping.wait(min(self.settings.refresh * 5, 15.0)):
+            while not self._stopping.wait(self.settings.refresh):
                 try:
                     self.tick()
                 except Exception as e:  # noqa: BLE001  one failed probe or write must not stop the hub
@@ -372,6 +386,15 @@ def _route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str]
             return {**found, "posts": board.posts_by(parts[1]), "events": board.events(parts[1])}
         if parts == ["tasks"]:
             return board.tasks(query.get("status"))
+        if len(parts) == 2 and parts[0] == "tasks":
+            task = board.get_task(_int(parts[1], "task"))
+            if task is None:
+                raise NotFound(f"No task {parts[1]}.")
+            return task
+        if parts == ["me"]:
+            return board.actor(actor.name)
+        if parts == ["digest"]:
+            return {"text": hub.crew.digest(actor, query.get("task"))}
         if parts == ["log"]:
             return board.events()
         if parts == ["messages"]:
@@ -397,6 +420,20 @@ def _route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str]
             return {"id": hub.add_task(actor, data)}
         if parts == ["decide"]:
             return {"decisions": hub.decide(actor, data)}
+        if parts == ["heartbeat"]:
+            return hub.crew.heartbeat(actor, data)
+        if parts == ["report"]:
+            hub.powers.check(actor, "report")
+            return hub.crew.report(actor, data, hub.post)
+        if parts == ["agents"]:
+            hub.powers.check(actor, "spawn")
+            return {"agents": hub.crew.spawn(str(data.get("role", "")), _int(data.get("count", 1), "count"))}
+        if len(parts) == 3 and parts[0] == "tasks" and parts[2] == "cancel":
+            hub.powers.check(actor, "assign")
+            task_id = _int(parts[1], "task")
+            hub.board.update_task(task_id, status="cancelled")
+            hub.board.log("cancel", actor.name, "hub", str(data.get("reason") or f"Task #{task_id} cancelled"))
+            return {"cancelled": task_id}
         if parts == ["budget"]:
             hub.set_budget(actor, data)
             return hub.state()
@@ -480,7 +517,7 @@ def main(argv: list[str]) -> int:
     setup_logging(logging.INFO)
     directory = Path(argv[0])
     config = load_config(config_path(argv[1] if len(argv) > 1 else None))
-    hub = Hub(config, directory)
+    hub = Hub(config, directory, config_path(argv[1] if len(argv) > 1 else None).resolve())
     _stop_on_signal(hub)
     try:
         hub.run()

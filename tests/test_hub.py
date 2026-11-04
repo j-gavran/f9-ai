@@ -23,7 +23,7 @@ def running(swarm_config, monkeypatch):
     monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: HostState(error="no ssh in tests"))
     config = load_config(swarm_config)
     directory = swarm.create(config.swarm, "Find the NaN", swarm_config.parent, budget_usd=1.0, budget_gpu_hours=2.0)
-    hub = Hub(config, directory)
+    hub = Hub(config, directory, swarm_config)
     thread = threading.Thread(target=hub.run, daemon=True)
     thread.start()
     deadline = time.monotonic() + 5

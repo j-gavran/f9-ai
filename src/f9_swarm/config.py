@@ -13,23 +13,14 @@ from f9_swarm.claude import ClaudeConfig, ClaudeModel
 from f9_swarm.hosts import Host, HostConfig, LocalModel, ServerConfig
 from f9_swarm.monitor import MonitorConfig
 from f9_swarm.powers import PowersConfig
+from f9_swarm.roles import RoleConfig
 from f9_swarm.swarm import SwarmConfig
 from f9_swarm.tools import ToolsConfig
 
 DEFAULT_PATH = Path(__file__).resolve().parents[2] / "config.yaml"
 TOP_LEVEL_KEYS = {
-    "server",
-    "ssh",
-    "models",
-    "hosts",
-    "agent",
-    "tools",
-    "claude",
-    "monitor",
-    "swarm",
-    "powers",
-    "state_dir",
-}
+    "server", "ssh", "models", "hosts", "agent", "tools", "claude", "monitor", "swarm", "powers", "roles", "state_dir",
+}  # fmt: skip
 DEFAULT_STATE_DIR = "~/.local/state/f9-swarm"  # per user, the config may be shared
 DEFAULT_SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "GSSAPIAuthentication=yes", "-o", "ConnectTimeout=10"]
 BACKENDS: dict[str, type[LocalModel] | type[ClaudeModel]] = {"local": LocalModel, "claude": ClaudeModel}
@@ -50,6 +41,7 @@ class Config:
     monitor: MonitorConfig
     swarm: SwarmConfig
     powers: PowersConfig
+    roles: dict[str, RoleConfig]
     state_dir: Path
 
     def model(self, name: str) -> Model:
@@ -177,6 +169,16 @@ def load_config(path: Path) -> Config:
     for name in swarm.skip_hosts:
         if name not in names:
             raise ValueError(f"swarm.skip_hosts names {name}, which is not in hosts.")
+    roles = {}
+    for name, entry in _mapping(data.get("roles"), "roles").items():
+        role = _build(RoleConfig, {**_mapping(entry, f"roles.{name}"), "name": name}, f"roles.{name}")
+        for model in role.models:
+            if model not in models:
+                raise ValueError(f"roles.{name}.models names {model}, which is not in models.")
+        roles[str(name)] = role
+    for name in swarm.roster:
+        if name not in roles:
+            raise ValueError(f"swarm.roster names {name}, which is not in roles.")
     return Config(
         hosts=hosts,
         models=models,
@@ -187,5 +189,6 @@ def load_config(path: Path) -> Config:
         monitor=_build(MonitorConfig, _mapping(data.get("monitor"), "monitor"), "monitor"),
         swarm=swarm,
         powers=_build(PowersConfig, _mapping(data.get("powers"), "powers"), "powers"),
+        roles=roles,
         state_dir=state_dir,
     )

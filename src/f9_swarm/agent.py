@@ -70,11 +70,14 @@ class AgentConfig:
             raise ValueError(f"agent.compact_at must be in (0, 1], got {self.compact_at}.")
 
 
-def system_prompt(workdir: Path, mode: str) -> str:
-    """Return the system prompt for a run in `workdir` with permission `mode`."""
+def system_prompt(workdir: Path, mode: str, preamble: str = DELEGATED, finishing: str = REPORT) -> str:
+    """Return the system prompt for a run in `workdir` with permission `mode`.
+
+    `preamble` says who the agent works for, and `finishing` how it ends its work.
+    """
     tools = MODE_TOOLS[mode]
     tools_line = f"Tools available: {', '.join(tools)}." if tools else "No tools."
-    return f"""{DELEGATED}
+    return f"""{preamble}
 
 Environment
 - Machine: {socket.gethostname()} (Linux). Date: {dt.datetime.now().astimezone():%Y-%m-%d}.
@@ -91,7 +94,7 @@ How to work
 - If you can run commands, verify your work (run the code or the tests) before finishing.
 
 Finishing
-{REPORT}"""
+{finishing}"""
 
 
 def compact(messages: list[dict[str, Any]], keep_recent: int = KEEP_RECENT) -> int:

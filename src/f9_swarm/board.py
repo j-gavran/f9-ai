@@ -25,14 +25,16 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS actors (
     name TEXT PRIMARY KEY, rank TEXT NOT NULL, role TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '',
-    token TEXT UNIQUE NOT NULL, status TEXT NOT NULL DEFAULT 'active', created REAL NOT NULL, expires REAL
+    token TEXT UNIQUE NOT NULL, status TEXT NOT NULL DEFAULT 'active', created REAL NOT NULL, expires REAL,
+    task INTEGER, seen_message INTEGER NOT NULL DEFAULT 0, seen_post INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS posts (
     id INTEGER PRIMARY KEY, author TEXT NOT NULL, type TEXT NOT NULL, title TEXT NOT NULL,
     body TEXT NOT NULL DEFAULT '', thread INTEGER, parent INTEGER, refs TEXT NOT NULL DEFAULT '[]',
     disputes TEXT NOT NULL DEFAULT '[]', task INTEGER, subforum TEXT NOT NULL DEFAULT '',
     state TEXT NOT NULL DEFAULT 'visible', verdict TEXT NOT NULL DEFAULT '', review TEXT NOT NULL DEFAULT '',
-    pinned INTEGER NOT NULL DEFAULT 0, locked INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL
+    pinned INTEGER NOT NULL DEFAULT 0, locked INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL,
+    summary TEXT NOT NULL DEFAULT '', summarized INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS posts_thread ON posts(thread);
 CREATE VIRTUAL TABLE IF NOT EXISTS posts_fts USING fts5(title, body, content='posts', content_rowid='id');
@@ -47,7 +49,10 @@ CREATE TABLE IF NOT EXISTS tasks (
     id INTEGER PRIMARY KEY, title TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', role TEXT NOT NULL DEFAULT '',
     priority INTEGER NOT NULL DEFAULT 2, status TEXT NOT NULL DEFAULT 'open', assignee TEXT,
     created_by TEXT NOT NULL, parent INTEGER, subforum TEXT NOT NULL DEFAULT '', run TEXT, result INTEGER,
-    created REAL NOT NULL, updated REAL NOT NULL
+    created REAL NOT NULL, updated REAL NOT NULL, kind TEXT NOT NULL DEFAULT 'work', post INTEGER,
+    model TEXT NOT NULL DEFAULT '', started REAL, heartbeat REAL, turns INTEGER NOT NULL DEFAULT 0,
+    tokens INTEGER NOT NULL DEFAULT 0, usd REAL NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0,
+    calls TEXT NOT NULL DEFAULT '[]', warned INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY, kind TEXT NOT NULL, actor TEXT NOT NULL, subject TEXT NOT NULL,
@@ -78,8 +83,8 @@ def _row(row: sqlite3.Row | None) -> dict[str, Any] | None:
     if row is None:
         return None
     data = dict(row)
-    for key in ("refs", "disputes"):
-        if key in data:
+    for key in ("refs", "disputes", "calls"):
+        if isinstance(data.get(key), str):  # JSON lists; `calls` is also the count of calls in the meters
             data[key] = json.loads(data[key])
     return data
 
@@ -172,7 +177,53 @@ class Board:
 
     def actor(self, name: str) -> dict[str, Any] | None:
         """Return the actor called `name`, without its token."""
-        return self._one("SELECT name, rank, role, model, status, created, expires FROM actors WHERE name = ?", name)
+        return self._one(
+            "SELECT name, rank, role, model, status, created, expires, task FROM actors WHERE name = ?", name
+        )
+
+    def token(self, name: str) -> str:
+        """Return the token of actor `name`, which the hub hands to the process it starts for it."""
+        row = self._one("SELECT token FROM actors WHERE name = ?", name)
+        if row is None:
+            raise BoardError(f"There is no actor called {name}.")
+        return str(row["token"])
+
+    def set_task(self, name: str, task: int | None) -> None:
+        """Record the task actor `name` works on, None when it is idle."""
+        with self._write() as db:
+            db.execute("UPDATE actors SET task = ? WHERE name = ?", (task, name))
+
+    def news(self, name: str) -> list[str]:
+        """Return what `name` has not seen yet, as lines: messages to it or to all, and posts that mention it."""
+        actor = self._one("SELECT seen_message, seen_post FROM actors WHERE name = ?", name)
+        if actor is None:
+            return []
+        messages = self._all(
+            "SELECT * FROM messages WHERE id > ? AND sender != ? AND (recipient = ? OR recipient = 'all') ORDER BY id",
+            actor["seen_message"],
+            name,
+            name,
+        )
+        mentions = self._all(
+            "SELECT * FROM posts WHERE id > ? AND author != ? AND state = 'visible' AND (title LIKE ? OR body LIKE ?) ORDER BY id",
+            actor["seen_post"],
+            name,
+            f"%@{name}%",
+            f"%@{name}%",
+        )
+        lines = []
+        for message in messages:
+            to = " (to all)" if message["recipient"] == "all" else ""
+            lines.append(f"[message from {message['sender']}{to}] {message['body']}")
+        for post in mentions:
+            lines.append(f"[{post['author']} mentions you in #{post['id']}] {post['title']}")
+        last_post = self._one("SELECT MAX(id) AS id FROM posts")
+        with self._write() as db:
+            db.execute(
+                "UPDATE actors SET seen_message = COALESCE((SELECT MAX(id) FROM messages), 0), seen_post = ? WHERE name = ?",
+                ((last_post or {}).get("id") or 0, name),
+            )
+        return lines
 
     def actor_by_token(self, token: str) -> dict[str, Any] | None:
         """Return the actor whose token is `token`, unless the token expired."""
@@ -184,7 +235,7 @@ class Board:
     def actors(self) -> list[dict[str, Any]]:
         """Return every actor but the viewer, without tokens."""
         return self._all(
-            "SELECT name, rank, role, model, status, created, expires FROM actors WHERE rank != 'viewer' ORDER BY created"
+            "SELECT name, rank, role, model, status, created, expires, task FROM actors WHERE rank != 'viewer' ORDER BY created"
         )
 
     def set_status(self, name: str, status: str) -> None:
@@ -246,7 +297,7 @@ class Board:
 
     def update_post(self, post_id: int, **fields: Any) -> None:
         """Change fields of post `post_id`: state, verdict, pinned or locked."""
-        allowed = {"state", "verdict", "pinned", "locked"}
+        allowed = {"state", "verdict", "pinned", "locked", "summary", "summarized"}
         if not fields or set(fields) - allowed:
             raise BoardError(f"Only {', '.join(sorted(allowed))} of a post can change.")
         assignments = ", ".join(f"{name} = ?" for name in fields)
@@ -282,8 +333,11 @@ class Board:
         """  # noqa: S608  where is built from fixed text
         return self._all(query, *args, limit)
 
-    def search(self, query: str, limit: int = 20) -> list[dict[str, Any]]:
-        """Return the visible posts that match `query`, best first. Words are matched as prefixes."""
+    def search(self, query: str, limit: int = 20, any_word: bool = False) -> list[dict[str, Any]]:
+        """Return the visible posts that match `query`, best first, with every word or, if `any_word`, any of them.
+
+        Words are matched as prefixes.
+        """
         words = []
         for word in query.split():
             word = "".join(c for c in word if c.isalnum())
@@ -294,7 +348,7 @@ class Board:
         return self._all(
             "SELECT p.* FROM posts_fts f JOIN posts p ON p.id = f.rowid WHERE posts_fts MATCH ? AND p.state = 'visible'"
             " ORDER BY bm25(posts_fts) LIMIT ?",
-            " ".join(words),
+            (" OR " if any_word else " ").join(words),
             limit,
         )
 
@@ -344,8 +398,10 @@ class Board:
         assignee: str | None = None,
         parent: int | None = None,
         subforum: str = "",
+        kind: str = "work",
+        post: int | None = None,
     ) -> int:
-        """Add a task and return its id."""
+        """Add a task and return its id. A review or summary task is about `post`."""
         title = " ".join(title.split())
         if not title:
             raise BoardError("A task needs a title.")
@@ -355,9 +411,9 @@ class Board:
         status = "assigned" if assignee else "open"
         with self._write() as db:
             cursor = db.execute(
-                "INSERT INTO tasks (title, detail, role, priority, status, assignee, created_by, parent, subforum, created, updated)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (title, detail, role, priority, status, assignee, created_by, parent, subforum, now, now),
+                "INSERT INTO tasks (title, detail, role, priority, status, assignee, created_by, parent, subforum, created,"
+                " updated, kind, post) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (title, detail, role, priority, status, assignee, created_by, parent, subforum, now, now, kind, post),
             )
         return int(cursor.lastrowid or 0)
 
@@ -366,8 +422,13 @@ class Board:
         return self._one("SELECT * FROM tasks WHERE id = ?", task_id)
 
     def update_task(self, task_id: int, **fields: Any) -> None:
-        """Change fields of task `task_id`: status, assignee, run or result."""
-        allowed = {"status", "assignee", "run", "result"}
+        """Change fields of task `task_id`, such as its status, assignee or progress."""
+        allowed = {
+            "status", "assignee", "run", "result", "model", "started", "heartbeat", "turns", "tokens", "usd",
+            "attempts", "calls", "warned",
+        }  # fmt: skip
+        if "calls" in fields:
+            fields["calls"] = json.dumps(fields["calls"])
         if not fields or set(fields) - allowed:
             raise BoardError(f"Only {', '.join(sorted(allowed))} of a task can change.")
         if "status" in fields and fields["status"] not in TASK_STATES:
