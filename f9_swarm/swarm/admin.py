@@ -37,6 +37,7 @@ Each wake starts fresh: you remember only your notes, which are in the briefing.
 the board only where a decision needs it.
 
 How to decide
+- A user item is a comment of the user on the board: read it first, and act on it.
 - Accept a conclusion when its evidence holds: a reviewer endorsed it and nothing on the board contradicts it. \
 Reject it with what is wrong. When a reviewer challenged or flagged it, read its thread first, and add a task to \
 check it when you cannot tell.

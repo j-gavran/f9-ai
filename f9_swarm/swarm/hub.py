@@ -38,7 +38,13 @@ from f9_swarm.web.monitor import RUN_ID, run_events
 
 SITE = Path(__file__).resolve().parents[1] / "web" / "site.html"
 LOGO = Path(__file__).resolve().parents[2] / "docs" / "images" / "f9swarm_emblem.png"
-TYPES_OF_RANK = {"admin": ADMIN_TYPES, "staff": STAFF_TYPES, "lead": STAFF_TYPES}  # others post member types
+TYPES_OF_RANK = {
+    "admin": ADMIN_TYPES,
+    "staff": STAFF_TYPES,
+    "lead": STAFF_TYPES,
+    "user": ("question", "finding", "guidance"),
+}
+READERS = ("admin", "viewer", "user")  # who reads the whole board: the Admin's inbox, every message
 EVENT_OF_VERDICT = {"accepted": "accept", "rejected": "reject"}
 PHASES = ("wide", "narrow")
 MENTION = re.compile(r"(?<![\w@])@admin\b")
@@ -123,7 +129,7 @@ class Hub:
             "budget_gpu_hours": float(board.get("budget_gpu_hours", "0")),
             "spend": spend,
             "tasks": tasks,
-            "agents": len(board.actors()) - 1,  # the Admin is not counted
+            "agents": len([found for found in board.actors() if found["rank"] not in ("admin", "user", "helper")]),
             "inbox": len(board.inbox("admin")),
             "phase": board.get("phase") or "wide",
             "subforums": self.crew.subforums(),
@@ -173,8 +179,10 @@ class Hub:
             if not self.board.has_event("cited", actor.name, cited["author"], ref):
                 reason = f"{actor.name} built on #{ref} in #{post_id}."
                 self.reputation.apply("cited", actor.name, cited["author"], reason, post=ref)
-        # What needs the Admin waits in its inbox.
-        if kind == "blocker":
+        # What needs the Admin waits in its inbox, the user's comments first of all.
+        if actor.rank == "user":
+            self.board.raise_item("admin", "user", f"{actor.name}, the user: {title}", stakes=3, post=post_id)
+        elif kind == "blocker":
             self.board.raise_item("admin", "blocker", f"{actor.name}: {title}", stakes=3, post=post_id)
         elif kind == "conclusion" and actor.rank != "admin" and data.get("task") is None:
             # The conclusion of a task reaches the Admin with its review, see `Crew.report`.
@@ -695,7 +703,7 @@ class Hub:
             self._last_lease = time.time()
         self.board.set("status", "running")
         self.crew.recover()
-        if not any(actor["rank"] != "admin" for actor in self.board.actors()):
+        if not any(actor["rank"] not in ("admin", "user") for actor in self.board.actors()):  # a first start
             for agent in self.config.crew.values():
                 if agent.kind in TASK_KINDS:  # the Admin and the helpers take no tasks
                     self.crew.enlist(agent)
@@ -741,7 +749,7 @@ def _route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str]
         if parts == ["threads"]:
             return board.threads(query.get("subforum"))
         if len(parts) == 2 and parts[0] == "threads":
-            pending = actor.rank in ("admin", "viewer", "staff")
+            pending = actor.rank in (*READERS, "staff")
             posts = board.thread(_int(parts[1], "thread"), pending=pending)
             if not posts:
                 raise NotFound(f"No thread {parts[1]}.")
@@ -784,15 +792,15 @@ def _route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str]
         if parts == ["log"]:
             return board.events()
         if parts == ["messages"]:
-            if actor.rank in ("admin", "viewer") or hub.powers.allows(actor, "read_messages"):
+            if actor.rank in READERS or hub.powers.allows(actor, "read_messages"):
                 return board.messages(query.get("with"))
             return board.messages(actor.name)
         if parts == ["inbox"]:
-            if actor.rank not in ("admin", "viewer"):
+            if actor.rank not in READERS:
                 raise Forbidden("Only the Admin reads its inbox.")
             return board.inbox(query.get("tier"))
         if parts == ["admin"]:
-            if actor.rank not in ("admin", "viewer"):
+            if actor.rank not in READERS:
                 raise Forbidden("Only the Admin and the viewer read the Admin's briefing.")
             return hub.admin()
         if len(parts) == 2 and parts[0] == "read":
@@ -801,7 +809,7 @@ def _route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str]
             if post is None:
                 raise NotFound(f"No post {parts[1]}.")
             root = int(post["thread"])
-            posts = board.thread(root, pending=actor.rank in ("admin", "viewer", "staff"))
+            posts = board.thread(root, pending=actor.rank in (*READERS, "staff"))
             if not board.closed(root):
                 return {"closed": False, "summary": "", "posts": posts}
             kept = [item for item in posts if item["id"] in (root, post["id"]) or item["type"] == "decision"]

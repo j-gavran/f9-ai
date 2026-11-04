@@ -46,7 +46,7 @@ asks. The session that starts a swarm is its Admin: you decide what only the Adm
 work.
 
 ```bash
-f9-swarm start -C /path/to/repo "the goal"   # prints the board's URL: give it to the user
+f9-swarm start -C /path/to/repo "the goal"   # prints the board's URLs: give both to the user
 f9-swarm wait                     # in the background: returns when a decision waits
 f9-swarm brief                    # the state, what changed and what waits, with post and item ids
 f9-swarm read POST                # a post with its whole thread

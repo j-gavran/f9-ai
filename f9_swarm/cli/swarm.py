@@ -262,6 +262,10 @@ def board(args: argparse.Namespace, config: Config, directory: Path) -> int:
     port = HubClient.admin(directory).port
     token = (directory / "viewer.token").read_text().strip()
     _print(f"Board: http://127.0.0.1:{port}/?token={token}")
+    mine = directory / "user.token"
+    if mine.is_file():
+        url = f"http://127.0.0.1:{port}/?token={mine.read_text().strip()}"
+        _print(f"To comment on posts too: {url} (keep it to yourself: it posts as you)")
     _print(f"From another machine: ssh -L {port}:127.0.0.1:{port} {socket.gethostname()}, then open the URL.")
     return 0
 
@@ -304,7 +308,7 @@ def act(args: argparse.Namespace, config: Config, directory: Path) -> int:
         for task in client.get("/api/tasks"):
             tasks[task["id"]] = task
         for agent in client.get("/api/agents"):
-            if agent["rank"] == "admin":
+            if agent["rank"] in ("admin", "user"):
                 continue
             doing = "idle"
             task = tasks.get(agent["task"])

@@ -13,6 +13,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import yaml
+
 from f9_swarm.swarm.board import Board
 from f9_swarm.swarm.lease import Lease
 
@@ -147,6 +149,16 @@ def create(
             token_file = directory / f"{name}.token"
             token_file.write_text(board.add_actor(name, rank))
             token_file.chmod(0o600)
+        # The owner comments on the board under their own name, unless an agent of the crew has it.
+        names = set()
+        if crew is not None:
+            for entry in (yaml.safe_load(crew.read_text()) or {}).get("agents") or []:
+                if isinstance(entry, dict):
+                    names.add(str(entry.get("name")))
+        user = getpass.getuser() if getpass.getuser() not in names else "user"
+        token_file = directory / "user.token"
+        token_file.write_text(board.add_actor(user, "user"))
+        token_file.chmod(0o600)
     finally:
         board.close()
     if crew is not None:
