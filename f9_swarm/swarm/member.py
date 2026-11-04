@@ -24,7 +24,7 @@ from f9_swarm.config import Config, load_config
 from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm.client import HubClient
 from f9_swarm.swarm.roles import RoleConfig
-from f9_swarm.swarm.tools import SPECS, SwarmTools, render
+from f9_swarm.swarm.tools import SPECS, TITLES, SwarmTools, render
 
 FINISHING = """Finish with the report tool (on Claude Code: mcp__swarm__report), then reply with one line and no \
 tool call. A report that is not true costs you: never claim you ran, tested or checked something you did not."""
@@ -222,12 +222,11 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
     model = config.model(model_name)
     if isinstance(model, ClaudeModel):
         final = claude_session(config, role, model, directory, client, task, run, store, beat, prompt)
-        if client.get(f"/api/tasks/{task_id}")["status"] != "working":
-            tools.reported = 0  # it reported through the MCP server of the board
     else:
         chat = connect(config, role, model_name, run, store)
         final = Agent(run, chat, tools, store, settings, before_turn=beat).execute()
-    if tools.reported is None:
+    # A Claude session reports through the MCP server of the board, and a cancelled task reports nothing.
+    if tools.reported is None and client.get(f"/api/tasks/{task_id}")["status"] == "working":
         # The model ended without the report tool: its last reply is the report.
         title = next((line for line in final.splitlines() if line.strip()), "Report").strip()[:100]
         if task["kind"] == "work":
@@ -240,7 +239,7 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
                 "body": final[: config.swarm.body_chars],
             }
         else:
-            fields = {"outcome": "done", "title": "Summary", "body": final[:500]}
+            fields = {"outcome": "done", "title": TITLES[task["kind"]], "body": final[: config.swarm.body_chars]}
         line = committed()
         if line:
             fields["body"] = f"{fields['body']}\n\n{line}".strip()

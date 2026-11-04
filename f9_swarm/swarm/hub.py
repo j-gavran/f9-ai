@@ -24,6 +24,7 @@ from f9_swarm.agents.runs import RunStore
 from f9_swarm.compute.hosts import Host, host_report, probe_all
 from f9_swarm.config import Config, config_path, load_config
 from f9_swarm.log import logger, setup_logging
+from f9_swarm.swarm.admin import AdminDesk, briefing
 from f9_swarm.swarm.board import ADMIN_TYPES, MEMBER_TYPES, STAFF_TYPES, Board, BoardError
 from f9_swarm.swarm.crew import Crew
 from f9_swarm.swarm.lease import LeaseTaken
@@ -35,6 +36,7 @@ LOGO = Path(__file__).resolve().parents[2] / "docs" / "images" / "f9swarm_emblem
 TYPES_OF_RANK = {"admin": ADMIN_TYPES, "staff": STAFF_TYPES, "lead": STAFF_TYPES}  # others post member types
 EVENT_OF_VERDICT = {"accepted": "accept", "rejected": "reject"}
 MENTION = re.compile(r"(?<![\w@])@admin\b")
+WAKE_TIMEOUT = 120.0  # seconds a stopping hub waits for the Admin's wake to end
 
 
 class NotFound(Exception):
@@ -76,6 +78,7 @@ class Hub:
         self._last_meter = time.time()
         self._last_lease = 0.0
         self.crew = Crew(config, self.board, directory, config_file)
+        self.desk = AdminDesk(config, self.board, directory, self.crew)
 
     # Callers.
 
@@ -148,7 +151,8 @@ class Hub:
         # What needs the Admin waits in its inbox.
         if kind == "blocker":
             self.board.raise_item("admin", "blocker", f"{actor.name}: {title}", stakes=3, post=post_id)
-        elif kind == "conclusion" and actor.rank != "admin":
+        elif kind == "conclusion" and actor.rank != "admin" and data.get("task") is None:
+            # The conclusion of a task reaches the Admin with its review, see `Crew.report`.
             self.board.raise_item("admin", "conclusion", f"{actor.name}: {title}", stakes=2, post=post_id)
         elif MENTION.search(f"{title} {body}") and actor.rank != "admin":
             self.board.raise_item("admin", "mention", f"{actor.name}: {title}", stakes=2, post=post_id)
@@ -249,6 +253,34 @@ class Hub:
         self.board.log("mute", actor.name, name, f"{reason} ({minutes} min)")
         return {"agent": name, "minutes": minutes}
 
+    def close_item(self, actor: Actor, item: int, note: str) -> None:
+        """Close an open item of the Admin's inbox, with a note of what was done about it."""
+        if actor.rank != "admin":
+            raise Forbidden("Only the Admin closes the items of its inbox.")
+        if not note.strip():
+            raise BoardError("Closing an item needs a note.")
+        if not any(open_item["id"] == item for open_item in self.board.inbox()):
+            raise NotFound(f"No open inbox item {item}.")
+        self.board.resolve(item, note.strip())
+
+    def set_notes(self, actor: Actor, text: str) -> None:
+        """Replace the Admin's notes for its next wake."""
+        if actor.rank != "admin":
+            raise Forbidden("Only the Admin keeps notes.")
+        if len(text) > self.settings.body_chars:
+            raise BoardError(f"The notes have {len(text)} characters, the limit is {self.settings.body_chars}.")
+        self.board.set("admin_notes", text.strip())
+
+    def admin(self) -> dict[str, Any]:
+        """Return who plays the Admin, whether it is awake, its last wake and the briefing it would get now."""
+        last = self.board.get("last_wake")
+        return {
+            "mode": self.desk.mode(),
+            "awake": self.desk.awake,
+            "last_wake": json.loads(last) if last else None,
+            "briefing": briefing(self.board, self.settings.admin_items),
+        }
+
     def set_budget(self, actor: Actor, data: dict[str, Any]) -> None:
         """Change the caps of the session's spend."""
         self.powers.check(actor, "reallocate")
@@ -315,6 +347,7 @@ class Hub:
             self.board.log("unmute", "hub", name, "The mute ran out.")
         self.crew.check()
         self.crew.schedule()
+        self.desk.tick()
         age_hours = (time.time() - float(self.board.get("created", str(time.time())))) / 3600
         if age_hours >= self.settings.max_hours:
             self.board.log("stop", "hub", "swarm", f"the swarm ran for its {self.settings.max_hours:g} hours")
@@ -335,6 +368,7 @@ class Hub:
         """Stop the swarm's tasks and servers, archive the board, give the lease up."""
         self.board.set("status", "stopped")
         self.crew.stop_all()
+        self.desk.join(WAKE_TIMEOUT)  # its usage goes on the board before the board closes
         for host in self.hosts:
             state = host.probe()
             for name, server in host.servers.items():
@@ -448,6 +482,10 @@ def _route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str]
             if actor.rank not in ("admin", "viewer"):
                 raise Forbidden("Only the Admin reads its inbox.")
             return board.inbox(query.get("tier"))
+        if parts == ["admin"]:
+            if actor.rank not in ("admin", "viewer"):
+                raise Forbidden("Only the Admin and the viewer read the Admin's briefing.")
+            return hub.admin()
         if parts == ["spend"]:
             return board.spend()
         if parts == ["hosts"]:
@@ -490,9 +528,14 @@ def _route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str]
         if len(parts) == 3 and parts[0] == "tasks" and parts[2] == "cancel":
             hub.powers.check(actor, "assign")
             task_id = _int(parts[1], "task")
-            hub.board.update_task(task_id, status="cancelled")
-            hub.board.log("cancel", actor.name, "hub", str(data.get("reason") or f"Task #{task_id} cancelled"))
+            hub.crew.cancel(task_id, actor.name, str(data.get("reason", "")))
             return {"cancelled": task_id}
+        if len(parts) == 3 and parts[0] == "inbox" and parts[2] == "close":
+            hub.close_item(actor, _int(parts[1], "item"), str(data.get("note", "")))
+            return {"closed": _int(parts[1], "item")}
+        if parts == ["notes"]:
+            hub.set_notes(actor, str(data.get("text", "")))
+            return {"saved": True}
         if parts == ["budget"]:
             hub.set_budget(actor, data)
             return hub.state()

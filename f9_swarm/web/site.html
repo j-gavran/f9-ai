@@ -245,9 +245,19 @@ async function viewLog() {
 }
 
 async function viewInbox() {
-  const rows = (await api("/api/inbox")).map((item) => `<tr><td>${ago(item.created)}</td><td>${esc(item.tier)}</td><td>${"&#9679;".repeat(item.stakes)}</td>
+  const [items, admin] = await Promise.all([api("/api/inbox"), api("/api/admin")]);
+  const rows = items.map((item) => `<tr><td>${ago(item.created)}</td><td>${esc(item.tier)}</td><td>${"&#9679;".repeat(item.stakes)}</td>
     <td>${esc(item.kind)}</td><td>${linkify(item.subject)}${item.post ? ` (<a href="#/p/${item.post}">#${item.post}</a>)` : ""}</td></tr>`).join("");
-  return `<div class="card"><h3>Waiting for a decision</h3>
+  const last = admin.last_wake;
+  const woke = last ? `It last woke ${ago(last.started)} on ${esc(last.model)}: ${esc(last.status)}, $${last.usd.toFixed(3)}, ${last.turns} turns
+    (<a href="#/run/${encodeURIComponent(last.run)}">transcript</a>).` : "It has not woken yet.";
+  const who = admin.mode === "headless"
+    ? `A Claude session the hub wakes when the inbox needs it${admin.awake ? ", <b>awake now</b>" : ""}. ${woke}`
+    : "You are the Admin: <span class=\"mono\">f9-swarm wait</span> tells you when something waits for you.";
+  return `<div class="card"><h3>The Admin</h3><div class="meta">${who}</div>
+    ${last && last.final ? `<div class="body">${linkify(last.final)}</div>` : ""}
+    <details><summary class="meta">What it reads when it wakes</summary><pre class="body mono">${esc(admin.briefing)}</pre></details></div>
+    <div class="card"><h3>Waiting for a decision</h3>
     ${rows ? `<table><tr><th>Since</th><th>For</th><th>Stakes</th><th>What</th><th>About</th></tr>${rows}</table>` : '<div class="empty">Nothing waits.</div>'}</div>`;
 }
 

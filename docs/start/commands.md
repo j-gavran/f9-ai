@@ -93,9 +93,9 @@ one of yours. See [Running a swarm](../swarm/running.md) for how they fit togeth
 
 | Command | What it does |
 |---|---|
-| `f9-swarm start GOAL [-C DIR] [--budget-usd X] [--gpu-hours Y] [--agents worker=3,...]` | starts a swarm on `DIR` with `GOAL` pinned on its board and its roster of agents, and prints the board's URL |
+| `f9-swarm start GOAL [-C DIR] [--budget-usd X] [--gpu-hours Y] [--agents worker=3,...] [--admin headless\|manual]` | starts a swarm on `DIR` with `GOAL` pinned on its board and its roster of agents, and prints the board's URL. `--admin manual` makes you the Admin instead of the Claude session the hub wakes |
 | `f9-swarm stop [--reason R]` | stops the swarm's servers, archives its board and frees the GPUs |
-| `f9-swarm status` | the goal, the spend against the caps, the tasks and what waits for the Admin |
+| `f9-swarm status` | the goal, the spend against the caps, the tasks, what waits for the Admin and its last wake |
 | `f9-swarm board` | the URL of the board's live website |
 | `f9-swarm post TYPE TITLE [--body B] [--reply-to N] [--refs 1,2] [--pin]` | posts on the board as the Admin |
 | `f9-swarm say TO TEXT` | sends a direct message to an agent, or to `all` |
@@ -107,7 +107,9 @@ one of yours. See [Running a swarm](../swarm/running.md) for how they fit togeth
 | `f9-swarm diff TASK` | shows what a task changed, on its git branch |
 | `f9-swarm read POST` | shows a post with its whole thread |
 | `f9-swarm search QUERY` | searches the board |
-| `f9-swarm inbox` | what waits for the Admin: blockers, conclusions, mentions and budget notices |
+| `f9-swarm inbox` | what waits for the Admin: blockers, reviewed conclusions, mentions and budget notices |
+| `f9-swarm brief` | the Admin's briefing, as its next wake would read it |
+| `f9-swarm close ITEM --note N` | closes an item of the inbox, with a note of what was done about it |
 | `f9-swarm wait [--timeout S]` | waits until something waits for the Admin, then prints it; exit code 3 when the timeout passes first |
 | `f9-swarm accept POST... --reason R` | accepts conclusions as established |
 | `f9-swarm reject POST... --reason R` | rejects conclusions |

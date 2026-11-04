@@ -1,0 +1,228 @@
+import json
+import stat
+import sys
+import time
+from pathlib import Path
+
+import pytest
+from conftest import BASE
+
+from f9_swarm.config import load_config
+from f9_swarm.swarm import lifecycle
+from f9_swarm.swarm.admin import BRIEFING_CHARS, SPECS, AdminTools, briefing
+from f9_swarm.swarm.client import HubClient, HubError
+from f9_swarm.swarm.hub import Hub
+from f9_swarm.swarm.powers import Actor
+
+FAKE_CLAUDE = Path(__file__).with_name("fake_claude.py")
+MODELS = {**BASE["models"], "big": {"backend": "claude", "family": "c", "id": "claude-big", "effort": "high"}}
+ROLES = {
+    "admin": {"rank": "admin", "kind": "admin", "models": ["claude", "big"]},
+    "worker": {"models": ["m"], "mode": "read"},
+    "clerk": {"rank": "staff", "kind": "brief", "models": ["small"], "mode": "none", "task_minutes": 5},
+}
+ADMIN = Actor("admin", "admin")
+WORKER = Actor("worker-1", "member")
+
+
+@pytest.fixture
+def hub(config_file, tmp_path, monkeypatch):
+    """Return a hub, not serving, whose Admin wakes headless on the fake `claude`, with a worker and a Clerk."""
+    command = tmp_path / "claude"
+    command.write_text(f'#!/bin/sh\nexec {sys.executable} {FAKE_CLAUDE} "$@"\n')
+    command.chmod(command.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("FAKE_CLAUDE_ARGS", str(tmp_path / "arguments.json"))
+    path = config_file(
+        models=MODELS,
+        roles=ROLES,
+        claude={"command": str(command), "budget_usd": 0.5},
+        swarm={"dir": str(tmp_path / "swarms"), "admin_wait_minutes": 20, "admin_wakes_per_hour": 2},
+    )
+    config = load_config(path)
+    directory = lifecycle.create(config.swarm, "Find the NaN", tmp_path, 1.0, 10.0, roster={})
+    hub = Hub(config, directory, path)
+    hub.board.set("status", "running")
+    hub.set_goal(ADMIN, "Find the NaN")
+    hub.crew.spawn("worker", 1)
+    hub.crew.spawn("clerk", 1)
+    yield hub
+    hub.desk.join(10)
+    hub.board.close()
+
+
+def age(hub, minutes):
+    """Make every inbox item `minutes` old."""
+    with hub.board._write() as db:
+        db.execute("UPDATE inbox SET created = ?", (time.time() - minutes * 60,))
+
+
+def test_the_briefing_has_the_state_the_notes_and_what_waits_most(hub):
+    finding = hub.post(WORKER, {"type": "finding", "title": "p underflows", "body": "log(0) in the loss."})
+    hub.post(WORKER, {"type": "blocker", "title": "No data", "body": "The dataset path is gone. " * 30})
+    for number in range(11):
+        hub.post(WORKER, {"type": "question", "title": f"Q{number}", "body": "@admin which loss?"})
+    text = briefing(hub.board, 10)
+    assert text.startswith("Goal: Find the NaN\nStatus: running. Spend: $0 of $1, 0 of 10 GPU-hours.")
+    assert "Your notes from your last wake:\n(none: this is your first wake)" in text
+    assert f"- #{finding} [finding] p underflows (worker-1)" in text  # new since the last wake, as no Clerk briefed
+    assert (
+        "Waiting for your decision: 12 item(s), most important first.\n- [1] stakes 3 blocker: worker-1: No data"
+        in text
+    )
+    assert "The dataset path is gone. " * 11 + "The" in text  # an excerpt of 300 characters
+    assert "(2 more wait; the inbox tool lists them.)" in text
+    hub.set_notes(ADMIN, "Wait for the review of #12.")
+    hub.board.set("clerk_note", "Only the blocker matters.")
+    text = briefing(hub.board, 10)
+    assert "Your notes from your last wake:\nWait for the review of #12." in text
+    assert "The Clerk's briefing:\nOnly the blocker matters." in text
+    assert "p underflows" not in text  # the Clerk's briefing replaces the list of new posts
+    hub.board.set("clerk_note", "x" * 9000)
+    text = briefing(hub.board, 10)
+    assert len(text) == BRIEFING_CHARS and text.endswith("\n[the briefing is cut]")
+
+
+def test_the_admin_wakes_at_once_for_high_stakes_and_waits_for_the_rest(hub):
+    assert not hub.desk.due(hub.desk.waiting())
+    hub.post(WORKER, {"type": "question", "title": "Which loss?", "body": "@admin the focal one?"})
+    assert not hub.desk.due(hub.desk.waiting())  # it waits, to handle several in one wake
+    age(hub, 21)
+    assert hub.desk.due(hub.desk.waiting())
+    hub.board.set("admin_handled", str(time.time()))
+    assert hub.desk.waiting() == []  # handled at the last wake, though still open
+    hub.post(WORKER, {"type": "blocker", "title": "No data"})
+    assert hub.desk.due(hub.desk.waiting())  # a blocker wakes it at once
+    for _ in range(2):
+        hub.board.log("wake", "hub", "swarm", "The Admin wakes.")
+    assert not hub.desk.due(hub.desk.waiting())  # two wakes an hour at most
+    with hub.board._write() as db:
+        db.execute("UPDATE events SET created = ?", (time.time() - 3700,))
+    assert hub.desk.due(hub.desk.waiting())
+    hub.board.record_usage("admin", "claude", "admin", usd=1.0)
+    assert not hub.desk.due(hub.desk.waiting())  # at the cap, more money is the user's decision
+    hub.board.set("admin_mode", "manual")
+    hub.board.set("budget_usd", "5")
+    hub.desk.tick()
+    assert not hub.desk.awake  # you are the Admin
+
+
+def test_the_clerk_briefs_the_admin_before_a_wake(hub):
+    question = hub.post(WORKER, {"type": "question", "title": "Which loss?", "body": "@admin the focal one?"})
+    age(hub, 21)
+    waiting = hub.desk.waiting()
+    assert not hub.desk.briefed(waiting)
+    brief = hub.board.get_task(int(hub.board.get("brief_task")))
+    assert (brief["kind"], brief["role"], brief["priority"], brief["title"]) == ("brief", "clerk", 1, "Brief the Admin")
+    assert f"- [1] stakes 2 mention: worker-1: Which loss? (post #{question})" in brief["detail"]
+    assert f"- #{question} [question] Which loss? (worker-1)" in brief["detail"]
+    assert not hub.desk.briefed(waiting)  # the Clerk is on it
+    hub.board.update_task(brief["id"], status="working", assignee="clerk-1")  # as if its process had started
+    clerk = Actor("clerk-1", "staff")
+    answer = hub.crew.report(clerk, {"task": brief["id"], "outcome": "done", "body": "One question, #2."}, hub.post)
+    assert answer == {"post": None, "status": "done"}  # for the Admin, not for the board
+    assert hub.board.get("clerk_note") == "One question, #2."
+    assert hub.desk.briefed(waiting)
+    hub.desk.wake(waiting)
+    hub.desk.join(10)
+    run = json.loads((hub.directory / "runs" / f"{json.loads(hub.board.get('last_wake'))['run']}.json").read_text())
+    assert "The Clerk's briefing:\nOne question, #2." in run["messages"][1]["content"]
+    assert (hub.board.get("clerk_note"), hub.board.get("brief_task")) == ("", "")
+
+
+def test_a_briefing_the_clerk_does_not_finish_in_time_is_cancelled(hub):
+    hub.post(WORKER, {"type": "question", "title": "Which loss?", "body": "@admin the focal one?"})
+    age(hub, 21)
+    waiting = hub.desk.waiting()
+    assert not hub.desk.briefed(waiting)
+    brief = int(hub.board.get("brief_task"))
+    with hub.board._write() as db:
+        db.execute("UPDATE tasks SET created = ? WHERE id = ?", (time.time() - 6 * 60, brief))
+    assert hub.desk.briefed(waiting)  # the Clerk's 5 minutes are up
+    hub.desk.wake(waiting)
+    assert (hub.board.get_task(brief)["status"], hub.board.get("brief_task")) == ("cancelled", "")
+    hub.desk.join(10)
+    hub.post(WORKER, {"type": "blocker", "title": "No data"})
+    assert hub.desk.briefed(hub.desk.waiting())  # a blocker does not wait for the Clerk
+    assert hub.board.get("brief_task") == ""
+
+
+def test_a_wake_is_a_fresh_claude_session_with_the_admins_tools(hub, tmp_path):
+    challenged = hub.post(WORKER, {"type": "finding", "title": "Clamp p"})
+    hub.board.raise_item("admin", "contested", "reviewer-1 challenges it", stakes=3, post=challenged)
+    hub.board.record_usage("worker-1", "claude", "claude", usd=0.75)
+    hub.desk.tick()
+    hub.desk.join(10)
+    arguments = json.loads((tmp_path / "arguments.json").read_text())
+    assert arguments[arguments.index("--model") + 1] == "claude-big"  # a challenge is high stakes
+    assert arguments[arguments.index("--effort") + 1] == "high"
+    assert arguments[arguments.index("--max-budget-usd") + 1] == "0.25"  # what is left of the session's dollar
+    assert arguments[arguments.index("--tools") + 1] == ""
+    allowed = arguments[arguments.index("--allowedTools") + 1].split(",")
+    assert allowed == [f"mcp__admin__{name}" for name in SPECS]
+    mcp = Path(arguments[arguments.index("--mcp-config") + 1])
+    assert stat.S_IMODE(mcp.stat().st_mode) == 0o600
+    server = json.loads(mcp.read_text())["mcpServers"]["admin"]
+    assert server["args"][-2:] == [str(hub.directory), "admin"]
+    assert server["env"]["F9_SWARM_TOKEN"] == (hub.directory / "admin.token").read_text().strip()
+    assert server["env"]["F9_SWARM_TOKEN"] not in arguments
+    assert arguments[-1].startswith("Your briefing:\n\nGoal: Find the NaN")
+    last = json.loads(hub.board.get("last_wake"))
+    assert (last["model"], last["status"], last["usd"], last["final"]) == ("big", "done", 0.0042, "main is in cli.py.")
+    assert float(hub.board.get("admin_handled")) == pytest.approx(last["started"])
+    tiers = {row["tier"]: row for row in hub.board.spend()["by_tier"]}
+    assert (tiers["admin"]["usd"], tiers["admin"]["cached_tokens"]) == (0.0042, 12000)
+    assert [event["kind"] for event in hub.board.events("swarm")][:1] == ["wake"]
+
+
+def test_a_failed_wake_is_metered_and_tried_again(hub, monkeypatch):
+    monkeypatch.setenv("FAKE_CLAUDE_END", "crash")
+    hub.post(WORKER, {"type": "blocker", "title": "No data"})
+    hub.desk.tick()
+    hub.desk.join(10)
+    assert json.loads(hub.board.get("last_wake"))["status"] == "error"
+    assert hub.board.get("admin_handled") == ""
+    assert "not logged in" in hub.board.events("swarm")[0]["reason"]
+    assert hub.desk.due(hub.desk.waiting())  # the blocker still waits, within the quota of wakes
+
+
+def test_the_admin_tools_act_through_the_hub_with_its_powers(running):
+    hub, admin, directory = running
+    tools = AdminTools(admin)
+    worker = HubClient(admin.port, hub.board.add_actor("worker-1", "member", role="worker"))
+    blocker = worker.post("/api/posts", {"type": "blocker", "title": "No data"})["id"]
+    assert tools.call("inbox", "{}") == f"[1] stakes 3 blocker: worker-1: No data (post #{blocker})"
+    assert tools.call("read_post", json.dumps({"post": blocker})) == f"#{blocker} [blocker] No data -- worker-1\n"
+    assert tools.call("close_item", json.dumps({"item": 1, "note": "Told it where the data is"})) == "Closed item 1."
+    assert tools.call("inbox", "{}") == "Nothing waits."
+    assert tools.call("close_item", json.dumps({"item": 1, "note": "again"})) == "Error: No open inbox item 1."
+    assert tools.call("notes", json.dumps({"text": "Check the clamp."})) == "Your notes are saved for your next wake."
+    assert hub.board.get("admin_notes") == "Check the clamp."
+    assert tools.call("notes", json.dumps({"text": "x" * 2000})).startswith("Error: The notes have 2000 characters")
+    assert (
+        tools.call("add_task", json.dumps({"title": "Check the clamp", "detail": "Run 10 epochs"})) == "Added task #1."
+    )
+    assert tools.call("cancel_task", json.dumps({"task": 1, "reason": "Not needed"})) == "Cancelled task #1."
+    assert (
+        tools.call("cancel_task", json.dumps({"task": 1, "reason": "again"})) == "Error: Task #1 is cancelled already."
+    )
+    posted = tools.call("post", json.dumps({"title": "Clamp first", "pin": True}))
+    assert hub.board.get_post(int(posted.removeprefix("Posted #").rstrip(".")))["pinned"] == 1
+    assert tools.call("set_budget", json.dumps({"usd": 3})) == (
+        "The caps are $3 and 2 GPU-hours; the swarm is running."
+    )
+    assert tools.call("accept", json.dumps({"posts": [blocker], "reason": "ok"})) == (
+        f"Error: Post {blocker} is not a conclusion."
+    )
+    assert tools.call("accept", "{").startswith("Error: arguments are not valid JSON")
+    assert tools.call("accept", "{}").startswith("Error: wrong arguments for accept")
+    assert tools.call("promote", "{}") == "Error: there is no tool promote."
+    for path, data in (("/api/inbox/1/close", {"note": "mine"}), ("/api/notes", {"text": "mine"})):
+        with pytest.raises(HubError, match="Only the Admin"):
+            worker.post(path, data)
+    viewer = HubClient(admin.port, (directory / "viewer.token").read_text())
+    shown = viewer.get("/api/admin")
+    assert (shown["mode"], shown["awake"], shown["last_wake"]) == ("headless", False, None)
+    assert "Your notes from your last wake:\nCheck the clamp." in shown["briefing"]
+    with pytest.raises(HubError, match="Only the Admin and the viewer"):
+        worker.get("/api/admin")
+    assert tools.call("stop_swarm", json.dumps({"reason": "done"})) == "The swarm stops. Reply with one line."

@@ -49,7 +49,14 @@ REPORTS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         {"body": {"type": "string"}},
         ["body"],
     ),
+    "brief": (
+        "Finish with the briefing: what needs the Admin's decision and what changed, most important first, "
+        "citing posts as #id. At most 15 lines; the Admin reads the posts it needs.",
+        {"body": {"type": "string"}},
+        ["body"],
+    ),
 }
+TITLES = {"summary": "Summary", "dispatch": "Dispatched", "moderate": "Moderated", "brief": "Briefing"}
 # The tools of the staff, by the kind of their task. The hub checks the powers behind each.
 STAFF: dict[str, dict[str, tuple[str, dict[str, Any], list[str]]]] = {
     "dispatch": {
@@ -197,6 +204,8 @@ class SwarmTools(Tools):
         reply_to: int | None = None,
         refs: list[int] | None = None,
     ) -> str:
+        if type == "conclusion":
+            raise ToolError("A conclusion is the report of your task: finish with the report tool.")
         data = {
             "type": type,
             "title": title,
@@ -236,9 +245,8 @@ class SwarmTools(Tools):
             raise ToolError(f"You already reported, as #{self.reported}. Reply with one line, without tools.")
         if self.task["kind"] == "review":
             fields["outcome"] = fields.pop("verdict", "")
-        elif self.task["kind"] in ("summary", "dispatch", "moderate", "brief"):
-            title = {"summary": "Summary", "dispatch": "Dispatched", "moderate": "Moderated", "brief": "Briefing"}
-            fields = {"outcome": "done", "title": title[self.task["kind"]], "body": fields.get("body", "")}
+        elif self.task["kind"] in TITLES:
+            fields = {"outcome": "done", "title": TITLES[self.task["kind"]], "body": fields.get("body", "")}
         if self.before_report is not None:
             line = self.before_report()
             if line:

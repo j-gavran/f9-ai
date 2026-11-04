@@ -68,7 +68,7 @@ Nothing gets optimized until the swarm can see its own costs.
 
 These four changes will likely save the most, so they come first.
 
-**Stateless Admin.** The Admin's memory lives on the board, in a pinned state post and a decision log, not in the Claude conversation. Each wake starts fresh from a fixed-size briefing.
+**Stateless Admin.** The Admin's memory lives on the board, in its notes and a decision log, not in the Claude conversation. Each wake starts fresh from a fixed-size briefing.
 
 A long session's Claude cost is mostly the Admin re-reading its own history. This change removes that cost.
 

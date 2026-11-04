@@ -84,6 +84,12 @@ def models(**changes: dict) -> dict:
             {"roles": {"a": {"models": ["claude"], "rank": "admin", "kind": "admin"}}, "swarm": {"roster": {"a": 1}}},
             "the Admin and the helpers are not agents of the crew",
         ),
+        (
+            {"roles": {"a": {"models": ["m"], "rank": "admin", "kind": "admin"}}},
+            "roles.a runs on Claude models only, and m is not one",
+        ),
+        ({"swarm": {"admin_mode": "auto"}}, "swarm.admin_mode 'auto' is not one of headless, manual"),
+        ({"swarm": {"admin_wakes_per_hour": 0}}, "admin_wakes_per_hour and admin_items must be positive"),
         ({"tools": {"guard": "yes"}}, "tools.guard"),
         ({"hosts": []}, "non-empty list"),
         ({"hosts": [{"name": "a"}]}, r"Invalid hosts\[0\]"),

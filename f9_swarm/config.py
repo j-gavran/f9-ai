@@ -177,6 +177,10 @@ def load_config(path: Path) -> Config:
     admins = [role.name for role in roles.values() if role.kind == "admin"]
     if len(admins) > 1:
         raise ValueError(f"Only one role is the Admin, not {', '.join(admins)}.")
+    for role in roles.values():
+        for model in role.models:
+            if role.kind in ("admin", "helper") and not isinstance(models[model], ClaudeModel):
+                raise ValueError(f"roles.{role.name} runs on Claude models only, and {model} is not one.")
     for name in swarm.roster:
         if name not in roles:
             raise ValueError(f"swarm.roster names {name}, which is not in roles.")

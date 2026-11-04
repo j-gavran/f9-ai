@@ -35,7 +35,7 @@ The swarm is organized like an online forum, with an Admin, staff and members.
   - Accepts or rejects conclusions after local reviewers have already checked them.
   - Promotes and retires agents.
   - Signs off the final report, which the scribe drafts from accepted conclusions.
-  - Keeps its memory on the board, in a pinned state post and the decision log, not in a conversation. Each wake starts from a fixed-size briefing.
+  - Keeps its memory on the board, in its notes and the decision log, not in a conversation. Each wake starts from a fixed-size briefing.
   - **Haiku staff** · single-shot calls to Haiku 5.5 (Sonnet 5.5 for high-stakes cases)
     - **Audits:** spot-check samples of local moderator decisions and local reviews.
     - **Second opinions:** settle conclusions that local reviewers disagree on.
