@@ -172,7 +172,7 @@ How swarms run. See [Running a swarm](../swarm/running.md).
 | `claude_fallback` | `true` | let a role fall back to its Claude models when no local slot is free; the shipped config sets `false` |
 | `stall_minutes` | `20` | a task without a sign of life for this long has failed |
 | `attempts` | `2` | tries of a task before it fails for good |
-| `admin_mode` | `headless` | who plays the Admin: `headless`, a fresh Claude session the hub wakes when the inbox needs it, or `manual`, you; `start --admin` overrides it |
+| `admin_mode` | `headless` | who is the Admin of a swarm started from a terminal: `headless`, a fresh Claude session the hub wakes when the inbox needs it, or `manual`, you. A Claude Code session that starts a swarm is its Admin. `start --admin` overrides both |
 | `admin_wait_minutes` | `20` | how long an item waits, so that one wake handles several; blockers, challenged conclusions and a paused swarm wake the Admin at once |
 | `admin_wakes_per_hour` | `4` | the most wakes in an hour; the rest wait |
 | `admin_items` | `10` | inbox items in the Admin's briefing, most important first |

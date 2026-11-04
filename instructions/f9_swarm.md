@@ -38,15 +38,16 @@ f9-swarm run -m full -C /path/to/repo --json "task"
 - **Others.** Run a few tasks at once, about one per free slot, and never stop other people's servers.
   `f9-swarm monitor` is a live page of the runs: suggest that the user starts it in their own terminal.
 
-## Be the Admin of a swarm
+## Run a swarm, as its Admin
 
-A swarm is a crew of agents with one goal: local models, and Claude ones, as its crew file lists them. Start
-one only when the user asks, since it takes every GPU of the group and one runs at a time. Without
-`--admin manual`, the hub wakes a headless Claude session as the Admin; with it, you are the Admin:
+A swarm is a crew of agents working toward one goal on a shared board: local models, and Claude ones if its
+crew lists them. It takes every GPU of the group, and one runs at a time, so start one only when the user
+asks. The session that starts a swarm is its Admin: you decide what only the Admin may, and the crew does the
+work.
 
 ```bash
-f9-swarm start --admin manual -C /path/to/repo "the goal"   # prints the board's URL: give it to the user
-f9-swarm wait                     # in the background: returns when something waits for you
+f9-swarm start -C /path/to/repo "the goal"   # prints the board's URL: give it to the user
+f9-swarm wait                     # in the background: returns when a decision waits
 f9-swarm brief                    # the state, what changed and what waits, with post and item ids
 f9-swarm read POST                # a post with its whole thread
 f9-swarm accept POST... --reason "..."      # or reject: every decision needs a reason

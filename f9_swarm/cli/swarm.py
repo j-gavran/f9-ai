@@ -34,7 +34,8 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     start.add_argument(
         "--admin",
         choices=lifecycle.ADMIN_MODES,
-        help="headless: the hub wakes the Admin as a Claude session; manual: you are the Admin (default: swarm.admin_mode)",
+        help="manual: you, or the Claude Code session that starts the swarm, are the Admin; headless: the hub wakes "
+        "a fresh Claude session as the Admin (default: manual from Claude Code, else swarm.admin_mode)",
     )
     start.add_argument(
         "--claude-only",
@@ -161,17 +162,17 @@ def start(args: argparse.Namespace, config: Config, config_file: Path) -> int:
         for agent in agents.values():
             if not any(isinstance(config.models[model], ClaudeModel) for model in agent.models):
                 raise HubError(f"Agent {agent.name} has no Claude model, so it cannot run on Claude alone.")
-    directory = lifecycle.create(
-        config.swarm, args.goal, workdir, budget_usd, gpu_hours, crew, args.admin, args.claude_only
-    )
+    # A Claude Code session that starts a swarm is its Admin; Claude Code marks the commands it runs.
+    admin = args.admin or ("manual" if os.environ.get("CLAUDECODE") == "1" else config.swarm.admin_mode)
+    directory = lifecycle.create(config.swarm, args.goal, workdir, budget_usd, gpu_hours, crew, admin, args.claude_only)
     lifecycle.start_hub(directory, config_file)
     lifecycle.set_current(config.swarm, directory)
     client = HubClient.admin(directory)
     goal = client.post("/api/goal", {"text": args.goal})["id"]
     _print(f"Swarm {directory.name} started, goal pinned as post {goal}.")
     _print(f"Budget: ${budget_usd:g} of API spend, {gpu_hours:g} GPU-hours.")
-    if (args.admin or config.swarm.admin_mode) == "manual":
-        _print("You are the Admin: `f9-swarm wait` tells you when something waits for you.")
+    if admin == "manual":
+        _print("You are the Admin: run `f9-swarm wait` in the background; it returns when a decision waits.")
     board(args, config, directory)
     return 0
 

@@ -207,3 +207,20 @@ def test_the_commands_run_a_whole_swarm(swarm_config, capsys, monkeypatch):
         assert cli.main(["stop", *config]) == 0
     assert "stopped" in capsys.readouterr().out
     assert cli.main(["status", *config]) == 1  # no swarm runs
+
+
+def test_a_claude_code_session_that_starts_a_swarm_is_its_admin(swarm_config, capsys, monkeypatch):
+    monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: HostState(error="no ssh in tests"))
+    config = ["--config", str(swarm_config)]
+    for marked, mode in (("1", "manual"), (None, "headless")):
+        if marked:
+            monkeypatch.setenv("CLAUDECODE", marked)
+        else:
+            monkeypatch.delenv("CLAUDECODE", raising=False)
+        assert cli.main(["start", "Find the NaN", *config]) == 0
+        assert ("You are the Admin" in capsys.readouterr().out) == (mode == "manual")
+        try:
+            assert cli.main(["status", *config]) == 0
+            assert f"admin    {mode}" in capsys.readouterr().out
+        finally:
+            assert cli.main(["stop", *config]) == 0

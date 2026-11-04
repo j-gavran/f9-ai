@@ -92,7 +92,7 @@ one of yours. See [Running a swarm](../swarm/running.md) for how they fit togeth
 
 | Command | What it does |
 |---|---|
-| `f9-swarm start GOAL [-C DIR] [--budget-usd X] [--gpu-hours Y] [--crew FILE] [--admin headless\|manual] [--claude-only]` | starts a swarm on `DIR` with `GOAL` pinned on its board and the agents of the crew file, and prints the board's URL. `--admin manual` makes you the Admin instead of the Claude session the hub wakes; `--claude-only` runs every agent on its Claude models, without GPUs |
+| `f9-swarm start GOAL [-C DIR] [--budget-usd X] [--gpu-hours Y] [--crew FILE] [--admin headless\|manual] [--claude-only]` | starts a swarm on `DIR` with `GOAL` pinned on its board and the agents of the crew file, and prints the board's URL. Started from Claude Code, that session is the Admin; from a terminal, the hub wakes a Claude session as the Admin. `--admin manual` or `headless` chooses; `--claude-only` runs every agent on its Claude models, without GPUs |
 | `f9-swarm stop [--reason R]` | stops the swarm's servers, archives its board and frees the GPUs |
 | `f9-swarm status` | the goal, the spend against the caps, the tasks, what waits for the Admin and its last wake |
 | `f9-swarm board` | the URL of the board's live website |
