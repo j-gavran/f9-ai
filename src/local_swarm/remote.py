@@ -2,10 +2,10 @@
 
 Usage, with PAYLOAD the base64-encoded JSON settings written by `local_swarm.hosts`:
 
-    python3 remote.py probe PAYLOAD      print the state of the host as JSON
-    python3 remote.py inspect PAYLOAD    the same, plus the end of the server log
-    python3 remote.py supervise PAYLOAD  run the model server, stop it when idle (run inside screen)
-    python3 remote.py stop PAYLOAD       stop the supervised model server
+    python3 remote.py probe PAYLOAD      print the state of the host and of its model servers as JSON
+    python3 remote.py inspect PAYLOAD    the same, plus the end of each server log
+    python3 remote.py supervise PAYLOAD  run the first server of the payload, stop it when idle (run inside screen)
+    python3 remote.py stop PAYLOAD       stop the first server of the payload
 """
 
 import base64
@@ -48,35 +48,57 @@ def decode(payload: str) -> dict[str, Any]:
     return settings
 
 
+def _number(text: str) -> float | None:
+    try:
+        return float(text)
+    except ValueError:
+        return None  # "[N/A]" on some drivers
+
+
 def parse_gpus(text: str) -> list[dict[str, Any]]:
-    """Parse `nvidia-smi --query-gpu=index,name,memory.used,memory.total,utilization.gpu` CSV output."""
+    """Parse `nvidia-smi --query-gpu=index,name,memory.used,memory.total,utilization.gpu,power.draw` CSV output."""
     gpus = []
     for line in text.splitlines():
         if not line.strip():
             continue
         index, rest = line.split(",", 1)
-        name, used, total, utilization = (part.strip() for part in rest.rsplit(",", 3))
+        name, used, total, utilization, power = (part.strip() for part in rest.rsplit(",", 4))
+        busy = _number(utilization)
         gpus.append(
             {
                 "index": int(index),
                 "name": name,
                 "used_mib": int(used),
                 "total_mib": int(total),
-                "utilization": int(utilization) if utilization.isdigit() else None,  # "[N/A]" on some drivers
+                "utilization": None if busy is None else int(busy),
+                "power_w": _number(power),
             }
         )
     return gpus
 
 
-def parse_processes(text: str) -> list[dict[str, Any]]:
-    """Parse `nvidia-smi --query-compute-apps=pid,used_memory,process_name` CSV output."""
+def parse_processes(text: str, binary: str) -> list[dict[str, Any]]:
+    """Parse `nvidia-smi --query-compute-apps=pid,used_memory,process_name` CSV output.
+
+    A process that runs `binary` is a model server of the swarm, whoever started it, so the servers on
+    one GPU do not take each other for someone else's job.
+    """
+    ours = os.path.realpath(binary)
     processes = []
     for line in text.splitlines():
         if not line.strip():
             continue
         pid, used, name = (part.strip() for part in line.split(",", 2))
         used_mib = int(used) if used.isdigit() else 0  # "[N/A]" on some drivers
-        processes.append({"pid": int(pid), "used_mib": used_mib, "name": name, "user": _owner(int(pid))})
+        processes.append(
+            {
+                "pid": int(pid),
+                "used_mib": used_mib,
+                "name": name,
+                "user": _owner(int(pid)),
+                "swarm": os.path.realpath(name) == ours,
+            }
+        )
     return processes
 
 
@@ -94,10 +116,10 @@ def _owner(pid: int) -> str:
         return "?"
 
 
-def gpu_state() -> tuple[list[dict[str, Any]], list[dict[str, Any]], str | None]:
+def gpu_state(binary: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str | None]:
     """Return the GPUs, the compute processes on them, and an error message if nvidia-smi failed."""
     queries = [
-        "--query-gpu=index,name,memory.used,memory.total,utilization.gpu",
+        "--query-gpu=index,name,memory.used,memory.total,utilization.gpu,power.draw",
         "--query-compute-apps=pid,used_memory,process_name",
     ]
     outputs = []
@@ -113,7 +135,7 @@ def gpu_state() -> tuple[list[dict[str, Any]], list[dict[str, Any]], str | None]
         except (OSError, subprocess.SubprocessError) as e:
             return [], [], f"nvidia-smi failed: {e}"
         outputs.append(result.stdout)
-    return parse_gpus(outputs[0]), parse_processes(outputs[1]), None
+    return parse_gpus(outputs[0]), parse_processes(outputs[1], binary), None
 
 
 def logged_in_users() -> list[str]:
@@ -190,13 +212,24 @@ def parse_slots(data: Any) -> list[dict[str, Any]] | None:
     return slots
 
 
+def _get(port: int, path: str) -> Any:
+    with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=3) as response:
+        return json.load(response)
+
+
 def slots(port: int) -> list[dict[str, Any]] | None:
     """Return the slots of the server on `port`, or None when it has no `/slots` endpoint."""
-    url = f"http://127.0.0.1:{port}/slots"
     try:
-        with urllib.request.urlopen(url, timeout=3) as response:
-            return parse_slots(json.load(response))
+        return parse_slots(_get(port, "/slots"))
     except (OSError, http.client.HTTPException, ValueError):
+        return None
+
+
+def served_model(port: int) -> str | None:
+    """Return the id of the model the server on `port` serves, from `/v1/models`."""
+    try:
+        return str(_get(port, "/v1/models")["data"][0]["id"])
+    except (OSError, http.client.HTTPException, ValueError, KeyError, IndexError, TypeError):
         return None
 
 
@@ -210,16 +243,16 @@ def healthy(port: int) -> bool:
         return False
 
 
-def _path(settings: dict[str, Any], kind: str) -> Path:
+def _path(settings: dict[str, Any], server: dict[str, Any], kind: str) -> Path:
     suffix = {"lock": "lock", "state": "json", "log": "log"}[kind]
     name = "supervisor" if kind == "lock" else "server"
-    return Path(settings["remote_dir"]) / f"{name}-{settings['port']}.{suffix}"
+    return Path(settings["remote_dir"]) / f"{name}-{server['port']}.{suffix}"
 
 
-def read_state(settings: dict[str, Any]) -> dict[str, Any] | None:
-    """Return the state file of the running supervisor, if there is one."""
+def read_state(settings: dict[str, Any], server: dict[str, Any]) -> dict[str, Any] | None:
+    """Return the state file of the running supervisor of `server`, if there is one."""
     try:
-        state: dict[str, Any] = json.loads(_path(settings, "state").read_text())
+        state: dict[str, Any] = json.loads(_path(settings, server, "state").read_text())
     except (OSError, ValueError):
         return None
     try:
@@ -229,43 +262,55 @@ def read_state(settings: dict[str, Any]) -> dict[str, Any] | None:
     return state
 
 
-def probe(settings: dict[str, Any]) -> dict[str, Any]:
-    """Return the state of this host."""
-    port = int(settings["port"])
-    tables = _tcp_tables()  # read before the health check opens a connection of its own
-    gpus, processes, gpu_error = gpu_state()
-    state = read_state(settings)
+def probe_server(settings: dict[str, Any], server: dict[str, Any], tables: str) -> dict[str, Any]:
+    """Return the state of one model server."""
+    port = int(server["port"])
+    state = read_state(settings, server)
     missing = []
-    for path in settings["paths"]:
+    for path in server["paths"]:
         if path.startswith("/") and not os.path.exists(path):
             missing.append(path)
     is_healthy = healthy(port)
     return {
-        "hostname": socket.gethostname(),
         "healthy": is_healthy,
+        "model": served_model(port) if is_healthy else None,
         "connections": count_connections(tables, port),
         "clients": client_users(tables, port),
         "slots": slots(port) if is_healthy else None,
         "supervised": state is not None,
         "server_pid": state["server_pid"] if state else None,
+        "missing": missing,
+    }
+
+
+def probe(settings: dict[str, Any]) -> dict[str, Any]:
+    """Return the state of this host and of its model servers."""
+    tables = _tcp_tables()  # read before the health checks open connections of their own
+    gpus, processes, gpu_error = gpu_state(settings["binary"])
+    servers = {}
+    for server in settings["servers"]:
+        servers[server["name"]] = probe_server(settings, server, tables)
+    return {
+        "hostname": socket.gethostname(),
         "gpus": gpus,
         "processes": processes,
-        "missing": missing,
         "gpu_error": gpu_error,
         "logged_in": logged_in_users(),
+        "servers": servers,
     }
 
 
 def inspect(settings: dict[str, Any]) -> dict[str, Any]:
-    """Return the probe, plus the end of the log of the last server this user's supervisor ran."""
+    """Return the probe, plus the end of the log of the last server this user's supervisor ran, per server."""
     result = probe(settings)
-    lines: list[str] = []
-    log = _path(settings, "log")
-    if log.exists():
-        with log.open("rb") as f:
-            f.seek(max(0, log.stat().st_size - LOG_TAIL_BYTES))
-            lines = f.read().decode(errors="replace").splitlines()[-LOG_LINES:]
-    result["log"] = lines
+    for server in settings["servers"]:
+        lines: list[str] = []
+        log = _path(settings, server, "log")
+        if log.exists():
+            with log.open("rb") as f:
+                f.seek(max(0, log.stat().st_size - LOG_TAIL_BYTES))
+                lines = f.read().decode(errors="replace").splitlines()[-LOG_LINES:]
+        result["servers"][server["name"]]["log"] = lines
     return result
 
 
@@ -284,14 +329,14 @@ def _terminate(server: subprocess.Popen[bytes]) -> None:
         server.wait()
 
 
-def _watch(server: subprocess.Popen[bytes], settings: dict[str, Any]) -> str:
+def _watch(process: subprocess.Popen[bytes], settings: dict[str, Any], server: dict[str, Any]) -> str:
     """Wait until the server should stop, and return why."""
-    port = int(settings["port"])
+    port = int(server["port"])
     ready = False
     last_active = time.monotonic()
     while True:
-        time.sleep(float(settings["poll_interval"]))
-        code = server.poll()
+        time.sleep(float(server["poll_interval"]))
+        code = process.poll()
         if code is not None:
             return f"the server exited with code {code}"
         # Idle time counts from when the model has loaded, which can take minutes from ceph.
@@ -305,70 +350,73 @@ def _watch(server: subprocess.Popen[bytes], settings: dict[str, Any]) -> str:
             last_active = time.monotonic()
             continue
         idle = time.monotonic() - last_active
-        if idle > float(settings["idle_timeout"]):
+        if idle > float(server["idle_timeout"]):
             return f"idle for {idle:.0f} s"
-        if settings["yield_to_others"]:
+        if server["yield_to_others"]:
             others = []
-            for process in gpu_state()[1]:
-                if process["pid"] != server.pid:
-                    others.append(f"{process['user']} (pid {process['pid']}, {process['name']})")
+            for found in gpu_state(settings["binary"])[1]:
+                if found["pid"] != process.pid and not found["swarm"]:
+                    others.append(f"{found['user']} (pid {found['pid']}, {found['name']})")
             if others:
                 return f"yielding the GPU to {', '.join(others)}"
 
 
 def supervise(settings: dict[str, Any]) -> int:
-    """Run the model server until it is idle, asked to stop, or another process wants the GPU."""
+    """Run the first server of `settings` until it is idle, asked to stop, or someone else wants the GPU."""
+    server = settings["servers"][0]
     directory = Path(settings["remote_dir"])
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    lock = _path(settings, "lock").open("a")  # held, and so locked, for the life of this process
+    lock = _path(settings, server, "lock").open("a")  # held, and so locked, for the life of this process
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         return 0  # another supervisor already runs this server
-    log = _path(settings, "log")
+    log = _path(settings, server, "log")
     log.write_bytes(b"")
     handler = logging.FileHandler(log)
     handler.setFormatter(logging.Formatter("%(asctime)s [supervisor] %(message)s"))
     logger.addHandler(handler)
     logger.setLevel(logging.INFO)
 
-    env = {**os.environ, **settings["env"]}
+    env = {**os.environ, **server["env"]}
     with log.open("ab") as output:
         # A new session lets the whole server process group be stopped at once.
-        server = subprocess.Popen(
-            settings["command"],
+        process = subprocess.Popen(
+            server["command"],
             stdin=subprocess.DEVNULL,
             stdout=output,
             stderr=subprocess.STDOUT,
             env=env,
             start_new_session=True,
         )
-    _path(settings, "state").write_text(json.dumps({"pid": os.getpid(), "server_pid": server.pid}))
-    logger.info(f"Started the server (pid {server.pid}): {shlex.join(settings['command'])}")
+    state = {"pid": os.getpid(), "server_pid": process.pid}
+    _path(settings, server, "state").write_text(json.dumps(state))
+    logger.info(f"Started the server (pid {process.pid}): {shlex.join(server['command'])}")
     for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
         signal.signal(signum, _raise_stop)
     try:
-        reason = _watch(server, settings)
+        reason = _watch(process, settings, server)
     except Stop as e:
         reason = str(e)
     finally:
         for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
             signal.signal(signum, signal.SIG_IGN)
-        _terminate(server)
-        _path(settings, "state").unlink(missing_ok=True)
+        _terminate(process)
+        _path(settings, server, "state").unlink(missing_ok=True)
     logger.info(f"Stopped the server: {reason}")
     return 0
 
 
 def stop(settings: dict[str, Any]) -> str:
-    """Stop the supervised server and return what happened."""
-    state = read_state(settings)
+    """Stop the first server of `settings` and return what happened."""
+    server = settings["servers"][0]
+    state = read_state(settings, server)
     if state is None:
         return "no managed server is running"
     os.kill(int(state["pid"]), signal.SIGTERM)
     deadline = time.monotonic() + STOP_GRACE + 10
     while time.monotonic() < deadline:
-        if read_state(settings) is None:
+        if read_state(settings, server) is None:
             return "stopped the managed server"
         time.sleep(0.5)
     return "the managed server is still stopping"

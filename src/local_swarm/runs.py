@@ -27,12 +27,15 @@ class Run:
     host: str = ""  # where the model ran, a resumed run goes back there
     client: str = ""  # machine of the local-swarm process
     pid: int = 0  # of the local-swarm process
-    model: str = ""
+    model: str = ""  # the name of the model in the config
     status: str = "running"  # running, done, max_turns, interrupted or error
     turns: int = 0  # model turns so far, over every resume
     max_turns: int = 0  # the turn at which the current execution stops, 0 when unknown
     tool_calls: int = 0
+    prompt_tokens: int = 0  # prompt tokens the model had to read, over every turn, cache hits excluded
+    cached_tokens: int = 0  # prompt tokens read from the cache
     completion_tokens: int = 0
+    cost_usd: float = 0.0  # what the run cost on a paid API
     elapsed_s: float = 0.0
     files_changed: list[str] = field(default_factory=list)
     final: str | None = None
@@ -107,9 +110,9 @@ class RunStore:
             fcntl.flock(lock, fcntl.LOCK_EX)  # released when the file closes
             yield
 
-    def placed(self, exclude: str) -> dict[str, int]:
-        """Return how many of your running runs on this machine use each host, leaving out run `exclude`."""
-        counts: dict[str, int] = {}
+    def placed(self, exclude: str) -> dict[tuple[str, str], int]:
+        """Return how many of your running runs on this machine use each host and model, leaving out `exclude`."""
+        counts: dict[tuple[str, str], int] = {}
         for path in self.directory.glob("*.json"):
             try:
                 run = self.load(str(path))
@@ -117,7 +120,8 @@ class RunStore:
                 continue
             if run.id == exclude or run.status != "running" or not run.host or not run.process_alive():
                 continue
-            counts[run.host] = counts.get(run.host, 0) + 1
+            key = (run.host, run.model)
+            counts[key] = counts.get(key, 0) + 1
         return counts
 
     def recent(self, limit: int) -> list[Run]:

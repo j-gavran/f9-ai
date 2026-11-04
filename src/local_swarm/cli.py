@@ -15,8 +15,9 @@ from types import FrameType
 import yaml
 
 from local_swarm.agent import Agent, AgentConfig, system_prompt
-from local_swarm.config import config_path, load_config
-from local_swarm.hosts import Host, HostUnavailable, choose_host, host_report, probe_all
+from local_swarm.claude import ClaudeModel, ClaudeSession
+from local_swarm.config import Config, config_path, load_config
+from local_swarm.hosts import Host, HostUnavailable, LocalModel, Server, choose_server, host_report, probe_all
 from local_swarm.log import logger, setup_logging
 from local_swarm.model import ModelClient
 from local_swarm.monitor import Monitor
@@ -29,16 +30,19 @@ EPILOG = """examples:
   local-swarm -m full -C ~/proj -f task.md                    may also run bash commands
   local-swarm -m none "Explain the difference between X and Y"
   local-swarm --resume 20261104-1102 "Now also add type hints"
+  local-swarm --model haiku "Review the diff of this branch"  run on a Claude model instead
   local-swarm --hosts                                         which GPU hosts are up, free or busy
   local-swarm --check                                         full report: GPU use, who uses it, who is logged in
   local-swarm --monitor                                       live web page of the hosts and your runs
-  local-swarm --start pc13                                    start the server there and print its URL
+  local-swarm --start pc18                                    start the servers of pc18 and print their URLs
 
 The final report goes to stdout (or a JSON object with --json), progress to stderr.
 Exit codes: 0 done, 1 error, 2 turn limit reached, 130 interrupted."""
 
-RESULT_FIELDS = ("id", "status", "host", "mode", "workdir", "turns", "tool_calls", "files_changed", "elapsed_s")
-OVERRIDES = ("max_turns", "max_tokens", "effort", "temperature")  # flags that override the agent config
+RESULT_FIELDS = (
+    "id", "status", "host", "model", "mode", "workdir", "turns", "tool_calls", "files_changed", "elapsed_s", "cost_usd",
+)  # fmt: skip
+OVERRIDES = ("model", "max_turns", "max_tokens", "effort", "temperature")  # flags that override the agent config
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -54,12 +58,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("-m", "--mode", choices=list(MODE_TOOLS), help="tool permissions (default: from the config)")
     parser.add_argument("-C", "--workdir", help="working directory of the tools (default: cwd)")
     parser.add_argument("--resume", metavar="RUN", help="continue a run, given by id, id prefix or path")
+    parser.add_argument("--model", help="model of the run, a name from the config (default: from the config)")
     parser.add_argument("--host", help="run on this host only (default: the best available one)")
     parser.add_argument("--max-turns", type=int, help="max model turns per run")
     parser.add_argument("--max-tokens", type=int, help="max output tokens per turn")
-    parser.add_argument(
-        "--effort", help="reasoning effort for the chat template: low, medium, high (default: from the config)"
-    )
+    parser.add_argument("--effort", help="reasoning effort: low, medium, high (default: from the config)")
     parser.add_argument("--temperature", type=float, help="sampling temperature")
     parser.add_argument("--allow-outside", action="store_true", help="allow edits outside the working directory")
     parser.add_argument("--no-guard", action="store_true", help="disable the bash command guard")
@@ -71,18 +74,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--hosts", action="store_true", help="show the state of every host, one line each, and exit")
     parser.add_argument("--check", action="store_true", help="report GPU use, its users and the server on every host")
     parser.add_argument("--monitor", action="store_true", help="serve a live web page of the hosts and your runs")
-    parser.add_argument("--start", metavar="HOST", help="start the model server on HOST, print its URL and exit")
-    parser.add_argument("--stop", metavar="HOST", help="stop the model server you started on HOST and exit")
+    parser.add_argument("--start", metavar="HOST", help="start the servers of HOST (or of --model), print their URLs")
+    parser.add_argument("--stop", metavar="HOST", help="stop the servers you started on HOST (or that of --model)")
     return parser
 
 
 def show_hosts(hosts: list[Host]) -> None:
     """Print one line per host: its ssh name, the tunnel and what the probe found."""
     for host, state in zip(hosts, probe_all(hosts), strict=True):
-        running = host.tunnel.running()
-        tunnel = f"tunnel :{running[1]}" if running else "no tunnel"
+        models = ",".join(host.servers)
         sys.stdout.write(
-            f"{host.name:<8} {host.config.ssh:<16} {tunnel:<15} {state.describe(host.server.max_gpu_used_mib)}\n"
+            f"{host.name:<6} {host.config.ssh:<15} {models:<20} {state.describe(host.settings.max_gpu_used_mib)}\n"
         )
 
 
@@ -94,10 +96,14 @@ def check_hosts(hosts: list[Host], as_json: bool) -> None:
         return
     sys.stdout.write(f"GPU hosts at {dt.datetime.now().astimezone():%Y-%m-%d %H:%M:%S %Z}\n")
     for host, state in zip(hosts, states, strict=True):
-        running = host.tunnel.running()
-        tunnel = f", tunnel on local port {running[1]}" if running else ""
+        tunnels = []
+        for server in host.servers.values():
+            running = server.tunnel.running()
+            if running:
+                tunnels.append(f"{server.name} on local port {running[1]}")
+        tunnel = f", tunnel to {', '.join(tunnels)}" if tunnels else ""
         sys.stdout.write(f"\n{host.name} ({host.config.ssh}{tunnel})\n")
-        for line in state.details(host.server.max_gpu_used_mib):
+        for line in state.details(host.models, host.settings.max_gpu_used_mib):
             sys.stdout.write(f"  {line}\n")
 
 
@@ -106,7 +112,7 @@ def list_runs(store: RunStore, limit: int = 20) -> None:
     for run in store.recent(limit):
         first_line = run.task.splitlines()[0][:60] if run.task else ""
         sys.stdout.write(
-            f"{run.id:<42} {run.status:<12} {run.host:<6} {run.mode:<5} turns={run.turns:<3} {first_line}\n"
+            f"{run.id:<42} {run.status:<12} {run.host:<6} {run.model:<10} {run.mode:<5} turns={run.turns:<3} {first_line}\n"
         )
 
 
@@ -119,6 +125,15 @@ def find_host(hosts: list[Host], name: str) -> Host:
     for host in hosts:
         names.append(host.name)
     raise ValueError(f"Host '{name}' is not in the config, which has {', '.join(names)}.")
+
+
+def host_servers(host: Host, model: str | None) -> list[Server]:
+    """Return the servers of `host`, or only that of `model`."""
+    if model is None:
+        return list(host.servers.values())
+    if model not in host.servers:
+        raise ValueError(f"Host {host.name} does not serve {model}, it serves {', '.join(host.servers) or 'nothing'}.")
+    return [host.servers[model]]
 
 
 def read_task(args: argparse.Namespace) -> str:
@@ -167,6 +182,30 @@ def _interrupt(signum: int, frame: FrameType | None) -> None:
     raise KeyboardInterrupt
 
 
+def execute(
+    run: Run,
+    model: LocalModel | ClaudeModel,
+    hosts: list[Host],
+    store: RunStore,
+    config: Config,
+    settings: AgentConfig,
+    args: argparse.Namespace,
+) -> str:
+    """Run the agent of `run` on `model`, a local server or a Claude Code session, and return its report."""
+    if isinstance(model, ClaudeModel):
+        run.host = "claude"
+        run.model = model.name
+        store.save(run)
+        logger.info(f"run {run.id}  model={model.name}  mode={run.mode}  workdir={run.workdir}")
+        return ClaudeSession(config.claude, model, settings.effort).execute(run, store)
+    server = choose_server(hosts, model, run, store)
+    client = ModelClient(server, settings.max_tokens, settings.effort, settings.temperature, settings.request_timeout)
+    tools_config = dataclasses.replace(config.tools, guard=False) if args.no_guard else config.tools
+    tools = Tools(Path(run.workdir), run.mode, tools_config, args.allow_outside)
+    logger.info(f"run {run.id}  host={run.host}  model={model.name}  mode={run.mode}  workdir={run.workdir}")
+    return Agent(run, client, tools, store, settings).execute()
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run `local-swarm` and return its exit code."""
     parser = build_parser()
@@ -184,9 +223,7 @@ def main(argv: list[str] | None = None) -> int:
         settings = agent_config(args, config.agent)
     except (OSError, ValueError, yaml.YAMLError) as e:
         parser.error(f"bad config {path}: {e}")
-    hosts = []
-    for host_config in config.hosts:
-        hosts.append(Host(host_config, config.ssh_options, config.state_dir))
+    hosts = config.make_hosts()
     store = RunStore(config.state_dir / "runs")
 
     if args.hosts:
@@ -206,40 +243,39 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.start or args.stop:
         try:
-            host = find_host(hosts, args.start or args.stop)
+            servers = host_servers(find_host(hosts, args.start or args.stop), args.model)
         except ValueError as e:
             parser.error(str(e))
-        try:
-            if args.start:
-                host.ensure()
-                sys.stdout.write(f"{host.name}: {host.root}\n")
-            else:
-                sys.stdout.write(f"{host.name}: {host.stop()}\n")
-        except HostUnavailable as e:
-            logger.error(str(e))
-            return 1
-        return 0
+        failed = False
+        for server in servers:
+            try:
+                if args.start:
+                    server.ensure()
+                    sys.stdout.write(f"{server.host.name} {server.name}: {server.root}\n")
+                else:
+                    sys.stdout.write(f"{server.host.name} {server.name}: {server.stop()}\n")
+            except HostUnavailable as e:
+                logger.error(str(e))
+                failed = True
+        return 1 if failed else 0
 
     task = read_task(args)
     if not task:
         parser.error("no task given")
     try:
         run = prepare_run(args, task, store, settings.mode)
+        model = config.model(args.model or (run.model if args.resume else settings.model))
+        if isinstance(model, ClaudeModel) and args.resume:
+            raise ValueError("A run on a Claude model cannot be resumed, start a new one.")
         run.client = socket.gethostname()  # with the pid, lets the monitor spot a run whose process died
         run.pid = os.getpid()
         candidates = [find_host(hosts, args.host)] if args.host else hosts
     except ValueError as e:
         parser.error(str(e))
-    tools_config = dataclasses.replace(config.tools, guard=False) if args.no_guard else config.tools
 
     signal.signal(signal.SIGTERM, _interrupt)
     try:
-        host = choose_host(candidates, run, store)
-        model = ModelClient(host, settings.max_tokens, settings.effort, settings.temperature, settings.request_timeout)
-        run.model = model.model
-        tools = Tools(Path(run.workdir), run.mode, tools_config, args.allow_outside)
-        logger.info(f"run {run.id}  host={host.name}  mode={run.mode}  workdir={run.workdir}")
-        final = Agent(run, model, tools, store, settings).execute()
+        final = execute(run, model, candidates, store, config, settings, args)
     except KeyboardInterrupt:
         run.status = "interrupted"
         store.save(run)

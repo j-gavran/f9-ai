@@ -1,4 +1,4 @@
-"""Load the YAML config that sets up the hosts, the model server, the agent and its tools."""
+"""Load the YAML config that sets up the hosts, the models, the agent and its tools."""
 
 import dataclasses
 import os
@@ -9,14 +9,18 @@ from typing import Any
 import yaml
 
 from local_swarm.agent import AgentConfig
-from local_swarm.hosts import HostConfig, ServerConfig
+from local_swarm.claude import ClaudeConfig, ClaudeModel
+from local_swarm.hosts import Host, HostConfig, LocalModel, ServerConfig
 from local_swarm.monitor import MonitorConfig
 from local_swarm.tools import ToolsConfig
 
 DEFAULT_PATH = Path(__file__).resolve().parents[2] / "config.yaml"
-TOP_LEVEL_KEYS = {"server", "ssh", "hosts", "agent", "tools", "monitor", "state_dir"}
+TOP_LEVEL_KEYS = {"server", "ssh", "models", "hosts", "agent", "tools", "claude", "monitor", "state_dir"}
 DEFAULT_STATE_DIR = "~/.local/state/local-swarm"  # per user, the config may be shared
 DEFAULT_SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "GSSAPIAuthentication=yes", "-o", "ConnectTimeout=10"]
+BACKENDS: dict[str, type[LocalModel] | type[ClaudeModel]] = {"local": LocalModel, "claude": ClaudeModel}
+
+Model = LocalModel | ClaudeModel
 
 
 @dataclass
@@ -24,11 +28,38 @@ class Config:
     """The whole configuration."""
 
     hosts: list[HostConfig]
+    models: dict[str, Model]
     ssh_options: list[str]
     agent: AgentConfig
     tools: ToolsConfig
+    claude: ClaudeConfig
     monitor: MonitorConfig
     state_dir: Path
+
+    def model(self, name: str) -> Model:
+        """Return the model called `name`."""
+        if name not in self.models:
+            raise ValueError(f"Model '{name}' is not in the config, which has {', '.join(self.models)}.")
+        return self.models[name]
+
+    def local_models(self) -> list[LocalModel]:
+        """Return the models served on the GPU hosts."""
+        models = []
+        for model in self.models.values():
+            if isinstance(model, LocalModel):
+                models.append(model)
+        return models
+
+    def make_hosts(self) -> list[Host]:
+        """Return a `Host` for every host of the config, with the servers of the models it may serve."""
+        hosts = []
+        for host in self.hosts:
+            served = []
+            for model in self.local_models():
+                if host.name in model.hosts:
+                    served.append(model)
+            hosts.append(Host(host, served, self.ssh_options, self.state_dir))
+        return hosts
 
 
 def config_path(explicit: str | None) -> Path:
@@ -61,6 +92,31 @@ def _build[T](cls: type[T], data: dict[str, Any], where: str) -> T:
         raise ValueError(f"Invalid {where}: {e}.") from e
 
 
+def _models(data: dict[str, Any], hosts: list[HostConfig]) -> dict[str, Model]:
+    """Build the models, and check that each local one names known hosts and a port free on each of them."""
+    names = set()
+    for host in hosts:
+        names.add(host.name)
+    models: dict[str, Model] = {}
+    ports: dict[tuple[str, int], str] = {}
+    for name, entry in data.items():
+        entry = _mapping(entry, f"models.{name}")
+        backend = str(entry.get("backend", "local"))
+        if backend not in BACKENDS:
+            raise ValueError(f"models.{name}.backend '{backend}' is not one of {', '.join(BACKENDS)}.")
+        model = _build(BACKENDS[backend], {**entry, "name": name}, f"models.{name}")
+        if isinstance(model, LocalModel):
+            for host_name in model.hosts:
+                if host_name not in names:
+                    raise ValueError(f"models.{name}.hosts names {host_name}, which is not in hosts.")
+                taken = ports.get((host_name, model.port))
+                if taken is not None:
+                    raise ValueError(f"models.{name} and models.{taken} both use port {model.port} on {host_name}.")
+                ports[(host_name, model.port)] = name
+        models[str(name)] = model
+    return models
+
+
 def load_config(path: Path) -> Config:
     """Read and validate the config at `path`."""
     data = _mapping(yaml.safe_load(path.read_text()), str(path))
@@ -88,6 +144,9 @@ def load_config(path: Path) -> Config:
         if host.name in names:
             raise ValueError(f"Host name {host.name} appears twice.")
         names.add(host.name)
+    models = _models(_mapping(data.get("models"), "models"), hosts)
+    if not models:
+        raise ValueError("models must name at least one model.")
 
     state_dir = Path(str(data.get("state_dir", DEFAULT_STATE_DIR))).expanduser()
     if not state_dir.is_absolute():
@@ -95,11 +154,16 @@ def load_config(path: Path) -> Config:
     options = ssh.get("options", DEFAULT_SSH_OPTIONS)
     if not isinstance(options, list):
         raise ValueError(f"ssh.options must be a list, got {options!r}.")
+    agent = _build(AgentConfig, _mapping(data.get("agent"), "agent"), "agent")
+    if agent.model not in models:
+        raise ValueError(f"agent.model '{agent.model}' is not in models.")
     return Config(
         hosts=hosts,
+        models=models,
         ssh_options=[str(option) for option in options],
-        agent=_build(AgentConfig, _mapping(data.get("agent"), "agent"), "agent"),
+        agent=agent,
         tools=_build(ToolsConfig, _mapping(data.get("tools"), "tools"), "tools"),
+        claude=_build(ClaudeConfig, _mapping(data.get("claude"), "claude"), "claude"),
         monitor=_build(MonitorConfig, _mapping(data.get("monitor"), "monitor"), "monitor"),
         state_dir=state_dir,
     )

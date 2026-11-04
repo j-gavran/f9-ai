@@ -147,3 +147,13 @@ def test_a_resumed_run_gets_its_turns_counted_from_where_it_is(tmp_path, store):
         run, FakeModel([Reply(content="Second.")]), Tools(tmp_path, "read"), store, AgentConfig(max_turns=5)
     ).execute()
     assert (run.turns, run.max_turns) == (2, 6)
+
+
+def test_cached_prompt_tokens_are_counted_apart(tmp_path, store):
+    replies = [
+        Reply(tool_calls=[ToolCall("c1", "list_dir", "{}")], prompt_tokens=1000, cached_tokens=0),
+        Reply(content="Done.", prompt_tokens=1200, cached_tokens=1000, completion_tokens=30),
+    ]
+    run = new_run(tmp_path)
+    Agent(run, FakeModel(replies), Tools(tmp_path, "read"), store, AgentConfig(max_turns=5)).execute()
+    assert (run.prompt_tokens, run.cached_tokens, run.completion_tokens) == (1200, 1000, 30)

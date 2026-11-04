@@ -8,7 +8,7 @@ import httpx
 import openai
 from openai.types.chat import ChatCompletionMessageParam, ChatCompletionToolParam
 
-from local_swarm.hosts import Host
+from local_swarm.hosts import Server
 from local_swarm.log import logger, stream
 
 ATTEMPTS = 4  # connection attempts per request
@@ -51,34 +51,36 @@ class Reply:
     reasoning: str = ""
     tool_calls: list[ToolCall] = field(default_factory=list)
     finish_reason: str | None = None
-    prompt_tokens: int = 0
+    prompt_tokens: int = 0  # the whole prompt, cached part included
+    cached_tokens: int = 0  # the part of the prompt the server had cached
     completion_tokens: int = 0
     tokens_per_second: float | None = None
 
 
 class ModelClient:
-    """Chat with the model on `host`, and bring the server back when the connection drops.
+    """Chat with the model on `server`, and bring the server back when the connection drops.
 
-    The server may have stopped while idle, during a long tool call for example. `Host.ensure` starts it
+    The server may have stopped while idle, during a long tool call for example. `Server.ensure` starts it
     again, and opens a new tunnel when the old one broke.
     """
 
     def __init__(
         self,
-        host: Host,
+        server: Server,
         max_tokens: int,
         effort: str | None = None,
         temperature: float | None = None,
         request_timeout: float = 1800.0,
     ) -> None:
-        self.host = host
-        self.model, self.n_ctx = model_info(host.root)
+        self.server = server
+        self.model, self.n_ctx = model_info(server.root)
         self.request_timeout = request_timeout
         self._client: openai.OpenAI | None = None
         self.max_tokens = max_tokens
         self.temperature = temperature
-        # The chat template reads `reasoning_effort`, llama.cpp passes these kwargs through to it.
-        self.extra_body = {"chat_template_kwargs": {"reasoning_effort": effort}} if effort else None
+        # llama.cpp passes these through to the chat template, which may read the effort or a thinking switch.
+        kwargs = server.model.chat_template_kwargs(effort)
+        self.extra_body = {"chat_template_kwargs": kwargs} if kwargs else None
 
     def chat(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> Reply:
         """Send `messages` and return the assembled reply."""
@@ -88,11 +90,11 @@ class ModelClient:
             except openai.APIConnectionError as e:
                 logger.info(f"Connection to the model failed ({type(e).__name__}), retry {attempt}/{ATTEMPTS - 1}")
                 time.sleep(3 * attempt)
-                self.host.ensure()
+                self.server.ensure()
         return self._stream(messages, tools)
 
     def _stream(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> Reply:
-        base_url = f"{self.host.root}/v1"
+        base_url = f"{self.server.root}/v1"
         # A reopened tunnel gets a new local port, and so a new client.
         if self._client is None or str(self._client.base_url).rstrip("/") != base_url:
             self._client = openai.OpenAI(
@@ -117,9 +119,14 @@ class ModelClient:
             if chunk.usage is not None:
                 reply.prompt_tokens = chunk.usage.prompt_tokens
                 reply.completion_tokens = chunk.usage.completion_tokens
+                details = chunk.usage.prompt_tokens_details
+                if details is not None and details.cached_tokens is not None:
+                    reply.cached_tokens = details.cached_tokens
             timings = (chunk.model_extra or {}).get("timings")  # llama.cpp only
             if timings:
                 reply.tokens_per_second = timings.get("predicted_per_second")
+                if timings.get("cache_n") is not None:
+                    reply.cached_tokens = int(timings["cache_n"])
             if not chunk.choices:
                 continue
             choice = chunk.choices[0]

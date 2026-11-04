@@ -1,33 +1,104 @@
 # local-swarm configuration. Every setting the harness uses is here; command line flags override the
-# `agent` section. Paths in `server` are as seen from the GPU hosts. Point at another file with
-# --config or $LOCAL_SWARM_CONFIG.
+# `agent` section. Paths of the model servers are as seen from the GPU hosts. Point at another file
+# with --config or $LOCAL_SWARM_CONFIG.
 
-# The model server, started on demand on a GPU host. A host can override any of these keys.
+# How model servers run on the GPU hosts, shared by every local model. A host can override any of these.
 server:
   binary: /ceph/grid/home/atlas/jang/local_llm/llama.cpp/llama-server
-  model: /ceph/grid/home/atlas/jang/local_llm/unsloth/Qwen3.8-27B-GGUF/Qwen3.8-27B-UD-Q4_K_XL.gguf
-  port: 8080                 # on the GPU host, bound to 127.0.0.1 and shared by all users
-  # The command line is `binary` followed by these, with {model} and {port} filled in.
-  args: [--model, "{model}", --host, 127.0.0.1, --port, "{port}",
-         --jinja, -ngl, "99", -c, "131072", --parallel, "2", -ub, "2048",
-         --cache-type-k, q8_0, --cache-type-v, q8_0,
-         --temp, "1.0", --top-p, "0.95", --top-k, "20", --min-p, "0.0",
-         --reasoning-preserve, --chat-template-kwargs, '{"reasoning_effort":"high"}']
-  env: {}                    # extra environment variables for the server
-  idle_timeout: 600          # seconds without a connected client before the server stops
-  startup_timeout: 300       # seconds for the model to load
+  env: {}                    # extra environment variables for the servers
+  idle_timeout: 600          # seconds without a connected client before a server stops
+  startup_timeout: 300       # seconds for a model to load
   poll_interval: 10          # seconds between the supervisor's checks
-  yield_to_others: true      # stop an idle server as soon as another process uses the GPU
-  max_gpu_used_mib: 1000     # a GPU with more memory in use (desktop excluded) counts as busy
+  yield_to_others: true      # stop an idle server as soon as someone else's job uses the GPU
+  max_gpu_used_mib: 1000     # memory a GPU may have in use (the desktop) and still count as free
   python: python3            # runs the supervisor on the host, standard library only
-  remote_dir: /tmp/local-swarm-{user}   # supervisor script, state and server log on each host
+  remote_dir: /tmp/local-swarm-{user}   # supervisor script, state and server logs on each host
 
 ssh:
   # accept-new trusts a host key the first time it is seen, so new users need no manual ssh first.
   options: [-o, BatchMode=yes, -o, GSSAPIAuthentication=yes, -o, ConnectTimeout=10,
             -o, StrictHostKeyChecking=accept-new]
 
-# GPU hosts, tried in this order when several are equally good.
+# The models. A local model runs in llama.cpp on the hosts it lists, best first, on its own port; the
+# server command line is `binary` followed by `args`, with {model} (the file), {port} and {name} filled in.
+# `vram_mib` is the GPU memory its server takes, so two small servers can share a GPU; 0 means the server
+# needs the GPU to itself. `family` keeps models with the same blind spots from reviewing each other.
+# A Claude model runs as a headless Claude Code session; its prices, in dollars per million tokens,
+# are for the cost meter.
+models:
+  qwen-27b:
+    family: qwen
+    file: /ceph/grid/home/atlas/jang/local_llm/unsloth/Qwen3.8-27B-GGUF/Qwen3.8-27B-UD-Q4_K_XL.gguf
+    port: 8080               # pc12 serves this model on 8080 for the review bot too
+    hosts: [pc12, pc13, pc14, pc16]
+    vram_mib: 22600
+    args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
+           --jinja, -ngl, "99", -c, "131072", --parallel, "2", -ub, "2048",
+           --cache-type-k, q8_0, --cache-type-v, q8_0,
+           --temp, "1.0", --top-p, "0.95", --top-k, "20", --min-p, "0.0",
+           --reasoning-preserve, --chat-template-kwargs, '{"reasoning_effort":"high"}']
+    template_kwargs: {reasoning_effort: "{effort}"}
+  gemma-31b:
+    family: gemma
+    file: /ceph/grid/home/atlas/jang/local_llm/unsloth/gemma-4-31B-it-qat-GGUF/gemma-4-31B-it-qat-UD-Q4_K_XL.gguf
+    port: 8081
+    hosts: [pc17]
+    vram_mib: 23000
+    args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
+           --jinja, -ngl, "99", -c, "65536", --parallel, "2", -ub, "1024",
+           --cache-type-k, q8_0, --cache-type-v, q8_0,
+           --temp, "1.0", --top-p, "0.95", --top-k, "64", --min-p, "0.0"]
+    template_kwargs: {enable_thinking: true}
+  gemma-26b:
+    family: gemma
+    file: /ceph/grid/home/atlas/jang/local_llm/google/gemma-4-26B-A4B-it-qat-q4_0-gguf/gemma-4-26B_q4_0-it.gguf
+    port: 8082
+    hosts: [pc18]
+    vram_mib: 20000
+    args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
+           --jinja, -ngl, "99", -c, "262144", --parallel, "4", -ub, "1024",
+           --cache-type-k, q8_0, --cache-type-v, q8_0,
+           --temp, "1.0", --top-p, "0.95", --top-k, "64", --min-p, "0.0"]
+    template_kwargs: {enable_thinking: true}
+  qwen-embed:
+    family: qwen
+    kind: embedding
+    file: /ceph/grid/home/atlas/jang/local_llm/Qwen/Qwen3-Embedding-0.6B-GGUF/Qwen3-Embedding-0.6B-Q8_0.gguf
+    port: 8083
+    hosts: [pc18]
+    vram_mib: 1500
+    args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
+           --embedding, --pooling, last, -ngl, "99", -c, "8192", --parallel, "4", -ub, "2048", -b, "2048"]
+  haiku:
+    backend: claude
+    family: claude
+    id: claude-haiku-5-5
+    input_usd: 0.10          # for prompts up to 100K tokens, 0.50 beyond
+    output_usd: 0.50
+    cache_read_usd: 0.01
+  sonnet:
+    backend: claude
+    family: claude
+    id: claude-sonnet-5-5
+    input_usd: 2.0
+    output_usd: 10.0
+    cache_read_usd: 0.20
+  opus:
+    backend: claude
+    family: claude
+    id: claude-opus-5-5
+    input_usd: 4.0
+    output_usd: 20.0
+    cache_read_usd: 0.20
+  fable:
+    backend: claude
+    family: claude
+    id: claude-fable-5-1
+    input_usd: 10.0
+    output_usd: 50.0
+    cache_read_usd: 0.25
+
+# GPU hosts, tried in the order a model lists them when several are equally good.
 hosts:
   - name: pc12
     ssh: f9pc12.ijs.si
@@ -43,11 +114,12 @@ hosts:
     ssh: f9pc18.ijs.si
 
 agent:
+  model: qwen-27b            # the model of `run`, a name from `models`
   mode: read                 # none, read, write or full
   max_turns: 40              # model turns per run, the monitor shows progress against it
   max_tokens: 32768          # output tokens per model turn
-  effort: medium             # reasoning effort for the chat template (low, medium, high), null leaves the
-                             # server default, which is high. medium is much faster for routine tasks
+  effort: medium             # reasoning effort (low, medium, high), for chat templates that read it and for
+                             # Claude; null leaves the default. medium is much faster for routine tasks
   temperature: null          # null leaves the server default
   compact_at: 0.75           # trim old tool outputs when the context is this full
   request_timeout: 1800      # seconds, a request may queue behind others
@@ -61,6 +133,11 @@ tools:
                              # directory, then python3
   skip_dirs: [.git, .hg, .svn, node_modules, __pycache__, .venv, venv, .mypy_cache, .pytest_cache,
               .ruff_cache, .tox, .idea, .vscode, build, dist]
+
+# Headless Claude Code sessions, for work given to a Claude model. They use your Claude Code login.
+claude:
+  command: claude            # the Claude Code command
+  budget_usd: 1.0            # most one session may spend, Claude Code stops it there
 
 # The live web page of `local-swarm --monitor`, served on 127.0.0.1 with a secret token in the URL.
 monitor:

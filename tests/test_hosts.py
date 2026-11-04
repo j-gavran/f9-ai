@@ -10,9 +10,24 @@ from pathlib import Path
 import pytest
 
 from local_swarm import remote
-from local_swarm.hosts import BUSY, IDLE, SHARED, STARTABLE, STARTING, GpuInfo, GpuProcess, HostState, SlotState
+from local_swarm.hosts import (
+    BUSY,
+    IDLE,
+    SHARED,
+    STARTABLE,
+    STARTING,
+    GpuInfo,
+    GpuProcess,
+    HostState,
+    LocalModel,
+    ServerState,
+    SlotState,
+)
 
 FAKE_SERVER = Path(__file__).with_name("fake_server.py")
+BINARY = "/ceph/llama.cpp/llama-server"
+MODEL = LocalModel(name="m", family="f", file="/ceph/m.gguf", port=8080, hosts=["a"], args=[], vram_mib=0)
+SMALL = LocalModel(name="small", family="g", file="/ceph/small.gguf", port=8081, hosts=["a"], args=[], vram_mib=2000)
 
 TCP_TABLE = """  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
    0: 0100007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 1 1
@@ -29,62 +44,85 @@ def test_count_connections_counts_established_server_sockets_only():
 
 
 def test_parse_nvidia_smi():
-    gpus = remote.parse_gpus("0, NVIDIA GeForce RTX 4090, 22491, 24564, 3\n1, Tesla, X, 15, 81920, [N/A]\n")
+    gpus = remote.parse_gpus(
+        "0, NVIDIA GeForce RTX 4090, 22491, 24564, 3, 301.5\n1, Tesla, X, 15, 81920, [N/A], [N/A]\n"
+    )
     assert gpus[0] == {
         "index": 0,
         "name": "NVIDIA GeForce RTX 4090",
         "used_mib": 22491,
         "total_mib": 24564,
         "utilization": 3,
+        "power_w": 301.5,
     }
-    assert (gpus[1]["name"], gpus[1]["utilization"]) == ("Tesla, X", None)
-    processes = remote.parse_processes("4242, 22468, /usr/bin/llama-server\n4343, [N/A], python, train.py\n")
-    assert processes[0]["pid"] == 4242
-    assert processes[0]["used_mib"] == 22468
-    assert processes[1]["used_mib"] == 0
-    assert processes[1]["name"] == "python, train.py"
+    assert (gpus[1]["name"], gpus[1]["utilization"], gpus[1]["power_w"]) == ("Tesla, X", None, None)
+    processes = remote.parse_processes(f"4242, 22468, {BINARY}\n4343, [N/A], python, train.py\n", BINARY)
+    assert (processes[0]["pid"], processes[0]["used_mib"], processes[0]["swarm"]) == (4242, 22468, True)
+    assert (processes[1]["used_mib"], processes[1]["name"], processes[1]["swarm"]) == (0, "python, train.py", False)
+
+
+def test_another_llama_server_build_is_someone_elses_job():
+    processes = remote.parse_processes("4242, 22468, /home/anja/llama.cpp/llama-server\n", BINARY)
+    assert processes[0]["swarm"] is False
 
 
 def test_payload_round_trip():
-    settings = {"port": 8080, "command": ["a", '{"b": 1}']}
+    settings = {"remote_dir": "/tmp/x", "servers": [{"port": 8080, "command": ["a", '{"b": 1}']}]}
     assert remote.decode(remote.encode(settings)) == settings
 
 
-def state(used: int = 15, **kwargs: object) -> HostState:
+def state(used: int = 15, servers: dict | None = None, processes: list | None = None, **kwargs: object) -> HostState:
     gpus = [GpuInfo(0, "NVIDIA GeForce RTX 4090", used, 24564, 0)]
-    return HostState(gpus=gpus, **kwargs)  # type: ignore[arg-type]
+    return HostState(servers=servers or {"m": ServerState()}, gpus=gpus, processes=processes or [], **kwargs)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(
     ("host_state", "rank", "text"),
     [
-        (state(healthy=True), IDLE, "server up (not managed by you), 0 of 1 slot(s) in use"),
+        (state(servers={"m": ServerState(healthy=True)}), IDLE, "m up (not managed by you), 0 of 1 slot(s) in use"),
         (
-            state(healthy=True, connections=2, supervised=True),
+            state(servers={"m": ServerState(healthy=True, connections=2, supervised=True)}),
             BUSY,
-            "server up (managed by you), 1 of 1 slot(s) in use",
+            "m up (managed by you), 1 of 1 slot(s) in use",
         ),
-        (state(supervised=True), STARTING, "server starting"),
-        (state(used=15), STARTABLE, "server stopped, GPU free (15/24564 MiB used)"),
+        (state(servers={"m": ServerState(supervised=True)}), STARTING, "m starting"),
+        (state(used=15), STARTABLE, "servers stopped, GPU free (15/24564 MiB used)"),
         (state(used=3000), None, "GPU busy, 3000/24564 MiB used"),
         (
             state(used=900, processes=[GpuProcess(7, 900, "python", "anja")]),
             None,
             "GPU busy, 900/24564 MiB used by anja (python, 900 MiB)",
         ),
-        (state(missing=["/ceph/model.gguf"]), None, "missing /ceph/model.gguf"),
+        (state(servers={"m": ServerState(missing=["/ceph/m.gguf"])}), None, "m missing /ceph/m.gguf"),
         (state(gpu_error="nvidia-smi failed: no GPU"), None, "nvidia-smi failed: no GPU"),
         (HostState(error="ssh failed"), None, "unreachable: ssh failed"),
     ],
 )
 def test_rank_and_describe(host_state, rank, text):
-    assert host_state.rank(1000) == rank
+    assert host_state.rank(MODEL, 1000) == rank
     assert host_state.describe(1000) == text
 
 
-def test_own_server_does_not_make_the_gpu_busy():
-    host_state = state(supervised=True, server_pid=7, used=900, processes=[GpuProcess(7, 900, "llama", "me")])
-    assert host_state.gpu_free(1000)
+def test_a_small_model_shares_the_gpu_with_another_swarm_server():
+    big_one_up = state(
+        used=21000,
+        servers={"m": ServerState(healthy=True, supervised=True, server_pid=7), "small": ServerState()},
+        processes=[GpuProcess(7, 21000, BINARY, "me", swarm=True)],
+    )
+    assert big_one_up.rank(SMALL, 1000) == STARTABLE  # 3564 MiB free is enough for 2000
+    full = state(used=23000, servers={"small": ServerState()}, processes=[GpuProcess(7, 23000, BINARY, "me", True)])
+    assert full.rank(SMALL, 1000) is None
+    someone = state(used=3000, servers={"small": ServerState()}, processes=[GpuProcess(8, 3000, "python", "anja")])
+    assert someone.rank(SMALL, 1000) is None  # room enough, but someone else is using the GPU
+
+
+def test_a_port_serving_another_model_is_not_usable():
+    other = state(servers={"m": ServerState(healthy=True, model="other-model")})
+    assert other.rank(MODEL, 1000) is None
+    by_file = state(servers={"m": ServerState(healthy=True, model="/data0/models/m.gguf")})
+    assert by_file.rank(MODEL, 1000) == IDLE  # a hand-started server reports its file, not the alias
+    by_alias = state(servers={"m": ServerState(healthy=True, model="m")})
+    assert by_alias.rank(MODEL, 1000) == IDLE
 
 
 def free_port() -> int:
@@ -102,62 +140,61 @@ def wait_for(condition, timeout: float) -> bool:
     return False
 
 
-def test_supervisor_stops_the_server_after_it_is_idle(tmp_path):
-    port = free_port()
-    settings = {
+def fake_settings(tmp_path: Path, port: int, delay: str = "0", idle_timeout: float = 600, paths=None) -> dict:
+    server: dict[str, object] = {
+        "name": "m",
         "port": port,
-        "remote_dir": str(tmp_path / "remote"),
-        "command": [sys.executable, str(FAKE_SERVER), str(port), "0"],
+        "command": [sys.executable, str(FAKE_SERVER), str(port), delay],
         "env": {},
-        "idle_timeout": 1.5,
+        "idle_timeout": idle_timeout,
         "poll_interval": 0.2,
         "yield_to_others": False,
-        "paths": [sys.executable, "/nonexistent/model.gguf"],
+        "paths": paths or [],
     }
+    return {"remote_dir": str(tmp_path / "remote"), "binary": BINARY, "servers": [server]}
+
+
+def test_supervisor_stops_the_server_after_it_is_idle(tmp_path):
+    port = free_port()
+    settings = fake_settings(tmp_path, port, idle_timeout=1.5, paths=[sys.executable, "/nonexistent/model.gguf"])
+    server = settings["servers"][0]
     script = str(Path(remote.__file__))
     payload = remote.encode(settings)
     supervisor = subprocess.Popen([sys.executable, script, "supervise", payload])
     try:
-        assert wait_for(lambda: remote.read_state(settings) is not None and _accepts(port), 5)
-        server_pid = remote.read_state(settings)["server_pid"]
+        assert wait_for(lambda: remote.read_state(settings, server) is not None and _accepts(port), 5)
+        server_pid = remote.read_state(settings, server)["server_pid"]
         # A connected client keeps the server alive past the idle timeout.
         with socket.create_connection(("127.0.0.1", port)):
             # A second supervisor for the same server exits at once.
             assert subprocess.run([sys.executable, script, "supervise", payload], timeout=5).returncode == 0
             probe = subprocess.run([sys.executable, script, "probe", payload], capture_output=True, timeout=30)
             found = json.loads(probe.stdout)
-            assert (found["supervised"], found["server_pid"], found["connections"]) == (True, server_pid, 1)
-            assert found["missing"] == ["/nonexistent/model.gguf"]
+            mine = found["servers"]["m"]
+            assert (mine["supervised"], mine["server_pid"], mine["connections"]) == (True, server_pid, 1)
+            assert mine["missing"] == ["/nonexistent/model.gguf"]
+            assert mine["model"] is None  # the fake server has no /v1/models
             assert isinstance(found["logged_in"], list)
-            assert found["clients"] == [getpass.getuser()]  # the owner of this test's connection
+            assert mine["clients"] == [getpass.getuser()]  # the owner of this test's connection
             inspected = subprocess.run([sys.executable, script, "inspect", payload], capture_output=True, timeout=30)
-            assert "Started the server" in "\n".join(json.loads(inspected.stdout)["log"])
+            assert "Started the server" in "\n".join(json.loads(inspected.stdout)["servers"]["m"]["log"])
             time.sleep(2.5)
             assert supervisor.poll() is None
         # Once the client is gone, the server stops after idle_timeout.
         supervisor.wait(timeout=10)
     finally:
         supervisor.kill()
-    assert remote.read_state(settings) is None
+    assert remote.read_state(settings, server) is None
     assert not _alive(server_pid)
     assert "Stopped the server: idle for" in (tmp_path / "remote" / f"server-{port}.log").read_text()
 
 
 def test_stop_command_stops_the_supervisor(tmp_path):
     port = free_port()
-    settings = {
-        "port": port,
-        "remote_dir": str(tmp_path / "remote"),
-        "command": [sys.executable, str(FAKE_SERVER), str(port), "0"],
-        "env": {},
-        "idle_timeout": 600,
-        "poll_interval": 0.2,
-        "yield_to_others": False,
-        "paths": [],
-    }
+    settings = fake_settings(tmp_path, port)
     supervisor = subprocess.Popen([sys.executable, remote.__file__, "supervise", remote.encode(settings)])
     try:
-        assert wait_for(lambda: remote.read_state(settings) is not None, 5)
+        assert wait_for(lambda: remote.read_state(settings, settings["servers"][0]) is not None, 5)
         assert remote.stop(settings) == "stopped the managed server"
         assert supervisor.wait(timeout=10) == 0
     finally:
@@ -179,16 +216,7 @@ def _alive(pid: int) -> bool:
 
 def test_idle_time_counts_only_once_the_model_has_loaded(tmp_path):
     port = free_port()
-    settings = {
-        "port": port,
-        "remote_dir": str(tmp_path / "remote"),
-        "command": [sys.executable, str(FAKE_SERVER), str(port), "2.5"],  # loads for 2.5 s
-        "env": {},
-        "idle_timeout": 1.0,
-        "poll_interval": 0.2,
-        "yield_to_others": False,
-        "paths": [],
-    }
+    settings = fake_settings(tmp_path, port, delay="2.5", idle_timeout=1.0)  # loads for 2.5 s
     start = time.monotonic()
     supervisor = subprocess.Popen([sys.executable, remote.__file__, "supervise", remote.encode(settings)])
     try:
@@ -201,31 +229,28 @@ def test_idle_time_counts_only_once_the_model_has_loaded(tmp_path):
     assert "Stopped the server: idle for" in log
 
 
-def test_details_report_the_gpu_its_users_and_the_verdict():
+def test_details_report_the_servers_gpu_users_and_verdicts():
     managed = state(
         used=22500,
-        healthy=True,
-        supervised=True,
-        server_pid=7,
-        connections=1,
-        processes=[GpuProcess(7, 22400, "/ceph/llama.cpp/llama-server", "jang")],
+        servers={"m": ServerState(healthy=True, supervised=True, server_pid=7, connections=1)},
+        processes=[GpuProcess(7, 22400, BINARY, "jang", swarm=True)],
         logged_in=["anja", "jang"],
     )
-    assert managed.details(1000) == [
-        "server       up, managed by you, 1 of 1 slot(s) in use",
-        "gpu 0        NVIDIA GeForce RTX 4090, 22500/24564 MiB used, 0 % busy",
-        "gpu process  jang, pid 7, 22400 MiB, llama-server (the model server)",
-        "logged in    anja, jang",
-        "verdict      usable, a run waits for the current request to finish",
+    assert managed.details([MODEL], 1000) == [
+        "m              up, managed by you, 1 of 1 slot(s) in use",
+        "gpu 0          NVIDIA GeForce RTX 4090, 22500/24564 MiB used, 0 % busy",
+        "gpu process    jang, pid 7, 22400 MiB, llama-server (a swarm server)",
+        "logged in      anja, jang",
+        "verdict        m: usable, a run waits for the current request to finish",
     ]
     busy = state(used=9000, processes=[GpuProcess(8, 9000, "python3", "lesi")])
-    assert busy.details(1000)[2:] == [
-        "gpu process  lesi, pid 8, 9000 MiB, python3",
-        "logged in    nobody",
-        "verdict      not usable now",
+    assert busy.details([MODEL], 1000)[2:] == [
+        "gpu process    lesi, pid 8, 9000 MiB, python3",
+        "logged in      nobody",
+        "verdict        m: not usable now",
     ]
-    assert state().details(1000)[2] == "gpu process  none"
-    assert HostState(error="ssh failed").details(1000) == ["unreachable  ssh failed"]
+    assert state().details([MODEL], 1000)[2] == "gpu process    none"
+    assert HostState(error="ssh failed").details([MODEL], 1000) == ["unreachable    ssh failed"]
 
 
 def test_client_users_names_who_is_connected():
@@ -282,15 +307,15 @@ def test_slot_phases(slot, text):
 
 
 def test_details_show_clients_and_slots():
-    busy = state(
+    server = ServerState(
         healthy=True,
         connections=3,
         clients=["jang", "anja", "jang"],
         slots=[SlotState(0, True, 2, 131072, 900, 900, 0, 40)],
     )
-    lines = busy.details(1000)
-    assert lines[1] == "clients      anja, jang (2)"
-    assert lines[2] == "slot 0       generating, 40 tokens so far, after a 900-token prompt"
+    lines = state(servers={"m": server}).details([MODEL], 1000)
+    assert lines[1] == "  clients      anja, jang (2)"
+    assert lines[2] == "  slot 0       generating, 40 tokens so far, after a 900-token prompt"
 
 
 def two_slots(*processing: bool) -> list[SlotState]:
@@ -310,6 +335,21 @@ def two_slots(*processing: bool) -> list[SlotState]:
     ],
 )
 def test_a_second_user_shares_a_server_with_a_free_slot(connections, processing, rank, text):
-    host_state = state(healthy=True, connections=connections, slots=two_slots(*processing))
-    assert host_state.rank(1000) == rank
+    server = ServerState(healthy=True, connections=connections, slots=two_slots(*processing))
+    host_state = state(servers={"m": server})
+    assert host_state.rank(MODEL, 1000) == rank
     assert host_state.describe(1000).endswith(text)
+
+
+def test_chat_template_kwargs_fill_in_the_effort():
+    model = LocalModel(
+        name="m",
+        family="f",
+        file="/m",
+        port=1,
+        hosts=[],
+        args=[],
+        template_kwargs={"effort": "{effort}", "think": True},
+    )
+    assert model.chat_template_kwargs("medium") == {"effort": "medium", "think": True}
+    assert model.chat_template_kwargs(None) == {"think": True}

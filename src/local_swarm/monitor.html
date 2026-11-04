@@ -139,7 +139,7 @@ function duration(seconds) {
 }
 
 function working(host) {
-  return (host.slots || []).some((slot) => slot.processing);
+  return host.servers.some((server) => (server.slots || []).some((slot) => slot.processing));
 }
 
 function runsOn(name) {
@@ -160,24 +160,29 @@ function progress(run) {
 
 function hostPill(host) {
   if (host.error) return ["unreachable", "bad"];
-  if (host.healthy) {
+  const up = host.servers.filter((server) => server.healthy);
+  if (up.length) {
     if (working(host)) return ["working", "warn"];
     // A run between two requests (running a tool) has no open connection but still uses the host.
-    if (host.connections || runsOn(host.name).length) return ["in use", "accent"];
+    if (up.some((server) => server.connections) || runsOn(host.name).length) return ["in use", "accent"];
     // The model stays loaded on the GPU while the server is up, so "idle" means up but serving nobody.
     return ["idle", "ok"];
   }
-  if (host.supervised) return ["starting", "accent"];
+  if (host.servers.some((server) => server.supervised)) return ["starting", "accent"];
   if (host.usable) return ["GPU free", "idle"];
   return ["GPU in use", "bad"];
 }
 
-function serverText(host) {
-  if (host.healthy) {
-    const owner = host.supervised ? "managed by you, stops when idle" : "not managed by you";
-    return `server up, ${owner}, ${host.in_use} of ${host.capacity} slot(s) in use`;
+function serverText(server) {
+  if (server.healthy) {
+    const owner = server.supervised ? "managed by you, stops when idle" : "not managed by you";
+    return `${server.name}: up, ${owner}, ${server.in_use} of ${server.capacity} slot(s) in use`;
   }
-  return host.supervised ? "server starting, loading the model" : "server stopped";
+  return `${server.name}: ${server.supervised ? "starting, loading the model" : "stopped"}`;
+}
+
+function hostClients(host) {
+  return host.servers.flatMap((server) => server.clients);
 }
 
 function clientsText(clients) {
@@ -197,7 +202,7 @@ function gpuBars(host) {
 
 function processLines(host) {
   if (!host.processes.length) return `<div class="small">no process on the GPU</div>`;
-  return host.processes.map((p) => `<div class="mono">${esc(p.user)} &middot; pid ${p.pid} &middot; ${p.used_mib} MiB &middot; ${esc(p.name.split("/").pop())}${p.pid === host.server_pid ? " (model server)" : ""}</div>`).join("");
+  return host.processes.map((p) => `<div class="mono">${esc(p.user)} &middot; pid ${p.pid} &middot; ${p.used_mib} MiB &middot; ${esc(p.name.split("/").pop())}${p.swarm ? " (swarm server)" : ""}</div>`).join("");
 }
 
 function renderHosts() {
@@ -206,15 +211,15 @@ function renderHosts() {
     const head = `<div class="row"><span class="name">${esc(host.name)}</span><span class="pill ${tone}">${label}</span></div>`;
     const attributes = `class="card ${host.name === selectedHost ? "selected" : ""}" data-name="${esc(host.name)}"`;
     if (host.error) return `<div ${attributes}>${head}<div class="small">${esc(host.error)}</div></div>`;
-    const clients = host.clients.length ? `<div class="small gap">clients: ${esc(clientsText(host.clients))}</div>` : "";
-    const slots = host.slot_activity || [];
+    const clients = hostClients(host).length ? `<div class="small gap">clients: ${esc(clientsText(hostClients(host)))}</div>` : "";
+    const slots = host.servers.flatMap((server) => server.slot_activity);
     const activity = slots.length ? `<div class="small gap">${esc(slots.join("; "))}</div>` : "";
     const mine = runsOn(host.name).map((run) => {
       const limit = run.max_turns ? ` of ${run.max_turns}` : "";
       return `<div class="small gap">your run: turn ${run.turns}${limit}</div>${run.max_turns ? turnBar(run) : ""}`;
     }).join("");
     return `<div ${attributes}>${head}${gpuBars(host)}
-      <div class="small gap">${serverText(host)}</div>${clients}${activity}${mine}
+      ${host.servers.map((server) => `<div class="small gap">${esc(serverText(server))}</div>`).join("")}${clients}${activity}${mine}
       <div class="gap">${processLines(host)}</div>
       <div class="small gap">logged in: ${esc(host.logged_in.join(", ") || "nobody")}</div></div>`;
   });
@@ -237,31 +242,35 @@ function renderHostDetail(host) {
   title.textContent = `${host.name}, now`;
   panel.hidden = false;
   const [label, tone] = hostPill(host);
-  const tunnel = host.tunnel_port ? `, tunnel on local port ${host.tunnel_port}` : "";
+  const tunnels = host.servers.filter((server) => server.tunnel_port).map((server) => `${server.name} on local port ${server.tunnel_port}`);
+  const tunnel = tunnels.length ? `, tunnel to ${tunnels.join(", ")}` : "";
   const sections = [`<div class="section"><div class="row">
       <span><span class="pill ${tone}">${label}</span> <span class="small">${esc(host.ssh)}${tunnel}</span></span>
       <button class="close" id="host-close">close</button></div>
     <div class="small gap">${esc(host.status)}</div></div>`];
   if (!host.error) {
-    const slots = (host.slots || []).map((slot, i) => {
-      const prompt = slot.prompt_tokens || 0;
-      const read = (slot.prompt_cached || 0) + (slot.prompt_processed || 0);
-      const bar = slot.processing && prompt && read < prompt
-        ? `<div class="bar"><div style="width:${Math.round(100 * read / prompt)}%"></div></div>` : "";
-      return `<div class="mono gap">slot ${slot.id}: ${esc(host.slot_activity[i])}</div>${bar}`;
+    const now = host.servers.map((server) => {
+      const slots = (server.slots || []).map((slot, i) => {
+        const prompt = slot.prompt_tokens || 0;
+        const read = (slot.prompt_cached || 0) + (slot.prompt_processed || 0);
+        const bar = slot.processing && prompt && read < prompt
+          ? `<div class="bar"><div style="width:${Math.round(100 * read / prompt)}%"></div></div>` : "";
+        return `<div class="mono gap">slot ${slot.id}: ${esc(server.slot_activity[i])}</div>${bar}`;
+      }).join("");
+      const clients = server.clients.length ? `<div class="gap">connected: ${esc(clientsText(server.clients))}</div>` : "";
+      return `<div class="gap">${esc(serverText(server))}</div>${clients}${slots}`;
     }).join("");
-    const clients = host.clients.length ? `<div class="gap">connected: ${esc(clientsText(host.clients))}</div>` : "";
-    sections.push(`<div class="section"><h3>Now</h3><div>${serverText(host)}</div>${clients}${slots}</div>`);
+    sections.push(`<div class="section"><h3>Now</h3>${now}</div>`);
     sections.push(`<div class="section"><h3>GPU</h3>${gpuBars(host)}<div class="gap">${processLines(host)}</div>
       <div class="small gap">logged in: ${esc(host.logged_in.join(", ") || "nobody")}</div></div>`);
-    if (host.log.length) {
-      sections.push(`<div class="section"><h3>Log of the last server you started here</h3><pre id="host-log">${esc(host.log.join("\n"))}</pre></div>`);
+    for (const server of host.servers) {
+      if (!server.log.length) continue;
+      sections.push(`<div class="section"><h3>Log of the last ${esc(server.name)} server you started here</h3><pre class="host-log">${esc(server.log.join("\n"))}</pre></div>`);
     }
   }
   panel.innerHTML = sections.join("");
   document.getElementById("host-close").addEventListener("click", () => selectHost(null));
-  const log = document.getElementById("host-log");
-  if (log) log.scrollTop = log.scrollHeight;  // follow the end of the log
+  for (const log of panel.querySelectorAll(".host-log")) log.scrollTop = log.scrollHeight;  // follow the end
 }
 
 const STATUS_TONE = {running: "accent", done: "ok", error: "bad", lost: "bad", interrupted: "warn", max_turns: "warn"};

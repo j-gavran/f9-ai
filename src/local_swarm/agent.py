@@ -22,12 +22,20 @@ ELIDED = "[... older tool output elided to save context, re-run the tool if you 
 CUT_OFF = "Your reply was cut off by the output token limit. Continue, and be more concise."
 ASK_REPORT = "Please give your final report now."
 TURN_LIMIT = "Turn limit reached. Do not call any more tools. Give your final report now, including what is unfinished."
+REPORT = """When you are done, reply WITHOUT calling any tool. That reply is your final report. Claude sees only it, not your tool calls or reasoning, so make it self-contained and concise:
+- the answer or what you did, and the result
+- files created or modified (paths)
+- how you verified it and the outcome (say plainly if you did not verify, or if something failed)
+- assumptions and open issues
+Be factual: never claim you ran, tested or checked something you did not."""
+DELEGATED = "You are a coding agent working as a sub-agent for Claude, another AI assistant, which delegated the task below to you. Work autonomously, you cannot ask questions. If something is ambiguous, make a reasonable choice and state it in your report."
 
 
 @dataclass
 class AgentConfig:
     """Defaults of a run, from the `agent` section of the config. Command line flags override them."""
 
+    model: str = ""  # the model of a run, a name from the `models` section
     mode: str = "read"
     max_turns: int = 40
     max_tokens: int = 32768
@@ -39,6 +47,7 @@ class AgentConfig:
     def __post_init__(self) -> None:
         if self.mode not in MODE_TOOLS:
             raise ValueError(f"agent.mode '{self.mode}' is not one of {', '.join(MODE_TOOLS)}.")
+        self.model = str(self.model)
         self.max_turns = int(self.max_turns)
         self.max_tokens = int(self.max_tokens)
         self.effort = None if self.effort is None else str(self.effort)
@@ -55,7 +64,7 @@ def system_prompt(workdir: Path, mode: str) -> str:
     """Return the system prompt for a run in `workdir` with permission `mode`."""
     tools = MODE_TOOLS[mode]
     tools_line = f"Tools available: {', '.join(tools)}." if tools else "No tools."
-    return f"""You are a coding agent working as a sub-agent for Claude, another AI assistant, which delegated the task below to you. Work autonomously, you cannot ask questions. If something is ambiguous, make a reasonable choice and state it in your report.
+    return f"""{DELEGATED}
 
 Environment
 - Machine: {socket.gethostname()} (Linux). Date: {dt.datetime.now().astimezone():%Y-%m-%d}.
@@ -72,12 +81,7 @@ How to work
 - If you can run commands, verify your work (run the code or the tests) before finishing.
 
 Finishing
-When you are done, reply WITHOUT calling any tool. That reply is your final report. Claude sees only it, not your tool calls or reasoning, so make it self-contained and concise:
-- the answer or what you did, and the result
-- files created or modified (paths)
-- how you verified it and the outcome (say plainly if you did not verify, or if something failed)
-- assumptions and open issues
-Be factual: never claim you ran, tested or checked something you did not."""
+{REPORT}"""
 
 
 def compact(messages: list[dict[str, Any]], keep_recent: int = KEEP_RECENT) -> int:
@@ -175,6 +179,8 @@ class Agent:
                 function = {"name": call.name, "arguments": call.arguments}
                 message["tool_calls"].append({"id": call.id, "type": "function", "function": function})
         self.run.messages.append(message)
+        self.run.prompt_tokens += reply.prompt_tokens - reply.cached_tokens
+        self.run.cached_tokens += reply.cached_tokens
         self.run.completion_tokens += reply.completion_tokens
 
         context = reply.prompt_tokens + reply.completion_tokens

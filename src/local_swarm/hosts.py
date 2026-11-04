@@ -1,4 +1,4 @@
-"""GPU hosts: probe them, start the model server on demand, and pick one for a run."""
+"""GPU hosts: probe them, start model servers on demand, and pick one for a run."""
 
 import dataclasses
 import getpass
@@ -21,12 +21,13 @@ from local_swarm.tunnel import Tunnel
 REMOTE_SCRIPT = Path(remote.__file__).read_bytes()  # sent to the hosts over ssh
 SSH_TIMEOUT = 30.0  # seconds for one ssh command
 PROBE_EVERY = 15.0  # seconds between checks that a starting server is still alive
+KINDS = ("chat", "embedding")
 
-# Host ranks, best first.
+# Ranks of a host for one model, best first.
 IDLE = 0  # the server runs and nobody uses it
 SHARED = 1  # the server runs and has a free slot next to someone else's request
 STARTING = 2  # a supervisor is loading the model
-STARTABLE = 3  # the server is stopped and the GPU is free
+STARTABLE = 3  # the server is stopped and the GPU has room for it
 BUSY = 4  # every slot of the server is taken, a request will queue
 VERDICTS = {
     IDLE: "usable, a run starts at once",
@@ -50,12 +51,9 @@ def _check_bool(value: object, name: str) -> bool:
 
 @dataclass
 class ServerConfig:
-    """How to run the model server on a host, from the `server` section of the config."""
+    """How model servers run on a host, from the `server` section of the config."""
 
     binary: str
-    model: str
-    args: list[str]
-    port: int = 8080
     env: dict[str, str] = field(default_factory=dict)
     idle_timeout: float = 600.0
     startup_timeout: float = 300.0
@@ -66,15 +64,10 @@ class ServerConfig:
     remote_dir: str = "/tmp/local-swarm-{user}"  # noqa: S108  `start` checks that the directory is ours
 
     def __post_init__(self) -> None:
-        if not isinstance(self.args, list):
-            raise ValueError(f"server.args must be a list, got {self.args!r}.")
         if not isinstance(self.env, dict):
             raise ValueError(f"server.env must be a mapping, got {self.env!r}.")
         self.binary = str(self.binary)
-        self.model = str(self.model)
-        self.args = [str(arg) for arg in self.args]
         self.env = {str(key): str(value) for key, value in self.env.items()}
-        self.port = int(self.port)
         self.idle_timeout = float(self.idle_timeout)
         self.startup_timeout = float(self.startup_timeout)
         self.poll_interval = float(self.poll_interval)
@@ -82,18 +75,67 @@ class ServerConfig:
         self.max_gpu_used_mib = int(self.max_gpu_used_mib)
         self.python = str(self.python)
         self.remote_dir = str(self.remote_dir)
-        if not 0 < self.port < 65536:
-            raise ValueError(f"server.port {self.port} is not a valid port.")
         for name in ("idle_timeout", "startup_timeout", "poll_interval"):
             if getattr(self, name) <= 0:
                 raise ValueError(f"server.{name} must be positive, got {getattr(self, name)}.")
 
-    def command(self) -> list[str]:
-        """Return the server command line, with `{model}` and `{port}` filled in."""
-        command = [self.binary]
+
+@dataclass
+class LocalModel:
+    """A model served by llama.cpp on the GPU hosts, from the `models` section of the config."""
+
+    name: str
+    family: str  # models of one family share blind spots, so they do not review each other
+    file: str  # the model file, as seen from the hosts
+    port: int  # of its server on each host, bound to 127.0.0.1
+    hosts: list[str]  # the hosts that may serve it, best first
+    args: list[str]  # the server command line after the binary, with {model}, {port} and {name} filled in
+    kind: str = "chat"  # chat or embedding
+    vram_mib: int = 0  # GPU memory the server takes, 0 when it needs the GPU to itself
+    # Sent to the chat template with every request, with {effort} filled in, such as the switch for thinking.
+    template_kwargs: dict[str, Any] = field(default_factory=dict)
+    backend: str = "local"
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.args, list) or not isinstance(self.hosts, list):
+            raise ValueError(f"models.{self.name}.args and hosts must be lists.")
+        if not isinstance(self.template_kwargs, dict):
+            raise ValueError(f"models.{self.name}.template_kwargs must be a mapping.")
+        self.name = str(self.name)
+        self.family = str(self.family)
+        self.file = str(self.file)
+        self.port = int(self.port)
+        self.hosts = [str(host) for host in self.hosts]
+        self.args = [str(arg) for arg in self.args]
+        self.kind = str(self.kind)
+        self.vram_mib = int(self.vram_mib)
+        if not self.family:
+            raise ValueError(f"models.{self.name}.family must be set.")
+        if not 0 < self.port < 65536:
+            raise ValueError(f"models.{self.name}.port {self.port} is not a valid port.")
+        if self.kind not in KINDS:
+            raise ValueError(f"models.{self.name}.kind '{self.kind}' is not one of {', '.join(KINDS)}.")
+        if self.vram_mib < 0:
+            raise ValueError(f"models.{self.name}.vram_mib must not be negative.")
+
+    def chat_template_kwargs(self, effort: str | None) -> dict[str, Any]:
+        """Return `template_kwargs` with `{effort}` filled in, leaving out the ones that need an effort when none is set."""
+        kwargs = {}
+        for key, value in self.template_kwargs.items():
+            if isinstance(value, str) and "{effort}" in value:
+                if effort is None:
+                    continue
+                value = value.replace("{effort}", effort)
+            kwargs[str(key)] = value
+        return kwargs
+
+    def command(self, binary: str) -> list[str]:
+        """Return the server command line, with `{model}`, `{port}` and `{name}` filled in."""
+        command = [binary]
         for arg in self.args:
             # str.replace, not str.format: arguments may contain JSON braces.
-            command.append(arg.replace("{model}", self.model).replace("{port}", str(self.port)))
+            arg = arg.replace("{model}", self.file).replace("{port}", str(self.port))
+            command.append(arg.replace("{name}", self.name))
         return command
 
 
@@ -119,6 +161,7 @@ class GpuInfo:
     used_mib: int
     total_mib: int
     utilization: int | None  # percent, None when the driver does not report it
+    power_w: float | None = None
 
 
 @dataclass
@@ -153,35 +196,26 @@ class GpuProcess:
     used_mib: int
     name: str
     user: str
+    swarm: bool = False  # a model server of the swarm, whoever started it
 
 
 @dataclass
-class HostState:
-    """What a probe found on a host."""
+class ServerState:
+    """What a probe found about one model server of a host."""
 
     healthy: bool = False  # the server answers /health
+    model: str | None = None  # the id the server reports, an alias or the model file
     connections: int = 0  # clients connected to the server
     clients: list[str] = field(default_factory=list)  # the user behind each connection
-    supervised: bool = False  # the server was started by local-swarm, so it stops when idle
+    supervised: bool = False  # started by your local-swarm, so it stops when idle
     server_pid: int | None = None
-    gpus: list[GpuInfo] = field(default_factory=list)
-    processes: list[GpuProcess] = field(default_factory=list)
     missing: list[str] = field(default_factory=list)  # server files that do not exist on the host
-    logged_in: list[str] = field(default_factory=list)
     slots: list[SlotState] | None = None  # None when the server is down or has no /slots endpoint
-    log: list[str] = field(default_factory=list)  # end of this user's server log, from `Host.probe(with_log=True)`
-    gpu_error: str | None = None
-    error: str | None = None  # the probe itself failed
+    log: list[str] = field(default_factory=list)  # end of your server log, from `Host.probe(with_log=True)`
 
     @classmethod
     def from_probe(cls, data: dict[str, Any]) -> Self:
-        """Build the state from the JSON printed by `remote.py probe`."""
-        gpus = []
-        for gpu in data["gpus"]:
-            gpus.append(GpuInfo(**gpu))
-        processes = []
-        for process in data["processes"]:
-            processes.append(GpuProcess(**process))
+        """Build the state from one server of the JSON printed by `remote.py probe`."""
         slots = None
         if data["slots"] is not None:
             slots = []
@@ -189,34 +223,15 @@ class HostState:
                 slots.append(SlotState(**slot))
         return cls(
             healthy=data["healthy"],
+            model=data["model"],
             connections=data["connections"],
             clients=data["clients"],
-            slots=slots,
-            log=data.get("log", []),  # only `inspect` returns it
             supervised=data["supervised"],
             server_pid=data["server_pid"],
-            gpus=gpus,
-            processes=processes,
             missing=data["missing"],
-            logged_in=data["logged_in"],
-            gpu_error=data["gpu_error"],
+            slots=slots,
+            log=data.get("log", []),  # only `inspect` returns it
         )
-
-    @property
-    def gpu_used_mib(self) -> int:
-        """Return the GPU memory in use, over all GPUs."""
-        used = 0
-        for gpu in self.gpus:
-            used += gpu.used_mib
-        return used
-
-    @property
-    def gpu_total_mib(self) -> int:
-        """Return the GPU memory, over all GPUs."""
-        total = 0
-        for gpu in self.gpus:
-            total += gpu.total_mib
-        return total
 
     @property
     def capacity(self) -> int:
@@ -238,94 +253,174 @@ class HostState:
 
     @property
     def owner(self) -> str:
-        """Return who manages the server: this user's local-swarm, which stops it when idle, or not."""
+        """Return who manages the server: your local-swarm, which stops it when idle, or not."""
         return "managed by you" if self.supervised else "not managed by you"
 
+    def serves(self, model: LocalModel) -> bool:
+        """Return whether the server serves `model`: its alias or a file of the same name."""
+        if self.model is None:
+            return True  # the server does not say
+        return self.model == model.name or os.path.basename(self.model) == os.path.basename(model.file)
+
+
+@dataclass
+class HostState:
+    """What a probe found on a host."""
+
+    servers: dict[str, ServerState] = field(default_factory=dict)  # by model name
+    gpus: list[GpuInfo] = field(default_factory=list)
+    processes: list[GpuProcess] = field(default_factory=list)
+    logged_in: list[str] = field(default_factory=list)
+    gpu_error: str | None = None
+    error: str | None = None  # the probe itself failed
+
+    @classmethod
+    def from_probe(cls, data: dict[str, Any]) -> Self:
+        """Build the state from the JSON printed by `remote.py probe`."""
+        servers = {}
+        for name, server in data["servers"].items():
+            servers[name] = ServerState.from_probe(server)
+        gpus = []
+        for gpu in data["gpus"]:
+            gpus.append(GpuInfo(**gpu))
+        processes = []
+        for process in data["processes"]:
+            processes.append(GpuProcess(**process))
+        return cls(
+            servers=servers,
+            gpus=gpus,
+            processes=processes,
+            logged_in=data["logged_in"],
+            gpu_error=data["gpu_error"],
+        )
+
+    @property
+    def gpu_used_mib(self) -> int:
+        """Return the GPU memory in use, over all GPUs."""
+        used = 0
+        for gpu in self.gpus:
+            used += gpu.used_mib
+        return used
+
+    @property
+    def gpu_total_mib(self) -> int:
+        """Return the GPU memory, over all GPUs."""
+        total = 0
+        for gpu in self.gpus:
+            total += gpu.total_mib
+        return total
+
     def others(self) -> list[GpuProcess]:
-        """Return the GPU processes that are not the managed server."""
+        """Return the GPU processes that are not model servers of the swarm: someone else's jobs."""
         others = []
         for process in self.processes:
-            if process.pid != self.server_pid:
+            if not process.swarm:
                 others.append(process)
         return others
 
-    def gpu_free(self, max_used_mib: int) -> bool:
-        """Return whether nobody else uses the GPU."""
-        return self.gpu_error is None and not self.others() and self.gpu_used_mib <= max_used_mib
+    def can_start(self, model: LocalModel, max_used_mib: int) -> bool:
+        """Return whether the GPU has room for a server of `model` and nobody else's job runs on it."""
+        if self.gpu_error is not None or self.others():
+            return False
+        if model.vram_mib == 0:
+            return self.gpu_used_mib <= max_used_mib
+        return self.gpu_total_mib - self.gpu_used_mib >= model.vram_mib
 
-    def rank(self, max_used_mib: int, reserved: int = 0) -> int | None:
-        """Return how good the host is for a new run, lower is better, or None when it cannot serve.
+    def rank(self, model: LocalModel, max_used_mib: int, reserved: int = 0) -> int | None:
+        """Return how good the host is for a new run of `model`, lower is better, or None when it cannot serve.
 
-        `reserved` counts your runs already placed on the host. They hold a slot even between two turns,
+        `reserved` counts your runs already placed on this server. They hold a slot even between two turns,
         when they have no connection open.
         """
-        if self.error is not None:
+        server = self.servers.get(model.name)
+        if self.error is not None or server is None:
             return None
-        if self.healthy:
-            used = min(max(self.in_use, reserved), self.capacity)
+        if server.healthy:
+            if not server.serves(model):
+                return None  # another model answers on this port
+            used = min(max(server.in_use, reserved), server.capacity)
             if used == 0:
                 return IDLE
-            return SHARED if used < self.capacity else BUSY
+            return SHARED if used < server.capacity else BUSY
         if reserved:
             return BUSY  # one of your runs is starting a server here, whose slots are not known yet
-        if self.supervised:
+        if server.supervised:
             return STARTING
-        if self.missing or not self.gpu_free(max_used_mib):
+        if server.missing or not self.can_start(model, max_used_mib):
             return None
         return STARTABLE
 
+    def _memory(self) -> str:
+        return f"{self.gpu_used_mib}/{self.gpu_total_mib} MiB used"
+
+    def _users(self) -> str:
+        users = []
+        for process in self.others():
+            users.append(f"{process.user} ({process.name}, {process.used_mib} MiB)")
+        return ", ".join(users)
+
     def describe(self, max_used_mib: int) -> str:
-        """Return a short human-readable summary."""
+        """Return a short human-readable summary: each server that runs, then the GPU."""
         if self.error is not None:
             return f"unreachable: {self.error}"
-        if self.healthy:
-            return f"server up ({self.owner}), {self.in_use} of {self.capacity} slot(s) in use"
-        if self.supervised:
-            return "server starting"
-        if self.missing:
-            return f"missing {', '.join(self.missing)}"
+        parts = []
+        for name, server in self.servers.items():
+            if server.healthy:
+                parts.append(f"{name} up ({server.owner}), {server.in_use} of {server.capacity} slot(s) in use")
+            elif server.supervised:
+                parts.append(f"{name} starting")
+            elif server.missing:
+                parts.append(f"{name} missing {', '.join(server.missing)}")
         if self.gpu_error is not None:
-            return self.gpu_error
-        memory = f"{self.gpu_used_mib}/{self.gpu_total_mib} MiB used"
-        if not self.gpu_free(max_used_mib):
-            users = []
-            for process in self.others():
-                users.append(f"{process.user} ({process.name}, {process.used_mib} MiB)")
-            return f"GPU busy, {memory}" + (f" by {', '.join(users)}" if users else "")
-        return f"server stopped, GPU free ({memory})"
+            parts.append(self.gpu_error)
+        elif self.others():
+            parts.append(f"GPU busy, {self._memory()} by {self._users()}")
+        elif not parts and self.gpu_used_mib > max_used_mib:
+            parts.append(f"GPU busy, {self._memory()}")
+        elif not parts:
+            parts.append(f"servers stopped, GPU free ({self._memory()})")
+        return ", ".join(parts)
 
-    def details(self, max_used_mib: int) -> list[str]:
-        """Return the lines of a full report: server, GPUs, GPU processes, logged-in users and the verdict."""
+    def details(self, models: list[LocalModel], max_used_mib: int) -> list[str]:
+        """Return the lines of a full report: servers, GPUs, GPU processes, logged-in users and the verdicts."""
         if self.error is not None:
-            return [f"unreachable  {self.error}"]
-        if self.healthy:
-            lines = [f"server       up, {self.owner}, {self.in_use} of {self.capacity} slot(s) in use"]
-        elif self.supervised:
-            lines = ["server       starting, managed by you"]
-        else:
-            lines = ["server       stopped"]
-        if self.clients:
-            counts = []
-            for user, count in sorted(Counter(self.clients).items()):
-                counts.append(user if count == 1 else f"{user} ({count})")
-            lines.append(f"clients      {', '.join(counts)}")
-        for slot in self.slots or []:
-            lines.append(f"slot {slot.id}       {slot.describe()}")
+            return [f"unreachable    {self.error}"]
+        lines = []
+        for model in models:
+            server = self.servers.get(model.name, ServerState())
+            if server.healthy:
+                status = f"up, {server.owner}, {server.in_use} of {server.capacity} slot(s) in use"
+            elif server.supervised:
+                status = "starting, managed by you"
+            else:
+                status = "stopped"
+            lines.append(f"{model.name:<14} {status}")
+            if server.clients:
+                counts = []
+                for user, count in sorted(Counter(server.clients).items()):
+                    counts.append(user if count == 1 else f"{user} ({count})")
+                lines.append(f"  clients      {', '.join(counts)}")
+            for slot in server.slots or []:
+                lines.append(f"  slot {slot.id}       {slot.describe()}")
+            if server.missing:
+                lines.append(f"  missing      {', '.join(server.missing)}")
         if self.gpu_error is not None:
-            lines.append(f"gpu          {self.gpu_error}")
+            lines.append(f"gpu            {self.gpu_error}")
         for gpu in self.gpus:
             busy = "" if gpu.utilization is None else f", {gpu.utilization} % busy"
-            lines.append(f"gpu {gpu.index}        {gpu.name}, {gpu.used_mib}/{gpu.total_mib} MiB used{busy}")
+            power = "" if gpu.power_w is None else f", {gpu.power_w:.0f} W"
+            lines.append(f"gpu {gpu.index}          {gpu.name}, {gpu.used_mib}/{gpu.total_mib} MiB used{busy}{power}")
         for process in self.processes:
-            server = " (the model server)" if process.pid == self.server_pid else ""
+            server_note = " (a swarm server)" if process.swarm else ""
             name = os.path.basename(process.name)
-            lines.append(f"gpu process  {process.user}, pid {process.pid}, {process.used_mib} MiB, {name}{server}")
+            lines.append(
+                f"gpu process    {process.user}, pid {process.pid}, {process.used_mib} MiB, {name}{server_note}"
+            )
         if not self.processes and self.gpu_error is None:
-            lines.append("gpu process  none")
-        lines.append(f"logged in    {', '.join(self.logged_in) or 'nobody'}")
-        if self.missing:
-            lines.append(f"missing      {', '.join(self.missing)}")
-        lines.append(f"verdict      {VERDICTS[self.rank(max_used_mib)]}")
+            lines.append("gpu process    none")
+        lines.append(f"logged in      {', '.join(self.logged_in) or 'nobody'}")
+        for model in models:
+            lines.append(f"verdict        {model.name}: {VERDICTS[self.rank(model, max_used_mib)]}")
         return lines
 
 
@@ -335,34 +430,35 @@ def _last_line(text: bytes) -> str:
 
 
 class Host:
-    """A GPU host reached over ssh, with the tunnel to its model server."""
+    """A GPU host reached over ssh, with one model server per model it may serve."""
 
-    def __init__(self, config: HostConfig, ssh_options: list[str], state_dir: Path) -> None:
+    def __init__(self, config: HostConfig, models: list[LocalModel], ssh_options: list[str], state_dir: Path) -> None:
         self.config = config
         self.name = config.name
-        self.server = config.server
+        self.settings = config.server
         self.ssh_options = ssh_options
         self.remote_dir = config.server.remote_dir.replace("{user}", getpass.getuser())
-        self.tunnel = Tunnel(config.ssh, ssh_options, config.server.port, state_dir, config.name)
-        self.payload = remote.encode(
-            {
-                "port": self.server.port,
-                "remote_dir": self.remote_dir,
-                "command": self.server.command(),
-                "env": self.server.env,
-                "idle_timeout": self.server.idle_timeout,
-                "poll_interval": self.server.poll_interval,
-                "yield_to_others": self.server.yield_to_others,
-                "paths": [self.server.binary, self.server.model],
-            }
-        )
+        self.servers: dict[str, Server] = {}
+        for model in models:
+            self.servers[model.name] = Server(self, model, state_dir)
 
     @property
-    def root(self) -> str:
-        """Return the local URL of the server, through the tunnel."""
-        return self.tunnel.root
+    def models(self) -> list[LocalModel]:
+        """Return the models this host may serve."""
+        models = []
+        for server in self.servers.values():
+            models.append(server.model)
+        return models
 
-    def _ssh(self, command: str, stdin: bytes = b"") -> str:
+    def payload(self, servers: list["Server"]) -> str:
+        """Return the `remote.py` payload for `servers`."""
+        settings = []
+        for server in servers:
+            settings.append(server.settings())
+        return remote.encode({"remote_dir": self.remote_dir, "binary": self.settings.binary, "servers": settings})
+
+    def ssh(self, command: str, stdin: bytes = b"") -> str:
+        """Run `command` on the host and return its output."""
         try:
             result = subprocess.run(
                 ["ssh", *self.ssh_options, self.config.ssh, command],
@@ -376,138 +472,190 @@ class Host:
             raise HostUnavailable(f"ssh to {self.config.ssh} failed: {_last_line(result.stderr)}")
         return result.stdout.decode()
 
-    def _remote(self, command: str) -> str:
-        """Run `remote.py command` on the host, with the script sent over stdin."""
-        return self._ssh(shlex.join([self.server.python, "-", command, self.payload]), stdin=REMOTE_SCRIPT)
+    def remote(self, command: str, servers: list["Server"]) -> str:
+        """Run `remote.py command` on the host for `servers`, with the script sent over stdin."""
+        arguments = [self.settings.python, "-", command, self.payload(servers)]
+        return self.ssh(shlex.join(arguments), stdin=REMOTE_SCRIPT)
 
     def probe(self, with_log: bool = False) -> HostState:
-        """Return the state of the host, with the end of your server log there if `with_log`."""
+        """Return the state of the host, with the end of your server logs there if `with_log`."""
         try:
-            return HostState.from_probe(json.loads(self._remote("inspect" if with_log else "probe")))
+            output = self.remote("inspect" if with_log else "probe", list(self.servers.values()))
+            return HostState.from_probe(json.loads(output))
         except (HostUnavailable, json.JSONDecodeError) as e:
             return HostState(error=str(e))
 
+
+class Server:
+    """The server of one model on one host, with the tunnel to it."""
+
+    def __init__(self, host: Host, model: LocalModel, state_dir: Path) -> None:
+        self.host = host
+        self.model = model
+        self.name = model.name
+        name = f"{host.name}-{model.port}"
+        self.tunnel = Tunnel(host.config.ssh, host.ssh_options, model.port, state_dir, name)
+
+    def settings(self) -> dict[str, Any]:
+        """Return what `remote.py` needs to know about this server."""
+        config = self.host.settings
+        return {
+            "name": self.name,
+            "port": self.model.port,
+            "command": self.model.command(config.binary),
+            "env": config.env,
+            "idle_timeout": config.idle_timeout,
+            "poll_interval": config.poll_interval,
+            "yield_to_others": config.yield_to_others,
+            "paths": [config.binary, self.model.file],
+        }
+
+    @property
+    def root(self) -> str:
+        """Return the local URL of the server, through the tunnel."""
+        return self.tunnel.root
+
     def start(self) -> None:
         """Launch the supervised server in a detached screen session on the host."""
-        directory = shlex.quote(self.remote_dir)
-        script = f"{self.remote_dir}/remote.py"
-        launch = shlex.join(
-            [
-                "screen",
-                "-dmS",
-                f"local-swarm-{self.server.port}",
-                self.server.python,
-                script,
-                "supervise",
-                self.payload,
-            ]
-        )
+        directory = shlex.quote(self.host.remote_dir)
+        script = f"{self.host.remote_dir}/remote.py"
+        python = self.host.settings.python
+        session = f"local-swarm-{self.model.port}"
+        launch = shlex.join(["screen", "-dmS", session, python, script, "supervise", self.host.payload([self])])
         # `test -O` refuses a directory that another user created in a shared /tmp.
         setup = f"mkdir -p -m 700 {directory} && test -O {directory} && cat > {shlex.quote(script)}"
-        self._ssh(f"{setup} && {launch}", stdin=REMOTE_SCRIPT)
+        self.host.ssh(f"{setup} && {launch}", stdin=REMOTE_SCRIPT)
 
     def stop(self) -> str:
         """Stop the managed server and the tunnel, and return what happened."""
-        result = self._remote("stop").strip()
+        result = self.host.remote("stop", [self]).strip()
         self.tunnel.close()
         return result
 
     def log_tail(self, lines: int = 5) -> str:
         """Return the last lines of the server log on the host."""
-        log = shlex.quote(f"{self.remote_dir}/server-{self.server.port}.log")
-        return self._ssh(f"tail -n {lines} {log}").strip()
+        log = shlex.quote(f"{self.host.remote_dir}/server-{self.model.port}.log")
+        return self.host.ssh(f"tail -n {lines} {log}").strip()
 
     def ensure(self, state: HostState | None = None) -> None:
-        """Make the server reachable through the tunnel, starting it when the GPU is free."""
+        """Make the server reachable through the tunnel, starting it when the GPU has room."""
+        host = self.host.name
         try:
             self.tunnel.open()
         except RuntimeError as e:
-            raise HostUnavailable(f"{self.name}: {e}") from e
+            raise HostUnavailable(f"{host}: {e}") from e
         if self.tunnel.healthy():
             return
-        state = state or self.probe()
+        state = state or self.host.probe()
         if state.error is not None:
-            raise HostUnavailable(f"{self.name} is unreachable: {state.error}")
-        if state.healthy:
+            raise HostUnavailable(f"{host} is unreachable: {state.error}")
+        server = state.servers[self.name]
+        if server.healthy:
+            if not server.serves(self.model):
+                raise HostUnavailable(f"{host}: port {self.model.port} serves {server.model}, not {self.name}.")
             # The server answers on the host, so the forward is broken.
             self.tunnel.close()
             self.tunnel.open()
-        elif not state.supervised:
-            if state.rank(self.server.max_gpu_used_mib) is None:
-                raise HostUnavailable(f"{self.name}: {state.describe(self.server.max_gpu_used_mib)}.")
-            logger.info(f"Starting the model server on {self.name}")
+        elif not server.supervised:
+            if state.rank(self.model, self.host.settings.max_gpu_used_mib) is None:
+                raise HostUnavailable(
+                    f"{host} cannot start {self.name}: {state.describe(self.host.settings.max_gpu_used_mib)}."
+                )
+            logger.info(f"Starting {self.name} on {host}")
             self.start()
         self._wait_until_healthy()
 
     def _wait_until_healthy(self) -> None:
-        timeout = self.server.startup_timeout
+        host = self.host.name
+        timeout = self.host.settings.startup_timeout
         start = time.monotonic()
         next_probe = start + PROBE_EVERY
-        logger.info(f"Waiting for the model to load on {self.name}")
+        logger.info(f"Waiting for {self.name} to load on {host}")
         while time.monotonic() - start < timeout:
             if self.tunnel.healthy(timeout=2):
-                logger.info(f"Server on {self.name} is up after {time.monotonic() - start:.0f} s")
+                logger.info(f"{self.name} on {host} is up after {time.monotonic() - start:.0f} s")
                 return
             if time.monotonic() > next_probe:
-                state = self.probe()
-                if state.error is None and not state.healthy and not state.supervised:
-                    raise HostUnavailable(f"The server on {self.name} stopped while starting: {self.log_tail()}")
+                state = self.host.probe()
+                server = state.servers.get(self.name, ServerState())
+                if state.error is None and not server.healthy and not server.supervised:
+                    raise HostUnavailable(f"{self.name} on {host} stopped while starting: {self.log_tail()}")
                 next_probe = time.monotonic() + PROBE_EVERY
             time.sleep(1)
-        raise HostUnavailable(f"The server on {self.name} did not answer within {timeout:.0f} s.")
+        raise HostUnavailable(f"{self.name} on {host} did not answer within {timeout:.0f} s.")
 
 
 def host_report(hosts: list[Host], states: list[HostState]) -> list[dict[str, Any]]:
-    """Return the probe results as JSON-ready dicts, with each host's name, tunnel and verdict."""
+    """Return the probe results as JSON-ready dicts: each host with its servers, GPU and verdicts."""
     report = []
     for host, state in zip(hosts, states, strict=True):
-        running = host.tunnel.running()
-        max_used = host.server.max_gpu_used_mib
+        max_used = host.settings.max_gpu_used_mib
+        servers = []
+        for server in host.servers.values():
+            found = state.servers.get(server.name, ServerState())
+            running = server.tunnel.running()
+            servers.append(
+                {
+                    **dataclasses.asdict(found),
+                    "name": server.name,
+                    "kind": server.model.kind,
+                    "port": server.model.port,
+                    "tunnel_port": running[1] if running else None,
+                    "usable": state.rank(server.model, max_used) is not None,
+                    "slot_activity": [slot.describe() for slot in found.slots or []],
+                    "capacity": found.capacity,
+                    "in_use": found.in_use,
+                }
+            )
         entry = {
             "name": host.name,
             "ssh": host.config.ssh,
-            "tunnel_port": running[1] if running else None,
             "status": state.describe(max_used),
-            "usable": state.rank(max_used) is not None,
-            "slot_activity": [slot.describe() for slot in state.slots or []],
-            "capacity": state.capacity,
-            "in_use": state.in_use,
+            "usable": any(server["usable"] for server in servers),
+            "gpus": [dataclasses.asdict(gpu) for gpu in state.gpus],
+            "processes": [dataclasses.asdict(process) for process in state.processes],
+            "logged_in": state.logged_in,
+            "gpu_error": state.gpu_error,
+            "error": state.error,
         }
-        report.append({**entry, **dataclasses.asdict(state)})
+        report.append({**entry, "servers": servers})
     return report
 
 
 def probe_all(hosts: list[Host]) -> list[HostState]:
     """Probe every host at once and return their states in order."""
+    if not hosts:
+        return []
     with ThreadPoolExecutor(max_workers=len(hosts)) as pool:
         return list(pool.map(Host.probe, hosts))
 
 
-def choose_host(hosts: list[Host], run: Run, store: RunStore) -> Host:
-    """Pick the best host for `run`, record it in the run, start its server if needed, and return it.
+def choose_server(hosts: list[Host], model: LocalModel, run: Run, store: RunStore) -> Server:
+    """Pick the best server of `model` for `run`, record it in the run, start it if needed, and return it.
 
-    Your runs pick one at a time, under a lock, and count your runs already placed on a host as taking a
+    Your runs pick one at a time, under a lock, and count your runs already placed on a server as taking a
     slot there, so runs started together spread over the free slots. The lock covers the probe and the
     pick, not the server start, which can take minutes. A resumed run goes back to its previous host
-    unless that host is busy, so the server can reuse the prompt it has cached.
+    unless that server is busy, so the server can reuse the prompt it has cached.
     """
-    preferred = run.host or None
+    preferred = run.host if run.model == model.name else None
     failed: set[str] = set()
     reasons: list[str] = []
     while True:
         remaining = []
         for host in hosts:
-            if host.name not in failed:
+            if model.name in host.servers and host.name not in failed:
                 remaining.append(host)
         if not remaining:
-            raise HostUnavailable(f"No host can serve the model. {'; '.join(reasons)}")
+            raise HostUnavailable(f"No host can serve {model.name}. {'; '.join(reasons)}")
         with store.placement():
             placed = store.placed(exclude=run.id)
             candidates = []
             for index, (host, state) in enumerate(zip(remaining, probe_all(remaining), strict=True)):
-                max_used = host.server.max_gpu_used_mib
-                logger.debug(f"{host.name}: {state.describe(max_used)}, {placed.get(host.name, 0)} of your runs")
-                rank = state.rank(max_used, placed.get(host.name, 0))
+                max_used = host.settings.max_gpu_used_mib
+                reserved = placed.get((host.name, model.name), 0)
+                logger.debug(f"{host.name}: {state.describe(max_used)}, {reserved} of your runs on {model.name}")
+                rank = state.rank(model, max_used, reserved)
                 if rank is None:
                     reasons.append(f"{host.name}: {state.describe(max_used)}")
                     continue
@@ -515,16 +663,18 @@ def choose_host(hosts: list[Host], run: Run, store: RunStore) -> Host:
                     rank = -1
                 candidates.append((rank, index, host, state))
             if not candidates:
-                raise HostUnavailable(f"No host can serve the model. {'; '.join(reasons)}")
+                raise HostUnavailable(f"No host can serve {model.name}. {'; '.join(reasons)}")
             _, _, host, state = min(candidates, key=lambda candidate: candidate[:2])
             run.host = host.name
-            store.save(run)  # from here on, the other runs count this one on its host
+            run.model = model.name
+            store.save(run)  # from here on, the other runs count this one on its server
+        server = host.servers[model.name]
         try:
-            host.ensure(state)
+            server.ensure(state)
         except HostUnavailable as e:
             logger.warning(str(e))
             reasons.append(str(e))
             failed.add(host.name)
             continue
-        logger.info(f"Using {host.name} ({state.describe(host.server.max_gpu_used_mib)})")
-        return host
+        logger.info(f"Using {model.name} on {host.name} ({state.describe(host.settings.max_gpu_used_mib)})")
+        return server
