@@ -163,6 +163,11 @@ servers, in GPU-hours and kWh. At `notify_at` (80 %) of a cap it tells the Admin
 the swarm. `f9-swarm budget --usd 10` raises the cap and resumes it. See the
 [cost plan](cost-plan.md) for how the swarm keeps every call cheap.
 
+The website's Costs page, and `f9-swarm status`, show what the cost plan measures: spend by tier, model, role
+and task, waste (spend on tasks that failed or were cancelled), and progress per cost, the dollars and
+GPU-hours per accepted conclusion. The final report ends with the same measures, so every session leaves its
+baseline for tuning.
+
 ## How the hub works
 
 - **One process per swarm**, started by `start` and detached from the terminal. It binds to `127.0.0.1`

@@ -88,7 +88,7 @@ def test_the_scribe_drafts_the_final_report_and_the_admin_signs_it_off(hub):
     hub.sign_off(ADMIN, report, "It says what the swarm established")
     written = (hub.config.state_dir / "swarms" / f"{hub.swarm}-report.md").read_text()
     assert written.startswith("# Find the NaN\n") and body in written
-    assert written.rstrip().endswith("Signed off by the Admin: It says what the swarm established")
+    assert "Signed off by the Admin: It says what the swarm established\n\n## What it cost" in written
     assert hub.board.inbox("admin") == []
 
 
@@ -191,3 +191,20 @@ def test_a_subforum_has_a_lead_whose_team_works_on_its_sub_goal_and_rolls_it_up(
     assert hub.board.actor(worker.name)["score"] == 3  # its task done, the lead built on it, the roll-up accepted
     assert hub.board.actor("lead-1")["score"] == 4  # its roll-up done, and accepted
     hub.board.close()
+
+
+def test_the_dashboard_measures_progress_per_cost_and_waste(hub):
+    task = hub.add_task(ADMIN, {"title": "Crashes", "role": "worker"})
+    hub.board.update_task(task, status="failed")
+    hub.board.record_usage(
+        "worker-1", "claude", "claude", input_tokens=900, output_tokens=100, usd=0.2, role="worker", task=task
+    )
+    hub.board.record_usage("admin", "claude", "admin", usd=0.1, role="admin")
+    measures = hub.board.dashboard()
+    assert (measures["accepted"], measures["rejected"], measures["usd_per_accepted"]) == (1, 1, 0.3)
+    assert measures["waste"] == {"usd": 0.2, "tokens": 1000}
+    assert [(row["role"], row["tasks"]) for row in measures["by_role"]] == [("worker", 1), ("admin", 0)]
+    assert measures["by_task"][0]["title"] == "Crashes"
+    text = hub.report()
+    assert "1 conclusions accepted and 1 rejected; $0.3 and 0 GPU-hours per accepted conclusion." in text
+    assert "| worker | claude | 0.2000 | 1000 | 1 |" in text

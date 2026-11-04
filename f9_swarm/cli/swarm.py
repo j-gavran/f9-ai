@@ -222,6 +222,15 @@ def status(args: argparse.Namespace, config: Config, directory: Path) -> int:
     _print(f"tasks    {tasks}")
     _print(f"agents   {state['agents']}")
     _print(f"inbox    {state['inbox']} item(s) wait for the Admin")
+    measures = client.get("/api/dashboard")
+    per = (
+        f"; ${measures['usd_per_accepted']:g} and {measures['gpu_hours_per_accepted']:g} GPU-hours per accepted"
+        if measures["accepted"]
+        else ""
+    )
+    _print(
+        f"progress {measures['accepted']} accepted, {measures['rejected']} rejected{per}; waste ${measures['waste']['usd']:g}"
+    )
     admin = client.get("/api/admin")
     last = admin["last_wake"]
     woke = (

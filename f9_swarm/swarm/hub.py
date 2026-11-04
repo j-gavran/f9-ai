@@ -538,6 +538,7 @@ class Hub:
             f"{spend['gpu_hours']:g} GPU-hours.",
             "",
         ]
+        measures = board.dashboard()
         signed = board.get_post(int(board.get("report_post") or 0))
         if signed is not None:
             lines += [signed["body"], "", f"Signed off by the Admin: {board.get('report_reason')}"]
@@ -546,6 +547,19 @@ class Hub:
             for post in reversed(board.latest_posts("conclusion", limit=500)):
                 if post["verdict"] == "accepted":
                     lines.append(f"- #{post['id']} {post['title']} ({post['author']})")
+        # The measures of the session: its baseline for the cost plan.
+        lines += ["", "## What it cost", ""]
+        lines.append(
+            f"{measures['accepted']} conclusions accepted and {measures['rejected']} rejected; "
+            + (f"${measures['usd_per_accepted']:g} and {measures['gpu_hours_per_accepted']:g} GPU-hours per accepted "
+               "conclusion." if measures["accepted"] else "none accepted.")
+            + f" Waste, on failed or cancelled tasks: ${measures['waste']['usd']:g} and {measures['waste']['tokens']} tokens."
+        )  # fmt: skip
+        lines += ["", "| Role | Tier | Dollars | Tokens | Tasks |", "|---|---|---|---|---|"]
+        for row in measures["by_role"]:
+            lines.append(
+                f"| {row['role']} | {row['tier']} | {row['usd'] or 0:.4f} | {row['tokens'] or 0} | {row['tasks']} |"
+            )
         return "\n".join(lines) + "\n"
 
     def write_report(self) -> None:
@@ -820,6 +834,8 @@ def _route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str]
             return hub.crew.subforums()
         if parts == ["spend"]:
             return board.spend()
+        if parts == ["dashboard"]:
+            return board.dashboard()
         if parts == ["hosts"]:
             return hub.hosts_report()
     if method == "POST":

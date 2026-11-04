@@ -637,6 +637,38 @@ class Board:
                 (time.time(), host, seconds, int(serving), utilization, power_w),
             )
 
+    def dashboard(self) -> dict[str, Any]:
+        """Return the measures of the cost plan: spend by role and task, waste, and progress per cost."""
+        spend = self.spend()
+        by_role = self._all(
+            "SELECT role, tier, SUM(usd) AS usd, SUM(input_tokens + output_tokens) AS tokens, COUNT(DISTINCT task) AS tasks"
+            " FROM usage WHERE role != '' GROUP BY role, tier ORDER BY usd DESC, tokens DESC"
+        )
+        by_task = self._all(
+            "SELECT u.task, t.title, t.kind, t.status, SUM(u.usd) AS usd, SUM(u.input_tokens + u.output_tokens) AS tokens"
+            " FROM usage u JOIN tasks t ON t.id = u.task GROUP BY u.task ORDER BY usd DESC, tokens DESC LIMIT 10"
+        )
+        waste = (
+            self._one(
+                "SELECT SUM(u.usd) AS usd, SUM(u.input_tokens + u.output_tokens) AS tokens FROM usage u"
+                " JOIN tasks t ON t.id = u.task WHERE t.status IN ('failed', 'cancelled')"
+            )
+            or {}
+        )
+        decided = {"accepted": 0, "rejected": 0}
+        for row in self._all("SELECT verdict, COUNT(*) AS n FROM posts WHERE type = 'conclusion' GROUP BY verdict"):
+            if row["verdict"] in decided:
+                decided[row["verdict"]] = row["n"]
+        accepted = decided["accepted"]
+        return {
+            "by_role": by_role,
+            "by_task": by_task,
+            "waste": {"usd": round(waste.get("usd") or 0.0, 4), "tokens": waste.get("tokens") or 0},
+            **decided,
+            "usd_per_accepted": round(spend["usd"] / accepted, 4) if accepted else None,
+            "gpu_hours_per_accepted": round(spend["gpu_hours"] / accepted, 3) if accepted else None,
+        }
+
     def spend(self) -> dict[str, Any]:
         """Return the totals of the meters: dollars, tokens and GPU-hours, by tier, model and host."""
         by_tier = self._all(
