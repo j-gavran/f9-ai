@@ -114,7 +114,10 @@ one on f9pc12 that also serves the `@f9service review` bot, is used but never st
 
 * Each server handles two requests at a time (`--parallel 2`), from one user or two, so two people share
   one GPU. A new run takes a free slot on a running server before it starts a server on another pc, and
-  a third request waits. `local-agent` reads the context size of one slot from the server.
+  a third request waits. The 131k context is split, so each slot, and so each run, has 65,536 tokens.
+  `local-agent` reads that size from the server and trims a run's history at 75 % of it.
+  Measured on pc13: one request alone generates 46 tokens/s, two at once about 42 tokens/s each,
+  1.8 times the throughput of one.
 * It generates about 45 tokens/s. A small fix-and-test task takes 15 to 60 s at the default effort.
   Loading the model from ceph on a pc that has not cached it takes about 3 minutes.
 * Past `compact_at` (75 %) of a slot's context, old tool outputs and reasoning are trimmed.
