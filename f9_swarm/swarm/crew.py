@@ -178,7 +178,7 @@ class Crew:
             return
         self.dispatch("Propose the next tasks toward the goal")
 
-    def flag(self, agent: str, task: dict[str, Any], what: str) -> None:
+    def flag(self, agent: str, task: dict[str, Any], what: str, calls: list[str]) -> None:
         """Queue a task for the moderator about what the hub saw `agent` do, one at a time per agent."""
         role = self.role_of_kind("moderate")
         if role is None:
@@ -189,7 +189,7 @@ class Crew:
         title = f"Look into {agent}: {what}"[: self.settings.title_chars]
         detail = (
             f"Agent {agent} {what} on task #{task['id']} ({task['title']}). Its last tool calls: "
-            f"{'; '.join(task['calls'][-3:]) or 'none'}. Decide: nudge it, hide its noise, or mute it for a while."
+            f"{'; '.join(calls[-3:]) or 'none'}. Decide: nudge it, hide its noise, or mute it for a while."
         )
         self.board.add_task("hub", title, detail, role=role.name, priority=2, kind="moderate")
 
@@ -342,13 +342,13 @@ class Crew:
             stop = "The swarm is pausing."
         elif tokens >= role.task_tokens:
             stop = f"Your budget of {role.task_tokens} tokens for this task is spent."
-            self.flag(actor.name, task, f"spent its {role.task_tokens} tokens")
+            self.flag(actor.name, task, f"spent its {role.task_tokens} tokens", calls)
         elif minutes >= role.task_minutes:
             stop = f"Your {role.task_minutes:g} minutes for this task are up."
         elif len(calls) >= LOOP_STOP and len(set(calls[-LOOP_STOP:])) == 1:
             stop = f"You made the same tool call {LOOP_STOP} times in a row."
             self.board.log("loop", "hub", actor.name, f"Task #{task['id']} stopped: the same call {LOOP_STOP} times.")
-            self.flag(actor.name, task, f"made the same tool call {LOOP_STOP} times in a row")
+            self.flag(actor.name, task, f"made the same tool call {LOOP_STOP} times in a row", calls)
         elif len(calls) >= LOOP_WARN and len(set(calls[-LOOP_WARN:])) == 1 and not task["warned"]:
             self.board.update_task(task["id"], warned=1)
             news.append(

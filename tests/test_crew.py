@@ -21,6 +21,10 @@ ROLES = {
     "reviewer": {"kind": "review", "models": ["small", "m"], "mode": "read"},
     "scribe": {"kind": "summary", "models": ["small"], "mode": "none"},
 }
+STAFF = {
+    "dispatcher": {"rank": "staff", "kind": "dispatch", "models": ["small"], "mode": "read"},
+    "moderator": {"rank": "staff", "kind": "moderate", "models": ["small"], "mode": "none"},
+}
 
 
 class FakeProcess:
@@ -47,13 +51,11 @@ class FakeProcess:
         return self.code
 
 
-@pytest.fixture
-def swarm(config_file, tmp_path, monkeypatch):
-    """Return a hub, not serving, with the roster spawned and the swarm running; task processes are fakes."""
+def make_swarm(config_file, tmp_path, monkeypatch, roles, roster):
+    """Return a hub, not serving, with `roster` spawned and the swarm running; task processes are fakes."""
     FakeProcess.started = []
     monkeypatch.setattr(crew_module.subprocess, "Popen", FakeProcess)
-    roster = {"worker": 2, "reviewer": 1, "scribe": 1}
-    path = config_file(roles=ROLES, swarm={"dir": str(tmp_path / "swarms"), "roster": roster, "claude_fallback": False})
+    path = config_file(roles=roles, swarm={"dir": str(tmp_path / "swarms"), "roster": roster, "claude_fallback": False})
     config = load_config(path)
     directory = lifecycle.create(config.swarm, "Find the NaN", tmp_path, 5.0, 10.0)
     hub = Hub(config, directory, path)
@@ -61,6 +63,22 @@ def swarm(config_file, tmp_path, monkeypatch):
     hub.set_goal(Actor("admin", "admin"), "Find the NaN")
     for role, count in roster.items():
         hub.crew.spawn(role, count)
+    return hub
+
+
+@pytest.fixture
+def swarm(config_file, tmp_path, monkeypatch):
+    """Return a hub with workers, a reviewer and the scribe, but no staff."""
+    hub = make_swarm(config_file, tmp_path, monkeypatch, ROLES, {"worker": 2, "reviewer": 1, "scribe": 1})
+    yield hub
+    hub.board.close()
+
+
+@pytest.fixture
+def staffed(config_file, tmp_path, monkeypatch):
+    """Return a hub with workers and the staff: a dispatcher and a moderator."""
+    roster = {"worker": 2, "dispatcher": 1, "moderator": 1}
+    hub = make_swarm(config_file, tmp_path, monkeypatch, {**ROLES, **STAFF}, roster)
     yield hub
     hub.board.close()
 
@@ -321,3 +339,80 @@ def test_a_member_does_its_task_end_to_end(swarm, monkeypatch):
     finally:
         swarm.stop()
         server_thread.join(timeout=15)
+
+
+def test_the_dispatcher_proposes_tasks_when_the_queue_runs_dry(staffed):
+    started = staffed.crew.schedule()
+    dispatch = [task for task in staffed.board.tasks() if task["kind"] == "dispatch"]
+    assert [(task["title"], task["role"]) for task in dispatch] == [
+        ("Propose the next tasks toward the goal", "dispatcher")
+    ]
+    assert started == [dispatch[0]["id"]]
+    staffed.crew.schedule()
+    assert len([task for task in staffed.board.tasks() if task["kind"] == "dispatch"]) == 1  # one at a time
+    dispatcher = Actor("dispatcher-1", "staff")
+    created = staffed.add_task(dispatcher, {"title": "Find where the loss becomes NaN", "role": "worker"})
+    report = staffed.crew.report(
+        dispatcher, {"task": dispatch[0]["id"], "outcome": "done", "body": f"Created #{created}."}, staffed.post
+    )
+    assert staffed.board.get_post(report["post"])["type"] == "action"
+    staffed.crew.schedule()
+    assert staffed.board.get_task(created)["status"] == "working"
+    assert len([task for task in staffed.board.tasks() if task["kind"] == "dispatch"]) == 1  # work is in the queue
+
+
+def test_an_approved_plan_goes_to_the_dispatcher(staffed):
+    admin = Actor("admin", "admin")
+    plan = staffed.post(admin, {"type": "proposal", "title": "Plan: bisect the epochs, then the loss terms"})
+    assert staffed.crew.dispatch(f"Turn plan #{plan} into tasks", post=plan) is not None
+    task = next(task for task in staffed.board.tasks() if task["kind"] == "dispatch")
+    assert (task["post"], task["priority"]) == (plan, 1)
+
+
+def test_a_loop_goes_to_the_moderator(staffed):
+    task = add_task(staffed, "Loop")
+    staffed.crew.schedule()
+    call = 'grep({"pattern": "x"})'
+    staffed.crew.heartbeat(Actor("worker-1", "member"), {"task": task, "calls": [call] * 5})
+    moderate = [entry for entry in staffed.board.tasks() if entry["kind"] == "moderate"]
+    assert [entry["title"] for entry in moderate] == ["Look into worker-1: made the same tool call 5 times in a row"]
+    assert call in moderate[0]["detail"]
+
+
+def test_the_staff_hide_posts_lock_threads_and_mute(staffed):
+    moderator = Actor("moderator-1", "staff")
+    noise = staffed.post(Actor("worker-1", "member"), {"type": "finding", "title": "Still running"})
+    with pytest.raises(Forbidden, match="may not reject post"):
+        staffed.moderate_post(Actor("worker-2", "member"), noise, "reject", "noise")
+    with pytest.raises(BoardError, match="needs a reason"):
+        staffed.moderate_post(moderator, noise, "reject", " ")
+    staffed.moderate_post(moderator, noise, "reject", "A progress note, not a finding")
+    assert staffed.board.get_post(noise)["state"] == "hidden"
+    assert (
+        staffed.board.news("worker-1")[-1]
+        == f"[message from moderator-1] I hid your post #{noise}: A progress note, not a finding"
+    )
+    staffed.moderate_post(moderator, noise, "lock", "Settled")
+    assert staffed.board.get_post(noise)["locked"] == 1
+    with pytest.raises(BoardError, match="1 to 60 minutes"):
+        staffed.mute(moderator, "worker-1", 90, "Loops")
+    staffed.mute(moderator, "worker-1", 10, "Loops")
+    assert staffed.board.actor("worker-1")["status"] == "muted"
+    add_task(staffed, "For an unmuted worker")
+    staffed.crew.schedule()
+    assert staffed.board.actor("worker-1")["task"] is None  # muted agents take no tasks
+    staffed.board.set_status("worker-1", "muted", until=time.time() - 1)
+    assert staffed.board.expire_statuses() == ["worker-1"]
+    assert staffed.board.actor("worker-1")["status"] == "active"
+
+
+def test_a_decision_closes_the_task_of_its_conclusion(swarm):
+    accepted = add_task(swarm, "One")
+    rejected = add_task(swarm, "Two")
+    swarm.crew.schedule()
+    first = finish(swarm, accepted)["post"]
+    second = finish(swarm, rejected, title="Wrong")["post"]
+    admin = Actor("admin", "admin")
+    swarm.decide(admin, {"posts": [first], "verdict": "accepted", "reason": "Verified"})
+    swarm.decide(admin, {"posts": [second], "verdict": "rejected", "reason": "No evidence"})
+    assert (swarm.board.get_task(accepted)["status"], swarm.board.get_task(rejected)["status"]) == ("done", "failed")
