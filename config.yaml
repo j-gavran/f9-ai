@@ -31,9 +31,11 @@ models:
     file: /ceph/grid/home/atlas/jang/local_llm/unsloth/Qwen3.8-27B-GGUF/Qwen3.8-27B-UD-Q4_K_XL.gguf
     port: 8080               # pc12 serves this model on 8080 for the review bot too
     hosts: [pc12, pc13, pc14, pc16]
-    vram_mib: 22600
+    vram_mib: 22600            # measured 22.5 GB with 4 slots of 32k
+    # 4 slots: 46 tok/s alone, 38 each with 4 at once (144 in all). A 4-bit V cache (--cache-type-v q4_0)
+    # would give each slot 44k in the same memory, but drops 4 at once to 6 tok/s each.
     args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
-           --jinja, -ngl, "99", -c, "131072", --parallel, "2", -ub, "2048",
+           --jinja, -ngl, "99", -c, "131072", --parallel, "4", -ub, "2048",
            --cache-type-k, q8_0, --cache-type-v, q8_0,
            --temp, "1.0", --top-p, "0.95", --top-k, "20", --min-p, "0.0",
            --reasoning-preserve, --chat-template-kwargs, '{"reasoning_effort":"high"}']
@@ -43,7 +45,7 @@ models:
     file: /ceph/grid/home/atlas/jang/local_llm/unsloth/gemma-4-31B-it-qat-GGUF/gemma-4-31B-it-qat-UD-Q4_K_XL.gguf
     port: 8081
     hosts: [pc17]
-    vram_mib: 23000
+    vram_mib: 22200            # measured 22.1 GB with 2 slots of 32k, 41 tok/s alone, 40 each with 2
     args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
            --jinja, -ngl, "99", -c, "65536", --parallel, "2", -ub, "1024",
            --cache-type-k, q8_0, --cache-type-v, q8_0,
@@ -54,7 +56,7 @@ models:
     file: /ceph/grid/home/atlas/jang/local_llm/google/gemma-4-26B-A4B-it-qat-q4_0-gguf/gemma-4-26B_q4_0-it.gguf
     port: 8082
     hosts: [pc18]
-    vram_mib: 19500            # measured 19.0 GB with 4 slots of 64k
+    vram_mib: 19500            # measured 19.0 GB with 4 slots of 64k, 179 tok/s alone, 117 each with 4
     args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
            --jinja, -ngl, "99", -c, "262144", --parallel, "4", -ub, "1024",
            --cache-type-k, q8_0, --cache-type-v, q8_0,
