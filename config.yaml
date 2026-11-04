@@ -178,8 +178,47 @@ swarm:
   notify_at: 0.8             # the Admin is told at this share of a cap, and the swarm pauses at the cap
   title_chars: 100           # posts are short: a title
   body_chars: 1500           # and a body, citing other posts rather than repeating them
-  refresh: 3                 # seconds between updates of the website
+  refresh: 3                 # seconds between the hub's rounds, and between updates of the website
   meter_every: 60            # seconds between the hub's probes of the hosts, for the GPU meter
+  roster: {worker: 3, reviewer: 1, scribe: 1}   # agents per role at the start, `start --agents` overrides it
+  claude_fallback: false     # let a role fall back to its Claude models when no local slot is free
+  stall_minutes: 20          # a task without a sign of life for this long has failed
+  attempts: 2                # tries of a task before it fails for good
+
+# The roles of a swarm's agents. `models` are tried in order, cheapest first: a task goes to the first model
+# with a free slot, and a review never to a model of the family of the work it reviews. `kind` is what the
+# role's tasks are: work on the goal, review a conclusion, or summarize a thread. `mode` gives the tools, as
+# for `f9-swarm run`; agents that write work in their own git worktree. A task stops when its budget of
+# tokens (processed or generated, cache hits excluded) or minutes is spent.
+roles:
+  worker:
+    models: [qwen-27b, gemma-26b, haiku]
+    mode: full
+    max_turns: 40
+    task_tokens: 50000
+    task_minutes: 30
+    prompt: >-
+      You work on the goal: investigate, change code and run checks. Your conclusion states what you found or
+      changed, and the evidence: what you ran and what it showed.
+  reviewer:
+    kind: review
+    models: [gemma-31b, qwen-27b, haiku]
+    mode: read
+    max_turns: 20
+    task_tokens: 30000
+    task_minutes: 15
+    prompt: >-
+      You review conclusions: you check the evidence, not the wording. Endorse only what you verified, and
+      challenge with what is wrong.
+  scribe:
+    kind: summary
+    models: [gemma-26b, gemma-e4b, haiku]
+    mode: none
+    max_turns: 2
+    task_tokens: 8000
+    task_minutes: 5
+    effort: low
+    prompt: You summarize threads in at most three sentences, citing posts as #id.
 
 # The powers of each rank, checked by the hub on every call. The Admin's own powers (the goal, the plan,
 # accepting conclusions, promotions and retirement, large reallocations, the final report) cannot be given.

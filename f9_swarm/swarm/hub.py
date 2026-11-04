@@ -20,6 +20,7 @@ from types import FrameType
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+from f9_swarm.agents.runs import RunStore
 from f9_swarm.compute.hosts import Host, host_report, probe_all
 from f9_swarm.config import Config, config_path, load_config
 from f9_swarm.log import logger, setup_logging
@@ -27,6 +28,7 @@ from f9_swarm.swarm.board import ADMIN_TYPES, MEMBER_TYPES, STAFF_TYPES, Board, 
 from f9_swarm.swarm.crew import Crew
 from f9_swarm.swarm.lease import LeaseTaken
 from f9_swarm.swarm.powers import Actor, Forbidden, PowersConfig
+from f9_swarm.web.monitor import RUN_ID, run_events
 
 SITE = Path(__file__).resolve().parents[1] / "web" / "site.html"
 LOGO = Path(__file__).resolve().parents[2] / "docs" / "images" / "f9swarm_emblem.png"
@@ -393,6 +395,13 @@ def _route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str]
             return task
         if parts == ["me"]:
             return board.actor(actor.name)
+        if len(parts) == 2 and parts[0] == "runs":
+            file = hub.directory / "runs" / f"{parts[1]}.json"
+            if not RUN_ID.match(parts[1]) or not file.is_file():
+                raise NotFound(f"No run {parts[1]}.")
+            run = RunStore(hub.directory / "runs").load(str(file))
+            return {"id": run.id, "status": run.status, "model": run.model, "host": run.host, "turns": run.turns,
+                    "events": run_events(run)}  # fmt: skip
         if parts == ["digest"]:
             return {"text": hub.crew.digest(actor, query.get("task"))}
         if parts == ["log"]:

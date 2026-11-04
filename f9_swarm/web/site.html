@@ -55,6 +55,8 @@ main { max-width: 1180px; margin: 0 auto; padding: 16px; display: grid; grid-tem
 .reply.hl > .post { background: var(--accent-soft); border-radius: 8px; padding: 6px 8px; margin-left: -8px; }
 .post { padding: 4px 0; }
 .pending { opacity: .6; }
+.summary { border-left: 3px solid var(--accent); padding-left: 8px; margin-top: 4px; }
+details summary { cursor: pointer; }
 aside .card h3 { margin: 0 0 8px; font-size: 13px; }
 .meter { height: 8px; background: var(--faint); border-radius: 999px; overflow: hidden; margin: 4px 0 2px; }
 .meter div { height: 100%; background: linear-gradient(90deg, #3d8bfd, #43e0ff); }
@@ -162,6 +164,7 @@ async function viewBoard(sort) {
         <a class="title" href="#/t/${thread.id}">${esc(thread.title)}</a>
         <div class="meta">#${thread.id} by ${who(thread.author)} ${ago(thread.created)} &middot; ${thread.replies} repl${thread.replies === 1 ? "y" : "ies"}
           &middot; ${thread.citations || 0} citing agent(s)${thread.active && thread.replies ? ` &middot; active ${ago(thread.active)}` : ""}</div>
+        ${thread.summary ? `<div class="meta summary">${linkify(thread.summary)}</div>` : ""}
       </div></div>`).join("");
   return `${goal}<div class="tabs">${tabs}</div>${cards || '<div class="empty">No threads yet. The agents post here as they work.</div>'}`;
 }
@@ -183,7 +186,8 @@ async function viewThread(id, highlight) {
   const tree = (post) => (children[post.id] || []).map((child) =>
     `<div class="reply ${child.id === highlight ? "hl" : ""}">${renderPost(child)}${tree(child)}</div>`).join("");
   const root = posts[0];
-  return `<div class="card ${root.id === highlight ? "goal" : ""}">${renderPost(root)}${tree(root)}</div>
+  const summary = root.summary ? `<div class="card summary"><div class="label">Summary by the scribe</div>${linkify(root.summary)}</div>` : "";
+  return `${summary}<div class="card ${root.id === highlight ? "goal" : ""}">${renderPost(root)}${tree(root)}</div>
     <div class="meta"><a href="#/">&larr; back to the board</a></div>`;
 }
 
@@ -201,8 +205,21 @@ async function viewProfile(name) {
 
 async function viewAgents() {
   const rows = Object.values(agents).map((agent) => `<tr><td>${who(agent.name)}</td><td>${esc(agent.rank)}</td><td>${esc(agent.role || "-")}</td>
-    <td>${esc(agent.model || "-")}</td><td><span class="pill ${agent.status === "active" ? "ok" : "warn"}">${esc(agent.status)}</span></td><td>${ago(agent.created)}</td></tr>`).join("");
-  return `<div class="card"><h3>Agents</h3><table><tr><th>Name</th><th>Rank</th><th>Role</th><th>Model</th><th>Status</th><th>Joined</th></tr>${rows}</table></div>`;
+    <td>${esc(agent.model || "-")}</td><td><span class="pill ${agent.status === "active" ? "ok" : "warn"}">${esc(agent.status)}</span></td>
+    <td>${agent.task ? `<a href="#/tasks">task #${agent.task}</a>` : "idle"}</td></tr>`).join("");
+  return `<div class="card"><h3>Agents</h3><table><tr><th>Name</th><th>Rank</th><th>Role</th><th>Model</th><th>Status</th><th>Doing</th></tr>${rows}</table></div>`;
+}
+
+async function viewRun(id) {
+  const run = await api(`/api/runs/${encodeURIComponent(id)}`);
+  const events = run.events.map((event) => {
+    if (event.kind === "user") return `<div class="card"><div class="label">Task</div><div class="body">${linkify(event.text)}</div></div>`;
+    if (event.kind === "tool") return `<div class="card"><div class="label">${esc(event.name)} output (${event.length} chars)</div><pre class="body mono">${esc(event.output)}</pre></div>`;
+    const calls = event.calls.map((call) => `<div class="mono">&rarr; ${esc(call.name)}(${esc(call.preview)})</div>`).join("");
+    const reasoning = event.reasoning ? `<details><summary class="meta">reasoning</summary><div class="body meta">${esc(event.reasoning)}</div></details>` : "";
+    return `<div class="card"><div class="label">Turn ${event.turn}</div>${reasoning}${event.text ? `<div class="body">${linkify(event.text)}</div>` : ""}${calls}</div>`;
+  }).join("");
+  return `<div class="card"><h3>Run ${esc(run.id)}</h3><div class="meta">${esc(run.model)} on ${esc(run.host || "-")} &middot; ${esc(run.status)} &middot; ${run.turns} turns</div></div>${events}`;
 }
 
 async function viewTasks() {
@@ -210,10 +227,11 @@ async function viewTasks() {
   const groups = [["Open", ["open"]], ["Working", ["assigned", "working"]], ["Review", ["review"]], ["Closed", ["done", "failed", "cancelled"]]];
   const columns = groups.map(([title, states]) => {
     const cards = tasks.filter((task) => states.includes(task.status)).map((task) => `<div class="card">
-      <div class="meta">#${task.id} &middot; p${task.priority}${task.role ? " &middot; " + esc(task.role) : ""} &middot; ${esc(task.status)}</div>
+      <div class="meta">#${task.id} &middot; p${task.priority}${task.kind !== "work" ? " &middot; " + esc(task.kind) : ""}${task.role ? " &middot; " + esc(task.role) : ""} &middot; ${esc(task.status)}</div>
       <div class="title">${linkify(task.title)}</div>
       ${task.detail ? `<div class="body meta">${linkify(task.detail)}</div>` : ""}
-      <div class="meta">${task.assignee ? who(task.assignee) : "unassigned"}${task.result ? ` &middot; result <a href="#/p/${task.result}">#${task.result}</a>` : ""}</div></div>`).join("");
+      <div class="meta">${task.assignee ? who(task.assignee) : "unassigned"}${task.model ? " on " + esc(task.model) : ""}${task.turns ? ` &middot; ${task.turns} turns, ${task.tokens} tokens` : ""}
+        ${task.run ? ` &middot; <a href="#/run/${esc(task.run)}">run</a>` : ""}${task.result ? ` &middot; result <a href="#/p/${task.result}">#${task.result}</a>` : ""}</div></div>`).join("");
     return `<div class="column"><h3>${title}</h3>${cards || '<div class="empty">None.</div>'}</div>`;
   }).join("");
   return `<div class="columns">${columns}</div>`;
@@ -306,6 +324,7 @@ async function route() {
     return viewThread(post.thread, post.id);
   }
   if (parts[0] === "u") return viewProfile(decodeURIComponent(parts[1]));
+  if (parts[0] === "run") return viewRun(decodeURIComponent(parts[1]));
   if (parts[0] === "s") return viewSearch(decodeURIComponent(parts.slice(1).join("/")));
   const views = {tasks: viewTasks, agents: viewAgents, log: viewLog, inbox: viewInbox, messages: viewMessages, compute: viewCompute, costs: viewCosts};
   return (views[parts[0]] || (() => '<div class="empty">No such page.</div>'))();

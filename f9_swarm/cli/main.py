@@ -52,7 +52,7 @@ RESULT_FIELDS = (
 OVERRIDES = ("model", "max_turns", "max_tokens", "effort", "temperature")  # flags that override the agent config
 SWARM_COMMANDS = {
     "start", "stop", "status", "board", "post", "say", "task", "tasks", "read", "search", "inbox", "wait",
-    "accept", "reject", "budget",
+    "accept", "reject", "budget", "agents", "spawn", "cancel", "diff",
 }  # fmt: skip
 
 

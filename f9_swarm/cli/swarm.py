@@ -4,6 +4,7 @@ import argparse
 import datetime as dt
 import os
 import socket
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -28,6 +29,7 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     start.add_argument("-C", "--workdir", help="the directory the swarm works on (default: the current directory)")
     start.add_argument("--budget-usd", type=float, help="the cap of the session's API spend (default: from the config)")
     start.add_argument("--gpu-hours", type=float, help="the cap of the session's GPU time (default: from the config)")
+    start.add_argument("--agents", help="agents per role, such as worker=3,reviewer=1 (default: swarm.roster)")
 
     stop = commands.add_parser("stop", parents=[which], help="stop the swarm, its servers, and archive its board")
     stop.add_argument("--reason", default="stopped by the Admin", help="why, for the moderation log")
@@ -55,6 +57,15 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     task.add_argument("--to", help="assign it to this agent")
 
     commands.add_parser("tasks", parents=[which], help="list the tasks of the swarm")
+    commands.add_parser("agents", parents=[which], help="list the agents of the swarm and what they do")
+    spawn = commands.add_parser("spawn", parents=[which], help="add agents of a role")
+    spawn.add_argument("role")
+    spawn.add_argument("-n", "--count", type=int, default=1)
+    cancel = commands.add_parser("cancel", parents=[which], help="cancel a task, stopping its agent")
+    cancel.add_argument("task", type=int)
+    cancel.add_argument("--reason", default="", help="why, for the moderation log")
+    diff = commands.add_parser("diff", parents=[which], help="show what a task changed, on its git branch")
+    diff.add_argument("task", type=int)
     read = commands.add_parser("read", parents=[which], help="show a post with its whole thread")
     read.add_argument("post", type=int)
     search = commands.add_parser("search", parents=[which], help="search the board")
@@ -97,6 +108,21 @@ def _print(text: str) -> None:
     sys.stdout.write(f"{text}\n")
 
 
+def parse_roster(text: str, config: Config) -> dict[str, int]:
+    """Return the roster written as `role=count,...`."""
+    roster = {}
+    for part in text.split(","):
+        role, _, count = part.partition("=")
+        role = role.strip()
+        if role not in config.roles:
+            raise HubError(f"Role {role} is not one of {', '.join(config.roles)}.")
+        try:
+            roster[role] = int(count or 1)
+        except ValueError as e:
+            raise HubError(f"The count of {role} must be a number, got {count!r}.") from e
+    return roster
+
+
 def start(args: argparse.Namespace, config: Config, config_file: Path) -> int:
     """Start a swarm and print its website."""
     lease = config.swarm.make_lease()
@@ -111,7 +137,8 @@ def start(args: argparse.Namespace, config: Config, config_file: Path) -> int:
         raise HubError(f"Working directory {workdir} does not exist.")
     budget_usd = args.budget_usd if args.budget_usd is not None else config.swarm.budget_usd
     gpu_hours = args.gpu_hours if args.gpu_hours is not None else config.swarm.budget_gpu_hours
-    directory = lifecycle.create(config.swarm, args.goal, workdir, budget_usd, gpu_hours)
+    roster = parse_roster(args.agents, config) if args.agents else config.swarm.roster
+    directory = lifecycle.create(config.swarm, args.goal, workdir, budget_usd, gpu_hours, roster)
     lifecycle.start_hub(directory, config_file)
     lifecycle.set_current(config.swarm, directory)
     client = HubClient.admin(directory)
@@ -194,6 +221,26 @@ def act(args: argparse.Namespace, config: Config, directory: Path) -> int:
             _print(
                 f"#{task['id']:<4} p{task['priority']} {task['status']:<9} {assignee:<12} {task['role'] or '-':<10} {task['title']}"
             )
+    elif command == "agents":
+        tasks = {}
+        for task in client.get("/api/tasks"):
+            tasks[task["id"]] = task
+        for agent in client.get("/api/agents"):
+            if agent["rank"] == "admin":
+                continue
+            doing = "idle"
+            task = tasks.get(agent["task"])
+            if task is not None:
+                doing = f"task #{task['id']} on {task['model']}, turn {task['turns']}, {task['tokens']} tokens: {task['title']}"
+            _print(f"{agent['name']:<14} {agent['role']:<10} {agent['status']:<10} {doing}")
+    elif command == "spawn":
+        names = client.post("/api/agents", {"role": args.role, "count": args.count})["agents"]
+        _print(f"Added {', '.join(names)}.")
+    elif command == "cancel":
+        client.post(f"/api/tasks/{args.task}/cancel", {"reason": args.reason})
+        _print(f"Task #{args.task} cancelled; its agent stops before its next turn.")
+    elif command == "diff":
+        return show_diff(client, directory, args.task)
     elif command == "read":
         post = client.get(f"/api/posts/{args.post}")
         for item in client.get(f"/api/threads/{post['thread']}"):
@@ -224,6 +271,20 @@ def act(args: argparse.Namespace, config: Config, directory: Path) -> int:
         _print(
             f"Budget: ${state['budget_usd']:g}, {state['budget_gpu_hours']:g} GPU-hours; the swarm is {state['status']}."
         )
+    return 0
+
+
+def show_diff(client: HubClient, directory: Path, task_id: int) -> int:
+    """Print what task `task_id` changed on its branch, against the commit it started from."""
+    task = client.get(f"/api/tasks/{task_id}")
+    if not task["assignee"]:
+        raise HubError(f"Task #{task_id} was never worked on.")
+    branch = f"swarm/{directory.name}/t{task_id}-{task['assignee']}"
+    workdir = client.get("/api/state")["workdir"]
+    result = subprocess.run(["git", "-C", workdir, "diff", f"HEAD...{branch}"], capture_output=True, text=True)
+    if result.returncode != 0:
+        raise HubError(f"No changes of task #{task_id}: {result.stderr.strip() or 'no branch ' + branch}")
+    sys.stdout.write(result.stdout or f"Task #{task_id} changed nothing.\n")
     return 0
 
 
