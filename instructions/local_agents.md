@@ -94,6 +94,13 @@ local-agent -m full -C /path/to/repo --effort medium --json "task"
   `--list` shows your recent runs.
 - `-f task.md` reads a long task from a file. `-` reads it from stdin.
 
+## Letting the user watch
+
+`local-agent --monitor` serves a live web page of the GPU pcs and of the user's runs, with each run's
+steps, tool calls and outputs. It runs until interrupted, so suggest that the user starts it in their
+own terminal rather than starting it yourself. A run can be linked directly by adding `#run=ID` to the
+URL it prints.
+
 ## Checking the result
 
 Never pass the report on as fact. The model can claim that tests pass when they do not, or apply an

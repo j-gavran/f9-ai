@@ -58,5 +58,11 @@ tools:
   skip_dirs: [.git, .hg, .svn, node_modules, __pycache__, .venv, venv, .mypy_cache, .pytest_cache,
               .ruff_cache, .tox, .idea, .vscode, build, dist]
 
+# The live web page of `local-agent --monitor`, served on 127.0.0.1 with a secret token in the URL.
+monitor:
+  port: 8765                 # a free port is used instead when this one is taken
+  runs_refresh: 3            # seconds between updates of the runs on the page
+  hosts_refresh: 15          # seconds between host probes, shared by every open page
+
 # Run transcripts and tunnel state, per user. Relative paths are relative to this file.
 state_dir: ~/.local/state/local-agents

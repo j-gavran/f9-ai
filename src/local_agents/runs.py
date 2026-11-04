@@ -19,6 +19,8 @@ class Run:
     workdir: str
     messages: list[dict[str, Any]]
     host: str = ""  # where the model ran, a resumed run goes back there
+    client: str = ""  # machine of the local-agent process
+    pid: int = 0  # of the local-agent process
     model: str = ""
     status: str = "running"  # running, done, max_steps, interrupted or error
     steps: int = 0

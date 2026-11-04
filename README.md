@@ -44,6 +44,7 @@ local-agent --resume 20261104-1058 "Follow-up instruction"      # continue a run
 local-agent --list                                              # your recent runs
 local-agent --hosts                                             # state of every GPU pc, one line each
 local-agent --check                                             # full report: GPU use, who uses it, who is logged in
+local-agent --monitor                                           # live web page of the hosts and your runs
 local-agent --start pc13 | --stop pc13                          # start a server, or stop yours
 ```
 
@@ -58,6 +59,16 @@ Other flags: `--host NAME` pins a run to one pc, `--effort low|medium|high` sets
 `--json` prints a machine-readable result, `-v` streams the model output to stderr and `-q` keeps stderr
 quiet. Exit codes: `0` done, `1` error, `2` step limit reached (a report is still printed), `130`
 interrupted.
+
+## Monitor
+
+`local-agent --monitor` serves a live page on `127.0.0.1` and prints its URL. The page shows every GPU pc
+(server, GPU memory and load, who uses the GPU, who is logged in) and your runs (status, host, step, last
+tool call). Click a run to follow its timeline: the task, each model step with its reasoning and tool
+calls, the tool outputs and the final report. A run whose process died shows as `lost`, and
+`#run=ID` in the URL links straight to one run. The URL carries a secret token, because other users of
+the same machine can reach `127.0.0.1` too. From another machine, forward the port with the `ssh -L`
+command that the monitor prints.
 
 ## Configuration
 

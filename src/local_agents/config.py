@@ -10,10 +10,11 @@ import yaml
 
 from local_agents.agent import AgentConfig
 from local_agents.hosts import HostConfig, ServerConfig
+from local_agents.monitor import MonitorConfig
 from local_agents.tools import ToolsConfig
 
 DEFAULT_PATH = Path(__file__).resolve().parents[2] / "config.yaml"
-TOP_LEVEL_KEYS = {"server", "ssh", "hosts", "agent", "tools", "state_dir"}
+TOP_LEVEL_KEYS = {"server", "ssh", "hosts", "agent", "tools", "monitor", "state_dir"}
 DEFAULT_STATE_DIR = "~/.local/state/local-agents"  # per user, the config may be shared
 DEFAULT_SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "GSSAPIAuthentication=yes", "-o", "ConnectTimeout=10"]
 
@@ -26,6 +27,7 @@ class Config:
     ssh_options: list[str]
     agent: AgentConfig
     tools: ToolsConfig
+    monitor: MonitorConfig
     state_dir: Path
 
 
@@ -98,5 +100,6 @@ def load_config(path: Path) -> Config:
         ssh_options=[str(option) for option in options],
         agent=_build(AgentConfig, _mapping(data.get("agent"), "agent"), "agent"),
         tools=_build(ToolsConfig, _mapping(data.get("tools"), "tools"), "tools"),
+        monitor=_build(MonitorConfig, _mapping(data.get("monitor"), "monitor"), "monitor"),
         state_dir=state_dir,
     )

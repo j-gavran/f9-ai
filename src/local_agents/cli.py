@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import signal
+import socket
 import sys
 from pathlib import Path
 from types import FrameType
@@ -15,9 +16,10 @@ import yaml
 
 from local_agents.agent import Agent, AgentConfig, system_prompt
 from local_agents.config import config_path, load_config
-from local_agents.hosts import Host, HostUnavailable, choose_host, probe_all
+from local_agents.hosts import Host, HostUnavailable, choose_host, host_report, probe_all
 from local_agents.log import logger, setup_logging
 from local_agents.model import ModelClient
+from local_agents.monitor import Monitor
 from local_agents.runs import Run, RunStore
 from local_agents.tools import MODE_TOOLS, Tools
 
@@ -29,6 +31,7 @@ EPILOG = """examples:
   local-agent --resume 20261104-1102 "Now also add type hints"
   local-agent --hosts                                         which GPU hosts are up, free or busy
   local-agent --check                                         full report: GPU use, who uses it, who is logged in
+  local-agent --monitor                                       live web page of the hosts and your runs
   local-agent --start pc13                                    start the server there and print its URL
 
 The final report goes to stdout (or a JSON object with --json), progress to stderr.
@@ -65,6 +68,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--list", action="store_true", help="list your recent runs and exit")
     parser.add_argument("--hosts", action="store_true", help="show the state of every host, one line each, and exit")
     parser.add_argument("--check", action="store_true", help="report GPU use, its users and the server on every host")
+    parser.add_argument("--monitor", action="store_true", help="serve a live web page of the hosts and your runs")
     parser.add_argument("--start", metavar="HOST", help="start the model server on HOST, print its URL and exit")
     parser.add_argument("--stop", metavar="HOST", help="stop the model server you started on HOST and exit")
     return parser
@@ -84,19 +88,7 @@ def check_hosts(hosts: list[Host], as_json: bool) -> None:
     """Print a full report of every host: the server, GPU use, who uses the GPU and who is logged in."""
     states = probe_all(hosts)
     if as_json:
-        report = []
-        for host, state in zip(hosts, states, strict=True):
-            running = host.tunnel.running()
-            max_used = host.server.max_gpu_used_mib
-            entry = {
-                "name": host.name,
-                "ssh": host.config.ssh,
-                "tunnel_port": running[1] if running else None,
-                "status": state.describe(max_used),
-                "usable": state.rank(max_used) is not None,
-            }
-            report.append({**entry, **dataclasses.asdict(state)})
-        sys.stdout.write(f"{json.dumps(report, indent=1)}\n")
+        sys.stdout.write(f"{json.dumps(host_report(hosts, states), indent=1)}\n")
         return
     sys.stdout.write(f"GPU hosts at {dt.datetime.now().astimezone():%Y-%m-%d %H:%M:%S %Z}\n")
     for host, state in zip(hosts, states, strict=True):
@@ -201,6 +193,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.check:
         check_hosts(hosts, args.json)
         return 0
+    if args.monitor:
+        try:
+            Monitor(hosts, store, config.monitor).serve()
+        except KeyboardInterrupt:
+            pass  # Ctrl-C is how the monitor is meant to stop
+        return 0
     if args.list:
         list_runs(store)
         return 0
@@ -225,6 +223,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("no task given")
     try:
         run = prepare_run(args, task, store, settings.mode)
+        run.client = socket.gethostname()  # with the pid, lets the monitor spot a run whose process died
+        run.pid = os.getpid()
         candidates = [find_host(hosts, args.host)] if args.host else hosts
     except ValueError as e:
         parser.error(str(e))

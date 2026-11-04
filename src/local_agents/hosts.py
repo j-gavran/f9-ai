@@ -1,5 +1,6 @@
 """GPU hosts: probe them, start the model server on demand, and pick one for a run."""
 
+import dataclasses
 import getpass
 import json
 import os
@@ -381,6 +382,23 @@ class Host:
                 next_probe = time.monotonic() + PROBE_EVERY
             time.sleep(1)
         raise HostUnavailable(f"The server on {self.name} did not answer within {timeout:.0f} s.")
+
+
+def host_report(hosts: list[Host], states: list[HostState]) -> list[dict[str, Any]]:
+    """Return the probe results as JSON-ready dicts, with each host's name, tunnel and verdict."""
+    report = []
+    for host, state in zip(hosts, states, strict=True):
+        running = host.tunnel.running()
+        max_used = host.server.max_gpu_used_mib
+        entry = {
+            "name": host.name,
+            "ssh": host.config.ssh,
+            "tunnel_port": running[1] if running else None,
+            "status": state.describe(max_used),
+            "usable": state.rank(max_used) is not None,
+        }
+        report.append({**entry, **dataclasses.asdict(state)})
+    return report
 
 
 def probe_all(hosts: list[Host]) -> list[HostState]:
