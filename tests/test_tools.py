@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from local_agents.tools import MODE_TOOLS, Tools, truncate
+from local_agents.tools import MODE_TOOLS, Tools, ToolsConfig, truncate
 
 
 @pytest.fixture
@@ -115,7 +115,9 @@ def test_bash_runs_in_workdir(workdir):
     assert call(tools, "bash", command=f"rm -rf {workdir}/sub && echo ok") == "[exit code 0]\nok\n"
     assert call(tools, "bash", command="exit 3") == "[exit code 3]"
     assert call(tools, "bash", command="sleep 5", timeout=1) == "[timed out after 1s and was killed]"
-    assert call(Tools(workdir, "full", guard=False), "bash", command="echo sudo") == "[exit code 0]\nsudo\n"
+    assert (
+        call(Tools(workdir, "full", ToolsConfig(guard=False)), "bash", command="echo sudo") == "[exit code 0]\nsudo\n"
+    )
 
 
 def test_truncate():
@@ -124,3 +126,12 @@ def test_truncate():
     assert out.startswith("a" * 200)
     assert out.endswith("b" * 100)
     assert "[... 700 chars omitted ...]" in out
+
+
+def test_config_limits_apply(workdir):
+    tools = Tools(workdir, "full", ToolsConfig(max_output_chars=1000, max_bash_timeout=1, skip_dirs=["sub", ".git"]))
+    assert call(tools, "bash", command="sleep 3", timeout=60) == "[timed out after 1s and was killed]"
+    assert "chars omitted" in call(tools, "bash", command="seq 1 2000")
+    assert call(tools, "glob", pattern="**/*.txt") == "no matches"
+    with pytest.raises(ValueError, match=r"tools\.guard"):
+        ToolsConfig(guard="no")

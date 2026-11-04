@@ -7,17 +7,16 @@ import re
 import signal
 import subprocess
 from collections.abc import Iterator
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-MAX_OUTPUT = 30_000  # chars of tool output handed back to the model per call
 MAX_READ_LINES = 5000
 MAX_GREP_FILE = 5_000_000  # bytes, larger files are skipped
-MAX_BASH_TIMEOUT = 900  # seconds
-SKIP_DIRS = {
+DEFAULT_SKIP_DIRS = [
     ".git", ".hg", ".svn", "node_modules", "__pycache__", ".venv", "venv", ".mypy_cache", ".pytest_cache",
     ".ruff_cache", ".tox", ".idea", ".vscode", "build", "dist",
-}  # fmt: skip
+]  # fmt: skip
 
 # A speed bump against obviously destructive or outward-facing commands, not a sandbox.
 BASH_GUARD = [
@@ -102,18 +101,39 @@ TOOL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         "tests, builds, git status or git diff. Each call is a fresh shell.",
         {
             "command": {"type": "string"},
-            "timeout": {"type": "integer", "description": f"Seconds, default 120, max {MAX_BASH_TIMEOUT}"},
+            "timeout": {"type": "integer", "description": "Seconds, default 120, capped by the harness"},
         },
         ["command"],
     ),
 }
 
 
+@dataclass
+class ToolsConfig:
+    """Limits of the tools, from the `tools` section of the config."""
+
+    max_output_chars: int = 30_000  # tool output handed back to the model per call
+    max_bash_timeout: int = 900  # seconds
+    guard: bool = True  # block obviously destructive bash commands
+    skip_dirs: list[str] = field(default_factory=DEFAULT_SKIP_DIRS.copy)  # ignored by glob and grep
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.guard, bool):
+            raise ValueError(f"tools.guard must be true or false, got {self.guard!r}.")
+        if not isinstance(self.skip_dirs, list):
+            raise ValueError(f"tools.skip_dirs must be a list, got {self.skip_dirs!r}.")
+        self.max_output_chars = int(self.max_output_chars)
+        self.max_bash_timeout = int(self.max_bash_timeout)
+        self.skip_dirs = [str(name) for name in self.skip_dirs]
+        if self.max_output_chars < 1000 or self.max_bash_timeout < 1:
+            raise ValueError("tools.max_output_chars must be at least 1000 and tools.max_bash_timeout positive.")
+
+
 class ToolError(Exception):
     """A tool call failed in a way the model should be told about."""
 
 
-def truncate(text: str, limit: int = MAX_OUTPUT) -> str:
+def truncate(text: str, limit: int) -> str:
     """Keep the head and tail of `text` when it is longer than `limit` chars."""
     if len(text) <= limit:
         return text
@@ -124,11 +144,14 @@ def truncate(text: str, limit: int = MAX_OUTPUT) -> str:
 class Tools:
     """The tools of one permission mode. Writes are confined to the working directory."""
 
-    def __init__(self, workdir: Path, mode: str, allow_outside: bool = False, guard: bool = True) -> None:
+    def __init__(
+        self, workdir: Path, mode: str, config: ToolsConfig | None = None, allow_outside: bool = False
+    ) -> None:
         self.workdir = workdir
         self.names = MODE_TOOLS[mode]
+        self.config = config or ToolsConfig()
+        self.skip_dirs = set(self.config.skip_dirs)
         self.allow_outside = allow_outside
-        self.guard = guard
         self.changed: set[str] = set()
 
     def schemas(self) -> list[dict[str, Any]]:
@@ -152,7 +175,7 @@ class Tools:
         if not isinstance(kwargs, dict):
             return "Error: arguments must be a JSON object."
         try:
-            return truncate(getattr(self, name)(**kwargs))
+            return truncate(getattr(self, name)(**kwargs), self.config.max_output_chars)
         except ToolError as e:
             return f"Error: {e}"
         except Exception as e:  # noqa: BLE001  a failing tool call must not stop the run
@@ -173,12 +196,11 @@ class Tools:
             return str(path.relative_to(self.workdir))
         return str(path)
 
-    @staticmethod
-    def _walk(base: Path) -> Iterator[Path]:
+    def _walk(self, base: Path) -> Iterator[Path]:
         for root, dirs, files in os.walk(base):
             kept = []
             for name in sorted(dirs):
-                if name not in SKIP_DIRS and not name.endswith(".egg-info"):
+                if name not in self.skip_dirs and not name.endswith(".egg-info"):
                     kept.append(name)
             dirs[:] = kept  # os.walk only descends into what is left here
             for name in sorted(files):
@@ -322,8 +344,8 @@ class Tools:
 
     def bash(self, command: str, timeout: int = 120) -> str:
         """Run `command` with bash in the working directory and return its exit code and output."""
-        timeout = max(1, min(int(timeout), MAX_BASH_TIMEOUT))
-        if self.guard:
+        timeout = max(1, min(int(timeout), self.config.max_bash_timeout))
+        if self.config.guard:
             for pattern, reason in BASH_GUARD:
                 if re.search(pattern, command):
                     raise ToolError(f"Command blocked by the harness ({reason}), explain the need in your report.")

@@ -4,14 +4,27 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, cast
 
+import httpx
 import openai
 from openai.types.chat import ChatCompletionMessageParam, ChatCompletionToolParam
 
-from local_agents.endpoint import Endpoint
+from local_agents.hosts import Host
 from local_agents.log import logger, stream
 
 ATTEMPTS = 4  # connection attempts per request
-REQUEST_TIMEOUT = 1800.0  # seconds, a request can queue behind others on a busy server
+DEFAULT_CONTEXT = 32768  # tokens, when the server does not report its context size
+
+
+def model_info(root: str) -> tuple[str, int]:
+    """Return the id and the context size in tokens of the model served at `root`."""
+    response = httpx.get(f"{root}/v1/models", timeout=10)
+    response.raise_for_status()
+    model = response.json()["data"][0]
+    n_ctx = (model.get("meta") or {}).get("n_ctx")  # reported by llama.cpp
+    if n_ctx is None:
+        logger.warning(f"Server does not report its context size, assuming {DEFAULT_CONTEXT} tokens")
+        return model["id"], DEFAULT_CONTEXT
+    return model["id"], int(n_ctx)
 
 
 @dataclass
@@ -37,17 +50,24 @@ class Reply:
 
 
 class ModelClient:
-    """Chat with the served model and reconnect through `endpoint` when the connection drops."""
+    """Chat with the model on `host`, and bring the server back when the connection drops.
+
+    The server may have stopped while idle, during a long tool call for example. `Host.ensure` starts it
+    again, and opens a new tunnel when the old one broke.
+    """
 
     def __init__(
-        self, endpoint: Endpoint, max_tokens: int, effort: str | None = None, temperature: float | None = None
+        self,
+        host: Host,
+        max_tokens: int,
+        effort: str | None = None,
+        temperature: float | None = None,
+        request_timeout: float = 1800.0,
     ) -> None:
-        endpoint.ensure()
-        self.endpoint = endpoint
-        self.model, self.n_ctx = endpoint.model_info()
-        self.client = openai.OpenAI(
-            base_url=f"{endpoint.root}/v1", api_key="local", timeout=REQUEST_TIMEOUT, max_retries=0
-        )
+        self.host = host
+        self.model, self.n_ctx = model_info(host.root)
+        self.request_timeout = request_timeout
+        self._client: openai.OpenAI | None = None
         self.max_tokens = max_tokens
         self.temperature = temperature
         # The chat template reads `reasoning_effort`, llama.cpp passes these kwargs through to it.
@@ -61,12 +81,18 @@ class ModelClient:
             except openai.APIConnectionError as e:
                 logger.info(f"Connection to the model failed ({type(e).__name__}), retry {attempt}/{ATTEMPTS - 1}")
                 time.sleep(3 * attempt)
-                self.endpoint.ensure()
+                self.host.ensure()
         return self._stream(messages, tools)
 
     def _stream(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> Reply:
+        base_url = f"{self.host.root}/v1"
+        # A reopened tunnel gets a new local port, and so a new client.
+        if self._client is None or str(self._client.base_url).rstrip("/") != base_url:
+            self._client = openai.OpenAI(
+                base_url=base_url, api_key="local", timeout=self.request_timeout, max_retries=0
+            )
         # Messages carry `reasoning_content`, which the OpenAI types do not know about.
-        chunks = self.client.chat.completions.create(
+        chunks = self._client.chat.completions.create(
             model=self.model,
             messages=cast("list[ChatCompletionMessageParam]", messages),
             tools=cast("list[ChatCompletionToolParam]", tools) if tools else openai.omit,

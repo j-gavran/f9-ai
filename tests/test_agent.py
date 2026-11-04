@@ -3,10 +3,9 @@ from pathlib import Path
 
 import pytest
 
-from local_agents import runs
-from local_agents.agent import ELIDED, STEP_LIMIT, Agent, compact, preview, system_prompt
+from local_agents.agent import ELIDED, STEP_LIMIT, Agent, AgentConfig, compact, preview, system_prompt
 from local_agents.model import Reply, ToolCall
-from local_agents.runs import Run
+from local_agents.runs import Run, RunStore
 from local_agents.tools import Tools
 
 
@@ -24,17 +23,16 @@ class FakeModel:
         return self.replies.pop(0)
 
 
-@pytest.fixture(autouse=True)
-def runs_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    monkeypatch.setattr(runs, "RUNS_DIR", tmp_path / "runs")
-    return tmp_path / "runs"
+@pytest.fixture
+def store(tmp_path: Path) -> RunStore:
+    return RunStore(tmp_path / "runs")
 
 
 def new_run(workdir: Path, mode: str = "read") -> Run:
     return Run.new("Look around.", mode, workdir, system_prompt(workdir, mode))
 
 
-def test_loop_runs_tools_nudges_and_finishes(tmp_path, runs_dir):
+def test_loop_runs_tools_nudges_and_finishes(tmp_path, store):
     model = FakeModel(
         [
             Reply(reasoning="hmm", tool_calls=[ToolCall("c1", "list_dir", "{}")], prompt_tokens=10),
@@ -43,7 +41,7 @@ def test_loop_runs_tools_nudges_and_finishes(tmp_path, runs_dir):
         ]
     )
     run = new_run(tmp_path)
-    final = Agent(run, model, Tools(tmp_path, "read"), max_steps=5).execute()
+    final = Agent(run, model, Tools(tmp_path, "read"), store, AgentConfig(max_steps=5)).execute()
 
     assert final == "All done."
     assert (run.status, run.steps, run.tool_calls) == ("done", 3, 1)
@@ -53,29 +51,48 @@ def test_loop_runs_tools_nudges_and_finishes(tmp_path, runs_dir):
     assert run.messages[2]["tool_calls"][0]["function"] == {"name": "list_dir", "arguments": "{}"}
     assert run.messages[3]["tool_call_id"] == "c1"
     assert run.messages[3]["content"].startswith(f"{tmp_path}:")
-    saved = json.loads((runs_dir / f"{run.id}.json").read_text())
+    saved = json.loads((store.directory / f"{run.id}.json").read_text())
     assert saved["status"] == "done"
-    assert Run.load(run.id[:15]).final == "All done."
+    assert store.load(run.id[:15]).final == "All done."
 
 
-def test_step_limit_asks_for_a_report_without_tools(tmp_path):
+def test_step_limit_asks_for_a_report_without_tools(tmp_path, store):
     looping = [Reply(tool_calls=[ToolCall(f"c{i}", "list_dir", "{}")]) for i in range(2)]
     model = FakeModel([*looping, Reply(content="Unfinished.")])
     run = new_run(tmp_path)
-    final = Agent(run, model, Tools(tmp_path, "read"), max_steps=2).execute()
+    final = Agent(run, model, Tools(tmp_path, "read"), store, AgentConfig(max_steps=2)).execute()
 
     assert final == "Unfinished."
     assert run.status == "max_steps"
     assert model.sent[-1][-1] == {"role": "user", "content": STEP_LIMIT}
 
 
-def test_resume_appends_to_the_same_transcript(tmp_path):
+def test_compaction_kicks_in_over_budget(tmp_path, store):
+    big = Reply(tool_calls=[ToolCall("c1", "read_file", json.dumps({"path": "big.txt"}))], prompt_tokens=900)
+    (tmp_path / "big.txt").write_text("x" * 5000)
+    filler = [Reply(tool_calls=[ToolCall(f"f{i}", "list_dir", "{}")], prompt_tokens=100) for i in range(4)]
+    model = FakeModel([big, *filler, Reply(content="Done.", prompt_tokens=900)])
     run = new_run(tmp_path)
-    run.save()
-    loaded = Run.load(run.id)
-    assert loaded == run
+    Agent(run, model, Tools(tmp_path, "read"), store, AgentConfig(compact_at=0.5)).execute()
+    assert ELIDED in run.messages[3]["content"]
+
+
+def test_store_round_trip_and_lookup(tmp_path, store):
+    run = new_run(tmp_path)
+    run.host = "pc13"
+    store.save(run)
+    assert store.load(run.id) == run
+    assert store.recent(5) == [run]
     with pytest.raises(ValueError, match="matches 0 runs"):
-        Run.load("19990101")
+        store.load("19990101")
+
+
+def test_agent_config_validates():
+    with pytest.raises(ValueError, match=r"agent\.mode"):
+        AgentConfig(mode="root")
+    with pytest.raises(ValueError, match="compact_at"):
+        AgentConfig(compact_at=1.5)
+    assert AgentConfig(max_steps="3").max_steps == 3
 
 
 def test_compact_shortens_old_messages_once():

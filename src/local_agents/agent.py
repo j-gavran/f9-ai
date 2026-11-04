@@ -4,6 +4,7 @@ import datetime as dt
 import json
 import socket
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -11,10 +12,9 @@ import openai
 
 from local_agents.log import logger
 from local_agents.model import ModelClient, Reply
-from local_agents.runs import Run
+from local_agents.runs import Run, RunStore
 from local_agents.tools import MODE_DESCRIPTIONS, MODE_TOOLS, Tools
 
-COMPACT_AT = 0.75  # fraction of the context window that triggers compaction
 KEEP_RECENT = 6  # trailing messages that compaction leaves alone
 MAX_NUDGES = 2  # follow-ups when a reply is cut off or empty
 ELIDED = "[... older tool output elided to save context, re-run the tool if you need it again]"
@@ -22,6 +22,33 @@ ELIDED = "[... older tool output elided to save context, re-run the tool if you 
 CUT_OFF = "Your reply was cut off by the output token limit. Continue, and be more concise."
 ASK_REPORT = "Please give your final report now."
 STEP_LIMIT = "Step limit reached. Do not call any more tools. Give your final report now, including what is unfinished."
+
+
+@dataclass
+class AgentConfig:
+    """Defaults of a run, from the `agent` section of the config. Command line flags override them."""
+
+    mode: str = "read"
+    max_steps: int = 40
+    max_tokens: int = 32768
+    effort: str | None = None  # passed to the chat template as `reasoning_effort`
+    temperature: float | None = None  # None leaves it to the server
+    compact_at: float = 0.75  # fraction of the context window that triggers compaction
+    request_timeout: float = 1800.0  # seconds, a request can queue behind others on a busy server
+
+    def __post_init__(self) -> None:
+        if self.mode not in MODE_TOOLS:
+            raise ValueError(f"agent.mode '{self.mode}' is not one of {', '.join(MODE_TOOLS)}.")
+        self.max_steps = int(self.max_steps)
+        self.max_tokens = int(self.max_tokens)
+        self.effort = None if self.effort is None else str(self.effort)
+        self.temperature = None if self.temperature is None else float(self.temperature)
+        self.compact_at = float(self.compact_at)
+        self.request_timeout = float(self.request_timeout)
+        if self.max_steps < 1 or self.max_tokens < 1 or self.request_timeout <= 0:
+            raise ValueError("agent.max_steps, agent.max_tokens and agent.request_timeout must be positive.")
+        if not 0 < self.compact_at <= 1:
+            raise ValueError(f"agent.compact_at must be in (0, 1], got {self.compact_at}.")
 
 
 def system_prompt(workdir: Path, mode: str) -> str:
@@ -88,12 +115,13 @@ def preview(arguments: str) -> str:
 class Agent:
     """Drive one run: alternate model turns and tool calls until the model reports back."""
 
-    def __init__(self, run: Run, model: ModelClient, tools: Tools, max_steps: int) -> None:
+    def __init__(self, run: Run, model: ModelClient, tools: Tools, store: RunStore, config: AgentConfig) -> None:
         self.run = run
         self.model = model
         self.tools = tools
-        self.max_steps = max_steps
-        self.budget = int(model.n_ctx * COMPACT_AT)
+        self.store = store
+        self.max_steps = config.max_steps
+        self.budget = int(model.n_ctx * config.compact_at)
 
     def execute(self) -> str:
         """Run the loop and return the final report."""
@@ -119,7 +147,7 @@ class Agent:
         final = str(self.run.messages[-1]["content"])
         self.run.final = final
         self.run.elapsed_s = round(self.run.elapsed_s + time.monotonic() - start, 1)
-        self.run.save()
+        self.store.save(self.run)
         return final
 
     def _ask(self, tools: list[dict[str, Any]]) -> Reply:
@@ -155,7 +183,7 @@ class Agent:
             logger.info(
                 f"Context {context / 1000:.0f}k is over the {self.budget / 1000:.0f}k budget, compacted {changed}"
             )
-        self.run.save()
+        self.store.save(self.run)
         return reply
 
     def _run_tools(self, reply: Reply) -> None:
@@ -168,4 +196,4 @@ class Agent:
             self.run.messages.append({"role": "tool", "tool_call_id": call.id, "content": output})
         self.run.tool_calls += len(reply.tool_calls)
         self.run.files_changed = sorted(set(self.run.files_changed) | self.tools.changed)
-        self.run.save()
+        self.store.save(self.run)

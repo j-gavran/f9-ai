@@ -2,35 +2,38 @@
 
 `local-agent` runs a locally served LLM as a tool-using sub-agent. You give it a task, and it reads and
 edits files, optionally runs shell commands, and returns a final report. It was built so that Claude Code
-can hand work off to the local model, but it works just as well run by hand.
+can hand work off to a local model, and it works just as well run by hand.
+
+The model server runs on the F9 GPU pcs and starts only when someone needs it. `local-agent` picks a pc
+whose server is ready or whose GPU is free, starts the server there if needed, and reaches it through an
+ssh tunnel. The server stops by itself when nobody uses it, or when a colleague starts using the GPU.
 
 The harness is not tied to one model. It talks to any OpenAI-compatible chat server with tool calling.
-Today that is Qwen3.8-27B (Q4 GGUF) served by llama.cpp on **f9pc12**.
+Today that is Qwen3.8-27B (Q4 GGUF) served by llama.cpp.
 
 ```text
-model server (f9pc12, 127.0.0.1:8080)  <--ssh tunnel-->  local-agent  -->  tools run here, on local files
+this machine                                 GPU pc (f9pc12, f9pc13, f9pc14)
+local-agent  -- ssh: probe, start ------->   remote.py supervisor, in screen
+             -- ssh tunnel: chat -------->   llama-server on 127.0.0.1:8080
+tools run here, on local files               binary and model read from /ceph
 ```
 
-* The tools run on the machine where you start `local-agent`, against its filesystem. `/data0` is not
-  shared between the pcs.
-* The ssh tunnel (`127.0.0.1:18080` to f9pc12:8080) logs in with your Kerberos ticket. It is opened on
-  first use and left running for later runs. If it fails, check `klist` and `.state/tunnel.log`.
+**Using it from Claude Code?** Point Claude at
+[`instructions/local_agents.md`](instructions/local_agents.md). On ceph that file is at
+`/ceph/grid/home/atlas/jang/local_llm/instructions/local_agents.md`.
 
-## Setup
+## Shared install
+
+Everyone runs the same checkout on ceph, with a venv built from the system Python:
 
 ```bash
-git clone ssh://git@gitlab.cern.ch:7999/ijs-f9-ljubljana/local-agents.git
-cd local-agents
-uv sync
-uv run local-agent --tunnel status
+/ceph/grid/home/atlas/jang/local_llm/bin/local-agent --hosts
 ```
 
-From another directory, run it with `uv run --project /path/to/local-agents local-agent ...`. The tools
-work in the current directory unless you pass `-C`.
+You need a Kerberos ticket (`klist`). No other setup is needed. Your run transcripts and tunnel state go
+to `~/.local/state/local-agents`.
 
 ## Usage
-
-Inside the repo, prefix these with `uv run`, or activate `.venv` first.
 
 ```bash
 local-agent "What does src/foo.py do?"                          # mode read (default)
@@ -38,8 +41,9 @@ local-agent -m write -C ~/proj "Add docstrings to utils.py"     # may create and
 local-agent -m full  -C ~/proj -f task.md                       # may also run bash
 local-agent -m none "Explain X vs Y"                            # plain chat, no tools
 local-agent --resume 20261104-1058 "Follow-up instruction"      # continue a run (id prefix is enough)
-local-agent --list                                              # recent runs
-local-agent --tunnel status|start|stop
+local-agent --list                                              # your recent runs
+local-agent --hosts                                             # state of every GPU pc
+local-agent --start pc13 | --stop pc13                          # start a server, or stop yours
 ```
 
 | mode    | tools                                                                              |
@@ -47,39 +51,54 @@ local-agent --tunnel status|start|stop
 | `none`  | none                                                                               |
 | `read`  | `read_file`, `list_dir`, `glob`, `grep`                                            |
 | `write` | + `write_file`, `edit_file`, only inside the `-C` directory unless `--allow-outside` |
-| `full`  | + `bash` (runs in the working directory, timeout up to 900 s, light command guard)  |
+| `full`  | + `bash` (runs in the working directory, light command guard)                       |
 
-Useful flags:
+Other flags: `--host NAME` pins a run to one pc, `--effort low|medium|high` sets the reasoning effort,
+`--json` prints a machine-readable result, `-v` streams the model output to stderr and `-q` keeps stderr
+quiet. Exit codes: `0` done, `1` error, `2` step limit reached (a report is still printed), `130`
+interrupted.
 
-* `--effort low|medium|high` sets the reasoning effort. The server default is `high`, and `medium` is
-  much faster for routine work.
-* `--max-steps N` limits the model turns (default 40).
-* `--json` prints a machine-readable result on stdout.
-* `-v` streams the model output to stderr, and `-q` keeps stderr quiet.
-* `--base-url http://127.0.0.1:8080` talks to a server directly, for example on f9pc12 itself.
+## Configuration
 
-The final report goes to stdout and progress lines (`[agent] step N ...`) go to stderr. Exit codes: `0`
-done, `1` error, `2` step limit reached (a report is still printed), `130` interrupted. Each run is
-saved to `.state/runs/<id>.json` with the full transcript, the files changed and the status, and can be
-resumed.
+Everything is set in [`config.yaml`](config.yaml): the GPU hosts, the server binary, model and command
+line, the idle timeout, what counts as a busy GPU, the agent defaults, the tool limits and the state
+directory. Each host can override any key of the `server` section. Command line flags override the
+`agent` section. Use another file with `--config PATH` or `$LOCAL_AGENT_CONFIG`.
 
-Environment variables `LOCAL_AGENT_SSH_HOST`, `LOCAL_AGENT_REMOTE_PORT` and `LOCAL_AGENT_LOCAL_PORT`
-point the tunnel at another server.
+To add a GPU pc, add a `name` and `ssh` entry under `hosts`. The pc needs `screen`, `python3` and
+`nvidia-smi`, and must see the binary and model paths.
+
+## How it works
+
+1. `local-agent` probes all hosts at once over ssh with `remote.py probe`. Each probe reports whether
+   the server answers, how many clients are connected, the GPU memory in use and who uses it.
+2. It ranks the hosts: an idle server first, then one that is starting, then a free GPU, then a busy
+   server. A resumed run prefers the pc it ran on, whose server still caches its prompt.
+3. On a pc with a free GPU it copies `remote.py` to `/tmp/local-agents-$USER` there and starts
+   `remote.py supervise` in a detached `screen` session. The supervisor runs the server and stops it
+   after `idle_timeout` seconds without a connected client, or when another process starts using the
+   GPU while the server is idle.
+4. The tunnel runs from a free local port to the server port on the pc, and stays open for later runs.
+5. The agent loop streams the model's replies, runs the tools it calls and saves the transcript after
+   every step. When the connection drops, for example because the server stopped during a long tool
+   call, it starts the server again and continues.
+
+All users share one server per pc, because the server port is fixed. A server started by hand, like the
+one on f9pc12 that also serves the `@f9service review` bot, is used but never stopped.
 
 ## Things to know
 
-* The server on f9pc12 handles one request at a time (`--parallel 1`) and is shared with the
-  `@f9service review` merge request bot. Concurrent runs wait for each other.
+* Each server handles one request at a time (`--parallel 1`), and other requests wait.
 * It generates about 45 tokens/s. A small fix-and-test task takes 15 to 60 s at `--effort medium`.
-* The context is 131k tokens. Past about 75 % full, old tool outputs and reasoning are trimmed.
-* The bash guard blocks `git push`, `sudo`, `rm -rf /` or `~`, and a few others. It is a speed bump,
-  not a sandbox: `full` mode can do anything your user can.
-* Check the agent's work: read the diff and rerun the tests. Its report is usually accurate, but it is
-  still a small local model.
+  Loading the model from ceph on a pc that has not cached it takes about 3 minutes.
+* The context is 131k tokens. Past `compact_at` (75 %), old tool outputs and reasoning are trimmed.
+* The bash guard is a speed bump, not a sandbox: `full` mode can do anything your user can.
+* Check the agent's work: read the diff and rerun the tests.
 
 ## Development
 
 ```bash
+uv sync
 uv run ruff check . && uv run ruff format --check . && uv run mypy src tests && uv run pytest
 ```
 

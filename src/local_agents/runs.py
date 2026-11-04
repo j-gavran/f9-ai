@@ -8,18 +8,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Self
 
-from local_agents.settings import RUNS_DIR
-
 
 @dataclass
 class Run:
-    """One agent run, resumable from its JSON file in `RUNS_DIR`."""
+    """One agent run."""
 
     id: str
     created: str
     mode: str
     workdir: str
     messages: list[dict[str, Any]]
+    host: str = ""  # where the model ran, a resumed run goes back there
     model: str = ""
     status: str = "running"  # running, done, max_steps, interrupted or error
     steps: int = 0
@@ -44,17 +43,6 @@ class Run:
             messages=messages,
         )
 
-    @classmethod
-    def load(cls, ref: str) -> Self:
-        """Load the run that `ref` names: a path, an id or a unique id prefix."""
-        path = Path(ref)
-        if not path.is_file():
-            matches = sorted(RUNS_DIR.glob(f"{ref}*.json"))
-            if len(matches) != 1:
-                raise ValueError(f"Run '{ref}' matches {len(matches)} runs in {RUNS_DIR}, expected one.")
-            path = matches[0]
-        return cls(**json.loads(path.read_text()))
-
     @property
     def task(self) -> str:
         """Return the first user message."""
@@ -63,10 +51,34 @@ class Run:
                 return str(message["content"])
         return ""
 
-    def save(self) -> None:
-        """Write the run to `RUNS_DIR`, atomically."""
-        RUNS_DIR.mkdir(parents=True, exist_ok=True)
-        path = RUNS_DIR / f"{self.id}.json"
+
+class RunStore:
+    """Run records in one directory, one JSON file per run."""
+
+    def __init__(self, directory: Path) -> None:
+        self.directory = directory
+
+    def save(self, run: Run) -> None:
+        """Write `run`, atomically."""
+        self.directory.mkdir(parents=True, exist_ok=True)
+        path = self.directory / f"{run.id}.json"
         tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(dataclasses.asdict(self), indent=1, ensure_ascii=False))
+        tmp.write_text(json.dumps(dataclasses.asdict(run), indent=1, ensure_ascii=False))
         tmp.replace(path)
+
+    def load(self, ref: str) -> Run:
+        """Load the run that `ref` names: a path, an id or a unique id prefix."""
+        path = Path(ref)
+        if not path.is_file():
+            matches = sorted(self.directory.glob(f"{ref}*.json"))
+            if len(matches) != 1:
+                raise ValueError(f"Run '{ref}' matches {len(matches)} runs in {self.directory}, expected one.")
+            path = matches[0]
+        return Run(**json.loads(path.read_text()))
+
+    def recent(self, limit: int) -> list[Run]:
+        """Return the `limit` most recent runs, oldest first."""
+        runs = []
+        for path in sorted(self.directory.glob("*.json"))[-limit:]:
+            runs.append(self.load(str(path)))
+        return runs
