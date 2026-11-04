@@ -54,7 +54,7 @@ OVERRIDES = ("max_turns", "max_tokens")  # flags that override the agent config
 SWARM_COMMANDS = {
     "start", "stop", "status", "board", "post", "say", "task", "tasks", "read", "search", "inbox", "wait",
     "accept", "reject", "budget", "agents", "spawn", "cancel", "diff", "brief", "close", "phase", "promote",
-    "retire", "overturn", "report", "sign-off", "approve-checkpoint",
+    "retire", "overturn", "report", "sign-off", "approve-checkpoint", "subforum",
 }  # fmt: skip
 
 

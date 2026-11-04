@@ -181,6 +181,7 @@ How swarms run. See [Running a swarm](../swarm/running.md).
 | `helper_wait_minutes` | `30` | a case no helper answered within this long goes to the Admin as it is |
 | `stall_hours` | `2` | without a conclusion accepted for this long, the Admin decides whether to stop or change course |
 | `narrow_workers` | `1` | work tasks at once in the narrow phase, while the swarm converges and reviews |
+| `checkpoint_hours`, `checkpoint_posts` | `4`, `500` | the scribe writes a checkpoint after this long, or after this many posts |
 
 ## `crew`
 
@@ -219,7 +220,7 @@ and lets the others change only their name, models and effort.
 | `name` | required | its name on the board: letters, digits, `-` and `_`, and none of `viewer`, `hub`, `all`, `swarm`. The agent of kind `admin` is called `admin`, the one of kind `helper` `helper`, and no other |
 | `role` | required | a label, such as `worker`: the tasks that name it go to the agents that have it, and `f9-swarm spawn ROLE` adds agents like the first one that has it |
 | `models` | required | cheapest first: a task runs on the first that has a free slot. An agent with local models falls back to its Claude ones only when `swarm.claude_fallback` allows it, or on Claude alone. Claude models only for the Admin and the helpers, whose last model takes the high-stakes cases |
-| `kind` | `work` | what it does: `admin` (the Admin's wakes), `helper` (the Haiku staff), or the kind of tasks it takes: `work`, `review`, `summary`, `dispatch`, `moderate` or `brief` (the Clerk's briefing of the Admin) |
+| `kind` | `work` | what it does: `admin` (the Admin's wakes), `helper` (the Haiku staff), or the kind of tasks it takes: `work`, `review`, `summary` (also the final report and checkpoints), `dispatch`, `moderate`, `brief` (the Clerk's briefing of the Admin) or `lead` (a subforum) |
 | `rank` | `member` | which [powers](#powers) it has: `member`, `staff`, `lead`, `helper` or `admin` |
 | `effort` | `null` | its reasoning effort on any of its models, one each of them takes; `null` takes each model's own |
 | `mode` | `read` | the tools of its tasks, as for `f9-swarm run`; agents that write work in their own git worktree |

@@ -33,7 +33,7 @@ from f9_swarm.swarm.member import remove_worktrees
 from f9_swarm.swarm.powers import Actor, Forbidden, PowersConfig
 from f9_swarm.swarm.records import Records
 from f9_swarm.swarm.reputation import Reputation
-from f9_swarm.swarm.roles import TASK_KINDS
+from f9_swarm.swarm.roles import NAME, TASK_KINDS
 from f9_swarm.web.monitor import RUN_ID, run_events
 
 SITE = Path(__file__).resolve().parents[1] / "web" / "site.html"
@@ -126,6 +126,7 @@ class Hub:
             "agents": len(board.actors()) - 1,  # the Admin is not counted
             "inbox": len(board.inbox("admin")),
             "phase": board.get("phase") or "wide",
+            "subforums": self.crew.subforums(),
             "claude_only": bool(board.get("claude_only")),
             "version": board.version,
             "refresh": self.settings.refresh,
@@ -239,13 +240,15 @@ class Hub:
                 raise BoardError(f"Post {post_id} is not a conclusion.")
             self.board.update_post(post_id, verdict=verdict)
             task = self.board.get_task(post["task"]) if post["task"] is not None else None
-            if task is not None and task["kind"] == "work":
+            if task is not None and task["kind"] in ("work", "rollup"):
                 self.board.update_task(task["id"], status="done" if verdict == "accepted" else "failed")
             title = f"{verdict.capitalize()}: {post['title']}"[: self.settings.title_chars]
             decision = self.board.post(actor.name, "decision", title, body=reason, reply_to=post_id)
             self.crew.after_post(decision, every=1)  # the thread closes: its summary stands for it now
             self.reputation.apply(EVENT_OF_VERDICT[verdict], actor.name, post["author"], reason, post=post_id)
             self.judge_reviews(post_id, verdict)
+            if task is not None and task["kind"] == "rollup":
+                self.close_subforum(task["subforum"], post, verdict)
             if verdict == "rejected":
                 self.crew.ladder.miss(post_id)
             if task is not None:
@@ -412,6 +415,62 @@ class Hub:
             name,
             f"{reason} ({', '.join(f'{key} {value}' for key, value in fields.items() if key != 'models')})",
         )
+
+    def open_subforum(self, actor: Actor, name: str, goal: str) -> int:
+        """Open subforum `name` for sub-goal `goal`, give it a lead, and return the lead's task."""
+        self.powers.check(actor, "approve_plan")
+        forums = self.crew.subforums()
+        if not NAME.match(name) or name in forums:
+            raise BoardError(f"A subforum needs a new name of letters, digits, - and _, not {name!r}.")
+        if not goal.strip():
+            raise BoardError("A subforum needs its sub-goal.")
+        busy = {forum["lead"] for forum in forums.values() if forum["state"] != "closed"}
+        free = []
+        for agent in self.board.actors():
+            spec = self.reputation.spec(agent["name"])
+            if spec is None or spec.kind != "lead" or agent["name"] in busy:
+                continue
+            if agent["status"] in ("active", "probation"):
+                free.append(agent)
+        if not free:
+            raise BoardError("No lead of the crew is free to lead a subforum: spawn one, or wait.")
+        lead = free[0]
+        post = self.board.post(
+            actor.name, "guidance", f"Sub-goal: {name}"[: self.settings.title_chars], goal, subforum=name
+        )
+        self.board.update_post(post, pinned=1)
+        forums[name] = {
+            "goal": goal.strip(),
+            "lead": lead["name"],
+            "post": post,
+            "state": "open",
+            "opened": time.time(),
+        }
+        self.board.set("subforums", json.dumps(forums))
+        self.board.log("subforum", actor.name, lead["name"], f"Leads subforum {name}: {goal.strip()}"[:300], post=post)
+        detail = (
+            f"Your sub-goal: {goal.strip()}\nBreak it into tasks for your team with create_task: small, each with one "
+            "goal and a check that says when it is done, for the role worker. They run at once, so none waits for "
+            "another. When your team's work is over, you roll its conclusions up into one."
+        )
+        return self.board.add_task(
+            actor.name, f"Lead subforum {name}", detail, role=lead["role"], priority=1, assignee=lead["name"],
+            kind="lead", subforum=name,
+        )  # fmt: skip
+
+    def close_subforum(self, name: str, rollup: dict[str, Any], verdict: str) -> None:
+        """Close subforum `name` on the Admin's verdict on its roll-up; its team shares the outcome."""
+        forums = self.crew.subforums()
+        if name not in forums:
+            return
+        sign = 1.0 if verdict == "accepted" else -1.0
+        for ref in rollup["refs"]:
+            cited = self.board.get_post(ref)
+            if cited is not None and cited["subforum"] == name and cited["author"] != rollup["author"]:
+                why = f"The roll-up #{rollup['id']} of subforum {name}, which builds on #{ref}, was {verdict}."
+                self.reputation.apply("team", "hub", cited["author"], why, sign=sign, post=rollup["id"])
+        forums[name]["state"] = "closed" if verdict == "accepted" else "open"
+        self.board.set("subforums", json.dumps(forums))
 
     def sign_off(self, actor: Actor, post_id: int, reason: str) -> None:
         """Sign off the final report `post_id`, and write it next to the archived board."""
@@ -584,6 +643,7 @@ class Hub:
             self.board.log("unmute", "hub", name, "The mute ran out.")
         self.check_progress()
         self.check_checkpoint()
+        self.crew.check_subforums()
         self.crew.check()
         self.crew.schedule()
         self.helpers.tick()
@@ -748,6 +808,8 @@ def _route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str]
             return {"closed": True, "summary": posts[0]["summary"] if posts else "", "posts": kept}
         if parts == ["report"]:
             return {"text": hub.report()}
+        if parts == ["subforums"]:
+            return hub.crew.subforums()
         if parts == ["spend"]:
             return board.spend()
         if parts == ["hosts"]:
@@ -818,6 +880,9 @@ def _route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str]
                 return {"replaced_by": hub.retire(actor, parts[1], reason)}
             hub.promote(actor, parts[1], reason, data.get("rank") or None, data.get("model") or None)
             return {"promoted": parts[1]}
+        if parts == ["subforums"]:
+            task_id = hub.open_subforum(actor, str(data.get("name", "")), str(data.get("goal", "")))
+            return {"task": task_id}
         if parts == ["report", "draft"]:
             hub.powers.check(actor, "sign_off")
             drafted = hub.crew.draft("report", str(data.get("guidance", "")))

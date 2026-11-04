@@ -49,6 +49,8 @@ that says when it is done. Message an agent only to correct it.
 no longer makes progress worth its cost. A progress item says no conclusion was accepted for a while: stop, or \
 change the course with tasks, guidance or the phase.
 - Run the swarm wide while it explores, and narrow, with few workers, while it converges and reviews.
+- For a broad goal, open a subforum per sub-goal: its lead breaks it into tasks for its team, and posts one \
+rolled-up conclusion for you to decide instead of many.
 - When the goal is met, ask the scribe for the final report with draft_report. Read it in full, then sign it \
 off, or draft it again with guidance, and stop the swarm. A checkpoint item: approve it when it states rightly \
 what is established and what is open; the swarm continues from it, and the threads quiet since close.
@@ -155,6 +157,12 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         "Overturn a penalty that an agent appealed: it gets its points back.",
         {"event": {"type": "integer"}, "reason": {"type": "string"}},
         ["event", "reason"],
+    ),
+    "open_subforum": (
+        "Open a subforum for a sub-goal of a broad goal: a lead breaks it into tasks for its team, and rolls their "
+        "conclusions up into one for you.",
+        {"name": {"type": "string", "description": "Short: letters, digits, - and _"}, "goal": {"type": "string"}},
+        ["name", "goal"],
     ),
     "draft_report": (
         "Ask the scribe to draft the final report from the accepted conclusions, with guidance if a draft fell short.",
@@ -307,6 +315,10 @@ class AdminTools:
     def _overturn(self, event: int, reason: str) -> str:
         self.client.post("/api/overturn", {"event": event, "reason": reason})
         return f"Overturned event {event}."
+
+    def _open_subforum(self, name: str, goal: str) -> str:
+        task = self.client.post("/api/subforums", {"name": name, "goal": goal})["task"]
+        return f"Opened f/{name}; its lead plans it in task #{task}."
 
     def _draft_report(self, guidance: str = "") -> str:
         task = self.client.post("/api/report/draft", {"guidance": guidance})["task"]

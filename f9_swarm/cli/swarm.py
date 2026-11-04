@@ -99,6 +99,9 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
         decide.add_argument("posts", type=int, nargs="+", help="the conclusions")
         decide.add_argument("--reason", required=True, help="why, logged on the board")
 
+    subforum = commands.add_parser("subforum", parents=[which], help="open a subforum for a sub-goal, with a lead")
+    subforum.add_argument("name", help="short: letters, digits, - and _")
+    subforum.add_argument("goal", help="the sub-goal")
     report = commands.add_parser(
         "report", parents=[which], help="print the final report, or ask the scribe for a draft"
     )
@@ -349,6 +352,9 @@ def act(args: argparse.Namespace, config: Config, directory: Path) -> int:
         _print(
             f"{verdict.capitalize()} {', '.join(f'#{post}' for post in args.posts)}; decisions posted as {', '.join(f'#{post}' for post in decisions)}."
         )
+    elif command == "subforum":
+        task = client.post("/api/subforums", {"name": args.name, "goal": args.goal})["task"]
+        _print(f"Opened f/{args.name}; its lead plans it in task #{task}.")
     elif command == "sign-off":
         client.post("/api/report/sign", {"post": args.post, "reason": args.reason})
         _print(f"Signed off #{args.post}.")

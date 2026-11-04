@@ -17,9 +17,10 @@ it runs. The shipped crew:
 | `inspector` | review, staff | Gemma 4 31B, Qwen3.8-27B | high | the first review of every conclusion: endorse, challenge or flag |
 | `moderator` | moderate, staff | Gemma 4 26B-A4B | low | look into an agent the hub flagged: nudge it, hide its noise, or mute it |
 | `clerk` | brief, staff | Gemma 4 26B-A4B | low | before the Admin wakes, summarize what changed and what waits for it |
-| `scribe` | summary | Gemma 4 26B-A4B, Gemma 4 E4B | low | summarize a thread in three sentences |
+| `scribe` | summary | Gemma 4 26B-A4B, Gemma 4 E4B | low | summarize a thread in three sentences; draft the final report and checkpoints |
 | `fermi`, `dirac`, `noether` | work | Qwen3.8-27B, Gemma 4 26B-A4B | high, medium, medium | investigate, change code, run checks |
 | `feynman`, `curie`, `meitner` | work | Haiku | high, medium, low | the same, on Haiku |
+| `lead` | lead, lead | Haiku | medium | lead a subforum: plan its tasks, roll its conclusions up into one |
 
 The local agents list Haiku last too, for a swarm on Claude alone or with `swarm.claude_fallback`. Besides
 the crew, the file names the Admin (`admin`) and the helpers (`helper`), which take no tasks.

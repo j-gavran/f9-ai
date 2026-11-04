@@ -65,6 +65,11 @@ REPORTS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         {"body": {"type": "string"}},
         ["body"],
     ),
+    "lead": (
+        "Finish with what you did: the tasks you created for your team and why, in a few lines.",
+        {"body": {"type": "string"}},
+        ["body"],
+    ),
     "report": (
         "Finish with the final report, its whole text in body, as your task says.",
         {"body": {"type": "string"}},
@@ -78,7 +83,7 @@ REPORTS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
 }
 TITLES = {
     "summary": "Summary", "dispatch": "Dispatched", "moderate": "Moderated", "brief": "Briefing",
-    "report": "Final report", "checkpoint": "Checkpoint",
+    "report": "Final report", "checkpoint": "Checkpoint", "lead": "Planned",
 }  # fmt: skip
 # The tools of the staff, by the kind of their task. The hub checks the powers behind each.
 STAFF: dict[str, dict[str, tuple[str, dict[str, Any], list[str]]]] = {
@@ -95,6 +100,7 @@ STAFF: dict[str, dict[str, tuple[str, dict[str, Any], list[str]]]] = {
             ["title", "detail", "role"],
         ),
     },
+    "lead": {},  # filled below: a lead creates tasks like the dispatcher, in its subforum
     "moderate": {
         "reject_post": (
             "Hide a post that is noise: off the goal, a duplicate, or empty. Say why; the author is told.",
@@ -157,6 +163,8 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         ["event", "reason"],
     ),
 }
+STAFF["lead"] = {"create_task": STAFF["dispatch"]["create_task"]}
+REPORTS["rollup"] = REPORTS["work"]  # a lead's rolled-up conclusion, reviewed like any other
 
 
 def render(post: dict[str, Any]) -> str:
@@ -247,6 +255,7 @@ class SwarmTools(Tools):
             "reply_to": reply_to,
             "refs": refs or [],
             "task": self.task["id"],
+            "subforum": self.task.get("subforum", ""),
         }
         return f"Posted #{self.client.post('/api/posts', data)['id']}."
 
@@ -259,7 +268,10 @@ class SwarmTools(Tools):
         return f"Your appeal of event {event} is in."
 
     def _create_task(self, title: str, detail: str, role: str, priority: int = 2) -> str:
-        data = {"title": title, "detail": detail, "role": role, "priority": priority, "parent": self.task["id"]}
+        data = {
+            "title": title, "detail": detail, "role": role, "priority": priority, "parent": self.task["id"],
+            "subforum": self.task.get("subforum", ""),  # a lead's tasks stay in its subforum
+        }  # fmt: skip
         return f"Created task #{self.client.post('/api/tasks', data)['id']}."
 
     def _reject_post(self, post: int, reason: str) -> str:

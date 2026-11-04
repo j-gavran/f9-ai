@@ -107,6 +107,23 @@ agents:
     task_minutes: 5
     prompt: You summarize threads in at most three sentences, citing posts as #id.
 
+  # A lead takes a subforum the Admin opens for a sub-goal: it breaks it into tasks for its team, and rolls
+  # their conclusions up into one. A lead runs on Haiku until a local configuration earns the role, and never
+  # leads members of its own model family.
+  - name: lead
+    role: lead
+    kind: lead
+    rank: lead
+    models: [haiku]
+    effort: medium
+    mode: read
+    max_turns: 15
+    task_tokens: 30000
+    task_minutes: 10
+    prompt: >-
+      You lead a subforum: you break its sub-goal into small tasks for your team, and when their work is over
+      you post one conclusion for the sub-goal, with the evidence of your team, citing their conclusions.
+
   # The workers. fermi is written out; the others take its settings (`<<: *worker`) and change what the line
   # says. Local workers think on Qwen3.8-27B, else Gemma 4 26B-A4B; one thinks hard, for the tasks the others
   # fail, and medium is much faster for routine ones. The Haiku workers work alongside them, one of each

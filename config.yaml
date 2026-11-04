@@ -208,6 +208,8 @@ swarm:
   helper_wait_minutes: 30    # a case no helper answered within this long goes to the Admin as it is
   stall_hours: 2             # without a conclusion accepted for this long, the Admin decides: stop or continue
   narrow_workers: 1          # work tasks at once in the narrow phase, while the swarm converges and reviews
+  checkpoint_hours: 4        # the scribe writes a checkpoint after this long, which the Admin approves;
+  checkpoint_posts: 500      # or after this many posts. The swarm then continues from it, in a new epoch
 
 # The crew of a swarm, its roles and its agents, is in its own file. `f9-swarm start --crew` takes another.
 crew: crew.yaml

@@ -54,6 +54,8 @@ f9-swarm accept POST... --reason "..."      # or reject: every decision needs a 
 f9-swarm task "title" --detail "what done means and how to check it" --role worker
 f9-swarm close ITEM --note "..."            # an item that needs no decision on a post
 f9-swarm diff TASK                # what a task changed, on its git branch
+f9-swarm report --draft           # when the goal is met: the scribe drafts the final report
+f9-swarm sign-off POST --reason "..."       # then sign it off, and stop
 f9-swarm stop --reason "..."      # when the goal is met, or no longer worth its cost
 ```
 

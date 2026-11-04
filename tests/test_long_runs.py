@@ -141,3 +141,53 @@ def test_a_checkpoint_comes_after_enough_posts_and_starts_a_new_epoch(hub):
     agent = hub.board.get_task(task)["assignee"]
     digest = hub.crew.digest(Actor(agent, "member"), task)
     assert f"The checkpoint #{checkpoint} the swarm continues from:\nEstablished: #3." in digest
+
+
+def test_a_subforum_has_a_lead_whose_team_works_on_its_sub_goal_and_rolls_it_up(config_file, tmp_path, monkeypatch):
+    fake = SimpleNamespace(Popen=FakeProcess, TimeoutExpired=subprocess.TimeoutExpired, DEVNULL=subprocess.DEVNULL)
+    monkeypatch.setattr(crew_module, "subprocess", fake)
+    roles = {**ROLES, "lead": {"kind": "lead", "rank": "lead", "models": ["claude"]}}
+    path = config_file(roles=roles, swarm={"dir": str(tmp_path / "swarms")})
+    config = load_config(path)
+    hub = Hub(config, lifecycle.create(config.swarm, "Find the NaN", tmp_path, 5.0, 10.0), path)
+    hub.board.set("status", "running")
+    hub.crew.spawn("worker", 2)
+    hub.crew.spawn("lead", 1)
+    lead = Actor("lead-1", "lead")
+    planning = hub.open_subforum(ADMIN, "loss", "Find which term of the loss underflows")
+    with pytest.raises(BoardError, match="new name"):
+        hub.open_subforum(ADMIN, "loss", "Again")
+    with pytest.raises(BoardError, match="No lead of the crew is free"):
+        hub.open_subforum(ADMIN, "data", "Check the loader")
+    forum = hub.crew.subforums()["loss"]
+    assert (forum["lead"], forum["state"], hub.board.get_post(forum["post"])["subforum"]) == ("lead-1", "open", "loss")
+    hub.crew.schedule()
+    assert hub.board.get_task(planning)["status"] == "working"
+    work = hub.add_task(lead, {"title": "Bisect the loss terms", "role": "worker", "subforum": "loss"})
+    hub.crew.report(lead, {"task": planning, "outcome": "done", "body": f"Created #{work}."}, hub.post)
+    hub.crew.schedule()
+    assert hub.board.get_task(work)["model"] == "m"  # not claude: a lead never leads its own family
+    worker = Actor(hub.board.get_task(work)["assignee"], "member")
+    found = {"task": work, "outcome": "done", "title": "The focal term underflows", "body": "log(0) at epoch 3."}
+    conclusion = hub.crew.report(worker, found, hub.post)["post"]
+    assert hub.board.get_post(conclusion)["subforum"] == "loss"
+    assert hub.board.inbox("admin") == []  # it waits for the lead's roll-up
+    hub.crew.check_subforums()
+    rollup = next(task for task in hub.board.tasks() if task["kind"] == "rollup")
+    assert (rollup["assignee"], rollup["subforum"]) == ("lead-1", "loss")
+    assert f"- #{conclusion} The focal term underflows" in rollup["detail"]
+    hub.crew.schedule()
+    data = {
+        "task": rollup["id"],
+        "outcome": "done",
+        "title": "The focal loss term underflows at epoch 3",
+        "body": "See refs.",
+        "refs": [conclusion],
+    }
+    rolled = hub.crew.report(lead, data, hub.post)["post"]
+    assert [(item["kind"], item["post"]) for item in hub.board.inbox("admin")] == [("conclusion", rolled)]
+    hub.decide(ADMIN, {"posts": [rolled], "verdict": "accepted", "reason": "The team showed it"})
+    assert hub.crew.subforums()["loss"]["state"] == "closed"
+    assert hub.board.actor(worker.name)["score"] == 3  # its task done, the lead built on it, the roll-up accepted
+    assert hub.board.actor("lead-1")["score"] == 4  # its roll-up done, and accepted
+    hub.board.close()
