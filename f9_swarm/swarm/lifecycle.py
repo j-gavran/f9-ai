@@ -6,6 +6,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import time
@@ -35,7 +36,6 @@ class SwarmConfig:
     body_chars: int = 1500
     refresh: float = 3.0  # seconds between the hub's rounds, and between updates of the website
     meter_every: float = 60.0  # seconds between the hub's probes of the hosts, for the GPU meter
-    roster: dict[str, int] = field(default_factory=dict)  # agents per role at the start
     claude_fallback: bool = True  # a role may fall back to its Claude models when no local slot is free
     stall_minutes: float = 20.0  # a task without a sign of life for this long has failed
     attempts: int = 2  # tries of a task before it fails for good
@@ -43,15 +43,17 @@ class SwarmConfig:
     admin_wait_minutes: float = 20.0  # an item waits this long, so that one wake handles several
     admin_wakes_per_hour: int = 4
     admin_items: int = 10  # inbox items in the Admin's briefing, most important first; the rest wait
+    helper_per_hour: int = 20  # cases the helpers answer at most in an hour; the rest wait, by stakes
+    helper_batch: int = 5  # cases in one call of the helpers
+    helper_wait_minutes: float = 30.0  # a case no helper answered within this long goes to the Admin as it is
+    stall_hours: float = 2.0  # without a conclusion accepted for this long, the Admin decides: stop or continue
+    narrow_workers: int = 1  # work tasks at once in the narrow phase, while the swarm converges and reviews
 
     def __post_init__(self) -> None:
         if not isinstance(self.skip_hosts, list):
             raise ValueError(f"swarm.skip_hosts must be a list, got {self.skip_hosts!r}.")
-        if not isinstance(self.roster, dict):
-            raise ValueError(f"swarm.roster must be a mapping of roles to counts, got {self.roster!r}.")
         if not isinstance(self.claude_fallback, bool):
             raise ValueError(f"swarm.claude_fallback must be true or false, got {self.claude_fallback!r}.")
-        self.roster = {str(role): int(count) for role, count in self.roster.items()}
         self.stall_minutes = float(self.stall_minutes)
         self.attempts = int(self.attempts)
         if self.stall_minutes <= 0 or self.attempts < 1:
@@ -62,6 +64,14 @@ class SwarmConfig:
         self.admin_wait_minutes = float(self.admin_wait_minutes)
         self.admin_wakes_per_hour = int(self.admin_wakes_per_hour)
         self.admin_items = int(self.admin_items)
+        for name in ("helper_per_hour", "helper_batch", "narrow_workers"):
+            setattr(self, name, int(getattr(self, name)))
+            if getattr(self, name) < 1:
+                raise ValueError(f"swarm.{name} must be at least 1, got {getattr(self, name)}.")
+        self.helper_wait_minutes = float(self.helper_wait_minutes)
+        self.stall_hours = float(self.stall_hours)
+        if self.helper_wait_minutes <= 0 or self.stall_hours <= 0:
+            raise ValueError("swarm.helper_wait_minutes and swarm.stall_hours must be positive.")
         if self.admin_wait_minutes < 0 or self.admin_wakes_per_hour < 1 or self.admin_items < 1:
             raise ValueError(
                 "swarm.admin_wakes_per_hour and admin_items must be positive, admin_wait_minutes not negative."
@@ -100,10 +110,14 @@ def create(
     workdir: Path,
     budget_usd: float,
     budget_gpu_hours: float,
-    roster: dict[str, int] | None = None,
+    crew: Path | None = None,
     admin_mode: str | None = None,
+    claude_only: bool = False,
 ) -> Path:
-    """Make the directory and the board of a new swarm, with the Admin's and the viewer's tokens, and return it."""
+    """Make the directory and the board of a new swarm, with the Admin's and the viewer's tokens, and return it.
+
+    A copy of the crew file goes into the directory: the swarm keeps its crew while the file changes.
+    """
     admin_mode = admin_mode or settings.admin_mode
     if admin_mode not in ADMIN_MODES:
         raise ValueError(f"The Admin is {' or '.join(ADMIN_MODES)}, not {admin_mode}.")
@@ -118,8 +132,9 @@ def create(
             ("workdir", str(workdir)),
             ("budget_usd", str(budget_usd)),
             ("budget_gpu_hours", str(budget_gpu_hours)),
-            ("roster", json.dumps(roster if roster is not None else settings.roster)),
             ("admin_mode", admin_mode),
+            ("claude_only", "1" if claude_only else ""),
+            ("phase", "wide"),
         ):
             board.set(key, value)
         for name, rank in (("admin", "admin"), ("viewer", "viewer")):
@@ -128,6 +143,8 @@ def create(
             token_file.chmod(0o600)
     finally:
         board.close()
+    if crew is not None:
+        shutil.copyfile(crew, directory / "crew.yaml")
     return directory
 
 

@@ -49,10 +49,10 @@ Exit codes of `run`: 0 done, 1 error, 2 turn limit reached, 130 interrupted."""
 RESULT_FIELDS = (
     "id", "status", "host", "model", "mode", "workdir", "turns", "tool_calls", "files_changed", "elapsed_s", "cost_usd",
 )  # fmt: skip
-OVERRIDES = ("max_turns", "max_tokens", "effort", "temperature")  # flags that override the agent config
+OVERRIDES = ("max_turns", "max_tokens")  # flags that override the agent config
 SWARM_COMMANDS = {
     "start", "stop", "status", "board", "post", "say", "task", "tasks", "read", "search", "inbox", "wait",
-    "accept", "reject", "budget", "agents", "spawn", "cancel", "diff", "brief", "close",
+    "accept", "reject", "budget", "agents", "spawn", "cancel", "diff", "brief", "close", "phase",
 }  # fmt: skip
 
 
@@ -78,16 +78,15 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--resume", metavar="RUN", help="continue a run, given by id, id prefix or path")
     run.add_argument("--model", help="model of the run, a name from the config (default: the models of --role)")
     run.add_argument(
-        "--role", help="take the models of this role, cheapest first (default: the first role whose kind is work)"
+        "--role", help="take the models of the first agent of the crew with this role (default: the first worker)"
     )
     run.add_argument("--host", help="run on this host only (default: the best available one)")
     run.add_argument("--max-turns", type=int, help="max model turns per run")
     run.add_argument("--max-tokens", type=int, help="max output tokens per turn")
     run.add_argument(
         "--effort",
-        help="reasoning effort: low, medium or high, and on Claude also xhigh or max (default: from the config)",
+        help="reasoning effort: low, medium or high, and on Claude also xhigh or max (default: the model's)",
     )
-    run.add_argument("--temperature", type=float, help="sampling temperature")
     run.add_argument("--allow-outside", action="store_true", help="allow edits outside the working directory")
     run.add_argument("--no-guard", action="store_true", help="disable the bash command guard")
     run.add_argument("--json", action="store_true", help="print the result as JSON")
@@ -217,17 +216,13 @@ def run_models(args: argparse.Namespace, config: Config, resumed: Run | None) ->
     if resumed is not None:
         return [config.model(resumed.model)]
     role = None
-    if args.role:
-        if args.role not in config.roles:
-            raise ValueError(f"Role {args.role} is not one of {', '.join(config.roles)}.")
-        role = config.roles[args.role]
-    else:
-        for candidate in config.roles.values():
-            if candidate.kind == "work":
-                role = candidate
-                break
+    for candidate in config.crew.values():
+        if (candidate.role == args.role) if args.role else candidate.kind == "work":
+            role = candidate
+            break
     if role is None:
-        raise ValueError("The config has no role whose kind is work: name a model with --model.")
+        wanted = f"plays {args.role}" if args.role else "works"
+        raise ValueError(f"No agent of the crew {wanted}: name a model with --model.")
     models: list[LocalModel | ClaudeModel] = []
     for name in role.models:
         model = config.model(name)
@@ -254,9 +249,7 @@ def execute(
         run.model = first.name
         store.save(run)
         logger.info(f"run {run.id}  model={first.name}  mode={run.mode}  workdir={run.workdir}")
-        # --effort, else the model's own effort, else the default of the agent section.
-        effort = args.effort or first.effort or settings.effort
-        return ClaudeSession(config.claude, first, effort).execute(run, store)
+        return ClaudeSession(config.claude, first, args.effort or first.effort).execute(run, store)
     reasons = []
     server = None
     for candidate in models:
@@ -271,7 +264,8 @@ def execute(
     if server is None:
         raise HostUnavailable(" ".join(reasons))
     model = server.model
-    client = ModelClient(server, settings.max_tokens, settings.effort, settings.temperature, settings.request_timeout)
+    effort = args.effort or model.effort
+    client = ModelClient(server, settings.max_tokens, effort, settings.request_timeout)
     tools_config = dataclasses.replace(config.tools, guard=False) if args.no_guard else config.tools
     tools = Tools(Path(run.workdir), run.mode, tools_config, args.allow_outside)
     logger.info(f"run {run.id}  host={run.host}  model={model.name}  mode={run.mode}  workdir={run.workdir}")

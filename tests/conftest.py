@@ -1,3 +1,5 @@
+import stat
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -36,9 +38,19 @@ BASE: dict[str, Any] = {
 def config_file(tmp_path: Path) -> Callable[..., Path]:
     """Return a function that writes the base config, with top-level keys replaced, and returns its path."""
 
-    def write(**changes: object) -> Path:
+    def write(**changes: Any) -> Path:
+        """Write the config, and a crew file of `agents`, after one agent per entry of `roles` named like it."""
+        if "roles" in changes or "agents" in changes:
+            agents = []
+            for role, settings in changes.pop("roles", {}).items():
+                agents.append({"name": role, "role": role, **settings})
+            given = changes.pop("agents", [])
+            crew = {"agents": agents + given if isinstance(given, list) else given}
+            (tmp_path / "crew.yaml").write_text(yaml.safe_dump(crew, sort_keys=False))
+            changes["crew"] = "crew.yaml"
+        data: dict[str, Any] = {**BASE, "state_dir": str(tmp_path / "state"), **changes}
         path = tmp_path / "config.yaml"
-        path.write_text(yaml.safe_dump({**BASE, "state_dir": str(tmp_path / "state"), **changes}, sort_keys=False))
+        path.write_text(yaml.safe_dump(data, sort_keys=False))
         return path
 
     return write
@@ -69,3 +81,14 @@ def running(swarm_config, monkeypatch):
     yield hub, admin, directory
     hub.stop()
     thread.join(timeout=10)
+
+
+@pytest.fixture
+def fake_claude(tmp_path, monkeypatch):
+    """Return a `claude` command that runs tests/fake_claude.py, which writes its arguments to the file returned too."""
+    command = tmp_path / "claude"
+    command.write_text(f'#!/bin/sh\nexec {sys.executable} {Path(__file__).with_name("fake_claude.py")} "$@"\n')
+    command.chmod(command.stat().st_mode | stat.S_IEXEC)
+    arguments = tmp_path / "arguments.json"
+    monkeypatch.setenv("FAKE_CLAUDE_ARGS", str(arguments))
+    return command, arguments

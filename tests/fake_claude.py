@@ -18,6 +18,21 @@ if __name__ == "__main__":
     with open(os.environ["FAKE_CLAUDE_ARGS"], "w") as f:
         json.dump(sys.argv[1:], f)
     end = os.environ.get("FAKE_CLAUDE_END", "success")
+    if "--json-schema" in sys.argv:
+        # A single-shot call: one result, with the answer of $FAKE_CLAUDE_OUTPUT as its structured output.
+        if end == "crash":
+            sys.stderr.write("Error: not logged in\n")
+            sys.exit(1)
+        output = json.loads(os.environ.get("FAKE_CLAUDE_OUTPUT", "{}"))
+        usage = {
+            "input_tokens": 2,
+            "cache_creation_input_tokens": 1300,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 90,
+        }
+        result = {"type": "result", "subtype": "success", "is_error": False, "total_cost_usd": 0.0004}
+        emit({**result, "usage": usage, "result": json.dumps(output), "structured_output": output})
+        sys.exit(0)
     if end == "crash":
         sys.stderr.write("Error: not logged in\n")
         sys.exit(1)

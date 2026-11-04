@@ -48,8 +48,6 @@ class AgentConfig:
     mode: str = "read"
     max_turns: int = 40
     max_tokens: int = 32768
-    effort: str | None = None  # passed to the chat template as `reasoning_effort`
-    temperature: float | None = None  # None leaves it to the server
     compact_at: float = 0.75  # fraction of the context window that triggers compaction
     request_timeout: float = 1800.0  # seconds, a request can queue behind others on a busy server
 
@@ -58,8 +56,6 @@ class AgentConfig:
             raise ValueError(f"agent.mode '{self.mode}' is not one of {', '.join(MODE_TOOLS)}.")
         self.max_turns = int(self.max_turns)
         self.max_tokens = int(self.max_tokens)
-        self.effort = None if self.effort is None else str(self.effort)
-        self.temperature = None if self.temperature is None else float(self.temperature)
         self.compact_at = float(self.compact_at)
         self.request_timeout = float(self.request_timeout)
         if self.max_turns < 1 or self.max_tokens < 1 or self.request_timeout <= 0:

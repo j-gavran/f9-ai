@@ -51,11 +51,16 @@ class FakeProcess:
         return self.code
 
 
-def make_swarm(config_file, tmp_path, monkeypatch, roles, roster):
-    """Return a hub, not serving, with `roster` spawned and the swarm running; task processes are fakes."""
+def make_swarm(config_file, tmp_path, monkeypatch, roles, roster, agents=None):
+    """Return a hub, not serving, with `roster` spawned or `agents` enlisted, and the swarm running.
+
+    The processes of the tasks are fakes.
+    """
     FakeProcess.started = []
     monkeypatch.setattr(crew_module.subprocess, "Popen", FakeProcess)
-    path = config_file(roles=roles, swarm={"dir": str(tmp_path / "swarms"), "roster": roster, "claude_fallback": False})
+    path = config_file(
+        roles=roles, agents=agents or [], swarm={"dir": str(tmp_path / "swarms"), "claude_fallback": False}
+    )
     config = load_config(path)
     directory = lifecycle.create(config.swarm, "Find the NaN", tmp_path, 5.0, 10.0)
     hub = Hub(config, directory, path)
@@ -63,6 +68,8 @@ def make_swarm(config_file, tmp_path, monkeypatch, roles, roster):
     hub.set_goal(Actor("admin", "admin"), "Find the NaN")
     for role, count in roster.items():
         hub.crew.spawn(role, count)
+    for entry in agents or []:
+        hub.crew.enlist(hub.config.crew[entry["name"]])
     return hub
 
 
@@ -101,6 +108,50 @@ def test_tasks_go_to_idle_agents_by_priority_within_the_free_slots(swarm):
     assert process.env["F9_SWARM_TOKEN"] == swarm.board.token("worker-1")
     assert swarm.board.get_task(low)["status"] == "open"
     assert swarm.crew.schedule() == []  # no idle worker, no free slot
+
+
+def test_named_agents_all_take_tasks_on_their_own_models(config_file, tmp_path, monkeypatch):
+    agents = [
+        {"name": "fermi", "role": "worker", "models": ["m", "claude"]},
+        {"name": "feynman", "role": "worker", "models": ["claude"]},
+        {"name": "dirac", "role": "worker", "models": ["m", "claude"]},
+    ]
+    hub = make_swarm(config_file, tmp_path, monkeypatch, ROLES, {}, agents)
+    assert [(actor["name"], actor["models"]) for actor in hub.board.actors()][1:] == [
+        ("fermi", ["m", "claude"]),
+        ("feynman", ["claude"]),
+        ("dirac", ["m", "claude"]),
+    ]
+    tasks = [add_task(hub, f"Task {number}") for number in range(4)]
+    hub.crew.schedule()
+    assigned = [(hub.board.get_task(task)["assignee"], hub.board.get_task(task)["model"]) for task in tasks]
+    assert assigned == [("fermi", "m"), ("feynman", "claude"), ("dirac", "m"), (None, "")]  # in the crew's order
+    assert hub.crew.spawn("worker", 1, "claude") == ["worker-1"]
+    hub.crew.schedule()
+    assert (hub.board.get_task(tasks[3])["assignee"], hub.board.get_task(tasks[3])["model"]) == ("worker-1", "claude")
+    for task in tasks[:3]:
+        hub.board.update_task(task, status="done")
+        hub.board.set_task(hub.board.get_task(task)["assignee"], None)
+        time.sleep(0.01)
+    later = add_task(hub, "Task 4")
+    hub.crew.schedule()
+    assert hub.board.get_task(later)["assignee"] == "fermi"  # idle the longest
+    assert hub.crew.spawn("worker", 1, "claude", "max") == ["worker-2"]
+    assert hub.board.actor("worker-2")["effort"] == "max"
+    with pytest.raises(BoardError, match="'max' does not suit m"):
+        hub.crew.spawn("worker", 1, effort="max")  # the role's local model takes no max
+    with pytest.raises(BoardError, match="There is no model gpt"):
+        hub.crew.spawn("worker", 1, "gpt")
+    hub.board.close()
+
+
+def test_a_task_assigned_to_a_busy_agent_waits_for_it(swarm):
+    first = add_task(swarm, "First")
+    swarm.crew.schedule()
+    second = swarm.add_task(Actor("admin", "admin"), {"title": "Second", "role": "worker", "to": "worker-1"})
+    assert swarm.crew.schedule() == []  # worker-1 is busy, and the task is its own
+    finish(swarm, first)
+    assert swarm.crew.schedule()[-1] == second
 
 
 def test_a_role_falls_back_to_claude_only_when_allowed(swarm):
@@ -344,7 +395,9 @@ class ScriptedModel:
 
 def test_a_member_does_its_task_end_to_end(swarm, monkeypatch):
     monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: HostState(error="no ssh in tests"))
-    monkeypatch.setattr(member, "connect", lambda *args: ScriptedModel())
+    connected = []
+    monkeypatch.setattr(member, "connect", lambda *args: connected.append(args) or ScriptedModel())
+    monkeypatch.setattr(Hub, "meter", lambda hub: None)  # no probe: the crew trusts the config's slots
     server_thread = threading.Thread(target=swarm.run, daemon=True)
     swarm.board.set("status", "running")
     server_thread.start()
@@ -358,8 +411,11 @@ def test_a_member_does_its_task_end_to_end(swarm, monkeypatch):
         while swarm.board.get_task(task)["status"] != "working" and time.monotonic() < deadline:
             time.sleep(0.05)  # the hub's loop schedules it, with a fake process
         agent = swarm.board.get_task(task)["assignee"]
+        with swarm.board._write() as db:
+            db.execute("UPDATE actors SET effort = 'high' WHERE name = ?", (agent,))  # as `effort` in the crew file
         client = HubClient(json.loads((swarm.directory / "hub.json").read_text())["port"], swarm.board.token(agent))
         assert member.work(swarm.config, swarm.directory, client, task, "m") == 0
+        assert connected[0][1:3] == ("m", "high")  # the agent's effort, over its role's and the model's
         done = swarm.board.get_task(task)
         assert done["status"] == "review"
         conclusion = swarm.board.get_post(done["result"])

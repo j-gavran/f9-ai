@@ -37,15 +37,6 @@ def test_hosts_lists_the_models_of_each_host(config_file, monkeypatch, capsys):
     assert lines[1].split()[:3] == ["b", "b.example", "m,small"]
 
 
-def test_effort_comes_from_the_config_unless_given(config_file):
-    config = load_config(config_file(agent={"effort": "medium"}))
-    assert cli.agent_config(cli.build_parser().parse_args(["run", "task"]), config.agent).effort == "medium"
-    assert (
-        cli.agent_config(cli.build_parser().parse_args(["run", "--effort", "high", "task"]), config.agent).effort
-        == "high"
-    )
-
-
 def test_run_takes_the_local_models_of_a_role(config_file):
     roles = {"worker": {"models": ["claude", "m", "small"]}, "fixer": {"models": ["small"]}}
     config = load_config(config_file(roles=roles))
@@ -58,7 +49,7 @@ def test_run_takes_the_local_models_of_a_role(config_file):
     assert [model.name for model in cli.run_models(parse(["run", "--model", "claude", "task"]), config, None)] == [
         "claude"
     ]
-    with pytest.raises(ValueError, match="Role nope is not one of"):
+    with pytest.raises(ValueError, match="No agent of the crew plays nope"):
         cli.run_models(parse(["run", "--role", "nope", "task"]), config, None)
-    with pytest.raises(ValueError, match="no role whose kind is work"):
+    with pytest.raises(ValueError, match="No agent of the crew works"):
         cli.run_models(parse(["run", "task"]), load_config(config_file()), None)

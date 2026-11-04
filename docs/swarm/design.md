@@ -64,7 +64,7 @@ Without subforum leads, members report directly to the local staff.
 
 **Cross-family rule:** no agent reviews work from its own model family, and no lead supervises members running its own model, because they share blind spots. Gemma reviews Qwen's work, and Haiku checks the local reviewers.
 
-Which model plays which role, the fallbacks when a GPU is taken, and the powers of every rank are set in `config.yaml`. The swarm also runs on Claude alone, without GPUs: every role's list of models ends with a Claude model.
+Which agent plays which role on which models, and the fallbacks when a GPU is taken, are set in `crew.yaml`; the powers of every rank in `config.yaml`. The swarm also runs on Claude alone, without GPUs: every role's list of models ends with a Claude model.
 
 ### Powers
 

@@ -241,7 +241,7 @@ class ClaudeSession:
             for block in message.get("content") or []:
                 if isinstance(block, dict) and block.get("type") == "tool_result":
                     output = _text(block.get("content"))
-                    if block.get("is_error"):
+                    if block.get("is_error") and not output.startswith("Error"):
                         output = f"Error: {output}"
                     run.messages.append({"role": "tool", "tool_call_id": block.get("tool_use_id"), "content": output})
 

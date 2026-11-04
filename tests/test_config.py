@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import pytest
+import yaml
 from conftest import BASE
 
 from f9_swarm.agents.claude import ClaudeModel
@@ -16,15 +17,17 @@ def test_repo_config_loads():
         served[host.name] = list(host.servers)
     assert served["pc18"] == ["gemma-26b", "qwen-embed"]
     assert served["pc10"] == ["qwen-embed", "gemma-e4b"]  # the small models fit on the 8 GB cards
-    assert [role.kind for role in config.roles.values()][:2] == ["admin", "helper"]
-    model = config.model(config.roles["worker"].models[0])
+    assert [agent.kind for agent in config.crew.values()][:2] == ["admin", "helper"]
+    model = config.model(config.crew["fermi"].models[0])
     assert isinstance(model, LocalModel)
     command = model.command(config.hosts[0].server.binary)
     assert command[:3] == [config.hosts[0].server.binary, "--model", model.file]
     assert '{"reasoning_effort":"high"}' in command  # JSON braces survive the placeholder filling
     assert isinstance(config.model("haiku"), ClaudeModel)
     assert config.state_dir == Path("~/.local/state/f9-swarm").expanduser()
-    assert config.agent.effort == "medium"
+    raw = yaml.safe_load(DEFAULT_PATH.read_text())
+    assert [name for name, entry in raw["models"].items() if "effort" not in entry] == []  # set for each model
+    assert (config.models["qwen-27b"].effort, config.models["gemma-26b"].effort) == ("medium", None)
 
 
 def test_defaults_and_host_overrides(config_file):
@@ -68,25 +71,23 @@ def models(**changes: dict) -> dict:
         ({"agent": {"max_step": 3}}, r"Unknown key\(s\) max_step in agent"),
         ({"agent": {"mode": "root"}}, "agent.mode"),
         ({"agent": {"model": "m"}}, r"Unknown key\(s\) model in agent"),
-        ({"roles": {"w": {"models": ["nope"]}}}, "roles.w.models names nope"),
+        ({"roles": {"w": {"models": ["nope"]}}}, "agents.w.models names nope"),
         ({"roles": {"w": {"models": ["m"], "kind": "admin"}}}, "the admin kind goes with the admin rank"),
         ({"roles": {"w": {"models": ["m"], "rank": "helper"}}}, "the helper kind goes with the helper rank"),
         (
-            {
-                "roles": {
-                    "a": {"models": ["claude"], "rank": "admin", "kind": "admin"},
-                    "b": {"models": ["claude"], "rank": "admin", "kind": "admin"},
-                }
-            },
-            "Only one role is the Admin",
+            {"roles": {"boss": {"models": ["claude"], "rank": "admin", "kind": "admin"}}},
+            "the agent of kind admin, and only it, is called admin",
         ),
+        ({"agents": [{"name": "admin", "role": "w", "models": ["m"]}]}, "of kind admin, and only it, is called admin"),
+        ({"agents": [{"name": "x", "role": "w", "models": ["m"]}] * 2}, "Two agents are called x"),
+        ({"agents": [{"name": "all", "role": "w", "models": ["m"]}]}, "Agent name 'all' must be"),
+        ({"agents": [{"name": "x y", "role": "w", "models": ["m"]}]}, "Agent name 'x y' must be"),
+        ({"agents": [{"name": "x", "role": "w"}]}, r"Invalid agents\[0\]"),
+        ({"agents": [{"name": "x", "role": "w", "models": ["m"], "colour": 1}]}, r"colour in agents\[0\]"),
+        ({"agents": {"x": "w"}}, "agents must be a list"),
         (
-            {"roles": {"a": {"models": ["claude"], "rank": "admin", "kind": "admin"}}, "swarm": {"roster": {"a": 1}}},
-            "the Admin and the helpers are not agents of the crew",
-        ),
-        (
-            {"roles": {"a": {"models": ["m"], "rank": "admin", "kind": "admin"}}},
-            "roles.a runs on Claude models only, and m is not one",
+            {"roles": {"admin": {"models": ["m"], "rank": "admin", "kind": "admin"}}},
+            "agents.admin runs on Claude models only, and m is not one",
         ),
         ({"swarm": {"admin_mode": "auto"}}, "swarm.admin_mode 'auto' is not one of headless, manual"),
         ({"swarm": {"admin_wakes_per_hour": 0}}, "admin_wakes_per_hour and admin_items must be positive"),
@@ -105,6 +106,13 @@ def models(**changes: dict) -> dict:
         ({"models": models(m={"backend": "cloud"})}, "backend 'cloud'"),
         ({"models": models(claude={"id": ""})}, "family and id must be set"),
         ({"models": models(claude={"effort": "huge"})}, "models.claude.effort 'huge' is not one of low, medium"),
+        ({"models": models(m={"effort": "max"})}, "models.m.effort 'max' is not one of low, medium, high"),
+        ({"agent": {"effort": "medium"}}, r"Unknown key\(s\) effort in agent"),
+        (
+            {"agents": [{"name": "x", "role": "w", "models": ["m"], "effort": "max"}]},
+            "agents.x.effort 'max' does not suit m, which takes low, medium, high",
+        ),
+        ({"roles": {"w": {"models": ["claude"], "effort": "huge"}}}, "agents.w.effort 'huge' does not suit claude"),
         ({"claude": {"budget_usd": 0}}, "claude.budget_usd must be positive"),
     ],
 )

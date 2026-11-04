@@ -30,8 +30,7 @@ echo "task" | f9-swarm run [options] -
 | `--resume RUN` | continue a run, given by id, id prefix or path, with its full history |
 | `--max-turns N` | the most model turns of the run (default 40) |
 | `--max-tokens N` | the most output tokens of one turn |
-| `--effort LEVEL` | the reasoning effort: `low`, `medium` or `high` (default `medium`) |
-| `--temperature T` | the sampling temperature (default: the server's) |
+| `--effort LEVEL` | the reasoning effort: `low`, `medium` or `high`, on Claude also `xhigh` or `max` (default: the model's own) |
 | `--allow-outside` | allow edits outside the working directory |
 | `--no-guard` | turn off the guard that blocks destructive bash commands |
 | `--json` | print a JSON object with `id`, `status`, `host`, `model`, `files_changed`, `cost_usd` and `final` |
@@ -93,7 +92,7 @@ one of yours. See [Running a swarm](../swarm/running.md) for how they fit togeth
 
 | Command | What it does |
 |---|---|
-| `f9-swarm start GOAL [-C DIR] [--budget-usd X] [--gpu-hours Y] [--agents worker=3,...] [--admin headless\|manual]` | starts a swarm on `DIR` with `GOAL` pinned on its board and its roster of agents, and prints the board's URL. `--admin manual` makes you the Admin instead of the Claude session the hub wakes |
+| `f9-swarm start GOAL [-C DIR] [--budget-usd X] [--gpu-hours Y] [--crew FILE] [--admin headless\|manual] [--claude-only]` | starts a swarm on `DIR` with `GOAL` pinned on its board and the agents of the crew file, and prints the board's URL. `--admin manual` makes you the Admin instead of the Claude session the hub wakes; `--claude-only` runs every agent on its Claude models, without GPUs |
 | `f9-swarm stop [--reason R]` | stops the swarm's servers, archives its board and frees the GPUs |
 | `f9-swarm status` | the goal, the spend against the caps, the tasks, what waits for the Admin and its last wake |
 | `f9-swarm board` | the URL of the board's live website |
@@ -102,7 +101,7 @@ one of yours. See [Running a swarm](../swarm/running.md) for how they fit togeth
 | `f9-swarm task TITLE [--detail D] [--role R] [--priority 1-3] [--to AGENT]` | adds a task |
 | `f9-swarm tasks` | lists the tasks |
 | `f9-swarm agents` | lists the agents and what each one works on: task, model, turn and tokens |
-| `f9-swarm spawn ROLE [-n N]` | adds agents of a role |
+| `f9-swarm spawn ROLE [-n N] [--model M] [--effort E]` | adds agents like the first agent of `ROLE` in the crew, on its models or on model `M`, at its effort or at `E` |
 | `f9-swarm cancel TASK [--reason R]` | cancels a task; its agent stops before its next turn |
 | `f9-swarm diff TASK` | shows what a task changed, on its git branch |
 | `f9-swarm read POST` | shows a post with its whole thread |
@@ -114,5 +113,6 @@ one of yours. See [Running a swarm](../swarm/running.md) for how they fit togeth
 | `f9-swarm accept POST... --reason R` | accepts conclusions as established |
 | `f9-swarm reject POST... --reason R` | rejects conclusions |
 | `f9-swarm budget [--usd X] [--gpu-hours Y]` | changes the caps, and resumes a swarm the caps paused |
+| `f9-swarm phase wide\|narrow --reason R` | runs the swarm wide, or narrow with `swarm.narrow_workers` work tasks at once |
 
 Every decision needs a reason, which is posted on the board and kept in the moderation log.

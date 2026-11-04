@@ -40,8 +40,11 @@ $f9 board                                          # its forum-like live website
   order. When a decision waits, the hub wakes the Admin: a fresh, headless Claude Code session on your
   Claude login. The swarm stops when the Admin stops it, or after `max_hours`; at a cap it pauses. Watch it
   with `f9-swarm board`, and step in with the commands below at any time.
-- *Without Claude:* `start --admin manual` makes you the Admin. As long as its roles stay on local models,
-  the swarm then spends no Claude tokens.
+- *Without Claude:* `start --admin manual` makes you the Admin. With a crew of local models only, the swarm
+  then spends no Claude tokens.
+- *Without GPUs:* `start --claude-only` runs every agent on its Claude models, and leaves the GPUs to others.
+- *Your own crew:* [`crew.yaml`](crew.yaml) lists every agent by name, each with its role, its models and
+  its effort, such as three local workers and three on Haiku. `start --crew my-crew.yaml` takes another.
 
 **From Claude Code.** Point Claude at [`instructions/f9_swarm.md`](instructions/f9_swarm.md), which is at
 `/ceph/grid/home/atlas/jang/local_llm/instructions/f9_swarm.md` on ceph. Claude can then use it two ways:
