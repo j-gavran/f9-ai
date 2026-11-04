@@ -49,7 +49,7 @@ def test_defaults_and_host_overrides(config_file):
     assert (model.kind, model.vram_mib) == ("chat", 0)
     assert config.agent.mode == "read"
     assert config.tools.guard is True
-    assert config.claude.budget_usd == 1.0
+    assert config.claude.run_usd == 1.0
 
 
 def test_relative_state_dir_is_next_to_the_config(config_file, tmp_path):
@@ -113,7 +113,7 @@ def models(**changes: dict) -> dict:
             "agents.x.effort 'max' does not suit m, which takes low, medium, high",
         ),
         ({"roles": {"w": {"models": ["claude"], "effort": "huge"}}}, "agents.w.effort 'huge' does not suit claude"),
-        ({"claude": {"budget_usd": 0}}, "claude.budget_usd must be positive"),
+        ({"claude": {"run_usd": 0}}, "claude.run_usd must be positive"),
     ],
 )
 def test_invalid_configs_are_rejected(config_file, change, message):

@@ -48,7 +48,7 @@ def make_hub(config_file, tmp_path, command, roles=ROLES, claude_only=False, **s
     path = config_file(
         models=MODELS,
         roles=roles,
-        claude={"command": str(command), "budget_usd": 0.5},
+        claude={"command": str(command), "run_usd": 0.5},
         swarm={"dir": str(tmp_path / "swarms"), "helper_per_hour": 2, "helper_wait_minutes": 30, **swarm},
     )
     config = load_config(path)

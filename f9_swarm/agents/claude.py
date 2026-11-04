@@ -62,13 +62,13 @@ class ClaudeConfig:
     """How Claude Code sessions run, from the `claude` section of the config."""
 
     command: str = "claude"
-    budget_usd: float = 1.0  # most one session may spend, Claude Code stops it there
+    run_usd: float = 1.0  # the most one run of Claude Code may spend: a run, a task, a wake or a call; it stops there
 
     def __post_init__(self) -> None:
         self.command = str(self.command)
-        self.budget_usd = float(self.budget_usd)
-        if self.budget_usd <= 0:
-            raise ValueError(f"claude.budget_usd must be positive, got {self.budget_usd}.")
+        self.run_usd = float(self.run_usd)
+        if self.run_usd <= 0:
+            raise ValueError(f"claude.run_usd must be positive, got {self.run_usd}.")
 
 
 @dataclass
@@ -94,7 +94,7 @@ def session_command(
         "--restricted", "--strict-mcp-config", "--no-session-persistence",
         "--tools", tools,
         "--permission-prompts", "none",
-        "--max-budget-usd", f"{config.budget_usd:g}",
+        "--max-budget-usd", f"{config.run_usd:g}",
         "--append-system-prompt", options.instructions,
     ]  # fmt: skip
     if options.mcp_config is not None:

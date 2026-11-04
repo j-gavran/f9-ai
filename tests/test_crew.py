@@ -1,4 +1,5 @@
 import json
+import subprocess
 import threading
 import time
 from typing import ClassVar
@@ -509,3 +510,25 @@ def test_a_decision_closes_the_task_of_its_conclusion(swarm):
     swarm.decide(admin, {"posts": [first], "verdict": "accepted", "reason": "Verified"})
     swarm.decide(admin, {"posts": [second], "verdict": "rejected", "reason": "No evidence"})
     assert (swarm.board.get_task(accepted)["status"], swarm.board.get_task(rejected)["status"]) == ("done", "failed")
+
+
+def test_a_stopped_swarm_removes_its_worktrees_and_keeps_the_branches(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    (repo / "calc.py").write_text("x = 1\n")
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "Start"], check=True)
+    directory = tmp_path / "swarm"
+    directory.mkdir()
+    found = member.worktree(repo, directory, {"id": 7, "title": "Fix x"}, "fermi")
+    assert found is not None
+    path, branch = found
+    (path / "calc.py").write_text("x = 2\n")
+    assert member.commit(path, {"id": 7, "title": "Fix x"}, "fermi") is not None
+    member.remove_worktrees(repo, directory)
+    assert not path.exists()
+    listed = subprocess.run([*git, "worktree", "list"], capture_output=True, text=True).stdout
+    assert str(path) not in listed
+    assert subprocess.run([*git, "show", f"{branch}:calc.py"], capture_output=True, text=True).stdout == "x = 2\n"

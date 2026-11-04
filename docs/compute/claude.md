@@ -19,7 +19,7 @@ f9-swarm run --model haiku -C ~/proj "Review the diff of this branch against mai
 | `--restricted` | no settings files, and the file tools stay inside the working directory |
 | `--strict-mcp-config` | no MCP servers |
 | `--no-session-persistence` | the session does not appear in your Claude Code history |
-| `--max-budget-usd` | the most the session may spend, from `claude.budget_usd` |
+| `--max-budget-usd` | the most the session may spend, from `claude.run_usd` |
 | `--effort` | the run's reasoning effort |
 
 The session gets the same instructions as a local agent: work alone, and end with a self-contained final

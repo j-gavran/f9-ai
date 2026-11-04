@@ -29,6 +29,7 @@ from f9_swarm.swarm.board import ADMIN_TYPES, MEMBER_TYPES, STAFF_TYPES, Board, 
 from f9_swarm.swarm.crew import Crew
 from f9_swarm.swarm.helpers import HelperDesk
 from f9_swarm.swarm.lease import LeaseTaken
+from f9_swarm.swarm.member import remove_worktrees
 from f9_swarm.swarm.powers import Actor, Forbidden, PowersConfig
 from f9_swarm.swarm.roles import TASK_KINDS
 from f9_swarm.web.monitor import RUN_ID, run_events
@@ -417,6 +418,8 @@ class Hub:
         self.crew.stop_all()
         self.desk.join(WAKE_TIMEOUT)  # their usage goes on the board before the board closes
         self.helpers.join(WAKE_TIMEOUT)
+        if self.board.get("workdir"):
+            remove_worktrees(Path(self.board.get("workdir")), self.directory)  # the work stays on its branches
         for host in self.hosts:
             state = host.probe()
             for name, server in host.servers.items():

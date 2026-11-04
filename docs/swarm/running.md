@@ -84,7 +84,7 @@ acts with its powers as tools (accept, reject, add tasks, post guidance, change 
 swarm) and saves its notes for the next wake. `f9-swarm brief` and the Inbox page show the briefing as
 the next wake would read it, and the last wake with its transcript.
 
-A wake costs real money, metered as the `admin` tier. Each one may spend at most `claude.budget_usd`, and
+A wake costs real money, metered as the `admin` tier. Each one may spend at most `claude.run_usd`, and
 never more than what is left of the session's dollar cap. At the cap the Admin does not wake: raising the
 cap is your decision.
 

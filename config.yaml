@@ -168,7 +168,8 @@ tools:
 # Headless Claude Code sessions, for work given to a Claude model. They use your Claude Code login.
 claude:
   command: claude            # the Claude Code command
-  budget_usd: 1.0            # most one session may spend, Claude Code stops it there
+  run_usd: 1.0               # the most one run of Claude Code may spend: `f9-swarm run`, a task, an Admin wake or
+                             # a helpers' call; Claude Code stops it there. A swarm's total is swarm.budget_usd
 
 # The live web page of `f9-swarm monitor`, served on 127.0.0.1 with a secret token in the URL.
 monitor:

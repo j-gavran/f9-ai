@@ -21,7 +21,7 @@ def claude(tmp_path, monkeypatch):
     command.chmod(command.stat().st_mode | stat.S_IEXEC)
     arguments = tmp_path / "arguments.json"
     monkeypatch.setenv("FAKE_CLAUDE_ARGS", str(arguments))
-    return ClaudeConfig(command=str(command), budget_usd=0.5), arguments
+    return ClaudeConfig(command=str(command), run_usd=0.5), arguments
 
 
 def new_run(workdir: Path, mode: str = "read") -> Run:

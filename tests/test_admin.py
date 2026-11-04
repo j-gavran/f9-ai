@@ -30,7 +30,7 @@ def hub(config_file, tmp_path, fake_claude):
     path = config_file(
         models=MODELS,
         roles=ROLES,
-        claude={"command": str(command), "budget_usd": 0.5},
+        claude={"command": str(command), "run_usd": 0.5},
         swarm={"dir": str(tmp_path / "swarms"), "admin_wait_minutes": 20, "admin_wakes_per_hour": 2},
     )
     config = load_config(path)

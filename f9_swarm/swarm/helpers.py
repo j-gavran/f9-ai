@@ -67,7 +67,7 @@ def ask(
         config.command, "-p", "--model", model.id,
         "--output-format", "json", "--json-schema", json.dumps(SCHEMA),
         "--tools", "", "--restricted", "--strict-mcp-config", "--no-session-persistence",
-        "--permission-prompts", "none", "--max-budget-usd", f"{config.budget_usd:g}",
+        "--permission-prompts", "none", "--max-budget-usd", f"{config.run_usd:g}",
         "--system-prompt", rules,
     ]  # fmt: skip
     if effort:
@@ -162,7 +162,7 @@ class HelperDesk:
         if self.board.actor("helper") is None:
             self.board.add_actor("helper", "helper", role=role.role, model=model.name, models=role.models)
         items = waiting[: min(self.settings.helper_batch, quota)]
-        claude = dataclasses.replace(self.config.claude, budget_usd=min(self.config.claude.budget_usd, left))
+        claude = dataclasses.replace(self.config.claude, run_usd=min(self.config.claude.run_usd, left))
         self._thread = threading.Thread(target=self._call, args=(claude, model, items), daemon=True)
         self._thread.start()
 

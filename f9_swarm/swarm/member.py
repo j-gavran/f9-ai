@@ -99,6 +99,19 @@ def worktree(workdir: Path, directory: Path, task: dict[str, Any], agent: str) -
     return path, branch
 
 
+def remove_worktrees(workdir: Path, directory: Path) -> None:
+    """Remove the git worktrees of a swarm's tasks from the repository of `workdir`; their branches stay."""
+    root = directory / "worktrees"
+    if not root.is_dir():
+        return
+    for path in sorted(root.iterdir()):
+        done = subprocess.run(
+            ["git", "-C", str(workdir), "worktree", "remove", "--force", str(path)], capture_output=True, text=True
+        )
+        if done.returncode != 0:
+            logger.warning(f"The worktree {path.name} stays: {done.stderr.strip()[:200]}")
+
+
 def commit(path: Path, task: dict[str, Any], agent: str) -> str | None:
     """Commit what the agent changed in its worktree, and return the commit, or None when it changed nothing.
 

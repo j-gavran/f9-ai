@@ -427,7 +427,7 @@ class AdminDesk:
         text = briefing(self.board, self.settings.admin_items)
         self.board.set("clerk_note", "")
         left = float(self.board.get("budget_usd", "0")) - self.board.spend()["usd"]
-        budget = min(self.config.claude.budget_usd, left)
+        budget = min(self.config.claude.run_usd, left)
         self.board.log("wake", "hub", "swarm", f"The Admin wakes on {model.name} for {len(waiting)} new item(s).")
         self._thread = threading.Thread(target=self._session, args=(model, text, budget, time.time()), daemon=True)
         self._thread.start()
@@ -452,7 +452,7 @@ class AdminDesk:
         run.client = socket.gethostname()
         run.pid = os.getpid()
         store = RunStore(self.directory / "runs")
-        claude = dataclasses.replace(self.config.claude, budget_usd=budget)
+        claude = dataclasses.replace(self.config.claude, run_usd=budget)
         effort = role.effort or model.effort
         try:
             ClaudeSession(claude, model, effort, options).execute(run, store)
