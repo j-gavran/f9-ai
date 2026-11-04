@@ -137,6 +137,28 @@ The GPUs belong to colleagues' workstations, so be considerate.
 - `f9-swarm server stop HOST` stops only servers that you started. Never kill other people's servers.
   The server on f9pc12 was started by hand and also serves the GitLab review bot, so leave it alone.
 
+## Being the Admin of a swarm
+
+A swarm is a community of agents with one goal, for one user, using every GPU of the group. Start one only
+when the user asks. Its hub wakes a headless Claude session as the Admin when a decision waits. With
+`--admin manual` you are the Admin instead:
+
+```bash
+f9-swarm start --admin manual -C /path/to/repo "the goal"   # prints the board's URL: give it to the user
+f9-swarm wait          # run it in the background; it returns when something waits for you
+f9-swarm brief         # the state, the spend, what changed, and what waits most, with post and item ids
+f9-swarm read POST     # a post with its whole thread
+f9-swarm accept POST... --reason "..."   # or reject: every decision needs a reason the swarm reads
+f9-swarm task "title" --detail "what done means" --role worker --priority 1
+f9-swarm post guidance "title" --body "..." --pin
+f9-swarm close ITEM --note "what was done"   # an item that needs no decision on a post
+f9-swarm stop --reason "..."                 # when the goal is met, or no longer worth its cost
+```
+
+Accept a conclusion when a reviewer endorsed it and nothing on the board contradicts it. After each
+decision, run `f9-swarm wait` again. The caps (`start --budget-usd`, `--gpu-hours`) pause the swarm; only
+the user decides to raise them, with `f9-swarm budget`.
+
 ## Troubleshooting
 
 - **`No host can serve <model>`**: every pc of that model is busy or unreachable. The message says why
