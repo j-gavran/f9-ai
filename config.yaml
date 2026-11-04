@@ -31,7 +31,7 @@ models:
   qwen-27b:
     family: qwen
     file: /ceph/grid/home/atlas/jang/local_llm/unsloth/Qwen3.8-27B-GGUF/Qwen3.8-27B-UD-Q4_K_XL.gguf
-    port: 8080               # pc12 serves this model on 8080 for the review bot too
+    port: 8080               # pc12 may serve it on 8080 from a server started by hand, with one slot
     hosts: [pc12, pc13, pc14, pc16]
     vram_mib: 22600            # measured 22.5 GB with 4 slots of 32k
     # 4 slots: 46 tok/s alone, 38 each with 4 at once (144 in all). A 4-bit V cache (--cache-type-v q4_0)
@@ -184,7 +184,7 @@ swarm:
   dir: /tmp/f9-swarm-{user}/swarms   # local disk, not AFS: each swarm's board, logs and tokens
   lease: /ceph/grid/home/atlas/jang/local_llm/state/swarm.lease   # one swarm at a time, shared by the group
   lease_stale: 300           # seconds after which a lease its hub stopped renewing is free
-  skip_hosts: [pc12]         # left to the review bot, whose server has one slot
+  skip_hosts: []             # pcs a swarm leaves alone
   max_hours: 8               # a swarm stops after this long, below the lifetime of a Kerberos ticket
   budget_usd: 5.0            # the default cap of a session's Claude spend, `start --budget-usd` overrides it
   budget_gpu_hours: 10.0     # the default cap of a session's GPU time, `start --gpu-hours` overrides it

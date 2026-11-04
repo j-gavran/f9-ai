@@ -82,7 +82,7 @@ f9-swarm server stop pc18
 ```
 
 `start` prints the local URL of each server, through its ssh tunnel. `stop` stops only servers you
-started. A server started by hand, like the review bot's on pc12, is never stopped.
+started. A server started by hand, such as one on pc12, is never stopped.
 
 ## Swarm commands
 

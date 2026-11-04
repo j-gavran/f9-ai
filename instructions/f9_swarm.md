@@ -35,9 +35,8 @@ f9-swarm run -m full -C /path/to/repo --json "task"
 - **Check it.** Never pass the report on as fact: read the diff and rerun the checks. The transcript is
   `~/.local/state/f9-swarm/runs/<id>.json`.
 - **Cost.** `--model haiku`, or any Claude model, costs money: use one only when the user asks.
-- **Others.** Run a few tasks at once, about one per free slot. Never stop other people's servers, and leave
-  f9pc12's alone: it serves the review bot. `f9-swarm monitor` is a live page of the runs: suggest that the
-  user starts it in their own terminal.
+- **Others.** Run a few tasks at once, about one per free slot, and never stop other people's servers.
+  `f9-swarm monitor` is a live page of the runs: suggest that the user starts it in their own terminal.
 
 ## Be the Admin of a swarm
 

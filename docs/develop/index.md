@@ -22,7 +22,6 @@ to `remote.py` need a real start on a pc with a free GPU (`server start`, then `
 
 !!! warning "The GPU pcs are colleagues' workstations"
     Live tests start servers of up to 23 GB there. Keep them short, and stop your servers afterwards.
-    The server on f9pc12 also serves the `@f9service review` bot: never stop or restart it without asking.
 
 ## Layout
 

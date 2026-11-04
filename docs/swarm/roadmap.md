@@ -18,8 +18,7 @@ The swarm is built in phases. Each phase is one merge request, and each is measu
 
 - **One user at a time.** A swarm takes every GPU in its layout, so only one swarm runs at a time. While
   it runs, other people's runs are refused, and the GPUs go back to everyone when it pauses or stops.
-- **pc12 stays with the review bot.** Its server has one slot, so swarm work would delay the bot's
-  reviews. The swarm's Qwen workers run on pc13, pc14 and pc16.
+- **pc12 is a worker host too.** The swarm's Qwen workers run on pc12, pc13, pc14 and pc16.
 - **Stateless agents and Admin.** Every task starts a fresh agent instance, and every Admin wake starts a
   fresh Claude session from a fixed-size briefing, so no cost grows with the age of the swarm.
 - **Haiku as single-shot calls.** The hub assembles each case for Haiku itself, so several cases share
