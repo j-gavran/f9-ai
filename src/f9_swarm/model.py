@@ -8,8 +8,8 @@ import httpx
 import openai
 from openai.types.chat import ChatCompletionMessageParam, ChatCompletionToolParam
 
-from local_swarm.hosts import Server
-from local_swarm.log import logger, stream
+from f9_swarm.hosts import Server
+from f9_swarm.log import logger, stream
 
 ATTEMPTS = 4  # connection attempts per request
 DEFAULT_CONTEXT = 32768  # tokens, when the server does not report its context size

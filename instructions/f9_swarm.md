@@ -1,4 +1,4 @@
-# Using the F9 local swarm
+# Using the F9 swarm
 
 These instructions are for an AI coding assistant, such as Claude Code, working for a member of the
 F9 group. They explain how to hand work to a local language model that runs on the group's GPU
@@ -6,7 +6,7 @@ workstations. Read them fully before the first use.
 
 ## What it is
 
-`local-swarm` gives a task to a model served on one of the F9 GPU pcs (today Qwen3.8-27B on f9pc12,
+`f9-swarm` gives a task to a model served on one of the F9 GPU pcs (today Qwen3.8-27B on f9pc12,
 f9pc13, f9pc14, f9pc16, f9pc17 and f9pc18). The model works on the task with tools, on the machine
 where you run the command: it reads, searches and edits files, and in `full` mode runs bash. When it
 is done it prints a final report.
@@ -28,16 +28,16 @@ submitting jobs). Do those yourself.
 ## The command
 
 ```bash
-/ceph/grid/home/atlas/jang/local_llm/bin/local-swarm [options] "task"
+/ceph/grid/home/atlas/jang/local_llm/bin/f9-swarm [options] "task"
 ```
 
-Below, `local-swarm` means this path. Requirements:
+Below, `f9-swarm` means this path. Requirements:
 
 - **A valid Kerberos ticket.** Everything goes over ssh with Kerberos. Check with `klist`. If the ticket
   is missing or expired, ask the user to run `kinit`, because you cannot type their password.
 - **Python 3.14 at /usr/bin/python3.14.** All F9 pcs have it.
 
-Before the first task, run `local-swarm --hosts`. It prints one line per GPU pc:
+Before the first task, run `f9-swarm --hosts`. It prints one line per GPU pc:
 
 | state | meaning |
 |---|---|
@@ -49,10 +49,10 @@ Before the first task, run `local-swarm --hosts`. It prints one line per GPU pc:
 | `GPU busy ... by <user>` | a colleague is using the GPU, so this pc is skipped |
 | `unreachable: ...` | ssh failed, usually a Kerberos problem |
 
-`local-swarm` picks the pc by itself. It prefers one whose server is ready, then one with a free slot
+`f9-swarm` picks the pc by itself. It prefers one whose server is ready, then one with a free slot
 next to someone else's run, then one with a free GPU, and last a full server. You do not need `--host` unless you want a specific pc.
 
-`local-swarm --check` prints a fuller report per pc: the server, each GPU's memory and load, every
+`f9-swarm --check` prints a fuller report per pc: the server, each GPU's memory and load, every
 process on the GPU with its user, who is logged in, and whether a run could use the pc. Add `--json`
 for the same data as JSON. Use it when a run cannot find a host, or when the user asks who is using
 the GPUs.
@@ -84,7 +84,7 @@ The model sees only the task text and the files it reads. It knows nothing of yo
 ## Running it
 
 ```bash
-local-swarm -m full -C /path/to/repo --json "task"
+f9-swarm -m full -C /path/to/repo --json "task"
 ```
 
 - `-C DIR` sets the working directory. Writes are confined to it. The default is the current directory.
@@ -102,7 +102,7 @@ local-swarm -m full -C /path/to/repo --json "task"
 
 ## Letting the user watch
 
-`local-swarm --monitor` serves a live web page of the GPU pcs and of the user's runs, with each run's
+`f9-swarm --monitor` serves a live web page of the GPU pcs and of the user's runs, with each run's
 progress against its turn limit, its turns, tool calls and outputs. It runs until interrupted, so suggest that the user starts it in their
 own terminal rather than starting it yourself. A run can be linked directly by adding `#run=ID` to the
 URL it prints.
@@ -115,13 +115,13 @@ edit twice.
 - Read the diff (`git diff`) of the files in `files_changed`.
 - Rerun the tests or checks yourself.
 - To see exactly what the model did, read the transcript in
-  `~/.local/state/local-swarm/runs/<id>.json`.
+  `~/.local/state/f9-swarm/runs/<id>.json`.
 
 ## Sharing the GPUs
 
 The GPUs belong to colleagues' workstations, so be considerate.
 
-- `local-swarm` starts a server only on a pc whose GPU is free. The server stops by itself after 10
+- `f9-swarm` starts a server only on a pc whose GPU is free. The server stops by itself after 10
   minutes without clients, or as soon as someone else starts using the GPU while it is idle.
 - Each server has two slots, so two people, or two runs, share one GPU, and a third request waits.
   Each run has a 64k-token context, and old tool outputs are trimmed past about 48k, so keep each
@@ -129,7 +129,7 @@ The GPUs belong to colleagues' workstations, so be considerate.
   You can start several runs at once, for example one per part of a review: they pick their pcs one
   at a time, one per idle server first, then a second one per server. Runs beyond the free slots wait,
   so do not start many more than that.
-- `local-swarm --stop HOST` stops only a server that you started. Never kill other people's servers.
+- `f9-swarm --stop HOST` stops only a server that you started. Never kill other people's servers.
   The server on f9pc12 was started by hand and also serves the GitLab review bot, so leave it alone.
 
 ## Troubleshooting
@@ -139,10 +139,10 @@ The GPUs belong to colleagues' workstations, so be considerate.
 - **`ssh to ... failed: Permission denied`**: the Kerberos ticket is missing or expired. Ask the user to
   run `kinit`.
 - **The server on a pc stopped while starting**: the error shows the end of the server log. The full
-  log is `/tmp/local-swarm-$USER/server-8080.log` on that pc.
-- **Writes to `~/.local/state/local-swarm` fail**: your home directory is on AFS and needs a token.
+  log is `/tmp/f9-swarm-$USER/server-8080.log` on that pc.
+- **Writes to `~/.local/state/f9-swarm` fail**: your home directory is on AFS and needs a token.
   `kinit` gives one, or `aklog` renews it.
 
 The configuration, with the hosts, model, server command, idle timeout and limits, is
-`/ceph/grid/home/atlas/jang/local_llm/local-swarm/config.yaml`. Pass your own copy with `--config` if
+`/ceph/grid/home/atlas/jang/local_llm/f9-swarm/config.yaml`. Pass your own copy with `--config` if
 you need different settings.

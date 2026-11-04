@@ -1,18 +1,18 @@
-# local-swarm configuration. Every setting the harness uses is here; command line flags override the
+# f9-swarm configuration. Every setting the harness uses is here; command line flags override the
 # `agent` section. Paths of the model servers are as seen from the GPU hosts. Point at another file
-# with --config or $LOCAL_SWARM_CONFIG.
+# with --config or $F9_SWARM_CONFIG.
 
 # How model servers run on the GPU hosts, shared by every local model. A host can override any of these.
 server:
   binary: /ceph/grid/home/atlas/jang/local_llm/llama.cpp/llama-server
   env: {}                    # extra environment variables for the servers
   idle_timeout: 600          # seconds without a connected client before a server stops
-  startup_timeout: 300       # seconds for a model to load
+  startup_timeout: 600       # seconds for a model to load, a cold read from ceph on a busy pc is slow
   poll_interval: 10          # seconds between the supervisor's checks
   yield_to_others: true      # stop an idle server as soon as someone else's job uses the GPU
   max_gpu_used_mib: 1000     # memory a GPU may have in use (the desktop) and still count as free
   python: python3            # runs the supervisor on the host, standard library only
-  remote_dir: /tmp/local-swarm-{user}   # supervisor script, state and server logs on each host
+  remote_dir: /tmp/f9-swarm-{user}   # supervisor script, state and server logs on each host
 
 ssh:
   # accept-new trusts a host key the first time it is seen, so new users need no manual ssh first.
@@ -54,7 +54,7 @@ models:
     file: /ceph/grid/home/atlas/jang/local_llm/google/gemma-4-26B-A4B-it-qat-q4_0-gguf/gemma-4-26B_q4_0-it.gguf
     port: 8082
     hosts: [pc18]
-    vram_mib: 20000
+    vram_mib: 19500            # measured 19.0 GB with 4 slots of 64k
     args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
            --jinja, -ngl, "99", -c, "262144", --parallel, "4", -ub, "1024",
            --cache-type-k, q8_0, --cache-type-v, q8_0,
@@ -66,9 +66,9 @@ models:
     file: /ceph/grid/home/atlas/jang/local_llm/Qwen/Qwen3-Embedding-0.6B-GGUF/Qwen3-Embedding-0.6B-Q8_0.gguf
     port: 8083
     hosts: [pc18]
-    vram_mib: 1500
+    vram_mib: 2100             # measured 2.1 GB
     args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
-           --embedding, --pooling, last, -ngl, "99", -c, "8192", --parallel, "4", -ub, "2048", -b, "2048"]
+           --embedding, --pooling, last, -ngl, "99", -c, "4096", --parallel, "4", -ub, "1024", -b, "1024"]
   haiku:
     backend: claude
     family: claude
@@ -139,7 +139,7 @@ claude:
   command: claude            # the Claude Code command
   budget_usd: 1.0            # most one session may spend, Claude Code stops it there
 
-# The live web page of `local-swarm --monitor`, served on 127.0.0.1 with a secret token in the URL.
+# The live web page of `f9-swarm --monitor`, served on 127.0.0.1 with a secret token in the URL.
 monitor:
   port: 8765                 # a free port is used instead when this one is taken
   runs_refresh: 3            # seconds between updates of the runs on the page
@@ -147,4 +147,4 @@ monitor:
   host_refresh: 5            # seconds between updates of an open host panel
 
 # Run transcripts and tunnel state, per user. Relative paths are relative to this file.
-state_dir: ~/.local/state/local-swarm
+state_dir: ~/.local/state/f9-swarm

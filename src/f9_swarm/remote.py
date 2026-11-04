@@ -1,6 +1,6 @@
 """Helper that runs on a GPU host. The client sends it over ssh, so it uses the standard library only.
 
-Usage, with PAYLOAD the base64-encoded JSON settings written by `local_swarm.hosts`:
+Usage, with PAYLOAD the base64-encoded JSON settings written by `f9_swarm.hosts`:
 
     python3 remote.py probe PAYLOAD      print the state of the host and of its model servers as JSON
     python3 remote.py inspect PAYLOAD    the same, plus the end of each server log
@@ -26,7 +26,7 @@ from pathlib import Path
 from types import FrameType
 from typing import Any
 
-logger = logging.getLogger("local_swarm.remote")
+logger = logging.getLogger("f9_swarm.remote")
 
 STOP_GRACE = 30.0  # seconds between SIGTERM and SIGKILL when stopping the server
 LOG_LINES = 40  # lines of the server log returned by `inspect`

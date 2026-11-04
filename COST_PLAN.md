@@ -1,6 +1,6 @@
-# Local Swarm: Cost Plan
+# F9 Swarm: Cost Plan
 
-This document is the plan for keeping the swarm cheap as it grows larger and runs longer. It builds on [`LOCAL_SWARM.md`](LOCAL_SWARM.md), especially its delegation principle: every job goes to the cheapest tier that can do it reliably.
+This document is the plan for keeping the swarm cheap as it grows larger and runs longer. It builds on [`F9_SWARM.md`](F9_SWARM.md), especially its delegation principle: every job goes to the cheapest tier that can do it reliably.
 
 ## Goal
 

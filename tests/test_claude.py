@@ -5,9 +5,9 @@ from pathlib import Path
 
 import pytest
 
-from local_swarm.agent import system_prompt
-from local_swarm.claude import ClaudeConfig, ClaudeModel, ClaudeSession, session_command
-from local_swarm.runs import Run, RunStore
+from f9_swarm.agent import system_prompt
+from f9_swarm.claude import ClaudeConfig, ClaudeModel, ClaudeSession, session_command
+from f9_swarm.runs import Run, RunStore
 
 FAKE_CLAUDE = Path(__file__).with_name("fake_claude.py")
 MODEL = ClaudeModel(name="haiku", family="claude", id="claude-test")

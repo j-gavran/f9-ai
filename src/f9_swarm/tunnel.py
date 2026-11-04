@@ -11,7 +11,7 @@ from pathlib import Path
 
 import httpx
 
-from local_swarm.log import logger
+from f9_swarm.log import logger
 
 OPEN_TIMEOUT = 20.0  # seconds for ssh to log in and bind the local port
 

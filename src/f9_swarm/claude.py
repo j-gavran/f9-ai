@@ -13,9 +13,9 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from local_swarm.agent import DELEGATED, REPORT
-from local_swarm.log import logger
-from local_swarm.runs import Run, RunStore
+from f9_swarm.agent import DELEGATED, REPORT
+from f9_swarm.log import logger
+from f9_swarm.runs import Run, RunStore
 
 # The Claude Code tools of each permission mode, the counterparts of `tools.MODE_TOOLS`.
 CLAUDE_TOOLS = {

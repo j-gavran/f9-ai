@@ -1,5 +1,5 @@
 [project]
-name = "local-swarm"
+name = "f9-swarm"
 version = "0.1.0"
 description = "A swarm of locally served LLM agents working toward one goal, on the group's GPU pcs"
 readme = "README.md"
@@ -11,7 +11,7 @@ dependencies = [
 ]
 
 [project.scripts]
-local-swarm = "local_swarm.cli:main"
+f9-swarm = "f9_swarm.cli:main"
 
 [dependency-groups]
 dev = [

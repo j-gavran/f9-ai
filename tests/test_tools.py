@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from local_swarm.tools import MODE_TOOLS, Tools, ToolsConfig, truncate
+from f9_swarm.tools import MODE_TOOLS, Tools, ToolsConfig, truncate
 
 
 @pytest.fixture

@@ -10,10 +10,10 @@ from typing import Any
 
 import openai
 
-from local_swarm.log import logger
-from local_swarm.model import ModelClient, Reply
-from local_swarm.runs import Run, RunStore
-from local_swarm.tools import MODE_DESCRIPTIONS, MODE_TOOLS, Tools
+from f9_swarm.log import logger
+from f9_swarm.model import ModelClient, Reply
+from f9_swarm.runs import Run, RunStore
+from f9_swarm.tools import MODE_DESCRIPTIONS, MODE_TOOLS, Tools
 
 KEEP_RECENT = 6  # trailing messages that compaction leaves alone
 MAX_NUDGES = 2  # follow-ups when a reply is cut off or empty

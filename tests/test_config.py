@@ -3,9 +3,9 @@ from pathlib import Path
 import pytest
 from conftest import BASE
 
-from local_swarm.claude import ClaudeModel
-from local_swarm.config import DEFAULT_PATH, load_config
-from local_swarm.hosts import LocalModel
+from f9_swarm.claude import ClaudeModel
+from f9_swarm.config import DEFAULT_PATH, load_config
+from f9_swarm.hosts import LocalModel
 
 
 def test_repo_config_loads():
@@ -21,7 +21,7 @@ def test_repo_config_loads():
     assert command[:3] == [config.hosts[0].server.binary, "--model", model.file]
     assert '{"reasoning_effort":"high"}' in command  # JSON braces survive the placeholder filling
     assert isinstance(config.model("haiku"), ClaudeModel)
-    assert config.state_dir == Path("~/.local/state/local-swarm").expanduser()
+    assert config.state_dir == Path("~/.local/state/f9-swarm").expanduser()
     assert config.agent.effort == "medium"
 
 

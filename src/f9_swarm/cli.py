@@ -1,4 +1,4 @@
-"""Command line entry point `local-swarm`."""
+"""Command line entry point `f9-swarm`."""
 
 import argparse
 import dataclasses
@@ -14,27 +14,27 @@ from types import FrameType
 
 import yaml
 
-from local_swarm.agent import Agent, AgentConfig, system_prompt
-from local_swarm.claude import ClaudeModel, ClaudeSession
-from local_swarm.config import Config, config_path, load_config
-from local_swarm.hosts import Host, HostUnavailable, LocalModel, Server, choose_server, host_report, probe_all
-from local_swarm.log import logger, setup_logging
-from local_swarm.model import ModelClient
-from local_swarm.monitor import Monitor
-from local_swarm.runs import Run, RunStore
-from local_swarm.tools import MODE_TOOLS, Tools
+from f9_swarm.agent import Agent, AgentConfig, system_prompt
+from f9_swarm.claude import ClaudeModel, ClaudeSession
+from f9_swarm.config import Config, config_path, load_config
+from f9_swarm.hosts import Host, HostUnavailable, LocalModel, Server, choose_server, host_report, probe_all
+from f9_swarm.log import logger, setup_logging
+from f9_swarm.model import ModelClient
+from f9_swarm.monitor import Monitor
+from f9_swarm.runs import Run, RunStore
+from f9_swarm.tools import MODE_TOOLS, Tools
 
 EPILOG = """examples:
-  local-swarm "Summarise what src/foo.py does"               read-only (default mode)
-  local-swarm -m write -C ~/proj "Add docstrings to utils.py"
-  local-swarm -m full -C ~/proj -f task.md                    may also run bash commands
-  local-swarm -m none "Explain the difference between X and Y"
-  local-swarm --resume 20261104-1102 "Now also add type hints"
-  local-swarm --model haiku "Review the diff of this branch"  run on a Claude model instead
-  local-swarm --hosts                                         which GPU hosts are up, free or busy
-  local-swarm --check                                         full report: GPU use, who uses it, who is logged in
-  local-swarm --monitor                                       live web page of the hosts and your runs
-  local-swarm --start pc18                                    start the servers of pc18 and print their URLs
+  f9-swarm "Summarise what src/foo.py does"               read-only (default mode)
+  f9-swarm -m write -C ~/proj "Add docstrings to utils.py"
+  f9-swarm -m full -C ~/proj -f task.md                    may also run bash commands
+  f9-swarm -m none "Explain the difference between X and Y"
+  f9-swarm --resume 20261104-1102 "Now also add type hints"
+  f9-swarm --model haiku "Review the diff of this branch"  run on a Claude model instead
+  f9-swarm --hosts                                         which GPU hosts are up, free or busy
+  f9-swarm --check                                         full report: GPU use, who uses it, who is logged in
+  f9-swarm --monitor                                       live web page of the hosts and your runs
+  f9-swarm --start pc18                                    start the servers of pc18 and print their URLs
 
 The final report goes to stdout (or a JSON object with --json), progress to stderr.
 Exit codes: 0 done, 1 error, 2 turn limit reached, 130 interrupted."""
@@ -46,9 +46,9 @@ OVERRIDES = ("model", "max_turns", "max_tokens", "effort", "temperature")  # fla
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """Return the argument parser of `local-swarm`."""
+    """Return the argument parser of `f9-swarm`."""
     parser = argparse.ArgumentParser(
-        prog="local-swarm",
+        prog="f9-swarm",
         description="Run a locally served model as a tool-using agent on the first free GPU host.",
         epilog=EPILOG,
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -69,7 +69,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--json", action="store_true", help="print JSON instead of text, for a run or --check")
     parser.add_argument("-v", "--verbose", action="store_true", help="stream the model output to stderr")
     parser.add_argument("-q", "--quiet", action="store_true", help="print only warnings and errors to stderr")
-    parser.add_argument("--config", help="YAML config (default: $LOCAL_SWARM_CONFIG, then config.yaml in the repo)")
+    parser.add_argument("--config", help="YAML config (default: $F9_SWARM_CONFIG, then config.yaml in the repo)")
     parser.add_argument("--list", action="store_true", help="list your recent runs and exit")
     parser.add_argument("--hosts", action="store_true", help="show the state of every host, one line each, and exit")
     parser.add_argument("--check", action="store_true", help="report GPU use, its users and the server on every host")
@@ -207,7 +207,7 @@ def execute(
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Run `local-swarm` and return its exit code."""
+    """Run `f9-swarm` and return its exit code."""
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.quiet:

@@ -8,15 +8,15 @@ from typing import Any
 
 import yaml
 
-from local_swarm.agent import AgentConfig
-from local_swarm.claude import ClaudeConfig, ClaudeModel
-from local_swarm.hosts import Host, HostConfig, LocalModel, ServerConfig
-from local_swarm.monitor import MonitorConfig
-from local_swarm.tools import ToolsConfig
+from f9_swarm.agent import AgentConfig
+from f9_swarm.claude import ClaudeConfig, ClaudeModel
+from f9_swarm.hosts import Host, HostConfig, LocalModel, ServerConfig
+from f9_swarm.monitor import MonitorConfig
+from f9_swarm.tools import ToolsConfig
 
 DEFAULT_PATH = Path(__file__).resolve().parents[2] / "config.yaml"
 TOP_LEVEL_KEYS = {"server", "ssh", "models", "hosts", "agent", "tools", "claude", "monitor", "state_dir"}
-DEFAULT_STATE_DIR = "~/.local/state/local-swarm"  # per user, the config may be shared
+DEFAULT_STATE_DIR = "~/.local/state/f9-swarm"  # per user, the config may be shared
 DEFAULT_SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "GSSAPIAuthentication=yes", "-o", "ConnectTimeout=10"]
 BACKENDS: dict[str, type[LocalModel] | type[ClaudeModel]] = {"local": LocalModel, "claude": ClaudeModel}
 
@@ -63,10 +63,10 @@ class Config:
 
 
 def config_path(explicit: str | None) -> Path:
-    """Return the config file to use: `explicit`, then `$LOCAL_SWARM_CONFIG`, then the one in the repo."""
+    """Return the config file to use: `explicit`, then `$F9_SWARM_CONFIG`, then the one in the repo."""
     if explicit:
         return Path(explicit)
-    from_env = os.environ.get("LOCAL_SWARM_CONFIG")
+    from_env = os.environ.get("F9_SWARM_CONFIG")
     return Path(from_env) if from_env else DEFAULT_PATH
 
 

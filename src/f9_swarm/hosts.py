@@ -13,10 +13,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Self
 
-from local_swarm import remote
-from local_swarm.log import logger
-from local_swarm.runs import Run, RunStore
-from local_swarm.tunnel import Tunnel
+from f9_swarm import remote
+from f9_swarm.log import logger
+from f9_swarm.runs import Run, RunStore
+from f9_swarm.tunnel import Tunnel
 
 REMOTE_SCRIPT = Path(remote.__file__).read_bytes()  # sent to the hosts over ssh
 SSH_TIMEOUT = 30.0  # seconds for one ssh command
@@ -61,7 +61,7 @@ class ServerConfig:
     yield_to_others: bool = True
     max_gpu_used_mib: int = 1000
     python: str = "python3"
-    remote_dir: str = "/tmp/local-swarm-{user}"  # noqa: S108  `start` checks that the directory is ours
+    remote_dir: str = "/tmp/f9-swarm-{user}"  # noqa: S108  `start` checks that the directory is ours
 
     def __post_init__(self) -> None:
         if not isinstance(self.env, dict):
@@ -207,7 +207,7 @@ class ServerState:
     model: str | None = None  # the id the server reports, an alias or the model file
     connections: int = 0  # clients connected to the server
     clients: list[str] = field(default_factory=list)  # the user behind each connection
-    supervised: bool = False  # started by your local-swarm, so it stops when idle
+    supervised: bool = False  # started by your f9-swarm, so it stops when idle
     server_pid: int | None = None
     missing: list[str] = field(default_factory=list)  # server files that do not exist on the host
     slots: list[SlotState] | None = None  # None when the server is down or has no /slots endpoint
@@ -253,7 +253,7 @@ class ServerState:
 
     @property
     def owner(self) -> str:
-        """Return who manages the server: your local-swarm, which stops it when idle, or not."""
+        """Return who manages the server: your f9-swarm, which stops it when idle, or not."""
         return "managed by you" if self.supervised else "not managed by you"
 
     def serves(self, model: LocalModel) -> bool:
@@ -373,6 +373,8 @@ class HostState:
                 parts.append(f"{name} missing {', '.join(server.missing)}")
         if self.gpu_error is not None:
             parts.append(self.gpu_error)
+        elif self.others() and parts:
+            parts.append(f"GPU also used by {self._users()}")
         elif self.others():
             parts.append(f"GPU busy, {self._memory()} by {self._users()}")
         elif not parts and self.gpu_used_mib > max_used_mib:
@@ -520,7 +522,7 @@ class Server:
         directory = shlex.quote(self.host.remote_dir)
         script = f"{self.host.remote_dir}/remote.py"
         python = self.host.settings.python
-        session = f"local-swarm-{self.model.port}"
+        session = f"f9-swarm-{self.model.port}"
         launch = shlex.join(["screen", "-dmS", session, python, script, "supervise", self.host.payload([self])])
         # `test -O` refuses a directory that another user created in a shared /tmp.
         setup = f"mkdir -p -m 700 {directory} && test -O {directory} && cat > {shlex.quote(script)}"

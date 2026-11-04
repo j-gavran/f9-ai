@@ -3,11 +3,11 @@
 import logging
 import sys
 
-logger = logging.getLogger("local_swarm")
+logger = logging.getLogger("f9_swarm")
 
 
 def setup_logging(level: int) -> None:
-    """Send `local_swarm` log records to stderr at `level`."""
+    """Send `f9_swarm` log records to stderr at `level`."""
     handler = logging.StreamHandler(sys.stderr)
     handler.setFormatter(logging.Formatter("[agent] %(message)s"))
     logger.addHandler(handler)

@@ -7,11 +7,11 @@ import threading
 import httpx
 import pytest
 
-from local_swarm import hosts
-from local_swarm.config import load_config
-from local_swarm.hosts import GpuInfo, Host, HostState, ServerState, SlotState
-from local_swarm.monitor import Monitor, MonitorConfig, MonitorServer
-from local_swarm.runs import Run, RunStore
+from f9_swarm import hosts
+from f9_swarm.config import load_config
+from f9_swarm.hosts import GpuInfo, Host, HostState, ServerState, SlotState
+from f9_swarm.monitor import Monitor, MonitorConfig, MonitorServer
+from f9_swarm.runs import Run, RunStore
 
 
 def make_run(store: RunStore, run_id: str, status: str, pid: int = 0) -> Run:
@@ -76,7 +76,7 @@ def test_every_request_needs_the_token(monitor):
     assert get(monitor, "/api/runs", auth="")[0] == 403
     status, body = get(monitor, "/")
     assert status == 200
-    assert b"<title>Local swarm</title>" in body
+    assert b"<title>F9 swarm</title>" in body
     assert b"{{" not in body
     assert b"const RUNS_EVERY = 2.0 * 1000;" in body
 

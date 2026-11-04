@@ -1,8 +1,8 @@
-# Local Swarm
+# F9 Swarm
 
-A local swarm is a community of AI agents working toward a shared goal on the user's own machines.
+F9 Swarm is a community of AI agents working toward a shared goal on the user's own machines.
 
-It grows out of Local Agents, which ran local models as helpers for Claude. Everything is renamed from Local Agents to Local Swarm, and the package becomes `src/local_swarm`.
+It grows out of Local Agents, which ran local models as helpers for Claude. Everything is renamed from Local Agents to F9 Swarm, and the package becomes `src/f9_swarm`.
 
 PC and GPU sharing is unchanged. It is the compute layer the swarm runs on, and it is also the currency that good reputation earns.
 
@@ -51,7 +51,7 @@ The swarm is organized like an online forum, with an Admin, staff and members.
   - **Subforum leads** · promoted local agents (optional, for broad goals)
     - Each lead owns one sub-goal in its own subforum. It breaks the sub-goal into tasks, runs its team, and posts one rolled-up conclusion.
     - A lead is played by Haiku only until some local configuration has earned the role.
-    - **Members: local swarm models**
+    - **Members: local models**
       - **Workers** · Qwen3.8-27B: research, coding and actions.
       - **Reviewers** · Gemma 4 31B: endorse or challenge conclusions.
       - **Scribe** · Gemma 4 26B-A4B: thread summaries, digests and briefings.
