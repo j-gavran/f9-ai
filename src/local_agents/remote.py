@@ -183,12 +183,20 @@ def _terminate(server: subprocess.Popen[bytes]) -> None:
 def _watch(server: subprocess.Popen[bytes], settings: dict[str, Any]) -> str:
     """Wait until the server should stop, and return why."""
     port = int(settings["port"])
+    ready = False
     last_active = time.monotonic()
     while True:
         time.sleep(float(settings["poll_interval"]))
         code = server.poll()
         if code is not None:
             return f"the server exited with code {code}"
+        # Idle time counts from when the model has loaded, which can take minutes from ceph.
+        if not ready:
+            ready = healthy(port)
+            last_active = time.monotonic()
+            if ready:
+                logger.info("The server is ready")
+            continue
         if connections(port) > 0:
             last_active = time.monotonic()
             continue

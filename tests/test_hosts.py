@@ -10,6 +10,8 @@ import pytest
 from local_agents import remote
 from local_agents.hosts import BUSY, IDLE, STARTABLE, STARTING, GpuProcess, HostState
 
+FAKE_SERVER = Path(__file__).with_name("fake_server.py")
+
 TCP_TABLE = """  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
    0: 0100007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 1 1
    1: 0100007F:1F90 0100007F:D2F4 01 00000000:00000000 00:00000000 00000000  1000        0 2 1
@@ -94,7 +96,7 @@ def test_supervisor_stops_the_server_after_it_is_idle(tmp_path):
     settings = {
         "port": port,
         "remote_dir": str(tmp_path / "remote"),
-        "command": [sys.executable, "-m", "http.server", str(port), "--bind", "127.0.0.1"],
+        "command": [sys.executable, str(FAKE_SERVER), str(port), "0"],
         "env": {},
         "idle_timeout": 1.5,
         "poll_interval": 0.2,
@@ -131,7 +133,7 @@ def test_stop_command_stops_the_supervisor(tmp_path):
     settings = {
         "port": port,
         "remote_dir": str(tmp_path / "remote"),
-        "command": [sys.executable, "-m", "http.server", str(port), "--bind", "127.0.0.1"],
+        "command": [sys.executable, str(FAKE_SERVER), str(port), "0"],
         "env": {},
         "idle_timeout": 600,
         "poll_interval": 0.2,
@@ -158,3 +160,27 @@ def _alive(pid: int) -> bool:
         return Path(f"/proc/{pid}/stat").read_text().split()[2] != "Z"  # a zombie counts as gone
     except OSError:
         return False
+
+
+def test_idle_time_counts_only_once_the_model_has_loaded(tmp_path):
+    port = free_port()
+    settings = {
+        "port": port,
+        "remote_dir": str(tmp_path / "remote"),
+        "command": [sys.executable, str(FAKE_SERVER), str(port), "2.5"],  # loads for 2.5 s
+        "env": {},
+        "idle_timeout": 1.0,
+        "poll_interval": 0.2,
+        "yield_to_others": False,
+        "paths": [],
+    }
+    start = time.monotonic()
+    supervisor = subprocess.Popen([sys.executable, remote.__file__, "supervise", remote.encode(settings)])
+    try:
+        supervisor.wait(timeout=15)
+    finally:
+        supervisor.kill()
+    assert time.monotonic() - start > 3.5  # loading plus the idle timeout, not the idle timeout alone
+    log = (tmp_path / "remote" / f"server-{port}.log").read_text()
+    assert "The server is ready" in log
+    assert "Stopped the server: idle for" in log
