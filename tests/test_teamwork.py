@@ -206,10 +206,10 @@ def test_an_accepted_conclusion_credits_those_it_built_on(team):
     fix = team.add_task(ADMIN, {"title": "Fix the loss", "role": "worker", "after": [measure]})
     team.crew.schedule()
     assert team.board.get_task(fix)["assignee"] == "worker-2"
-    conclusion = finish(team, fix, title="Clamp p", refs=[finding])["post"]
+    conclusion = finish(team, fix, title="Clamp p", refs=[finding, 1])["post"]  # 1 is the Admin's goal
     team.decide(ADMIN, {"posts": [conclusion], "verdict": "accepted", "reason": "The run stays finite"})
     credited = sorted(event["subject"] for event in team.board.events(limit=100) if event["kind"] == "contributed")
-    assert credited == ["worker-1", "worker-3"]  # its task's result, and the finding it cites; not its own
+    assert credited == ["worker-1", "worker-3"]  # its task's result and the finding it cites; not its own, nor the goal
     assert team.board.teamwork()["citations"] == 1
 
 

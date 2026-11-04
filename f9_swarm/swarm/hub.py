@@ -293,7 +293,7 @@ class Hub:
             if found is not None and found["assignee"]:
                 helped.setdefault(str(found["assignee"]), f"Accepted #{post['id']} built on its task #{earlier}.")
         for name, why in helped.items():
-            if name != post["author"]:
+            if name != post["author"] and self.reputation.spec(name) is not None:  # the crew, not the Admin
                 self.reputation.apply("contributed", "hub", name, why, post=post["id"])
         original = self.board.get_post(int(task["post"])) if task is not None and task["kind"] == "revise" else None
         if original is None:
