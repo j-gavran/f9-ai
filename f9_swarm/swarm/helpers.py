@@ -56,8 +56,10 @@ SCHEMA = {
 REVIEW_OF_VERDICT = {"holds": "endorse", "fails": "challenge", "unsure": "flag"}
 
 
-def ask(config: ClaudeConfig, model: ClaudeModel, rules: str, text: str, cwd: Path) -> dict[str, Any]:
-    """Return the result of one single-shot call of `model`, with `rules` as its system prompt.
+def ask(
+    config: ClaudeConfig, model: ClaudeModel, effort: str | None, rules: str, text: str, cwd: Path
+) -> dict[str, Any]:
+    """Return the result of one single-shot call of `model` at `effort`, with `rules` as its system prompt.
 
     The call has no tools and no settings files; its answer follows `SCHEMA`, in `structured_output`.
     """
@@ -68,8 +70,8 @@ def ask(config: ClaudeConfig, model: ClaudeModel, rules: str, text: str, cwd: Pa
         "--permission-prompts", "none", "--max-budget-usd", f"{config.budget_usd:g}",
         "--system-prompt", rules,
     ]  # fmt: skip
-    if model.effort:
-        command += ["--effort", model.effort]
+    if effort:
+        command += ["--effort", effort]
     done = subprocess.run([*command, text], cwd=cwd, capture_output=True, text=True, timeout=CALL_TIMEOUT)
     try:
         result = json.loads(done.stdout)
@@ -168,7 +170,8 @@ class HelperDesk:
         text = "\n\n".join(case_text(self.board, item) for item in items)
         started = time.monotonic()
         try:
-            result = ask(claude, model, RULES, text, self.directory)
+            effort = self.role.effort if self.role and self.role.effort else model.effort
+            result = ask(claude, model, effort, RULES, text, self.directory)
         except (OSError, RuntimeError, subprocess.TimeoutExpired) as e:
             logger.warning(f"The helpers' call failed: {e}")
             self.board.log("error", "hub", "helper", f"The helpers' call failed: {str(e)[:300]}")

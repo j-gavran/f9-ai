@@ -103,7 +103,17 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         {"usd": {"type": "number"}, "gpu_hours": {"type": "number"}},
         [],
     ),
-    "spawn": ("Add agents of a role.", {"role": {"type": "string"}, "count": {"type": "integer"}}, ["role"]),
+    "spawn": (
+        "Add agents of a role, on the role's models or on one model you name, such as a stronger one, and at an "
+        "effort you name (low, medium, high) or the role's.",
+        {
+            "role": {"type": "string"},
+            "count": {"type": "integer"},
+            "model": {"type": "string"},
+            "effort": {"type": "string"},
+        },
+        ["role"],
+    ),
     "cancel_task": (
         "Cancel a task; its agent stops before its next turn.",
         {"task": {"type": "integer"}, "reason": {"type": "string"}},
@@ -228,8 +238,9 @@ class AdminTools:
         state = self.client.post("/api/budget", {"budget_usd": usd, "budget_gpu_hours": gpu_hours})
         return f"The caps are ${state['budget_usd']:g} and {state['budget_gpu_hours']:g} GPU-hours; the swarm is {state['status']}."
 
-    def _spawn(self, role: str, count: int = 1) -> str:
-        return f"Added {', '.join(self.client.post('/api/agents', {'role': role, 'count': count})['agents'])}."
+    def _spawn(self, role: str, count: int = 1, model: str = "", effort: str = "") -> str:
+        data = {"role": role, "count": count, "model": model, "effort": effort}
+        return f"Added {', '.join(self.client.post('/api/agents', data)['agents'])}."
 
     def _cancel_task(self, task: int, reason: str) -> str:
         self.client.post(f"/api/tasks/{int(task)}/cancel", {"reason": reason})
@@ -442,7 +453,7 @@ class AdminDesk:
         run.pid = os.getpid()
         store = RunStore(self.directory / "runs")
         claude = dataclasses.replace(self.config.claude, budget_usd=budget)
-        effort = role.effort or model.effort or self.config.agent.effort
+        effort = role.effort or model.effort
         try:
             ClaudeSession(claude, model, effort, options).execute(run, store)
         except Exception as e:  # noqa: BLE001  a failed wake must not stop the hub

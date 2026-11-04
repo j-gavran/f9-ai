@@ -26,7 +26,8 @@ CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS actors (
     name TEXT PRIMARY KEY, rank TEXT NOT NULL, role TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '',
     token TEXT UNIQUE NOT NULL, status TEXT NOT NULL DEFAULT 'active', created REAL NOT NULL, expires REAL,
-    task INTEGER, seen_message INTEGER NOT NULL DEFAULT 0, seen_post INTEGER NOT NULL DEFAULT 0, until REAL
+    task INTEGER, seen_message INTEGER NOT NULL DEFAULT 0, seen_post INTEGER NOT NULL DEFAULT 0, until REAL,
+    models TEXT NOT NULL DEFAULT '[]', effort TEXT
 );
 CREATE TABLE IF NOT EXISTS posts (
     id INTEGER PRIMARY KEY, author TEXT NOT NULL, type TEXT NOT NULL, title TEXT NOT NULL,
@@ -83,7 +84,7 @@ def _row(row: sqlite3.Row | None) -> dict[str, Any] | None:
     if row is None:
         return None
     data = dict(row)
-    for key in ("refs", "disputes", "calls"):
+    for key in ("refs", "disputes", "calls", "models"):
         if isinstance(data.get(key), str):  # JSON lists; `calls` is also the count of calls in the meters
             data[key] = json.loads(data[key])
     return data
@@ -162,14 +163,24 @@ class Board:
 
     # Actors: everyone who may call the hub, with their token.
 
-    def add_actor(self, name: str, rank: str, role: str = "", model: str = "", expires: float | None = None) -> str:
-        """Register `name` and return its new token."""
+    def add_actor(
+        self,
+        name: str,
+        rank: str,
+        role: str = "",
+        model: str = "",
+        expires: float | None = None,
+        models: list[str] | None = None,
+        effort: str | None = None,
+    ) -> str:
+        """Register `name`, with its own models and effort if it has any, and return its new token."""
         token = secrets.token_urlsafe(24)
         with self._write() as db:
             try:
                 db.execute(
-                    "INSERT INTO actors (name, rank, role, model, token, created, expires) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    (name, rank, role, model, token, time.time(), expires),
+                    "INSERT INTO actors (name, rank, role, model, token, created, expires, models, effort)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (name, rank, role, model, token, time.time(), expires, json.dumps(models or []), effort),
                 )
             except sqlite3.IntegrityError as e:
                 raise BoardError(f"An actor called {name} already exists.") from e
@@ -178,7 +189,8 @@ class Board:
     def actor(self, name: str) -> dict[str, Any] | None:
         """Return the actor called `name`, without its token."""
         return self._one(
-            "SELECT name, rank, role, model, status, created, expires, task FROM actors WHERE name = ?", name
+            "SELECT name, rank, role, model, models, effort, status, created, expires, task FROM actors WHERE name = ?",
+            name,
         )
 
     def token(self, name: str) -> str:
@@ -235,7 +247,9 @@ class Board:
     def actors(self) -> list[dict[str, Any]]:
         """Return every actor but the viewer, without tokens."""
         return self._all(
-            "SELECT name, rank, role, model, status, created, expires, task FROM actors WHERE rank != 'viewer' ORDER BY created"
+            "SELECT name, rank, role, model, models, effort, status, created, expires, task FROM actors"
+            " WHERE rank != 'viewer'"
+            " ORDER BY created, rowid"
         )
 
     def set_status(self, name: str, status: str, until: float | None = None) -> None:
@@ -426,6 +440,15 @@ class Board:
                 (title, detail, role, priority, status, assignee, created_by, parent, subforum, now, now, kind, post),
             )
         return int(cursor.lastrowid or 0)
+
+    def busy_times(self) -> dict[str, float]:
+        """Return when each agent's latest task last changed, roughly when it became idle."""
+        times = {}
+        for row in self._all(
+            "SELECT assignee, MAX(updated) AS updated FROM tasks WHERE assignee IS NOT NULL GROUP BY assignee"
+        ):
+            times[str(row["assignee"])] = float(row["updated"])
+        return times
 
     def get_task(self, task_id: int) -> dict[str, Any] | None:
         """Return task `task_id`."""

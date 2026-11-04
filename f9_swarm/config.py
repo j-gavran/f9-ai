@@ -9,17 +9,17 @@ from typing import Any
 import yaml
 
 from f9_swarm.agents.agent import AgentConfig
-from f9_swarm.agents.claude import ClaudeConfig, ClaudeModel
+from f9_swarm.agents.claude import EFFORTS, ClaudeConfig, ClaudeModel
 from f9_swarm.agents.tools import ToolsConfig
-from f9_swarm.compute.hosts import Host, HostConfig, LocalModel, ServerConfig
+from f9_swarm.compute.hosts import LOCAL_EFFORTS, Host, HostConfig, LocalModel, ServerConfig
 from f9_swarm.swarm.lifecycle import SwarmConfig
 from f9_swarm.swarm.powers import PowersConfig
-from f9_swarm.swarm.roles import RoleConfig
+from f9_swarm.swarm.roles import CrewAgent, RoleConfig
 from f9_swarm.web.monitor import MonitorConfig
 
 DEFAULT_PATH = Path(__file__).resolve().parents[1] / "config.yaml"
 TOP_LEVEL_KEYS = {
-    "server", "ssh", "models", "hosts", "agent", "tools", "claude", "monitor", "swarm", "powers", "roles", "state_dir",
+    "server", "ssh", "models", "hosts", "agent", "tools", "claude", "monitor", "swarm", "powers", "crew", "state_dir",
 }  # fmt: skip
 DEFAULT_STATE_DIR = "~/.local/state/f9-swarm"  # per user, the config may be shared
 DEFAULT_SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "GSSAPIAuthentication=yes", "-o", "ConnectTimeout=10"]
@@ -41,7 +41,9 @@ class Config:
     monitor: MonitorConfig
     swarm: SwarmConfig
     powers: PowersConfig
-    roles: dict[str, RoleConfig]
+    roles: dict[str, RoleConfig]  # from the crew file
+    agents: list[CrewAgent]  # the crew a swarm starts with
+    crew_file: Path | None
     state_dir: Path
 
     def model(self, name: str) -> Model:
@@ -125,8 +127,59 @@ def _models(data: dict[str, Any], hosts: list[HostConfig]) -> dict[str, Model]:
     return models
 
 
-def load_config(path: Path) -> Config:
-    """Read and validate the config at `path`."""
+def check_effort(effort: str | None, names: list[str], models: dict[str, Model], where: str) -> None:
+    """Raise unless every model of `names` takes `effort`: Claude ones any of `EFFORTS`, local ones fewer."""
+    if effort is None:
+        return
+    for name in names:
+        allowed = EFFORTS if isinstance(models[name], ClaudeModel) else LOCAL_EFFORTS
+        if effort not in allowed:
+            raise ValueError(f"{where}.effort '{effort}' does not suit {name}, which takes {', '.join(allowed)}.")
+
+
+def load_crew(path: Path, models: dict[str, Model]) -> tuple[dict[str, RoleConfig], list[CrewAgent]]:
+    """Read and validate the crew file at `path`: its roles, and its agents by name."""
+    data = _mapping(yaml.safe_load(path.read_text()), str(path))
+    unknown = sorted(set(data) - {"roles", "agents"})
+    if unknown:
+        raise ValueError(f"Unknown key(s) {', '.join(unknown)} at the top of the crew file {path}.")
+    roles = {}
+    for name, entry in _mapping(data.get("roles"), "roles").items():
+        role = _build(RoleConfig, {**_mapping(entry, f"roles.{name}"), "name": name}, f"roles.{name}")
+        for model in role.models:
+            if model not in models:
+                raise ValueError(f"roles.{name}.models names {model}, which is not in models.")
+            if role.kind in ("admin", "helper") and not isinstance(models[model], ClaudeModel):
+                raise ValueError(f"roles.{name} runs on Claude models only, and {model} is not one.")
+        check_effort(role.effort, role.models, models, f"roles.{name}")
+        roles[str(name)] = role
+    admins = [role.name for role in roles.values() if role.kind == "admin"]
+    if len(admins) > 1:
+        raise ValueError(f"Only one role is the Admin, not {', '.join(admins)}.")
+    entries = data.get("agents") or []
+    if not isinstance(entries, list):
+        raise ValueError(f"agents must be a list of agents, each with a name and a role, got {entries!r}.")
+    agents: list[CrewAgent] = []
+    for index, entry in enumerate(entries):
+        agent = _build(CrewAgent, _mapping(entry, f"agents[{index}]"), f"agents[{index}]")
+        if agent.role not in roles:
+            raise ValueError(f"Agent {agent.name} plays {agent.role}, which is not in roles.")
+        if roles[agent.role].kind in ("admin", "helper"):
+            raise ValueError(
+                f"Agent {agent.name} plays {agent.role}: the Admin and the helpers are no agents of the crew."
+            )
+        for model in agent.models:
+            if model not in models:
+                raise ValueError(f"Agent {agent.name} names model {model}, which is not in models.")
+        check_effort(agent.effort, agent.models or roles[agent.role].models, models, f"agents.{agent.name}")
+        if any(other.name == agent.name for other in agents):
+            raise ValueError(f"Two agents are called {agent.name}.")
+        agents.append(agent)
+    return roles, agents
+
+
+def load_config(path: Path, crew: Path | None = None) -> Config:
+    """Read and validate the config at `path`, with its crew file, or with `crew` instead."""
     data = _mapping(yaml.safe_load(path.read_text()), str(path))
     unknown = sorted(set(data) - TOP_LEVEL_KEYS)
     if unknown:
@@ -167,25 +220,14 @@ def load_config(path: Path) -> Config:
     for name in swarm.skip_hosts:
         if name not in names:
             raise ValueError(f"swarm.skip_hosts names {name}, which is not in hosts.")
-    roles = {}
-    for name, entry in _mapping(data.get("roles"), "roles").items():
-        role = _build(RoleConfig, {**_mapping(entry, f"roles.{name}"), "name": name}, f"roles.{name}")
-        for model in role.models:
-            if model not in models:
-                raise ValueError(f"roles.{name}.models names {model}, which is not in models.")
-        roles[str(name)] = role
-    admins = [role.name for role in roles.values() if role.kind == "admin"]
-    if len(admins) > 1:
-        raise ValueError(f"Only one role is the Admin, not {', '.join(admins)}.")
-    for role in roles.values():
-        for model in role.models:
-            if role.kind in ("admin", "helper") and not isinstance(models[model], ClaudeModel):
-                raise ValueError(f"roles.{role.name} runs on Claude models only, and {model} is not one.")
-    for name in swarm.roster:
-        if name not in roles:
-            raise ValueError(f"swarm.roster names {name}, which is not in roles.")
-        if roles[name].kind in ("admin", "helper"):
-            raise ValueError(f"swarm.roster names {name}: the Admin and the helpers are not agents of the crew.")
+    if crew is None and data.get("crew"):
+        crew = Path(str(data["crew"])).expanduser()
+        if not crew.is_absolute():
+            crew = path.resolve().parent / crew
+    roles: dict[str, RoleConfig] = {}
+    agents: list[CrewAgent] = []
+    if crew is not None:
+        roles, agents = load_crew(crew, models)
     return Config(
         hosts=hosts,
         models=models,
@@ -197,5 +239,7 @@ def load_config(path: Path) -> Config:
         swarm=swarm,
         powers=_build(PowersConfig, _mapping(data.get("powers"), "powers"), "powers"),
         roles=roles,
+        agents=agents,
+        crew_file=crew,
         state_dir=state_dir,
     )

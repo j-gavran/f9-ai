@@ -39,8 +39,14 @@ def config_file(tmp_path: Path) -> Callable[..., Path]:
     """Return a function that writes the base config, with top-level keys replaced, and returns its path."""
 
     def write(**changes: object) -> Path:
+        """Write the config, and `roles` and `agents` to its crew file."""
+        crew = {key: changes.pop(key) for key in ("roles", "agents") if key in changes}
+        data: dict[str, Any] = {**BASE, "state_dir": str(tmp_path / "state"), **changes}
+        if crew:
+            (tmp_path / "crew.yaml").write_text(yaml.safe_dump(crew, sort_keys=False))
+            data["crew"] = "crew.yaml"
         path = tmp_path / "config.yaml"
-        path.write_text(yaml.safe_dump({**BASE, "state_dir": str(tmp_path / "state"), **changes}, sort_keys=False))
+        path.write_text(yaml.safe_dump(data, sort_keys=False))
         return path
 
     return write

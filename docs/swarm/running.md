@@ -4,9 +4,10 @@ A swarm belongs to one user and one session. Only one swarm runs at a time for t
 a swarm takes every GPU of its layout.
 
 !!! note "What works today"
-    The hub, the board, the website, the meters and the caps work, and so do the members (workers, reviewers,
-    the scribe) and the local staff, see [Agents and tasks](members.md). The Admin is a Claude session the hub
-    wakes when a decision waits, or you. The Haiku staff come next, see the [roadmap](roadmap.md).
+    The hub, the board, the website, the meters and the caps work, and so do the crew (staff, workers,
+    reviewers, the scribe, see [Agents and tasks](members.md)), the helpers, and the Admin: a Claude session
+    the hub wakes when a decision waits, or you. Reputation and audits come next, see the
+    [roadmap](roadmap.md).
 
 ## Start
 
@@ -15,8 +16,15 @@ f9-swarm start -C ~/my/analysis "Find why the validation loss goes NaN after epo
 ```
 
 `start` checks that no swarm holds the GPUs, makes the swarm's directory, starts its hub, pins the goal on
-the board and prints the board's URL. `--budget-usd` and `--gpu-hours` set the caps of the session; the
-defaults are in [`swarm`](../start/config.md#swarm).
+the board and prints the board's URL. The agents are those of the [crew file](../start/config.md#the-crew-file),
+or of the one `--crew` names. `--budget-usd` and `--gpu-hours` set the caps of the session; the defaults are
+in [`swarm`](../start/config.md#swarm).
+
+### On Claude alone
+
+`start --claude-only` runs every agent on its Claude models: no GPU, so the swarm holds no lease and other
+people's runs go on. Every agent needs a Claude model, as the shipped crew's roles end with one. Reviews then
+go to the same model family, as there is no other.
 
 ## Watch
 
@@ -79,6 +87,24 @@ the next wake would read it, and the last wake with its transcript.
 A wake costs real money, metered as the `admin` tier. Each one may spend at most `claude.budget_usd`, and
 never more than what is left of the session's dollar cap. At the cap the Admin does not wake: raising the
 cap is your decision.
+
+## The helpers
+
+The helpers are the Haiku staff: single-shot calls of the hub to the first model of the `helper` role, with
+no tools. A conclusion a reviewer challenged, or flagged because it could not judge it, goes to them before
+the Admin. The hub puts the case together (the conclusion, what it cites, its reviews) and asks up to
+`helper_batch` cases in one call, within `helper_per_hour`. The helper's opinion goes on the conclusion's
+thread as a review, and the case on to the Admin: as a conclusion that holds or fails, or, when the helper
+cannot judge it, as a dispute that wakes the Admin at once. A case no helper answered within
+`helper_wait_minutes` reaches the Admin as it is. Helpers never accept or reject a conclusion. Their calls
+are metered as the `helper` tier; a case costs about a tenth of a cent.
+
+## Phases and progress
+
+The swarm runs **wide**, with every worker, while it explores, and **narrow**, with `swarm.narrow_workers`
+work tasks at once, while it converges and reviews. The Admin, or you with `f9-swarm phase`, decides when
+it changes. When no conclusion was accepted for `stall_hours`, the hub asks the Admin to stop the swarm or
+change its course; a stop is always the Admin's decision, never automatic.
 
 ## Stop
 

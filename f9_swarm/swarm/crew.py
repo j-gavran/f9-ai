@@ -14,10 +14,10 @@ from typing import Any
 
 from f9_swarm.agents.claude import ClaudeModel
 from f9_swarm.compute.hosts import LocalModel
-from f9_swarm.config import Config
+from f9_swarm.config import Config, check_effort
 from f9_swarm.swarm.board import Board, BoardError
 from f9_swarm.swarm.powers import Actor, Forbidden
-from f9_swarm.swarm.roles import RoleConfig, slots
+from f9_swarm.swarm.roles import CrewAgent, RoleConfig, slots
 
 LOOP_WARN = 3  # the same tool call this many times in a row earns a warning
 LOOP_STOP = 5  # and this many ends the task
@@ -49,7 +49,7 @@ class Crew:
         self._last: dict[int, tuple[int, int, int, float]] = {}  # per task: tokens and dollars at the last heartbeat
         (directory / "logs").mkdir(exist_ok=True)
 
-    # The roster.
+    # The crew.
 
     def role_of(self, name: str) -> RoleConfig:
         """Return the role of agent `name`."""
@@ -58,22 +58,40 @@ class Crew:
             raise BoardError(f"{name} has no role of this swarm.")
         return self.config.roles[actor["role"]]
 
-    def spawn(self, role: str, count: int) -> list[str]:
-        """Add `count` agents of `role` and return their names."""
+    def enlist(self, agent: CrewAgent) -> None:
+        """Add an agent of the crew file."""
+        role = self.config.roles[agent.role]
+        model = (agent.models or role.models)[0]
+        self.board.add_actor(
+            agent.name, role.rank, role=agent.role, model=model, models=agent.models, effort=agent.effort
+        )
+
+    def spawn(self, role: str, count: int, model: str | None = None, effort: str | None = None) -> list[str]:
+        """Add `count` agents of `role`, on `model` and at `effort` if given, else as the role says; return their names."""
         if role not in self.config.roles:
             raise BoardError(f"Role {role} is not one of {', '.join(self.config.roles) or 'the configured roles'}.")
         config = self.config.roles[role]
         if config.kind in ("admin", "helper"):
             raise BoardError(f"Role {role} is the Admin's or a helper's: they are not agents of the crew.")
-        existing = 0
+        if model is not None and model not in self.config.models:
+            raise BoardError(f"There is no model {model}.")
+        try:
+            check_effort(effort, [model] if model else config.models, self.config.models, f"The new {role}")
+        except ValueError as e:
+            raise BoardError(str(e)) from e
+        taken = set()
         for actor in self.board.actors():
-            if actor["role"] == role:
-                existing += 1
-        names = []
-        for number in range(existing + 1, existing + count + 1):
+            taken.add(actor["name"])
+        names: list[str] = []
+        number = 0
+        while len(names) < count:
+            number += 1
             name = f"{role}-{number}"
-            self.board.add_actor(name, config.rank, role=role, model=config.models[0])
-            names.append(name)
+            if name not in taken:
+                own = [model] if model else []
+                first = model or config.models[0]
+                self.board.add_actor(name, config.rank, role=role, model=first, models=own, effort=effort)
+                names.append(name)
         return names
 
     def recover(self) -> None:
@@ -119,33 +137,63 @@ class Crew:
                 count += 1
         return count
 
-    def usable(self, role: RoleConfig) -> list[str]:
-        """Return the models `role` may use in this swarm: Claude ones only with a fallback, only them on Claude alone."""
-        names = []
-        for name in role.models:
-            claude = isinstance(self.config.models[name], ClaudeModel)
-            if self.board.get("claude_only") and not claude:
-                continue
-            if claude and not (self.settings.claude_fallback or self.board.get("claude_only")):
-                continue
-            names.append(name)
-        return names
+    def models_of(self, actor: dict[str, Any]) -> list[str]:
+        """Return the models of agent `actor`: its own, else those of its role."""
+        return list(actor["models"]) or self.config.roles[actor["role"]].models
 
-    def choose_model(self, role: RoleConfig, avoid_family: str | None) -> str | None:
-        """Return the first usable model of `role` with a free slot that is not of `avoid_family`, or None.
+    def usable(self, names: list[str]) -> list[str]:
+        """Return the models of `names` an agent may use in this swarm.
 
-        When the role has no usable model of another family, as on Claude alone, a review goes to the same
-        family rather than nowhere.
+        On Claude alone, only the Claude ones. An agent of Claude models alone uses them; one with local models
+        falls back to its Claude ones only when `claude_fallback` allows it.
         """
-        usable = self.usable(role)
-        if all(self.config.models[name].family == avoid_family for name in usable):
-            avoid_family = None
-        for name in usable:
+        claude = [name for name in names if isinstance(self.config.models[name], ClaudeModel)]
+        if self.board.get("claude_only") or len(claude) == len(names):
+            return claude
+        if self.settings.claude_fallback:
+            return list(names)
+        return [name for name in names if name not in claude]
+
+    def choose_model(self, names: list[str], avoid_family: str | None) -> str | None:
+        """Return the first usable model of `names` with a free slot that is not of `avoid_family`, or None."""
+        for name in self.usable(names):
             model = self.config.models[name]
             if model.family == avoid_family:
                 continue  # models of one family do not review each other
             if isinstance(model, ClaudeModel) or self.running(name) < self.capacity(model):
                 return name
+        return None
+
+    def idle(self, role: str) -> list[dict[str, Any]]:
+        """Return the idle agents of `role` that may work, in the order of the crew."""
+        found = []
+        for actor in self.board.actors():
+            if actor["role"] == role and actor["status"] in ("active", "probation") and actor["task"] is None:
+                found.append(actor)
+        return found
+
+    def pick(self, role: RoleConfig, avoid_family: str | None, busy: set[str]) -> tuple[str, str] | None:
+        """Return the agent of `role` idle the longest whose model can take a task now, and that model.
+
+        Every agent of the crew works, whatever its model: a local one needs a free slot, a Claude one none.
+        When no agent of the role has a usable model of another family, as on Claude alone, a review goes to the
+        same family rather than nowhere.
+        """
+        families = set()
+        for actor in self.board.actors():
+            if actor["role"] == role.name:
+                for name in self.usable(self.models_of(actor)):
+                    families.add(self.config.models[name].family)
+        if families <= {avoid_family}:
+            avoid_family = None
+        last = self.board.busy_times()
+        # Never busy first, in the order of the crew; then the one idle the longest. The sort keeps ties in order.
+        for actor in sorted(self.idle(role.name), key=lambda actor: last.get(actor["name"], 0.0)):
+            if actor["name"] in busy:
+                continue
+            model = self.choose_model(self.models_of(actor), avoid_family)
+            if model is not None:
+                return str(actor["name"]), model
         return None
 
     def family_of_author(self, task: dict[str, Any]) -> str | None:
@@ -207,7 +255,7 @@ class Crew:
         if time.time() - float(self.board.get("last_dispatch", "0")) < DISPATCH_EVERY:
             return
         work = self.role_of_kind("work")
-        if work is None or self.idle_agent(work.name, set()) is None:
+        if work is None or not self.idle(work.name):
             return
         self.dispatch("Propose the next tasks toward the goal")
 
@@ -241,29 +289,30 @@ class Crew:
             role = self.role_for(task)
             if role is None:
                 continue
-            if task["kind"] == "work" and self.board.get("phase") == "narrow":
-                if working >= self.settings.narrow_workers:
-                    continue  # the narrow phase runs few work tasks, while the swarm converges and reviews
-                working += 1
-            agent = task["assignee"] if task["status"] == "assigned" else self.idle_agent(role.name, busy)
-            if agent is None or agent in busy:
+            if (
+                task["kind"] == "work"
+                and self.board.get("phase") == "narrow"
+                and working >= self.settings.narrow_workers
+            ):
+                continue  # the narrow phase runs few work tasks, while the swarm converges and reviews
+            family = self.family_of_author(task)
+            choice = None
+            if task["status"] == "assigned":
+                actor = self.board.actor(task["assignee"])
+                if actor is not None and actor["task"] is None and actor["name"] not in busy:
+                    model = self.choose_model(self.models_of(actor), family)
+                    choice = (str(actor["name"]), model) if model is not None else None
+            else:
+                choice = self.pick(role, family, busy)
+            if choice is None:
                 continue
-            model = self.choose_model(role, self.family_of_author(task))
-            if model is None:
-                continue
+            agent, model = choice
             busy.add(agent)
+            if task["kind"] == "work":
+                working += 1
             self.start(task, agent, model)
             started.append(task["id"])
         return started
-
-    def idle_agent(self, role: str, busy: set[str]) -> str | None:
-        """Return an idle agent of `role` that may work, or None."""
-        for actor in self.board.actors():
-            if actor["role"] != role or actor["status"] not in ("active", "probation") or actor["name"] in busy:
-                continue
-            if actor["task"] is None:
-                return str(actor["name"])
-        return None
 
     def start(self, task: dict[str, Any], agent: str, model: str) -> None:
         """Start the process of `agent` on `task` with `model`."""

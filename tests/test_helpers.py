@@ -52,7 +52,7 @@ def make_hub(config_file, tmp_path, command, roles=ROLES, claude_only=False, **s
         swarm={"dir": str(tmp_path / "swarms"), "helper_per_hour": 2, "helper_wait_minutes": 30, **swarm},
     )
     config = load_config(path)
-    directory = lifecycle.create(config.swarm, "Find the NaN", tmp_path, 1.0, 10.0, roster={}, claude_only=claude_only)
+    directory = lifecycle.create(config.swarm, "Find the NaN", tmp_path, 1.0, 10.0, claude_only=claude_only)
     hub = Hub(config, directory, path)
     hub.board.set("status", "running")
     hub.set_goal(ADMIN, "Find the NaN")

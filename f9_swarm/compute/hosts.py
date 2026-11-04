@@ -80,6 +80,9 @@ class ServerConfig:
                 raise ValueError(f"server.{name} must be positive, got {getattr(self, name)}.")
 
 
+LOCAL_EFFORTS = ("low", "medium", "high")  # what the chat templates of local models take
+
+
 @dataclass
 class LocalModel:
     """A model served by llama.cpp on the GPU hosts, from the `models` section of the config."""
@@ -94,6 +97,7 @@ class LocalModel:
     vram_mib: int = 0  # GPU memory the server takes, 0 when it needs the GPU to itself
     # Sent to the chat template with every request, with {effort} filled in, such as the switch for thinking.
     template_kwargs: dict[str, Any] = field(default_factory=dict)
+    effort: str | None = None  # its default reasoning effort, for a template that reads one; else None
     backend: str = "local"
 
     def __post_init__(self) -> None:
@@ -117,6 +121,9 @@ class LocalModel:
             raise ValueError(f"models.{self.name}.kind '{self.kind}' is not one of {', '.join(KINDS)}.")
         if self.vram_mib < 0:
             raise ValueError(f"models.{self.name}.vram_mib must not be negative.")
+        self.effort = None if self.effort is None else str(self.effort)
+        if self.effort is not None and self.effort not in LOCAL_EFFORTS:
+            raise ValueError(f"models.{self.name}.effort '{self.effort}' is not one of {', '.join(LOCAL_EFFORTS)}.")
 
     def chat_template_kwargs(self, effort: str | None) -> dict[str, Any]:
         """Return `template_kwargs` with `{effort}` filled in, leaving out the ones that need an effort when none is set."""

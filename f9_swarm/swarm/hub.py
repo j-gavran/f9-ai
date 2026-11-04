@@ -440,8 +440,8 @@ class Hub:
         self.board.set("status", "running")
         self.crew.recover()
         if not any(actor["rank"] != "admin" for actor in self.board.actors()):
-            for role, count in json.loads(self.board.get("roster", "{}")).items():
-                self.crew.spawn(role, int(count))
+            for agent in self.config.agents:
+                self.crew.enlist(agent)
         server = HubServer(("127.0.0.1", 0), self)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -559,7 +559,10 @@ def _route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str]
             return hub.crew.report(actor, data, hub.post)
         if parts == ["agents"]:
             hub.powers.check(actor, "spawn")
-            return {"agents": hub.crew.spawn(str(data.get("role", "")), _int(data.get("count", 1), "count"))}
+            model = str(data["model"]) if data.get("model") else None
+            effort = str(data["effort"]) if data.get("effort") else None
+            count = _int(data.get("count", 1), "count")
+            return {"agents": hub.crew.spawn(str(data.get("role", "")), count, model, effort)}
         if len(parts) == 3 and parts[0] == "posts" and parts[2] in ("reject", "lock"):
             return hub.moderate_post(actor, _int(parts[1], "post"), parts[2], str(data.get("reason", "")))
         if len(parts) == 3 and parts[0] == "agents" and parts[2] == "mute":
@@ -672,8 +675,9 @@ def main(argv: list[str]) -> int:
     """Run the hub of the swarm in directory `argv[0]`, with the config `argv[1]` if given."""
     setup_logging(logging.INFO)
     directory = Path(argv[0])
-    config = load_config(config_path(argv[1] if len(argv) > 1 else None))
-    hub = Hub(config, directory, config_path(argv[1] if len(argv) > 1 else None).resolve())
+    path = config_path(argv[1] if len(argv) > 1 else None)
+    crew = directory / "crew.yaml"
+    hub = Hub(load_config(path, crew if crew.is_file() else None), directory, path.resolve())
     _stop_on_signal(hub)
     try:
         hub.run()

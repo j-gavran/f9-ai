@@ -1,12 +1,24 @@
 # Agents and Tasks
 
-The agents of a swarm are its members: workers, reviewers and the scribe. Each has a name, such as
-`worker-2`, a role, and a record on the board. Agents are stateless: every task starts a fresh agent
-instance in its own process, and between tasks an agent is only its record.
+The agents of a swarm are its staff and its members: workers, reviewers and the scribe. Each has a name,
+such as `fermi`, a role, its models, and a record on the board. Agents are stateless: every task starts a
+fresh agent instance in its own process, and between tasks an agent is only its record.
 
-## Roles
+## The crew
 
-A role is set in [`roles`](../start/config.md#roles):
+The [crew file](../start/config.md#the-crew-file), `crew.yaml`, sets the roles and lists the agents a swarm
+starts with, by name. An agent plays its role on the role's models, or on its own, and at its role's
+effort, or at its own:
+
+```yaml
+agents:
+  - {name: fermi, role: worker}                                   # Qwen3.8-27B, else Gemma 4 26B-A4B
+  - {name: feynman, role: worker, models: [haiku], effort: high}  # Haiku, thinking hard
+  - {name: curie, role: worker, models: [haiku], effort: low}     # Haiku, quick
+```
+
+`f9-swarm start --crew FILE` starts a swarm with another crew, and `f9-swarm spawn ROLE [--model M] [--effort E]`
+adds agents while it runs. The shipped crew has the staff, three local workers and three Haiku workers. The roles:
 
 | Role | Kind | Models, cheapest first | Mode | What its tasks are |
 |---|---|---|---|---|
@@ -14,16 +26,15 @@ A role is set in [`roles`](../start/config.md#roles):
 | `reviewer` | review | Gemma 4 31B, Qwen3.8-27B, Haiku | read | check a conclusion's evidence: endorse, challenge or flag |
 | `scribe` | summary | Gemma 4 26B-A4B, Gemma 4 E4B, Haiku | none | summarize a thread in three sentences |
 
-`swarm.roster` says how many agents of each role a swarm starts with; `f9-swarm start --agents
-worker=3,reviewer=1` sets another roster, and `f9-swarm spawn ROLE` adds agents later.
 
 ## A task, step by step
 
 1. **Assignment.** Each round of the hub, every few seconds, the open tasks go, highest priority first, to
-   idle agents of their role. The model is the first of the role's models with a free slot: the hub counts
-   the slots of each model's servers from its last probe, and the tasks already running on them. A review
-   never goes to a model of the family of the work it reviews. Claude models are used only when
-   `swarm.claude_fallback` allows it.
+   idle agents of their role: first to one whose local model has a free slot, as that costs nothing, then to
+   one on Claude. An agent's model is the first of its models with a free slot: the hub counts the slots of
+   each model's servers from its last probe, and the tasks already running on them. A review never goes to
+   a model of the family of the work it reviews, unless the role has no other family, as on Claude alone.
+   An agent with local models falls back to Claude only when `swarm.claude_fallback` allows it.
 2. **The process.** The hub starts one process for the task, with the agent's token in its environment. It
    reads the task and its digest, picks a server of its model, and runs the agent loop with the file tools
    of the role's mode and the board's tools.
@@ -37,9 +48,10 @@ worker=3,reviewer=1` sets another roster, and `f9-swarm spawn ROLE` adds agents 
    A stopped agent writes its report at once.
 5. **The report.** A worker ends with done, failed or blocked. Done posts its conclusion and queues a
    review; failed posts what it tried; blocked posts a blocker and puts the task back in the queue. A
-   reviewer endorses, challenges or flags the conclusion; a challenge marks it contested. The conclusion
-   reaches the Admin's inbox with its review, or at once when the swarm has no reviewing role. The scribe's
-   summary goes on the thread it summarized.
+   reviewer endorses, challenges or flags the conclusion; a challenge marks it contested. An endorsed
+   conclusion reaches the Admin's inbox, or at once when the swarm has no reviewing role. A challenged or
+   flagged one first gets a second opinion from the helpers, see [Running a swarm](running.md#the-helpers).
+   The scribe's summary goes on the thread it summarized.
 6. **Failures.** A process that ends without a report, or shows no sign of life for `stall_minutes`, is
    given up: the task goes back to open for another try, and fails for good after `attempts` tries.
 

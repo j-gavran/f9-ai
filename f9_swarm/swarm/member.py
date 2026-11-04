@@ -138,8 +138,8 @@ def heartbeat(client: HubClient, task_id: int) -> Any:
     return beat
 
 
-def connect(config: Config, role: RoleConfig, model_name: str, run: Run, store: RunStore) -> ModelClient:
-    """Return a chat client of a server of `model_name`, chosen and started for `run`."""
+def connect(config: Config, model_name: str, effort: str | None, run: Run, store: RunStore) -> ModelClient:
+    """Return a chat client of a server of `model_name` at `effort`, chosen and started for `run`."""
     model = config.model(model_name)
     if not isinstance(model, LocalModel):
         raise RuntimeError(f"{model_name} is not a local model; Claude members are not supported yet.")
@@ -149,14 +149,13 @@ def connect(config: Config, role: RoleConfig, model_name: str, run: Run, store: 
             hosts.append(host)
     server = choose_server(hosts, model, run, store)
     agent = config.agent
-    effort = role.effort or agent.effort
-    return ModelClient(server, agent.max_tokens, effort, agent.temperature, agent.request_timeout)
+    return ModelClient(server, agent.max_tokens, effort, agent.request_timeout)
 
 
 def claude_session(
     config: Config,
-    role: RoleConfig,
     model: ClaudeModel,
+    effort: str | None,
     directory: Path,
     client: HubClient,
     task: dict[str, Any],
@@ -179,8 +178,6 @@ def claude_session(
     options = SessionOptions(
         instructions=prompt, mcp_config=config_file, mcp_tools=[f"mcp__swarm__{name}" for name in names]
     )
-    # The role's effort, else the model's, else the default of the agent section.
-    effort = role.effort or model.effort or config.agent.effort
     return ClaudeSession(config.claude, model, effort, options, before_turn=beat).execute(run, store)
 
 
@@ -220,10 +217,11 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
     settings = dataclasses.replace(config.agent, max_turns=role.max_turns, mode=role.mode)
     beat = heartbeat(client, task_id)
     model = config.model(model_name)
+    effort = agent["effort"] or role.effort or model.effort  # the agent's, else its role's, else the model's own
     if isinstance(model, ClaudeModel):
-        final = claude_session(config, role, model, directory, client, task, run, store, beat, prompt)
+        final = claude_session(config, model, effort, directory, client, task, run, store, beat, prompt)
     else:
-        chat = connect(config, role, model_name, run, store)
+        chat = connect(config, model_name, effort, run, store)
         final = Agent(run, chat, tools, store, settings, before_turn=beat).execute()
     # A Claude session reports through the MCP server of the board, and a cancelled task reports nothing.
     if tools.reported is None and client.get(f"/api/tasks/{task_id}")["status"] == "working":
@@ -253,7 +251,8 @@ def main(argv: list[str]) -> int:
     """Run one task: `argv` is the swarm directory, the task, the model and the config file."""
     setup_logging(logging.INFO)
     directory, task_id, model_name, config_file = Path(argv[0]), int(argv[1]), argv[2], Path(argv[3])
-    config = load_config(config_file)
+    crew = directory / "crew.yaml"
+    config = load_config(config_file, crew if crew.is_file() else None)  # the crew of this swarm
     port = int(json.loads((directory / "hub.json").read_text())["port"])
     client = HubClient(port, os.environ["F9_SWARM_TOKEN"])
     return work(config, directory, client, task_id, model_name)

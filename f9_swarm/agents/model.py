@@ -69,7 +69,6 @@ class ModelClient:
         server: Server,
         max_tokens: int,
         effort: str | None = None,
-        temperature: float | None = None,
         request_timeout: float = 1800.0,
     ) -> None:
         self.server = server
@@ -77,7 +76,6 @@ class ModelClient:
         self.request_timeout = request_timeout
         self._client: openai.OpenAI | None = None
         self.max_tokens = max_tokens
-        self.temperature = temperature
         # llama.cpp passes these through to the chat template, which may read the effort or a thinking switch.
         kwargs = server.model.chat_template_kwargs(effort)
         self.extra_body = {"chat_template_kwargs": kwargs} if kwargs else None
@@ -106,7 +104,6 @@ class ModelClient:
             messages=cast("list[ChatCompletionMessageParam]", messages),
             tools=cast("list[ChatCompletionToolParam]", tools) if tools else openai.omit,
             max_tokens=self.max_tokens,
-            temperature=self.temperature if self.temperature is not None else openai.omit,
             extra_body=self.extra_body,
             stream=True,
             stream_options={"include_usage": True},

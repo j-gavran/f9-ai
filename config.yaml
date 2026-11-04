@@ -24,8 +24,9 @@ ssh:
 # server command line is `binary` followed by `args`, with {model} (the file), {port} and {name} filled in.
 # `vram_mib` is the GPU memory its server takes, so two small servers can share a GPU; 0 means the server
 # needs the GPU to itself. `family` keeps models with the same blind spots from reviewing each other.
-# A Claude model runs as a headless Claude Code session; its prices, in dollars per million tokens,
-# are for the cost meter, and its `effort` is its default reasoning effort. A role's own `effort` wins.
+# A Claude model runs as a headless Claude Code session; its prices, in dollars per million tokens, are for
+# the cost meter. Every model sets its `effort`, its reasoning effort, explicitly: null where it has none. A
+# role's own `effort` wins over it, and `run --effort` over both.
 models:
   qwen-27b:
     family: qwen
@@ -41,6 +42,8 @@ models:
            --temp, "1.0", --top-p, "0.95", --top-k, "20", --min-p, "0.0",
            --reasoning-preserve, --chat-template-kwargs, '{"reasoning_effort":"high"}']
     template_kwargs: {reasoning_effort: "{effort}"}
+    effort: medium           # its reasoning effort, unless the role or `run --effort` sets one: low, medium
+                             # or high. medium is much faster than high for routine tasks
   gemma-31b:
     family: gemma
     file: /ceph/grid/home/atlas/jang/local_llm/unsloth/gemma-4-31B-it-qat-GGUF/gemma-4-31B-it-qat-UD-Q4_K_XL.gguf
@@ -52,6 +55,8 @@ models:
            --cache-type-k, q8_0, --cache-type-v, q8_0,
            --temp, "1.0", --top-p, "0.95", --top-k, "64", --min-p, "0.0"]
     template_kwargs: {enable_thinking: true}
+    effort: null             # Gemma's chat template has no effort levels: it only thinks or not, and
+                             # template_kwargs turns thinking on
   gemma-26b:
     family: gemma
     file: /ceph/grid/home/atlas/jang/local_llm/google/gemma-4-26B-A4B-it-qat-q4_0-gguf/gemma-4-26B_q4_0-it.gguf
@@ -63,9 +68,12 @@ models:
            --cache-type-k, q8_0, --cache-type-v, q8_0,
            --temp, "1.0", --top-p, "0.95", --top-k, "64", --min-p, "0.0"]
     template_kwargs: {enable_thinking: true}
+    effort: null             # Gemma's chat template has no effort levels: it only thinks or not, and
+                             # template_kwargs turns thinking on
   qwen-embed:
     family: qwen
     kind: embedding
+    effort: null             # an embedding model does not reason
     file: /ceph/grid/home/atlas/jang/local_llm/Qwen/Qwen3-Embedding-0.6B-GGUF/Qwen3-Embedding-0.6B-Q8_0.gguf
     port: 8083
     hosts: [pc10, pc11, pc18]
@@ -83,6 +91,8 @@ models:
            --cache-type-k, q8_0, --cache-type-v, q8_0,
            --temp, "1.0", --top-p, "0.95", --top-k, "64", --min-p, "0.0"]
     template_kwargs: {enable_thinking: true}
+    effort: null             # Gemma's chat template has no effort levels: it only thinks or not, and
+                             # template_kwargs turns thinking on
   haiku:
     backend: claude
     family: claude
@@ -142,9 +152,6 @@ agent:
   mode: read                 # none, read, write or full
   max_turns: 40              # model turns per run, the monitor shows progress against it
   max_tokens: 32768          # output tokens per model turn
-  effort: medium             # reasoning effort (low, medium, high), for chat templates that read it and for
-                             # Claude; null leaves the default. medium is much faster for routine tasks
-  temperature: null          # null leaves the server default
   compact_at: 0.85           # trim old tool outputs when the context is this full
   request_timeout: 1800      # seconds, a request may queue behind others
 
@@ -185,7 +192,6 @@ swarm:
   body_chars: 1500           # and a body, citing other posts rather than repeating them
   refresh: 3                 # seconds between the hub's rounds, and between updates of the website
   meter_every: 60            # seconds between the hub's probes of the hosts, for the GPU meter
-  roster: {dispatcher: 1, inspector: 1, moderator: 1, clerk: 1, worker: 3, scribe: 1}   # agents per role at the start
   claude_fallback: false     # let a role fall back to its Claude models when no local slot is free
   stall_minutes: 20          # a task without a sign of life for this long has failed
   attempts: 2                # tries of a task before it fails for good
@@ -201,96 +207,8 @@ swarm:
   stall_hours: 2             # without a conclusion accepted for this long, the Admin decides: stop or continue
   narrow_workers: 1          # work tasks at once in the narrow phase, while the swarm converges and reviews
 
-# The roles of the swarm, the whole hierarchy: who plays each, which models, cheapest first, and what they
-# may do. A task goes to the first model of its role with a free slot, and a review never to a model of the
-# family of the work it reviews. `kind` is what the role does: the Admin, the helpers (Haiku staff), or the
-# tasks the crew gives to agents (dispatch, review, moderate, brief, work, summary). `rank` sets the powers,
-# `mode` the tools, as for `f9-swarm run`; agents that write work in their own git worktree. A task stops
-# when its budget of tokens (processed or generated, cache hits excluded) or minutes is spent.
-roles:
-  admin:                     # the Admin: a fresh Claude session for each wake, see swarm.admin_*
-    rank: admin
-    kind: admin
-    models: [opus, fable]    # routine wakes, then the high-stakes ones: a conclusion a reviewer challenged
-    # effort: high           # the effort of the role on any of its models; unset, each model's own effort
-  helper:                    # the Haiku staff: single-shot calls of the hub, see swarm.helper_*
-    rank: helper
-    kind: helper
-    models: [haiku, sonnet]  # routine cases, then the high-stakes ones
-  dispatcher:
-    rank: staff
-    kind: dispatch
-    models: [gemma-26b, qwen-27b, haiku]
-    mode: read
-    max_turns: 15
-    task_tokens: 30000
-    task_minutes: 10
-    prompt: >-
-      You turn the goal, or a plan the Admin approved, into tasks: small, with one goal and a check that says
-      when it is done. Read the board first; never repeat a task that exists or a conclusion that is accepted.
-  inspector:
-    rank: staff
-    kind: review
-    models: [gemma-31b, qwen-27b, haiku]
-    mode: read
-    max_turns: 20
-    task_tokens: 30000
-    task_minutes: 15
-    prompt: >-
-      You give every conclusion its first review: you check that what it cites exists and says what it
-      claims, and that its evidence supports the claim. Endorse only what you verified, challenge with what is
-      wrong, and flag what you cannot judge for a second opinion.
-  moderator:
-    rank: staff
-    kind: moderate
-    models: [gemma-26b, haiku]
-    mode: none
-    max_turns: 8
-    task_tokens: 15000
-    task_minutes: 5
-    prompt: >-
-      You keep the board useful: you look into what the hub flags about an agent (loops, spent budgets) and
-      decide, with a reason each time: nudge it, hide its noise, or mute it for a while.
-  clerk:
-    rank: staff
-    kind: brief
-    models: [gemma-26b, haiku]
-    mode: none
-    max_turns: 3
-    task_tokens: 15000
-    task_minutes: 5
-    effort: low
-    prompt: >-
-      You write the Admin's briefing: what changed since its last wake and what waits for a decision, with
-      post ids, most important first.
-  worker:
-    models: [qwen-27b, gemma-26b, haiku]
-    mode: full
-    max_turns: 40
-    task_tokens: 50000
-    task_minutes: 30
-    prompt: >-
-      You work on the goal: investigate, change code and run checks. Your conclusion states what you found or
-      changed, and the evidence: what you ran and what it showed.
-  reviewer:
-    kind: review
-    models: [gemma-31b, qwen-27b, haiku]
-    mode: read
-    max_turns: 20
-    task_tokens: 30000
-    task_minutes: 15
-    prompt: >-
-      You review conclusions in depth when the Inspector asks: you check the evidence, not the wording, and
-      rerun what you can.
-  scribe:
-    kind: summary
-    models: [gemma-26b, gemma-e4b, haiku]
-    mode: none
-    max_turns: 2
-    task_tokens: 8000
-    task_minutes: 5
-    effort: low
-    prompt: You summarize threads in at most three sentences, citing posts as #id.
+# The crew of a swarm, its roles and its agents, is in its own file. `f9-swarm start --crew` takes another.
+crew: crew.yaml
 
 # The powers of each rank, checked by the hub on every call. The Admin's own powers (the goal, the plan,
 # accepting conclusions, promotions and retirement, large reallocations, the final report) cannot be given.
