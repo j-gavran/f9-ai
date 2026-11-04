@@ -844,7 +844,8 @@ class Crew:
 
     def news(self, name: str, task: dict[str, Any]) -> list[str]:
         """Return what agent `name` has not heard yet, working on `task`: messages to it, posts that mention it,
-        answer it or build on its posts, and the posts and tasks of others closest to the topic of its task.
+        answer it or build on its posts, the Admin's guidance, and the posts and tasks of others closest to the
+        topic of its task. What came before the task started is in its digest.
         """
         messages, posts = self.board.unseen(name)
         lines = []
@@ -865,7 +866,11 @@ class Crew:
                 lines.append(f"[{post['author']} replied to your #{post['parent']} in #{post['id']}] {post['title']}")
             elif cited:
                 lines.append(f"[{post['author']} built on your #{cited[0]} in #{post['id']}] {post['title']}")
-            elif post["type"] not in ("action", "review"):
+            elif post["created"] < (task["started"] or 0.0) or post["type"] in ("action", "review", "goal"):
+                continue
+            elif post["type"] == "guidance" and post["author"] == "admin":
+                lines.append(f"[the Admin's guidance #{post['id']}] {post['title']}")
+            else:
                 close = 0
                 if (about is not None and post["thread"] == about["thread"]) or (
                     task["subforum"] and post["subforum"] == task["subforum"]

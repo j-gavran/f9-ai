@@ -1,4 +1,5 @@
 import json
+import time
 
 import pytest
 from test_crew import ROLES, STAFF, add_task, finish, make_swarm
@@ -55,9 +56,11 @@ def beat(hub, name, task):
 
 
 def test_a_working_agent_hears_what_concerns_it_and_its_topic(team):
+    me, other = Actor("worker-1", "member"), Actor("worker-2", "member")
+    team.post(other, {"type": "finding", "title": "The focal loss underflows somewhere"})  # in the digest, not news
+    time.sleep(0.01)
     task = add_task(team, "Find where the focal loss underflows")
     team.crew.schedule()
-    me, other = Actor("worker-1", "member"), Actor("worker-2", "member")
     mine = team.post(me, {"type": "finding", "title": "log of zero in the focal term"})
     assert beat(team, "worker-1", task) == []
     reply = team.post(other, {"type": "finding", "title": "Only in float16", "reply_to": mine})
@@ -81,6 +84,8 @@ def test_a_working_agent_hears_what_concerns_it_and_its_topic(team):
         f"[on your topic: #{near} [finding] The focal loss underflows at epoch 3 in float16 (by worker-2)]"
     ]
     assert beat(team, "worker-1", task) == []  # heard once
+    guidance = team.post(ADMIN, {"type": "guidance", "title": "Use float32 for the loss"})
+    assert beat(team, "worker-1", task) == [f"[the Admin's guidance #{guidance}] Use float32 for the loss"]
     for number in range(5):
         team.post(other, {"type": "finding", "title": f"The focal loss underflows on run {number}"})
     assert len(beat(team, "worker-1", task)) == 3  # the closest few per turn
