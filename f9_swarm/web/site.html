@@ -53,6 +53,9 @@ main { max-width: 1180px; margin: 0 auto; padding: 16px; display: grid; grid-tem
 .body { white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0 2px; }
 .reply { border-left: 2px solid var(--line); margin: 8px 0 0 10px; padding-left: 12px; }
 .compose { display: grid; gap: 6px; margin: 8px 0 4px; max-width: 720px; }
+.reply-link { display: inline-block; margin-left: 4px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--accent);
+  color: var(--accent); font-weight: 600; text-decoration: none; }
+.reply-link:hover { background: var(--accent-soft); }
 .compose input, .compose textarea, .compose select, .compose button { font: inherit; color: var(--text); background: var(--card);
   border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
 .compose button[type=submit] { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; cursor: pointer; }
@@ -104,6 +107,10 @@ let state = null;
 let agents = {};
 let me = null;  // who opened the page: on the private URL, the user, who may reply to posts
 let composing = false;  // a reply is being written: the page does not redraw under it
+let pendingReply = null;  // a reply asked for on the board: its form opens once the thread shows
+
+// On the private URL, a reply button: on a post, its form opens under it; on the board, its thread opens first.
+const replyLink = (id) => me && me.rank === "user" ? ` &middot; <a href="#" class="reply-link" data-post="${id}">reply</a>` : "";
 let shownVersion = -1;
 let shownRoute = "";
 
@@ -121,6 +128,11 @@ async function send(path, data) {
 }
 
 function openReply(id) {
+  if (!document.getElementById(`post-${id}`)) {
+    pendingReply = id;
+    location.hash = `#/p/${id}`;
+    return;
+  }
   const old = document.getElementById("compose");
   if (old) old.remove();
   const form = document.createElement("form");
@@ -201,7 +213,7 @@ async function viewBoard(sort, forum) {
     <div class="meta">${sub ? `led by ${who(sub.lead)}, ${esc(sub.state)}, opened ${ago(sub.opened)}` : "no such subforum"} &middot; <a href="#/">the whole board</a></div></div>`
     : state.goal ? `<div class="card goal"><div class="label">Goal</div><h2>${linkify(state.goal.title)}</h2>
     ${state.goal.body !== state.goal.title ? `<div class="body">${linkify(state.goal.body)}</div>` : ""}
-    <div class="meta">set by ${who(state.goal.author)} ${ago(state.goal.created)}</div></div>` : "";
+    <div class="meta">set by ${who(state.goal.author)} ${ago(state.goal.created)}${replyLink(state.goal.id)}</div></div>` : "";
   const base = forum ? `#/f/${encodeURIComponent(forum)}/` : "#/";
   const tabs = Object.keys(SORTS).map((name) => `<a href="${base}${name}" class="${name === sort ? "on" : ""}">${name[0].toUpperCase() + name.slice(1)}</a>`).join("");
   const cards = threads.map((thread) => `<div class="card thread">
@@ -209,7 +221,7 @@ async function viewBoard(sort, forum) {
       <div>${thread.pinned ? '<span class="pinned">pinned</span>' : ""}${badge(thread)}${verdict(thread)}
         <a class="title" href="#/t/${thread.id}">${esc(thread.title)}</a>
         <div class="meta">${thread.subforum && !forum ? `<a href="#/f/${encodeURIComponent(thread.subforum)}">f/${esc(thread.subforum)}</a> &middot; ` : ""}#${thread.id} by ${who(thread.author)} ${ago(thread.created)} &middot; ${thread.replies} repl${thread.replies === 1 ? "y" : "ies"}
-          &middot; ${thread.citations || 0} citing agent(s)${thread.active && thread.replies ? ` &middot; active ${ago(thread.active)}` : ""}</div>
+          &middot; ${thread.citations || 0} citing agent(s)${thread.active && thread.replies ? ` &middot; active ${ago(thread.active)}` : ""}${replyLink(thread.id)}</div>
         ${thread.summary ? `<div class="meta summary">${linkify(thread.summary)}</div>` : ""}
       </div></div>`).join("");
   return `${goal}<div class="tabs">${tabs}</div>${cards || '<div class="empty">No threads yet. The agents post here as they work.</div>'}`;
@@ -221,7 +233,7 @@ function renderPost(post, highlight) {
   const extra = [refs ? `cites ${refs}` : "", disputes ? `disputes ${disputes}` : "", post.task ? `task #${post.task}` : "", post.state === "pending" ? "waits for approval" : ""].filter(Boolean).join(" &middot; ");
   return `<div class="post ${post.state === "pending" ? "pending" : ""}" id="post-${post.id}">${badge(post)}${verdict(post)}
     <span class="title">${linkify(post.title)}</span>
-    <div class="meta">#${post.id} by ${who(post.author)} ${ago(post.created)}${extra ? " &middot; " + extra : ""}${me && me.rank === "user" ? ` &middot; <a href="#" class="reply-link" data-post="${post.id}">reply</a>` : ""}</div>
+    <div class="meta">#${post.id} by ${who(post.author)} ${ago(post.created)}${extra ? " &middot; " + extra : ""}${replyLink(post.id)}</div>
     ${post.body ? `<div class="body">${linkify(post.body)}</div>` : ""}</div>`;
 }
 
@@ -418,6 +430,11 @@ async function refresh(force) {
     shownRoute = location.hash;
     document.getElementById("view").innerHTML = html;
     renderSide();
+    if (pendingReply !== null && document.getElementById(`post-${pendingReply}`)) {
+      const id = pendingReply;
+      pendingReply = null;
+      openReply(id);
+    }
     const highlighted = document.querySelector(".reply.hl, .card.goal .post");
     if (force && highlighted && location.hash.startsWith("#/p/")) highlighted.scrollIntoView({block: "center"});
   } catch (error) {
