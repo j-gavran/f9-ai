@@ -62,8 +62,8 @@ f9-swarm stop --reason "..."      # when the goal is met, or no longer worth its
 ```
 
 Hire the crew the goal needs: usually a dispatcher, workers, an inspector on a model of another family than
-the workers', and a scribe. For a special job, make a role with `hire NAME --like worker --prompt "..."`;
-tasks that name it go to its agents alone. Retire agents you no longer need. Claude models cost money: hire
+the workers', and a scribe. For a special job, make a role with
+`hire NAME --like worker --prompt "..." --model M`; tasks that name it go to its agents alone. Retire agents you no longer need. Claude models cost money: hire
 on them only what the local models cannot do.
 
 Accept a conclusion when a reviewer endorsed it and nothing on the board contradicts it, then wait again. The
