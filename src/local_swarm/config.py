@@ -35,8 +35,7 @@ def config_path(explicit: str | None) -> Path:
     """Return the config file to use: `explicit`, then `$LOCAL_SWARM_CONFIG`, then the one in the repo."""
     if explicit:
         return Path(explicit)
-    # $LOCAL_AGENT_CONFIG is the old name of the variable.
-    from_env = os.environ.get("LOCAL_SWARM_CONFIG") or os.environ.get("LOCAL_AGENT_CONFIG")
+    from_env = os.environ.get("LOCAL_SWARM_CONFIG")
     return Path(from_env) if from_env else DEFAULT_PATH
 
 

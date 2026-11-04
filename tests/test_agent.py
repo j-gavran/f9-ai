@@ -147,11 +147,3 @@ def test_a_resumed_run_gets_its_turns_counted_from_where_it_is(tmp_path, store):
         run, FakeModel([Reply(content="Second.")]), Tools(tmp_path, "read"), store, AgentConfig(max_turns=5)
     ).execute()
     assert (run.turns, run.max_turns) == (2, 6)
-
-
-def test_runs_saved_with_steps_still_load(tmp_path, store):
-    old = {"id": "20261104-1-old", "created": "", "mode": "read", "workdir": "/w", "messages": [], "steps": 7}
-    store.directory.mkdir(parents=True)
-    (store.directory / "20261104-1-old.json").write_text(json.dumps({**old, "status": "max_steps"}))
-    run = store.load("20261104-1-old")
-    assert (run.turns, run.status) == (7, "max_turns")

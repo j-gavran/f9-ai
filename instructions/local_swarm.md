@@ -90,7 +90,7 @@ local-swarm -m full -C /path/to/repo --json "task"
 - `-C DIR` sets the working directory. Writes are confined to it. The default is the current directory.
 - The reasoning effort defaults to `medium`. Pass `--effort high` for a hard task, which thinks longer
   and is slower, or `--effort low` for a trivial one.
-- `--max-turns N` caps the model turns of a run (default 40). The old name `--max-steps` still works.
+- `--max-turns N` caps the model turns of a run (default 40).
 - `--json` prints a JSON object with `id`, `status`, `host`, `files_changed` and `final` (the report)
   on stdout. Progress lines go to stderr.
 - Exit codes: `0` done, `2` turn limit reached (a report is still printed), `1` error, `130` interrupted.

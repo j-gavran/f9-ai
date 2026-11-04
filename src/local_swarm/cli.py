@@ -55,8 +55,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("-C", "--workdir", help="working directory of the tools (default: cwd)")
     parser.add_argument("--resume", metavar="RUN", help="continue a run, given by id, id prefix or path")
     parser.add_argument("--host", help="run on this host only (default: the best available one)")
-    # --max-steps is the old name, kept for scripts and other assistants that still use it.
-    parser.add_argument("--max-turns", "--max-steps", dest="max_turns", type=int, help="max model turns per run")
+    parser.add_argument("--max-turns", type=int, help="max model turns per run")
     parser.add_argument("--max-tokens", type=int, help="max output tokens per turn")
     parser.add_argument(
         "--effort", help="reasoning effort for the chat template: low, medium, high (default: from the config)"

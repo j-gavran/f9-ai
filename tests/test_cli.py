@@ -39,8 +39,3 @@ def test_effort_comes_from_the_config_unless_given(tmp_path):
     config = load_config(path)
     assert cli.agent_config(cli.build_parser().parse_args(["task"]), config.agent).effort == "medium"
     assert cli.agent_config(cli.build_parser().parse_args(["--effort", "high", "task"]), config.agent).effort == "high"
-
-
-def test_max_steps_is_an_alias_of_max_turns():
-    assert cli.build_parser().parse_args(["--max-steps", "7", "task"]).max_turns == 7
-    assert cli.build_parser().parse_args(["--max-turns", "9", "task"]).max_turns == 9

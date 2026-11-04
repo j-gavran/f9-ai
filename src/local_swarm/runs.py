@@ -97,13 +97,7 @@ class RunStore:
             if len(matches) != 1:
                 raise ValueError(f"Run '{ref}' matches {len(matches)} runs in {self.directory}, expected one.")
             path = matches[0]
-        data = json.loads(path.read_text())
-        # Runs saved before steps were renamed to turns, also by agents still running the old code.
-        if "steps" in data:
-            data["turns"] = data.pop("steps")
-        if data.get("status") == "max_steps":
-            data["status"] = "max_turns"
-        return Run(**data)
+        return Run(**json.loads(path.read_text()))
 
     @contextmanager
     def placement(self) -> Iterator[None]:
