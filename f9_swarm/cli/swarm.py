@@ -145,12 +145,10 @@ def start(args: argparse.Namespace, config: Config, config_file: Path) -> int:
     budget_usd = args.budget_usd if args.budget_usd is not None else config.swarm.budget_usd
     gpu_hours = args.gpu_hours if args.gpu_hours is not None else config.swarm.budget_gpu_hours
     crew = Path(args.crew).expanduser().resolve() if args.crew else config.crew_file
-    roles, agents = load_crew(crew, config.models) if crew is not None else ({}, [])
+    agents = load_crew(crew, config.models) if crew is not None else {}
     if args.claude_only:
-        for agent in agents:
-            if not any(
-                isinstance(config.models[model], ClaudeModel) for model in agent.models or roles[agent.role].models
-            ):
+        for agent in agents.values():
+            if not any(isinstance(config.models[model], ClaudeModel) for model in agent.models):
                 raise HubError(f"Agent {agent.name} has no Claude model, so it cannot run on Claude alone.")
     directory = lifecycle.create(
         config.swarm, args.goal, workdir, budget_usd, gpu_hours, crew, args.admin, args.claude_only

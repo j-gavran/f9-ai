@@ -49,7 +49,7 @@ def test_run_takes_the_local_models_of_a_role(config_file):
     assert [model.name for model in cli.run_models(parse(["run", "--model", "claude", "task"]), config, None)] == [
         "claude"
     ]
-    with pytest.raises(ValueError, match="Role nope is not one of"):
+    with pytest.raises(ValueError, match="No agent of the crew plays nope"):
         cli.run_models(parse(["run", "--role", "nope", "task"]), config, None)
-    with pytest.raises(ValueError, match="no role whose kind is work"):
+    with pytest.raises(ValueError, match="No agent of the crew works"):
         cli.run_models(parse(["run", "task"]), load_config(config_file()), None)

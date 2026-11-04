@@ -30,6 +30,7 @@ from f9_swarm.swarm.crew import Crew
 from f9_swarm.swarm.helpers import HelperDesk
 from f9_swarm.swarm.lease import LeaseTaken
 from f9_swarm.swarm.powers import Actor, Forbidden, PowersConfig
+from f9_swarm.swarm.roles import TASK_KINDS
 from f9_swarm.web.monitor import RUN_ID, run_events
 
 SITE = Path(__file__).resolve().parents[1] / "web" / "site.html"
@@ -440,8 +441,9 @@ class Hub:
         self.board.set("status", "running")
         self.crew.recover()
         if not any(actor["rank"] != "admin" for actor in self.board.actors()):
-            for agent in self.config.agents:
-                self.crew.enlist(agent)
+            for agent in self.config.crew.values():
+                if agent.kind in TASK_KINDS:  # the Admin and the helpers take no tasks
+                    self.crew.enlist(agent)
         server = HubServer(("127.0.0.1", 0), self)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()

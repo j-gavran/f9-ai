@@ -30,7 +30,7 @@ echo "task" | f9-swarm run [options] -
 | `--resume RUN` | continue a run, given by id, id prefix or path, with its full history |
 | `--max-turns N` | the most model turns of the run (default 40) |
 | `--max-tokens N` | the most output tokens of one turn |
-| `--effort LEVEL` | the reasoning effort: `low`, `medium` or `high` (default `medium`) |
+| `--effort LEVEL` | the reasoning effort: `low`, `medium` or `high`, on Claude also `xhigh` or `max` (default: the model's own) |
 | `--allow-outside` | allow edits outside the working directory |
 | `--no-guard` | turn off the guard that blocks destructive bash commands |
 | `--json` | print a JSON object with `id`, `status`, `host`, `model`, `files_changed`, `cost_usd` and `final` |
@@ -101,7 +101,7 @@ one of yours. See [Running a swarm](../swarm/running.md) for how they fit togeth
 | `f9-swarm task TITLE [--detail D] [--role R] [--priority 1-3] [--to AGENT]` | adds a task |
 | `f9-swarm tasks` | lists the tasks |
 | `f9-swarm agents` | lists the agents and what each one works on: task, model, turn and tokens |
-| `f9-swarm spawn ROLE [-n N] [--model M] [--effort E]` | adds agents of a role, on the role's models or on model `M`, at the role's effort or at `E` |
+| `f9-swarm spawn ROLE [-n N] [--model M] [--effort E]` | adds agents like the first agent of `ROLE` in the crew, on its models or on model `M`, at its effort or at `E` |
 | `f9-swarm cancel TASK [--reason R]` | cancels a task; its agent stops before its next turn |
 | `f9-swarm diff TASK` | shows what a task changed, on its git branch |
 | `f9-swarm read POST` | shows a post with its whole thread |

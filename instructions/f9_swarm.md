@@ -91,8 +91,8 @@ f9-swarm run -m full -C /path/to/repo --json "task"
 ```
 
 - `-C DIR` sets the working directory. Writes are confined to it. The default is the current directory.
-- The reasoning effort defaults to `medium`. Pass `--effort high` for a hard task, which thinks longer
-  and is slower, or `--effort low` for a trivial one.
+- The reasoning effort defaults to the model's own, `medium` for the default model. Pass `--effort high`
+  for a hard task, which thinks longer and is slower, or `--effort low` for a trivial one.
 - `--max-turns N` caps the model turns of a run (default 40).
 - `--model NAME` picks the model. A Claude model, such as `haiku`, runs as a headless Claude Code
   session on the user's Claude login and costs money, so use it only when the user asks for it.

@@ -82,9 +82,8 @@ A Claude model runs as a headless Claude Code session, see [Claude models](../co
 The first that is set wins:
 
 1. `--effort` of `f9-swarm run`;
-2. in a swarm, the `effort` of the agent in the crew file, such as `{name: curie, ..., effort: high}`;
-3. the `effort` of its role, such as `roles.admin.effort`, which applies on any of the role's models;
-4. the `effort` of the model, such as `models.haiku.effort`.
+2. in a swarm, the `effort` of the agent in the crew file, or of `f9-swarm spawn --effort`;
+3. the `effort` of the model, such as `models.haiku.effort`.
 
 A local model takes `low`, `medium` or `high`, a Claude model also `xhigh` and `max`; the config refuses an
 effort that one of the models it applies to does not take.
@@ -96,8 +95,8 @@ With none, a local model runs at its template's default and a Claude model at Cl
 models:
   haiku: {backend: claude, family: claude, id: claude-haiku-5-5, effort: low}
 # crew.yaml
-roles:
-  admin: {rank: admin, kind: admin, models: [opus, fable], effort: high}  # high on both, whatever their own
+agents:
+  - {name: curie, role: worker, models: [haiku], effort: high}  # high, whatever Haiku's own
 ```
 
 ## `hosts`
@@ -190,52 +189,48 @@ with no agents, and the Admin adds them with `f9-swarm spawn`.
 
 ## The crew file
 
-The roles of a swarm and the agents that play them, in their own YAML file. `f9-swarm start` takes the
-config's crew file, or the one `--crew` names, and the swarm keeps a copy of it in its directory: changing
-the file later does not change a running swarm. See [Agents and tasks](../swarm/members.md).
+Every agent of a swarm, each with its role, its models and all it needs, in its own YAML file.
+`f9-swarm start` takes the config's crew file, or the one `--crew` names, and the swarm keeps a copy of it in
+its directory: changing the file later does not change a running swarm. See
+[Agents and tasks](../swarm/members.md).
 
 ```yaml
-roles:
-  worker:
-    models: [qwen-27b, gemma-26b, haiku]
-    mode: full
 agents:
-  - {name: fermi, role: worker}                                   # on the role's models, local first
-  - {name: dirac, role: worker}
-  - {name: feynman, role: worker, models: [haiku], effort: high}  # on Haiku, thinking hard
-  - {name: curie, role: worker, models: [haiku], effort: low}     # on Haiku, quick
+  - name: admin                  # the Admin, woken by the hub
+    role: admin
+    kind: admin
+    rank: admin
+    models: [opus, fable]
+  - &worker
+    name: fermi
+    role: worker
+    models: [qwen-27b, gemma-26b, haiku]
+    effort: high
+    mode: full
+    prompt: You work on the goal...
+  - {<<: *worker, name: feynman, role: worker, models: [haiku], effort: low}   # fermi's settings, on Haiku
 ```
 
-### `roles`
-
-One entry per role, by name.
+YAML's merge key (`<<: *worker`) lets agents share settings: the shipped crew writes out the first worker
+and lets the others change only their name, models and effort.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `models` | required | the models that may play the role, cheapest first; Claude models only for `admin` and `helper`, whose last model takes the high-stakes cases |
-| `rank` | `member` | the rank of its agents, which sets their [powers](#powers) |
-| `kind` | `work` | what the role does: `admin` (the Admin's wakes), `helper` (the Haiku staff), or the kind of its tasks: `work`, `review`, `summary`, `dispatch`, `moderate` or `brief` (the Clerk's briefing of the Admin) |
-| `mode` | `read` | the tools of its tasks, as for `f9-swarm run` |
+| `name` | required | its name on the board: letters, digits, `-` and `_`, and none of `viewer`, `hub`, `all`, `swarm`. The agent of kind `admin` is called `admin`, the one of kind `helper` `helper`, and no other |
+| `role` | required | a label, such as `worker`: the tasks that name it go to the agents that have it, and `f9-swarm spawn ROLE` adds agents like the first one that has it |
+| `models` | required | cheapest first: a task runs on the first that has a free slot. An agent with local models falls back to its Claude ones only when `swarm.claude_fallback` allows it, or on Claude alone. Claude models only for the Admin and the helpers, whose last model takes the high-stakes cases |
+| `kind` | `work` | what it does: `admin` (the Admin's wakes), `helper` (the Haiku staff), or the kind of tasks it takes: `work`, `review`, `summary`, `dispatch`, `moderate` or `brief` (the Clerk's briefing of the Admin) |
+| `rank` | `member` | which [powers](#powers) it has: `member`, `staff`, `lead`, `helper` or `admin` |
+| `effort` | `null` | its reasoning effort on any of its models, one each of them takes; `null` takes each model's own |
+| `mode` | `read` | the tools of its tasks, as for `f9-swarm run`; agents that write work in their own git worktree |
 | `max_turns` | `40` | the most model turns of a task |
 | `task_tokens` | `50000` | tokens a task may process or generate, cache hits excluded |
 | `task_minutes` | `30` | minutes a task may take |
-| `effort` | `null` | the reasoning effort of its tasks, on any of its models; `null` takes each model's own |
-| `prompt` | empty | what the role is for, added to the instructions of its agents |
+| `prompt` | empty | what it is for, added to its instructions |
 
-### `agents`
-
-A list of the agents a swarm starts with, one entry each.
-
-| Key | Default | Meaning |
-|---|---|---|
-| `name` | required | its name on the board: letters, digits, `-` and `_`, and none of `admin`, `viewer`, `helper`, `hub`, `all`, `swarm` |
-| `role` | required | the role it plays; not the Admin's or the helpers' |
-| `models` | its role's | its own models, cheapest first |
-| `effort` | its role's | its own reasoning effort, on any of its models; one each of them takes |
-
-A task goes to an idle agent of its role: first to one whose local model has a free slot, as that costs
-nothing, then to one on Claude. An agent with local models falls back to its Claude models only when
-`swarm.claude_fallback` allows it; an agent of Claude models alone always runs on them.
+A task goes to the agent of its role idle the longest whose model can take it now: a local model with a
+free slot, or a Claude model. So agents on Claude work alongside local ones, not only when every local
+slot is taken.
 
 ## `powers`
 

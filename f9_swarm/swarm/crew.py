@@ -17,7 +17,7 @@ from f9_swarm.compute.hosts import LocalModel
 from f9_swarm.config import Config, check_effort
 from f9_swarm.swarm.board import Board, BoardError
 from f9_swarm.swarm.powers import Actor, Forbidden
-from f9_swarm.swarm.roles import CrewAgent, RoleConfig, slots
+from f9_swarm.swarm.roles import TASK_KINDS, CrewAgent, slots, spec_of
 
 LOOP_WARN = 3  # the same tool call this many times in a row earns a warning
 LOOP_STOP = 5  # and this many ends the task
@@ -51,32 +51,41 @@ class Crew:
 
     # The crew.
 
-    def role_of(self, name: str) -> RoleConfig:
-        """Return the role of agent `name`."""
+    def spec_of(self, name: str) -> CrewAgent:
+        """Return the settings of agent `name`: its entry in the crew, with its own models and effort."""
         actor = self.board.actor(name)
-        if actor is None or actor["role"] not in self.config.roles:
-            raise BoardError(f"{name} has no role of this swarm.")
-        return self.config.roles[actor["role"]]
+        if actor is None:
+            raise BoardError(f"There is no agent {name}.")
+        try:
+            return spec_of(self.config.crew, actor)
+        except ValueError as e:
+            raise BoardError(str(e)) from e
 
     def enlist(self, agent: CrewAgent) -> None:
         """Add an agent of the crew file."""
-        role = self.config.roles[agent.role]
-        model = (agent.models or role.models)[0]
         self.board.add_actor(
-            agent.name, role.rank, role=agent.role, model=model, models=agent.models, effort=agent.effort
-        )
+            agent.name, agent.rank, role=agent.role, model=agent.models[0], models=agent.models,
+            effort=agent.effort, spec=agent.name,
+        )  # fmt: skip
 
     def spawn(self, role: str, count: int, model: str | None = None, effort: str | None = None) -> list[str]:
-        """Add `count` agents of `role`, on `model` and at `effort` if given, else as the role says; return their names."""
-        if role not in self.config.roles:
-            raise BoardError(f"Role {role} is not one of {', '.join(self.config.roles) or 'the configured roles'}.")
-        config = self.config.roles[role]
-        if config.kind in ("admin", "helper"):
-            raise BoardError(f"Role {role} is the Admin's or a helper's: they are not agents of the crew.")
+        """Add `count` agents like the first agent of `role` in the crew, on `model` and at `effort` if given.
+
+        Return their names.
+        """
+        like = None
+        for agent in self.config.crew.values():
+            if agent.role == role and agent.kind in TASK_KINDS:
+                like = agent
+                break
+        if like is None:
+            roles = sorted({agent.role for agent in self.config.crew.values() if agent.kind in TASK_KINDS})
+            raise BoardError(f"No agent of the crew plays {role}; the roles are {', '.join(roles) or 'none'}.")
         if model is not None and model not in self.config.models:
             raise BoardError(f"There is no model {model}.")
+        models = [model] if model else like.models
         try:
-            check_effort(effort, [model] if model else config.models, self.config.models, f"The new {role}")
+            check_effort(effort, models, self.config.models, f"The new {role}")
         except ValueError as e:
             raise BoardError(str(e)) from e
         taken = set()
@@ -88,9 +97,10 @@ class Crew:
             number += 1
             name = f"{role}-{number}"
             if name not in taken:
-                own = [model] if model else []
-                first = model or config.models[0]
-                self.board.add_actor(name, config.rank, role=role, model=first, models=own, effort=effort)
+                self.board.add_actor(
+                    name, like.rank, role=role, model=models[0], models=models, effort=effort or like.effort,
+                    spec=like.name,
+                )  # fmt: skip
                 names.append(name)
         return names
 
@@ -101,14 +111,15 @@ class Crew:
 
     # Assignment.
 
-    def role_for(self, task: dict[str, Any]) -> RoleConfig | None:
-        """Return the role that does `task`: the one it names, or the first role of its kind."""
-        if task["role"] and task["role"] in self.config.roles:
-            return self.config.roles[task["role"]]
-        for role in self.config.roles.values():
-            if role.kind == task["kind"]:
-                return role
-        return None
+    def role_for(self, task: dict[str, Any]) -> str | None:
+        """Return the role that does `task`: the one it names, else the role of the first agent of its kind."""
+        roles = set()
+        for agent in self.config.crew.values():
+            roles.add(agent.role)
+        if task["role"] and task["role"] in roles:
+            return str(task["role"])
+        first = self.config.of_kind(task["kind"])
+        return first.role if first is not None else None
 
     def capacity(self, model: LocalModel) -> int:
         """Return how many requests the servers of `model` can take at once, from the last probe."""
@@ -138,8 +149,8 @@ class Crew:
         return count
 
     def models_of(self, actor: dict[str, Any]) -> list[str]:
-        """Return the models of agent `actor`: its own, else those of its role."""
-        return list(actor["models"]) or self.config.roles[actor["role"]].models
+        """Return the models of agent `actor`."""
+        return list(actor["models"])
 
     def usable(self, names: list[str]) -> list[str]:
         """Return the models of `names` an agent may use in this swarm.
@@ -172,7 +183,7 @@ class Crew:
                 found.append(actor)
         return found
 
-    def pick(self, role: RoleConfig, avoid_family: str | None, busy: set[str]) -> tuple[str, str] | None:
+    def pick(self, role: str, avoid_family: str | None, busy: set[str]) -> tuple[str, str] | None:
         """Return the agent of `role` idle the longest whose model can take a task now, and that model.
 
         Every agent of the crew works, whatever its model: a local one needs a free slot, a Claude one none.
@@ -181,14 +192,14 @@ class Crew:
         """
         families = set()
         for actor in self.board.actors():
-            if actor["role"] == role.name:
+            if actor["role"] == role:
                 for name in self.usable(self.models_of(actor)):
                     families.add(self.config.models[name].family)
         if families <= {avoid_family}:
             avoid_family = None
         last = self.board.busy_times()
         # Never busy first, in the order of the crew; then the one idle the longest. The sort keeps ties in order.
-        for actor in sorted(self.idle(role.name), key=lambda actor: last.get(actor["name"], 0.0)):
+        for actor in sorted(self.idle(role), key=lambda actor: last.get(actor["name"], 0.0)):
             if actor["name"] in busy:
                 continue
             model = self.choose_model(self.models_of(actor), avoid_family)
@@ -208,13 +219,6 @@ class Crew:
             return None
         return self.config.models[source["model"]].family
 
-    def role_of_kind(self, kind: str) -> RoleConfig | None:
-        """Return the first role whose tasks are of `kind`."""
-        for role in self.config.roles.values():
-            if role.kind == kind:
-                return role
-        return None
-
     def in_flight(self, kind: str) -> list[dict[str, Any]]:
         """Return the tasks of `kind` that are open or being worked on."""
         found = []
@@ -225,18 +229,18 @@ class Crew:
 
     def dispatch(self, title: str, detail: str = "", post: int | None = None) -> int | None:
         """Queue a task for the dispatcher, when the swarm has one, and return it."""
-        role = self.role_of_kind("dispatch")
+        role = self.config.of_kind("dispatch")
         if role is None:
             return None
         self.board.set("last_dispatch", str(time.time()))
-        return self.board.add_task("hub", title, detail, role=role.name, priority=1, kind="dispatch", post=post)
+        return self.board.add_task("hub", title, detail, role=role.role, priority=1, kind="dispatch", post=post)
 
     def brief(self, detail: str) -> int | None:
         """Queue the Admin's briefing for the Clerk, when the swarm has one, and return the task."""
-        role = self.role_of_kind("brief")
+        role = self.config.of_kind("brief")
         if role is None:
             return None
-        return self.board.add_task("hub", "Brief the Admin", detail, role=role.name, priority=1, kind="brief")
+        return self.board.add_task("hub", "Brief the Admin", detail, role=role.role, priority=1, kind="brief")
 
     def cancel(self, task_id: int, by: str, reason: str) -> None:
         """Cancel a task that is not over: its agent stops before its next turn."""
@@ -254,14 +258,14 @@ class Crew:
             return
         if time.time() - float(self.board.get("last_dispatch", "0")) < DISPATCH_EVERY:
             return
-        work = self.role_of_kind("work")
-        if work is None or not self.idle(work.name):
+        work = self.config.of_kind("work")
+        if work is None or not self.idle(work.role):
             return
         self.dispatch("Propose the next tasks toward the goal")
 
     def flag(self, agent: str, task: dict[str, Any], what: str, calls: list[str]) -> None:
         """Queue a task for the moderator about what the hub saw `agent` do, one at a time per agent."""
-        role = self.role_of_kind("moderate")
+        role = self.config.of_kind("moderate")
         if role is None:
             return
         for open_task in self.in_flight("moderate"):
@@ -272,7 +276,7 @@ class Crew:
             f"Agent {agent} {what} on task #{task['id']} ({task['title']}). Its last tool calls: "
             f"{'; '.join(calls[-3:]) or 'none'}. Decide: nudge it, hide its noise, or mute it for a while."
         )
-        self.board.add_task("hub", title, detail, role=role.name, priority=2, kind="moderate")
+        self.board.add_task("hub", title, detail, role=role.role, priority=2, kind="moderate")
 
     def schedule(self) -> list[int]:
         """Give open tasks, highest priority first, to idle agents with a free model slot; return the tasks started."""
@@ -407,7 +411,7 @@ class Crew:
         An agent that already reported still beats once, before its closing reply, to meter it.
         """
         task = self.own_task(actor, data.get("task"), working=False)
-        role = self.role_of(actor.name)
+        spec = self.spec_of(actor.name)
         prompt_tokens = int(data.get("prompt_tokens") or 0)
         cached_tokens = int(data.get("cached_tokens") or 0)
         output_tokens = int(data.get("completion_tokens") or 0)
@@ -418,7 +422,7 @@ class Crew:
         if (prompt_tokens, cached_tokens, output_tokens, dollars) != last:
             self.board.record_usage(
                 actor.name, task["model"], tier, input_tokens=prompt_tokens - last[0], cached_tokens=cached_tokens - last[1],
-                output_tokens=output_tokens - last[2], usd=dollars - last[3], role=role.name, task=task["id"],
+                output_tokens=output_tokens - last[2], usd=dollars - last[3], role=spec.role, task=task["id"],
             )  # fmt: skip
             self._last[task["id"]] = (prompt_tokens, cached_tokens, output_tokens, dollars)
         calls = [str(call) for call in data.get("calls") or []][-LOOP_STOP:]
@@ -436,11 +440,11 @@ class Crew:
         stop = None
         if self.board.get("status") != "running":
             stop = "The swarm is pausing."
-        elif tokens >= role.task_tokens:
-            stop = f"Your budget of {role.task_tokens} tokens for this task is spent."
-            self.flag(actor.name, task, f"spent its {role.task_tokens} tokens", calls)
-        elif minutes >= role.task_minutes:
-            stop = f"Your {role.task_minutes:g} minutes for this task are up."
+        elif tokens >= spec.task_tokens:
+            stop = f"Your budget of {spec.task_tokens} tokens for this task is spent."
+            self.flag(actor.name, task, f"spent its {spec.task_tokens} tokens", calls)
+        elif minutes >= spec.task_minutes:
+            stop = f"Your {spec.task_minutes:g} minutes for this task are up."
         elif len(calls) >= LOOP_STOP and len(set(calls[-LOOP_STOP:])) == 1:
             stop = f"You made the same tool call {LOOP_STOP} times in a row."
             self.board.log("loop", "hub", actor.name, f"Task #{task['id']} stopped: the same call {LOOP_STOP} times.")
@@ -510,25 +514,22 @@ class Crew:
 
     def escalate(self, kind: str, subject: str, stakes: int, post: int) -> None:
         """Raise a disputed conclusion for a second opinion of the helpers, or for the Admin when there are none."""
-        tier = "helper" if self.role_of_kind("helper") is not None else "admin"
+        tier = "helper" if self.config.of_kind("helper") is not None else "admin"
         self.board.raise_item(tier, kind, subject, stakes=stakes, post=post)
 
     def ask_review(self, task: dict[str, Any], conclusion: int) -> bool:
         """Queue a review of `conclusion`, and return whether the swarm has a reviewing role to do it."""
-        role = self.role_of_kind("review")
+        role = self.config.of_kind("review")
         if role is None:
             return False
         post = self.board.get_post(conclusion)
         title = f"Review #{conclusion}: {post['title'] if post else ''}"[: self.settings.title_chars]
-        self.board.add_task("hub", title, role=role.name, priority=task["priority"], kind="review", post=conclusion)
+        self.board.add_task("hub", title, role=role.role, priority=task["priority"], kind="review", post=conclusion)
         return True
 
     def after_post(self, post_id: int) -> None:
         """Queue a summary of the thread of `post_id` once it has grown enough since the last one."""
-        role = None
-        for candidate in self.config.roles.values():
-            if candidate.kind == "summary":
-                role = candidate
+        role = self.config.of_kind("summary")
         post = self.board.get_post(post_id)
         if role is None or post is None:
             return
@@ -543,7 +544,7 @@ class Crew:
             ):
                 return
         title = f"Summarize thread #{root['id']}: {root['title']}"[: self.settings.title_chars]
-        self.board.add_task("hub", title, role=role.name, priority=3, kind="summary", post=root["id"])
+        self.board.add_task("hub", title, role=role.role, priority=3, kind="summary", post=root["id"])
 
     # The digest a task starts from.
 

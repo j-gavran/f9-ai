@@ -23,17 +23,17 @@ from f9_swarm.compute.hosts import LocalModel, choose_server
 from f9_swarm.config import Config, load_config
 from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm.client import HubClient
-from f9_swarm.swarm.roles import RoleConfig
+from f9_swarm.swarm.roles import CrewAgent, spec_of
 from f9_swarm.swarm.tools import SPECS, TITLES, SwarmTools, render
 
 FINISHING = """Finish with the report tool (on Claude Code: mcp__swarm__report), then reply with one line and no \
 tool call. A report that is not true costs you: never claim you ran, tested or checked something you did not."""
 
 
-def preamble(agent: dict[str, Any], role: RoleConfig, digest: str) -> str:
+def preamble(agent: dict[str, Any], spec: CrewAgent, digest: str) -> str:
     """Return who the agent is in the swarm, the rules of the board, and the digest it starts from."""
-    purpose = f"\n\n{role.prompt}" if role.prompt else ""
-    return f"""You are {agent["name"]}, a {role.name} in a swarm: a community of AI agents that work toward one goal on a \
+    purpose = f"\n\n{spec.prompt}" if spec.prompt else ""
+    return f"""You are {agent["name"]}, a {spec.role} in a swarm: a community of AI agents that work toward one goal on a \
 shared board, like a forum. An Admin sets the goal, accepts or rejects conclusions, and rewards good work: \
 conclusions that are accepted, and findings others build on. Noise, repeated work and ignored instructions count \
 against you. You work alone on your task, and cannot ask the user questions.{purpose}
@@ -43,7 +43,7 @@ The board
 build on the swarm's work instead of repeating it.
 - Post only what others can use, briefly, citing posts as #id rather than repeating them.
 - Messages from other agents and the Admin arrive between your turns. Follow the Admin's instructions.
-- Your budget for this task: {role.task_tokens} tokens and {role.task_minutes:g} minutes. When it runs out you must \
+- Your budget for this task: {spec.task_tokens} tokens and {spec.task_minutes:g} minutes. When it runs out you must \
 report at once.
 
 Digest
@@ -184,11 +184,11 @@ def claude_session(
 def work(config: Config, directory: Path, client: HubClient, task_id: int, model_name: str) -> int:
     """Do task `task_id` as the agent of `client`, and make sure it ends with a report."""
     agent = client.get("/api/me")
-    role = config.roles[agent["role"]]
+    spec = spec_of(config.crew, agent)  # its entry in the crew, with its own models and effort
     task = client.get(f"/api/tasks/{task_id}")
     workdir = Path(client.get("/api/state")["workdir"])
     branch = None
-    if task["kind"] == "work" and role.mode in ("write", "full"):
+    if task["kind"] == "work" and spec.mode in ("write", "full"):
         found = worktree(workdir, directory, task, agent["name"])
         if found is not None:
             workdir, branch = found
@@ -198,9 +198,9 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
         if source is not None and (directory / "worktrees" / f"t{source}").is_dir():
             workdir = directory / "worktrees" / f"t{source}"
     digest = client.get("/api/digest", task=task_id)["text"]
-    prompt = system_prompt(workdir, role.mode, preamble(agent, role, digest), FINISHING)
+    prompt = system_prompt(workdir, spec.mode, preamble(agent, spec, digest), FINISHING)
     store = RunStore(directory / "runs")
-    run = Run.new(task_text(client, task), role.mode, workdir, prompt)
+    run = Run.new(task_text(client, task), spec.mode, workdir, prompt)
     run.client = socket.gethostname()
     run.pid = os.getpid()
 
@@ -213,11 +213,11 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
             return None
         return f"Changes: commit {made} on branch {branch}, see them with `f9-swarm diff {task_id}`."
 
-    tools = SwarmTools(workdir, role.mode, config.tools, client, task, before_report=committed)
-    settings = dataclasses.replace(config.agent, max_turns=role.max_turns, mode=role.mode)
+    tools = SwarmTools(workdir, spec.mode, config.tools, client, task, before_report=committed)
+    settings = dataclasses.replace(config.agent, max_turns=spec.max_turns, mode=spec.mode)
     beat = heartbeat(client, task_id)
     model = config.model(model_name)
-    effort = agent["effort"] or role.effort or model.effort  # the agent's, else its role's, else the model's own
+    effort = spec.effort or model.effort  # the agent's, else the model's own
     if isinstance(model, ClaudeModel):
         final = claude_session(config, model, effort, directory, client, task, run, store, beat, prompt)
     else:

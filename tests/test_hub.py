@@ -139,12 +139,14 @@ def test_stopping_archives_the_board_and_frees_the_lease(running, tmp_path):
 
 def test_a_swarm_keeps_a_copy_of_its_crew_and_enlists_it(config_file, tmp_path, monkeypatch):
     monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: HostState(error="no ssh in tests"))
-    roles = {"worker": {"models": ["m"]}}
-    agents = [{"name": "fermi", "role": "worker"}, {"name": "feynman", "role": "worker", "models": ["claude"]}]
-    path = config_file(roles=roles, agents=agents, swarm={"dir": str(tmp_path / "swarms"), "refresh": 0.2})
+    agents = [
+        {"name": "fermi", "role": "worker", "models": ["m"]},
+        {"name": "feynman", "role": "worker", "models": ["claude"]},
+    ]
+    path = config_file(agents=agents, swarm={"dir": str(tmp_path / "swarms"), "refresh": 0.2})
     config = load_config(path)
     directory = lifecycle.create(config.swarm, "Find the NaN", tmp_path, 1.0, 2.0, config.crew_file)
-    (tmp_path / "crew.yaml").write_text("roles: {}\n")  # a later change of the file does not reach the swarm
+    (tmp_path / "crew.yaml").write_text("agents: []\n")  # a later change of the file does not reach the swarm
     hub = Hub(load_config(path, directory / "crew.yaml"), directory, path)
     thread = threading.Thread(target=hub.run, daemon=True)
     thread.start()
@@ -153,16 +155,18 @@ def test_a_swarm_keeps_a_copy_of_its_crew_and_enlists_it(config_file, tmp_path, 
         while not (directory / "hub.json").exists() and time.monotonic() < deadline:
             time.sleep(0.05)
         actors = [(actor["name"], actor["role"], actor["models"]) for actor in hub.board.actors()]
-        assert actors[1:] == [("fermi", "worker", []), ("feynman", "worker", ["claude"])]
+        assert actors[1:] == [("fermi", "worker", ["m"]), ("feynman", "worker", ["claude"])]
     finally:
         hub.stop()
         thread.join(timeout=10)
 
 
 def test_on_claude_alone_every_agent_needs_a_claude_model(config_file, tmp_path, capsys):
-    roles = {"worker": {"models": ["m"]}}
-    agents = [{"name": "ada", "role": "worker", "models": ["claude"]}, {"name": "bob", "role": "worker"}]
-    config = ["--config", str(config_file(roles=roles, agents=agents, swarm={"dir": str(tmp_path / "swarms")}))]
+    agents = [
+        {"name": "ada", "role": "worker", "models": ["claude"]},
+        {"name": "bob", "role": "worker", "models": ["m"]},
+    ]
+    config = ["--config", str(config_file(agents=agents, swarm={"dir": str(tmp_path / "swarms")}))]
     assert cli.main(["start", "Find the NaN", "--claude-only", *config]) == 1
     assert "Agent bob has no Claude model" in capsys.readouterr().err
 

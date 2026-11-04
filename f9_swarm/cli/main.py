@@ -78,7 +78,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--resume", metavar="RUN", help="continue a run, given by id, id prefix or path")
     run.add_argument("--model", help="model of the run, a name from the config (default: the models of --role)")
     run.add_argument(
-        "--role", help="take the models of this role, cheapest first (default: the first role whose kind is work)"
+        "--role", help="take the models of the first agent of the crew with this role (default: the first worker)"
     )
     run.add_argument("--host", help="run on this host only (default: the best available one)")
     run.add_argument("--max-turns", type=int, help="max model turns per run")
@@ -216,17 +216,13 @@ def run_models(args: argparse.Namespace, config: Config, resumed: Run | None) ->
     if resumed is not None:
         return [config.model(resumed.model)]
     role = None
-    if args.role:
-        if args.role not in config.roles:
-            raise ValueError(f"Role {args.role} is not one of {', '.join(config.roles)}.")
-        role = config.roles[args.role]
-    else:
-        for candidate in config.roles.values():
-            if candidate.kind == "work":
-                role = candidate
-                break
+    for candidate in config.crew.values():
+        if (candidate.role == args.role) if args.role else candidate.kind == "work":
+            role = candidate
+            break
     if role is None:
-        raise ValueError("The config has no role whose kind is work: name a model with --model.")
+        wanted = f"plays {args.role}" if args.role else "works"
+        raise ValueError(f"No agent of the crew {wanted}: name a model with --model.")
     models: list[LocalModel | ClaudeModel] = []
     for name in role.models:
         model = config.model(name)

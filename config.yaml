@@ -25,8 +25,8 @@ ssh:
 # `vram_mib` is the GPU memory its server takes, so two small servers can share a GPU; 0 means the server
 # needs the GPU to itself. `family` keeps models with the same blind spots from reviewing each other.
 # A Claude model runs as a headless Claude Code session; its prices, in dollars per million tokens, are for
-# the cost meter. Every model sets its `effort`, its reasoning effort, explicitly: null where it has none. A
-# role's own `effort` wins over it, and `run --effort` over both.
+# the cost meter. Every model sets its `effort`, its reasoning effort, explicitly: null where it has none. An
+# agent's own `effort` in the crew file wins over it, and `run --effort` over both.
 models:
   qwen-27b:
     family: qwen
@@ -42,7 +42,7 @@ models:
            --temp, "1.0", --top-p, "0.95", --top-k, "20", --min-p, "0.0",
            --reasoning-preserve, --chat-template-kwargs, '{"reasoning_effort":"high"}']
     template_kwargs: {reasoning_effort: "{effort}"}
-    effort: medium           # its reasoning effort, unless the role or `run --effort` sets one: low, medium
+    effort: medium           # its reasoning effort, unless the agent or `run --effort` sets one: low, medium
                              # or high. medium is much faster than high for routine tasks
   gemma-31b:
     family: gemma
@@ -97,7 +97,7 @@ models:
     backend: claude
     family: claude
     id: claude-haiku-5-5
-    effort: low              # its default effort when the role sets none: low, medium, high, xhigh or max
+    effort: low              # its default effort when the agent sets none: low, medium, high, xhigh or max
     input_usd: 0.10          # for prompts up to 100K tokens, 0.50 beyond
     output_usd: 0.50
     cache_read_usd: 0.01
@@ -146,8 +146,8 @@ hosts:
   - name: pc18
     ssh: f9pc18.ijs.si
 
-# The defaults of `f9-swarm run`, which takes its models from a role (`--role`, default: the first role
-# whose kind is work), and the settings of every request of an agent to a local model.
+# The defaults of `f9-swarm run`, which takes its models from an agent of the crew (`--role`, default: the
+# first worker), and the settings of every request of an agent to a local model.
 agent:
   mode: read                 # none, read, write or full
   max_turns: 40              # model turns per run, the monitor shows progress against it
@@ -192,7 +192,7 @@ swarm:
   body_chars: 1500           # and a body, citing other posts rather than repeating them
   refresh: 3                 # seconds between the hub's rounds, and between updates of the website
   meter_every: 60            # seconds between the hub's probes of the hosts, for the GPU meter
-  claude_fallback: false     # let a role fall back to its Claude models when no local slot is free
+  claude_fallback: false     # let an agent with local models fall back to its Claude ones when no local slot is free
   stall_minutes: 20          # a task without a sign of life for this long has failed
   attempts: 2                # tries of a task before it fails for good
   admin_mode: headless       # headless: the hub wakes the Admin as a fresh Claude session when its inbox needs

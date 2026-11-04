@@ -68,8 +68,8 @@ def make_swarm(config_file, tmp_path, monkeypatch, roles, roster, agents=None):
     hub.set_goal(Actor("admin", "admin"), "Find the NaN")
     for role, count in roster.items():
         hub.crew.spawn(role, count)
-    for agent in hub.config.agents:
-        hub.crew.enlist(agent)
+    for entry in agents or []:
+        hub.crew.enlist(hub.config.crew[entry["name"]])
     return hub
 
 
@@ -112,15 +112,15 @@ def test_tasks_go_to_idle_agents_by_priority_within_the_free_slots(swarm):
 
 def test_named_agents_all_take_tasks_on_their_own_models(config_file, tmp_path, monkeypatch):
     agents = [
-        {"name": "fermi", "role": "worker"},
+        {"name": "fermi", "role": "worker", "models": ["m", "claude"]},
         {"name": "feynman", "role": "worker", "models": ["claude"]},
-        {"name": "dirac", "role": "worker"},
+        {"name": "dirac", "role": "worker", "models": ["m", "claude"]},
     ]
     hub = make_swarm(config_file, tmp_path, monkeypatch, ROLES, {}, agents)
     assert [(actor["name"], actor["models"]) for actor in hub.board.actors()][1:] == [
-        ("fermi", []),
+        ("fermi", ["m", "claude"]),
         ("feynman", ["claude"]),
-        ("dirac", []),
+        ("dirac", ["m", "claude"]),
     ]
     tasks = [add_task(hub, f"Task {number}") for number in range(4)]
     hub.crew.schedule()

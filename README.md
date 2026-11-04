@@ -43,8 +43,8 @@ $f9 board                                          # its forum-like live website
 - *Without Claude:* `start --admin manual` makes you the Admin. With a crew of local models only, the swarm
   then spends no Claude tokens.
 - *Without GPUs:* `start --claude-only` runs every agent on its Claude models, and leaves the GPUs to others.
-- *Your own crew:* [`crew.yaml`](crew.yaml) names the agents, each with its role, its models and its effort,
-  such as three local workers and three on Haiku. `start --crew my-crew.yaml` takes another.
+- *Your own crew:* [`crew.yaml`](crew.yaml) lists every agent by name, each with its role, its models and
+  its effort, such as three local workers and three on Haiku. `start --crew my-crew.yaml` takes another.
 
 **From Claude Code.** Point Claude at [`instructions/f9_swarm.md`](instructions/f9_swarm.md), which is at
 `/ceph/grid/home/atlas/jang/local_llm/instructions/f9_swarm.md` on ceph. Claude can then use it two ways:

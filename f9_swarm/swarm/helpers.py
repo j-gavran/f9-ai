@@ -18,7 +18,7 @@ from f9_swarm.config import Config
 from f9_swarm.log import logger
 from f9_swarm.swarm.board import Board, BoardError
 from f9_swarm.swarm.crew import Crew
-from f9_swarm.swarm.roles import RoleConfig
+from f9_swarm.swarm.roles import CrewAgent
 
 CALL_TIMEOUT = 300.0  # seconds for one call
 RETRY_SECONDS = 300.0  # after a failed call
@@ -117,9 +117,9 @@ class HelperDesk:
         self._thread: threading.Thread | None = None
 
     @property
-    def role(self) -> RoleConfig | None:
+    def role(self) -> CrewAgent | None:
         """Return the helper role of the config, if it has one."""
-        return self.crew.role_of_kind("helper")
+        return self.config.of_kind("helper")
 
     @property
     def busy(self) -> bool:
@@ -160,7 +160,7 @@ class HelperDesk:
         if not isinstance(model, ClaudeModel):
             raise RuntimeError(f"The helpers' model {model.name} is not a Claude model.")
         if self.board.actor("helper") is None:
-            self.board.add_actor("helper", "helper", role=role.name, model=model.name)
+            self.board.add_actor("helper", "helper", role=role.role, model=model.name, models=role.models)
         items = waiting[: min(self.settings.helper_batch, quota)]
         claude = dataclasses.replace(self.config.claude, budget_usd=min(self.config.claude.budget_usd, left))
         self._thread = threading.Thread(target=self._call, args=(claude, model, items), daemon=True)
@@ -183,7 +183,7 @@ class HelperDesk:
             input_tokens=int(usage.get("input_tokens") or 0) + int(usage.get("cache_creation_input_tokens") or 0),
             cached_tokens=int(usage.get("cache_read_input_tokens") or 0),
             output_tokens=int(usage.get("output_tokens") or 0), usd=float(result.get("total_cost_usd") or 0.0),
-            seconds=time.monotonic() - started, role=self.role.name if self.role else "",
+            seconds=time.monotonic() - started, role=self.role.role if self.role else "",
         )  # fmt: skip
         answers = (result.get("structured_output") or {}).get("cases") or []
         by_item = {item["id"]: item for item in items}

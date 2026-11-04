@@ -21,7 +21,7 @@ from f9_swarm.log import logger
 from f9_swarm.swarm.board import Board
 from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.crew import Crew
-from f9_swarm.swarm.roles import RoleConfig
+from f9_swarm.swarm.roles import CrewAgent
 
 URGENT = 3  # items of these stakes wake the Admin at once: blockers, challenged conclusions, a paused swarm
 HIGH_STAKES = ("contested",)  # items that wake the role's last model: a conclusion a reviewer challenged
@@ -341,9 +341,9 @@ class AdminDesk:
         self._thread: threading.Thread | None = None
 
     @property
-    def role(self) -> RoleConfig | None:
+    def role(self) -> CrewAgent | None:
         """Return the admin role of the config, if it has one."""
-        return self.crew.role_of_kind("admin")
+        return self.config.of_kind("admin")
 
     @property
     def awake(self) -> bool:
@@ -382,7 +382,7 @@ class AdminDesk:
 
     def briefed(self, waiting: list[dict[str, Any]]) -> bool:
         """Return whether the Admin may wake: the Clerk briefed it, or cannot in time. Queue the briefing first."""
-        clerk = self.crew.role_of_kind("brief")
+        clerk = self.config.of_kind("brief")
         if clerk is None or self.board.get("status") != "running" or any(item["stakes"] >= URGENT for item in waiting):
             return True
         if not any(actor["role"] == clerk.name for actor in self.board.actors()):
@@ -463,7 +463,7 @@ class AdminDesk:
             self.board.log("error", "hub", "swarm", f"The Admin's wake failed: {str(e)[:300]}")
         self.board.record_usage(
             "admin", model.name, "admin", input_tokens=run.prompt_tokens, cached_tokens=run.cached_tokens,
-            output_tokens=run.completion_tokens, usd=run.cost_usd, seconds=run.elapsed_s, role=role.name,
+            output_tokens=run.completion_tokens, usd=run.cost_usd, seconds=run.elapsed_s, role=role.role,
         )  # fmt: skip
         if run.status == "done":
             self.board.set("admin_handled", str(started))

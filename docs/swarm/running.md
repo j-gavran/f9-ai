@@ -70,9 +70,9 @@ The Admin decides what only it may: which conclusions are established, the prior
 when the swarm stops. Who plays it is set by `swarm.admin_mode`, or `start --admin`:
 
 - **headless** (the default): the hub wakes a fresh Claude session, on the first model of the `admin`
-  role, when the inbox needs it. A blocker, a challenged conclusion or a paused swarm wake it at once;
+  agent of the crew file, when the inbox needs it. A blocker, a challenged conclusion or a paused swarm wake it at once;
   anything else waits `admin_wait_minutes`, so one wake handles several items. There are at most
-  `admin_wakes_per_hour` wakes, and a conclusion a reviewer challenged wakes the role's last model, the
+  `admin_wakes_per_hour` wakes, and a conclusion a reviewer challenged wakes its last model, the
   stronger one.
 - **manual**: you, or your Claude session, are the Admin. `f9-swarm wait` blocks until something waits,
   so a Claude session can run it in the background and be woken when a decision is needed.
@@ -90,7 +90,7 @@ cap is your decision.
 
 ## The helpers
 
-The helpers are the Haiku staff: single-shot calls of the hub to the first model of the `helper` role, with
+The helpers are the Haiku staff: single-shot calls of the hub to the first model of the `helper` agent, with
 no tools. A conclusion a reviewer challenged, or flagged because it could not judge it, goes to them before
 the Admin. The hub puts the case together (the conclusion, what it cites, its reviews) and asks up to
 `helper_batch` cases in one call, within `helper_per_hour`. The helper's opinion goes on the conclusion's
