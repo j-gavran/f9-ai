@@ -163,8 +163,6 @@ def load_config(path: Path) -> Config:
     if not isinstance(options, list):
         raise ValueError(f"ssh.options must be a list, got {options!r}.")
     agent = _build(AgentConfig, _mapping(data.get("agent"), "agent"), "agent")
-    if agent.model not in models:
-        raise ValueError(f"agent.model '{agent.model}' is not in models.")
     swarm = _build(SwarmConfig, _mapping(data.get("swarm"), "swarm"), "swarm")
     for name in swarm.skip_hosts:
         if name not in names:
@@ -176,9 +174,14 @@ def load_config(path: Path) -> Config:
             if model not in models:
                 raise ValueError(f"roles.{name}.models names {model}, which is not in models.")
         roles[str(name)] = role
+    admins = [role.name for role in roles.values() if role.kind == "admin"]
+    if len(admins) > 1:
+        raise ValueError(f"Only one role is the Admin, not {', '.join(admins)}.")
     for name in swarm.roster:
         if name not in roles:
             raise ValueError(f"swarm.roster names {name}, which is not in roles.")
+        if roles[name].kind in ("admin", "helper"):
+            raise ValueError(f"swarm.roster names {name}: the Admin and the helpers are not agents of the crew.")
     return Config(
         hosts=hosts,
         models=models,

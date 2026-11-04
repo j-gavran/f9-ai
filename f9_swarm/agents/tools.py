@@ -566,7 +566,15 @@ class Tools:
             for pattern, reason in BASH_GUARD:
                 if re.search(pattern, command):
                     raise ToolError(f"Command blocked by the harness ({reason}), explain the need in your report.")
-        env = {**os.environ, "PAGER": "cat", "GIT_PAGER": "cat", "TERM": "dumb", "NO_COLOR": "1"}
+        # No bytecode: agents work in repositories that may not ignore it.
+        env = {
+            **os.environ,
+            "PAGER": "cat",
+            "GIT_PAGER": "cat",
+            "TERM": "dumb",
+            "NO_COLOR": "1",
+            "PYTHONDONTWRITEBYTECODE": "1",
+        }
         # A new session lets a timeout kill the whole process group, not only bash.
         process = subprocess.Popen(
             ["bash", "-c", command],

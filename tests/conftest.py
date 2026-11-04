@@ -20,7 +20,6 @@ BASE: dict[str, Any] = {
         "claude": {"backend": "claude", "family": "c", "id": "claude-test", "input_usd": 1.0, "output_usd": 5.0},
     },
     "hosts": [{"name": "a", "ssh": "a.example"}, {"name": "b", "ssh": "b.example"}],
-    "agent": {"model": "m"},
 }
 
 
@@ -30,7 +29,7 @@ def config_file(tmp_path: Path) -> Callable[..., Path]:
 
     def write(**changes: object) -> Path:
         path = tmp_path / "config.yaml"
-        path.write_text(yaml.safe_dump({**BASE, "state_dir": str(tmp_path / "state"), **changes}))
+        path.write_text(yaml.safe_dump({**BASE, "state_dir": str(tmp_path / "state"), **changes}, sort_keys=False))
         return path
 
     return write

@@ -24,7 +24,14 @@ LOOP_STOP = 5  # and this many ends the task
 SUMMARY_EVERY = 3  # new posts in a thread before the scribe summarizes it again
 DIGEST_CHARS = 8000  # about 2000 tokens
 WORD = re.compile(r"[A-Za-z0-9_]{4,}")
-OUTCOMES = {"work": ("done", "failed", "blocked"), "review": ("endorse", "challenge", "flag"), "summary": ("done",)}
+OUTCOMES = {
+    "work": ("done", "failed", "blocked"),
+    "review": ("endorse", "challenge", "flag"),
+    "summary": ("done",),
+    "dispatch": ("done",),
+    "moderate": ("done",),
+}
+DISPATCH_EVERY = 600.0  # seconds between proposals of new tasks when the queue runs dry
 
 
 class Crew:
@@ -55,6 +62,8 @@ class Crew:
         if role not in self.config.roles:
             raise BoardError(f"Role {role} is not one of {', '.join(self.config.roles) or 'the configured roles'}.")
         config = self.config.roles[role]
+        if config.kind in ("admin", "helper"):
+            raise BoardError(f"Role {role} is the Admin's or a helper's: they are not agents of the crew.")
         existing = 0
         for actor in self.board.actors():
             if actor["role"] == role:
@@ -135,10 +144,60 @@ class Crew:
             return None
         return self.config.models[source["model"]].family
 
+    def role_of_kind(self, kind: str) -> RoleConfig | None:
+        """Return the first role whose tasks are of `kind`."""
+        for role in self.config.roles.values():
+            if role.kind == kind:
+                return role
+        return None
+
+    def in_flight(self, kind: str) -> list[dict[str, Any]]:
+        """Return the tasks of `kind` that are open or being worked on."""
+        found = []
+        for task in self.board.tasks():
+            if task["kind"] == kind and task["status"] in ("open", "assigned", "working"):
+                found.append(task)
+        return found
+
+    def dispatch(self, title: str, detail: str = "", post: int | None = None) -> int | None:
+        """Queue a task for the dispatcher, when the swarm has one, and return it."""
+        role = self.role_of_kind("dispatch")
+        if role is None:
+            return None
+        self.board.set("last_dispatch", str(time.time()))
+        return self.board.add_task("hub", title, detail, role=role.name, priority=1, kind="dispatch", post=post)
+
+    def keep_busy(self) -> None:
+        """Ask the dispatcher for the next tasks when there is no work left and agents are idle."""
+        if self.in_flight("work") or self.in_flight("dispatch"):
+            return
+        if time.time() - float(self.board.get("last_dispatch", "0")) < DISPATCH_EVERY:
+            return
+        work = self.role_of_kind("work")
+        if work is None or self.idle_agent(work.name, set()) is None:
+            return
+        self.dispatch("Propose the next tasks toward the goal")
+
+    def flag(self, agent: str, task: dict[str, Any], what: str) -> None:
+        """Queue a task for the moderator about what the hub saw `agent` do, one at a time per agent."""
+        role = self.role_of_kind("moderate")
+        if role is None:
+            return
+        for open_task in self.in_flight("moderate"):
+            if open_task["detail"].startswith(f"Agent {agent} "):
+                return
+        title = f"Look into {agent}: {what}"[: self.settings.title_chars]
+        detail = (
+            f"Agent {agent} {what} on task #{task['id']} ({task['title']}). Its last tool calls: "
+            f"{'; '.join(task['calls'][-3:]) or 'none'}. Decide: nudge it, hide its noise, or mute it for a while."
+        )
+        self.board.add_task("hub", title, detail, role=role.name, priority=2, kind="moderate")
+
     def schedule(self) -> list[int]:
         """Give open tasks, highest priority first, to idle agents with a free model slot; return the tasks started."""
         if self.board.get("status") != "running":
             return []
+        self.keep_busy()
         started = []
         busy: set[str] = set()
         for task in self.board.tasks("open") + self.board.tasks("assigned"):
@@ -283,11 +342,13 @@ class Crew:
             stop = "The swarm is pausing."
         elif tokens >= role.task_tokens:
             stop = f"Your budget of {role.task_tokens} tokens for this task is spent."
+            self.flag(actor.name, task, f"spent its {role.task_tokens} tokens")
         elif minutes >= role.task_minutes:
             stop = f"Your {role.task_minutes:g} minutes for this task are up."
         elif len(calls) >= LOOP_STOP and len(set(calls[-LOOP_STOP:])) == 1:
             stop = f"You made the same tool call {LOOP_STOP} times in a row."
             self.board.log("loop", "hub", actor.name, f"Task #{task['id']} stopped: the same call {LOOP_STOP} times.")
+            self.flag(actor.name, task, f"made the same tool call {LOOP_STOP} times in a row")
         elif len(calls) >= LOOP_WARN and len(set(calls[-LOOP_WARN:])) == 1 and not task["warned"]:
             self.board.update_task(task["id"], warned=1)
             news.append(
@@ -337,10 +398,15 @@ class Crew:
                     stakes=2,
                     post=target,
                 )
-        else:
+        elif task["kind"] == "summary":
             root = int(task["post"])
             size = len(self.board.thread(root))
             self.board.update_post(root, summary=body.strip()[: self.settings.body_chars // 3], summarized=size)
+        else:
+            # What the staff did is on the board, so the swarm sees why.
+            post_id = self.board.post(
+                actor.name, "action", f"{title}: {task['title']}"[: self.settings.title_chars], body, task=task["id"]
+            )
         if status == "open":
             self.board.update_task(task["id"], status="open", assignee=None, result=post_id)
         else:

@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS actors (
     name TEXT PRIMARY KEY, rank TEXT NOT NULL, role TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '',
     token TEXT UNIQUE NOT NULL, status TEXT NOT NULL DEFAULT 'active', created REAL NOT NULL, expires REAL,
-    task INTEGER, seen_message INTEGER NOT NULL DEFAULT 0, seen_post INTEGER NOT NULL DEFAULT 0
+    task INTEGER, seen_message INTEGER NOT NULL DEFAULT 0, seen_post INTEGER NOT NULL DEFAULT 0, until REAL
 );
 CREATE TABLE IF NOT EXISTS posts (
     id INTEGER PRIMARY KEY, author TEXT NOT NULL, type TEXT NOT NULL, title TEXT NOT NULL,
@@ -238,10 +238,20 @@ class Board:
             "SELECT name, rank, role, model, status, created, expires, task FROM actors WHERE rank != 'viewer' ORDER BY created"
         )
 
-    def set_status(self, name: str, status: str) -> None:
-        """Set the status of actor `name`: active, probation, muted or retired."""
+    def set_status(self, name: str, status: str, until: float | None = None) -> None:
+        """Set the status of actor `name`: active, probation, muted or retired, until `until` if given."""
         with self._write() as db:
-            db.execute("UPDATE actors SET status = ? WHERE name = ?", (status, name))
+            db.execute("UPDATE actors SET status = ?, until = ? WHERE name = ?", (status, until, name))
+
+    def expire_statuses(self) -> list[str]:
+        """Make actors whose status has run out active again, and return their names."""
+        expired = self._all("SELECT name FROM actors WHERE until IS NOT NULL AND until < ?", time.time())
+        with self._write() as db:
+            db.execute(
+                "UPDATE actors SET status = 'active', until = NULL WHERE until IS NOT NULL AND until < ?",
+                (time.time(),),
+            )
+        return [str(row["name"]) for row in expired]
 
     # Posts and threads.
 

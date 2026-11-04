@@ -49,7 +49,7 @@ Exit codes of `run`: 0 done, 1 error, 2 turn limit reached, 130 interrupted."""
 RESULT_FIELDS = (
     "id", "status", "host", "model", "mode", "workdir", "turns", "tool_calls", "files_changed", "elapsed_s", "cost_usd",
 )  # fmt: skip
-OVERRIDES = ("model", "max_turns", "max_tokens", "effort", "temperature")  # flags that override the agent config
+OVERRIDES = ("max_turns", "max_tokens", "effort", "temperature")  # flags that override the agent config
 SWARM_COMMANDS = {
     "start", "stop", "status", "board", "post", "say", "task", "tasks", "read", "search", "inbox", "wait",
     "accept", "reject", "budget", "agents", "spawn", "cancel", "diff",
@@ -76,7 +76,10 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("-m", "--mode", choices=list(MODE_TOOLS), help="tool permissions (default: from the config)")
     run.add_argument("-C", "--workdir", help="working directory of the tools (default: cwd)")
     run.add_argument("--resume", metavar="RUN", help="continue a run, given by id, id prefix or path")
-    run.add_argument("--model", help="model of the run, a name from the config (default: from the config)")
+    run.add_argument("--model", help="model of the run, a name from the config (default: the models of --role)")
+    run.add_argument(
+        "--role", help="take the models of this role, cheapest first (default: the first role whose kind is work)"
+    )
     run.add_argument("--host", help="run on this host only (default: the best available one)")
     run.add_argument("--max-turns", type=int, help="max model turns per run")
     run.add_argument("--max-tokens", type=int, help="max output tokens per turn")
@@ -204,23 +207,65 @@ def _interrupt(signum: int, frame: FrameType | None) -> None:
     raise KeyboardInterrupt
 
 
+def run_models(args: argparse.Namespace, config: Config, resumed: Run | None) -> list[LocalModel | ClaudeModel]:
+    """Return the models to try for a run: the one asked for, the one a resumed run used, or a role's local ones."""
+    if args.model:
+        return [config.model(args.model)]
+    if resumed is not None:
+        return [config.model(resumed.model)]
+    role = None
+    if args.role:
+        if args.role not in config.roles:
+            raise ValueError(f"Role {args.role} is not one of {', '.join(config.roles)}.")
+        role = config.roles[args.role]
+    else:
+        for candidate in config.roles.values():
+            if candidate.kind == "work":
+                role = candidate
+                break
+    if role is None:
+        raise ValueError("The config has no role whose kind is work: name a model with --model.")
+    models: list[LocalModel | ClaudeModel] = []
+    for name in role.models:
+        model = config.model(name)
+        if isinstance(model, LocalModel):  # Claude models cost money: only when named with --model
+            models.append(model)
+    if not models:
+        raise ValueError(f"Role {role.name} has no local model: name a model with --model.")
+    return models
+
+
 def execute(
     run: Run,
-    model: LocalModel | ClaudeModel,
+    models: list[LocalModel | ClaudeModel],
     hosts: list[Host],
     store: RunStore,
     config: Config,
     settings: AgentConfig,
     args: argparse.Namespace,
 ) -> str:
-    """Run the agent of `run` on `model`, a local server or a Claude Code session, and return its report."""
-    if isinstance(model, ClaudeModel):
+    """Run the agent of `run` on the first of `models` that can serve, and return its report."""
+    first = models[0]
+    if isinstance(first, ClaudeModel):
         run.host = "claude"
-        run.model = model.name
+        run.model = first.name
         store.save(run)
-        logger.info(f"run {run.id}  model={model.name}  mode={run.mode}  workdir={run.workdir}")
-        return ClaudeSession(config.claude, model, settings.effort).execute(run, store)
-    server = choose_server(hosts, model, run, store)
+        logger.info(f"run {run.id}  model={first.name}  mode={run.mode}  workdir={run.workdir}")
+        return ClaudeSession(config.claude, first, settings.effort).execute(run, store)
+    reasons = []
+    server = None
+    for candidate in models:
+        if not isinstance(candidate, LocalModel):
+            continue
+        try:
+            server = choose_server(hosts, candidate, run, store)
+            break
+        except HostUnavailable as e:
+            logger.info(f"{candidate.name}: {e}")
+            reasons.append(str(e))
+    if server is None:
+        raise HostUnavailable(" ".join(reasons))
+    model = server.model
     client = ModelClient(server, settings.max_tokens, settings.effort, settings.temperature, settings.request_timeout)
     tools_config = dataclasses.replace(config.tools, guard=False) if args.no_guard else config.tools
     tools = Tools(Path(run.workdir), run.mode, tools_config, args.allow_outside)
@@ -238,12 +283,12 @@ def cmd_run(args: argparse.Namespace, config: Config, parser: argparse.ArgumentP
         parser.error("no task given")
     try:
         run = prepare_run(args, task, store, settings.mode)
-        model = config.model(args.model or (run.model if args.resume else settings.model))
-        if isinstance(model, ClaudeModel) and args.resume:
+        models = run_models(args, config, run if args.resume else None)
+        if isinstance(models[0], ClaudeModel) and args.resume:
             raise ValueError("A run on a Claude model cannot be resumed, start a new one.")
         lease = config.swarm.make_lease()
         holder = lease.held_by_other() if lease is not None else None
-        if holder is not None and isinstance(model, LocalModel):
+        if holder is not None and isinstance(models[0], LocalModel):
             raise ValueError(f"The GPUs are taken by {describe(holder)}. Try later, or use a Claude model.")
         run.client = socket.gethostname()  # with the pid, lets the monitor spot a run whose process died
         run.pid = os.getpid()
@@ -253,7 +298,7 @@ def cmd_run(args: argparse.Namespace, config: Config, parser: argparse.ArgumentP
 
     signal.signal(signal.SIGTERM, _interrupt)
     try:
-        final = execute(run, model, candidates, store, config, settings, args)
+        final = execute(run, models, candidates, store, config, settings, args)
     except KeyboardInterrupt:
         run.status = "interrupted"
         store.save(run)

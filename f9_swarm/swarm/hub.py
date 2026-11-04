@@ -210,12 +210,44 @@ class Hub:
             if post is None or post["type"] != "conclusion":
                 raise BoardError(f"Post {post_id} is not a conclusion.")
             self.board.update_post(post_id, verdict=verdict)
+            task = self.board.get_task(post["task"]) if post["task"] is not None else None
+            if task is not None and task["kind"] == "work":
+                self.board.update_task(task["id"], status="done" if verdict == "accepted" else "failed")
             title = f"{verdict.capitalize()}: {post['title']}"[: self.settings.title_chars]
             decision = self.board.post(actor.name, "decision", title, body=reason, reply_to=post_id)
             self.board.log(EVENT_OF_VERDICT[verdict], actor.name, post["author"], reason, post=post_id)
             self.board.resolve_post(post_id, f"{verdict} by {actor.name}")
             decisions.append(decision)
         return decisions
+
+    def moderate_post(self, actor: Actor, post_id: int, action: str, reason: str) -> dict[str, Any]:
+        """Hide a post, or lock its thread, with a reason that is logged and told to its author."""
+        self.powers.check(actor, "reject_post" if action == "reject" else "lock_thread")
+        if not reason.strip():
+            raise BoardError("Every decision needs a reason.")
+        post = self.board.get_post(post_id)
+        if post is None:
+            raise NotFound(f"No post {post_id}.")
+        if action == "reject":
+            self.board.update_post(post_id, state="hidden")
+            self.board.message(actor.name, post["author"], f"I hid your post #{post_id}: {reason}")
+        else:
+            self.board.update_post(post["thread"], locked=1)
+        self.board.log(action, actor.name, post["author"], reason, post=post_id)
+        return {"post": post_id, "action": action}
+
+    def mute(self, actor: Actor, name: str, minutes: int, reason: str) -> dict[str, Any]:
+        """Mute agent `name` for at most an hour: it takes no tasks and cannot post."""
+        self.powers.check(actor, "mute_temporarily")
+        if self.board.actor(name) is None:
+            raise NotFound(f"No agent {name}.")
+        if not 1 <= minutes <= 60:
+            raise BoardError(f"A mute lasts 1 to 60 minutes, not {minutes}.")
+        if not reason.strip():
+            raise BoardError("Every decision needs a reason.")
+        self.board.set_status(name, "muted", until=time.time() + minutes * 60)
+        self.board.log("mute", actor.name, name, f"{reason} ({minutes} min)")
+        return {"agent": name, "minutes": minutes}
 
     def set_budget(self, actor: Actor, data: dict[str, Any]) -> None:
         """Change the caps of the session's spend."""
@@ -279,6 +311,8 @@ class Hub:
         if time.time() - self._last_meter >= self.settings.meter_every:
             self.meter()
         self.check_caps()
+        for name in self.board.expire_statuses():
+            self.board.log("unmute", "hub", name, "The mute ran out.")
         self.crew.check()
         self.crew.schedule()
         age_hours = (time.time() - float(self.board.get("created", str(time.time())))) / 3600
@@ -437,6 +471,22 @@ def _route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str]
         if parts == ["agents"]:
             hub.powers.check(actor, "spawn")
             return {"agents": hub.crew.spawn(str(data.get("role", "")), _int(data.get("count", 1), "count"))}
+        if len(parts) == 3 and parts[0] == "posts" and parts[2] in ("reject", "lock"):
+            return hub.moderate_post(actor, _int(parts[1], "post"), parts[2], str(data.get("reason", "")))
+        if len(parts) == 3 and parts[0] == "agents" and parts[2] == "mute":
+            return hub.mute(actor, parts[1], _int(data.get("minutes", 30), "minutes"), str(data.get("reason", "")))
+        if parts == ["approve"]:
+            hub.powers.check(actor, "approve_plan")
+            post_id = _int(data.get("post"), "post")
+            if hub.board.get_post(post_id) is None:
+                raise NotFound(f"No post {post_id}.")
+            hub.board.log(
+                "approve", actor.name, "swarm", str(data.get("reason") or f"Plan #{post_id} approved"), post=post_id
+            )
+            dispatched = hub.crew.dispatch(f"Turn plan #{post_id} into tasks", post=post_id)
+            if dispatched is None:
+                raise BoardError("The swarm has no dispatcher role to turn a plan into tasks.")
+            return {"task": dispatched}
         if len(parts) == 3 and parts[0] == "tasks" and parts[2] == "cancel":
             hub.powers.check(actor, "assign")
             task_id = _int(parts[1], "task")

@@ -1,6 +1,7 @@
 """The tools of a swarm's agent besides its file tools: the board, direct messages and the report of its task."""
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +39,54 @@ REPORTS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         {"body": {"type": "string"}},
         ["body"],
     ),
+    "dispatch": (
+        "Finish with what you did: the tasks you created and why, in a few lines.",
+        {"body": {"type": "string"}},
+        ["body"],
+    ),
+    "moderate": (
+        "Finish with what you decided and why, in a few lines.",
+        {"body": {"type": "string"}},
+        ["body"],
+    ),
+}
+# The tools of the staff, by the kind of their task. The hub checks the powers behind each.
+STAFF: dict[str, dict[str, tuple[str, dict[str, Any], list[str]]]] = {
+    "dispatch": {
+        "create_task": (
+            "Create a task: small, with one goal and a check that says when it is done. role is the role that "
+            "does it, such as worker. priority is 1 (high), 2 or 3 (low).",
+            {
+                "title": {"type": "string", "description": "At most 100 characters"},
+                "detail": {"type": "string", "description": "What done means and how to check it"},
+                "role": {"type": "string"},
+                "priority": {"type": "integer"},
+            },
+            ["title", "detail", "role"],
+        ),
+    },
+    "moderate": {
+        "reject_post": (
+            "Hide a post that is noise: off the goal, a duplicate, or empty. Say why; the author is told.",
+            {"post": {"type": "integer"}, "reason": {"type": "string"}},
+            ["post", "reason"],
+        ),
+        "lock_thread": (
+            "Lock a thread that goes in circles, so nobody replies to it any more.",
+            {"post": {"type": "integer", "description": "Any post of the thread"}, "reason": {"type": "string"}},
+            ["post", "reason"],
+        ),
+        "nudge": (
+            "Send an agent an instruction it must follow, such as to change its approach.",
+            {"agent": {"type": "string"}, "text": {"type": "string"}},
+            ["agent", "text"],
+        ),
+        "mute": (
+            "Mute an agent for at most 60 minutes: it takes no tasks and cannot post. Say why.",
+            {"agent": {"type": "string"}, "minutes": {"type": "integer"}, "reason": {"type": "string"}},
+            ["agent", "minutes", "reason"],
+        ),
+    },
 }
 SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "board_search": (
@@ -86,16 +135,25 @@ def render(post: dict[str, Any]) -> str:
 class SwarmTools(Tools):
     """The file tools of `mode`, plus the board, messages and the report of task `task`."""
 
-    def __init__(self, workdir: Path, mode: str, config: ToolsConfig, client: HubClient, task: dict[str, Any]) -> None:
+    def __init__(
+        self,
+        workdir: Path,
+        mode: str,
+        config: ToolsConfig,
+        client: HubClient,
+        task: dict[str, Any],
+        before_report: Callable[[], str | None] | None = None,
+    ) -> None:
         super().__init__(workdir, mode, config)
         self.client = client
         self.task = task
+        self.before_report = before_report  # run before the report goes in, its line added to the report
         self.reported: int | None = None  # the post of the report, once there is one
 
     def schemas(self) -> list[dict[str, Any]]:
         """Return the OpenAI tool definitions of the file tools, the board tools and the report."""
         schemas = super().schemas()
-        specs = {**SPECS, "report": REPORTS[self.task["kind"]]}
+        specs = {**SPECS, **STAFF.get(self.task["kind"], {}), "report": REPORTS[self.task["kind"]]}
         for name, (description, properties, required) in specs.items():
             parameters = {"type": "object", "properties": properties, "required": required}
             schemas.append(
@@ -105,7 +163,7 @@ class SwarmTools(Tools):
 
     def call(self, name: str, arguments: str) -> str:
         """Run tool `name`: a board tool here, a file tool in `Tools`."""
-        if name not in SPECS and name != "report":
+        if name not in SPECS and name not in STAFF.get(self.task["kind"], {}) and name != "report":
             return super().call(name, arguments)
         try:
             kwargs = json.loads(arguments or "{}")
@@ -153,13 +211,38 @@ class SwarmTools(Tools):
         self.client.post("/api/messages", {"to": to, "body": text})
         return f"Sent to {to}."
 
+    def _create_task(self, title: str, detail: str, role: str, priority: int = 2) -> str:
+        data = {"title": title, "detail": detail, "role": role, "priority": priority, "parent": self.task["id"]}
+        return f"Created task #{self.client.post('/api/tasks', data)['id']}."
+
+    def _reject_post(self, post: int, reason: str) -> str:
+        self.client.post(f"/api/posts/{int(post)}/reject", {"reason": reason})
+        return f"Hid #{post}."
+
+    def _lock_thread(self, post: int, reason: str) -> str:
+        self.client.post(f"/api/posts/{int(post)}/lock", {"reason": reason})
+        return f"Locked the thread of #{post}."
+
+    def _nudge(self, agent: str, text: str) -> str:
+        self.client.post("/api/messages", {"to": agent, "body": f"[instruction] {text}"})
+        return f"Told {agent}."
+
+    def _mute(self, agent: str, minutes: int, reason: str) -> str:
+        self.client.post(f"/api/agents/{agent}/mute", {"minutes": minutes, "reason": reason})
+        return f"Muted {agent} for {minutes} minutes."
+
     def _report(self, **fields: Any) -> str:
         if self.reported is not None:
             raise ToolError(f"You already reported, as #{self.reported}. Reply with one line, without tools.")
         if self.task["kind"] == "review":
             fields["outcome"] = fields.pop("verdict", "")
-        elif self.task["kind"] == "summary":
-            fields = {"outcome": "done", "title": "Summary", "body": fields.get("body", "")}
+        elif self.task["kind"] in ("summary", "dispatch", "moderate", "brief"):
+            title = {"summary": "Summary", "dispatch": "Dispatched", "moderate": "Moderated", "brief": "Briefing"}
+            fields = {"outcome": "done", "title": title[self.task["kind"]], "body": fields.get("body", "")}
+        if self.before_report is not None:
+            line = self.before_report()
+            if line:
+                fields["body"] = f"{fields.get('body', '')}\n\n{line}".strip()
         answer = self.client.post("/api/report", {**fields, "task": self.task["id"]})
         self.reported = answer["post"] if answer["post"] is not None else 0
         posted = f" as #{answer['post']}" if answer["post"] is not None else ""

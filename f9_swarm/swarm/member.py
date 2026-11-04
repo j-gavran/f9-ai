@@ -58,10 +58,16 @@ def task_text(client: HubClient, task: dict[str, Any]) -> str:
         for ref in conclusion["refs"][:5]:
             cited.append(render(client.get(f"/api/posts/{ref}")))
         sources = "\n\n".join(cited) or "(it cites nothing)"
+        where = ""
+        if conclusion["task"] is not None:
+            where = (
+                f"The work of task #{conclusion['task']} is in your working directory, its git worktree: `git show` "
+                "shows what it changed. "
+            )
         return (
             f"Task #{task['id']}: review conclusion #{conclusion['id']}. Check that what it cites exists and says "
-            "what it claims, and that its evidence supports the claim. Check the files, or rerun what it ran, if your "
-            "tools allow. Then report endorse, challenge or flag.\n\n"
+            f"what it claims, and that its evidence supports the claim. {where}Check the files, or rerun what it ran, "
+            "if your tools allow. Then report endorse, challenge or flag.\n\n"
             f"The conclusion:\n{render(conclusion)}\n\nThe posts it cites:\n{sources}"
         )
     if task["kind"] == "summary":
@@ -94,8 +100,12 @@ def worktree(workdir: Path, directory: Path, task: dict[str, Any], agent: str) -
 
 
 def commit(path: Path, task: dict[str, Any], agent: str) -> str | None:
-    """Commit what the agent changed in its worktree, and return the commit, or None when it changed nothing."""
-    subprocess.run(["git", "-C", str(path), "add", "-A"], check=True, capture_output=True)
+    """Commit what the agent changed in its worktree, and return the commit, or None when it changed nothing.
+
+    Caches are left out, also in a repository whose .gitignore does not exclude them.
+    """
+    caches = [":(exclude,glob)**/__pycache__/**", ":(exclude,glob)**/*.pyc", ":(exclude,glob)**/.pytest_cache/**"]
+    subprocess.run(["git", "-C", str(path), "add", "-A", "--", ".", *caches], check=True, capture_output=True)
     if subprocess.run(["git", "-C", str(path), "diff", "--cached", "--quiet"]).returncode == 0:
         return None
     subprocess.run(
@@ -184,13 +194,28 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
         found = worktree(workdir, directory, task, agent["name"])
         if found is not None:
             workdir, branch = found
+    elif task["kind"] == "review":
+        # A review reads the work where it was done: the worktree of the task the conclusion reports.
+        source = client.get(f"/api/posts/{task['post']}")["task"]
+        if source is not None and (directory / "worktrees" / f"t{source}").is_dir():
+            workdir = directory / "worktrees" / f"t{source}"
     digest = client.get("/api/digest", task=task_id)["text"]
     prompt = system_prompt(workdir, role.mode, preamble(agent, role, digest), FINISHING)
     store = RunStore(directory / "runs")
     run = Run.new(task_text(client, task), role.mode, workdir, prompt)
     run.client = socket.gethostname()
     run.pid = os.getpid()
-    tools = SwarmTools(workdir, role.mode, config.tools, client, task)
+
+    def committed() -> str | None:
+        """Commit the task's changes before its report goes in, and say where they are."""
+        if branch is None:
+            return None
+        made = commit(workdir, task, agent["name"])
+        if made is None:
+            return None
+        return f"Changes: commit {made} on branch {branch}, see them with `f9-swarm diff {task_id}`."
+
+    tools = SwarmTools(workdir, role.mode, config.tools, client, task, before_report=committed)
     settings = dataclasses.replace(config.agent, max_turns=role.max_turns, mode=role.mode)
     beat = heartbeat(client, task_id)
     model = config.model(model_name)
@@ -215,16 +240,11 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
             }
         else:
             fields = {"outcome": "done", "title": "Summary", "body": final[:500]}
+        line = committed()
+        if line:
+            fields["body"] = f"{fields['body']}\n\n{line}".strip()
         tools.reported = client.post("/api/report", {**fields, "task": task_id})["post"]
     beat(run)  # a heartbeat comes before each turn, this one meters the last
-    if branch is not None:
-        made = commit(workdir, task, agent["name"])
-        if made is not None:
-            client.post(
-                "/api/posts",
-                {"type": "action", "title": f"Changes of task #{task_id} committed on {branch}"[:100],
-                 "body": f"Commit {made}. Review with: git diff HEAD...{branch}", "task": task_id},
-            )  # fmt: skip
     logger.info(f"Task #{task_id} ended: {run.status}, {run.turns} turns")
     return 0
 

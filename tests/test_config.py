@@ -16,7 +16,8 @@ def test_repo_config_loads():
         served[host.name] = list(host.servers)
     assert served["pc18"] == ["gemma-26b", "qwen-embed"]
     assert served["pc10"] == ["qwen-embed", "gemma-e4b"]  # the small models fit on the 8 GB cards
-    model = config.model(config.agent.model)
+    assert [role.kind for role in config.roles.values()][:2] == ["admin", "helper"]
+    model = config.model(config.roles["worker"].models[0])
     assert isinstance(model, LocalModel)
     command = model.command(config.hosts[0].server.binary)
     assert command[:3] == [config.hosts[0].server.binary, "--model", model.file]
@@ -64,9 +65,25 @@ def models(**changes: dict) -> dict:
     ("change", "message"),
     [
         ({"colour": "blue"}, "Unknown key"),
-        ({"agent": {"model": "m", "max_step": 3}}, r"Unknown key\(s\) max_step in agent"),
-        ({"agent": {"model": "m", "mode": "root"}}, "agent.mode"),
-        ({"agent": {"model": "nope"}}, "agent.model 'nope' is not in models"),
+        ({"agent": {"max_step": 3}}, r"Unknown key\(s\) max_step in agent"),
+        ({"agent": {"mode": "root"}}, "agent.mode"),
+        ({"agent": {"model": "m"}}, r"Unknown key\(s\) model in agent"),
+        ({"roles": {"w": {"models": ["nope"]}}}, "roles.w.models names nope"),
+        ({"roles": {"w": {"models": ["m"], "kind": "admin"}}}, "the admin kind goes with the admin rank"),
+        ({"roles": {"w": {"models": ["m"], "rank": "helper"}}}, "the helper kind goes with the helper rank"),
+        (
+            {
+                "roles": {
+                    "a": {"models": ["claude"], "rank": "admin", "kind": "admin"},
+                    "b": {"models": ["claude"], "rank": "admin", "kind": "admin"},
+                }
+            },
+            "Only one role is the Admin",
+        ),
+        (
+            {"roles": {"a": {"models": ["claude"], "rank": "admin", "kind": "admin"}}, "swarm": {"roster": {"a": 1}}},
+            "the Admin and the helpers are not agents of the crew",
+        ),
         ({"tools": {"guard": "yes"}}, "tools.guard"),
         ({"hosts": []}, "non-empty list"),
         ({"hosts": [{"name": "a"}]}, r"Invalid hosts\[0\]"),

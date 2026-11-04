@@ -45,7 +45,6 @@ class Directive:
 class AgentConfig:
     """Defaults of a run, from the `agent` section of the config. Command line flags override them."""
 
-    model: str = ""  # the model of a run, a name from the `models` section
     mode: str = "read"
     max_turns: int = 40
     max_tokens: int = 32768
@@ -57,7 +56,6 @@ class AgentConfig:
     def __post_init__(self) -> None:
         if self.mode not in MODE_TOOLS:
             raise ValueError(f"agent.mode '{self.mode}' is not one of {', '.join(MODE_TOOLS)}.")
-        self.model = str(self.model)
         self.max_turns = int(self.max_turns)
         self.max_tokens = int(self.max_tokens)
         self.effort = None if self.effort is None else str(self.effort)
