@@ -9,7 +9,7 @@ logger = logging.getLogger("f9_swarm")
 def setup_logging(level: int) -> None:
     """Send `f9_swarm` log records to stderr at `level`."""
     handler = logging.StreamHandler(sys.stderr)
-    handler.setFormatter(logging.Formatter("[agent] %(message)s"))
+    handler.setFormatter(logging.Formatter("[f9-swarm] %(message)s"))
     logger.addHandler(handler)
     logger.setLevel(level)
     logger.propagate = False

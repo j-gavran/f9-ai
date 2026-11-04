@@ -284,7 +284,7 @@ function renderRuns() {
     : "Your runs";
   if (selectedHost) document.getElementById("runs-all").addEventListener("click", () => selectHost(null));
   if (!runs.length) {
-    const none = selectedHost ? `No runs on ${esc(selectedHost)} yet.` : `No runs yet. Start one with f9-swarm "task".`;
+    const none = selectedHost ? `No runs on ${esc(selectedHost)} yet.` : `No runs yet. Start one with f9-swarm run "task".`;
     document.getElementById("runs").innerHTML = `<div class="empty">${none}</div>`;
     return;
   }
