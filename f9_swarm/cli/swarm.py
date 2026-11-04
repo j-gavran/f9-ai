@@ -331,8 +331,9 @@ def act(args: argparse.Namespace, config: Config, directory: Path) -> int:
     elif command == "tasks":
         for task in client.get("/api/tasks"):
             assignee = task["assignee"] or "-"
+            waits = f" (after {', '.join(f'#{earlier}' for earlier in task['after'])})" if task["after"] else ""
             _print(
-                f"#{task['id']:<4} p{task['priority']} {task['status']:<9} {assignee:<12} {task['role'] or '-':<10} {task['title']}"
+                f"#{task['id']:<4} p{task['priority']} {task['status']:<9} {assignee:<12} {task['role'] or '-':<10} {task['title']}{waits}"
             )
     elif command == "agents":
         _print(client.get("/api/crew")["text"])

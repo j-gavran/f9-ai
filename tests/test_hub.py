@@ -207,8 +207,10 @@ def test_the_commands_run_a_whole_swarm(config_file, tmp_path, capsys, monkeypat
         assert cli.main(["read", "3", *config]) == 0
         out = capsys.readouterr().out
         assert "log(0) in the loss" in out and ">#3" in out
+        assert cli.main(["task", "Merge the fixes", "--after", "1", "--role", "worker", *config]) == 0
         assert cli.main(["tasks", *config]) == 0
-        assert "Check the clamp" in capsys.readouterr().out
+        out = capsys.readouterr().out
+        assert "Check the clamp" in out and "Merge the fixes (after #1)" in out
         assert cli.main(["search", "underflow", *config]) == 0
         assert "#2" in capsys.readouterr().out
         assert cli.main(["wait", "--timeout", "0", *config]) == 3  # the Admin's own posts wait for nobody

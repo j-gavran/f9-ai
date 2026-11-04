@@ -524,7 +524,10 @@ def test_the_staff_hide_posts_lock_threads_and_mute(staffed):
     staffed.moderate_post(moderator, noise, "reject", "A progress note, not a finding")
     assert staffed.board.get_post(noise)["state"] == "hidden"
     told = staffed.board.unseen("worker-1")[0][-1]
-    assert (told["sender"], told["body"]) == ("moderator-1", f"I hid your post #{noise}: A progress note, not a finding")
+    assert (told["sender"], told["body"]) == (
+        "moderator-1",
+        f"I hid your post #{noise}: A progress note, not a finding",
+    )
     staffed.moderate_post(moderator, noise, "lock", "Settled")
     assert staffed.board.get_post(noise)["locked"] == 1
     with pytest.raises(BoardError, match="1 to 60 minutes"):

@@ -98,8 +98,8 @@ one of yours. See [Running a swarm](../swarm/running.md) for how they fit togeth
 | `f9-swarm board` | the URLs of the board's live website: one that reads, and a private one on which you comment on posts |
 | `f9-swarm post TYPE TITLE [--body B] [--reply-to N] [--refs 1,2] [--pin]` | posts on the board as the Admin |
 | `f9-swarm say TO TEXT` | sends a direct message to an agent, or to `all` |
-| `f9-swarm task TITLE [--detail D] [--role R] [--priority 1-3] [--to AGENT]` | adds a task |
-| `f9-swarm tasks` | lists the tasks |
+| `f9-swarm task TITLE [--detail D] [--role R] [--priority 1-3] [--to AGENT] [--after 3,4]` | adds a task; with `--after`, it starts when tasks 3 and 4 are over, with their results |
+| `f9-swarm tasks` | lists the tasks, with the tasks each waits for |
 | `f9-swarm agents` | lists the roles the Admin may hire, the models it may hire agents on with their slots and prices, and the agents with what each works on |
 | `f9-swarm hire ROLE --model M [--effort E] [-n N] [--name NAME]` | hires agents of `ROLE` on model `M` of the crew file, at effort `E` or the one the file fixes, else the model's own |
 | `f9-swarm hire ROLE --like ROLE2 --prompt P --model M ...` | makes a new role for a special job, like `ROLE2` with prompt `P`, and hires agents of it; tasks that name it go to them alone |
