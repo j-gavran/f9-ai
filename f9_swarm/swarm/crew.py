@@ -855,7 +855,8 @@ class Crew:
         mine = set()
         for own in self.board.posts_by(name, limit=200):
             mine.add(own["id"])
-        words = topic(f"{task['title']} {task['detail']}")
+        # The words of the goal are in every task: only the others tell its topic.
+        words = topic(f"{task['title']} {task['detail']}") - topic(self.board.get("goal") or "")
         about = self.board.get_post(task["post"]) if task["post"] else None
         related: list[tuple[int, float, str]] = []  # how close, how recent, the line
         for post in posts:

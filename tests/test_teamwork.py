@@ -89,6 +89,9 @@ def test_a_working_agent_hears_what_concerns_it_and_its_topic(team):
     for number in range(5):
         team.post(other, {"type": "finding", "title": f"The focal loss underflows on run {number}"})
     assert len(beat(team, "worker-1", task)) == 3  # the closest few per turn
+    team.board.set("goal", "Make the focal loss finite")
+    team.post(other, {"type": "finding", "title": "The focal loss of the validation set is fine"})
+    assert beat(team, "worker-1", task) == []  # the goal's words are in every task: no tie to its topic
 
 
 def test_a_task_waits_for_the_tasks_it_builds_on_and_starts_with_their_results(team):
