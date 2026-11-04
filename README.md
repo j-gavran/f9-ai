@@ -108,7 +108,8 @@ one on f9pc12 that also serves the `@f9service review` bot, is used but never st
 
 ## Things to know
 
-* Each server handles one request at a time (`--parallel 1`), and other requests wait.
+* Each server handles two requests at a time (`--parallel 2`), and further requests wait. The two share
+  the 131k-token context, so two long runs on the same pc can together run out of it.
 * It generates about 45 tokens/s. A small fix-and-test task takes 15 to 60 s at the default effort.
   Loading the model from ceph on a pc that has not cached it takes about 3 minutes.
 * The context is 131k tokens. Past `compact_at` (75 %), old tool outputs and reasoning are trimmed.

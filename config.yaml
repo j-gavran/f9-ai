@@ -9,7 +9,7 @@ server:
   port: 8080                 # on the GPU host, bound to 127.0.0.1 and shared by all users
   # The command line is `binary` followed by these, with {model} and {port} filled in.
   args: [--model, "{model}", --host, 127.0.0.1, --port, "{port}",
-         --jinja, -ngl, "99", -c, "131072", --parallel, "1", -ub, "2048",
+         --jinja, -ngl, "99", -c, "131072", --parallel, "2", -ub, "2048",
          --cache-type-k, q8_0, --cache-type-v, q8_0,
          --temp, "1.0", --top-p, "0.95", --top-k, "20", --min-p, "0.0",
          --reasoning-preserve, --chat-template-kwargs, '{"reasoning_effort":"high"}']
