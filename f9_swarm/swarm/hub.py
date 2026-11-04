@@ -31,6 +31,8 @@ from f9_swarm.swarm.helpers import HelperDesk
 from f9_swarm.swarm.lease import LeaseTaken
 from f9_swarm.swarm.member import remove_worktrees
 from f9_swarm.swarm.powers import Actor, Forbidden, PowersConfig
+from f9_swarm.swarm.records import Records
+from f9_swarm.swarm.reputation import Reputation
 from f9_swarm.swarm.roles import TASK_KINDS
 from f9_swarm.web.monitor import RUN_ID, run_events
 
@@ -85,7 +87,9 @@ class Hub:
         self._stopping = threading.Event()
         self._last_meter = time.time()
         self._last_lease = 0.0
-        self.crew = Crew(config, self.board, directory, config_file)
+        self.records = Records(config.state_dir / "records.json")
+        self.reputation = Reputation(config, self.board, self.records)
+        self.crew = Crew(config, self.board, directory, config_file, self.reputation)
         self.desk = AdminDesk(config, self.board, directory, self.crew)
         self.helpers = HelperDesk(config, self.board, self.crew, directory)
 
@@ -144,13 +148,14 @@ class Hub:
         reply_to = data.get("reply_to")
         title = str(data.get("title", ""))
         body = str(data.get("body", ""))
+        refs = _ids(data.get("refs"), "refs")
         post_id = self.board.post(
             actor.name,
             kind,
             title,
             body,
             reply_to=None if reply_to is None else _int(reply_to, "reply_to"),
-            refs=_ids(data.get("refs"), "refs"),
+            refs=refs,
             disputes=_ids(data.get("disputes"), "disputes"),
             task=None if data.get("task") is None else _int(data["task"], "task"),
             subforum=str(data.get("subforum", "")),
@@ -159,6 +164,14 @@ class Hub:
         if data.get("pin"):
             self.board.update_post(post_id, pinned=1)
         self.crew.after_post(post_id)
+        for ref in sorted(set(refs)):
+            # Building on another agent's post is the best praise it gets, once per agent and post.
+            cited = self.board.get_post(ref)
+            if cited is None or cited["author"] == actor.name:
+                continue
+            if not self.board.has_event("cited", actor.name, cited["author"], ref):
+                reason = f"{actor.name} built on #{ref} in #{post_id}."
+                self.reputation.apply("cited", actor.name, cited["author"], reason, post=ref)
         # What needs the Admin waits in its inbox.
         if kind == "blocker":
             self.board.raise_item("admin", "blocker", f"{actor.name}: {title}", stakes=3, post=post_id)
@@ -230,10 +243,35 @@ class Hub:
                 self.board.update_task(task["id"], status="done" if verdict == "accepted" else "failed")
             title = f"{verdict.capitalize()}: {post['title']}"[: self.settings.title_chars]
             decision = self.board.post(actor.name, "decision", title, body=reason, reply_to=post_id)
-            self.board.log(EVENT_OF_VERDICT[verdict], actor.name, post["author"], reason, post=post_id)
+            self.reputation.apply(EVENT_OF_VERDICT[verdict], actor.name, post["author"], reason, post=post_id)
+            self.judge_reviews(post_id, verdict)
+            if task is not None:
+                self.reputation.count(task, verdict)
+                if task["created_by"] not in ("hub", actor.name):  # the staff answer for their team's outcomes
+                    sign = 1.0 if verdict == "accepted" else -1.0
+                    why = f"Task #{task['id']}, which it created, led to conclusion #{post_id}, {verdict}."
+                    self.reputation.apply("team", "hub", task["created_by"], why, sign=sign, post=post_id)
             self.board.resolve_post(post_id, f"{verdict} by {actor.name}")
             decisions.append(decision)
         return decisions
+
+    def judge_reviews(self, post_id: int, verdict: str) -> None:
+        """Score the reviews of conclusion `post_id` against the Admin's verdict on it."""
+        post = self.board.get_post(post_id)
+        if post is None:
+            return
+        for reply in self.board.thread(post["thread"]):
+            if (
+                reply["type"] != "review"
+                or reply["parent"] != post_id
+                or reply["review"] not in ("endorse", "challenge")
+            ):
+                continue
+            right = (reply["review"] == "endorse") == (verdict == "accepted")
+            why = f"Its review #{reply['id']} {reply['review']}s #{post_id}, which the Admin {verdict}."
+            self.reputation.apply(
+                "review_right" if right else "review_wrong", "hub", reply["author"], why, post=reply["id"]
+            )
 
     def moderate_post(self, actor: Actor, post_id: int, action: str, reason: str) -> dict[str, Any]:
         """Hide a post, or lock its thread, with a reason that is logged and told to its author."""
@@ -248,7 +286,10 @@ class Hub:
             self.board.message(actor.name, post["author"], f"I hid your post #{post_id}: {reason}")
         else:
             self.board.update_post(post["thread"], locked=1)
-        self.board.log(action, actor.name, post["author"], reason, post=post_id)
+        if action == "reject":
+            self.reputation.apply("hidden", actor.name, post["author"], reason, post=post_id)
+        else:
+            self.board.log(action, actor.name, post["author"], reason, post=post_id)
         return {"post": post_id, "action": action}
 
     def mute(self, actor: Actor, name: str, minutes: int, reason: str) -> dict[str, Any]:
@@ -261,7 +302,7 @@ class Hub:
         if not reason.strip():
             raise BoardError("Every decision needs a reason.")
         self.board.set_status(name, "muted", until=time.time() + minutes * 60)
-        self.board.log("mute", actor.name, name, f"{reason} ({minutes} min)")
+        self.reputation.apply("mute", actor.name, name, f"{reason} ({minutes} min)")
         return {"agent": name, "minutes": minutes}
 
     def close_item(self, actor: Actor, item: int, note: str) -> bool:
@@ -504,7 +545,7 @@ def _route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str]
         if parts == ["search"]:
             return board.search(query.get("q", ""))
         if parts == ["agents"]:
-            return board.actors()
+            return [{**found, "level": hub.reputation.level(float(found["score"]))} for found in board.actors()]
         if len(parts) == 2 and parts[0] == "agents":
             found = board.actor(parts[1])
             if found is None:
@@ -518,7 +559,7 @@ def _route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str]
                 raise NotFound(f"No task {parts[1]}.")
             return task
         if parts == ["me"]:
-            return board.actor(actor.name)
+            return {**(board.actor(actor.name) or {}), **hub.reputation.standing(actor.name)}
         if len(parts) == 2 and parts[0] == "runs":
             file = hub.directory / "runs" / f"{parts[1]}.json"
             if not RUN_ID.match(parts[1]) or not file.is_file():

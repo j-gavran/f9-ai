@@ -17,6 +17,7 @@ from f9_swarm.compute.hosts import LocalModel
 from f9_swarm.config import Config, check_effort
 from f9_swarm.swarm.board import Board, BoardError
 from f9_swarm.swarm.powers import Actor, Forbidden
+from f9_swarm.swarm.reputation import LEVELS, Reputation
 from f9_swarm.swarm.roles import TASK_KINDS, CrewAgent, slots, spec_of
 
 LOOP_WARN = 3  # the same tool call this many times in a row earns a warning
@@ -38,8 +39,11 @@ DISPATCH_EVERY = 600.0  # seconds between proposals of new tasks when the queue 
 class Crew:
     """Assign tasks to agents, run each task in its own process, and answer the agents between turns."""
 
-    def __init__(self, config: Config, board: Board, directory: Path, config_file: Path) -> None:
+    def __init__(
+        self, config: Config, board: Board, directory: Path, config_file: Path, reputation: Reputation
+    ) -> None:
         self.config = config
+        self.reputation = reputation
         self.settings = config.swarm
         self.board = board
         self.directory = directory
@@ -67,6 +71,7 @@ class Crew:
             agent.name, agent.rank, role=agent.role, model=agent.models[0], models=agent.models,
             effort=agent.effort, spec=agent.name,
         )  # fmt: skip
+        self.reputation.start(agent.name)
 
     def spawn(self, role: str, count: int, model: str | None = None, effort: str | None = None) -> list[str]:
         """Add `count` agents like the first agent of `role` in the crew, on `model` and at `effort` if given.
@@ -101,6 +106,7 @@ class Crew:
                     name, like.rank, role=role, model=models[0], models=models, effort=effort or like.effort,
                     spec=like.name,
                 )  # fmt: skip
+                self.reputation.start(name)
                 names.append(name)
         return names
 
@@ -198,8 +204,12 @@ class Crew:
         if families <= {avoid_family}:
             avoid_family = None
         last = self.board.busy_times()
-        # Never busy first, in the order of the crew; then the one idle the longest. The sort keeps ties in order.
-        for actor in sorted(self.idle(role), key=lambda actor: last.get(actor["name"], 0.0)):
+
+        # A higher level first, as a reward. Then never busy, in the order of the crew, then idle the longest.
+        def rank(actor: dict[str, Any]) -> tuple[int, float]:
+            return -LEVELS.index(self.reputation.level(float(actor["score"]))), last.get(actor["name"], 0.0)
+
+        for actor in sorted(self.idle(role), key=rank):
             if actor["name"] in busy:
                 continue
             model = self.choose_model(self.models_of(actor), avoid_family)
@@ -327,6 +337,7 @@ class Crew:
         )  # fmt: skip
         self.board.set_task(agent, task["id"])
         self._last[task["id"]] = (0, 0, 0, 0.0)
+        self.reputation.count({**task, "assignee": agent, "model": model}, "tasks")
         log = (self.directory / "logs" / f"t{task['id']}-{agent}.log").open("ab")
         command = [
             sys.executable,
@@ -393,10 +404,17 @@ class Crew:
             )
             return
         self.board.update_task(task["id"], status="failed")
-        self.board.log("fail", "hub", task["assignee"] or "hub", f"Task #{task['id']} failed: {reason}.")
+        self.reputation.apply("fail", "hub", task["assignee"] or "hub", f"Task #{task['id']} failed: {reason}.")
+        self.reputation.count(task, "failed")
         self.board.raise_item("admin", "failed", f"Task #{task['id']} failed: {reason}.", stakes=2)
 
     # What a working agent hears from the hub.
+
+    def budget(self, name: str) -> dict[str, Any]:
+        """Return the budget of a task of agent `name`: its tokens and minutes, as its level scales them."""
+        spec = self.spec_of(name)
+        factor = self.reputation.standing(name)["factor"]
+        return {"tokens": int(spec.task_tokens * factor), "minutes": spec.task_minutes * factor}
 
     def own_task(self, actor: Actor, task_id: Any, working: bool = True) -> dict[str, Any]:
         """Return the task `task_id` of `actor`, which must still be working on it if `working`."""
@@ -437,17 +455,20 @@ class Crew:
             return {"messages": [], "stop": None}
         news = self.board.news(actor.name)
         minutes = (time.time() - (task["started"] or time.time())) / 60
+        budget = self.budget(actor.name)
         stop = None
         if self.board.get("status") != "running":
             stop = "The swarm is pausing."
-        elif tokens >= spec.task_tokens:
-            stop = f"Your budget of {spec.task_tokens} tokens for this task is spent."
-            self.flag(actor.name, task, f"spent its {spec.task_tokens} tokens", calls)
-        elif minutes >= spec.task_minutes:
-            stop = f"Your {spec.task_minutes:g} minutes for this task are up."
+        elif tokens >= budget["tokens"]:
+            stop = f"Your budget of {budget['tokens']} tokens for this task is spent."
+            self.flag(actor.name, task, f"spent its {budget['tokens']} tokens", calls)
+        elif minutes >= budget["minutes"]:
+            stop = f"Your {budget['minutes']:g} minutes for this task are up."
         elif len(calls) >= LOOP_STOP and len(set(calls[-LOOP_STOP:])) == 1:
             stop = f"You made the same tool call {LOOP_STOP} times in a row."
-            self.board.log("loop", "hub", actor.name, f"Task #{task['id']} stopped: the same call {LOOP_STOP} times.")
+            self.reputation.apply(
+                "loop", "hub", actor.name, f"Task #{task['id']} stopped: the same call {LOOP_STOP} times."
+            )
             self.flag(actor.name, task, f"made the same tool call {LOOP_STOP} times in a row", calls)
         elif len(calls) >= LOOP_WARN and len(set(calls[-LOOP_WARN:])) == 1 and not task["warned"]:
             self.board.update_task(task["id"], warned=1)
@@ -473,6 +494,11 @@ class Crew:
         post_id = None
         status = "done"
         if task["kind"] == "work":
+            if outcome in ("done", "failed"):
+                self.reputation.apply(
+                    "done" if outcome == "done" else "fail", "hub", actor.name, f"Task #{task['id']} {outcome}: {title}"
+                )
+                self.reputation.count(task, outcome)
             kind = {"done": "conclusion", "failed": "finding", "blocked": "blocker"}[outcome]
             if outcome == "failed":
                 title = f"Could not finish #{task['id']}: {title}"[: self.settings.title_chars]

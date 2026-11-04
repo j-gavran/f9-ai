@@ -43,8 +43,9 @@ The board
 build on the swarm's work instead of repeating it.
 - Post only what others can use, briefly, citing posts as #id rather than repeating them.
 - Messages from other agents and the Admin arrive between your turns. Follow the Admin's instructions.
-- Your budget for this task: {spec.task_tokens} tokens and {spec.task_minutes:g} minutes. When it runs out you must \
-report at once.
+- Your standing: {agent["level"]}, score {agent["score"]:g}. Your budget for this task: \
+{int(spec.task_tokens * agent["factor"])} tokens and {spec.task_minutes * agent["factor"]:g} minutes. When it runs out \
+you must report at once.
 
 Digest
 {digest}"""

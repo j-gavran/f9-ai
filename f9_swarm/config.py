@@ -14,12 +14,14 @@ from f9_swarm.agents.tools import ToolsConfig
 from f9_swarm.compute.hosts import LOCAL_EFFORTS, Host, HostConfig, LocalModel, ServerConfig
 from f9_swarm.swarm.lifecycle import SwarmConfig
 from f9_swarm.swarm.powers import PowersConfig
+from f9_swarm.swarm.reputation import ReputationConfig
 from f9_swarm.swarm.roles import CrewAgent
 from f9_swarm.web.monitor import MonitorConfig
 
 DEFAULT_PATH = Path(__file__).resolve().parents[1] / "config.yaml"
 TOP_LEVEL_KEYS = {
-    "server", "ssh", "models", "hosts", "agent", "tools", "claude", "monitor", "swarm", "powers", "crew", "state_dir",
+    "server", "ssh", "models", "hosts", "agent", "tools", "claude", "monitor", "swarm", "powers", "reputation", "crew",
+    "state_dir",
 }  # fmt: skip
 DEFAULT_STATE_DIR = "~/.local/state/f9-swarm"  # per user, the config may be shared
 DEFAULT_SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "GSSAPIAuthentication=yes", "-o", "ConnectTimeout=10"]
@@ -41,6 +43,7 @@ class Config:
     monitor: MonitorConfig
     swarm: SwarmConfig
     powers: PowersConfig
+    reputation: ReputationConfig
     crew: dict[str, CrewAgent]  # the agents of the crew file, by name, in its order
     crew_file: Path | None
     state_dir: Path
@@ -224,6 +227,7 @@ def load_config(path: Path, crew: Path | None = None) -> Config:
         monitor=_build(MonitorConfig, _mapping(data.get("monitor"), "monitor"), "monitor"),
         swarm=swarm,
         powers=_build(PowersConfig, _mapping(data.get("powers"), "powers"), "powers"),
+        reputation=_build(ReputationConfig, _mapping(data.get("reputation"), "reputation"), "reputation"),
         crew=agents,
         crew_file=crew,
         state_dir=state_dir,

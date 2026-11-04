@@ -53,7 +53,9 @@ agents:
     task_minutes: 10
     prompt: >-
       You turn the goal, or a plan the Admin approved, into tasks: small, with one goal and a check that says
-      when it is done. Read the board first; never repeat a task that exists or a conclusion that is accepted.
+      when it is done. Each task must be doable now and on its own, as the tasks run at once: none waits for
+      another's result, and none only verifies work, which the reviewers do. Read the board first; never
+      repeat a task that exists or a conclusion that is accepted.
   - name: inspector
     role: inspector
     kind: review

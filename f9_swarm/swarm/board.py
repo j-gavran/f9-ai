@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS actors (
     name TEXT PRIMARY KEY, rank TEXT NOT NULL, role TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '',
     token TEXT UNIQUE NOT NULL, status TEXT NOT NULL DEFAULT 'active', created REAL NOT NULL, expires REAL,
     task INTEGER, seen_message INTEGER NOT NULL DEFAULT 0, seen_post INTEGER NOT NULL DEFAULT 0, until REAL,
-    models TEXT NOT NULL DEFAULT '[]', effort TEXT, spec TEXT NOT NULL DEFAULT ''
+    models TEXT NOT NULL DEFAULT '[]', effort TEXT, spec TEXT NOT NULL DEFAULT '', score REAL NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS posts (
     id INTEGER PRIMARY KEY, author TEXT NOT NULL, type TEXT NOT NULL, title TEXT NOT NULL,
@@ -61,7 +61,8 @@ CREATE TABLE IF NOT EXISTS events (
 );
 CREATE TABLE IF NOT EXISTS inbox (
     id INTEGER PRIMARY KEY, tier TEXT NOT NULL, kind TEXT NOT NULL, subject TEXT NOT NULL,
-    stakes INTEGER NOT NULL DEFAULT 1, post INTEGER, created REAL NOT NULL, resolved REAL, resolution TEXT
+    stakes INTEGER NOT NULL DEFAULT 1, post INTEGER, created REAL NOT NULL, resolved REAL, resolution TEXT,
+    agent TEXT, event INTEGER
 );
 CREATE TABLE IF NOT EXISTS usage (
     id INTEGER PRIMARY KEY, time REAL NOT NULL, actor TEXT NOT NULL, role TEXT NOT NULL DEFAULT '',
@@ -190,7 +191,7 @@ class Board:
     def actor(self, name: str) -> dict[str, Any] | None:
         """Return the actor called `name`, without its token."""
         return self._one(
-            "SELECT name, rank, role, model, models, effort, spec, status, created, expires, task FROM actors"
+            "SELECT name, rank, role, model, models, effort, spec, score, status, created, expires, task FROM actors"
             " WHERE name = ?",
             name,
         )
@@ -249,7 +250,7 @@ class Board:
     def actors(self) -> list[dict[str, Any]]:
         """Return every actor but the viewer, without tokens."""
         return self._all(
-            "SELECT name, rank, role, model, models, effort, spec, status, created, expires, task FROM actors"
+            "SELECT name, rank, role, model, models, effort, spec, score, status, created, expires, task FROM actors"
             " WHERE rank != 'viewer'"
             " ORDER BY created, rowid"
         )
@@ -499,6 +500,44 @@ class Board:
         row = self._one("SELECT MAX(created) AS created FROM events WHERE kind = ?", kind)
         return float(row["created"] or 0.0) if row else 0.0
 
+    def reward(self, kind: str, actor: str, subject: str, reason: str, delta: float, post: int | None = None) -> int:
+        """Log an outcome for agent `subject` and add `delta` to its score, at once, and return the event."""
+        if not reason.strip():
+            raise BoardError("Every decision needs a reason.")
+        with self._write() as db:
+            cursor = db.execute(
+                "INSERT INTO events (kind, actor, subject, delta, reason, post, created) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (kind, actor, subject, delta, reason.strip(), post, time.time()),
+            )
+            db.execute("UPDATE actors SET score = score + ? WHERE name = ?", (delta, subject))
+        return int(cursor.lastrowid or 0)
+
+    def has_event(self, kind: str, actor: str, subject: str, post: int) -> bool:
+        """Return whether `actor` already logged an event of `kind` about `subject` and post `post`."""
+        row = self._one(
+            "SELECT 1 AS found FROM events WHERE kind = ? AND actor = ? AND subject = ? AND post = ?",
+            kind,
+            actor,
+            subject,
+            post,
+        )
+        return row is not None
+
+    def event(self, event_id: int) -> dict[str, Any] | None:
+        """Return event `event_id`."""
+        return self._one("SELECT * FROM events WHERE id = ?", event_id)
+
+    def update_actor(self, name: str, **fields: Any) -> None:
+        """Change the rank, role or models of actor `name`."""
+        allowed = {"rank", "role", "models", "model"}
+        if not fields or set(fields) - allowed:
+            raise BoardError(f"Only {', '.join(sorted(allowed))} of an actor can change.")
+        if "models" in fields:
+            fields["models"] = json.dumps(fields["models"])
+        assignments = ", ".join(f"{name} = ?" for name in fields)
+        with self._write() as db:
+            db.execute(f"UPDATE actors SET {assignments} WHERE name = ?", (*fields.values(), name))  # noqa: S608  names checked above
+
     def events(self, subject: str | None = None, limit: int = 200) -> list[dict[str, Any]]:
         """Return the latest events, newest first, about `subject` only if given."""
         if subject is None:
@@ -507,12 +546,21 @@ class Board:
 
     # The inbox: what waits for a decision, by tier.
 
-    def raise_item(self, tier: str, kind: str, subject: str, stakes: int = 1, post: int | None = None) -> int:
-        """Put an item in the inbox of `tier` and return its id."""
+    def raise_item(
+        self,
+        tier: str,
+        kind: str,
+        subject: str,
+        stakes: int = 1,
+        post: int | None = None,
+        agent: str | None = None,
+        event: int | None = None,
+    ) -> int:
+        """Put an item in the inbox of `tier`, about a post, an agent or an event, and return its id."""
         with self._write() as db:
             cursor = db.execute(
-                "INSERT INTO inbox (tier, kind, subject, stakes, post, created) VALUES (?, ?, ?, ?, ?, ?)",
-                (tier, kind, subject, stakes, post, time.time()),
+                "INSERT INTO inbox (tier, kind, subject, stakes, post, created, agent, event) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (tier, kind, subject, stakes, post, time.time(), agent, event),
             )
         return int(cursor.lastrowid or 0)
 
