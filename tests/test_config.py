@@ -24,6 +24,7 @@ def test_repo_config_loads():
     assert command[:3] == [config.hosts[0].server.binary, "--model", config.hosts[0].server.model]
     assert '{"reasoning_effort":"high"}' in command  # JSON braces survive the placeholder filling
     assert config.state_dir == Path("~/.local/state/local-agents").expanduser()
+    assert config.agent.effort == "medium"
 
 
 def test_defaults_and_host_overrides(tmp_path):

@@ -1,4 +1,7 @@
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -18,8 +21,8 @@ def workdir(tmp_path: Path) -> Path:
     return tmp_path.resolve()
 
 
-def call(tools: Tools, name: str, **arguments: object) -> str:
-    return tools.call(name, json.dumps(arguments))
+def call(tools: Tools, tool: str, **arguments: object) -> str:
+    return tools.call(tool, json.dumps(arguments))
 
 
 def test_modes_enable_their_tools(workdir):
@@ -135,3 +138,134 @@ def test_config_limits_apply(workdir):
     assert call(tools, "glob", pattern="**/*.txt") == "no matches"
     with pytest.raises(ValueError, match=r"tools\.guard"):
         ToolsConfig(guard="no")
+
+
+@pytest.mark.parametrize("path", ["/", "..", "~"])
+def test_searches_above_the_workdir_are_refused(workdir, path, monkeypatch):
+    monkeypatch.setenv("HOME", str(workdir.parent))
+    tools = Tools(workdir, "read")
+    assert "contains the working directory" in call(tools, "glob", pattern="**/autotuner.py", path=path)
+    assert "contains the working directory" in call(tools, "grep", pattern="def", path=path)
+
+
+def test_focused_searches_outside_the_workdir_still_work(workdir, tmp_path_factory):
+    elsewhere = tmp_path_factory.mktemp("site-packages")
+    (elsewhere / "plot.py").write_text("def histplot():\n")
+    tools = Tools(workdir, "read")
+    assert call(tools, "glob", pattern="*.py", path=str(elsewhere)) == str(elsewhere / "plot.py")
+    assert call(tools, "grep", pattern="histplot", path=str(elsewhere)).endswith("plot.py:1: def histplot():")
+
+
+def test_searches_stop_after_the_timeout(workdir):
+    for i in range(300):
+        (workdir / "sub" / f"f{i}.txt").write_text("needle\n")
+    tools = Tools(workdir, "read", ToolsConfig(search_timeout=1e-6))
+    assert call(tools, "glob", pattern="*.txt").endswith("[search stopped after 1e-06 s, search a narrower directory]")
+    assert call(tools, "grep", pattern="needle").endswith("[search stopped after 1e-06 s, search a narrower directory]")
+
+
+@pytest.mark.parametrize("command", ["find / -name autotuner.py", "find ~ -name x", "find $HOME -type f"])
+def test_bash_guard_blocks_filesystem_wide_find(workdir, command):
+    assert "blocked by the harness" in call(Tools(workdir, "full"), "bash", command=command)
+
+
+def test_bash_allows_a_focused_find(workdir):
+    assert call(Tools(workdir, "full"), "bash", command="find . -name stats.py") == "[exit code 0]\n./stats.py\n"
+
+
+OUTLINED = '''"""A module."""
+import os
+
+
+@dataclass
+class Point(Base, metaclass=Meta):
+    x: int
+
+    def norm(self, p: float = 2.0) -> float:
+        def inner():
+            pass
+        return 0.0
+
+    @property
+    async def later(self):
+        pass
+
+
+def helper(*args, **kwargs):
+    pass
+'''
+
+
+def test_outline_python(workdir):
+    (workdir / "shapes.py").write_text(OUTLINED)
+    assert call(Tools(workdir, "read"), "outline", path="shapes.py").splitlines() == [
+        "shapes.py (20 lines)",
+        "     5-16     @dataclass class Point(Base, metaclass=Meta)",
+        "     9-12       def norm(self, p: float=2.0) -> float",
+        "    14-16       @property async def later(self)",
+        "    19-20     def helper(*args, **kwargs)",
+    ]
+
+
+def test_outline_markdown_and_errors(workdir):
+    (workdir / "notes.md").write_text("# Title\ntext\n```bash\n# not a heading\n```\n## Part\n")
+    tools = Tools(workdir, "read")
+    assert call(tools, "outline", path="notes.md").splitlines()[1:] == ["     1  # Title", "     6  ## Part"]
+    assert "use grep" in call(tools, "outline", path="sub/notes.txt").lower()
+    (workdir / "broken.py").write_text("def broken(:\n")
+    assert "does not parse as Python" in call(tools, "outline", path="broken.py")
+    assert "is not a file" in call(tools, "outline", path="sub")
+
+
+def test_find_module(workdir):
+    tools = Tools(workdir, "read", ToolsConfig(python=sys.executable))
+    out = call(tools, "find_module", name="json.decoder")
+    assert out.splitlines()[0].endswith(f"{os.sep}json{os.sep}decoder.py")
+    assert call(tools, "find_module", name="email").splitlines()[0].endswith(f"email{os.sep}__init__.py")
+    assert "installed as pytest " in call(tools, "find_module", name="pytest")
+    assert call(tools, "find_module", name="stats").splitlines()[0] == f"stats: {workdir / 'stats.py'}"
+    assert "No module named nosuchmodule" in call(tools, "find_module", name="nosuchmodule")
+    assert "is not in it" in call(tools, "find_module", name="json.nosuch")
+    assert "not a module name" in call(tools, "find_module", name="os; rm -rf x")
+
+
+def test_find_module_uses_the_project_environment(workdir, monkeypatch):
+    monkeypatch.setenv("VIRTUAL_ENV", str(Path(sys.executable).parent.parent))
+    assert Tools(workdir, "read")._python() == str(Path(sys.executable).parent / "python")
+    monkeypatch.delenv("VIRTUAL_ENV")
+    assert Tools(workdir, "read")._python() == "python3"
+
+
+@pytest.fixture
+def repo(workdir):
+    env = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@x", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@x"}
+    for command in (["init", "-q", "-b", "main"], ["add", "stats.py"], ["commit", "-q", "-m", "first"]):
+        subprocess.run(["git", *command], cwd=workdir, check=True, env={**os.environ, **env})
+    (workdir / "stats.py").write_text("changed\n")
+    return workdir
+
+
+def test_git_reads_the_repository(repo):
+    tools = Tools(repo, "read")
+    assert call(tools, "git", args="status --short").splitlines()[1:] == [" M stats.py", "?? sub/"]
+    assert "+changed" in call(tools, "git", args="diff -- stats.py")
+    assert call(tools, "git", args="log --format=%s").endswith("first\n")
+    assert call(tools, "git", args="show --stat HEAD").startswith("[exit code 0]\ncommit ")
+    assert call(tools, "git", args="log nosuchref").startswith("[exit code 128]")
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        ("commit -m x", "Only these git commands"),
+        ("push", "Only these git commands"),
+        ("-c core.pager=sh status", "Only these git commands"),
+        ("", "Only these git commands"),
+        ("diff --output=/tmp/x", "refused"),
+        ("grep -O cat def", "refused"),
+        ("diff --ext-diff", "refused"),
+        ("log 'unclosed", "Cannot parse"),
+    ],
+)
+def test_git_refuses_writes_and_programs(repo, args, message):
+    assert message in call(Tools(repo, "read"), "git", args=args)

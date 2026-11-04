@@ -7,6 +7,7 @@ import os
 import shlex
 import subprocess
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -118,6 +119,30 @@ class GpuInfo:
 
 
 @dataclass
+class SlotState:
+    """What one request slot of a llama.cpp server is doing. Fields are None when the server omits them."""
+
+    id: int | None
+    processing: bool
+    task: int | None
+    n_ctx: int | None
+    prompt_tokens: int | None
+    prompt_processed: int | None  # of the part of the prompt that was not cached
+    prompt_cached: int | None
+    generated: int | None
+
+    def describe(self) -> str:
+        """Return the phase of the request in this slot, in a few words."""
+        prompt = self.prompt_tokens or 0
+        read = (self.prompt_cached or 0) + (self.prompt_processed or 0)
+        if not self.processing:
+            return f"idle, the last request had a {prompt}-token prompt" if prompt else "idle"
+        if read < prompt and not self.generated:
+            return f"reading the prompt, {read} of {prompt} tokens"
+        return f"generating, {self.generated or 0} tokens so far, after a {prompt}-token prompt"
+
+
+@dataclass
 class GpuProcess:
     """A compute process on the GPU of a host."""
 
@@ -133,12 +158,15 @@ class HostState:
 
     healthy: bool = False  # the server answers /health
     connections: int = 0  # clients connected to the server
+    clients: list[str] = field(default_factory=list)  # the user behind each connection
     supervised: bool = False  # the server was started by local-agents, so it stops when idle
     server_pid: int | None = None
     gpus: list[GpuInfo] = field(default_factory=list)
     processes: list[GpuProcess] = field(default_factory=list)
     missing: list[str] = field(default_factory=list)  # server files that do not exist on the host
     logged_in: list[str] = field(default_factory=list)
+    slots: list[SlotState] | None = None  # None when the server is down or has no /slots endpoint
+    log: list[str] = field(default_factory=list)  # end of this user's server log, from `Host.probe(with_log=True)`
     gpu_error: str | None = None
     error: str | None = None  # the probe itself failed
 
@@ -151,9 +179,17 @@ class HostState:
         processes = []
         for process in data["processes"]:
             processes.append(GpuProcess(**process))
+        slots = None
+        if data["slots"] is not None:
+            slots = []
+            for slot in data["slots"]:
+                slots.append(SlotState(**slot))
         return cls(
             healthy=data["healthy"],
             connections=data["connections"],
+            clients=data["clients"],
+            slots=slots,
+            log=data.get("log", []),  # only `inspect` returns it
             supervised=data["supervised"],
             server_pid=data["server_pid"],
             gpus=gpus,
@@ -238,6 +274,13 @@ class HostState:
             lines = ["server       starting, managed by you"]
         else:
             lines = ["server       stopped"]
+        if self.clients:
+            counts = []
+            for user, count in sorted(Counter(self.clients).items()):
+                counts.append(user if count == 1 else f"{user} ({count})")
+            lines.append(f"clients      {', '.join(counts)}")
+        for slot in self.slots or []:
+            lines.append(f"slot {slot.id}       {slot.describe()}")
         if self.gpu_error is not None:
             lines.append(f"gpu          {self.gpu_error}")
         for gpu in self.gpus:
@@ -307,10 +350,10 @@ class Host:
         """Run `remote.py command` on the host, with the script sent over stdin."""
         return self._ssh(shlex.join([self.server.python, "-", command, self.payload]), stdin=REMOTE_SCRIPT)
 
-    def probe(self) -> HostState:
-        """Return the state of the host."""
+    def probe(self, with_log: bool = False) -> HostState:
+        """Return the state of the host, with the end of your server log there if `with_log`."""
         try:
-            return HostState.from_probe(json.loads(self._remote("probe")))
+            return HostState.from_probe(json.loads(self._remote("inspect" if with_log else "probe")))
         except (HostUnavailable, json.JSONDecodeError) as e:
             return HostState(error=str(e))
 
@@ -396,6 +439,7 @@ def host_report(hosts: list[Host], states: list[HostState]) -> list[dict[str, An
             "tunnel_port": running[1] if running else None,
             "status": state.describe(max_used),
             "usable": state.rank(max_used) is not None,
+            "slot_activity": [slot.describe() for slot in state.slots or []],
         }
         report.append({**entry, **dataclasses.asdict(state)})
     return report

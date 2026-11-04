@@ -3,6 +3,7 @@ import json
 import yaml
 
 from local_agents import cli, hosts
+from local_agents.config import load_config
 from local_agents.hosts import GpuInfo, HostState
 
 CONFIG = {
@@ -30,3 +31,11 @@ def test_check_reports_every_host(tmp_path, monkeypatch, capsys):
     report = json.loads(capsys.readouterr().out)
     assert [(entry["name"], entry["usable"]) for entry in report] == [("a", True), ("b", False)]
     assert report[0]["gpus"][0]["name"] == "RTX"
+
+
+def test_effort_comes_from_the_config_unless_given(tmp_path):
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump({**CONFIG, "agent": {"effort": "medium"}}))
+    config = load_config(path)
+    assert cli.agent_config(cli.build_parser().parse_args(["task"]), config.agent).effort == "medium"
+    assert cli.agent_config(cli.build_parser().parse_args(["--effort", "high", "task"]), config.agent).effort == "high"

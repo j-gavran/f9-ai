@@ -57,7 +57,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--host", help="run on this host only (default: the best available one)")
     parser.add_argument("--max-steps", type=int, help="max model turns")
     parser.add_argument("--max-tokens", type=int, help="max output tokens per turn")
-    parser.add_argument("--effort", help="reasoning effort passed to the chat template, e.g. low, medium, high")
+    parser.add_argument(
+        "--effort", help="reasoning effort for the chat template: low, medium, high (default: from the config)"
+    )
     parser.add_argument("--temperature", type=float, help="sampling temperature")
     parser.add_argument("--allow-outside", action="store_true", help="allow edits outside the working directory")
     parser.add_argument("--no-guard", action="store_true", help="disable the bash command guard")

@@ -1,17 +1,23 @@
 """Tools the model can call. They run on the local machine, against the local filesystem."""
 
+import ast
 import fnmatch
 import json
 import os
 import re
+import shlex
 import signal
 import subprocess
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 MAX_READ_LINES = 5000
+COMMAND_TIMEOUT = 60  # seconds for a git or find_module call
+GIT_COMMANDS = {"status", "diff", "log", "show", "blame", "grep", "ls-files", "rev-parse", "merge-base", "shortlog"}
+GIT_REFUSED = ("--output", "-O", "--open-files-in-pager", "--ext-diff")  # write files or run programs
 MAX_GREP_FILE = 5_000_000  # bytes, larger files are skipped
 DEFAULT_SKIP_DIRS = [
     ".git", ".hg", ".svn", "node_modules", "__pycache__", ".venv", "venv", ".mypy_cache", ".pytest_cache",
@@ -26,14 +32,15 @@ BASH_GUARD = [
     (r"\bmkfs\b|\bdd\s+.*\bof=/dev/", "raw disk write"),
     (r"\b(shutdown|reboot|poweroff|halt)\b", "power control"),
     (r":\(\)\s*\{", "fork bomb"),
+    (r"\bfind\s+(/|~/?|\$HOME/?)(\s|$)", "a filesystem-wide find, search a specific directory"),
 ]
 
-READ_TOOLS = ["read_file", "list_dir", "glob", "grep"]
+READ_TOOLS = ["read_file", "list_dir", "glob", "grep", "outline", "find_module", "git"]
 WRITE_TOOLS = [*READ_TOOLS, "write_file", "edit_file"]
 MODE_TOOLS = {"none": [], "read": READ_TOOLS, "write": WRITE_TOOLS, "full": [*WRITE_TOOLS, "bash"]}
 MODE_DESCRIPTIONS = {
     "none": "no tools, answer from the task text and your own knowledge only.",
-    "read": "read-only, you can inspect files but cannot modify anything or run commands.",
+    "read": "read-only, you can inspect files and run read-only git commands, but cannot modify anything.",
     "write": "you can read files anywhere and create or edit files inside the working directory, "
     "but you cannot run commands.",
     "full": "you can read files, create or edit files inside the working directory, and run bash commands. "
@@ -60,7 +67,8 @@ TOOL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "glob": (
         "Find files by glob pattern, recursively. A pattern without '/' matches file names anywhere ('*.py'), "
         "with '/' it matches the relative path ('src/**/test_*.py'). Skips .git, node_modules, venvs, build "
-        "and dist directories.",
+        "and dist directories. Search the working directory or a specific directory: a directory above the "
+        "working directory, such as /, is refused, and a slow search stops early.",
         {
             "pattern": {"type": "string"},
             "path": {"type": "string", "description": "Directory to search (default: the working directory)"},
@@ -69,7 +77,8 @@ TOOL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     ),
     "grep": (
         "Search file contents with a Python regular expression, recursively. Returns 'path:line: text'. "
-        "Skips binary files and .git, node_modules, venv, build and dist directories.",
+        "Skips binary files and .git, node_modules, venv, build and dist directories. Search the working "
+        "directory, a specific directory or one file: a directory above the working directory is refused.",
         {
             "pattern": {"type": "string", "description": "Python regex"},
             "path": {"type": "string", "description": "File or directory to search (default: the working directory)"},
@@ -78,6 +87,25 @@ TOOL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
             "max_results": {"type": "integer", "description": "Default 200"},
         },
         ["pattern"],
+    ),
+    "outline": (
+        "Show the structure of a Python or Markdown file: classes, functions and methods with their signatures and "
+        "line ranges, or the headings. Use it before reading a big file, then read only the lines you need.",
+        {"path": {"type": "string", "description": "File path, absolute or relative to the working directory"}},
+        ["path"],
+    ),
+    "find_module": (
+        "Find where a Python module or package is installed in the project's Python environment, without importing "
+        "it. Returns the file path and the installed version. Use it instead of searching the filesystem.",
+        {"name": {"type": "string", "description": "Module name, such as 'numpy' or 'torch.nn.functional'"}},
+        ["name"],
+    ),
+    "git": (
+        "Run a read-only git command in the working directory: " + ", ".join(sorted(GIT_COMMANDS)) + ". Pass the "
+        "subcommand and its arguments as on the command line after 'git', such as 'diff master...HEAD -- src/' or "
+        "'log --oneline -20'. Commands that change the repository are refused.",
+        {"args": {"type": "string", "description": "Subcommand and arguments"}},
+        ["args"],
     ),
     "write_file": (
         "Create or overwrite a file with the given content, creating parent directories. "
@@ -115,6 +143,8 @@ class ToolsConfig:
     max_output_chars: int = 30_000  # tool output handed back to the model per call
     max_bash_timeout: int = 900  # seconds
     guard: bool = True  # block obviously destructive bash commands
+    search_timeout: float = 15.0  # seconds before glob or grep stops and returns what it found
+    python: str | None = None  # for find_module, None: $VIRTUAL_ENV, then .venv in the working directory, then python3
     skip_dirs: list[str] = field(default_factory=DEFAULT_SKIP_DIRS.copy)  # ignored by glob and grep
 
     def __post_init__(self) -> None:
@@ -124,13 +154,96 @@ class ToolsConfig:
             raise ValueError(f"tools.skip_dirs must be a list, got {self.skip_dirs!r}.")
         self.max_output_chars = int(self.max_output_chars)
         self.max_bash_timeout = int(self.max_bash_timeout)
+        self.search_timeout = float(self.search_timeout)
+        if self.search_timeout <= 0:
+            raise ValueError(f"tools.search_timeout must be positive, got {self.search_timeout}.")
         self.skip_dirs = [str(name) for name in self.skip_dirs]
+        self.python = None if self.python is None else str(self.python)
         if self.max_output_chars < 1000 or self.max_bash_timeout < 1:
             raise ValueError("tools.max_output_chars must be at least 1000 and tools.max_bash_timeout positive.")
 
 
 class ToolError(Exception):
     """A tool call failed in a way the model should be told about."""
+
+
+# Run by find_module in the project's Python. It finds the top-level package without importing it, then
+# walks the submodules on disk, so no code of the project or its dependencies runs.
+FIND_MODULE = """
+import importlib.metadata, importlib.util, json, os, sys
+name = sys.argv[1]
+top, _, rest = name.partition(".")
+spec = importlib.util.find_spec(top)
+if spec is None:
+    print(json.dumps({"error": f"No module named {top} for {sys.executable}."}))
+    raise SystemExit
+path = list(spec.submodule_search_locations or [spec.origin])[0]
+parts = rest.split(".") if rest else []
+for index, part in enumerate(parts):
+    if os.path.isdir(os.path.join(path, part)):
+        path = os.path.join(path, part)
+        continue
+    match = None
+    if index == len(parts) - 1 and os.path.isdir(path):
+        for entry in sorted(os.listdir(path)):
+            if entry == part + ".py" or (entry.startswith(part + ".") and entry.endswith((".so", ".pyd"))):
+                match = entry
+                break
+    if match is None:
+        print(json.dumps({"error": f"{top} is at {path}, but {name} is not in it."}))
+        raise SystemExit
+    path = os.path.join(path, match)
+if os.path.isdir(path) and os.path.isfile(os.path.join(path, "__init__.py")):
+    path = os.path.join(path, "__init__.py")
+versions = {}
+for dist in importlib.metadata.packages_distributions().get(top, []):
+    versions[dist] = importlib.metadata.version(dist)
+print(json.dumps({"path": path, "versions": versions, "python": sys.executable}))
+"""
+
+
+def _python_outline(text: str, file: Path) -> list[str]:
+    try:
+        tree = ast.parse(text, filename=str(file))
+    except SyntaxError as e:
+        raise ToolError(f"{file} does not parse as Python: {e.msg} on line {e.lineno}.") from e
+    lines: list[str] = []
+    _outline_body(tree.body, 0, lines)
+    return lines
+
+
+def _outline_body(body: list[ast.stmt], depth: int, lines: list[str]) -> None:
+    """Append the classes and functions in `body`, and the methods of the classes, to `lines`."""
+    for node in body:
+        if isinstance(node, ast.ClassDef):
+            bases = ", ".join([*map(ast.unparse, node.bases), *map(ast.unparse, node.keywords)])
+            signature = f"class {node.name}({bases})" if bases else f"class {node.name}"
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            keyword = "async def" if isinstance(node, ast.AsyncFunctionDef) else "def"
+            returns = f" -> {ast.unparse(node.returns)}" if node.returns else ""
+            signature = f"{keyword} {node.name}({ast.unparse(node.args)}){returns}"
+        else:
+            continue
+        decorators = "".join(f"@{ast.unparse(decorator)} " for decorator in node.decorator_list)
+        signature = f"{decorators}{signature}"
+        if len(signature) > 160:
+            signature = f"{signature[:157]}..."
+        # Start at the first decorator, so that reading from there shows it.
+        start = min([node.lineno, *(decorator.lineno for decorator in node.decorator_list)])
+        lines.append(f"{start:>6}-{node.end_lineno:<6} {'  ' * depth}{signature}")
+        if isinstance(node, ast.ClassDef):
+            _outline_body(node.body, depth + 1, lines)
+
+
+def _markdown_outline(text: str) -> list[str]:
+    lines = []
+    fenced = False  # headings inside code blocks are not headings
+    for number, line in enumerate(text.splitlines(), 1):
+        if line.startswith("```"):
+            fenced = not fenced
+        elif not fenced and re.match(r"#{1,6} ", line):
+            lines.append(f"{number:>6}  {line}")
+    return lines
 
 
 def truncate(text: str, limit: int) -> str:
@@ -190,6 +303,20 @@ class Tools:
         if not self.allow_outside and resolved != self.workdir and self.workdir not in resolved.parents:
             raise ToolError(f"{resolved} is outside the working directory {self.workdir}.")
         return resolved
+
+    def _search_root(self, path: str) -> Path:
+        """Return the directory to search, refusing one that contains the working directory."""
+        base = self._path(path).resolve()
+        # A search of /, $HOME or /data0 walks network filesystems such as /afs and /ceph, and never ends.
+        if base != self.workdir and self.workdir.is_relative_to(base):
+            raise ToolError(
+                f"{base} contains the working directory and much more. Search {self.workdir}, a directory "
+                "inside it, or another specific directory."
+            )
+        return base
+
+    def _stopped(self) -> str:
+        return f"[search stopped after {self.config.search_timeout:g} s, search a narrower directory]"
 
     def _show(self, path: Path) -> str:
         if path.is_relative_to(self.workdir):
@@ -258,11 +385,15 @@ class Tools:
 
     def glob(self, pattern: str, path: str = ".") -> str:
         """Return the files under `path` that match `pattern`."""
-        base = self._path(path)
+        base = self._search_root(path)
         if not base.is_dir():
             raise ToolError(f"{base} is not a directory.")
+        deadline = time.monotonic() + self.config.search_timeout
         matches = []
         for file in self._walk(base):
+            if time.monotonic() > deadline:
+                matches.append(self._stopped())
+                break
             if "/" in pattern:
                 matched = PurePosixPath(file.relative_to(base).as_posix()).full_match(pattern)
             else:
@@ -290,10 +421,14 @@ class Tools:
         base = self._path(path)
         if not base.exists():
             raise ToolError(f"{base} does not exist.")
-        files = [base] if base.is_file() else self._walk(base)
+        files = [base] if base.is_file() else self._walk(self._search_root(path))
         max_results = max(1, int(max_results))
+        deadline = time.monotonic() + self.config.search_timeout
         hits = []
         for file in files:
+            if time.monotonic() > deadline:
+                hits.append(self._stopped())
+                break
             if include and not fnmatch.fnmatch(file.name, include):
                 continue
             try:
@@ -310,6 +445,88 @@ class Tools:
                     if len(hits) == max_results:
                         return "\n".join([*hits, f"[stopped at {max_results} matches]"])
         return "\n".join(hits) if hits else "no matches"
+
+    def outline(self, path: str) -> str:
+        """Return the classes, functions and methods of a Python file, or the headings of a Markdown file."""
+        file = self._path(path)
+        if not file.is_file():
+            raise ToolError(f"{file} is not a file.")
+        text = file.read_text(encoding="utf-8", errors="replace")
+        if file.suffix in (".py", ".pyi"):
+            lines = _python_outline(text, file)
+        elif file.suffix in (".md", ".markdown"):
+            lines = _markdown_outline(text)
+        else:
+            raise ToolError(f"outline reads Python and Markdown files, not {file.name}. Use grep for other files.")
+        header = f"{self._show(file)} ({len(text.splitlines())} lines)"
+        if not lines:
+            return f"{header}: no classes, functions or headings"
+        return "\n".join([header, *lines])
+
+    def _python(self) -> str:
+        """Return the interpreter of the project's Python environment."""
+        if self.config.python is not None:
+            return self.config.python
+        venv = os.environ.get("VIRTUAL_ENV")
+        if venv and Path(venv, "bin", "python").exists():
+            return str(Path(venv, "bin", "python"))
+        local = self.workdir / ".venv" / "bin" / "python"
+        return str(local) if local.exists() else "python3"
+
+    def find_module(self, name: str) -> str:
+        """Return where module `name` is installed, and its version."""
+        if not re.fullmatch(r"[A-Za-z_][\w.]*", name):
+            raise ToolError(f"{name!r} is not a module name.")
+        python = self._python()
+        try:
+            result = subprocess.run(
+                [python, "-c", FIND_MODULE, name],
+                cwd=self.workdir,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=COMMAND_TIMEOUT,
+            )
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise ToolError(f"Running {python} failed: {e}.") from e
+        if result.returncode != 0 or not result.stdout.strip():
+            raise ToolError(f"{python} failed: {result.stderr.strip().splitlines()[-1:] or 'no output'}.")
+        found = json.loads(result.stdout.strip().splitlines()[-1])
+        if "error" in found:
+            raise ToolError(found["error"])
+        versions = []
+        for dist, version in found["versions"].items():
+            versions.append(f"{dist} {version}")
+        installed = f"installed as {', '.join(versions)}" if versions else "not from a package distribution"
+        return f"{name}: {found['path']}\n{installed}, found with {found['python']}"
+
+    def git(self, args: str) -> str:
+        """Run a read-only git command in the working directory and return its exit code and output."""
+        try:
+            argv = shlex.split(args)
+        except ValueError as e:
+            raise ToolError(f"Cannot parse the git arguments: {e}.") from e
+        if not argv or argv[0] not in GIT_COMMANDS:
+            raise ToolError(f"Only these git commands are allowed: {', '.join(sorted(GIT_COMMANDS))}.")
+        for arg in argv[1:]:
+            if arg.startswith(GIT_REFUSED):
+                raise ToolError(f"The git option {arg} is refused, because it can write files or run programs.")
+        # No pager, and no index refresh, which `git status` would otherwise write.
+        env = {**os.environ, "GIT_PAGER": "cat", "GIT_OPTIONAL_LOCKS": "0", "TERM": "dumb"}
+        try:
+            result = subprocess.run(
+                ["git", "--no-pager", *argv],
+                cwd=self.workdir,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=COMMAND_TIMEOUT,
+                env=env,
+            )
+        except subprocess.TimeoutExpired as e:
+            raise ToolError(f"git {argv[0]} took longer than {COMMAND_TIMEOUT} s.") from e
+        output = (result.stdout + result.stderr).decode("utf-8", "replace")
+        status = f"[exit code {result.returncode}]"
+        return f"{status}\n{output}" if output else status
 
     def write_file(self, path: str, content: str) -> str:
         """Create or overwrite a file inside the working directory."""

@@ -16,9 +16,10 @@ is done it prints a final report.
 - **It is weaker and slower than you.** It generates about 45 tokens/s, and a small task takes 15 s
   to a few minutes. Treat its result as a draft from a junior colleague, and check it.
 
-Good tasks: bounded, mechanical work with a clear check. For example: summarise what a file or
-module does, find every use of a function, add docstrings or type hints, write unit tests for a
-small function, fix a failing test whose cause is local, or rename something across a package.
+Good tasks: bounded, mechanical work with a clear check. For example: review a diff (`read` mode has
+read-only git), summarise what a file or module does, find every use of a function, add docstrings or
+type hints, write unit tests for a small function, fix a failing test whose cause is local, or rename
+something across a package.
 
 Poor tasks: design decisions, subtle physics or statistics, large refactors across many files,
 anything that needs the conversation's context, and anything outward-facing (pushing, emailing,
@@ -60,7 +61,7 @@ the GPUs.
 | mode | what the model may do |
 |---|---|
 | `none` | nothing but answer from the task text |
-| `read` (default) | read, list and search files |
+| `read` (default) | read, list and search files, outline a file's classes and functions, find an installed Python module, read-only git (diff, log, show, blame) |
 | `write` | also create and edit files, but only inside the working directory |
 | `full` | also run bash commands in the working directory |
 
@@ -73,6 +74,8 @@ guard blocks `git push`, `sudo`, `rm -rf /` and a few others, but it is not a sa
 The model sees only the task text and the files it reads. It knows nothing of your conversation.
 
 - Name the files or directories to look at, with paths relative to the working directory.
+- Set `-C` to the directory the task is about. The model cannot search above it (for example `/`),
+  so give other locations explicitly, such as the install path of a package it needs to read.
 - Say what done means and how to check it, for example "run `pytest tests/test_io.py` and make it pass".
 - Say what must not change, for example "do not edit the tests".
 - Keep one goal per task. Split a big job into several runs.
@@ -80,11 +83,12 @@ The model sees only the task text and the files it reads. It knows nothing of yo
 ## Running it
 
 ```bash
-local-agent -m full -C /path/to/repo --effort medium --json "task"
+local-agent -m full -C /path/to/repo --json "task"
 ```
 
 - `-C DIR` sets the working directory. Writes are confined to it. The default is the current directory.
-- `--effort medium` is a good default. `high` (the server default) thinks longer and is slower.
+- The reasoning effort defaults to `medium`. Pass `--effort high` for a hard task, which thinks longer
+  and is slower, or `--effort low` for a trivial one.
 - `--json` prints a JSON object with `id`, `status`, `host`, `files_changed` and `final` (the report)
   on stdout. Progress lines go to stderr.
 - Exit codes: `0` done, `2` step limit reached (a report is still printed), `1` error, `130` interrupted.

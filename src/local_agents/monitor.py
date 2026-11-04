@@ -36,15 +36,17 @@ class MonitorConfig:
     port: int = 8765  # a free port is used instead when this one is taken
     runs_refresh: float = 3.0  # seconds between updates of the runs in the page
     hosts_refresh: float = 15.0  # seconds between host probes, shared by every open page
+    host_refresh: float = 5.0  # seconds between updates of an open host panel
 
     def __post_init__(self) -> None:
         self.port = int(self.port)
         self.runs_refresh = float(self.runs_refresh)
         self.hosts_refresh = float(self.hosts_refresh)
+        self.host_refresh = float(self.host_refresh)
         if not 0 <= self.port < 65536:
             raise ValueError(f"monitor.port {self.port} is not a valid port.")
-        if self.runs_refresh <= 0 or self.hosts_refresh <= 0:
-            raise ValueError("monitor.runs_refresh and monitor.hosts_refresh must be positive.")
+        if min(self.runs_refresh, self.hosts_refresh, self.host_refresh) <= 0:
+            raise ValueError("monitor.runs_refresh, hosts_refresh and host_refresh must be positive.")
 
 
 def run_status(run: Run) -> str:
@@ -125,11 +127,13 @@ class Monitor:
         self._hosts_lock = threading.Lock()
         self._hosts_report: list[dict[str, Any]] = []
         self._hosts_time = 0.0
+        self._host_details: dict[str, tuple[float, dict[str, Any]]] = {}
 
     def page(self) -> bytes:
         """Return the HTML page with the refresh intervals filled in."""
         html = PAGE.read_text()
         html = html.replace("{{runs_refresh}}", str(self.config.runs_refresh))
+        html = html.replace("{{host_refresh}}", str(self.config.host_refresh))
         return html.replace("{{hosts_refresh}}", str(self.config.hosts_refresh)).encode()
 
     def hosts_report(self) -> list[dict[str, Any]]:
@@ -139,6 +143,22 @@ class Monitor:
                 self._hosts_report = host_report(self.hosts, probe_all(self.hosts))
                 self._hosts_time = time.monotonic()
             return self._hosts_report
+
+    def host(self, name: str) -> dict[str, Any] | None:
+        """Return what host `name` is doing now, or None when there is no such host."""
+        found = None
+        for host in self.hosts:
+            if host.name == name:
+                found = host
+        if found is None:
+            return None
+        with self._hosts_lock:
+            cached = self._host_details.get(name)
+            if cached is not None and time.monotonic() - cached[0] < self.config.host_refresh:
+                return cached[1]
+            detail = host_report([found], [found.probe(with_log=True)])[0]
+            self._host_details[name] = (time.monotonic(), detail)
+            return detail
 
     def runs(self) -> list[dict[str, Any]]:
         """Return the summaries of the most recent runs, newest first."""
@@ -210,6 +230,12 @@ class MonitorHandler(BaseHTTPRequestHandler):
             self._send(200, monitor.page(), "text/html; charset=utf-8")
         elif url.path == "/api/hosts":
             self._json(monitor.hosts_report())
+        elif url.path.startswith("/api/hosts/"):
+            host = monitor.host(url.path.removeprefix("/api/hosts/"))
+            if host is None:
+                self._send(404, b"No such host.", "text/plain")
+            else:
+                self._json(host)
         elif url.path == "/api/runs":
             self._json(monitor.runs())
         elif url.path.startswith("/api/runs/"):

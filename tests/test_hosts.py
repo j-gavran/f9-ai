@@ -1,4 +1,6 @@
+import getpass
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -8,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from local_agents import remote
-from local_agents.hosts import BUSY, IDLE, STARTABLE, STARTING, GpuInfo, GpuProcess, HostState
+from local_agents.hosts import BUSY, IDLE, STARTABLE, STARTING, GpuInfo, GpuProcess, HostState, SlotState
 
 FAKE_SERVER = Path(__file__).with_name("fake_server.py")
 
@@ -127,6 +129,9 @@ def test_supervisor_stops_the_server_after_it_is_idle(tmp_path):
             assert (found["supervised"], found["server_pid"], found["connections"]) == (True, server_pid, 1)
             assert found["missing"] == ["/nonexistent/model.gguf"]
             assert isinstance(found["logged_in"], list)
+            assert found["clients"] == [getpass.getuser()]  # the owner of this test's connection
+            inspected = subprocess.run([sys.executable, script, "inspect", payload], capture_output=True, timeout=30)
+            assert "Started the server" in "\n".join(json.loads(inspected.stdout)["log"])
             time.sleep(2.5)
             assert supervisor.poll() is None
         # Once the client is gone, the server stops after idle_timeout.
@@ -221,3 +226,68 @@ def test_details_report_the_gpu_its_users_and_the_verdict():
     ]
     assert state().details(1000)[2] == "gpu process  none"
     assert HostState(error="ssh failed").details(1000) == ["unreachable  ssh failed"]
+
+
+def test_client_users_names_who_is_connected():
+    uid = os.getuid()
+    table = TCP_TABLE.replace("  1000        0 3 1", f"  {uid}        0 3 1")
+    assert remote.client_users(table, 8080) == [getpass.getuser()]
+    assert remote.client_users(TCP_TABLE, 9000) == []
+
+
+def test_parse_slots_keeps_counters_only():
+    raw = [
+        {
+            "id": 0,
+            "is_processing": True,
+            "id_task": 15600,
+            "n_ctx": 131072,
+            "n_prompt_tokens": 33516,
+            "n_prompt_tokens_processed": 3027,
+            "n_prompt_tokens_cache": 29692,
+            "prompt": "secret prompt text",
+            "next_token": [{"n_decoded": 797, "n_remain": 31971}],
+        }
+    ]
+    slots = remote.parse_slots(raw)
+    assert slots == [
+        {
+            "id": 0,
+            "processing": True,
+            "task": 15600,
+            "n_ctx": 131072,
+            "prompt_tokens": 33516,
+            "prompt_processed": 3027,
+            "prompt_cached": 29692,
+            "generated": 797,
+        }
+    ]
+    assert remote.parse_slots({"error": "slots are disabled"}) is None
+
+
+@pytest.mark.parametrize(
+    ("slot", "text"),
+    [
+        (SlotState(0, False, 1, 131072, 0, 0, 0, 0), "idle"),
+        (SlotState(0, False, 1, 131072, 900, 0, 0, 12), "idle, the last request had a 900-token prompt"),
+        (SlotState(0, True, 2, 131072, 33516, 1000, 20000, 0), "reading the prompt, 21000 of 33516 tokens"),
+        (
+            SlotState(0, True, 2, 131072, 33516, 3824, 29692, 797),
+            "generating, 797 tokens so far, after a 33516-token prompt",
+        ),
+    ],
+)
+def test_slot_phases(slot, text):
+    assert slot.describe() == text
+
+
+def test_details_show_clients_and_slots():
+    busy = state(
+        healthy=True,
+        connections=3,
+        clients=["jang", "anja", "jang"],
+        slots=[SlotState(0, True, 2, 131072, 900, 900, 0, 40)],
+    )
+    lines = busy.details(1000)
+    assert lines[1] == "clients      anja, jang (2)"
+    assert lines[2] == "slot 0       generating, 40 tokens so far, after a 900-token prompt"

@@ -131,7 +131,7 @@ Check in proportion to the change:
 - Python: `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy src tests` and the
   relevant `uv run pytest` pass. Run the narrowest tests first, then widen.
 - The agent loop, the model client, the tunnel or the host handling: also a live run, for example
-  `--hosts` and a small fix-and-test task in a scratch directory with `-m full --effort medium`. Changes
+  `--hosts` and a small fix-and-test task in a scratch directory with `-m full`. Changes
   to `remote.py` need a real start on a pc with a free GPU (`--start`, then `--stop`). This needs a
   Kerberos ticket.
 - Docs only: reread the rendered Markdown.

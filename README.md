@@ -51,11 +51,19 @@ local-agent --start pc13 | --stop pc13                          # start a server
 | mode    | tools                                                                              |
 |---------|------------------------------------------------------------------------------------|
 | `none`  | none                                                                               |
-| `read`  | `read_file`, `list_dir`, `glob`, `grep`                                            |
+| `read`  | `read_file`, `list_dir`, `glob`, `grep`, `outline`, `find_module`, read-only `git`  |
 | `write` | + `write_file`, `edit_file`, only inside the `-C` directory unless `--allow-outside` |
 | `full`  | + `bash` (runs in the working directory, light command guard)                       |
 
-Other flags: `--host NAME` pins a run to one pc, `--effort low|medium|high` sets the reasoning effort,
+* `outline` lists a Python file's classes, functions and methods with line ranges, or a Markdown file's
+  headings, so the model reads only the part it needs.
+* `find_module` finds where a Python module is installed, and its version, without importing it. It uses
+  `tools.python`, else `$VIRTUAL_ENV`, else `.venv` in the working directory, else `python3`.
+* `git` runs read-only subcommands (`status`, `diff`, `log`, `show`, `blame`, `grep`, ...) in the working
+  directory, so reviews in `read` mode can see diffs and history.
+
+Other flags: `--host NAME` pins a run to one pc, `--effort low|medium|high` sets the reasoning effort
+(default `medium`, from the config),
 `--json` prints a machine-readable result, `-v` streams the model output to stderr and `-q` keeps stderr
 quiet. Exit codes: `0` done, `1` error, `2` step limit reached (a report is still printed), `130`
 interrupted.
@@ -101,9 +109,11 @@ one on f9pc12 that also serves the `@f9service review` bot, is used but never st
 ## Things to know
 
 * Each server handles one request at a time (`--parallel 1`), and other requests wait.
-* It generates about 45 tokens/s. A small fix-and-test task takes 15 to 60 s at `--effort medium`.
+* It generates about 45 tokens/s. A small fix-and-test task takes 15 to 60 s at the default effort.
   Loading the model from ceph on a pc that has not cached it takes about 3 minutes.
 * The context is 131k tokens. Past `compact_at` (75 %), old tool outputs and reasoning are trimmed.
+* `glob` and `grep` refuse to search a directory above the working directory, such as `/`, and stop after
+  `search_timeout` seconds. A search of the whole filesystem walks `/afs`, `/cvmfs` and `/ceph` and never ends.
 * The bash guard is a speed bump, not a sandbox: `full` mode can do anything your user can.
 * Check the agent's work: read the diff and rerun the tests.
 

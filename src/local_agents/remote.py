@@ -3,6 +3,7 @@
 Usage, with PAYLOAD the base64-encoded JSON settings written by `local_agents.hosts`:
 
     python3 remote.py probe PAYLOAD      print the state of the host as JSON
+    python3 remote.py inspect PAYLOAD    the same, plus the end of the server log
     python3 remote.py supervise PAYLOAD  run the model server, stop it when idle (run inside screen)
     python3 remote.py stop PAYLOAD       stop the supervised model server
 """
@@ -28,6 +29,8 @@ from typing import Any
 logger = logging.getLogger("local_agents.remote")
 
 STOP_GRACE = 30.0  # seconds between SIGTERM and SIGKILL when stopping the server
+LOG_LINES = 40  # lines of the server log returned by `inspect`
+LOG_TAIL_BYTES = 65536  # read from the end of the log, which grows with every request
 
 
 class Stop(Exception):
@@ -77,10 +80,17 @@ def parse_processes(text: str) -> list[dict[str, Any]]:
     return processes
 
 
+def _user(uid: int) -> str:
+    try:
+        return pwd.getpwuid(uid).pw_name
+    except KeyError:
+        return str(uid)
+
+
 def _owner(pid: int) -> str:
     try:
-        return pwd.getpwuid(os.stat(f"/proc/{pid}").st_uid).pw_name
-    except (OSError, KeyError):
+        return _user(os.stat(f"/proc/{pid}").st_uid)
+    except OSError:
         return "?"
 
 
@@ -130,13 +140,64 @@ def count_connections(table: str, port: int) -> int:
     return count
 
 
-def connections(port: int) -> int:
-    """Return how many clients are connected to the server on `port`."""
-    total = 0
+def client_users(table: str, port: int) -> list[str]:
+    """Return the owner of each established connection to `port` in a `/proc/net/tcp` table.
+
+    The client side of a connection belongs to whoever connected: the user's ssh tunnel, or a program
+    such as the review bot. fields[2] is the remote address, fields[7] the uid.
+    """
+    users = []
+    for line in table.splitlines()[1:]:
+        fields = line.split()
+        if len(fields) > 7 and fields[3] == "01" and int(fields[2].rsplit(":", 1)[1], 16) == port:
+            users.append(_user(int(fields[7])))
+    return sorted(users)
+
+
+def _tcp_tables() -> str:
+    tables = []
     for table in (Path("/proc/net/tcp"), Path("/proc/net/tcp6")):
         if table.exists():
-            total += count_connections(table.read_text(), port)
-    return total
+            tables.append(table.read_text())
+    return "\n".join(tables)
+
+
+def connections(port: int) -> int:
+    """Return how many clients are connected to the server on `port`."""
+    return count_connections(_tcp_tables(), port)
+
+
+def parse_slots(data: Any) -> list[dict[str, Any]] | None:
+    """Return what each slot of a llama.cpp server is doing, from its `/slots` JSON."""
+    if not isinstance(data, list):
+        return None
+    slots = []
+    for slot in data:
+        next_token = (slot.get("next_token") or [{}])[0]
+        # Counters only: the prompts of other users stay on the server.
+        slots.append(
+            {
+                "id": slot.get("id"),
+                "processing": bool(slot.get("is_processing")),
+                "task": slot.get("id_task"),
+                "n_ctx": slot.get("n_ctx"),
+                "prompt_tokens": slot.get("n_prompt_tokens"),
+                "prompt_processed": slot.get("n_prompt_tokens_processed"),
+                "prompt_cached": slot.get("n_prompt_tokens_cache"),
+                "generated": next_token.get("n_decoded"),
+            }
+        )
+    return slots
+
+
+def slots(port: int) -> list[dict[str, Any]] | None:
+    """Return the slots of the server on `port`, or None when it has no `/slots` endpoint."""
+    url = f"http://127.0.0.1:{port}/slots"
+    try:
+        with urllib.request.urlopen(url, timeout=3) as response:
+            return parse_slots(json.load(response))
+    except (OSError, http.client.HTTPException, ValueError):
+        return None
 
 
 def healthy(port: int) -> bool:
@@ -171,17 +232,20 @@ def read_state(settings: dict[str, Any]) -> dict[str, Any] | None:
 def probe(settings: dict[str, Any]) -> dict[str, Any]:
     """Return the state of this host."""
     port = int(settings["port"])
-    open_connections = connections(port)  # counted before the health check opens one of its own
+    tables = _tcp_tables()  # read before the health check opens a connection of its own
     gpus, processes, gpu_error = gpu_state()
     state = read_state(settings)
     missing = []
     for path in settings["paths"]:
         if path.startswith("/") and not os.path.exists(path):
             missing.append(path)
+    is_healthy = healthy(port)
     return {
         "hostname": socket.gethostname(),
-        "healthy": healthy(port),
-        "connections": open_connections,
+        "healthy": is_healthy,
+        "connections": count_connections(tables, port),
+        "clients": client_users(tables, port),
+        "slots": slots(port) if is_healthy else None,
         "supervised": state is not None,
         "server_pid": state["server_pid"] if state else None,
         "gpus": gpus,
@@ -190,6 +254,19 @@ def probe(settings: dict[str, Any]) -> dict[str, Any]:
         "gpu_error": gpu_error,
         "logged_in": logged_in_users(),
     }
+
+
+def inspect(settings: dict[str, Any]) -> dict[str, Any]:
+    """Return the probe, plus the end of the log of the last server this user's supervisor ran."""
+    result = probe(settings)
+    lines: list[str] = []
+    log = _path(settings, "log")
+    if log.exists():
+        with log.open("rb") as f:
+            f.seek(max(0, log.stat().st_size - LOG_TAIL_BYTES))
+            lines = f.read().decode(errors="replace").splitlines()[-LOG_LINES:]
+    result["log"] = lines
+    return result
 
 
 def _raise_stop(signum: int, frame: FrameType | None) -> None:
@@ -299,13 +376,14 @@ def stop(settings: dict[str, Any]) -> str:
 
 def main(argv: list[str]) -> int:
     """Run the command in `argv` and return the exit code."""
-    if len(argv) != 2 or argv[0] not in ("probe", "supervise", "stop"):
+    if len(argv) != 2 or argv[0] not in ("probe", "inspect", "supervise", "stop"):
         sys.stderr.write(__doc__ or "")
         return 2
     command, payload = argv
     settings = decode(payload)
-    if command == "probe":
-        sys.stdout.write(f"{json.dumps(probe(settings))}\n")
+    if command in ("probe", "inspect"):
+        result = probe(settings) if command == "probe" else inspect(settings)
+        sys.stdout.write(f"{json.dumps(result)}\n")
         return 0
     if command == "stop":
         sys.stdout.write(f"{stop(settings)}\n")
