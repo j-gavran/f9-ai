@@ -9,9 +9,9 @@ from f9_swarm.agents.tools import MODE_TOOLS
 from f9_swarm.swarm.powers import RANKS
 
 # What an agent does. The first kinds are tasks the crew gives to agents: work on the goal, review a conclusion,
-# summarize a thread, turn the goal or a plan into tasks, handle what the hub flags about an agent, and write
-# the Admin's briefing. The Admin and the helpers take no tasks: the hub wakes the one and calls the others.
-TASK_KINDS = ("work", "review", "summary", "dispatch", "moderate", "brief")
+# summarize a thread, turn the goal or a plan into tasks, handle what the hub flags about an agent, write the
+# Admin's briefing, and lead a subforum: break its sub-goal into tasks and roll its conclusions up into one. The Admin and the helpers take no tasks: the hub wakes the one and calls the others.
+TASK_KINDS = ("work", "review", "summary", "dispatch", "moderate", "brief", "lead")
 KINDS = (*TASK_KINDS, "admin", "helper")
 ROLE_RANKS = ("admin", *RANKS)
 PARALLEL = re.compile(r"^(-np|--parallel)$")

@@ -65,8 +65,26 @@ REPORTS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         {"body": {"type": "string"}},
         ["body"],
     ),
+    "lead": (
+        "Finish with what you did: the tasks you created for your team and why, in a few lines.",
+        {"body": {"type": "string"}},
+        ["body"],
+    ),
+    "report": (
+        "Finish with the final report, its whole text in body, as your task says.",
+        {"body": {"type": "string"}},
+        ["body"],
+    ),
+    "checkpoint": (
+        "Finish with the checkpoint, its whole text in body, as your task says.",
+        {"body": {"type": "string"}},
+        ["body"],
+    ),
 }
-TITLES = {"summary": "Summary", "dispatch": "Dispatched", "moderate": "Moderated", "brief": "Briefing"}
+TITLES = {
+    "summary": "Summary", "dispatch": "Dispatched", "moderate": "Moderated", "brief": "Briefing",
+    "report": "Final report", "checkpoint": "Checkpoint", "lead": "Planned",
+}  # fmt: skip
 # The tools of the staff, by the kind of their task. The hub checks the powers behind each.
 STAFF: dict[str, dict[str, tuple[str, dict[str, Any], list[str]]]] = {
     "dispatch": {
@@ -82,6 +100,7 @@ STAFF: dict[str, dict[str, tuple[str, dict[str, Any], list[str]]]] = {
             ["title", "detail", "role"],
         ),
     },
+    "lead": {},  # filled below: a lead creates tasks like the dispatcher, in its subforum
     "moderate": {
         "reject_post": (
             "Hide a post that is noise: off the goal, a duplicate, or empty. Say why; the author is told.",
@@ -144,6 +163,8 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         ["event", "reason"],
     ),
 }
+STAFF["lead"] = {"create_task": STAFF["dispatch"]["create_task"]}
+REPORTS["rollup"] = REPORTS["work"]  # a lead's rolled-up conclusion, reviewed like any other
 
 
 def render(post: dict[str, Any]) -> str:
@@ -204,13 +225,18 @@ class SwarmTools(Tools):
     def _board_search(self, query: str) -> str:
         lines = []
         for post in self.client.get("/api/search", q=query):
-            lines.append(f"#{post['id']} [{post['type']}] {post['title']} ({post['author']})")
+            verdict = f" [{post['verdict']}]" if post.get("verdict") else ""
+            lines.append(f"#{post['id']} [{post['type']}]{verdict} {post['title']} ({post['author']})")
         return "\n".join(lines) or "Nothing on the board matches."
 
     def _board_read(self, post: int) -> str:
-        found = self.client.get(f"/api/posts/{int(post)}")
-        posts = self.client.get(f"/api/threads/{found['thread']}")
-        return "\n\n".join(render(item) for item in posts)
+        found = self.client.get(f"/api/read/{int(post)}")
+        text = "\n\n".join(render(item) for item in found["posts"])
+        if found["closed"]:
+            # A closed thread is warm: its summary stands for it, and search finds its other posts.
+            summary = found["summary"] or "none yet"
+            text = f"This thread is closed. Its summary: {summary}\nIts other posts are archived; board_search finds them.\n\n{text}"
+        return text
 
     def _post(
         self,
@@ -229,6 +255,7 @@ class SwarmTools(Tools):
             "reply_to": reply_to,
             "refs": refs or [],
             "task": self.task["id"],
+            "subforum": self.task.get("subforum", ""),
         }
         return f"Posted #{self.client.post('/api/posts', data)['id']}."
 
@@ -241,7 +268,10 @@ class SwarmTools(Tools):
         return f"Your appeal of event {event} is in."
 
     def _create_task(self, title: str, detail: str, role: str, priority: int = 2) -> str:
-        data = {"title": title, "detail": detail, "role": role, "priority": priority, "parent": self.task["id"]}
+        data = {
+            "title": title, "detail": detail, "role": role, "priority": priority, "parent": self.task["id"],
+            "subforum": self.task.get("subforum", ""),  # a lead's tasks stay in its subforum
+        }  # fmt: skip
         return f"Created task #{self.client.post('/api/tasks', data)['id']}."
 
     def _reject_post(self, post: int, reason: str) -> str:

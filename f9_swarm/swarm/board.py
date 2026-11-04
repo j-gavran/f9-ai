@@ -16,7 +16,8 @@ from typing import Any
 MEMBER_TYPES = ("action", "finding", "question", "proposal", "conclusion", "blocker")
 STAFF_TYPES = (*MEMBER_TYPES, "guidance")
 ADMIN_TYPES = (*STAFF_TYPES, "goal")
-SYSTEM_TYPES = ("review", "decision")  # written by the hub when a power is used, never posted directly
+SYSTEM_TYPES = ("review", "decision", "report", "checkpoint")  # written by the hub, never posted directly
+LONG = 8  # a final report or a checkpoint may be this many times as long as a post
 VERDICTS = ("", "accepted", "rejected", "contested")
 REVIEWS = ("endorse", "challenge", "flag")
 TASK_STATES = ("open", "assigned", "working", "review", "done", "failed", "cancelled")
@@ -285,6 +286,7 @@ class Board:
         subforum: str = "",
         state: str = "visible",
         review: str = "",
+        long: bool = False,
     ) -> int:
         """Add a post and return its id. A reply joins the thread of the post it answers."""
         title = " ".join(title.split())
@@ -292,10 +294,9 @@ class Board:
             raise BoardError("A post needs a title.")
         if len(title) > self.title_chars:
             raise BoardError(f"The title has {len(title)} characters, the limit is {self.title_chars}.")
-        if len(body) > self.body_chars:
-            raise BoardError(
-                f"The body has {len(body)} characters, the limit is {self.body_chars}: say less, or cite posts."
-            )
+        limit = self.body_chars * (LONG if long else 1)
+        if len(body) > limit:
+            raise BoardError(f"The body has {len(body)} characters, the limit is {limit}: say less, or cite posts.")
         cited = sorted(set(refs or []) | set(disputes or []) | ({reply_to} if reply_to else set()))
         with self._write() as db:
             for post_id in cited:
@@ -321,6 +322,20 @@ class Board:
     def get_post(self, post_id: int) -> dict[str, Any] | None:
         """Return post `post_id`."""
         return self._one("SELECT * FROM posts WHERE id = ?", post_id)
+
+    def closed(self, root: int) -> bool:
+        """Return whether thread `root` is closed: its conclusion decided, the thread locked, or quiet since the
+        last checkpoint. A closed thread is warm, its summary standing for it, and its posts are cold: search finds them.
+        """
+        row = self._one(
+            "SELECT verdict, locked, (SELECT MAX(created) FROM posts r WHERE r.thread = p.id AND r.state = 'visible')"
+            " AS active FROM posts p WHERE id = ?",
+            root,
+        )
+        if row is None:
+            return False
+        quiet = (row["active"] or 0.0) < float(self.get("checkpoint_at", "0"))
+        return row["verdict"] in ("accepted", "rejected") or bool(row["locked"]) or quiet
 
     def update_post(self, post_id: int, **fields: Any) -> None:
         """Change fields of post `post_id`: state, verdict, pinned or locked."""

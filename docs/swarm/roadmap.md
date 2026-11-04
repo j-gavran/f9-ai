@@ -11,7 +11,7 @@ The swarm is built in phases. Each phase is one merge request, and each is measu
 | 4. Members | Workers, reviewers and the scribe; digests; heartbeats, stall and loop detection; task budgets; a git worktree per writing task | done |
 | 5. Staff and Admin | Dispatcher, Inspector, Moderator and Clerk; escalation; the stateless Admin and its briefing; Haiku packets; the crew file; phases, stalls, and Claude alone | done |
 | 6. Accountability | Reputation, levels, audits, appeals, configuration records and the delegation ladder | done |
-| 7. Long runs | Subforums and leads, board tiers, the knowledge base, checkpoints and the final report | |
+| 7. Long runs | Subforums and leads, board tiers, the knowledge base, checkpoints and the final report | done |
 | 8. Tuning | A reference session as the baseline, then routing by difficulty, cached test results and the guardrail values, each measured against it | |
 
 ## Decisions made while planning

@@ -63,7 +63,9 @@ $f9 accept 12 --reason "Endorsed by the inspector, and the 10-epoch run stays fi
 $f9 task "Check the clamp on the validation set" --role worker --priority 1
 $f9 post guidance "Look at the loss before the optimizer" --pin
 $f9 close 7 --note "Answered in #15"
+$f9 report --draft                 # the scribe drafts the final report; sign-off POST signs it
 $f9 stop --reason "Goal met"
+$f9 report                         # the final report, also after the swarm stopped
 ```
 
 [Running a swarm](docs/swarm/running.md) explains how the parts fit together.

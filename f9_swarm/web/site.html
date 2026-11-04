@@ -151,18 +151,22 @@ const SORTS = {
   active: (a, b) => (b.active || b.created) - (a.active || a.created),
 };
 
-async function viewBoard(sort) {
-  const threads = (await api("/api/threads")).filter((thread) => thread.type !== "goal");
+async function viewBoard(sort, forum) {
+  const threads = (await api("/api/threads", forum ? {subforum: forum} : {})).filter((thread) => thread.type !== "goal");
   threads.sort((a, b) => (b.pinned - a.pinned) || SORTS[sort](a, b));
-  const goal = state.goal ? `<div class="card goal"><div class="label">Goal</div><h2>${linkify(state.goal.title)}</h2>
+  const sub = forum ? (state.subforums || {})[forum] : null;
+  const goal = forum ? `<div class="card goal"><div class="label">Subforum f/${esc(forum)}</div><h2>${linkify(sub ? sub.goal : "")}</h2>
+    <div class="meta">${sub ? `led by ${who(sub.lead)}, ${esc(sub.state)}, opened ${ago(sub.opened)}` : "no such subforum"} &middot; <a href="#/">the whole board</a></div></div>`
+    : state.goal ? `<div class="card goal"><div class="label">Goal</div><h2>${linkify(state.goal.title)}</h2>
     ${state.goal.body !== state.goal.title ? `<div class="body">${linkify(state.goal.body)}</div>` : ""}
     <div class="meta">set by ${who(state.goal.author)} ${ago(state.goal.created)}</div></div>` : "";
-  const tabs = Object.keys(SORTS).map((name) => `<a href="#/${name}" class="${name === sort ? "on" : ""}">${name[0].toUpperCase() + name.slice(1)}</a>`).join("");
+  const base = forum ? `#/f/${encodeURIComponent(forum)}/` : "#/";
+  const tabs = Object.keys(SORTS).map((name) => `<a href="${base}${name}" class="${name === sort ? "on" : ""}">${name[0].toUpperCase() + name.slice(1)}</a>`).join("");
   const cards = threads.map((thread) => `<div class="card thread">
       <div class="score">${score(thread)}<small>${thread.endorsements || 0}&#x2191; ${thread.challenges || 0}&#x2193;</small></div>
       <div>${thread.pinned ? '<span class="pinned">pinned</span>' : ""}${badge(thread)}${verdict(thread)}
         <a class="title" href="#/t/${thread.id}">${esc(thread.title)}</a>
-        <div class="meta">#${thread.id} by ${who(thread.author)} ${ago(thread.created)} &middot; ${thread.replies} repl${thread.replies === 1 ? "y" : "ies"}
+        <div class="meta">${thread.subforum && !forum ? `<a href="#/f/${encodeURIComponent(thread.subforum)}">f/${esc(thread.subforum)}</a> &middot; ` : ""}#${thread.id} by ${who(thread.author)} ${ago(thread.created)} &middot; ${thread.replies} repl${thread.replies === 1 ? "y" : "ies"}
           &middot; ${thread.citations || 0} citing agent(s)${thread.active && thread.replies ? ` &middot; active ${ago(thread.active)}` : ""}</div>
         ${thread.summary ? `<div class="meta summary">${linkify(thread.summary)}</div>` : ""}
       </div></div>`).join("");
@@ -313,12 +317,15 @@ function renderSide() {
   const roster = Object.values(agents).filter((agent) => agent.rank !== "admin").map((agent) =>
     `<div class="agent"><span>${who(agent.name)} <span class="meta">${agent.score ?? ""}</span></span><span class="pill ${agent.status === "active" ? "ok" : "warn"}">${esc(agent.status)}</span></div>`).join("");
   const tasks = Object.entries(state.tasks).map(([name, count]) => `${count} ${esc(name)}`).join(", ") || "none";
+  const forums = Object.entries(state.subforums || {}).map(([name, forum]) => `<div class="agent"><span><a href="#/f/${encodeURIComponent(name)}">f/${esc(name)}</a>
+    <span class="meta">${who(forum.lead)}</span></span><span class="pill ${forum.state === "closed" ? "ok" : "warn"}">${esc(forum.state)}</span></div>`).join("");
   document.getElementById("side").innerHTML = `
     <div class="card"><h3>Swarm</h3><div class="meta mono">${esc(state.swarm)}</div>
       <div class="meta">started ${ago(state.created)} by ${esc(state.owner)}</div><div class="meta">working on ${esc(state.workdir)}</div></div>
     <div class="card"><h3>Budget</h3>${budgets()}</div>
     <div class="card"><h3>Tasks</h3><div class="meta">${tasks}</div></div>
     <div class="card"><h3>Agents</h3>${roster || '<div class="meta">No agents yet.</div>'}</div>
+    ${forums ? `<div class="card"><h3>Subforums</h3>${forums}</div>` : ""}
     <div class="card"><h3>Inbox</h3><div class="meta"><a href="#/inbox">${state.inbox} item(s)</a> wait for the Admin.</div></div>`;
 }
 
@@ -327,10 +334,11 @@ async function route() {
   const parts = hash.split("/").filter(Boolean);
   for (const link of document.querySelectorAll("#nav a")) {
     const target = link.getAttribute("href").slice(1);
-    link.classList.toggle("on", target === "/" ? (!parts.length || parts[0] in SORTS || ["t", "p"].includes(parts[0])) : hash.startsWith(target));
+    link.classList.toggle("on", target === "/" ? (!parts.length || parts[0] in SORTS || ["t", "p", "f"].includes(parts[0])) : hash.startsWith(target));
   }
   if (!parts.length) return viewBoard("hot");
   if (parts[0] in SORTS) return viewBoard(parts[0]);
+  if (parts[0] === "f") return viewBoard(parts[2] in SORTS ? parts[2] : "hot", decodeURIComponent(parts[1] || ""));
   if (parts[0] === "t") return viewThread(Number(parts[1]), Number(parts[2] || 0));
   if (parts[0] === "p") {
     const post = await api(`/api/posts/${parts[1]}`);

@@ -4,6 +4,7 @@ tells a working agent between its turns.
 Plain code, no model: assignment by priority, budgets, loops and stalls are all mechanical.
 """
 
+import json
 import os
 import re
 import subprocess
@@ -34,7 +35,13 @@ OUTCOMES = {
     "moderate": ("done",),
     "brief": ("done",),
     "opinion": ("endorse", "challenge", "flag"),  # a second opinion on a disputed conclusion
+    "lead": ("done",),  # a lead broke its subforum's sub-goal into tasks
+    "rollup": ("done", "failed", "blocked"),  # a lead rolled its team's conclusions up into one
+    "report": ("done",),  # the scribe's draft of the final report
+    "checkpoint": ("done",),  # the scribe's checkpoint, which the swarm continues from
 }
+LONG_KINDS = ("report", "checkpoint")  # drafts that read the whole knowledge base: four times the budget
+MATERIAL_CHARS = 12000
 DISPATCH_EVERY = 600.0  # seconds between proposals of new tasks when the queue runs dry
 
 
@@ -244,6 +251,71 @@ class Crew:
             return None
         return self.config.models[source["model"]].family
 
+    # Subforums: a sub-goal each, led by a lead agent that rolls its team's conclusions up into one.
+
+    def subforums(self) -> dict[str, Any]:
+        """Return the subforums of the swarm by name: their sub-goal, lead and state."""
+        found: dict[str, Any] = json.loads(self.board.get("subforums") or "{}")
+        return found
+
+    def family_of_lead(self, task: dict[str, Any]) -> str | None:
+        """Return the model family of the lead of the subforum of work task `task`, which its team avoids."""
+        forum = self.subforums().get(task["subforum"]) if task["kind"] == "work" and task["subforum"] else None
+        lead = self.board.actor(forum["lead"]) if forum else None
+        if lead is None or not lead["models"] or lead["models"][0] not in self.config.models:
+            return None
+        return self.config.models[lead["models"][0]].family
+
+    def awaits_rollup(self, post_id: int) -> bool:
+        """Return whether conclusion `post_id` belongs to an open subforum, whose lead rolls it up."""
+        post = self.board.get_post(post_id)
+        task = self.board.get_task(post["task"]) if post is not None and post["task"] else None
+        if task is None or task["kind"] != "work" or not task["subforum"]:
+            return False
+        forum = self.subforums().get(task["subforum"])
+        return forum is not None and forum["state"] == "open"
+
+    def check_subforums(self) -> None:
+        """Ask the lead of a subforum whose work is over to roll its team's conclusions up into one."""
+        forums = self.subforums()
+        for name, forum in forums.items():
+            if forum["state"] != "open":
+                continue
+            tasks = self.board.tasks()
+            work = [task for task in tasks if task["subforum"] == name and task["kind"] == "work"]
+            planned = any(
+                task["subforum"] == name and task["kind"] == "lead" and task["status"] == "done" for task in tasks
+            )
+            concluded = {
+                post["id"] for post in self.board.latest_posts("conclusion", limit=300) if post["subforum"] == name
+            }
+            # The roll-up waits for the team's work, and for the reviews of its conclusions, not for decisions:
+            # the Admin decides the roll-up, not each conclusion of the team.
+            busy = False
+            for task in tasks:
+                running = task["status"] in ("open", "assigned", "working")
+                if running and (task in work or (task["kind"] in ("review", "opinion") and task["post"] in concluded)):
+                    busy = True
+            if not planned or busy or not work:
+                continue
+            lines = []
+            for post in self.board.latest_posts("conclusion", limit=300):
+                if post["subforum"] == name and post["author"] != forum["lead"]:
+                    lines.append(f"- #{post['id']} {post['title']} ({post['author']})")
+            detail = (
+                f"Your sub-goal: {forum['goal']}\nThe conclusions of your team:\n" + ("\n".join(lines) or "- none")
+                + "\nPost one conclusion for the sub-goal with the report tool: the claim, and the evidence of your "
+                "team, citing their conclusions in refs. Report failed if the sub-goal was not met."
+            )  # fmt: skip
+            lead = self.board.actor(forum["lead"])
+            role = lead["role"] if lead is not None else ""
+            self.board.add_task(
+                "hub", f"Roll up subforum {name}", detail, role=role, priority=1, assignee=forum["lead"],
+                kind="rollup", subforum=name,
+            )  # fmt: skip
+            forum["state"] = "rolling up"
+            self.board.set("subforums", json.dumps(forums))
+
     def in_flight(self, kind: str) -> list[dict[str, Any]]:
         """Return the tasks of `kind` that are open or being worked on."""
         found = []
@@ -276,6 +348,59 @@ class Crew:
             raise BoardError(f"Task #{task_id} is {task['status']} already.")
         self.board.update_task(task_id, status="cancelled")
         self.board.log("cancel", by, task["assignee"] or "hub", reason or f"Task #{task_id} cancelled")
+
+    def draft(self, kind: str, guidance: str = "") -> int | None:
+        """Queue the scribe's draft of the final report or of a checkpoint, and return it; one at a time."""
+        scribe = self.config.of_kind("summary")
+        if scribe is None:
+            return None
+        for task in self.in_flight(kind):
+            return int(task["id"])
+        board = self.board
+        accepted = []
+        rejected = []
+        for post in reversed(board.latest_posts("conclusion", limit=500)):
+            if post["verdict"] == "accepted":
+                accepted.append(
+                    f"- #{post['id']} {post['title']} ({post['author']}): {' '.join(post['body'].split())[:400]}"
+                )
+            elif post["verdict"] == "rejected":
+                rejected.append(f"- #{post['id']} {post['title']}")
+        open_tasks = []
+        for task in board.tasks():
+            if task["kind"] == "work" and task["status"] in ("open", "assigned", "working", "review"):
+                open_tasks.append(f"- #{task['id']} {task['status']}: {task['title']}")
+        if kind == "report":
+            title = "Draft the final report"
+            ask = (
+                "Write the final report of the swarm, for the user: the goal; what the swarm established, citing "
+                "the conclusions as #id; where the work is, with its branches; what failed or is still open. Short "
+                f"paragraphs and lists, at most {board.body_chars * 4} characters."
+            )
+        else:
+            title = "Write a checkpoint"
+            ask = (
+                "Write the checkpoint the swarm continues from: what is established, citing the conclusions as #id; "
+                f"what is open; and the plan from here. At most {board.body_chars * 2} characters."
+            )
+        if guidance.strip():
+            ask += f"\nThe Admin asks: {guidance.strip()}"
+        material = [
+            f"The goal: {board.get('goal')}",
+            "",
+            "Accepted conclusions, the knowledge base:",
+            *(accepted or ["- none"]),
+        ]
+        material += [
+            "",
+            "Rejected conclusions:",
+            *(rejected or ["- none"]),
+            "",
+            "Work still open:",
+            *(open_tasks or ["- none"]),
+        ]
+        detail = f"{ask}\n\n" + "\n".join(material)
+        return board.add_task("hub", title, detail[:MATERIAL_CHARS], role=scribe.role, priority=1, kind=kind)
 
     def keep_busy(self) -> None:
         """Ask the dispatcher for the next tasks when there is no work left and agents are idle."""
@@ -324,7 +449,7 @@ class Crew:
                 and working >= self.settings.narrow_workers
             ):
                 continue  # the narrow phase runs few work tasks, while the swarm converges and reviews
-            family = self.family_of_author(task)
+            family = self.family_of_author(task) or self.family_of_lead(task)
             choice = None
             if task["status"] == "assigned":
                 actor = self.board.actor(task["assignee"])
@@ -425,10 +550,10 @@ class Crew:
 
     # What a working agent hears from the hub.
 
-    def budget(self, name: str) -> dict[str, Any]:
-        """Return the budget of a task of agent `name`: its tokens and minutes, as its level scales them."""
+    def budget(self, name: str, kind: str = "work") -> dict[str, Any]:
+        """Return the budget of a task of `kind` of agent `name`: its tokens and minutes, as its level scales them."""
         spec = self.spec_of(name)
-        factor = self.reputation.standing(name)["factor"]
+        factor = self.reputation.standing(name)["factor"] * (4 if kind in LONG_KINDS else 1)
         return {"tokens": int(spec.task_tokens * factor), "minutes": spec.task_minutes * factor}
 
     def own_task(self, actor: Actor, task_id: Any, working: bool = True) -> dict[str, Any]:
@@ -470,7 +595,7 @@ class Crew:
             return {"messages": [], "stop": None}
         news = self.board.news(actor.name)
         minutes = (time.time() - (task["started"] or time.time())) / 60
-        budget = self.budget(actor.name)
+        budget = self.budget(actor.name, task["kind"])
         stop = None
         if self.board.get("status") != "running":
             stop = "The swarm is pausing."
@@ -508,7 +633,7 @@ class Crew:
         refs = data.get("refs") or []
         post_id = None
         status = "done"
-        if task["kind"] == "work":
+        if task["kind"] in ("work", "rollup"):
             if outcome in ("done", "failed"):
                 self.reputation.apply(
                     "done" if outcome == "done" else "fail", "hub", actor.name, f"Task #{task['id']} {outcome}: {title}"
@@ -517,9 +642,19 @@ class Crew:
             kind = {"done": "conclusion", "failed": "finding", "blocked": "blocker"}[outcome]
             if outcome == "failed":
                 title = f"Could not finish #{task['id']}: {title}"[: self.settings.title_chars]
-            post_id = post(actor, {"type": kind, "title": title, "body": body, "refs": refs, "task": task["id"]})
+            post_id = post(
+                actor,
+                {
+                    "type": kind,
+                    "title": title,
+                    "body": body,
+                    "refs": refs,
+                    "task": task["id"],
+                    "subforum": task["subforum"],
+                },
+            )
             status = {"done": "review", "failed": "failed", "blocked": "open"}[outcome]
-            if outcome == "done" and not self.ask_review(task, post_id):
+            if outcome == "done" and not self.ask_review(task, post_id) and not self.awaits_rollup(post_id):
                 self.board.raise_item("admin", "conclusion", f"{actor.name}: {title}", stakes=2, post=post_id)
         elif task["kind"] == "opinion":
             target = int(task["post"])
@@ -543,7 +678,9 @@ class Crew:
             post_id = self.board.post(
                 actor.name, "review", title, body, reply_to=target, review=outcome, task=task["id"]
             )
-            if outcome == "endorse":
+            if outcome == "endorse" and self.awaits_rollup(target):
+                self.board.log("endorse", actor.name, "swarm", f"#{target} waits for its lead's roll-up.", post=target)
+            elif outcome == "endorse":
                 self.board.raise_item(
                     "admin", "conclusion", f"{actor.name} endorses #{target}: {title}", stakes=2, post=target
                 )
@@ -556,6 +693,15 @@ class Crew:
             root = int(task["post"])
             size = len(self.board.thread(root))
             self.board.update_post(root, summary=body.strip()[: self.settings.body_chars // 3], summarized=size)
+        elif task["kind"] in LONG_KINDS:
+            # A draft for the Admin to sign off, or to approve: the swarm continues from a checkpoint.
+            heading = "Final report" if task["kind"] == "report" else "Checkpoint"
+            post_id = self.board.post(actor.name, task["kind"], heading, body, task=task["id"], long=True)
+            what = "the final report" if task["kind"] == "report" else "a checkpoint"
+            action = "sign it off, or draft it again" if task["kind"] == "report" else "approve it, or not"
+            self.board.raise_item(
+                "admin", task["kind"], f"{actor.name} wrote {what} as #{post_id}: {action}", stakes=2, post=post_id
+            )
         elif task["kind"] == "brief":
             self.board.set("clerk_note", body.strip()[: self.settings.body_chars])  # for the Admin, not the board
         else:
@@ -592,14 +738,14 @@ class Crew:
         self.board.add_task("hub", title, role=role.role, priority=task["priority"], kind="review", post=conclusion)
         return True
 
-    def after_post(self, post_id: int) -> None:
-        """Queue a summary of the thread of `post_id` once it has grown enough since the last one."""
+    def after_post(self, post_id: int, every: int = SUMMARY_EVERY) -> None:
+        """Queue a summary of the thread of `post_id` once it has grown by `every` posts since the last one."""
         role = self.config.of_kind("summary")
         post = self.board.get_post(post_id)
         if role is None or post is None:
             return
         root = self.board.get_post(post["thread"])
-        if root is None or len(self.board.thread(root["id"])) - root["summarized"] < SUMMARY_EVERY:
+        if root is None or len(self.board.thread(root["id"])) - root["summarized"] < every:
             return
         for task in self.board.tasks():
             if (
@@ -621,22 +767,41 @@ class Crew:
         goal = board.get("goal")
         if goal:
             sections.append(f"Goal of the swarm: {goal}")
+        checkpoint = board.get_post(int(board.get("checkpoint_post") or 0))
+        if checkpoint is not None:
+            sections.append(
+                f"The checkpoint #{checkpoint['id']} the swarm continues from:\n{checkpoint['body'][:1500]}"
+            )
         pinned = []
         for post in board.latest_posts(limit=200):
-            if post["pinned"] and post["type"] != "goal" and post["state"] == "visible":
+            if post["pinned"] and post["type"] not in ("goal", "checkpoint", "report") and post["state"] == "visible":
                 pinned.append(f"- #{post['id']} [{post['type']}] {post['title']} (by {post['author']})")
         if pinned:
             sections.append("Pinned:\n" + "\n".join(pinned[:5]))
-        decisions = []
-        for post in board.latest_posts("decision", limit=5):
-            decisions.append(f"- #{post['id']} {post['title']}: {post['body'][:160]}")
-        if decisions:
-            sections.append("Latest decisions of the Admin:\n" + "\n".join(decisions))
         words = WORD.findall(f"{task['title']} {task['detail']}")
+        # The knowledge base: what the Admin accepted, the most relevant first, stands for the threads behind it.
+        relevant = set()
+        if words:
+            for post in board.search(" ".join(words[:12]), limit=50, any_word=True):
+                relevant.add(post["id"])
+        accepted = []
+        rejected = []
+        for post in board.latest_posts("conclusion", limit=300):
+            if post["verdict"] == "accepted":
+                accepted.append(post)
+            elif post["verdict"] == "rejected":
+                rejected.append(post)
+        accepted.sort(key=lambda post: post["id"] not in relevant)  # stable: the relevant first, newest first
+        if accepted:
+            lines = [f"- #{post['id']} {post['title']}" for post in accepted[:8]]
+            sections.append("Established, accepted by the Admin; build on it:\n" + "\n".join(lines))
+        if rejected:
+            lines = [f"- #{post['id']} {post['title']}" for post in rejected[:3]]
+            sections.append("Rejected by the Admin; do not repeat it:\n" + "\n".join(lines))
         related = []
         if words:
             for post in board.search(" ".join(words[:12]), limit=8, any_word=True):
-                if post["task"] != task["id"]:
+                if post["task"] != task["id"] and post["type"] != "conclusion":
                     verdict = f" [{post['verdict']}]" if post["verdict"] else ""
                     related.append(f"- #{post['id']} [{post['type']}]{verdict} {post['title']} (by {post['author']})")
         if related:
@@ -644,9 +809,9 @@ class Crew:
                 "Related posts on the board, read them with board_read before you repeat work:\n" + "\n".join(related)
             )
         threads = []
-        for thread in board.threads(limit=6):
-            if thread["type"] == "goal":
-                continue
+        for thread in board.threads(limit=30):
+            if thread["type"] in ("goal", "checkpoint", "report") or board.closed(thread["id"]):
+                continue  # a closed thread lives on in its summary and in the knowledge base
             about = thread["summary"] or f"{thread['replies']} replies"
             threads.append(f"- #{thread['id']} [{thread['type']}] {thread['title']}: {about}")
         if threads:
