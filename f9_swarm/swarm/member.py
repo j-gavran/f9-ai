@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from f9_swarm.agents.agent import Agent, Directive, system_prompt
+from f9_swarm.agents.claude import ClaudeModel, ClaudeSession, SessionOptions
 from f9_swarm.agents.model import ModelClient
 from f9_swarm.agents.runs import Run, RunStore
 from f9_swarm.compute.hosts import LocalModel, choose_server
@@ -23,10 +24,10 @@ from f9_swarm.config import Config, load_config
 from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm.client import HubClient
 from f9_swarm.swarm.roles import RoleConfig
-from f9_swarm.swarm.tools import SwarmTools, render
+from f9_swarm.swarm.tools import SPECS, SwarmTools, render
 
-FINISHING = """Finish with the report tool, then reply with one line and no tool call. A report that is not true \
-costs you: never claim you ran, tested or checked something you did not."""
+FINISHING = """Finish with the report tool (on Claude Code: mcp__swarm__report), then reply with one line and no \
+tool call. A report that is not true costs you: never claim you ran, tested or checked something you did not."""
 
 
 def preamble(agent: dict[str, Any], role: RoleConfig, digest: str) -> str:
@@ -142,6 +143,36 @@ def connect(config: Config, role: RoleConfig, model_name: str, run: Run, store: 
     return ModelClient(server, agent.max_tokens, effort, agent.temperature, agent.request_timeout)
 
 
+def claude_session(
+    config: Config,
+    role: RoleConfig,
+    model: ClaudeModel,
+    directory: Path,
+    client: HubClient,
+    task: dict[str, Any],
+    run: Run,
+    store: RunStore,
+    beat: Any,
+    prompt: str,
+) -> str:
+    """Do the task as a headless Claude Code session, with the board's tools from the MCP server of the swarm."""
+    server = {
+        "command": sys.executable,
+        "args": ["-m", "f9_swarm.swarm.mcp", str(directory), str(task["id"])],
+        "env": {"F9_SWARM_TOKEN": client.token},
+    }
+    # In a file only its owner reads: on the command line, the token would show in everyone's `ps`.
+    config_file = directory / "logs" / f"mcp-t{task['id']}.json"
+    config_file.write_text(json.dumps({"mcpServers": {"swarm": server}}))
+    config_file.chmod(0o600)
+    names = [*SPECS, "report"]
+    options = SessionOptions(
+        instructions=prompt, mcp_config=config_file, mcp_tools=[f"mcp__swarm__{name}" for name in names]
+    )
+    effort = role.effort or config.agent.effort
+    return ClaudeSession(config.claude, model, effort, options, before_turn=beat).execute(run, store)
+
+
 def work(config: Config, directory: Path, client: HubClient, task_id: int, model_name: str) -> int:
     """Do task `task_id` as the agent of `client`, and make sure it ends with a report."""
     agent = client.get("/api/me")
@@ -161,9 +192,15 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
     run.pid = os.getpid()
     tools = SwarmTools(workdir, role.mode, config.tools, client, task)
     settings = dataclasses.replace(config.agent, max_turns=role.max_turns, mode=role.mode)
-    chat = connect(config, role, model_name, run, store)
     beat = heartbeat(client, task_id)
-    final = Agent(run, chat, tools, store, settings, before_turn=beat).execute()
+    model = config.model(model_name)
+    if isinstance(model, ClaudeModel):
+        final = claude_session(config, role, model, directory, client, task, run, store, beat, prompt)
+        if client.get(f"/api/tasks/{task_id}")["status"] != "working":
+            tools.reported = 0  # it reported through the MCP server of the board
+    else:
+        chat = connect(config, role, model_name, run, store)
+        final = Agent(run, chat, tools, store, settings, before_turn=beat).execute()
     if tools.reported is None:
         # The model ended without the report tool: its last reply is the report.
         title = next((line for line in final.splitlines() if line.strip()), "Report").strip()[:100]

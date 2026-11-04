@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from f9_swarm.agents.agent import system_prompt
-from f9_swarm.agents.claude import ClaudeConfig, ClaudeModel, ClaudeSession, session_command
+from f9_swarm.agents.agent import Directive, system_prompt
+from f9_swarm.agents.claude import ClaudeConfig, ClaudeModel, ClaudeSession, SessionOptions, session_command
 from f9_swarm.agents.runs import Run, RunStore
 
 FAKE_CLAUDE = Path(__file__).with_name("fake_claude.py")
@@ -77,3 +77,31 @@ def test_a_failed_session_raises(claude, tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_CLAUDE_END", "crash")
     with pytest.raises(RuntimeError, match="not logged in"):
         ClaudeSession(config, MODEL).execute(new_run(tmp_path), store)
+
+
+def test_the_board_comes_as_mcp_tools(tmp_path):
+    options = SessionOptions(
+        instructions="Be a worker.", mcp_config=tmp_path / "mcp.json", mcp_tools=["mcp__swarm__post"]
+    )
+    command = session_command(ClaudeConfig(), MODEL, "read", None, options)
+    assert command[command.index("--mcp-config") + 1] == str(tmp_path / "mcp.json")
+    assert command[command.index("--allowedTools") + 1] == "Read,Glob,Grep,mcp__swarm__post"
+    assert command[command.index("--tools") + 1] == "Read,Glob,Grep"  # built-in tools only
+    assert command[command.index("--append-system-prompt") + 1] == "Be a worker."
+    assert "--strict-mcp-config" in command  # no other MCP server than the board
+
+
+def test_the_hub_can_stop_a_session(claude, tmp_path):
+    config, _ = claude
+    store = RunStore(tmp_path / "runs")
+    run = new_run(tmp_path)
+    turns = []
+
+    def before_turn(run):
+        turns.append(run.turns)
+        return Directive(stop="Your budget is spent.")
+
+    final = ClaudeSession(config, MODEL, before_turn=before_turn).execute(run, store)
+    assert run.status == "stopped"
+    assert final == "Stopped: Your budget is spent.\n\nLooking."
+    assert turns == [1]

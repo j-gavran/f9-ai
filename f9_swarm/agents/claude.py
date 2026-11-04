@@ -10,10 +10,12 @@ import os
 import signal
 import subprocess
 import time
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
-from f9_swarm.agents.agent import DELEGATED, REPORT
+from f9_swarm.agents.agent import DELEGATED, REPORT, Directive
 from f9_swarm.agents.runs import Run, RunStore
 from f9_swarm.log import logger
 
@@ -64,9 +66,22 @@ class ClaudeConfig:
             raise ValueError(f"claude.budget_usd must be positive, got {self.budget_usd}.")
 
 
-def session_command(config: ClaudeConfig, model: ClaudeModel, mode: str, effort: str | None) -> list[str]:
+@dataclass
+class SessionOptions:
+    """What a session gets besides its mode: its instructions, and MCP tools such as the board's."""
+
+    instructions: str = f"{DELEGATED}\n\nFinishing\n{REPORT}"  # appended to Claude Code's system prompt
+    mcp_config: Path | None = None  # a JSON file of MCP servers, the only ones the session may use
+    mcp_tools: list[str] = field(default_factory=list)  # the MCP tools it may call, such as mcp__swarm__post
+
+
+def session_command(
+    config: ClaudeConfig, model: ClaudeModel, mode: str, effort: str | None, options: SessionOptions | None = None
+) -> list[str]:
     """Return the `claude` command line of a headless session in permission `mode`."""
+    options = options or SessionOptions()
     tools = ",".join(CLAUDE_TOOLS[mode])
+    allowed = ",".join([*CLAUDE_TOOLS[mode], *options.mcp_tools])
     command = [
         config.command, "-p",
         "--model", model.id,
@@ -75,10 +90,12 @@ def session_command(config: ClaudeConfig, model: ClaudeModel, mode: str, effort:
         "--tools", tools,
         "--permission-prompts", "none",
         "--max-budget-usd", f"{config.budget_usd:g}",
-        "--append-system-prompt", f"{DELEGATED}\n\nFinishing\n{REPORT}",
+        "--append-system-prompt", options.instructions,
     ]  # fmt: skip
-    if tools:
-        command += ["--allowedTools", tools, "--disallowedTools", *REFUSED]
+    if options.mcp_config is not None:
+        command += ["--mcp-config", str(options.mcp_config)]
+    if allowed:
+        command += ["--allowedTools", allowed, "--disallowedTools", *REFUSED]
     if effort:
         command += ["--effort", effort]
     return command
@@ -98,15 +115,24 @@ def _text(content: Any) -> str:
 class ClaudeSession:
     """Run one task as a headless Claude Code session and keep its transcript in the run record."""
 
-    def __init__(self, config: ClaudeConfig, model: ClaudeModel, effort: str | None = None) -> None:
+    def __init__(
+        self,
+        config: ClaudeConfig,
+        model: ClaudeModel,
+        effort: str | None = None,
+        options: SessionOptions | None = None,
+        before_turn: Callable[[Run], Directive] | None = None,
+    ) -> None:
         self.config = config
         self.model = model
         self.effort = effort
+        self.options = options or SessionOptions()
+        self.before_turn = before_turn  # asked at every new turn; it can stop the session, not talk to it
 
     def execute(self, run: Run, store: RunStore) -> str:
         """Run the session for the last user message of `run` and return its final report."""
         start = time.monotonic()
-        command = session_command(self.config, self.model, run.mode, self.effort)
+        command = session_command(self.config, self.model, run.mode, self.effort, self.options)
         task = str(run.messages[-1]["content"])
         logger.debug(f"Starting {self.model.name}: {' '.join(command[:4])} ...")
         # A new session lets an interrupt stop Claude Code and whatever it runs.
@@ -120,6 +146,7 @@ class ClaudeSession:
             start_new_session=True,
         )
         result: dict[str, Any] | None = None
+        stopped: str | None = None
         try:
             if process.stdout is None:
                 raise RuntimeError("Claude Code has no output stream.")
@@ -129,15 +156,33 @@ class ClaudeSession:
                     continue
                 if event.get("type") == "result":
                     result = event
-                else:
-                    self._record(run, event)
-                    store.save(run)
+                    continue
+                turns = run.turns
+                self._record(run, event)
+                store.save(run)
+                if self.before_turn is not None and run.turns > turns:
+                    stopped = self.before_turn(run).stop
+                    if stopped is not None:
+                        logger.info(f"Stopping: {stopped}")
+                        os.killpg(process.pid, signal.SIGTERM)
+                        break
             process.wait()
         except BaseException:
             os.killpg(process.pid, signal.SIGTERM)
             process.wait()
             raise
         run.elapsed_s = round(run.elapsed_s + time.monotonic() - start, 1)
+        if stopped is not None:
+            # A stopped session ends without its result: the last text it wrote is its report.
+            run.status = "stopped"
+            for message in reversed(run.messages):
+                if message["role"] == "assistant" and message["content"]:
+                    run.final = f"Stopped: {stopped}\n\n{message['content']}"
+                    break
+            else:
+                run.final = f"Stopped: {stopped}"
+            store.save(run)
+            return run.final
         if result is None:
             stderr = process.stderr.read().strip() if process.stderr else ""
             raise RuntimeError(f"Claude Code exited with code {process.returncode}: {stderr[-500:] or 'no result'}")
