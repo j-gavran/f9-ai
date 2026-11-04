@@ -189,6 +189,12 @@ swarm:
   claude_fallback: false     # let a role fall back to its Claude models when no local slot is free
   stall_minutes: 20          # a task without a sign of life for this long has failed
   attempts: 2                # tries of a task before it fails for good
+  admin_mode: headless       # headless: the hub wakes the Admin as a fresh Claude session when its inbox needs
+                             # it; manual: you, or your Claude session, are the Admin. `start --admin` overrides it
+  admin_wait_minutes: 20     # an item waits this long, so that one wake handles several; blockers, challenged
+                             # conclusions and a paused swarm wake the Admin at once
+  admin_wakes_per_hour: 4    # at most, the rest wait
+  admin_items: 10            # inbox items in the Admin's briefing, most important first
 
 # The roles of the swarm, the whole hierarchy: who plays each, which models, cheapest first, and what they
 # may do. A task goes to the first model of its role with a free slot, and a review never to a model of the
@@ -200,7 +206,7 @@ roles:
   admin:                     # the Admin: a fresh Claude session for each wake, see swarm.admin_*
     rank: admin
     kind: admin
-    models: [opus, fable]    # routine wakes, then the high-stakes ones: the plan and the final report
+    models: [opus, fable]    # routine wakes, then the high-stakes ones: a conclusion a reviewer challenged
     # effort: high           # the effort of the role on any of its models; unset, each model's own effort
   helper:                    # the Haiku staff: single-shot calls of the hub, see swarm.helper_*
     rank: helper

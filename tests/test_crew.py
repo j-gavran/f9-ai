@@ -162,6 +162,43 @@ def test_reviews_endorse_challenge_or_flag(swarm):
     assert "contested" in kinds
 
 
+def test_a_conclusion_reaches_the_admin_with_its_review(swarm):
+    task = add_task(swarm, "Find it")
+    swarm.crew.schedule()
+    conclusion = finish(swarm, task)["post"]
+    assert swarm.board.inbox("admin") == []  # it waits for its review
+    review = swarm.crew.schedule()[0]
+    finish(swarm, review, "endorse", title="Rerun, it holds")
+    assert [(item["kind"], item["post"], item["subject"]) for item in swarm.board.inbox("admin")] == [
+        ("conclusion", conclusion, f"reviewer-1 endorses #{conclusion}: Rerun, it holds")
+    ]
+
+
+def test_without_reviewers_a_conclusion_goes_to_the_admin_at_once(config_file, tmp_path, monkeypatch):
+    hub = make_swarm(config_file, tmp_path, monkeypatch, {"worker": ROLES["worker"]}, {"worker": 1})
+    task = add_task(hub, "Find it")
+    hub.crew.schedule()
+    conclusion = finish(hub, task)["post"]
+    assert [(item["kind"], item["post"]) for item in hub.board.inbox("admin")] == [("conclusion", conclusion)]
+    hub.board.close()
+
+
+def test_a_cancelled_task_stops_its_agent_then_frees_it(swarm):
+    task = add_task(swarm, "Not needed")
+    swarm.crew.schedule()
+    swarm.crew.cancel(task, "admin", "The Admin found it already")
+    assert swarm.crew.heartbeat(Actor("worker-1", "member"), {"task": task})["stop"] == "Your task was cancelled."
+    with pytest.raises(Forbidden, match="is not working on task"):
+        finish(swarm, task)
+    assert swarm.board.actor("worker-1")["task"] == task  # busy until its process ends
+    FakeProcess.started[-1].code = 0
+    swarm.crew.check()
+    assert (swarm.board.actor("worker-1")["task"], swarm.board.get_task(task)["status"]) == (None, "cancelled")
+    assert swarm.board.events("worker-1")[0]["reason"] == "The Admin found it already"
+    with pytest.raises(BoardError, match="is cancelled already"):
+        swarm.crew.cancel(task, "admin", "Again")
+
+
 def test_failed_and_blocked_tasks(swarm):
     failing = add_task(swarm, "Hard one")
     blocked = add_task(swarm, "Needs data")

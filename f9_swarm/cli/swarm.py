@@ -30,6 +30,11 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     start.add_argument("--budget-usd", type=float, help="the cap of the session's API spend (default: from the config)")
     start.add_argument("--gpu-hours", type=float, help="the cap of the session's GPU time (default: from the config)")
     start.add_argument("--agents", help="agents per role, such as worker=3,reviewer=1 (default: swarm.roster)")
+    start.add_argument(
+        "--admin",
+        choices=lifecycle.ADMIN_MODES,
+        help="headless: the hub wakes the Admin as a Claude session; manual: you are the Admin (default: swarm.admin_mode)",
+    )
 
     stop = commands.add_parser("stop", parents=[which], help="stop the swarm, its servers, and archive its board")
     stop.add_argument("--reason", default="stopped by the Admin", help="why, for the moderation log")
@@ -71,6 +76,10 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     search = commands.add_parser("search", parents=[which], help="search the board")
     search.add_argument("query")
     commands.add_parser("inbox", parents=[which], help="show what waits for the Admin")
+    commands.add_parser("brief", parents=[which], help="show the Admin's briefing, as its next wake would read it")
+    close = commands.add_parser("close", parents=[which], help="close an item of the Admin's inbox")
+    close.add_argument("item", type=int)
+    close.add_argument("--note", required=True, help="what was done about it, for the record")
     wait = commands.add_parser("wait", parents=[which], help="wait until something waits for the Admin")
     wait.add_argument("--timeout", type=float, default=3600, help="seconds to wait at most (default 3600)")
 
@@ -138,13 +147,15 @@ def start(args: argparse.Namespace, config: Config, config_file: Path) -> int:
     budget_usd = args.budget_usd if args.budget_usd is not None else config.swarm.budget_usd
     gpu_hours = args.gpu_hours if args.gpu_hours is not None else config.swarm.budget_gpu_hours
     roster = parse_roster(args.agents, config) if args.agents else config.swarm.roster
-    directory = lifecycle.create(config.swarm, args.goal, workdir, budget_usd, gpu_hours, roster)
+    directory = lifecycle.create(config.swarm, args.goal, workdir, budget_usd, gpu_hours, roster, args.admin)
     lifecycle.start_hub(directory, config_file)
     lifecycle.set_current(config.swarm, directory)
     client = HubClient.admin(directory)
     goal = client.post("/api/goal", {"text": args.goal})["id"]
     _print(f"Swarm {directory.name} started, goal pinned as post {goal}.")
     _print(f"Budget: ${budget_usd:g} of API spend, {gpu_hours:g} GPU-hours.")
+    if (args.admin or config.swarm.admin_mode) == "manual":
+        _print("You are the Admin: `f9-swarm wait` tells you when something waits for you.")
     board(args, config, directory)
     return 0
 
@@ -163,7 +174,8 @@ def stop(args: argparse.Namespace, config: Config, directory: Path) -> int:
 
 def status(args: argparse.Namespace, config: Config, directory: Path) -> int:
     """Print the goal, status, spend, tasks and inbox of the swarm."""
-    state = HubClient.admin(directory).get("/api/state")
+    client = HubClient.admin(directory)
+    state = client.get("/api/state")
     spend = state["spend"]
     goal = state["goal"]["body"] if state["goal"] else "(none)"
     tasks = ", ".join(f"{count} {name}" for name, count in sorted(state["tasks"].items())) or "none"
@@ -176,6 +188,12 @@ def status(args: argparse.Namespace, config: Config, directory: Path) -> int:
     _print(f"tasks    {tasks}")
     _print(f"agents   {state['agents']}")
     _print(f"inbox    {state['inbox']} item(s) wait for the Admin")
+    admin = client.get("/api/admin")
+    last = admin["last_wake"]
+    woke = (
+        f", last woke {_time(last['started'])} on {last['model']}: {last['status']}, ${last['usd']:g}" if last else ""
+    )
+    _print(f"admin    {admin['mode']}{', awake' if admin['awake'] else ''}{woke}")
     return 0
 
 
@@ -256,6 +274,11 @@ def act(args: argparse.Namespace, config: Config, directory: Path) -> int:
         for item in client.get("/api/inbox", tier="admin"):
             about = f" (post #{item['post']})" if item["post"] else ""
             _print(f"[{item['id']}] stakes {item['stakes']} {item['kind']:<10} {item['subject']}{about}")
+    elif command == "brief":
+        _print(client.get("/api/admin")["briefing"])
+    elif command == "close":
+        client.post(f"/api/inbox/{args.item}/close", {"note": args.note})
+        _print(f"Closed item {args.item}.")
     elif command == "wait":
         return wait(client, args.timeout)
     elif command in ("accept", "reject"):

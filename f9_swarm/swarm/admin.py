@@ -1,0 +1,450 @@
+"""The Admin's desk: its briefing, when to wake it, and the fresh Claude session of each wake.
+
+The Admin keeps no conversation. Each wake starts a new session from a briefing of fixed size, with the notes
+it left at its last wake, so a wake costs about the same in the eighth hour of a swarm as in the first.
+"""
+
+import dataclasses
+import json
+import os
+import socket
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+from f9_swarm.agents.claude import ClaudeModel, ClaudeSession, SessionOptions
+from f9_swarm.agents.runs import Run, RunStore
+from f9_swarm.config import Config
+from f9_swarm.log import logger
+from f9_swarm.swarm.board import Board
+from f9_swarm.swarm.client import HubClient, HubError
+from f9_swarm.swarm.crew import Crew
+from f9_swarm.swarm.roles import RoleConfig
+
+URGENT = 3  # items of these stakes wake the Admin at once: blockers, challenged conclusions, a paused swarm
+HIGH_STAKES = ("contested",)  # items that wake the role's last model: a conclusion a reviewer challenged
+BRIEFING_CHARS = 8000  # about 2000 tokens
+EXCERPT_CHARS = 300  # of the post an inbox item is about
+NEW_POSTS = 20  # new posts listed for the Clerk, or for the Admin when no Clerk briefed it
+
+MANUAL = """You are the Admin of a swarm: a community of AI agents that work toward one goal on a shared board, \
+like a forum. Local models do the work, review it and keep the board in order. You decide what only you may: \
+which conclusions are established, the priorities, the budget, and when the swarm stops.
+
+Each wake starts fresh: you remember only your notes, which are in the briefing. Work from the briefing, and read \
+the board only where a decision needs it.
+
+How to decide
+- Accept a conclusion when its evidence holds: a reviewer endorsed it and nothing on the board contradicts it. \
+Reject it with what is wrong. When a reviewer challenged or flagged it, read its thread first, and add a task to \
+check it when you cannot tell.
+- Every decision needs a short reason, which the whole swarm reads.
+- Close each inbox item you handled with close_item. Leave open only what waits for more work, and say in your \
+notes what you wait for.
+- Steer with guidance posts (pin what every agent must know) and with tasks: small, one goal each, with a check \
+that says when it is done. Message an agent only to correct it.
+- Spending is real money. Add tasks and agents only for the goal. Stop the swarm when the goal is met, or when it \
+no longer makes progress worth its cost.
+
+Before you finish, replace your notes with the notes tool: your priorities, what you wait for, what to check next \
+time. Then reply with one line on what you decided."""
+
+SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
+    "inbox": ("List everything that waits for your decision, most important first.", {}, []),
+    "read_post": ("Read a post with its whole thread.", {"post": {"type": "integer"}}, ["post"]),
+    "search": ("Search the board for posts by their words.", {"query": {"type": "string"}}, ["query"]),
+    "tasks": ("List the tasks with their state, role and agent.", {}, []),
+    "accept": (
+        "Accept conclusions as established. The reason is posted on the board.",
+        {"posts": {"type": "array", "items": {"type": "integer"}}, "reason": {"type": "string"}},
+        ["posts", "reason"],
+    ),
+    "reject": (
+        "Reject conclusions, with what is wrong. The reason is posted on the board.",
+        {"posts": {"type": "array", "items": {"type": "integer"}}, "reason": {"type": "string"}},
+        ["posts", "reason"],
+    ),
+    "close_item": (
+        "Close an inbox item you handled, with a short note of what you did about it.",
+        {"item": {"type": "integer"}, "note": {"type": "string"}},
+        ["item", "note"],
+    ),
+    "add_task": (
+        "Add a task: small, with one goal and a check that says when it is done.",
+        {
+            "title": {"type": "string", "description": "At most 100 characters"},
+            "detail": {"type": "string"},
+            "role": {"type": "string", "description": "The role that does it, such as worker"},
+            "priority": {"type": "integer", "description": "1 high, 2 normal, 3 low"},
+        },
+        ["title", "detail"],
+    ),
+    "post": (
+        "Post guidance on the board; pin it to put it in every agent's digest.",
+        {"title": {"type": "string"}, "body": {"type": "string"}, "pin": {"type": "boolean"}},
+        ["title"],
+    ),
+    "message": (
+        "Send a direct message to an agent, or to all.",
+        {"to": {"type": "string"}, "text": {"type": "string"}},
+        ["to", "text"],
+    ),
+    "approve_plan": (
+        "Approve a plan posted on the board: the dispatcher turns it into tasks.",
+        {"post": {"type": "integer"}, "reason": {"type": "string"}},
+        ["post"],
+    ),
+    "set_budget": (
+        "Change the caps of the session: dollars of Claude spend, and GPU-hours. A paused swarm resumes.",
+        {"usd": {"type": "number"}, "gpu_hours": {"type": "number"}},
+        [],
+    ),
+    "spawn": ("Add agents of a role.", {"role": {"type": "string"}, "count": {"type": "integer"}}, ["role"]),
+    "cancel_task": (
+        "Cancel a task; its agent stops before its next turn.",
+        {"task": {"type": "integer"}, "reason": {"type": "string"}},
+        ["task", "reason"],
+    ),
+    "notes": (
+        "Replace your notes for your next wake: priorities, what you wait for, what to check. A few lines.",
+        {"text": {"type": "string"}},
+        ["text"],
+    ),
+    "stop_swarm": (
+        "Stop the swarm and its servers: when the goal is met, or no longer worth its cost.",
+        {"reason": {"type": "string"}},
+        ["reason"],
+    ),
+}
+
+
+class AdminTools:
+    """The Admin's powers as tools, called through the hub with the Admin's token."""
+
+    def __init__(self, client: HubClient) -> None:
+        self.client = client
+
+    def schemas(self) -> list[dict[str, Any]]:
+        """Return the tool definitions, in the shape of the agents' tools."""
+        schemas = []
+        for name, (description, properties, required) in SPECS.items():
+            parameters = {"type": "object", "properties": properties, "required": required}
+            schemas.append(
+                {"type": "function", "function": {"name": name, "description": description, "parameters": parameters}}
+            )
+        return schemas
+
+    def call(self, name: str, arguments: str) -> str:
+        """Run tool `name` with JSON `arguments` and return what happened, or the error, as text."""
+        if name not in SPECS:
+            return f"Error: there is no tool {name}."
+        try:
+            kwargs = json.loads(arguments or "{}")
+        except json.JSONDecodeError as e:
+            return f"Error: arguments are not valid JSON ({e})."
+        if not isinstance(kwargs, dict):
+            return "Error: arguments must be a JSON object."
+        try:
+            return str(getattr(self, f"_{name}")(**kwargs))
+        except HubError as e:
+            return f"Error: {e}"
+        except (TypeError, ValueError) as e:
+            return f"Error: wrong arguments for {name}: {e}"
+
+    def _inbox(self) -> str:
+        lines = []
+        for item in self.client.get("/api/inbox", tier="admin"):
+            about = f" (post #{item['post']})" if item["post"] else ""
+            lines.append(f"[{item['id']}] stakes {item['stakes']} {item['kind']}: {item['subject']}{about}")
+        return "\n".join(lines) or "Nothing waits."
+
+    def _read_post(self, post: int) -> str:
+        found = self.client.get(f"/api/posts/{int(post)}")
+        parts = []
+        for item in self.client.get(f"/api/threads/{found['thread']}"):
+            verdict = f" [{item['verdict']}]" if item["verdict"] else ""
+            review = f" {item['review']}" if item["review"] else ""
+            parts.append(
+                f"#{item['id']} [{item['type']}{review}] {item['title']}{verdict} -- {item['author']}\n{item['body']}"
+            )
+        return "\n\n".join(parts)
+
+    def _search(self, query: str) -> str:
+        lines = []
+        for post in self.client.get("/api/search", q=query):
+            lines.append(f"#{post['id']} [{post['type']}] {post['title']} ({post['author']})")
+        return "\n".join(lines) or "Nothing matches."
+
+    def _tasks(self) -> str:
+        lines = []
+        for task in self.client.get("/api/tasks"):
+            lines.append(
+                f"#{task['id']} p{task['priority']} {task['kind']} {task['status']} {task['assignee'] or '-'}: {task['title']}"
+            )
+        return "\n".join(lines) or "No tasks."
+
+    def _decide(self, posts: list[int], reason: str, verdict: str) -> str:
+        answer = self.client.post("/api/decide", {"posts": posts, "verdict": verdict, "reason": reason})
+        return (
+            f"{verdict.capitalize()}; the decisions are posts {', '.join(f'#{post}' for post in answer['decisions'])}."
+        )
+
+    def _accept(self, posts: list[int], reason: str) -> str:
+        return self._decide(posts, reason, "accepted")
+
+    def _reject(self, posts: list[int], reason: str) -> str:
+        return self._decide(posts, reason, "rejected")
+
+    def _close_item(self, item: int, note: str) -> str:
+        self.client.post(f"/api/inbox/{int(item)}/close", {"note": note})
+        return f"Closed item {item}."
+
+    def _add_task(self, title: str, detail: str, role: str = "", priority: int = 2) -> str:
+        data = {"title": title, "detail": detail, "role": role, "priority": priority}
+        return f"Added task #{self.client.post('/api/tasks', data)['id']}."
+
+    def _post(self, title: str, body: str = "", pin: bool = False) -> str:
+        data = {"type": "guidance", "title": title, "body": body, "pin": pin}
+        return f"Posted #{self.client.post('/api/posts', data)['id']}."
+
+    def _message(self, to: str, text: str) -> str:
+        self.client.post("/api/messages", {"to": to, "body": text})
+        return f"Sent to {to}."
+
+    def _approve_plan(self, post: int, reason: str = "") -> str:
+        task = self.client.post("/api/approve", {"post": post, "reason": reason})["task"]
+        return f"Approved; the dispatcher turns it into tasks in task #{task}."
+
+    def _set_budget(self, usd: float | None = None, gpu_hours: float | None = None) -> str:
+        state = self.client.post("/api/budget", {"budget_usd": usd, "budget_gpu_hours": gpu_hours})
+        return f"The caps are ${state['budget_usd']:g} and {state['budget_gpu_hours']:g} GPU-hours; the swarm is {state['status']}."
+
+    def _spawn(self, role: str, count: int = 1) -> str:
+        return f"Added {', '.join(self.client.post('/api/agents', {'role': role, 'count': count})['agents'])}."
+
+    def _cancel_task(self, task: int, reason: str) -> str:
+        self.client.post(f"/api/tasks/{int(task)}/cancel", {"reason": reason})
+        return f"Cancelled task #{task}."
+
+    def _notes(self, text: str) -> str:
+        self.client.post("/api/notes", {"text": text})
+        return "Your notes are saved for your next wake."
+
+    def _stop_swarm(self, reason: str) -> str:
+        self.client.post("/api/stop", {"reason": reason})
+        return "The swarm stops. Reply with one line."
+
+
+def new_posts(board: Board, since: float) -> list[dict[str, Any]]:
+    """Return the visible posts of others than the Admin since `since`, oldest first."""
+    found = []
+    for post in board.latest_posts(limit=200):
+        if post["created"] > since and post["author"] != "admin" and post["state"] == "visible":
+            found.append(post)
+    return found[::-1]
+
+
+def _post_line(post: dict[str, Any]) -> str:
+    verdict = f" [{post['verdict']}]" if post["verdict"] else ""
+    return f"- #{post['id']} [{post['type']}]{verdict} {post['title']} ({post['author']})"
+
+
+def clerk_task(board: Board, items: int) -> str:
+    """Return the Clerk's task: what waits for the Admin, and what is new on the board since its last wake."""
+    lines = ["What waits for the Admin, most important first:"]
+    for item in board.inbox("admin")[:items]:
+        about = f" (post #{item['post']})" if item["post"] else ""
+        lines.append(f"- [{item['id']}] stakes {item['stakes']} {item['kind']}: {item['subject']}{about}")
+    new = new_posts(board, float(board.get("admin_handled", "0")))
+    lines.append(f"\nNew on the board since the Admin's last wake ({len(new)}, the latest {min(len(new), NEW_POSTS)}):")
+    for post in new[-NEW_POSTS:]:
+        lines.append(_post_line(post))
+    lines.append("\nRead with board_read what the Admin must know, then report the briefing.")
+    return "\n".join(lines)
+
+
+def briefing(board: Board, items: int) -> str:
+    """Return the Admin's briefing: the state of the swarm, its notes, the Clerk's briefing and what waits most."""
+    spend = board.spend()
+    tasks: dict[str, int] = {}
+    for task in board.tasks():
+        tasks[task["status"]] = tasks.get(task["status"], 0) + 1
+    lines = [
+        f"Goal: {board.get('goal')}",
+        f"Status: {board.get('status')}. Spend: ${spend['usd']:g} of ${float(board.get('budget_usd', '0')):g}, "
+        f"{spend['gpu_hours']:g} of {float(board.get('budget_gpu_hours', '0')):g} GPU-hours.",
+        f"Tasks: {', '.join(f'{count} {name}' for name, count in sorted(tasks.items())) or 'none'}.",
+        f"\nYour notes from your last wake:\n{board.get('admin_notes') or '(none: this is your first wake)'}",
+    ]
+    note = board.get("clerk_note")
+    if note:
+        lines.append(f"\nThe Clerk's briefing:\n{note}")
+    else:
+        new = new_posts(board, float(board.get("admin_handled", "0")))
+        if new:
+            lines.append(
+                f"\nNew on the board since your last wake ({len(new)}, the latest {min(len(new), NEW_POSTS)}):"
+            )
+            for post in new[-NEW_POSTS:]:
+                lines.append(_post_line(post))
+    waiting = board.inbox("admin")
+    lines.append(f"\nWaiting for your decision: {len(waiting)} item(s), most important first.")
+    for item in waiting[:items]:
+        lines.append(f"- [{item['id']}] stakes {item['stakes']} {item['kind']}: {item['subject']}")
+        about = board.get_post(item["post"]) if item["post"] else None
+        if about is not None:
+            excerpt = " ".join(about["body"].split())[:EXCERPT_CHARS]
+            lines.append(f"  {_post_line(about)[2:]}: {excerpt}")
+    if len(waiting) > items:
+        lines.append(f"({len(waiting) - items} more wait; the inbox tool lists them.)")
+    text = "\n".join(lines)
+    return text if len(text) <= BRIEFING_CHARS else text[: BRIEFING_CHARS - 22] + "\n[the briefing is cut]"
+
+
+class AdminDesk:
+    """Brief the Admin and wake it, as a fresh Claude session, when its inbox needs it."""
+
+    def __init__(self, config: Config, board: Board, directory: Path, crew: Crew) -> None:
+        self.config = config
+        self.settings = config.swarm
+        self.board = board
+        self.directory = directory
+        self.crew = crew
+        self._thread: threading.Thread | None = None
+
+    @property
+    def role(self) -> RoleConfig | None:
+        """Return the admin role of the config, if it has one."""
+        return self.crew.role_of_kind("admin")
+
+    @property
+    def awake(self) -> bool:
+        """Return whether a wake runs now."""
+        return self._thread is not None and self._thread.is_alive()
+
+    def mode(self) -> str:
+        """Return who plays the Admin of this swarm: headless or manual."""
+        return self.board.get("admin_mode") or self.settings.admin_mode
+
+    def waiting(self) -> list[dict[str, Any]]:
+        """Return the inbox items that came in since the last wake that ended well."""
+        handled = float(self.board.get("admin_handled", "0"))
+        return [item for item in self.board.inbox("admin") if item["created"] > handled]
+
+    def wakes_last_hour(self) -> int:
+        """Return how many wakes started in the last hour."""
+        count = 0
+        for event in self.board.events("swarm"):
+            if event["kind"] == "wake" and time.time() - event["created"] < 3600:
+                count += 1
+        return count
+
+    def due(self, waiting: list[dict[str, Any]]) -> bool:
+        """Return whether `waiting` should wake the Admin now."""
+        if not waiting or self.board.get("status") not in ("running", "paused"):
+            return False
+        urgent = any(item["stakes"] >= URGENT for item in waiting)
+        oldest = min(item["created"] for item in waiting)
+        if not urgent and time.time() - oldest < self.settings.admin_wait_minutes * 60:
+            return False
+        if self.wakes_last_hour() >= self.settings.admin_wakes_per_hour:
+            return False
+        # At the cap, more money is the user's decision: a wake would spend past it.
+        return bool(self.board.spend()["usd"] < float(self.board.get("budget_usd", "0")))
+
+    def briefed(self, waiting: list[dict[str, Any]]) -> bool:
+        """Return whether the Admin may wake: the Clerk briefed it, or cannot in time. Queue the briefing first."""
+        clerk = self.crew.role_of_kind("brief")
+        if clerk is None or self.board.get("status") != "running" or any(item["stakes"] >= URGENT for item in waiting):
+            return True
+        if not any(actor["role"] == clerk.name for actor in self.board.actors()):
+            return True
+        pending = self.board.get("brief_task")
+        task = self.board.get_task(int(pending)) if pending else None
+        if task is None:
+            self.board.set("clerk_note", "")
+            self.board.set("brief_task", str(self.crew.brief(clerk_task(self.board, self.settings.admin_items))))
+            return False
+        in_flight = task["status"] in ("open", "assigned", "working")
+        return not in_flight or time.time() - task["created"] >= clerk.task_minutes * 60
+
+    def model(self, waiting: list[dict[str, Any]]) -> ClaudeModel:
+        """Return the model of a wake for `waiting`: the role's last one for high stakes, else its first."""
+        role = self.role
+        if role is None:
+            raise RuntimeError("The config has no admin role.")
+        high = any(item["kind"] in HIGH_STAKES for item in waiting)
+        model = self.config.models[role.models[-1] if high else role.models[0]]
+        if not isinstance(model, ClaudeModel):
+            raise RuntimeError(f"The Admin's model {model.name} is not a Claude model.")
+        return model
+
+    def tick(self) -> None:
+        """Wake the Admin when its inbox needs it, after the Clerk's briefing."""
+        if self.mode() != "headless" or self.role is None or self.awake:
+            return
+        waiting = self.waiting()
+        if self.due(waiting) and self.briefed(waiting):
+            self.wake(waiting)
+
+    def wake(self, waiting: list[dict[str, Any]]) -> None:
+        """Start a wake for `waiting` in the background, with what is left of the budget as its cap."""
+        model = self.model(waiting)
+        pending = self.board.get("brief_task")
+        if pending:
+            task = self.board.get_task(int(pending))
+            if task is not None and task["status"] in ("open", "assigned", "working"):
+                self.crew.cancel(task["id"], "hub", "The Admin woke before the briefing was done.")
+            self.board.set("brief_task", "")
+        text = briefing(self.board, self.settings.admin_items)
+        self.board.set("clerk_note", "")
+        left = float(self.board.get("budget_usd", "0")) - self.board.spend()["usd"]
+        budget = min(self.config.claude.budget_usd, left)
+        self.board.log("wake", "hub", "swarm", f"The Admin wakes on {model.name} for {len(waiting)} new item(s).")
+        self._thread = threading.Thread(target=self._session, args=(model, text, budget, time.time()), daemon=True)
+        self._thread.start()
+
+    def _session(self, model: ClaudeModel, text: str, budget: float, started: float) -> None:
+        role = self.role
+        if role is None:
+            return
+        server = {
+            "command": sys.executable,
+            "args": ["-m", "f9_swarm.swarm.mcp", str(self.directory), "admin"],
+            "env": {"F9_SWARM_TOKEN": (self.directory / "admin.token").read_text().strip()},
+        }
+        # In a file only its owner reads: on the command line, the token would show in everyone's `ps`.
+        config_file = self.directory / "logs" / "mcp-admin.json"
+        config_file.write_text(json.dumps({"mcpServers": {"admin": server}}))
+        config_file.chmod(0o600)
+        options = SessionOptions(MANUAL, config_file, [f"mcp__admin__{name}" for name in SPECS])
+        # The swarm's directory has no project instructions for Claude Code to load.
+        run = Run.new(f"Your briefing:\n\n{text}", "none", self.directory, MANUAL)
+        run.model = model.name
+        run.client = socket.gethostname()
+        run.pid = os.getpid()
+        store = RunStore(self.directory / "runs")
+        claude = dataclasses.replace(self.config.claude, budget_usd=budget)
+        effort = role.effort or model.effort or self.config.agent.effort
+        try:
+            ClaudeSession(claude, model, effort, options).execute(run, store)
+        except Exception as e:  # noqa: BLE001  a failed wake must not stop the hub
+            run.status = "error"
+            run.error = str(e)
+            logger.warning(f"The Admin's wake failed: {type(e).__name__}: {e}")
+            self.board.log("error", "hub", "swarm", f"The Admin's wake failed: {str(e)[:300]}")
+        self.board.record_usage(
+            "admin", model.name, "admin", input_tokens=run.prompt_tokens, cached_tokens=run.cached_tokens,
+            output_tokens=run.completion_tokens, usd=run.cost_usd, seconds=run.elapsed_s, role=role.name,
+        )  # fmt: skip
+        if run.status == "done":
+            self.board.set("admin_handled", str(started))
+        last = {"run": run.id, "model": model.name, "status": run.status, "usd": run.cost_usd, "started": started}
+        self.board.set("last_wake", json.dumps({**last, "turns": run.turns, "final": run.final or run.error}))
+
+    def join(self, timeout: float) -> None:
+        """Wait at most `timeout` seconds for a running wake to end."""
+        if self._thread is not None:
+            self._thread.join(timeout)

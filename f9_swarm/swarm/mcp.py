@@ -1,8 +1,9 @@
-"""An MCP server over stdio with the board tools of one task, for a Claude Code session that works on it.
+"""An MCP server over stdio with the board tools of one task, or the Admin's tools, for a Claude Code session.
 
-Claude Code starts it with the agent's token in `$F9_SWARM_TOKEN`:
+Claude Code starts it with the agent's token, or the Admin's, in `$F9_SWARM_TOKEN`:
 
     python -m f9_swarm.swarm.mcp SWARM_DIR TASK
+    python -m f9_swarm.swarm.mcp SWARM_DIR admin
 
 It speaks JSON-RPC 2.0, one message per line, and answers only what a tool server needs: initialize,
 tools/list, tools/call and ping.
@@ -15,6 +16,7 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from f9_swarm.agents.tools import ToolsConfig
+from f9_swarm.swarm.admin import AdminTools
 from f9_swarm.swarm.client import HubClient
 from f9_swarm.swarm.tools import SwarmTools
 
@@ -22,13 +24,13 @@ PROTOCOL = "2025-06-18"  # answered when the client asks for none
 
 
 class BoardServer:
-    """Answer the MCP requests of one Claude Code session with the board tools of its task."""
+    """Answer the MCP requests of one Claude Code session with the board tools of its task, or the Admin's."""
 
-    def __init__(self, tools: SwarmTools) -> None:
+    def __init__(self, tools: SwarmTools | AdminTools) -> None:
         self.tools = tools
 
     def tool_list(self) -> list[dict[str, Any]]:
-        """Return the board tools in the shape MCP wants."""
+        """Return the tools in the shape MCP wants."""
         listed = []
         for schema in self.tools.schemas():
             function = schema["function"]
@@ -83,13 +85,18 @@ class BoardServer:
 
 
 def main(argv: list[str]) -> int:
-    """Serve the board tools of task `argv[1]` of the swarm in directory `argv[0]`."""
-    directory, task_id = Path(argv[0]), int(argv[1])
+    """Serve the board tools of task `argv[1]` of the swarm in directory `argv[0]`, or the Admin's tools."""
+    directory = Path(argv[0])
     port = int(json.loads((directory / "hub.json").read_text())["port"])
     client = HubClient(port, os.environ["F9_SWARM_TOKEN"])
-    task = client.get(f"/api/tasks/{task_id}")
-    workdir = Path(client.get("/api/state")["workdir"])
-    BoardServer(SwarmTools(workdir, "none", ToolsConfig(), client, task)).serve(sys.stdin, sys.stdout)
+    tools: SwarmTools | AdminTools
+    if argv[1] == "admin":
+        tools = AdminTools(client)
+    else:
+        task = client.get(f"/api/tasks/{int(argv[1])}")
+        workdir = Path(client.get("/api/state")["workdir"])
+        tools = SwarmTools(workdir, "none", ToolsConfig(), client, task)
+    BoardServer(tools).serve(sys.stdin, sys.stdout)
     return 0
 
 

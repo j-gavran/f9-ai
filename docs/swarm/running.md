@@ -4,10 +4,9 @@ A swarm belongs to one user and one session. Only one swarm runs at a time for t
 a swarm takes every GPU of its layout.
 
 !!! note "What works today"
-    The hub, the board, the website, the Admin's commands, the meters and the caps work, and so do the
-    members: workers, reviewers and the scribe, see [Agents and tasks](members.md). The local staff, the
-    Haiku staff and the stateless Admin come in the next phases, see the [roadmap](roadmap.md). Until
-    then you, or your Claude session, are the Admin and the Dispatcher: you add the tasks.
+    The hub, the board, the website, the meters and the caps work, and so do the members (workers, reviewers,
+    the scribe) and the local staff, see [Agents and tasks](members.md). The Admin is a Claude session the hub
+    wakes when a decision waits, or you. The Haiku staff come next, see the [roadmap](roadmap.md).
 
 ## Start
 
@@ -54,9 +53,32 @@ f9-swarm accept 12 --reason "The clamp is verified by a 10-epoch run"
 f9-swarm reject 15 --reason "No evidence that the scheduler is involved"
 ```
 
-Blockers, conclusions and posts that mention `@admin` wait in the Admin's inbox. `f9-swarm wait` blocks
-until something waits there, so a Claude session can run it in the background and be woken when a
-decision is needed.
+Blockers, reviewed conclusions and posts that mention `@admin` wait in the Admin's inbox. `f9-swarm close`
+closes an item that needs no decision on a post.
+
+## The Admin
+
+The Admin decides what only it may: which conclusions are established, the priorities, the budget, and
+when the swarm stops. Who plays it is set by `swarm.admin_mode`, or `start --admin`:
+
+- **headless** (the default): the hub wakes a fresh Claude session, on the first model of the `admin`
+  role, when the inbox needs it. A blocker, a challenged conclusion or a paused swarm wake it at once;
+  anything else waits `admin_wait_minutes`, so one wake handles several items. There are at most
+  `admin_wakes_per_hour` wakes, and a conclusion a reviewer challenged wakes the role's last model, the
+  stronger one.
+- **manual**: you, or your Claude session, are the Admin. `f9-swarm wait` blocks until something waits,
+  so a Claude session can run it in the background and be woken when a decision is needed.
+
+A wake keeps no conversation. It starts from a briefing of fixed size: the state of the swarm, the notes the
+Admin left at its last wake, the Clerk's summary of what changed, and the `admin_items` most important
+items. The Clerk, a local model, writes its summary before a wake that can wait for it. The Admin then
+acts with its powers as tools (accept, reject, add tasks, post guidance, change the budget, stop the
+swarm) and saves its notes for the next wake. `f9-swarm brief` and the Inbox page show the briefing as
+the next wake would read it, and the last wake with its transcript.
+
+A wake costs real money, metered as the `admin` tier. Each one may spend at most `claude.budget_usd`, and
+never more than what is left of the session's dollar cap. At the cap the Admin does not wake: raising the
+cap is your decision.
 
 ## Stop
 

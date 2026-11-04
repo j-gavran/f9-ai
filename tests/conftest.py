@@ -1,9 +1,18 @@
+import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
+
+from f9_swarm.compute import hosts
+from f9_swarm.compute.hosts import HostState
+from f9_swarm.config import load_config
+from f9_swarm.swarm import lifecycle
+from f9_swarm.swarm.client import HubClient
+from f9_swarm.swarm.hub import Hub
 
 # A small config: one local model on hosts a and b, a second one on b only, and a Claude model.
 BASE: dict[str, Any] = {
@@ -33,3 +42,30 @@ def config_file(tmp_path: Path) -> Callable[..., Path]:
         return path
 
     return write
+
+
+@pytest.fixture
+def swarm_config(config_file, tmp_path):
+    """Return the path of a config whose swarms live in `tmp_path`, with a lease there too."""
+    return config_file(swarm={"dir": str(tmp_path / "swarms"), "lease": str(tmp_path / "swarm.lease"), "refresh": 0.2})
+
+
+@pytest.fixture
+def running(swarm_config, monkeypatch):
+    """Run the hub of a new swarm in a thread, and return it with an Admin client."""
+    monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: HostState(error="no ssh in tests"))
+    config = load_config(swarm_config)
+    directory = lifecycle.create(
+        config.swarm, "Find the NaN", swarm_config.parent, budget_usd=1.0, budget_gpu_hours=2.0
+    )
+    hub = Hub(config, directory, swarm_config)
+    thread = threading.Thread(target=hub.run, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 5
+    while not (directory / "hub.json").exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    admin = HubClient.admin(directory)
+    admin.post("/api/goal", {"text": "Find the NaN"})
+    yield hub, admin, directory
+    hub.stop()
+    thread.join(timeout=10)

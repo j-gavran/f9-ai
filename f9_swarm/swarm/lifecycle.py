@@ -16,6 +16,7 @@ from f9_swarm.swarm.board import Board
 from f9_swarm.swarm.lease import Lease
 
 HUB_START_TIMEOUT = 30.0  # seconds for the hub to bind its port
+ADMIN_MODES = ("headless", "manual")
 
 
 @dataclass
@@ -38,6 +39,10 @@ class SwarmConfig:
     claude_fallback: bool = True  # a role may fall back to its Claude models when no local slot is free
     stall_minutes: float = 20.0  # a task without a sign of life for this long has failed
     attempts: int = 2  # tries of a task before it fails for good
+    admin_mode: str = "headless"  # headless: the hub wakes the Admin as a Claude session; manual: you are the Admin
+    admin_wait_minutes: float = 20.0  # an item waits this long, so that one wake handles several
+    admin_wakes_per_hour: int = 4
+    admin_items: int = 10  # inbox items in the Admin's briefing, most important first; the rest wait
 
     def __post_init__(self) -> None:
         if not isinstance(self.skip_hosts, list):
@@ -51,6 +56,16 @@ class SwarmConfig:
         self.attempts = int(self.attempts)
         if self.stall_minutes <= 0 or self.attempts < 1:
             raise ValueError("swarm.stall_minutes and swarm.attempts must be positive.")
+        self.admin_mode = str(self.admin_mode)
+        if self.admin_mode not in ADMIN_MODES:
+            raise ValueError(f"swarm.admin_mode '{self.admin_mode}' is not one of {', '.join(ADMIN_MODES)}.")
+        self.admin_wait_minutes = float(self.admin_wait_minutes)
+        self.admin_wakes_per_hour = int(self.admin_wakes_per_hour)
+        self.admin_items = int(self.admin_items)
+        if self.admin_wait_minutes < 0 or self.admin_wakes_per_hour < 1 or self.admin_items < 1:
+            raise ValueError(
+                "swarm.admin_wakes_per_hour and admin_items must be positive, admin_wait_minutes not negative."
+            )
         self.dir = str(self.dir)
         self.lease = str(self.lease)
         self.skip_hosts = [str(host) for host in self.skip_hosts]
@@ -86,8 +101,12 @@ def create(
     budget_usd: float,
     budget_gpu_hours: float,
     roster: dict[str, int] | None = None,
+    admin_mode: str | None = None,
 ) -> Path:
     """Make the directory and the board of a new swarm, with the Admin's and the viewer's tokens, and return it."""
+    admin_mode = admin_mode or settings.admin_mode
+    if admin_mode not in ADMIN_MODES:
+        raise ValueError(f"The Admin is {' or '.join(ADMIN_MODES)}, not {admin_mode}.")
     directory = settings.directory() / new_id(goal)
     directory.mkdir(mode=0o700, parents=True)
     board = Board(directory / "swarm.db", settings.title_chars, settings.body_chars)
@@ -100,6 +119,7 @@ def create(
             ("budget_usd", str(budget_usd)),
             ("budget_gpu_hours", str(budget_gpu_hours)),
             ("roster", json.dumps(roster if roster is not None else settings.roster)),
+            ("admin_mode", admin_mode),
         ):
             board.set(key, value)
         for name, rank in (("admin", "admin"), ("viewer", "viewer")):

@@ -51,6 +51,7 @@ nav = [
       { Hub = "api/swarm/hub.md" },
       { Board = "api/swarm/board.md" },
       { Crew = "api/swarm/crew.md" },
+      { Admin = "api/swarm/admin.md" },
       { Member = "api/swarm/member.md" },
       { Tools = "api/swarm/tools.md" },
       { Powers = "api/swarm/powers.md" },

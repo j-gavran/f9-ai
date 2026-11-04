@@ -30,6 +30,7 @@ OUTCOMES = {
     "summary": ("done",),
     "dispatch": ("done",),
     "moderate": ("done",),
+    "brief": ("done",),
 }
 DISPATCH_EVERY = 600.0  # seconds between proposals of new tasks when the queue runs dry
 
@@ -167,6 +168,23 @@ class Crew:
         self.board.set("last_dispatch", str(time.time()))
         return self.board.add_task("hub", title, detail, role=role.name, priority=1, kind="dispatch", post=post)
 
+    def brief(self, detail: str) -> int | None:
+        """Queue the Admin's briefing for the Clerk, when the swarm has one, and return the task."""
+        role = self.role_of_kind("brief")
+        if role is None:
+            return None
+        return self.board.add_task("hub", "Brief the Admin", detail, role=role.name, priority=1, kind="brief")
+
+    def cancel(self, task_id: int, by: str, reason: str) -> None:
+        """Cancel a task that is not over: its agent stops before its next turn."""
+        task = self.board.get_task(task_id)
+        if task is None:
+            raise BoardError(f"There is no task {task_id}.")
+        if task["status"] in ("done", "failed", "cancelled"):
+            raise BoardError(f"Task #{task_id} is {task['status']} already.")
+        self.board.update_task(task_id, status="cancelled")
+        self.board.log("cancel", by, task["assignee"] or "hub", reason or f"Task #{task_id} cancelled")
+
     def keep_busy(self) -> None:
         """Ask the dispatcher for the next tasks when there is no work left and agents are idle."""
         if self.in_flight("work") or self.in_flight("dispatch"):
@@ -269,6 +287,10 @@ class Crew:
             del self._processes[task_id]
             if task is not None and task["status"] == "working":
                 self._release(task, f"its process ended with code {code} before it reported")
+            elif task is not None and task["status"] == "cancelled" and task["assignee"]:
+                agent = self.board.actor(task["assignee"])
+                if agent is not None and agent["task"] == task_id:
+                    self.board.set_task(task["assignee"], None)  # it stopped: free for the next task
 
     def stop_all(self) -> None:
         """Stop every task process, for a stopping swarm."""
@@ -333,6 +355,8 @@ class Crew:
             task["id"], heartbeat=time.time(), turns=int(data.get("turns") or 0), tokens=tokens, usd=dollars,
             calls=calls, run=str(data.get("run") or task["run"] or ""),
         )  # fmt: skip
+        if task["status"] == "cancelled":
+            return {"messages": [], "stop": "Your task was cancelled."}
         if task["status"] != "working":
             return {"messages": [], "stop": None}
         news = self.board.news(actor.name)
@@ -378,14 +402,18 @@ class Crew:
                 title = f"Could not finish #{task['id']}: {title}"[: self.settings.title_chars]
             post_id = post(actor, {"type": kind, "title": title, "body": body, "refs": refs, "task": task["id"]})
             status = {"done": "review", "failed": "failed", "blocked": "open"}[outcome]
-            if outcome == "done":
-                self.ask_review(task, post_id)
+            if outcome == "done" and not self.ask_review(task, post_id):
+                self.board.raise_item("admin", "conclusion", f"{actor.name}: {title}", stakes=2, post=post_id)
         elif task["kind"] == "review":
             target = int(task["post"])
             post_id = self.board.post(
                 actor.name, "review", title, body, reply_to=target, review=outcome, task=task["id"]
             )
-            if outcome == "challenge":
+            if outcome == "endorse":
+                self.board.raise_item(
+                    "admin", "conclusion", f"{actor.name} endorses #{target}: {title}", stakes=2, post=target
+                )
+            elif outcome == "challenge":
                 self.board.update_post(target, verdict="contested")
                 self.board.raise_item(
                     "admin", "contested", f"{actor.name} challenges #{target}: {title}", stakes=3, post=target
@@ -402,6 +430,8 @@ class Crew:
             root = int(task["post"])
             size = len(self.board.thread(root))
             self.board.update_post(root, summary=body.strip()[: self.settings.body_chars // 3], summarized=size)
+        elif task["kind"] == "brief":
+            self.board.set("clerk_note", body.strip()[: self.settings.body_chars])  # for the Admin, not the board
         else:
             # What the staff did is on the board, so the swarm sees why.
             post_id = self.board.post(
@@ -414,16 +444,15 @@ class Crew:
         self.board.set_task(actor.name, None)
         return {"post": post_id, "status": status}
 
-    def ask_review(self, task: dict[str, Any], conclusion: int) -> None:
-        """Queue a review of `conclusion`, when the swarm has a reviewing role."""
-        for role in self.config.roles.values():
-            if role.kind == "review":
-                post = self.board.get_post(conclusion)
-                title = f"Review #{conclusion}: {post['title'] if post else ''}"[: self.settings.title_chars]
-                self.board.add_task(
-                    "hub", title, role=role.name, priority=task["priority"], kind="review", post=conclusion
-                )
-                return
+    def ask_review(self, task: dict[str, Any], conclusion: int) -> bool:
+        """Queue a review of `conclusion`, and return whether the swarm has a reviewing role to do it."""
+        role = self.role_of_kind("review")
+        if role is None:
+            return False
+        post = self.board.get_post(conclusion)
+        title = f"Review #{conclusion}: {post['title'] if post else ''}"[: self.settings.title_chars]
+        self.board.add_task("hub", title, role=role.name, priority=task["priority"], kind="review", post=conclusion)
+        return True
 
     def after_post(self, post_id: int) -> None:
         """Queue a summary of the thread of `post_id` once it has grown enough since the last one."""
