@@ -5,7 +5,7 @@ agents that work toward one goal under a Claude Admin: the design is in `F9_SWAR
 `COST_PLAN.md`. `f9-swarm` picks a GPU pc for a model from `config.yaml`, starts its server there on
 demand, reaches it through an ssh tunnel, runs the tools the model calls on the local machine and returns
 the model's final report. A Claude model runs instead as a headless Claude Code session. A server stops by
-itself when idle or when someone else needs the GPU. `--check` and `--monitor` (a live web page) show the
+itself when idle or when someone else needs the GPU. `check` and `monitor` (a live web page) show the
 hosts and the runs. Other people's assistants use it through `instructions/f9_swarm.md`. Which models
 run, and which role each plays, is configuration, not design: nothing in the code may depend on a model.
 
@@ -21,10 +21,10 @@ Usage, flags and the design are in `README.md`, every setting is in `config.yaml
   everyone runs `/ceph/grid/home/atlas/jang/local_llm/bin/f9-swarm`. A change here is live for all
   users at once, so run the checks before saving. After a dependency change, rebuild the shared venv
   with `uv sync --python /usr/bin/python3.14`.
-- ssh to the GPU pcs needs a valid Kerberos ticket (`klist`). `uv run f9-swarm --hosts` shows the
+- ssh to the GPU pcs needs a valid Kerberos ticket (`klist`). `uv run f9-swarm hosts` shows the
   state of every pc.
 - The GPU pcs are colleagues' workstations. Live tests start servers of up to 23 GB there: keep them
-  short, and stop your servers with `--stop` afterwards. Runs on a Claude model cost money, keep their
+  short, and stop your servers with `server stop` afterwards. Runs on a Claude model cost money, keep their
   tests to a single small task.
 - The server on f9pc12 was started by hand and also serves the `@f9service review` merge request bot.
   Do not stop, restart or reconfigure it without asking.
@@ -133,8 +133,8 @@ Check in proportion to the change:
 - Python: `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy src tests` and the
   relevant `uv run pytest` pass. Run the narrowest tests first, then widen.
 - The agent loop, the model client, the tunnel or the host handling: also a live run, for example
-  `--hosts` and a small fix-and-test task in a scratch directory with `-m full`. Changes
-  to `remote.py` need a real start on a pc with a free GPU (`--start`, then `--stop`). This needs a
+  `hosts` and a small fix-and-test task in a scratch directory with `run -m full`. Changes
+  to `remote.py` need a real start on a pc with a free GPU (`server start`, then `server stop`). This needs a
   Kerberos ticket.
 - Docs only: reread the rendered Markdown.
 - Never claim a pass you did not see. If a check could not run (no ticket, server down or busy), say

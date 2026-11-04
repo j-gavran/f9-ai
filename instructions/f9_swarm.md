@@ -6,10 +6,11 @@ workstations. Read them fully before the first use.
 
 ## What it is
 
-`f9-swarm` gives a task to a model served on one of the F9 GPU pcs (today Qwen3.8-27B on f9pc12,
-f9pc13, f9pc14, f9pc16, f9pc17 and f9pc18). The model works on the task with tools, on the machine
-where you run the command: it reads, searches and edits files, and in `full` mode runs bash. When it
-is done it prints a final report.
+`f9-swarm run` gives a task to a model served on the F9 GPU pcs. The default is Qwen3.8-27B on f9pc12,
+f9pc13, f9pc14 and f9pc16; `--model` picks another one from the config, such as `gemma-26b` (Gemma 4
+26B-A4B on f9pc18, fast) or `gemma-31b` (Gemma 4 31B on f9pc17). The model works on the task with tools,
+on the machine where you run the command: it reads, searches and edits files, and in `full` mode runs
+bash. When it is done it prints a final report.
 
 - **It is free and private.** The model runs inside the institute, so code and data never leave the
   F9 network. That matters for unpublished analysis code and data.
@@ -28,7 +29,7 @@ submitting jobs). Do those yourself.
 ## The command
 
 ```bash
-/ceph/grid/home/atlas/jang/local_llm/bin/f9-swarm [options] "task"
+/ceph/grid/home/atlas/jang/local_llm/bin/f9-swarm run [options] "task"
 ```
 
 Below, `f9-swarm` means this path. Requirements:
@@ -37,25 +38,27 @@ Below, `f9-swarm` means this path. Requirements:
   is missing or expired, ask the user to run `kinit`, because you cannot type their password.
 - **Python 3.14 at /usr/bin/python3.14.** All F9 pcs have it.
 
-Before the first task, run `f9-swarm --hosts`. It prints one line per GPU pc:
+Before the first task, run `f9-swarm hosts`. It prints one line per GPU pc: its name, the models it may
+serve, and its state:
 
 | state | meaning |
 |---|---|
-| `server up (...), 0 of 2 slot(s) in use` | ready, a run starts at once |
-| `server up (...), 1 of 2 slot(s) in use` | someone is using it, a run shares the server with them |
-| `server up (...), 2 of 2 slot(s) in use` | full, a run waits until a slot is free |
-| `server starting` | the model is loading |
-| `server stopped, GPU free` | a run starts the server here, which takes 1 to 3 minutes |
+| `qwen-27b up (...), 0 of 2 slot(s) in use` | ready, a run starts at once |
+| `qwen-27b up (...), 1 of 2 slot(s) in use` | someone is using it, a run shares the server with them |
+| `qwen-27b up (...), 2 of 2 slot(s) in use` | full, a run waits until a slot is free |
+| `qwen-27b starting` | the model is loading |
+| `servers stopped, GPU free` | a run starts a server here, which takes 1 to 5 minutes |
 | `GPU busy ... by <user>` | a colleague is using the GPU, so this pc is skipped |
 | `unreachable: ...` | ssh failed, usually a Kerberos problem |
 
-`f9-swarm` picks the pc by itself. It prefers one whose server is ready, then one with a free slot
-next to someone else's run, then one with a free GPU, and last a full server. You do not need `--host` unless you want a specific pc.
+`f9-swarm run` picks the pc by itself, among those that serve the run's model. It prefers one whose
+server is ready, then one with a free slot next to someone else's run, then one whose GPU has room, and
+last a full server. You do not need `--host` unless you want a specific pc.
 
-`f9-swarm --check` prints a fuller report per pc: the server, each GPU's memory and load, every
-process on the GPU with its user, who is logged in, and whether a run could use the pc. Add `--json`
-for the same data as JSON. Use it when a run cannot find a host, or when the user asks who is using
-the GPUs.
+`f9-swarm check` prints a fuller report per pc: each server, each GPU's memory, load and power, every
+process on the GPU with its user, who is logged in, and whether a run of each model could use the pc.
+Add `--json` for the same data as JSON. Use it when a run cannot find a host, or when the user asks who
+is using the GPUs.
 
 ## Permission modes
 
@@ -84,25 +87,27 @@ The model sees only the task text and the files it reads. It knows nothing of yo
 ## Running it
 
 ```bash
-f9-swarm -m full -C /path/to/repo --json "task"
+f9-swarm run -m full -C /path/to/repo --json "task"
 ```
 
 - `-C DIR` sets the working directory. Writes are confined to it. The default is the current directory.
 - The reasoning effort defaults to `medium`. Pass `--effort high` for a hard task, which thinks longer
   and is slower, or `--effort low` for a trivial one.
 - `--max-turns N` caps the model turns of a run (default 40).
-- `--json` prints a JSON object with `id`, `status`, `host`, `files_changed` and `final` (the report)
-  on stdout. Progress lines go to stderr.
+- `--model NAME` picks the model. A Claude model, such as `haiku`, runs as a headless Claude Code
+  session on the user's Claude login and costs money, so use it only when the user asks for it.
+- `--json` prints a JSON object with `id`, `status`, `host`, `model`, `files_changed`, `cost_usd` and
+  `final` (the report) on stdout. Progress lines go to stderr.
 - Exit codes: `0` done, `2` turn limit reached (a report is still printed), `1` error, `130` interrupted.
 - A task can take minutes, plus up to 3 minutes when a server has to start first. Run it in the
   background if your environment allows that, and keep working meanwhile.
 - `--resume ID "follow-up"` continues a run with its full history, on the same pc when possible.
-  `--list` shows your recent runs.
+  `f9-swarm runs` shows your recent runs.
 - `-f task.md` reads a long task from a file. `-` reads it from stdin.
 
 ## Letting the user watch
 
-`f9-swarm --monitor` serves a live web page of the GPU pcs and of the user's runs, with each run's
+`f9-swarm monitor` serves a live web page of the GPU pcs and of the user's runs, with each run's
 progress against its turn limit, its turns, tool calls and outputs. It runs until interrupted, so suggest that the user starts it in their
 own terminal rather than starting it yourself. A run can be linked directly by adding `#run=ID` to the
 URL it prints.
@@ -121,7 +126,7 @@ edit twice.
 
 The GPUs belong to colleagues' workstations, so be considerate.
 
-- `f9-swarm` starts a server only on a pc whose GPU is free. The server stops by itself after 10
+- `f9-swarm` starts a server only on a pc whose GPU has room for it. A server stops by itself after 10
   minutes without clients, or as soon as someone else starts using the GPU while it is idle.
 - Each server has two slots, so two people, or two runs, share one GPU, and a third request waits.
   Each run has a 64k-token context, and old tool outputs are trimmed past about 48k, so keep each
@@ -129,20 +134,20 @@ The GPUs belong to colleagues' workstations, so be considerate.
   You can start several runs at once, for example one per part of a review: they pick their pcs one
   at a time, one per idle server first, then a second one per server. Runs beyond the free slots wait,
   so do not start many more than that.
-- `f9-swarm --stop HOST` stops only a server that you started. Never kill other people's servers.
+- `f9-swarm server stop HOST` stops only servers that you started. Never kill other people's servers.
   The server on f9pc12 was started by hand and also serves the GitLab review bot, so leave it alone.
 
 ## Troubleshooting
 
-- **`No host can serve the model`**: every GPU is busy or unreachable. The message says why for each pc.
-  Wait, or do the task yourself.
+- **`No host can serve <model>`**: every pc of that model is busy or unreachable. The message says why
+  for each pc. Wait, try another `--model`, or do the task yourself.
 - **`ssh to ... failed: Permission denied`**: the Kerberos ticket is missing or expired. Ask the user to
   run `kinit`.
 - **The server on a pc stopped while starting**: the error shows the end of the server log. The full
-  log is `/tmp/f9-swarm-$USER/server-8080.log` on that pc.
+  log is `/tmp/f9-swarm-$USER/server-<port>.log` on that pc, where the port is that of the model.
 - **Writes to `~/.local/state/f9-swarm` fail**: your home directory is on AFS and needs a token.
   `kinit` gives one, or `aklog` renews it.
 
-The configuration, with the hosts, model, server command, idle timeout and limits, is
+The configuration, with the hosts, models, server commands, idle timeout and limits, is
 `/ceph/grid/home/atlas/jang/local_llm/f9-swarm/config.yaml`. Pass your own copy with `--config` if
 you need different settings.

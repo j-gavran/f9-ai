@@ -139,7 +139,7 @@ claude:
   command: claude            # the Claude Code command
   budget_usd: 1.0            # most one session may spend, Claude Code stops it there
 
-# The live web page of `f9-swarm --monitor`, served on 127.0.0.1 with a secret token in the URL.
+# The live web page of `f9-swarm monitor`, served on 127.0.0.1 with a secret token in the URL.
 monitor:
   port: 8765                 # a free port is used instead when this one is taken
   runs_refresh: 3            # seconds between updates of the runs on the page

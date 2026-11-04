@@ -25,19 +25,20 @@ from f9_swarm.runs import Run, RunStore
 from f9_swarm.tools import MODE_TOOLS, Tools
 
 EPILOG = """examples:
-  f9-swarm "Summarise what src/foo.py does"               read-only (default mode)
-  f9-swarm -m write -C ~/proj "Add docstrings to utils.py"
-  f9-swarm -m full -C ~/proj -f task.md                    may also run bash commands
-  f9-swarm -m none "Explain the difference between X and Y"
-  f9-swarm --resume 20261104-1102 "Now also add type hints"
-  f9-swarm --model haiku "Review the diff of this branch"  run on a Claude model instead
-  f9-swarm --hosts                                         which GPU hosts are up, free or busy
-  f9-swarm --check                                         full report: GPU use, who uses it, who is logged in
-  f9-swarm --monitor                                       live web page of the hosts and your runs
-  f9-swarm --start pc18                                    start the servers of pc18 and print their URLs
+  f9-swarm run "Summarise what src/foo.py does"               read-only (default mode)
+  f9-swarm run -m write -C ~/proj "Add docstrings to utils.py"
+  f9-swarm run -m full -C ~/proj -f task.md                    may also run bash commands
+  f9-swarm run -m none "Explain the difference between X and Y"
+  f9-swarm run --resume 20261104-1102 "Now also add type hints"
+  f9-swarm run --model haiku "Review the diff of this branch"  run on a Claude model instead
+  f9-swarm runs                                                your recent runs
+  f9-swarm hosts                                               which GPU hosts are up, free or busy
+  f9-swarm check                                               full report: GPU use, who uses it, who is logged in
+  f9-swarm monitor                                             live web page of the hosts and your runs
+  f9-swarm server start pc18                                   start the servers of pc18 and print their URLs
 
-The final report goes to stdout (or a JSON object with --json), progress to stderr.
-Exit codes: 0 done, 1 error, 2 turn limit reached, 130 interrupted."""
+`run` prints the final report to stdout (or a JSON object with --json), progress to stderr.
+Exit codes of `run`: 0 done, 1 error, 2 turn limit reached, 130 interrupted."""
 
 RESULT_FIELDS = (
     "id", "status", "host", "model", "mode", "workdir", "turns", "tool_calls", "files_changed", "elapsed_s", "cost_usd",
@@ -47,35 +48,45 @@ OVERRIDES = ("model", "max_turns", "max_tokens", "effort", "temperature")  # fla
 
 def build_parser() -> argparse.ArgumentParser:
     """Return the argument parser of `f9-swarm`."""
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--config", help="YAML config (default: $F9_SWARM_CONFIG, then config.yaml in the repo)")
+    common.add_argument("-v", "--verbose", action="store_true", help="stream the model output to stderr")
+    common.add_argument("-q", "--quiet", action="store_true", help="print only warnings and errors to stderr")
     parser = argparse.ArgumentParser(
         prog="f9-swarm",
-        description="Run a locally served model as a tool-using agent on the first free GPU host.",
+        description="Run locally served models as tool-using agents on the F9 GPU pcs.",
         epilog=EPILOG,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("task", nargs="?", help="task text, '-' reads it from stdin")
-    parser.add_argument("-f", "--task-file", help="read the task from a file, combined with TASK if both are given")
-    parser.add_argument("-m", "--mode", choices=list(MODE_TOOLS), help="tool permissions (default: from the config)")
-    parser.add_argument("-C", "--workdir", help="working directory of the tools (default: cwd)")
-    parser.add_argument("--resume", metavar="RUN", help="continue a run, given by id, id prefix or path")
-    parser.add_argument("--model", help="model of the run, a name from the config (default: from the config)")
-    parser.add_argument("--host", help="run on this host only (default: the best available one)")
-    parser.add_argument("--max-turns", type=int, help="max model turns per run")
-    parser.add_argument("--max-tokens", type=int, help="max output tokens per turn")
-    parser.add_argument("--effort", help="reasoning effort: low, medium, high (default: from the config)")
-    parser.add_argument("--temperature", type=float, help="sampling temperature")
-    parser.add_argument("--allow-outside", action="store_true", help="allow edits outside the working directory")
-    parser.add_argument("--no-guard", action="store_true", help="disable the bash command guard")
-    parser.add_argument("--json", action="store_true", help="print JSON instead of text, for a run or --check")
-    parser.add_argument("-v", "--verbose", action="store_true", help="stream the model output to stderr")
-    parser.add_argument("-q", "--quiet", action="store_true", help="print only warnings and errors to stderr")
-    parser.add_argument("--config", help="YAML config (default: $F9_SWARM_CONFIG, then config.yaml in the repo)")
-    parser.add_argument("--list", action="store_true", help="list your recent runs and exit")
-    parser.add_argument("--hosts", action="store_true", help="show the state of every host, one line each, and exit")
-    parser.add_argument("--check", action="store_true", help="report GPU use, its users and the server on every host")
-    parser.add_argument("--monitor", action="store_true", help="serve a live web page of the hosts and your runs")
-    parser.add_argument("--start", metavar="HOST", help="start the servers of HOST (or of --model), print their URLs")
-    parser.add_argument("--stop", metavar="HOST", help="stop the servers you started on HOST (or that of --model)")
+    commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
+
+    run = commands.add_parser("run", parents=[common], help="run one agent on a task and print its report")
+    run.add_argument("task", nargs="?", help="task text, '-' reads it from stdin")
+    run.add_argument("-f", "--task-file", help="read the task from a file, combined with TASK if both are given")
+    run.add_argument("-m", "--mode", choices=list(MODE_TOOLS), help="tool permissions (default: from the config)")
+    run.add_argument("-C", "--workdir", help="working directory of the tools (default: cwd)")
+    run.add_argument("--resume", metavar="RUN", help="continue a run, given by id, id prefix or path")
+    run.add_argument("--model", help="model of the run, a name from the config (default: from the config)")
+    run.add_argument("--host", help="run on this host only (default: the best available one)")
+    run.add_argument("--max-turns", type=int, help="max model turns per run")
+    run.add_argument("--max-tokens", type=int, help="max output tokens per turn")
+    run.add_argument("--effort", help="reasoning effort: low, medium, high (default: from the config)")
+    run.add_argument("--temperature", type=float, help="sampling temperature")
+    run.add_argument("--allow-outside", action="store_true", help="allow edits outside the working directory")
+    run.add_argument("--no-guard", action="store_true", help="disable the bash command guard")
+    run.add_argument("--json", action="store_true", help="print the result as JSON")
+
+    commands.add_parser("runs", parents=[common], help="list your recent runs")
+    commands.add_parser("hosts", parents=[common], help="show the state of every host, one line each")
+    check = commands.add_parser(
+        "check", parents=[common], help="report GPU use, its users and the servers of every host"
+    )
+    check.add_argument("--json", action="store_true", help="print the report as JSON")
+    commands.add_parser("monitor", parents=[common], help="serve a live web page of the hosts and your runs")
+    server = commands.add_parser("server", parents=[common], help="start or stop the model servers of a host")
+    server.add_argument("action", choices=["start", "stop"])
+    server.add_argument("host", help="a host name from the config")
+    server.add_argument("--model", help="only the server of this model (default: every model of the host)")
     return parser
 
 
@@ -206,59 +217,11 @@ def execute(
     return Agent(run, client, tools, store, settings).execute()
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Run `f9-swarm` and return its exit code."""
-    parser = build_parser()
-    args = parser.parse_args(argv)
-    if args.quiet:
-        setup_logging(logging.WARNING)
-    elif args.verbose:
-        setup_logging(logging.DEBUG)
-    else:
-        setup_logging(logging.INFO)
-
-    path = config_path(args.config)
-    try:
-        config = load_config(path)
-        settings = agent_config(args, config.agent)
-    except (OSError, ValueError, yaml.YAMLError) as e:
-        parser.error(f"bad config {path}: {e}")
-    hosts = config.make_hosts()
+def cmd_run(args: argparse.Namespace, config: Config, parser: argparse.ArgumentParser) -> int:
+    """Run one agent on the task of `args` and print its report."""
+    settings = agent_config(args, config.agent)
     store = RunStore(config.state_dir / "runs")
-
-    if args.hosts:
-        show_hosts(hosts)
-        return 0
-    if args.check:
-        check_hosts(hosts, args.json)
-        return 0
-    if args.monitor:
-        try:
-            Monitor(hosts, store, config.monitor).serve()
-        except KeyboardInterrupt:
-            pass  # Ctrl-C is how the monitor is meant to stop
-        return 0
-    if args.list:
-        list_runs(store)
-        return 0
-    if args.start or args.stop:
-        try:
-            servers = host_servers(find_host(hosts, args.start or args.stop), args.model)
-        except ValueError as e:
-            parser.error(str(e))
-        failed = False
-        for server in servers:
-            try:
-                if args.start:
-                    server.ensure()
-                    sys.stdout.write(f"{server.host.name} {server.name}: {server.root}\n")
-                else:
-                    sys.stdout.write(f"{server.host.name} {server.name}: {server.stop()}\n")
-            except HostUnavailable as e:
-                logger.error(str(e))
-                failed = True
-        return 1 if failed else 0
-
+    hosts = config.make_hosts()
     task = read_task(args)
     if not task:
         parser.error("no task given")
@@ -301,3 +264,63 @@ def main(argv: list[str] | None = None) -> int:
     else:
         sys.stdout.write(f"{final}\n")
     return 0 if run.status == "done" else 2
+
+
+def cmd_server(args: argparse.Namespace, config: Config, parser: argparse.ArgumentParser) -> int:
+    """Start or stop the model servers of a host."""
+    try:
+        servers = host_servers(find_host(config.make_hosts(), args.host), args.model)
+    except ValueError as e:
+        parser.error(str(e))
+    failed = False
+    for server in servers:
+        try:
+            if args.action == "start":
+                server.ensure()
+                sys.stdout.write(f"{server.host.name} {server.name}: {server.root}\n")
+            else:
+                sys.stdout.write(f"{server.host.name} {server.name}: {server.stop()}\n")
+        except HostUnavailable as e:
+            logger.error(str(e))
+            failed = True
+    return 1 if failed else 0
+
+
+def cmd_monitor(args: argparse.Namespace, config: Config, parser: argparse.ArgumentParser) -> int:
+    """Serve the live page of the hosts and your runs until interrupted."""
+    try:
+        Monitor(config.make_hosts(), RunStore(config.state_dir / "runs"), config.monitor).serve()
+    except KeyboardInterrupt:
+        pass  # Ctrl-C is how the monitor is meant to stop
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run `f9-swarm` and return its exit code."""
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.quiet:
+        setup_logging(logging.WARNING)
+    elif args.verbose:
+        setup_logging(logging.DEBUG)
+    else:
+        setup_logging(logging.INFO)
+
+    path = config_path(args.config)
+    try:
+        config = load_config(path)
+    except (OSError, ValueError, yaml.YAMLError) as e:
+        parser.error(f"bad config {path}: {e}")
+    if args.command == "run":
+        return cmd_run(args, config, parser)
+    if args.command == "server":
+        return cmd_server(args, config, parser)
+    if args.command == "monitor":
+        return cmd_monitor(args, config, parser)
+    if args.command == "runs":
+        list_runs(RunStore(config.state_dir / "runs"))
+    elif args.command == "hosts":
+        show_hosts(config.make_hosts())
+    elif args.command == "check":
+        check_hosts(config.make_hosts(), args.json)
+    return 0

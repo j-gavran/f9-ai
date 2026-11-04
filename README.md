@@ -29,7 +29,7 @@ tools run here, on local files               binary and models read from /ceph
 Everyone runs the same checkout on ceph, with a venv built from the system Python:
 
 ```bash
-/ceph/grid/home/atlas/jang/local_llm/bin/f9-swarm --hosts
+/ceph/grid/home/atlas/jang/local_llm/bin/f9-swarm hosts
 ```
 
 You need a Kerberos ticket (`klist`). No other setup is needed. Your run transcripts and tunnel state go
@@ -38,19 +38,19 @@ to `~/.local/state/f9-swarm`.
 ## Usage
 
 ```bash
-f9-swarm "What does src/foo.py do?"                          # mode read (default)
-f9-swarm -m write -C ~/proj "Add docstrings to utils.py"     # may create and edit files in ~/proj
-f9-swarm -m full  -C ~/proj -f task.md                       # may also run bash
-f9-swarm -m none "Explain X vs Y"                            # plain chat, no tools
-f9-swarm --resume 20261104-1058 "Follow-up instruction"      # continue a run (id prefix is enough)
-f9-swarm --model gemma-26b "Summarise README.md"             # another model from the config
-f9-swarm --model haiku -C ~/proj "Review the diff"           # a Claude model, as a Claude Code session
-f9-swarm --list                                              # your recent runs
-f9-swarm --hosts                                             # state of every GPU pc, one line each
-f9-swarm --check                                             # full report: GPU use, who uses it, who is logged in
-f9-swarm --monitor                                           # live web page of the hosts and your runs
-f9-swarm --start pc18 | --stop pc18                          # start the servers of a pc, or stop yours
-f9-swarm --start pc18 --model qwen-embed                     # only the server of one model
+f9-swarm run "What does src/foo.py do?"                         # mode read (default)
+f9-swarm run -m write -C ~/proj "Add docstrings to utils.py"    # may create and edit files in ~/proj
+f9-swarm run -m full  -C ~/proj -f task.md                      # may also run bash
+f9-swarm run -m none "Explain X vs Y"                           # plain chat, no tools
+f9-swarm run --resume 20261104-1058 "Follow-up instruction"     # continue a run (id prefix is enough)
+f9-swarm run --model gemma-26b "Summarise README.md"            # another model from the config
+f9-swarm run --model haiku -C ~/proj "Review the diff"          # a Claude model, as a Claude Code session
+f9-swarm runs                                                   # your recent runs
+f9-swarm hosts                                                  # state of every GPU pc, one line each
+f9-swarm check                                                  # full report: GPU use, who uses it, who is logged in
+f9-swarm monitor                                                # live web page of the hosts and your runs
+f9-swarm server start pc18 | server stop pc18                   # start the servers of a pc, or stop yours
+f9-swarm server start pc18 --model qwen-embed                   # only the server of one model
 ```
 
 | mode    | tools                                                                              |
@@ -67,7 +67,7 @@ f9-swarm --start pc18 --model qwen-embed                     # only the server o
 * `git` runs read-only subcommands (`status`, `diff`, `log`, `show`, `blame`, `grep`, ...) in the working
   directory, so reviews in `read` mode can see diffs and history.
 
-Other flags: `--model NAME` picks the model (default `agent.model` in the config), `--host NAME` pins a run
+Other flags of `run`: `--model NAME` picks the model (default `agent.model` in the config), `--host NAME` pins a run
 to one pc, `--effort low|medium|high` sets the reasoning effort (default `medium`, from the config),
 `--json` prints a machine-readable result, `-v` streams the model output to stderr and `-q` keeps stderr
 quiet. Exit codes: `0` done, `1` error, `2` turn limit reached (a report is still printed), `130`
@@ -75,7 +75,7 @@ interrupted.
 
 ## Monitor
 
-`f9-swarm --monitor` serves a live page on `127.0.0.1` and prints its URL. The page shows every GPU pc
+`f9-swarm monitor` serves a live page on `127.0.0.1` and prints its URL. The page shows every GPU pc
 (server, GPU memory and load, who uses the GPU, who is logged in) and your runs (status, host, a progress bar of
 turns against the turn limit, last tool call). Click a run to follow its timeline: the task, each model
 turn with its reasoning and tool

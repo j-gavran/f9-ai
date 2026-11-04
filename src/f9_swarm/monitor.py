@@ -226,7 +226,7 @@ class MonitorHandler(BaseHTTPRequestHandler):
         monitor = self.server.monitor
         token = parse_qs(url.query).get("token", [""])[0]
         if not secrets.compare_digest(token, monitor.token):
-            self._send(403, b"Forbidden: open the URL with the token that f9-swarm --monitor printed.", "text/plain")
+            self._send(403, b"Forbidden: open the URL with the token that f9-swarm monitor printed.", "text/plain")
             return
         if url.path == "/":
             self._send(200, monitor.page(), "text/html; charset=utf-8")
