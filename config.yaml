@@ -57,6 +57,8 @@ tools:
   max_bash_timeout: 900      # seconds
   guard: true                # block git push, sudo, rm -rf /, find / and similar in bash
   search_timeout: 15         # seconds before glob or grep stops and returns what it found
+  python: null               # interpreter for find_module, null: $VIRTUAL_ENV, then .venv in the working
+                             # directory, then python3
   skip_dirs: [.git, .hg, .svn, node_modules, __pycache__, .venv, venv, .mypy_cache, .pytest_cache,
               .ruff_cache, .tox, .idea, .vscode, build, dist]
 

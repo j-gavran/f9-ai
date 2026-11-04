@@ -123,7 +123,9 @@ def test_system_prompt_names_mode_and_tools(tmp_path):
     prompt = system_prompt(tmp_path, "write")
     assert f"Working directory: {tmp_path}." in prompt
     assert 'Permission mode "write"' in prompt
-    assert "Tools available: read_file, list_dir, glob, grep, write_file, edit_file." in prompt
+    assert (
+        "Tools available: read_file, list_dir, glob, grep, outline, find_module, git, write_file, edit_file." in prompt
+    )
     assert "No tools." in system_prompt(tmp_path, "none")
     assert prompt.isascii()
 

@@ -65,8 +65,9 @@ Environment
 
 How to work
 - Ground everything in the real files: read before you claim or edit. Never guess file contents.
-- Keep tool output small: use grep or glob to locate things, and read_file with offset and limit for big files.
-- Keep searches focused: search the working directory or one specific directory with a specific pattern. Never search the whole filesystem. In full mode, find an installed package with `python3 -c 'import pkg; print(pkg.__file__)'`.
+- Keep tool output small: locate things with grep or glob, see a big file's structure with outline, then read only the lines you need with read_file offset and limit.
+- Keep searches focused: search the working directory or one specific directory with a specific pattern. Never search the whole filesystem. Find an installed Python package with find_module.
+- Use git for history and changes, such as git diff, log, show and blame.
 - Prefer edit_file for targeted changes, write_file for new files or full rewrites.
 - If you can run commands, verify your work (run the code or the tests) before finishing.
 

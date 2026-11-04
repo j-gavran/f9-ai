@@ -51,9 +51,16 @@ local-agent --start pc13 | --stop pc13                          # start a server
 | mode    | tools                                                                              |
 |---------|------------------------------------------------------------------------------------|
 | `none`  | none                                                                               |
-| `read`  | `read_file`, `list_dir`, `glob`, `grep`                                            |
+| `read`  | `read_file`, `list_dir`, `glob`, `grep`, `outline`, `find_module`, read-only `git`  |
 | `write` | + `write_file`, `edit_file`, only inside the `-C` directory unless `--allow-outside` |
 | `full`  | + `bash` (runs in the working directory, light command guard)                       |
+
+* `outline` lists a Python file's classes, functions and methods with line ranges, or a Markdown file's
+  headings, so the model reads only the part it needs.
+* `find_module` finds where a Python module is installed, and its version, without importing it. It uses
+  `tools.python`, else `$VIRTUAL_ENV`, else `.venv` in the working directory, else `python3`.
+* `git` runs read-only subcommands (`status`, `diff`, `log`, `show`, `blame`, `grep`, ...) in the working
+  directory, so reviews in `read` mode can see diffs and history.
 
 Other flags: `--host NAME` pins a run to one pc, `--effort low|medium|high` sets the reasoning effort
 (default `medium`, from the config),

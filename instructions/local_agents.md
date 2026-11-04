@@ -16,9 +16,10 @@ is done it prints a final report.
 - **It is weaker and slower than you.** It generates about 45 tokens/s, and a small task takes 15 s
   to a few minutes. Treat its result as a draft from a junior colleague, and check it.
 
-Good tasks: bounded, mechanical work with a clear check. For example: summarise what a file or
-module does, find every use of a function, add docstrings or type hints, write unit tests for a
-small function, fix a failing test whose cause is local, or rename something across a package.
+Good tasks: bounded, mechanical work with a clear check. For example: review a diff (`read` mode has
+read-only git), summarise what a file or module does, find every use of a function, add docstrings or
+type hints, write unit tests for a small function, fix a failing test whose cause is local, or rename
+something across a package.
 
 Poor tasks: design decisions, subtle physics or statistics, large refactors across many files,
 anything that needs the conversation's context, and anything outward-facing (pushing, emailing,
@@ -60,7 +61,7 @@ the GPUs.
 | mode | what the model may do |
 |---|---|
 | `none` | nothing but answer from the task text |
-| `read` (default) | read, list and search files |
+| `read` (default) | read, list and search files, outline a file's classes and functions, find an installed Python module, read-only git (diff, log, show, blame) |
 | `write` | also create and edit files, but only inside the working directory |
 | `full` | also run bash commands in the working directory |
 
