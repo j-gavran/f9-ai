@@ -86,9 +86,11 @@ A strong check lets you work alone. "Make it work" needs constant clarification.
 
 ## Style
 
+- Each component has its own folder in `f9_swarm/`: `agents/`, `compute/`, `swarm/`, `web/` and `cli/`.
+  There is no `src/`.
 - Prefer OOP for stateful components: keep state and the logic that uses it in one class
-  (`Host`, `Tunnel`, `ModelClient`, `Tools`, `Agent`, `RunStore`). Stateless helpers stay plain functions. Split
-  classes across files rather than piling them into one.
+  (`Host`, `Tunnel`, `ModelClient`, `Tools`, `Agent`, `RunStore`, `Hub`, `Board`, `Crew`). Stateless helpers
+  stay plain functions. Split classes across files rather than piling them into one.
 - Keep it model-agnostic: no model names in code, prompts or identifiers. Server-specific extras
   (llama.cpp `timings`, `meta.n_ctx`, `chat_template_kwargs`) are optional, never required.
 - Annotate every function. Use `list[int]` and `X | None`, never `List` or `Optional`.
@@ -132,7 +134,7 @@ A strong check lets you work alone. "Make it work" needs constant clarification.
 
 Check in proportion to the change:
 
-- Python: `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy src tests` and the
+- Python: `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy f9_swarm tests` and the
   relevant `uv run pytest` pass. Run the narrowest tests first, then widen.
 - The agent loop, the model client, the tunnel or the host handling: also a live run, for example
   `hosts` and a small fix-and-test task in a scratch directory with `run -m full`. Changes

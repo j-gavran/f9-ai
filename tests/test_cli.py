@@ -1,8 +1,9 @@
 import json
 
-from f9_swarm import cli, hosts
+from f9_swarm.cli import main as cli
+from f9_swarm.compute import hosts
+from f9_swarm.compute.hosts import GpuInfo, HostState, ServerState
 from f9_swarm.config import load_config
-from f9_swarm.hosts import GpuInfo, HostState, ServerState
 
 
 def test_check_reports_every_host(config_file, monkeypatch, capsys):

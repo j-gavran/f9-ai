@@ -13,7 +13,7 @@ Run everything through `uv` from the root of the checkout: `uv run f9-swarm ...`
 ## Checks
 
 ```bash
-uv run ruff check . && uv run ruff format --check . && uv run mypy src tests && uv run pytest
+uv run ruff check . && uv run ruff format --check . && uv run mypy f9_swarm tests && uv run pytest
 ```
 
 Changes to the agent loop, the model client, the tunnel or the host handling also need a live run, such as
@@ -26,19 +26,17 @@ to `remote.py` need a real start on a pc with a free GPU (`server start`, then `
 
 ## Layout
 
+The package is `f9_swarm/` at the root of the checkout, one folder per component.
+
 | Path | What it is |
 |---|---|
-| `src/f9_swarm/cli.py` | the `f9-swarm` command |
-| `src/f9_swarm/config.py` | loads and checks `config.yaml` |
-| `src/f9_swarm/hosts.py` | the GPU pcs, their model servers, and placement |
-| `src/f9_swarm/remote.py` | the supervisor that runs on the pcs, standard library only |
-| `src/f9_swarm/tunnel.py` | the ssh tunnels to the servers |
-| `src/f9_swarm/model.py` | the streaming chat client of a local server |
-| `src/f9_swarm/agent.py` | the agent loop |
-| `src/f9_swarm/tools.py` | the tools of the local agents |
-| `src/f9_swarm/claude.py` | runs on Claude models, as headless Claude Code sessions |
-| `src/f9_swarm/runs.py` | run transcripts |
-| `src/f9_swarm/monitor.py`, `monitor.html` | the live web page |
+| `f9_swarm/config.py` | loads and checks `config.yaml` |
+| `f9_swarm/log.py` | progress logging |
+| `f9_swarm/cli/` | the `f9-swarm` command: `main.py` parses it and runs single tasks, `swarm.py` has the swarm commands |
+| `f9_swarm/agents/` | one agent: the loop (`agent.py`), its tools (`tools.py`), the client of a local server (`model.py`), runs on Claude models (`claude.py`) and run transcripts (`runs.py`) |
+| `f9_swarm/compute/` | the GPU pcs and their model servers (`hosts.py`), the supervisor that runs on the pcs (`remote.py`, standard library only) and the ssh tunnels (`tunnel.py`) |
+| `f9_swarm/swarm/` | the hub (`hub.py`), the board (`board.py`), the crew of agents (`crew.py`), the process of one task (`member.py`), the board tools of an agent (`tools.py`), powers, lease, roles, the hub client and the lifecycle of a swarm on disk |
+| `f9_swarm/web/` | the monitor page (`monitor.py`, `monitor.html`) and the board's website (`site.html`) |
 | `instructions/f9_swarm.md` | the instructions for AI assistants |
 | `docs/` | this documentation |
 

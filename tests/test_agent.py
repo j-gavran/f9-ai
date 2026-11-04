@@ -3,10 +3,10 @@ from pathlib import Path
 
 import pytest
 
-from f9_swarm.agent import ELIDED, TURN_LIMIT, Agent, AgentConfig, Directive, compact, preview, system_prompt
-from f9_swarm.model import Reply, ToolCall
-from f9_swarm.runs import Run, RunStore
-from f9_swarm.tools import Tools
+from f9_swarm.agents.agent import ELIDED, TURN_LIMIT, Agent, AgentConfig, Directive, compact, preview, system_prompt
+from f9_swarm.agents.model import Reply, ToolCall
+from f9_swarm.agents.runs import Run, RunStore
+from f9_swarm.agents.tools import Tools
 
 
 class FakeModel:

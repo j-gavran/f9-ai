@@ -3,9 +3,9 @@ from pathlib import Path
 import pytest
 from conftest import BASE
 
-from f9_swarm.claude import ClaudeModel
+from f9_swarm.agents.claude import ClaudeModel
+from f9_swarm.compute.hosts import LocalModel
 from f9_swarm.config import DEFAULT_PATH, load_config
-from f9_swarm.hosts import LocalModel
 
 
 def test_repo_config_loads():

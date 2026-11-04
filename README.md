@@ -49,7 +49,7 @@ The documentation is in [`docs/`](docs/index.md), built with [Zensical](https://
 
 ```bash
 uv sync
-uv run ruff check . && uv run ruff format --check . && uv run mypy src tests && uv run pytest
+uv run ruff check . && uv run ruff format --check . && uv run mypy f9_swarm tests && uv run pytest
 uv sync --group docs && uv run zensical serve    # the documentation, locally
 ```
 

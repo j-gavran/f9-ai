@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from f9_swarm import remote
-from f9_swarm.hosts import (
+from f9_swarm.compute import remote
+from f9_swarm.compute.hosts import (
     BUSY,
     IDLE,
     SHARED,

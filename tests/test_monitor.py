@@ -7,11 +7,11 @@ import threading
 import httpx
 import pytest
 
-from f9_swarm import hosts
+from f9_swarm.agents.runs import Run, RunStore
+from f9_swarm.compute import hosts
+from f9_swarm.compute.hosts import GpuInfo, Host, HostState, ServerState, SlotState
 from f9_swarm.config import load_config
-from f9_swarm.hosts import GpuInfo, Host, HostState, ServerState, SlotState
-from f9_swarm.monitor import Monitor, MonitorConfig, MonitorServer
-from f9_swarm.runs import Run, RunStore
+from f9_swarm.web.monitor import Monitor, MonitorConfig, MonitorServer
 
 
 def make_run(store: RunStore, run_id: str, status: str, pid: int = 0) -> Run:

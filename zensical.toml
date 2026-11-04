@@ -34,25 +34,41 @@ nav = [
     { "Documentation Guide" = "develop/docs.md" },
   ] },
   { API = [
-    { Agent = "api/agent.md" },
-    { Board = "api/board.md" },
-    { Claude = "api/claude.md" },
-    { CLI = "api/cli.md" },
-    { Client = "api/client.md" },
-    { Commands = "api/commands.md" },
-    { Config = "api/config.md" },
-    { Hosts = "api/hosts.md" },
-    { Hub = "api/hub.md" },
-    { Lease = "api/lease.md" },
-    { Log = "api/log.md" },
-    { Model = "api/model.md" },
-    { Monitor = "api/monitor.md" },
-    { Powers = "api/powers.md" },
-    { Remote = "api/remote.md" },
-    { Runs = "api/runs.md" },
-    { Swarm = "api/swarm.md" },
-    { Tools = "api/tools.md" },
-    { Tunnel = "api/tunnel.md" },
+    { Agents = [
+      { Agent = "api/agents/agent.md" },
+      { Tools = "api/agents/tools.md" },
+      { Model = "api/agents/model.md" },
+      { Claude = "api/agents/claude.md" },
+      { Runs = "api/agents/runs.md" },
+    ] },
+    { Compute = [
+      { Hosts = "api/compute/hosts.md" },
+      { Remote = "api/compute/remote.md" },
+      { Tunnel = "api/compute/tunnel.md" },
+    ] },
+    { Swarm = [
+      { Hub = "api/swarm/hub.md" },
+      { Board = "api/swarm/board.md" },
+      { Crew = "api/swarm/crew.md" },
+      { Member = "api/swarm/member.md" },
+      { Tools = "api/swarm/tools.md" },
+      { Powers = "api/swarm/powers.md" },
+      { Lease = "api/swarm/lease.md" },
+      { Roles = "api/swarm/roles.md" },
+      { Client = "api/swarm/client.md" },
+      { Lifecycle = "api/swarm/lifecycle.md" },
+    ] },
+    { Web = [
+      { Monitor = "api/web/monitor.md" },
+    ] },
+    { CLI = [
+      { Main = "api/cli/main.md" },
+      { Swarm = "api/cli/swarm.md" },
+    ] },
+    { Core = [
+      { Config = "api/core/config.md" },
+      { Log = "api/core/log.md" },
+    ] },
   ] },
 ]
 
@@ -144,7 +160,7 @@ permalink = true
 default_handler = "python"
 
 [project.plugins.mkdocstrings.handlers.python]
-paths = ["src"]
+paths = ["."]
 
 [project.plugins.mkdocstrings.handlers.python.options]
 docstring_style = "numpy"

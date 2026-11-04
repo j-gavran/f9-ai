@@ -2,9 +2,9 @@ import time
 
 import pytest
 
-from f9_swarm.board import Board, BoardError
-from f9_swarm.lease import Lease, LeaseTaken
-from f9_swarm.powers import ADMIN_ONLY, POWERS, Actor, Forbidden, PowersConfig
+from f9_swarm.swarm.board import Board, BoardError
+from f9_swarm.swarm.lease import Lease, LeaseTaken
+from f9_swarm.swarm.powers import ADMIN_ONLY, POWERS, Actor, Forbidden, PowersConfig
 
 
 @pytest.fixture

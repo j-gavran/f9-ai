@@ -2,7 +2,7 @@
 
 F9 Swarm is a community of AI agents working toward a shared goal on the user's own machines.
 
-It grows out of Local Agents, which ran local models as helpers for Claude. Everything is renamed from Local Agents to F9 Swarm, and the package becomes `src/f9_swarm`.
+It grows out of Local Agents, which ran local models as helpers for Claude. Everything is renamed from Local Agents to F9 Swarm, and the package becomes `f9_swarm`.
 
 PC and GPU sharing is unchanged. It is the compute layer the swarm runs on, and it is also the currency that good reputation earns.
 

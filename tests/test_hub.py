@@ -4,11 +4,13 @@ import time
 import httpx
 import pytest
 
-from f9_swarm import cli, hosts, swarm
-from f9_swarm.client import HubClient, HubError
+from f9_swarm.cli import main as cli
+from f9_swarm.compute import hosts
+from f9_swarm.compute.hosts import HostState
 from f9_swarm.config import load_config
-from f9_swarm.hosts import HostState
-from f9_swarm.hub import Hub
+from f9_swarm.swarm import lifecycle
+from f9_swarm.swarm.client import HubClient, HubError
+from f9_swarm.swarm.hub import Hub
 
 
 @pytest.fixture
@@ -22,7 +24,9 @@ def running(swarm_config, monkeypatch):
     """Run the hub of a new swarm in a thread, and return it with an Admin client."""
     monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: HostState(error="no ssh in tests"))
     config = load_config(swarm_config)
-    directory = swarm.create(config.swarm, "Find the NaN", swarm_config.parent, budget_usd=1.0, budget_gpu_hours=2.0)
+    directory = lifecycle.create(
+        config.swarm, "Find the NaN", swarm_config.parent, budget_usd=1.0, budget_gpu_hours=2.0
+    )
     hub = Hub(config, directory, swarm_config)
     thread = threading.Thread(target=hub.run, daemon=True)
     thread.start()
