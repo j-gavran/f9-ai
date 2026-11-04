@@ -45,8 +45,8 @@ tools run here, on local files               binary and models read from /ceph
 - **The right model.** A server is used only when it serves the expected model: its alias, set with
   `--alias {name}`, or a model file of the same name. This also covers servers started by hand, which
   report their file.
-- **Hand-started servers.** The server on f9pc12, which also serves the `@f9service review` bot, was
-  started by hand. It is used but never stopped.
+- **Hand-started servers.** A server started by hand, such as the one on f9pc12 may be, is used but never
+  stopped.
 
 ## The agent loop
 

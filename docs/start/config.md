@@ -161,7 +161,7 @@ How swarms run. See [Running a swarm](../swarm/running.md).
 | `dir` | `/tmp/f9-swarm-{user}/swarms` | where each swarm keeps its board, logs and tokens, on local disk: AFS tokens expire under long-running processes |
 | `lease` | empty | the lease file on a shared filesystem that keeps it to one swarm at a time for the group; empty for no lease |
 | `lease_stale` | `300` | seconds after which a lease its hub stopped renewing is free |
-| `skip_hosts` | `[]` | pcs a swarm leaves alone; the shipped config leaves pc12 to the review bot |
+| `skip_hosts` | `[]` | pcs a swarm leaves alone |
 | `max_hours` | `8` | a swarm stops after this long, below the lifetime of a Kerberos ticket |
 | `budget_usd` | `5.0` | the default cap of a whole swarm's Claude spend, `start --budget-usd` sets another; each of its runs also keeps to `claude.run_usd` |
 | `budget_gpu_hours` | `10.0` | the default cap of a session's GPU time |

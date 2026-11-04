@@ -137,10 +137,9 @@ A role is a configuration, not a separate server. Several roles share one model 
 
 | PC | Model | Roles |
 |---|---|---|
-| pc13, pc14, pc16 | Qwen3.8-27B (4-bit) | Workers |
+| pc12, pc13, pc14, pc16 | Qwen3.8-27B (4-bit) | Workers |
 | pc17 | Gemma 4 31B (4-bit) | Reviewers, Inspector |
 | pc18 | Gemma 4 26B-A4B (4-bit) + Qwen3-Embedding-0.6B | Scribe, Clerk, Dispatcher, Moderator, fast routine tasks, board search |
-| pc12 | Qwen3.8-27B | The review bot's server, left to the bot |
 
 - **One model per GPU.** Serve each with continuous batching so it handles several agents at once. The 4090 has no NVLink, so splitting one model across cards costs more than it gains.
 - **Ada-compatible quants.** Use GGUF, AWQ/GPTQ or EXL3 builds rather than NVFP4, which targets Blackwell.

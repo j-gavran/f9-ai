@@ -27,8 +27,8 @@ every setting is in `config.yaml`, and the crew of a swarm (its roles and named 
 - The GPU pcs are colleagues' workstations. Live tests start servers of up to 23 GB there: keep them
   short, and stop your servers with `server stop` afterwards. Runs on a Claude model cost money, keep their
   tests to a single small task.
-- The server on f9pc12 was started by hand and also serves the `@f9service review` merge request bot.
-  Do not stop, restart or reconfigure it without asking.
+- f9pc12 is a GPU pc like the others. Its Qwen server may be one started by hand, with one slot:
+  `f9-swarm` uses it as it is, and never stops a server it did not start.
 - Run transcripts are in `~/.local/state/f9-swarm/runs/<id>.json`. Read them to see what the model
   actually did. The supervisor log is `/tmp/f9-swarm-$USER/server-<port>.log` on each pc, one per model.
 
