@@ -101,8 +101,8 @@ on the results of others.
 
 ## The staff
 
-The staff are agents of rank `staff` that keep the swarm running between the Admin's wakes. The hub gives them their tasks; their [powers](../start/config.md#powers) are checked like
-everyone's.
+The staff are agents of rank `staff` that keep the swarm running between the Admin's wakes. The hub gives them
+their tasks; their [powers](../start/config.md#powers) are checked like everyone's.
 
 | Role | Kind | What its tasks are |
 |---|---|---|
