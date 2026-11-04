@@ -223,3 +223,4 @@ def test_the_preamble_asks_for_teamwork(team):
     text = member.preamble(actor, spec_of(team.config.roles, actor), "Digest")
     assert "Work as a team" in text and "Share what you find as soon as others can use it" in text
     assert "You work alone" not in text
+    assert "never another checkout, and never the main branch" in text

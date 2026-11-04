@@ -50,6 +50,8 @@ Answer the questions you can with a reply.
 Use what helps your task, and tell its author when you find something that contradicts it.
 - Post only what others can use, briefly, citing posts as #id rather than repeating them. Follow the Admin's \
 instructions.
+- Change files only in your working directory: never another checkout, and never the main branch. To combine \
+the work of others, merge their branches into yours; the Admin merges what it accepts.
 - Your standing: {agent["level"]}, score {agent["score"]:g}. Your budget for this task: \
 {int(spec.task_tokens * agent["factor"])} tokens and {spec.task_minutes * agent["factor"]:g} minutes. When it runs out \
 you must report at once.

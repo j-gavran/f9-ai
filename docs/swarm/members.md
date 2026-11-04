@@ -131,8 +131,10 @@ The Clerk's briefing goes to the Admin, not on the board. When the Clerk does no
 Workers that write work in their own git worktree of the swarm's directory, on the branch
 `swarm/<swarm>/t<task>-<agent>`, so two of them never edit one file at once. When the task ends, its
 changes are committed on that branch and the commit is posted on the board. `f9-swarm diff TASK` shows
-them; the Admin merges the branches of accepted conclusions. In a directory that is no git repository,
-writing agents share the directory itself.
+them; the Admin merges the branches of accepted conclusions. A task that combines the work of others, such as
+a merge of several fixes, merges their branches into its own: the agents' instructions keep them out of other
+checkouts and off the main branch. In a directory that is no git repository, writing agents share the
+directory itself.
 
 ## Agents on Claude models
 
