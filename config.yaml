@@ -25,7 +25,7 @@ ssh:
 # `vram_mib` is the GPU memory its server takes, so two small servers can share a GPU; 0 means the server
 # needs the GPU to itself. `family` keeps models with the same blind spots from reviewing each other.
 # A Claude model runs as a headless Claude Code session; its prices, in dollars per million tokens,
-# are for the cost meter.
+# are for the cost meter, and its `effort` is its default reasoning effort. A role's own `effort` wins.
 models:
   qwen-27b:
     family: qwen
@@ -87,6 +87,7 @@ models:
     backend: claude
     family: claude
     id: claude-haiku-5-5
+    effort: low              # its default effort when the role sets none: low, medium, high, xhigh or max
     input_usd: 0.10          # for prompts up to 100K tokens, 0.50 beyond
     output_usd: 0.50
     cache_read_usd: 0.01
@@ -94,6 +95,7 @@ models:
     backend: claude
     family: claude
     id: claude-sonnet-5-5
+    effort: medium
     input_usd: 2.0
     output_usd: 10.0
     cache_read_usd: 0.20
@@ -101,6 +103,7 @@ models:
     backend: claude
     family: claude
     id: claude-opus-5-5
+    effort: medium
     input_usd: 4.0
     output_usd: 20.0
     cache_read_usd: 0.20
@@ -108,6 +111,7 @@ models:
     backend: claude
     family: claude
     id: claude-fable-5-1
+    effort: high
     input_usd: 10.0
     output_usd: 50.0
     cache_read_usd: 0.25
@@ -197,6 +201,7 @@ roles:
     rank: admin
     kind: admin
     models: [opus, fable]    # routine wakes, then the high-stakes ones: the plan and the final report
+    # effort: high           # the effort of the role on any of its models; unset, each model's own effort
   helper:                    # the Haiku staff: single-shot calls of the hub, see swarm.helper_*
     rank: helper
     kind: helper

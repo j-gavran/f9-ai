@@ -83,7 +83,10 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--host", help="run on this host only (default: the best available one)")
     run.add_argument("--max-turns", type=int, help="max model turns per run")
     run.add_argument("--max-tokens", type=int, help="max output tokens per turn")
-    run.add_argument("--effort", help="reasoning effort: low, medium, high (default: from the config)")
+    run.add_argument(
+        "--effort",
+        help="reasoning effort: low, medium or high, and on Claude also xhigh or max (default: from the config)",
+    )
     run.add_argument("--temperature", type=float, help="sampling temperature")
     run.add_argument("--allow-outside", action="store_true", help="allow edits outside the working directory")
     run.add_argument("--no-guard", action="store_true", help="disable the bash command guard")
@@ -251,7 +254,9 @@ def execute(
         run.model = first.name
         store.save(run)
         logger.info(f"run {run.id}  model={first.name}  mode={run.mode}  workdir={run.workdir}")
-        return ClaudeSession(config.claude, first, settings.effort).execute(run, store)
+        # --effort, else the model's own effort, else the default of the agent section.
+        effort = args.effort or first.effort or settings.effort
+        return ClaudeSession(config.claude, first, effort).execute(run, store)
     reasons = []
     server = None
     for candidate in models:

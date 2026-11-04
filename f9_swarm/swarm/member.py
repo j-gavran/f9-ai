@@ -179,7 +179,8 @@ def claude_session(
     options = SessionOptions(
         instructions=prompt, mcp_config=config_file, mcp_tools=[f"mcp__swarm__{name}" for name in names]
     )
-    effort = role.effort or config.agent.effort
+    # The role's effort, else the model's, else the default of the agent section.
+    effort = role.effort or model.effort or config.agent.effort
     return ClaudeSession(config.claude, model, effort, options, before_turn=beat).execute(run, store)
 
 

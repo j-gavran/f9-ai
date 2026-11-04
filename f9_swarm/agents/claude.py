@@ -27,6 +27,7 @@ CLAUDE_TOOLS = {
     "full": ["Read", "Glob", "Grep", "Edit", "Write", "Bash"],
 }
 REFUSED = ["Bash(git push *)", "Bash(sudo *)"]  # a speed bump, as the bash guard of the local tools
+EFFORTS = ("low", "medium", "high", "xhigh", "max")  # what `claude --effort` takes
 
 
 @dataclass
@@ -39,6 +40,7 @@ class ClaudeModel:
     input_usd: float = 0.0
     output_usd: float = 0.0
     cache_read_usd: float = 0.0
+    effort: str | None = None  # its default effort, when the role sets none
     backend: str = "claude"
 
     def __post_init__(self) -> None:
@@ -50,6 +52,9 @@ class ClaudeModel:
         self.cache_read_usd = float(self.cache_read_usd)
         if not self.family or not self.id:
             raise ValueError(f"models.{self.name}.family and id must be set.")
+        self.effort = None if self.effort is None else str(self.effort)
+        if self.effort is not None and self.effort not in EFFORTS:
+            raise ValueError(f"models.{self.name}.effort '{self.effort}' is not one of {', '.join(EFFORTS)}.")
 
 
 @dataclass

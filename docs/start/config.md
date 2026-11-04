@@ -73,6 +73,23 @@ A Claude model runs as a headless Claude Code session, see [Claude models](../co
 | `family` | required | `claude` |
 | `id` | required | the model id, such as `claude-haiku-5-5` |
 | `input_usd`, `output_usd`, `cache_read_usd` | `0` | prices in dollars per million tokens, for the cost meter |
+| `effort` | `null` | the model's default reasoning effort: `low`, `medium`, `high`, `xhigh` or `max` |
+
+### Which effort a Claude model uses
+
+The first that is set wins:
+
+1. `--effort` of `f9-swarm run`;
+2. the `effort` of the role, such as `roles.admin.effort`, which applies on any of its models;
+3. the `effort` of the model, such as `models.haiku.effort`;
+4. `agent.effort`.
+
+```yaml
+models:
+  haiku: {backend: claude, family: claude, id: claude-haiku-5-5, effort: low}
+roles:
+  admin: {rank: admin, kind: admin, models: [opus, fable], effort: high}  # high on both, whatever their own
+```
 
 ## `hosts`
 
@@ -164,7 +181,7 @@ One entry per role of the swarm's agents, by name. See [Agents and tasks](../swa
 | `max_turns` | `40` | the most model turns of a task |
 | `task_tokens` | `50000` | tokens a task may process or generate, cache hits excluded |
 | `task_minutes` | `30` | minutes a task may take |
-| `effort` | `null` | the reasoning effort of its tasks; `null` takes that of the `agent` section |
+| `effort` | `null` | the reasoning effort of its tasks, on any of its models; `null` takes the model's own effort, then that of the `agent` section |
 | `prompt` | empty | what the role is for, added to the instructions of its agents |
 
 ## `powers`

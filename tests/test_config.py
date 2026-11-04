@@ -98,6 +98,7 @@ def models(**changes: dict) -> dict:
         ({"models": models(m={"kind": "vision"})}, "kind 'vision'"),
         ({"models": models(m={"backend": "cloud"})}, "backend 'cloud'"),
         ({"models": models(claude={"id": ""})}, "family and id must be set"),
+        ({"models": models(claude={"effort": "huge"})}, "models.claude.effort 'huge' is not one of low, medium"),
         ({"claude": {"budget_usd": 0}}, "claude.budget_usd must be positive"),
     ],
 )

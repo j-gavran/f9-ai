@@ -28,7 +28,7 @@ class RoleConfig:
     max_turns: int = 40
     task_tokens: int = 50_000  # tokens a task may process or generate, cache hits excluded
     task_minutes: float = 30.0
-    effort: str | None = None  # the reasoning effort, default that of the `agent` section
+    effort: str | None = None  # the reasoning effort of its work on any model; else the model's, else `agent.effort`
     prompt: str = ""  # what this role is for, added to the instructions of its agents
 
     def __post_init__(self) -> None:
