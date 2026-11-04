@@ -415,7 +415,7 @@ class Crew:
         """Return whether conclusion `post_id` belongs to an open subforum, whose lead rolls it up."""
         post = self.board.get_post(post_id)
         task = self.board.get_task(post["task"]) if post is not None and post["task"] else None
-        if task is None or task["kind"] != "work" or not task["subforum"]:
+        if task is None or task["kind"] not in ("work", "revise") or not task["subforum"]:
             return False
         forum = self.subforums().get(task["subforum"])
         return forum is not None and forum["state"] == "open"
@@ -427,7 +427,7 @@ class Crew:
             if forum["state"] != "open":
                 continue
             tasks = self.board.tasks()
-            work = [task for task in tasks if task["subforum"] == name and task["kind"] == "work"]
+            work = [task for task in tasks if task["subforum"] == name and task["kind"] in ("work", "revise")]
             planned = any(
                 task["subforum"] == name and task["kind"] == "lead" and task["status"] == "done" for task in tasks
             )
@@ -445,7 +445,7 @@ class Crew:
                 continue
             lines = []
             for post in self.board.latest_posts("conclusion", limit=300):
-                if post["subforum"] == name and post["author"] != forum["lead"]:
+                if post["subforum"] == name and post["author"] != forum["lead"] and post["verdict"] != "revised":
                     lines.append(f"- #{post['id']} {post['title']} ({post['author']})")
             detail = (
                 f"Your sub-goal: {forum['goal']}\nThe conclusions of your team:\n" + ("\n".join(lines) or "- none")
