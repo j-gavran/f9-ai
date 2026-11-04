@@ -8,7 +8,7 @@ PC and GPU sharing is unchanged. It is the compute layer the swarm runs on, and 
 
 Each swarm belongs to one user and one session, and everything below is scoped to that session. Only one swarm runs at a time, because a swarm takes every GPU in its layout. While it runs, nobody else can start runs on those GPUs. When it pauses or stops, the GPUs go back to everyone.
 
-How much the swarm may spend, and how it keeps every call cheap as it grows, is in [`COST_PLAN.md`](COST_PLAN.md).
+How much the swarm may spend, and how it keeps every call cheap as it grows, is in the [cost plan](cost-plan.md).
 
 ## Delegation principle
 

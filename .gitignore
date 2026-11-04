@@ -6,3 +6,7 @@ __pycache__/
 .mypy_cache/
 .pytest_cache/
 .ruff_cache/
+
+# Built documentation and the Zensical cache
+public/
+.cache/

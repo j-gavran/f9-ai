@@ -1,0 +1,53 @@
+# Local Models
+
+Four models are configured, each on its own pcs. All are Apache 2.0, in 4-bit GGUF builds, served by the
+llama.cpp build on ceph.
+
+| Name | Model | Build | Pcs | Role in the swarm |
+|---|---|---|---|---|
+| `qwen-27b` | Qwen3.8-27B | Unsloth UD-Q4_K_XL, 17.9 GB | pc12, pc13, pc14, pc16 | workers |
+| `gemma-31b` | Gemma 4 31B | Unsloth QAT UD-Q4_K_XL, 17.3 GB | pc17 | reviewers, Inspector |
+| `gemma-26b` | Gemma 4 26B-A4B | Google QAT Q4_0, 14.4 GB | pc18 | scribe, staff, fast tasks |
+| `qwen-embed` | Qwen3-Embedding-0.6B | Q8_0, 0.6 GB | pc18 | board search |
+
+The Gemma builds are quantization-aware trained (QAT), so they are made for 4-bit use, and they are
+smaller than the plain Q4_K_M builds.
+
+## Measured
+
+Measured on the RTX 4090s of the pcs, with 400-token answers.
+
+| Model | Slots | GPU memory | Alone | 2 at once | 4 at once |
+|---|---|---|---|---|---|
+| `qwen-27b` | 4 of 32k | 22.5 GB | 46 tok/s | 42 each | 38 each, 144 in all |
+| `gemma-31b` | 2 of 32k | 22.1 GB | 41 tok/s | 40 each | queue, 79 in all |
+| `gemma-26b` | 4 of 64k | 19.0 GB | 179 tok/s | 150 each | 117 each, 453 in all |
+| `qwen-embed` | 4 of 1k | 2.1 GB | 16 embeddings of 1024 dimensions in 0.08 s | | |
+
+- All three chat models return parsed tool calls and their reasoning.
+- Loading a model takes 6 to 40 s when the pc has the file in its page cache, and 3 to more than 5
+  minutes when it reads it cold from ceph, longer on a busy pc.
+- With 2 slots of 64k, Qwen generates 83 tok/s in all at 2 at once. Four slots of 32k nearly double the
+  throughput in the same memory, at the price of a shorter context per run.
+- A 4-bit V cache (`--cache-type-v q4_0`) would give each Qwen slot 44k in the same memory, but drops 4
+  requests at once to 6 tok/s each. It is not used.
+
+## Why so many agents fit
+
+Most layers of these models do not keep a cache that grows with the context.
+
+- **Qwen3.8-27B** has full attention in only 16 of its 64 layers (`full_attention_interval = 4`), with 4
+  key-value heads of 256 dimensions. At 8 bits that is about 35 KB per token of context, so 131k tokens
+  cost 4.6 GB.
+- **Gemma 4 31B** has global attention in 10 of its 60 layers and a 1024-token sliding window in the
+  others: about 44 KB per token, plus a fixed amount per slot.
+- **Gemma 4 26B-A4B** has global attention in 5 of its 30 layers: about 11 KB per token, so 4 slots of
+  64k fit next to the embedding model.
+
+## Adding a model
+
+1. Put the GGUF file on ceph, under the layout of its Hugging Face repository.
+2. Add an entry under `models` in `config.yaml`, with a free `port` and the `hosts` that may serve it.
+3. Start it once (`f9-swarm server start PC --model NAME`) and read the memory it takes from
+   `f9-swarm check`. Set `vram_mib` a little above it.
+4. Check that its chat template handles tools: run a small task with `--model NAME -v`.

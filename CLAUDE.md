@@ -1,8 +1,8 @@
 # f9-swarm
 
 F9 Swarm runs locally served LLMs as tool-using agents for the F9 group, and is growing into a swarm of
-agents that work toward one goal under a Claude Admin: the design is in `F9_SWARM.md`, the cost plan in
-`COST_PLAN.md`. `f9-swarm` picks a GPU pc for a model from `config.yaml`, starts its server there on
+agents that work toward one goal under a Claude Admin: the design is in `docs/swarm/design.md`, the cost plan in
+`docs/swarm/cost-plan.md`. `f9-swarm` picks a GPU pc for a model from `config.yaml`, starts its server there on
 demand, reaches it through an ssh tunnel, runs the tools the model calls on the local machine and returns
 the model's final report. A Claude model runs instead as a headless Claude Code session. A server stops by
 itself when idle or when someone else needs the GPU. `check` and `monitor` (a live web page) show the
@@ -15,7 +15,8 @@ default, not a goal.
 ## Setup
 
 Run everything through `uv` from the repo root: `uv sync` once, then `uv run f9-swarm ...`.
-Usage, flags and the design are in `README.md`, every setting is in `config.yaml`.
+Usage, commands and the design are in `docs/` (built with Zensical, see `docs/develop/docs.md`),
+every setting is in `config.yaml`.
 
 - The shared install is this checkout on `/ceph/grid/home/atlas/jang/local_llm/f9-swarm`, and
   everyone runs `/ceph/grid/home/atlas/jang/local_llm/bin/f9-swarm`. A change here is live for all
@@ -123,10 +124,11 @@ A strong check lets you work alone. "Make it work" needs constant clarification.
   symlinks, CRLF files, an empty or cut-off model reply, the turn limit, a resumed run.
 - New tests go in `tests/`. Agent-loop tests use a fake model (`FakeModel` in `tests/test_agent.py`)
   and need no server.
-- Document in `README.md` what a user can see: new or changed behaviour, flags, commands and
-  config keys. When the command line or the behaviour other assistants rely on changes, update
-  `instructions/f9_swarm.md` too. Say what it does, why it is needed and how to use it, in short, plain
-  sentences for a first-time reader. Internal changes need no docs unless they make existing docs wrong.
+- Document in `docs/` what a user can see: new or changed behaviour, commands, options and config
+  keys (`docs/start/commands.md`, `docs/start/config.md`). Keep `README.md` to the quick start. When the
+  command line or the behaviour other assistants rely on changes, update `instructions/f9_swarm.md` too.
+  Say what it does, why it is needed and how to use it, in short, plain sentences for a first-time
+  reader. Internal changes need no docs unless they make existing docs wrong.
 
 Check in proportion to the change:
 
@@ -136,7 +138,7 @@ Check in proportion to the change:
   `hosts` and a small fix-and-test task in a scratch directory with `run -m full`. Changes
   to `remote.py` need a real start on a pc with a free GPU (`server start`, then `server stop`). This needs a
   Kerberos ticket.
-- Docs only: reread the rendered Markdown.
+- Docs: `uv sync --group docs && uv run zensical build` builds without warnings, and reread the pages.
 - Never claim a pass you did not see. If a check could not run (no ticket, server down or busy), say
   why.
 
