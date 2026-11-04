@@ -4,7 +4,8 @@
 
 # How model servers run on the GPU hosts, shared by every local model. A host can override any of these.
 server:
-  binary: /ceph/grid/home/atlas/jang/local_llm/llama.cpp/llama-server
+  # A portable build: CPU code for AVX2 (every pc), CUDA code for the 4090s (sm_89) and the 2060s (sm_75).
+  binary: /ceph/grid/home/atlas/jang/local_llm/llama.cpp/portable/llama-server
   env: {}                    # extra environment variables for the servers
   idle_timeout: 600          # seconds without a connected client before a server stops
   startup_timeout: 600       # seconds for a model to load, a cold read from ceph on a busy pc is slow
@@ -67,10 +68,21 @@ models:
     kind: embedding
     file: /ceph/grid/home/atlas/jang/local_llm/Qwen/Qwen3-Embedding-0.6B-GGUF/Qwen3-Embedding-0.6B-Q8_0.gguf
     port: 8083
-    hosts: [pc18]
-    vram_mib: 2100             # measured 2.1 GB
+    hosts: [pc10, pc11, pc18]
+    vram_mib: 2100             # measured 1.8 GB on a 2060, 2.1 GB on a 4090
     args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
            --embedding, --pooling, last, -ngl, "99", -c, "4096", --parallel, "4", -ub, "1024", -b, "1024"]
+  gemma-e4b:
+    family: gemma
+    file: /ceph/grid/home/atlas/jang/local_llm/google/gemma-4-E4B-it-qat-q4_0-gguf/gemma-4-E4B_q4_0-it.gguf
+    port: 8084
+    hosts: [pc11, pc10]
+    vram_mib: 3500             # measured 3.3 GB with 2 slots of 16k, 78 tok/s alone, 72 each with 2 on a 2060
+    args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
+           --jinja, -ngl, "99", -c, "32768", --parallel, "2", -ub, "512",
+           --cache-type-k, q8_0, --cache-type-v, q8_0,
+           --temp, "1.0", --top-p, "0.95", --top-k, "64", --min-p, "0.0"]
+    template_kwargs: {enable_thinking: true}
   haiku:
     backend: claude
     family: claude
@@ -100,8 +112,13 @@ models:
     output_usd: 50.0
     cache_read_usd: 0.25
 
-# GPU hosts, tried in the order a model lists them when several are equally good.
+# GPU hosts, tried in the order a model lists them when several are equally good. pc10 and pc11 have an
+# RTX 2060 SUPER (8 GB), pc12 to pc18 an RTX 4090 (24 GB).
 hosts:
+  - name: pc10
+    ssh: f9pc10.ijs.si
+  - name: pc11
+    ssh: f9pc11.ijs.si
   - name: pc12
     ssh: f9pc12.ijs.si
   - name: pc13

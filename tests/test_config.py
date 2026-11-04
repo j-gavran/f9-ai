@@ -10,11 +10,12 @@ from f9_swarm.hosts import LocalModel
 
 def test_repo_config_loads():
     config = load_config(DEFAULT_PATH)
-    assert [host.name for host in config.hosts] == ["pc12", "pc13", "pc14", "pc16", "pc17", "pc18"]
+    assert [host.name for host in config.hosts] == ["pc10", "pc11", "pc12", "pc13", "pc14", "pc16", "pc17", "pc18"]
     served = {}
     for host in config.make_hosts():
         served[host.name] = list(host.servers)
     assert served["pc18"] == ["gemma-26b", "qwen-embed"]
+    assert served["pc10"] == ["qwen-embed", "gemma-e4b"]  # the small models fit on the 8 GB cards
     model = config.model(config.agent.model)
     assert isinstance(model, LocalModel)
     command = model.command(config.hosts[0].server.binary)

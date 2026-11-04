@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from f9_swarm.agent import ELIDED, TURN_LIMIT, Agent, AgentConfig, compact, preview, system_prompt
+from f9_swarm.agent import ELIDED, TURN_LIMIT, Agent, AgentConfig, Directive, compact, preview, system_prompt
 from f9_swarm.model import Reply, ToolCall
 from f9_swarm.runs import Run, RunStore
 from f9_swarm.tools import Tools
@@ -157,3 +157,44 @@ def test_cached_prompt_tokens_are_counted_apart(tmp_path, store):
     run = new_run(tmp_path)
     Agent(run, FakeModel(replies), Tools(tmp_path, "read"), store, AgentConfig(max_turns=5)).execute()
     assert (run.prompt_tokens, run.cached_tokens, run.completion_tokens) == (1200, 1000, 30)
+
+
+def test_the_swarm_can_send_messages_and_stop_a_run(tmp_path, store):
+    seen: list[int] = []
+
+    def before_turn(run):
+        seen.append(run.turns)
+        if run.turns == 1:
+            return Directive(messages=["[worker-2] The clamp is in losses.py."])
+        if run.turns == 2:
+            return Directive(stop="Your token budget is spent.")
+        return Directive()
+
+    replies = [
+        Reply(tool_calls=[ToolCall("c1", "list_dir", "{}")]),
+        Reply(tool_calls=[ToolCall("c2", "list_dir", "{}")]),
+        Reply(content="Partial report."),
+    ]
+    run = new_run(tmp_path)
+    model = FakeModel(replies)
+    final = Agent(
+        run, model, Tools(tmp_path, "read"), store, AgentConfig(max_turns=10), before_turn=before_turn
+    ).execute()
+    assert (final, run.status, seen) == ("Partial report.", "stopped", [0, 1, 2])
+    assert run.messages[4] == {"role": "user", "content": "[worker-2] The clamp is in losses.py."}
+    assert run.messages[-2]["content"].startswith("Your token budget is spent. Do not call any more tools.")
+    assert model.sent[-1][-1]["role"] == "user"  # the report was asked for without tools
+
+
+def test_a_message_joins_the_task_rather_than_follow_it(tmp_path, store):
+    run = new_run(tmp_path)
+    Agent(
+        run,
+        FakeModel([Reply(content="Done.")]),
+        Tools(tmp_path, "read"),
+        store,
+        AgentConfig(max_turns=3),
+        before_turn=lambda run: Directive(messages=["Note from the Admin."]),
+    ).execute()
+    assert [message["role"] for message in run.messages] == ["system", "user", "assistant"]
+    assert run.messages[1]["content"] == "Look around.\n\nNote from the Admin."

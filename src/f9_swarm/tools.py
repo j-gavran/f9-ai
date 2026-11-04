@@ -102,7 +102,7 @@ TOOL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     ),
     "git": (
         "Run a read-only git command in the working directory: " + ", ".join(sorted(GIT_COMMANDS)) + ". Pass the "
-        "subcommand and its arguments as on the command line after 'git', such as 'diff master...HEAD -- src/' or "
+        "subcommand and its arguments as on the command line after 'git', such as 'diff main...HEAD -- src/' or "
         "'log --oneline -20'. Commands that change the repository are refused.",
         {"args": {"type": "string", "description": "Subcommand and arguments"}},
         ["args"],

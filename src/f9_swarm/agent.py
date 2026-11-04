@@ -4,7 +4,8 @@ import datetime as dt
 import json
 import socket
 import time
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,7 @@ ELIDED = "[... older tool output elided to save context, re-run the tool if you 
 CUT_OFF = "Your reply was cut off by the output token limit. Continue, and be more concise."
 ASK_REPORT = "Please give your final report now."
 TURN_LIMIT = "Turn limit reached. Do not call any more tools. Give your final report now, including what is unfinished."
+STOP_REPORT = "Do not call any more tools. Give your final report now, including what is unfinished."
 REPORT = """When you are done, reply WITHOUT calling any tool. That reply is your final report. Claude sees only it, not your tool calls or reasoning, so make it self-contained and concise:
 - the answer or what you did, and the result
 - files created or modified (paths)
@@ -29,6 +31,14 @@ REPORT = """When you are done, reply WITHOUT calling any tool. That reply is you
 - assumptions and open issues
 Be factual: never claim you ran, tested or checked something you did not."""
 DELEGATED = "You are a coding agent working as a sub-agent for Claude, another AI assistant, which delegated the task below to you. Work autonomously, you cannot ask questions. If something is ambiguous, make a reasonable choice and state it in your report."
+
+
+@dataclass
+class Directive:
+    """What the swarm tells a running agent before a turn: messages to read, or to stop and report."""
+
+    messages: list[str] = field(default_factory=list)
+    stop: str | None = None  # why the run must end now, such as a spent budget
 
 
 @dataclass
@@ -121,13 +131,22 @@ def preview(arguments: str) -> str:
 class Agent:
     """Drive one run: alternate model turns and tool calls until the model reports back."""
 
-    def __init__(self, run: Run, model: ModelClient, tools: Tools, store: RunStore, config: AgentConfig) -> None:
+    def __init__(
+        self,
+        run: Run,
+        model: ModelClient,
+        tools: Tools,
+        store: RunStore,
+        config: AgentConfig,
+        before_turn: Callable[[Run], Directive] | None = None,
+    ) -> None:
         self.run = run
         self.model = model
         self.tools = tools
         self.store = store
         self.max_turns = config.max_turns
         self.budget = int(model.n_ctx * config.compact_at)
+        self.before_turn = before_turn  # asked before every turn, by the swarm
 
     def execute(self) -> str:
         """Run the loop and return the final report."""
@@ -136,6 +155,15 @@ class Agent:
         # A resumed run gets max_turns more turns, counted from where it is.
         self.run.max_turns = self.run.turns + self.max_turns
         for _ in range(self.max_turns):
+            directive = self.before_turn(self.run) if self.before_turn is not None else Directive()
+            if directive.messages:
+                self._tell("\n\n".join(directive.messages))
+            if directive.stop is not None:
+                logger.info(f"Stopping: {directive.stop}")
+                self._tell(f"{directive.stop} {STOP_REPORT}")
+                self._ask([])
+                self.run.status = "stopped"
+                break
             reply = self._ask(self.tools.schemas())
             if reply.tool_calls:
                 self._run_tools(reply)
@@ -157,6 +185,14 @@ class Agent:
         self.run.elapsed_s = round(self.run.elapsed_s + time.monotonic() - start, 1)
         self.store.save(self.run)
         return final
+
+    def _tell(self, text: str) -> None:
+        """Add `text` for the model, to the last user message when there is one, since some chat templates refuse two in a row."""
+        last = self.run.messages[-1]
+        if last["role"] == "user":
+            last["content"] = f"{last['content']}\n\n{text}"
+        else:
+            self.run.messages.append({"role": "user", "content": text})
 
     def _ask(self, tools: list[dict[str, Any]]) -> Reply:
         """Get one model turn, append it to the transcript and save."""

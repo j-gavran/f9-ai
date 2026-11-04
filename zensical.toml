@@ -26,6 +26,7 @@ nav = [
   { Compute = [
     { "How It Works" = "compute/how-it-works.md" },
     { "Local Models" = "compute/models.md" },
+    { "Building llama.cpp" = "compute/llama.md" },
     { "Claude Models" = "compute/claude.md" },
   ] },
   { Development = [

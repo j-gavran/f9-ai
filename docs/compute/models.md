@@ -1,28 +1,33 @@
 # Local Models
 
-Four models are configured, each on its own pcs. All are Apache 2.0, in 4-bit GGUF builds, served by the
-llama.cpp build on ceph.
+Five models are configured, each on its own pcs. All are Apache 2.0, in 4-bit GGUF builds, served by the
+[portable llama.cpp build](llama.md) on ceph.
 
 | Name | Model | Build | Pcs | Role in the swarm |
 |---|---|---|---|---|
 | `qwen-27b` | Qwen3.8-27B | Unsloth UD-Q4_K_XL, 17.9 GB | pc12, pc13, pc14, pc16 | workers |
 | `gemma-31b` | Gemma 4 31B | Unsloth QAT UD-Q4_K_XL, 17.3 GB | pc17 | reviewers, Inspector |
 | `gemma-26b` | Gemma 4 26B-A4B | Google QAT Q4_0, 14.4 GB | pc18 | scribe, staff, fast tasks |
-| `qwen-embed` | Qwen3-Embedding-0.6B | Q8_0, 0.6 GB | pc18 | board search |
+| `gemma-e4b` | Gemma 4 E4B | Google QAT Q4_0, 5.2 GB | pc11, pc10 | quick, routine tasks |
+| `qwen-embed` | Qwen3-Embedding-0.6B | Q8_0, 0.6 GB | pc10, pc11, pc18 | board search |
+
+pc10 and pc11 have an RTX 2060 SUPER with 8 GB, enough for the small models: the embedding model and
+Gemma 4 E4B fit on one card together.
 
 The Gemma builds are quantization-aware trained (QAT), so they are made for 4-bit use, and they are
 smaller than the plain Q4_K_M builds.
 
 ## Measured
 
-Measured on the RTX 4090s of the pcs, with 400-token answers.
+Measured on the GPUs of the pcs, RTX 4090s unless noted, with 400-token answers.
 
 | Model | Slots | GPU memory | Alone | 2 at once | 4 at once |
 |---|---|---|---|---|---|
 | `qwen-27b` | 4 of 32k | 22.5 GB | 46 tok/s | 42 each | 38 each, 144 in all |
 | `gemma-31b` | 2 of 32k | 22.1 GB | 41 tok/s | 40 each | queue, 79 in all |
 | `gemma-26b` | 4 of 64k | 19.0 GB | 179 tok/s | 150 each | 117 each, 453 in all |
-| `qwen-embed` | 4 of 1k | 2.1 GB | 16 embeddings of 1024 dimensions in 0.08 s | | |
+| `gemma-e4b` (2060) | 2 of 16k | 3.3 GB | 78 tok/s | 72 each | queue, 143 in all |
+| `qwen-embed` | 4 of 1k | 2.1 GB, 1.8 GB on a 2060 | 16 embeddings of 1024 dimensions in 0.08 s, 0.37 s on a 2060 | | |
 
 - All three chat models return parsed tool calls and their reasoning.
 - Loading a model takes 6 to 40 s when the pc has the file in its page cache, and 3 to more than 5

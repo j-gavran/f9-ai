@@ -31,7 +31,7 @@ Your run transcripts and tunnel state go to `~/.local/state/f9-swarm`.
 | `f9-swarm/` | the git checkout, with its virtual environment in `.venv` |
 | `bin/f9-swarm` | the command, a link into the virtual environment |
 | `instructions/f9_swarm.md` | the instructions for AI assistants, a link into the checkout |
-| `llama.cpp/llama-server` | the model server binary, a CUDA build of llama.cpp |
+| `llama.cpp/portable/llama-server` | the model server binary, a portable CUDA build of llama.cpp, see [Building llama.cpp](../compute/llama.md) |
 | `unsloth/`, `google/`, `Qwen/` | the model files, in the layout of their Hugging Face repositories |
 
 ## A development checkout
