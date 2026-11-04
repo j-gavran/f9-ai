@@ -684,17 +684,20 @@ class Board:
         }
 
     def teamwork(self) -> dict[str, int]:
-        """Return how much the agents work together: citations of each other's posts, questions asked and answered
-        by another, conclusions fixed after a challenge and accepted, and tasks that build on others.
+        """Return how much the agents of the crew work together: citations of each other's posts, questions asked
+        and answered by another, conclusions fixed after a challenge and accepted, and tasks that build on others.
         """
+        # The crew are the actors with a role of the config to follow: the agents the Admin hired.
         citations = self._one(
             "SELECT COUNT(*) AS n FROM posts p, json_each(p.refs) r JOIN posts q ON q.id = r.value"
-            " WHERE q.author != p.author AND p.author NOT IN ('admin', 'hub') AND p.state = 'visible'"
+            " JOIN actors x ON x.name = p.author JOIN actors y ON y.name = q.author"
+            " WHERE q.author != p.author AND x.spec != '' AND y.spec != '' AND p.state = 'visible'"
         )
         questions = self._one(
-            "SELECT COUNT(*) AS asked, SUM(EXISTS (SELECT 1 FROM posts a WHERE a.parent = q.id AND a.author != q.author"
-            " AND a.state = 'visible')) AS answered FROM posts q WHERE q.type = 'question' AND q.state = 'visible'"
-            " AND q.author NOT IN ('admin', 'hub')"
+            "SELECT COUNT(*) AS asked, SUM(EXISTS (SELECT 1 FROM posts a JOIN actors y ON y.name = a.author"
+            " WHERE a.parent = q.id AND a.author != q.author AND y.spec != '' AND a.state = 'visible')) AS answered"
+            " FROM posts q JOIN actors x ON x.name = q.author WHERE q.type = 'question' AND q.state = 'visible'"
+            " AND x.spec != ''"
         )
         fixed = self._one(
             "SELECT COUNT(*) AS revised, SUM(EXISTS (SELECT 1 FROM tasks t WHERE t.parent = p.task AND t.kind = 'revise'"
