@@ -12,10 +12,24 @@ from f9_swarm.agent import AgentConfig
 from f9_swarm.claude import ClaudeConfig, ClaudeModel
 from f9_swarm.hosts import Host, HostConfig, LocalModel, ServerConfig
 from f9_swarm.monitor import MonitorConfig
+from f9_swarm.powers import PowersConfig
+from f9_swarm.swarm import SwarmConfig
 from f9_swarm.tools import ToolsConfig
 
 DEFAULT_PATH = Path(__file__).resolve().parents[2] / "config.yaml"
-TOP_LEVEL_KEYS = {"server", "ssh", "models", "hosts", "agent", "tools", "claude", "monitor", "state_dir"}
+TOP_LEVEL_KEYS = {
+    "server",
+    "ssh",
+    "models",
+    "hosts",
+    "agent",
+    "tools",
+    "claude",
+    "monitor",
+    "swarm",
+    "powers",
+    "state_dir",
+}
 DEFAULT_STATE_DIR = "~/.local/state/f9-swarm"  # per user, the config may be shared
 DEFAULT_SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "GSSAPIAuthentication=yes", "-o", "ConnectTimeout=10"]
 BACKENDS: dict[str, type[LocalModel] | type[ClaudeModel]] = {"local": LocalModel, "claude": ClaudeModel}
@@ -34,6 +48,8 @@ class Config:
     tools: ToolsConfig
     claude: ClaudeConfig
     monitor: MonitorConfig
+    swarm: SwarmConfig
+    powers: PowersConfig
     state_dir: Path
 
     def model(self, name: str) -> Model:
@@ -157,6 +173,10 @@ def load_config(path: Path) -> Config:
     agent = _build(AgentConfig, _mapping(data.get("agent"), "agent"), "agent")
     if agent.model not in models:
         raise ValueError(f"agent.model '{agent.model}' is not in models.")
+    swarm = _build(SwarmConfig, _mapping(data.get("swarm"), "swarm"), "swarm")
+    for name in swarm.skip_hosts:
+        if name not in names:
+            raise ValueError(f"swarm.skip_hosts names {name}, which is not in hosts.")
     return Config(
         hosts=hosts,
         models=models,
@@ -165,5 +185,7 @@ def load_config(path: Path) -> Config:
         tools=_build(ToolsConfig, _mapping(data.get("tools"), "tools"), "tools"),
         claude=_build(ClaudeConfig, _mapping(data.get("claude"), "claude"), "claude"),
         monitor=_build(MonitorConfig, _mapping(data.get("monitor"), "monitor"), "monitor"),
+        swarm=swarm,
+        powers=_build(PowersConfig, _mapping(data.get("powers"), "powers"), "powers"),
         state_dir=state_dir,
     )

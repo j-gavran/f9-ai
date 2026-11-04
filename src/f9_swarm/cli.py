@@ -14,10 +14,13 @@ from types import FrameType
 
 import yaml
 
+from f9_swarm import commands
 from f9_swarm.agent import Agent, AgentConfig, system_prompt
 from f9_swarm.claude import ClaudeModel, ClaudeSession
+from f9_swarm.client import HubError
 from f9_swarm.config import Config, config_path, load_config
 from f9_swarm.hosts import Host, HostUnavailable, LocalModel, Server, choose_server, host_report, probe_all
+from f9_swarm.lease import LeaseTaken, describe
 from f9_swarm.log import logger, setup_logging
 from f9_swarm.model import ModelClient
 from f9_swarm.monitor import Monitor
@@ -36,6 +39,9 @@ EPILOG = """examples:
   f9-swarm check                                               full report: GPU use, who uses it, who is logged in
   f9-swarm monitor                                             live web page of the hosts and your runs
   f9-swarm server start pc18                                   start the servers of pc18 and print their URLs
+  f9-swarm start -C ~/proj "Find why the loss goes NaN"         start a swarm with a goal
+  f9-swarm board                                               the URL of the swarm's live website
+  f9-swarm wait                                                wait until something needs the Admin
 
 `run` prints the final report to stdout (or a JSON object with --json), progress to stderr.
 Exit codes of `run`: 0 done, 1 error, 2 turn limit reached, 130 interrupted."""
@@ -44,6 +50,10 @@ RESULT_FIELDS = (
     "id", "status", "host", "model", "mode", "workdir", "turns", "tool_calls", "files_changed", "elapsed_s", "cost_usd",
 )  # fmt: skip
 OVERRIDES = ("model", "max_turns", "max_tokens", "effort", "temperature")  # flags that override the agent config
+SWARM_COMMANDS = {
+    "start", "stop", "status", "board", "post", "say", "task", "tasks", "read", "search", "inbox", "wait",
+    "accept", "reject", "budget",
+}  # fmt: skip
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -58,9 +68,9 @@ def build_parser() -> argparse.ArgumentParser:
         epilog=EPILOG,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
+    subcommands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
 
-    run = commands.add_parser("run", parents=[common], help="run one agent on a task and print its report")
+    run = subcommands.add_parser("run", parents=[common], help="run one agent on a task and print its report")
     run.add_argument("task", nargs="?", help="task text, '-' reads it from stdin")
     run.add_argument("-f", "--task-file", help="read the task from a file, combined with TASK if both are given")
     run.add_argument("-m", "--mode", choices=list(MODE_TOOLS), help="tool permissions (default: from the config)")
@@ -76,17 +86,18 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--no-guard", action="store_true", help="disable the bash command guard")
     run.add_argument("--json", action="store_true", help="print the result as JSON")
 
-    commands.add_parser("runs", parents=[common], help="list your recent runs")
-    commands.add_parser("hosts", parents=[common], help="show the state of every host, one line each")
-    check = commands.add_parser(
+    subcommands.add_parser("runs", parents=[common], help="list your recent runs")
+    subcommands.add_parser("hosts", parents=[common], help="show the state of every host, one line each")
+    check = subcommands.add_parser(
         "check", parents=[common], help="report GPU use, its users and the servers of every host"
     )
     check.add_argument("--json", action="store_true", help="print the report as JSON")
-    commands.add_parser("monitor", parents=[common], help="serve a live web page of the hosts and your runs")
-    server = commands.add_parser("server", parents=[common], help="start or stop the model servers of a host")
+    subcommands.add_parser("monitor", parents=[common], help="serve a live web page of the hosts and your runs")
+    server = subcommands.add_parser("server", parents=[common], help="start or stop the model servers of a host")
     server.add_argument("action", choices=["start", "stop"])
     server.add_argument("host", help="a host name from the config")
     server.add_argument("--model", help="only the server of this model (default: every model of the host)")
+    commands.add_commands(subcommands, common)
     return parser
 
 
@@ -230,6 +241,10 @@ def cmd_run(args: argparse.Namespace, config: Config, parser: argparse.ArgumentP
         model = config.model(args.model or (run.model if args.resume else settings.model))
         if isinstance(model, ClaudeModel) and args.resume:
             raise ValueError("A run on a Claude model cannot be resumed, start a new one.")
+        lease = config.swarm.make_lease()
+        holder = lease.held_by_other() if lease is not None else None
+        if holder is not None and isinstance(model, LocalModel):
+            raise ValueError(f"The GPUs are taken by {describe(holder)}. Try later, or use a Claude model.")
         run.client = socket.gethostname()  # with the pid, lets the monitor spot a run whose process died
         run.pid = os.getpid()
         candidates = [find_host(hosts, args.host)] if args.host else hosts
@@ -311,6 +326,21 @@ def main(argv: list[str] | None = None) -> int:
         config = load_config(path)
     except (OSError, ValueError, yaml.YAMLError) as e:
         parser.error(f"bad config {path}: {e}")
+    if args.command in SWARM_COMMANDS:
+        try:
+            if args.command == "start":
+                return commands.start(args, config, path.resolve())
+            directory = commands.find_swarm(config, args.swarm)
+            if args.command == "stop":
+                return commands.stop(args, config, directory)
+            if args.command == "status":
+                return commands.status(args, config, directory)
+            if args.command == "board":
+                return commands.board(args, config, directory)
+            return commands.act(args, config, directory)
+        except (HubError, LeaseTaken) as e:
+            logger.error(str(e))
+            return 1
     if args.command == "run":
         return cmd_run(args, config, parser)
     if args.command == "server":

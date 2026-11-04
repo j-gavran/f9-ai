@@ -1,0 +1,140 @@
+"""A swarm on disk: its settings, its directory with the board and the tokens, and the hub process that runs it."""
+
+import datetime as dt
+import getpass
+import json
+import os
+import re
+import secrets
+import subprocess
+import sys
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from f9_swarm.board import Board
+from f9_swarm.lease import Lease
+
+HUB_START_TIMEOUT = 30.0  # seconds for the hub to bind its port
+
+
+@dataclass
+class SwarmConfig:
+    """How swarms run, from the `swarm` section of the config."""
+
+    dir: str = "/tmp/f9-swarm-{user}/swarms"  # noqa: S108  local disk: each swarm's database, logs and tokens
+    lease: str = ""  # the lease file on a shared filesystem, empty for no lease
+    lease_stale: float = 300.0  # seconds after which a lease nobody renewed is free
+    skip_hosts: list[str] = field(default_factory=list)  # hosts a swarm leaves alone
+    max_hours: float = 8.0  # a swarm stops after this long, below the lifetime of a Kerberos ticket
+    budget_usd: float = 5.0  # the default cap of a session's API spend
+    budget_gpu_hours: float = 10.0  # the default cap of a session's GPU time
+    notify_at: float = 0.8  # the share of a cap at which the Admin is told
+    title_chars: int = 100
+    body_chars: int = 1500
+    refresh: float = 3.0  # seconds between updates of the website
+    meter_every: float = 60.0  # seconds between the hub's probes of the hosts, for the GPU meter
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.skip_hosts, list):
+            raise ValueError(f"swarm.skip_hosts must be a list, got {self.skip_hosts!r}.")
+        self.dir = str(self.dir)
+        self.lease = str(self.lease)
+        self.skip_hosts = [str(host) for host in self.skip_hosts]
+        positive = ("lease_stale", "max_hours", "budget_usd", "budget_gpu_hours", "notify_at", "refresh", "meter_every")
+        for name in positive:
+            setattr(self, name, float(getattr(self, name)))
+            if getattr(self, name) <= 0:
+                raise ValueError(f"swarm.{name} must be positive, got {getattr(self, name)}.")
+        self.title_chars = int(self.title_chars)
+        self.body_chars = int(self.body_chars)
+        if self.notify_at > 1:
+            raise ValueError(f"swarm.notify_at is a share of the cap, at most 1, got {self.notify_at}.")
+
+    def directory(self) -> Path:
+        """Return the directory of this user's swarms."""
+        return Path(self.dir.replace("{user}", getpass.getuser())).expanduser()
+
+    def make_lease(self) -> Lease | None:
+        """Return the lease of the GPUs, or None when the config sets none."""
+        return Lease(Path(self.lease).expanduser(), self.lease_stale) if self.lease else None
+
+
+def new_id(goal: str) -> str:
+    """Return a new swarm id: the start time, a slug of the goal and a random suffix."""
+    slug = re.sub(r"[^a-z0-9]+", "-", goal.lower()).strip("-")[:24].strip("-") or "swarm"
+    return f"{dt.datetime.now().astimezone():%Y%m%d-%H%M%S}-{slug}-{secrets.token_hex(2)}"
+
+
+def create(settings: SwarmConfig, goal: str, workdir: Path, budget_usd: float, budget_gpu_hours: float) -> Path:
+    """Make the directory and the board of a new swarm, with the Admin's and the viewer's tokens, and return it."""
+    directory = settings.directory() / new_id(goal)
+    directory.mkdir(mode=0o700, parents=True)
+    board = Board(directory / "swarm.db", settings.title_chars, settings.body_chars)
+    try:
+        for key, value in (
+            ("owner", getpass.getuser()),
+            ("created", str(time.time())),
+            ("status", "starting"),
+            ("workdir", str(workdir)),
+            ("budget_usd", str(budget_usd)),
+            ("budget_gpu_hours", str(budget_gpu_hours)),
+        ):
+            board.set(key, value)
+        for name, rank in (("admin", "admin"), ("viewer", "viewer")):
+            token_file = directory / f"{name}.token"
+            token_file.write_text(board.add_actor(name, rank))
+            token_file.chmod(0o600)
+    finally:
+        board.close()
+    return directory
+
+
+def current(settings: SwarmConfig) -> Path | None:
+    """Return the directory of your running swarm, or None."""
+    link = settings.directory() / "current"
+    if not link.is_symlink():
+        return None
+    target = link.resolve()
+    return target if target.is_dir() else None
+
+
+def set_current(settings: SwarmConfig, directory: Path) -> None:
+    """Make `directory` your current swarm."""
+    link = settings.directory() / "current"
+    link.unlink(missing_ok=True)
+    link.symlink_to(directory.name)
+
+
+def start_hub(directory: Path, config_file: Path) -> int:
+    """Start the hub of the swarm in `directory` as a detached process, and return its port once it serves."""
+    log = (directory / "hub.log").open("ab")
+    # A new session keeps the hub running after this command, and after the terminal, exits.
+    process = subprocess.Popen(
+        [sys.executable, "-m", "f9_swarm.hub", str(directory), str(config_file)],
+        stdin=subprocess.DEVNULL,
+        stdout=log,
+        stderr=log,
+        start_new_session=True,
+    )
+    deadline = time.monotonic() + HUB_START_TIMEOUT
+    info = directory / "hub.json"
+    while time.monotonic() < deadline:
+        if info.exists():
+            return int(json.loads(info.read_text())["port"])
+        if process.poll() is not None:
+            tail = (directory / "hub.log").read_text(errors="replace").strip().splitlines()[-1:]
+            raise RuntimeError(f"The hub exited with code {process.returncode}: {' '.join(tail) or 'no output'}")
+        time.sleep(0.1)
+    process.terminate()
+    raise RuntimeError(f"The hub did not start within {HUB_START_TIMEOUT:.0f} s, see {directory / 'hub.log'}.")
+
+
+def hub_alive(directory: Path) -> bool:
+    """Return whether the hub of the swarm in `directory` runs."""
+    try:
+        pid = int(json.loads((directory / "hub.json").read_text())["pid"])
+        os.kill(pid, 0)
+    except (OSError, ValueError, KeyError):
+        return False
+    return True

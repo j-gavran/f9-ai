@@ -1,0 +1,190 @@
+import threading
+import time
+
+import httpx
+import pytest
+
+from f9_swarm import cli, hosts, swarm
+from f9_swarm.client import HubClient, HubError
+from f9_swarm.config import load_config
+from f9_swarm.hosts import HostState
+from f9_swarm.hub import Hub
+
+
+@pytest.fixture
+def swarm_config(config_file, tmp_path):
+    """Return the path of a config whose swarms live in `tmp_path`, with a lease there too."""
+    return config_file(swarm={"dir": str(tmp_path / "swarms"), "lease": str(tmp_path / "swarm.lease"), "refresh": 0.2})
+
+
+@pytest.fixture
+def running(swarm_config, monkeypatch):
+    """Run the hub of a new swarm in a thread, and return it with an Admin client."""
+    monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: HostState(error="no ssh in tests"))
+    config = load_config(swarm_config)
+    directory = swarm.create(config.swarm, "Find the NaN", swarm_config.parent, budget_usd=1.0, budget_gpu_hours=2.0)
+    hub = Hub(config, directory)
+    thread = threading.Thread(target=hub.run, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 5
+    while not (directory / "hub.json").exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    admin = HubClient.admin(directory)
+    admin.post("/api/goal", {"text": "Find the NaN"})
+    yield hub, admin, directory
+    hub.stop()
+    thread.join(timeout=10)
+
+
+def member(hub: Hub, admin: HubClient, name: str = "worker-1", rank: str = "member") -> HubClient:
+    return HubClient(admin.port, hub.board.add_actor(name, rank, role="worker"))
+
+
+def test_the_goal_is_pinned_and_the_state_reported(running):
+    _, admin, _ = running
+    state = admin.get("/api/state")
+    assert (state["status"], state["goal"]["type"], state["goal"]["pinned"]) == ("running", "goal", 1)
+    assert (state["budget_usd"], state["budget_gpu_hours"]) == (1.0, 2.0)
+    assert admin.get("/api/threads")[0]["id"] == state["goal"]["id"]
+
+
+def test_a_conclusion_waits_for_the_admin_who_accepts_it_with_a_reason(running):
+    hub, admin, _ = running
+    worker = member(hub, admin)
+    finding = worker.post("/api/posts", {"type": "finding", "title": "log(0) in the focal loss"})["id"]
+    conclusion = worker.post("/api/posts", {"type": "conclusion", "title": "Clamp p", "refs": [finding]})["id"]
+    inbox = admin.get("/api/inbox", tier="admin")
+    assert [(item["kind"], item["post"]) for item in inbox] == [("conclusion", conclusion)]
+    with pytest.raises(HubError, match="needs a reason"):
+        admin.post("/api/decide", {"posts": [conclusion], "verdict": "accepted", "reason": " "})
+    decision = admin.post("/api/decide", {"posts": [conclusion], "verdict": "accepted", "reason": "Verified"})
+    assert admin.get(f"/api/posts/{conclusion}")["verdict"] == "accepted"
+    thread = admin.get(f"/api/threads/{conclusion}")
+    assert [post["id"] for post in thread] == [conclusion, *decision["decisions"]]
+    assert thread[1]["type"] == "decision"
+    assert admin.get("/api/log")[0]["kind"] == "accept"
+    assert admin.get("/api/inbox", tier="admin") == []
+    with pytest.raises(HubError, match="is not a conclusion"):
+        admin.post("/api/decide", {"posts": [finding], "verdict": "rejected", "reason": "no"})
+
+
+def test_powers_are_checked_on_every_call(running):
+    hub, admin, directory = running
+    worker = member(hub, admin)
+    viewer = HubClient(admin.port, (directory / "viewer.token").read_text())
+    for client, path, data, message in [
+        (worker, "/api/posts", {"type": "goal", "title": "Mine now"}, "may post action"),
+        (worker, "/api/tasks", {"title": "Do it"}, "may not create task"),
+        (worker, "/api/decide", {"posts": [1], "verdict": "accepted", "reason": "x"}, "may not accept"),
+        (worker, "/api/stop", {}, "may not stop"),
+        (worker, "/api/messages", {"to": "all", "body": "hi"}, "may not nudge"),
+        (viewer, "/api/posts", {"type": "finding", "title": "x"}, "may not post"),
+        (HubClient(admin.port, "wrong"), "/api/posts", {}, "Unknown or expired token"),
+    ]:
+        with pytest.raises(HubError, match=message):
+            client.post(path, data)
+    with pytest.raises(HubError, match="Only the Admin reads its inbox"):
+        worker.get("/api/inbox")
+    staff = member(hub, admin, "dispatcher", "staff")
+    task = staff.post("/api/tasks", {"title": "Find the NaN", "to": "worker-1"})["id"]
+    assert admin.get("/api/tasks")[0] == {
+        **admin.get("/api/tasks")[0],
+        "id": task,
+        "assignee": "worker-1",
+        "status": "assigned",
+    }
+
+
+def test_blockers_and_mentions_go_to_the_inbox(running):
+    hub, admin, _ = running
+    worker = member(hub, admin)
+    worker.post("/api/posts", {"type": "blocker", "title": "No GPU free"})
+    worker.post("/api/posts", {"type": "question", "title": "Which loss?", "body": "@admin, the focal one?"})
+    worker.post("/api/posts", {"type": "question", "title": "To the scribe", "body": "mail@admin.example"})
+    assert [(item["kind"], item["stakes"]) for item in admin.get("/api/inbox", tier="admin")] == [
+        ("blocker", 3),
+        ("mention", 2),
+    ]
+
+
+def test_probation_holds_posts_and_muting_silences(running):
+    hub, admin, _ = running
+    worker = member(hub, admin)
+    hub.board.set_status("worker-1", "probation")
+    held = worker.post("/api/posts", {"type": "finding", "title": "Held for approval"})["id"]
+    assert admin.get(f"/api/posts/{held}")["state"] == "pending"
+    with pytest.raises(HubError, match="No thread"):
+        worker.get(f"/api/threads/{held}")  # members do not see pending posts
+    assert admin.get(f"/api/threads/{held}")[0]["id"] == held
+    hub.board.set_status("worker-1", "muted")
+    with pytest.raises(HubError, match="is muted"):
+        worker.post("/api/posts", {"type": "finding", "title": "Silenced"})
+
+
+def test_the_caps_tell_the_admin_then_pause_the_swarm(running):
+    hub, admin, _ = running
+    hub.board.record_usage("admin", "opus", "admin", usd=0.85)
+    hub.check_caps()
+    hub.check_caps()  # told once
+    assert [item["kind"] for item in admin.get("/api/inbox", tier="admin")] == ["budget"]
+    assert admin.get("/api/state")["status"] == "running"
+    hub.board.record_usage("admin", "opus", "admin", usd=0.2)
+    hub.check_caps()
+    assert admin.get("/api/state")["status"] == "paused"
+    state = admin.post("/api/budget", {"budget_usd": 3.0})
+    assert (state["status"], state["budget_usd"]) == ("running", 3.0)
+
+
+def test_the_website_needs_a_token(running):
+    _, admin, directory = running
+    viewer = (directory / "viewer.token").read_text()
+    page = httpx.get(f"{admin.base}/", params={"token": viewer}, timeout=5)
+    assert page.status_code == 200
+    assert "{{" not in page.text
+    assert httpx.get(f"{admin.base}/", timeout=5).status_code == 403
+    assert httpx.get(f"{admin.base}/logo.png", params={"token": viewer}, timeout=5).content[:4] == b"\x89PNG"
+    assert httpx.get(f"{admin.base}/elsewhere", params={"token": viewer}, timeout=5).status_code == 404
+
+
+def test_stopping_archives_the_board_and_frees_the_lease(running, tmp_path):
+    hub, admin, directory = running
+    lease = hub.lease
+    assert lease is not None and lease.holder()["swarm"] == directory.name
+    admin.post("/api/stop", {"reason": "done"})
+    deadline = time.monotonic() + 10
+    while (directory / "hub.json").exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not (directory / "hub.json").exists()
+    assert lease.holder() is None
+    archive = hub.config.state_dir / "swarms" / f"{directory.name}.db"
+    assert archive.is_file()
+
+
+def test_the_commands_run_a_whole_swarm(swarm_config, capsys, monkeypatch):
+    monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: HostState(error="no ssh in tests"))
+    config = ["--config", str(swarm_config)]
+    assert cli.main(["start", "Find the NaN", *config]) == 0
+    out = capsys.readouterr().out
+    assert "goal pinned as post 1" in out
+    assert "Board: http://127.0.0.1:" in out
+    try:
+        assert cli.main(["start", "Another goal", *config]) == 1  # one swarm at a time
+        assert cli.main(["post", "finding", "log(0) in the loss", "--body", "p underflows", *config]) == 0
+        assert cli.main(["post", "conclusion", "Clamp p", "--reply-to", "2", *config]) == 0
+        assert cli.main(["task", "Check the clamp", "--priority", "1", *config]) == 0
+        capsys.readouterr()
+        assert cli.main(["read", "3", *config]) == 0
+        out = capsys.readouterr().out
+        assert "log(0) in the loss" in out and ">#3" in out
+        assert cli.main(["tasks", *config]) == 0
+        assert "Check the clamp" in capsys.readouterr().out
+        assert cli.main(["search", "underflow", *config]) == 0
+        assert "#2" in capsys.readouterr().out
+        assert cli.main(["wait", "--timeout", "0", *config]) == 3  # the Admin's own posts wait for nobody
+        assert cli.main(["accept", "3", "--reason", "Checked", *config]) == 0
+        assert cli.main(["status", *config]) == 0
+        assert "Find the NaN" in capsys.readouterr().out
+    finally:
+        assert cli.main(["stop", *config]) == 0
+    assert "stopped" in capsys.readouterr().out
+    assert cli.main(["status", *config]) == 1  # no swarm runs
