@@ -7,9 +7,9 @@ workstations. Read them fully before the first use.
 ## What it is
 
 `local-agent` gives a task to a model served on one of the F9 GPU pcs (today Qwen3.8-27B on f9pc12,
-f9pc13 and f9pc14). The model works on the task with tools, on the machine where you run the
-command: it reads, searches and edits files, and in `full` mode runs bash. When it is done it prints
-a final report.
+f9pc13, f9pc14, f9pc16, f9pc17 and f9pc18). The model works on the task with tools, on the machine
+where you run the command: it reads, searches and edits files, and in `full` mode runs bash. When it
+is done it prints a final report.
 
 - **It is free and private.** The model runs inside the institute, so code and data never leave the
   F9 network. That matters for unpublished analysis code and data.

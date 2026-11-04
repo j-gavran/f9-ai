@@ -35,6 +35,12 @@ hosts:
     ssh: f9pc13.ijs.si
   - name: pc14
     ssh: f9pc14.ijs.si
+  - name: pc16
+    ssh: f9pc16.ijs.si
+  - name: pc17
+    ssh: f9pc17.ijs.si
+  - name: pc18
+    ssh: f9pc18.ijs.si
 
 agent:
   mode: read                 # none, read, write or full

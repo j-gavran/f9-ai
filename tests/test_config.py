@@ -19,7 +19,7 @@ def write(tmp_path: Path, data: dict) -> Path:
 
 def test_repo_config_loads():
     config = load_config(DEFAULT_PATH)
-    assert [host.name for host in config.hosts] == ["pc12", "pc13", "pc14"]
+    assert [host.name for host in config.hosts] == ["pc12", "pc13", "pc14", "pc16", "pc17", "pc18"]
     command = config.hosts[0].server.command()
     assert command[:3] == [config.hosts[0].server.binary, "--model", config.hosts[0].server.model]
     assert '{"reasoning_effort":"high"}' in command  # JSON braces survive the placeholder filling

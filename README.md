@@ -12,7 +12,7 @@ The harness is not tied to one model. It talks to any OpenAI-compatible chat ser
 Today that is Qwen3.8-27B (Q4 GGUF) served by llama.cpp.
 
 ```text
-this machine                                 GPU pc (f9pc12, f9pc13, f9pc14)
+this machine                                 GPU pc (f9pc12 to f9pc18)
 local-agent  -- ssh: probe, start ------->   remote.py supervisor, in screen
              -- ssh tunnel: chat -------->   llama-server on 127.0.0.1:8080
 tools run here, on local files               binary and model read from /ceph
