@@ -54,7 +54,7 @@ def test_powers_are_checked_on_every_call(running):
     viewer = HubClient(admin.port, (directory / "viewer.token").read_text())
     for client, path, data, message in [
         (worker, "/api/posts", {"type": "goal", "title": "Mine now"}, "may post action"),
-        (worker, "/api/tasks", {"title": "Do it"}, "may not create task"),
+        (worker, "/api/tasks", {"title": "Do it"}, "Split only the task you work on"),
         (worker, "/api/decide", {"posts": [1], "verdict": "accepted", "reason": "x"}, "may not accept"),
         (worker, "/api/stop", {}, "may not stop"),
         (worker, "/api/messages", {"to": "all", "body": "hi"}, "may not nudge"),
@@ -195,6 +195,8 @@ def test_the_commands_run_a_whole_swarm(config_file, tmp_path, capsys, monkeypat
         assert "Roles you may hire" in capsys.readouterr().out
         assert cli.main(["hire", "worker", "--model", "m", "-n", "2", *config]) == 0
         assert "Hired worker-1, worker-2." in capsys.readouterr().out
+        assert cli.main(["leaderboard", *config]) == 0
+        assert "  1. worker-1       worker on m: score 0, 0 up 0 down, 0 posts" in capsys.readouterr().out
         assert cli.main(["retire", "worker-2", "--reason", "One is enough", *config]) == 0
         assert "Retired worker-2." in capsys.readouterr().out
         assert cli.main(["agents", *config]) == 0

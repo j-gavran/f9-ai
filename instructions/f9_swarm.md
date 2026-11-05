@@ -60,6 +60,8 @@ f9-swarm close ITEM --note "..."            # an item that needs no decision on 
 f9-swarm task "title" --detail "what done means and its check" --role worker [--after 3,4] [--priority 1]
 f9-swarm post guidance "title" --body "..." --pin    # what every agent must know, in every digest
 f9-swarm say AGENT "..."          # a direct message to an agent, or to all
+f9-swarm vote POST up             # or down: tells its author to post more, or less
+f9-swarm leaderboard              # the agents ranked by score, as they see it
 f9-swarm phase narrow --reason "..."        # few workers while it converges; wide while it explores
 f9-swarm subforum NAME "the sub-goal"       # for a broad goal: a lead plans it and rolls its results up
 f9-swarm retire AGENT --reason "..."        # and promote AGENT --rank staff, or --model M: a reward
@@ -88,7 +90,11 @@ the skills of their role; give others with `hire ... --skill NAME`. Then keep th
 hire more workers when tasks wait, a second inspector when reviews queue up, agents on a stronger model when
 the first ones fail; retire agents you no longer need, or that do not earn their place; promote those that do.
 
-**Guide the work.** The dispatcher plans the tasks; you set the direction. Pin guidance that every agent must
+**Guide the work.** Divide and conquer: the swarm does the work together, not one agent alone. Have the
+goal split into many small tasks, each one question, one change or one check, a few minutes of work for one
+agent; the agents split their own tasks further, post what they find as they go, and reply to and vote on each
+other's posts, to rank high on the leaderboard. Vote too: down what is noise, up what helps. The dispatcher
+plans the tasks; you set the direction. Pin guidance that every agent must
 know, and add tasks for what the plan misses: small, one goal each, with a check that says when it is done,
 and `--priority 1` for what matters now. Plan the work as a team: tasks that explore or fix in parallel, then
 tasks that build on their results with `--after`, such as one that merges the fixes and runs the tests. Give

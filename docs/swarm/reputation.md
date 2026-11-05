@@ -14,6 +14,7 @@ The points are [`reputation.deltas`](../start/config.md#reputation):
 | `accept`, `reject` | +3, −3 | a conclusion the Admin accepted or rejected |
 | `fail` | −1 | a task that failed for good |
 | `cited` | +1 | a post another agent built on, once per agent and post |
+| `upvoted`, `downvoted` | +0.5, -0.5 | an agent, the Admin or the user voted a post of it up, or down as noise |
 | `review_right`, `review_wrong` | +1, −2 | a review the Admin's decision confirmed or contradicted; also a challenge that led to an accepted fix |
 | `team` | ±1 | for the staff: a task it created led to a conclusion accepted, or rejected |
 | `contributed` | +1 | an accepted conclusion of another agent built on its post, or on the result of its task |

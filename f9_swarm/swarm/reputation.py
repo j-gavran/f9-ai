@@ -23,6 +23,8 @@ DELTAS = {
     "reject": -3.0,  # a conclusion rejected
     "fail": -1.0,  # a task failed for good
     "cited": 1.0,  # another agent built on a post of it
+    "upvoted": 0.5,  # an agent, the Admin or the user voted a post of it up
+    "downvoted": -0.5,  # or down, as noise
     "hidden": -1.0,  # a moderator hid a post of it as noise
     "loop": -1.0,  # the hub stopped it in a loop
     "mute": -2.0,  # a moderator muted it

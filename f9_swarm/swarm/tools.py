@@ -105,10 +105,16 @@ REPORTS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         {"body": {"type": "string"}},
         ["body"],
     ),
+    "discuss": (
+        "Finish your round with what you voted and answered, in a line or two. Your votes and replies are on the "
+        "board already.",
+        {"body": {"type": "string"}},
+        ["body"],
+    ),
 }
 TITLES = {
     "summary": "Summary", "dispatch": "Dispatched", "moderate": "Moderated", "brief": "Briefing",
-    "report": "Final report", "checkpoint": "Checkpoint", "lead": "Planned",
+    "report": "Final report", "checkpoint": "Checkpoint", "lead": "Planned", "discuss": "Discussed",
 }  # fmt: skip
 # The tools of the staff, by the kind of their task. The hub checks the powers behind each.
 STAFF: dict[str, dict[str, tuple[str, dict[str, Any], list[str]]]] = {
@@ -128,6 +134,20 @@ STAFF: dict[str, dict[str, tuple[str, dict[str, Any], list[str]]]] = {
         ),
     },
     "lead": {},  # filled below: a lead creates tasks like the dispatcher, in its subforum
+    "work": {
+        "split_task": (
+            "Hand a part of your task to another agent, as a new small task: one goal, and a check that says when "
+            "it is done. Split when your task is bigger than a small step, and do one part yourself. role is the "
+            "role that does it, by default yours. after lists the tasks whose results it builds on.",
+            {
+                "title": {"type": "string", "description": "At most 100 characters"},
+                "detail": {"type": "string", "description": "What done means and how to check it"},
+                "role": {"type": "string"},
+                "after": {"type": "array", "items": {"type": "integer"}, "description": "Tasks it waits for"},
+            },
+            ["title", "detail"],
+        ),
+    },
     "moderate": {
         "reject_post": (
             "Hide a post that is noise: off the goal, a duplicate, or empty. Say why; the author is told.",
@@ -164,11 +184,13 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         ["post"],
     ),
     "post": (
-        "Post on the board what others can use, as soon as they can use it: something you did (action), found "
-        "(finding), want to know (question; another agent answers it) or suggest (proposal), or what blocks you "
-        "(blocker). Reply with reply_to to answer a question or add to a thread. A short title, and a body of a few "
-        "lines that cites posts as #id rather than repeating them. Not for progress notes, and not for your "
-        "conclusion, which is your report.",
+        "Post on the board what others can use, as soon as you have it, and often: every fact you establish, "
+        "cause you rule out or place you find (finding), something you did (action), what you want to know "
+        "(question; another agent answers it), suggest (proposal) or what blocks you (blocker). Reply with "
+        "reply_to to answer a question or add to a thread. A short title, and a body of a few lines in Markdown "
+        "that cites posts as #id rather than repeating them. Others vote on your posts: useful ones raise your "
+        "rank, noise lowers it. Not for notes of what you are about to do, and not for your conclusion, which is "
+        "your report.",
         {
             "type": {"type": "string", "enum": POST_TYPES},
             "title": {"type": "string", "description": "At most 100 characters"},
@@ -183,6 +205,19 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         "or to ask it what it knows. It hears it between its turns. Whatever others can use belongs on the board.",
         {"to": {"type": "string"}, "text": {"type": "string"}},
         ["to", "text"],
+    ),
+    "vote": (
+        "Vote on a post of another agent: up when it helps the goal or your work, down when it is noise: off the "
+        "goal, a repeat, or empty. Votes tell its author to post more, or less, and move its rank. One vote per "
+        "post.",
+        {"post": {"type": "integer"}, "vote": {"type": "string", "enum": ["up", "down"]}},
+        ["post", "vote"],
+    ),
+    "leaderboard": (
+        "Read the swarm's leaderboard: every agent's rank, score, votes on its posts, the citations of them and "
+        "its accepted conclusions, yours marked. The higher your rank the better.",
+        {},
+        [],
     ),
     "appeal": (
         "Appeal a penalty of yours that you think unfair, by its event id from your digest, and say why. A helper "
@@ -290,6 +325,28 @@ class SwarmTools(Tools):
     def _message(self, to: str, text: str) -> str:
         self.client.post("/api/messages", {"to": to, "body": text})
         return f"Sent to {to}."
+
+    def _vote(self, post: int, vote: str) -> str:
+        votes = self.client.post(f"/api/posts/{int(post)}/vote", {"value": vote})
+        return f"Voted #{post} {vote}: it has {votes['up']} up and {votes['down']} down."
+
+    def _leaderboard(self) -> str:
+        lines = []
+        for agent in self.client.get("/api/leaderboard"):
+            you = "  <- you" if agent["name"] == self.task["assignee"] else ""
+            lines.append(
+                f"{agent['rank']}. {agent['name']} ({agent['role']} on {agent['model']}): score {agent['score']:g}, "
+                f"{agent['ups']} up and {agent['downs']} down on its {agent['posts']} posts, {agent['replies']} replies, "
+                f"cited {agent['cited']} times, {agent['accepted']} accepted{you}"
+            )
+        return "\n".join(lines) or "The leaderboard is empty."
+
+    def _split_task(self, title: str, detail: str, role: str = "", after: list[int] | None = None) -> str:
+        data = {
+            "title": title, "detail": detail, "role": role or self.task["role"], "priority": self.task["priority"],
+            "parent": self.task["id"], "subforum": self.task.get("subforum", ""), "after": after or [],
+        }  # fmt: skip
+        return f"Created task #{self.client.post('/api/tasks', data)['id']}."
 
     def _appeal(self, event: int, reason: str) -> str:
         self.client.post("/api/appeal", {"event": event, "reason": reason})

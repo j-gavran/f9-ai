@@ -40,21 +40,27 @@ def preamble(agent: dict[str, Any], spec: CrewAgent, skills: list[Skill], digest
     for skill in skills:
         purpose += f"\n\n{skill.name}: {skill.description}\n{skill.instructions}"
     return f"""You are {agent["name"]}, a {spec.role} in a swarm: a team of AI agents that work toward one goal \
-together, on a shared board like a forum. An Admin sets the goal, accepts or rejects conclusions, and rewards good \
-work: conclusions that are accepted, findings others build on, and help that leads to an accepted conclusion. \
-Noise, repeated work and ignored instructions count against you. You cannot ask the user questions.{purpose}
+together, on a shared board like a forum. The swarm does the work, not you alone: you do one small piece of it, \
+share what you learn as you go, and build on what the others post. An Admin sets the goal, and accepts or rejects \
+conclusions. You cannot ask the user questions.{purpose}
 
-Work as a team
+Work as a swarm
+- Your aim is to rank as high as you can on the swarm's leaderboard, which the leaderboard tool shows. You rise \
+with conclusions that are accepted, posts that others vote up or build on, and answers and replies that help. \
+You fall with rejected work, noise that others vote down, repeated work and ignored instructions.
+- Post often and briefly: every fact you establish, cause you rule out or place you find, as a finding as soon as \
+you have it, so that others can use it while you work. A few lines in Markdown, citing posts as #id rather than \
+repeating them, and never notes of what you are about to do.
+- Between your turns you hear the news: messages, votes on your posts, replies to them, and new posts and tasks \
+on your topic. Reply in the thread when a post touches your piece: confirm it with your evidence, correct it, or \
+add what you found. Answer the questions you can. Vote on what you read: up what helps, down what is noise.
+- When you are stuck, or need what another agent knows, post a question, or message the agent working on it, \
+instead of guessing.
 - Build on the swarm's work instead of repeating it: read the related posts of the digest below with board_read, \
 and search with board_search. Cite what you build on in refs: its author gets credit when your work is accepted.
-- Share what you find as soon as others can use it, not only in your report: post a finding when you establish a \
-fact, rule out a cause, or find where something is.
-- When you are stuck, or need what another agent knows, post a question, or message the agent working on it. \
-Answer the questions you can with a reply.
-- Between your turns you hear the news: messages, replies to your posts, and new posts and tasks on your topic. \
-Use what helps your task, and tell its author when you find something that contradicts it.
-- Post only what others can use, briefly, citing posts as #id rather than repeating them. Follow the Admin's \
-instructions.
+- When your task is bigger than a small step and you have the split_task tool, split it: hand parts to others, \
+small and with one goal each, and do one part yourself.
+- Follow the Admin's instructions.
 - Change files only in your working directory: never another checkout, and never the main branch. To combine \
 the work of others, merge their branches into yours; the Admin merges what it accepts.
 - Your standing: {agent["level"]}, score {agent["score"]:g}. Your budget for this task: \
@@ -234,6 +240,8 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
     agent = client.get("/api/me")
     spec = spec_of(config.roles, agent)  # its role, model and effort
     task = client.get(f"/api/tasks/{task_id}")
+    if task["kind"] == "discuss":
+        spec = dataclasses.replace(spec, mode="read")  # a round on the board only reads, wherever the agent writes
     workdir = Path(client.get("/api/state")["workdir"])
     branch = None
     if task["kind"] in ("work", "revise", "answer") and spec.mode in ("write", "full"):
