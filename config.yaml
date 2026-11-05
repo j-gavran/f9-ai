@@ -12,6 +12,8 @@ server:
   poll_interval: 10          # seconds between the supervisor's checks
   yield_to_others: true      # stop an idle server as soon as someone else's job uses the GPU
   max_gpu_used_mib: 1000     # memory a GPU may have in use (the desktop) and still count as free
+  others_max_mib: 500        # memory other users' jobs may take on a GPU, together, with a server still starting
+                             # and running next to them; a server gives the GPU up when they take more
   python: python3            # runs the supervisor on the host, standard library only
   remote_dir: /tmp/f9-swarm-{user}   # supervisor script, state and server logs on each host
 

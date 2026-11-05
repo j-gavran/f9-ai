@@ -353,12 +353,24 @@ def _watch(process: subprocess.Popen[bytes], settings: dict[str, Any], server: d
         if idle > float(server["idle_timeout"]):
             return f"idle for {idle:.0f} s"
         if server["yield_to_others"]:
-            others = []
-            for found in gpu_state(settings["binary"])[1]:
-                if found["pid"] != process.pid and not found["swarm"]:
-                    others.append(f"{found['user']} (pid {found['pid']}, {found['name']})")
+            others = crowding(gpu_state(settings["binary"])[1], process.pid, int(server["others_max_mib"]))
             if others:
                 return f"yielding the GPU to {', '.join(others)}"
+
+
+def crowding(processes: list[dict[str, Any]], own: int, limit: int) -> list[str]:
+    """Return the jobs of others that a server gives the GPU up for: all of them, when together they take more
+    than `limit` MiB of GPU memory, or one takes an amount the driver does not report; else none.
+    """
+    others = []
+    used = 0
+    unknown = False
+    for found in processes:
+        if found["pid"] != own and not found["swarm"]:
+            others.append(f"{found['user']} (pid {found['pid']}, {found['name']}, {found['used_mib']} MiB)")
+            used += found["used_mib"]
+            unknown = unknown or found["used_mib"] == 0
+    return others if unknown or used > limit else []
 
 
 def supervise(settings: dict[str, Any]) -> int:

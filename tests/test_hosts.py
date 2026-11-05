@@ -18,11 +18,13 @@ from f9_swarm.compute.hosts import (
     STARTING,
     GpuInfo,
     GpuProcess,
+    Host,
     HostState,
     LocalModel,
     ServerState,
     SlotState,
 )
+from f9_swarm.config import load_config
 
 FAKE_SERVER = Path(__file__).with_name("fake_server.py")
 BINARY = "/ceph/llama.cpp/llama-server"
@@ -93,6 +95,21 @@ def state(used: int = 15, servers: dict | None = None, processes: list | None = 
             None,
             "GPU busy, 900/24564 MiB used by anja (python, 900 MiB)",
         ),
+        (
+            state(used=409, processes=[GpuProcess(7, 386, "python", "anja")], others_max_mib=500),
+            STARTABLE,
+            "servers stopped, GPU free enough (409/24564 MiB used, by anja (python, 386 MiB))",
+        ),
+        (
+            state(used=900, processes=[GpuProcess(7, 900, "python", "anja")], others_max_mib=500),
+            None,
+            "GPU busy, 900/24564 MiB used by anja (python, 900 MiB)",
+        ),
+        (
+            state(used=400, processes=[GpuProcess(7, 0, "python", "anja")], others_max_mib=500),
+            None,
+            "GPU busy, 400/24564 MiB used by anja (python, 0 MiB)",
+        ),  # the driver does not say how much: it could be anything
         (state(servers={"m": ServerState(missing=["/ceph/m.gguf"])}), None, "m missing /ceph/m.gguf"),
         (state(gpu_error="nvidia-smi failed: no GPU"), None, "nvidia-smi failed: no GPU"),
         (HostState(error="ssh failed"), None, "unreachable: ssh failed"),
@@ -114,6 +131,19 @@ def test_a_small_model_shares_the_gpu_with_another_swarm_server():
     assert full.rank(SMALL, 1000) is None
     someone = state(used=3000, servers={"small": ServerState()}, processes=[GpuProcess(8, 3000, "python", "anja")])
     assert someone.rank(SMALL, 1000) is None  # room enough, but someone else is using the GPU
+
+
+def test_a_server_gives_the_gpu_up_when_the_jobs_of_others_grow_past_the_limit():
+    mine = {"pid": 1, "used_mib": 23000, "name": BINARY, "user": "me", "swarm": True}
+    notebook = {"pid": 2, "used_mib": 386, "name": "python", "user": "anja", "swarm": False}
+    assert remote.crowding([mine, notebook], 1, 500) == []  # an idle notebook: the server stays
+    training = {**notebook, "pid": 3, "used_mib": 200}
+    assert remote.crowding([mine, notebook, training], 1, 500) == [
+        "anja (pid 2, python, 386 MiB)",
+        "anja (pid 3, python, 200 MiB)",
+    ]  # together they take more
+    assert remote.crowding([mine, {**notebook, "used_mib": 0}], 1, 500) == ["anja (pid 2, python, 0 MiB)"]
+    assert remote.crowding([mine], 1, 500) == []
 
 
 def test_a_port_serving_another_model_is_not_usable():
@@ -149,6 +179,7 @@ def fake_settings(tmp_path: Path, port: int, delay: str = "0", idle_timeout: flo
         "idle_timeout": idle_timeout,
         "poll_interval": 0.2,
         "yield_to_others": False,
+        "others_max_mib": 500,
         "paths": paths or [],
     }
     return {"remote_dir": str(tmp_path / "remote"), "binary": BINARY, "servers": [server]}
@@ -353,3 +384,12 @@ def test_chat_template_kwargs_fill_in_the_effort():
     )
     assert model.chat_template_kwargs("medium") == {"effort": "medium", "think": True}
     assert model.chat_template_kwargs(None) == {"think": True}
+
+
+def test_the_limit_on_the_jobs_of_others_reaches_the_probe_and_the_supervisor(config_file, monkeypatch):
+    config = load_config(config_file(server={"binary": "/opt/llama-server", "others_max_mib": 300}))
+    host = config.make_hosts()[0]
+    probed = {"servers": {}, "gpus": [], "processes": [], "logged_in": [], "gpu_error": None}
+    monkeypatch.setattr(Host, "remote", lambda self, command, servers: json.dumps(probed))
+    assert host.probe().others_max_mib == 300  # what the start of a server goes by
+    assert host.servers["m"].settings()["others_max_mib"] == 300  # what its supervisor goes by
