@@ -111,7 +111,14 @@ def test_a_task_waits_for_the_tasks_it_builds_on_and_starts_with_their_results(t
     assert "Your task builds on the results of these tasks; read them with board_read:" in digest
     assert f"- task #{fix} review: #" in digest and "[conclusion] Clamped p in the focal loss (by worker-1)" in digest
     assert f"- task #{check} failed: #" in digest and f"Could not finish #{check}: The scheduler is constant" in digest
+    assert team.board.teamwork()["building_on_others"] == 0  # not until it reports
+    finish(team, merge, title="Merged the fix")
     assert team.board.teamwork()["building_on_others"] == 1
+    alone = team.board.get_task(merge)["assignee"]
+    again = team.add_task(ADMIN, {"title": "Merge again", "role": "worker", "to": alone, "after": [merge]})
+    team.crew.schedule()
+    finish(team, again, title="Merged it again")
+    assert team.board.teamwork()["building_on_others"] == 1  # on its own result only
 
 
 def test_the_staff_and_the_admin_create_tasks_that_wait_for_others(team):
