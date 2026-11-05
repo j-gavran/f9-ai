@@ -29,6 +29,7 @@ from f9_swarm.swarm.board import ADMIN_TYPES, MEMBER_TYPES, STAFF_TYPES, Board, 
 from f9_swarm.swarm.crew import Crew
 from f9_swarm.swarm.helpers import HelperDesk
 from f9_swarm.swarm.lease import LeaseTaken
+from f9_swarm.swarm.lifecycle import files_of
 from f9_swarm.swarm.member import remove_worktrees
 from f9_swarm.swarm.powers import Actor, Forbidden, PowersConfig
 from f9_swarm.swarm.records import Records
@@ -440,6 +441,9 @@ class Hub:
         if model:
             if model not in self.config.models:
                 raise BoardError(f"There is no model {model}.")
+            specialist = self.config.specialists.get(spec.role)
+            if specialist is not None and model not in specialist.models:
+                raise BoardError(f"A {spec.role} works on {', '.join(specialist.models)}, not on {model}.")
             offer = self.crew.offer(model, effort)
             # An agent that has a place on that entry of the crew's models already keeps it.
             placed = spec.model == offer.model and offer.effort in (None, spec.effort)
@@ -887,10 +891,14 @@ def _route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str]
             return hub.crew.report(actor, data, hub.post)
         if parts == ["agents"]:
             hub.powers.check(actor, "hire")
+            skills = data.get("skills") or []
+            if not isinstance(skills, list):
+                raise BoardError(f"skills must be a list of skill names, not {skills!r}.")
             names = hub.crew.hire(
                 actor.name, str(data.get("role") or ""), str(data.get("model") or ""),
                 str(data["effort"]) if data.get("effort") else None, _int(data.get("count", 1), "count"),
                 str(data.get("name") or ""), str(data.get("like") or ""), str(data.get("prompt") or ""),
+                [str(skill) for skill in skills],
             )  # fmt: skip
             return {"agents": names}
         if len(parts) == 3 and parts[0] == "posts" and parts[2] in ("reject", "lock"):
@@ -1038,8 +1046,7 @@ def main(argv: list[str]) -> int:
     setup_logging(logging.INFO)
     directory = Path(argv[0])
     path = config_path(argv[1] if len(argv) > 1 else None)
-    crew = directory / "crew.yaml"
-    hub = Hub(load_config(path, crew if crew.is_file() else None), directory, path.resolve())
+    hub = Hub(load_config(path, files_of(directory)), directory, path.resolve())
     _stop_on_signal(hub)
     try:
         hub.run()

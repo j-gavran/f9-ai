@@ -45,8 +45,11 @@ scribe for summaries and the final report. A long or busy swarm also needs a cle
 Without a dispatcher you add the tasks; without a reviewer conclusions come to you unreviewed; without a scribe \
 nothing is summarized and no report is drafted.
 - Pick the effort for the work: low for quick and routine tasks, high for hard ones.
-- For a special job, make a role of its own: hire it with like, a role of the crew tool, and a prompt that says \
-what it is for. Tasks that name it go to its agents alone.
+- For a job a specialist of the crew tool knows, hire the specialist by its name, on one of its models. For a \
+special job none knows, make a role of its own: hire it with like, a role of the crew tool, and a prompt that says \
+what it is for. Tasks that name a specialist or a role you made go to its agents alone.
+- Agents get the skills the crew tool lists for their role. Give an agent other skills with skills when you hire \
+it, where its job needs the know-how.
 - Hire more agents as the work grows, and retire those you no longer need, or that do not earn their place.
 
 How to decide
@@ -137,21 +140,27 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         [],
     ),
     "crew": (
-        "List the roles you may hire, the models you may hire agents on with what they cost, and your agents.",
+        "List the roles and specialists you may hire, the skills you may give, the models you may hire agents on "
+        "with what they cost, and your agents.",
         {},
         [],
     ),
     "hire": (
-        "Hire agents of a role on a model. For a special job, make a new role: like an existing one, with a prompt "
-        "that says what it is for; tasks that name it go to its agents alone.",
+        "Hire agents of a role or a specialist on a model. For a special job, make a new role: like an existing "
+        "one, with a prompt that says what it is for; tasks that name it go to its agents alone.",
         {
-            "role": {"type": "string", "description": "A role of the crew tool, or a new one"},
+            "role": {"type": "string", "description": "A role or specialist of the crew tool, or a new role"},
             "model": {"type": "string", "description": "A model of the crew tool"},
             "effort": {"type": "string", "description": "low, medium or high, up to max on Claude; else the model's"},
             "count": {"type": "integer", "description": "How many agents, named after the role (default 1)"},
             "name": {"type": "string", "description": "The name of a single agent"},
             "like": {"type": "string", "description": "For a new role: the role whose kind, tools and budgets it has"},
             "prompt": {"type": "string", "description": "For a new role: what its agents are for"},
+            "skills": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Skills of the crew tool to give them, besides those of their role",
+            },
         },
         ["role", "model"],
     ),
@@ -333,7 +342,15 @@ class AdminTools:
         return str(self.client.get("/api/crew")["text"])
 
     def _hire(
-        self, role: str, model: str, effort: str = "", count: int = 1, name: str = "", like: str = "", prompt: str = ""
+        self,
+        role: str,
+        model: str,
+        effort: str = "",
+        count: int = 1,
+        name: str = "",
+        like: str = "",
+        prompt: str = "",
+        skills: list[str] | None = None,
     ) -> str:
         data = {
             "role": role,
@@ -343,6 +360,7 @@ class AdminTools:
             "name": name,
             "like": like,
             "prompt": prompt,
+            "skills": skills or [],
         }
         return f"Hired {', '.join(self.client.post('/api/agents', data)['agents'])}."
 

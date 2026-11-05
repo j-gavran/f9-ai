@@ -24,16 +24,21 @@ from f9_swarm.config import Config, load_config
 from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm.board import LONG
 from f9_swarm.swarm.client import HubClient
-from f9_swarm.swarm.roles import CrewAgent, spec_of
+from f9_swarm.swarm.lifecycle import files_of
+from f9_swarm.swarm.roles import CrewAgent, Skill, spec_of
 from f9_swarm.swarm.tools import SPECS, TITLES, SwarmTools, render
 
 FINISHING = """Finish with the report tool (on Claude Code: mcp__swarm__report), then reply with one line and no \
 tool call. A report that is not true costs you: never claim you ran, tested or checked something you did not."""
 
 
-def preamble(agent: dict[str, Any], spec: CrewAgent, digest: str) -> str:
-    """Return who the agent is in the swarm, the rules of the board, and the digest it starts from."""
+def preamble(agent: dict[str, Any], spec: CrewAgent, skills: list[Skill], digest: str) -> str:
+    """Return who the agent is in the swarm, with its skills, the rules of the board, and the digest it starts from."""
     purpose = f"\n\n{spec.prompt}" if spec.prompt else ""
+    if skills:
+        purpose += "\n\nYour skills"
+    for skill in skills:
+        purpose += f"\n\n{skill.name}: {skill.description}\n{skill.instructions}"
     return f"""You are {agent["name"]}, a {spec.role} in a swarm: a team of AI agents that work toward one goal \
 together, on a shared board like a forum. An Admin sets the goal, accepts or rejects conclusions, and rewards good \
 work: conclusions that are accepted, findings others build on, and help that leads to an accepted conclusion. \
@@ -244,7 +249,10 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
         if tree is not None and tree.is_dir():
             workdir = tree
     digest = client.get("/api/digest", task=task_id)["text"]
-    prompt = system_prompt(workdir, spec.mode, preamble(agent, spec, digest), FINISHING)
+    skills = []
+    for name in agent["skills"]:
+        skills.append(config.skills[name])
+    prompt = system_prompt(workdir, spec.mode, preamble(agent, spec, skills, digest), FINISHING)
     store = RunStore(directory / "runs")
     run = Run.new(task_text(client, task), spec.mode, workdir, prompt)
     run.client = socket.gethostname()
@@ -300,8 +308,7 @@ def main(argv: list[str]) -> int:
     """Run one task: `argv` is the swarm directory, the task, the model and the config file."""
     setup_logging(logging.INFO)
     directory, task_id, model_name, config_file = Path(argv[0]), int(argv[1]), argv[2], Path(argv[3])
-    crew = directory / "crew.yaml"
-    config = load_config(config_file, crew if crew.is_file() else None)  # the crew of this swarm
+    config = load_config(config_file, files_of(directory))  # the crew, specialists and skills of this swarm
     port = int(json.loads((directory / "hub.json").read_text())["port"])
     client = HubClient(port, os.environ["F9_SWARM_TOKEN"])
     return work(config, directory, client, task_id, model_name)

@@ -302,9 +302,12 @@ roles:
       You work on the goal: investigate, change code and run checks. Your conclusion states what you found or
       changed, and the evidence: what you ran and what it showed.
 
-# The models of the Admin, of the helpers and of the crew are in their own file, the crew file. `f9-swarm start
-# --crew` takes another.
+# The models of the Admin, of the helpers and of the crew are in their own file, the crew file; the specialists
+# the Admin may hire by name, and the skills of the agents, in theirs. Each path is relative to this file, and
+# `f9-swarm start --crew`, `--specialists` and `--skills` take others.
 crew: crew.yaml
+specialists: specialists.yaml
+skills: skills.yaml
 
 # Reputation: how outcomes move an agent's score in a session, what its level gives or costs it, and how the
 # helpers check the local agents. Every change is an event of the moderation log, with its reason.

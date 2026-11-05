@@ -1,0 +1,35 @@
+# The skills of a swarm: know-how that goes into the instructions of the agents that have it. Each says what it is
+# for, in a line the Admin reads, the instructions themselves, and `agents`: the roles of config.yaml and the
+# specialists whose agents have it. The Admin may give a skill to any agent it hires, too. Keep a skill short: it
+# goes into the prompt of every agent that has it. `f9-swarm start` takes this file, or the one you pass with
+# `--skills`, and the swarm keeps a copy.
+
+pytest:
+  description: Run Python tests, narrowest first, and write a test that fails before a fix.
+  agents: [tester]
+  instructions: |
+    Find how the project runs its tests: with a uv.lock, `uv run pytest -q`; else `python3 -m pytest -q`.
+    Run the narrowest test first, such as `pytest -q tests/test_x.py::test_name`, then the whole suite.
+    A test for a bug must fail before the fix and pass after it: run it both ways and report both results.
+    Keep a test small: one behaviour, plain asserts, no network and no GPU.
+
+torch-nan:
+  description: Find where a PyTorch loss or gradient turns NaN or infinite.
+  agents: [ml-engineer]
+  instructions: |
+    Reproduce on a small batch with a fixed seed (`torch.manual_seed`), on the CPU if the GPU is busy.
+    `torch.autograd.set_detect_anomaly(True)` names the operation whose backward made the NaN.
+    Check `torch.isfinite(x).all()` after each step of the forward pass, the inputs first.
+    The usual causes: the log or a division of zero (clamp, or add an epsilon), an exp that overflows (use
+    logsumexp, or the loss in log space), a learning rate too high, and float16 overflow (keep the loss in float32).
+
+physics-checks:
+  description: Sanity checks of physics numbers, units, normalizations and statistics.
+  agents: [physicist]
+  instructions: |
+    Check the units of every input and result, and convert explicitly: a cross section in pb is 1000 times as
+    many fb.
+    Expected events are cross section times integrated luminosity times efficiency: recompute them.
+    A simulated sample is normalized with the sum of its generator weights, not its number of events.
+    A fit result needs its uncertainty, and a pull beyond 3 sigma needs an explanation.
+    Report each check with the numbers you used, so that others can rerun it.

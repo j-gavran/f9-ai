@@ -230,7 +230,7 @@ def test_an_accepted_conclusion_credits_those_it_built_on(team):
 
 def test_the_preamble_asks_for_teamwork(team):
     actor = {**team.board.actor("worker-1"), "level": "normal", "factor": 1.0}
-    text = member.preamble(actor, spec_of(team.config.roles, actor), "Digest")
+    text = member.preamble(actor, spec_of(team.config.roles, actor), [], "Digest")
     assert "Work as a team" in text and "Share what you find as soon as others can use it" in text
     assert "You work alone" not in text
     assert "never another checkout, and never the main branch" in text

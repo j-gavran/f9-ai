@@ -19,6 +19,9 @@ from f9_swarm.swarm.roles import RESERVED
 
 HUB_START_TIMEOUT = 30.0  # seconds for the hub to bind its port
 ADMIN_MODES = ("headless", "manual")
+# The files a swarm keeps a copy of, as NAME.yaml in its directory: the models of its crew, the specialists the
+# Admin may hire, and the skills of the agents. Skills come last, since they name specialists.
+SWARM_FILES = ("crew", "specialists", "skills")
 
 
 @dataclass
@@ -118,13 +121,14 @@ def create(
     workdir: Path,
     budget_usd: float,
     budget_gpu_hours: float,
-    crew: Path | None = None,
+    files: dict[str, Path] | None = None,
     admin_mode: str | None = None,
     claude_only: bool = False,
 ) -> Path:
     """Make the directory and the board of a new swarm, with the Admin's and the viewer's tokens, and return it.
 
-    A copy of the crew file goes into the directory: the swarm keeps the models of its crew while the file changes.
+    A copy of each of `files`, its crew, specialists and skills files, goes into the directory: the swarm keeps them
+    while the files change.
     """
     admin_mode = admin_mode or settings.admin_mode
     if admin_mode not in ADMIN_MODES:
@@ -156,9 +160,19 @@ def create(
         token_file.chmod(0o600)
     finally:
         board.close()
-    if crew is not None:
-        shutil.copyfile(crew, directory / "crew.yaml")
+    for name, file in (files or {}).items():
+        shutil.copyfile(file, directory / f"{name}.yaml")
     return directory
+
+
+def files_of(directory: Path) -> dict[str, Path]:
+    """Return the copies of the crew, specialists and skills files that the swarm in `directory` keeps."""
+    found = {}
+    for name in SWARM_FILES:
+        copy = directory / f"{name}.yaml"
+        if copy.is_file():
+            found[name] = copy
+    return found
 
 
 def current(settings: SwarmConfig) -> Path | None:

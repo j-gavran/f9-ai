@@ -79,6 +79,40 @@ def test_the_crew_file_offers_every_local_model_unless_an_entry_names_it(config_
     assert (config.crew.admin, config.crew.helper) == (None, None)
 
 
+def test_the_specialists_and_the_skills_files_say_whom_the_admin_may_hire_and_what_agents_know(config_file):
+    roles = {"worker": {}, "reviewer": {"kind": "review"}}
+    specialists = {
+        "numerics": {
+            "description": "Knows floating point:\n traces where a loss turns NaN.",
+            "models": ["claude", "local"],
+        },
+        "auditor": {"description": "Audits the numbers.", "like": "reviewer", "models": ["small", "small"]},
+    }
+    skills = {
+        "kahan": {"description": "Sum floats exactly.", "instructions": "Use math.fsum.\n", "agents": ["numerics"]}
+    }
+    config = load_config(config_file(roles=roles, specialists=specialists, skills=skills))
+    numerics, auditor = config.specialists["numerics"], config.specialists["auditor"]
+    assert (numerics.like, numerics.models) == ("worker", ["claude", "m", "small"])  # local: every local chat model
+    assert numerics.description == "Knows floating point: traces where a loss turns NaN."
+    assert (auditor.like, auditor.models) == ("reviewer", ["small"])
+    assert (config.skills["kahan"].agents, config.skills["kahan"].instructions) == (["numerics"], "Use math.fsum.")
+    assert list(config.files) == ["crew", "specialists", "skills"]
+
+
+def test_other_swarm_files_replace_those_of_the_config_and_a_bad_one_names_itself(config_file, tmp_path):
+    path = config_file(roles={"worker": {}}, specialists={"numerics": {"description": "Floats.", "models": ["m"]}})
+    other = tmp_path / "mine.yaml"
+    other.write_text("tester:\n  description: Writes tests.\n  models: [small]\n")
+    config = load_config(path, {"specialists": other})
+    assert (list(config.specialists), config.files["specialists"]) == (["tester"], other)
+    with pytest.raises(ValueError, match=r"The crew file .*nope.yaml does not exist"):
+        load_config(path, {"crew": tmp_path / "nope.yaml"})
+    other.write_text("tester: [unclosed\n")
+    with pytest.raises(ValueError, match=r"In the specialists file .*mine.yaml: while parsing"):
+        load_config(path, {"specialists": other})
+
+
 @pytest.mark.parametrize(
     ("change", "message"),
     [
@@ -93,7 +127,7 @@ def test_the_crew_file_offers_every_local_model_unless_an_entry_names_it(config_
         ({"roles": {"w": {"max_turns": 0}}}, "roles.w: max_turns, task_tokens and task_minutes must be positive"),
         ({"roles": {"all": {}}}, "Role name 'all' must be"),
         ({"roles": {"x y": {}}}, "Role name 'x y' must be"),
-        ({"crew": {"agents": []}}, r"Unknown key\(s\) agents at the top of the crew file"),
+        ({"crew": {"agents": []}}, r"In the crew file .*crew.yaml: Unknown key\(s\) agents at the top"),
         ({"crew": {"models": {"m": 1}}}, "models of the crew file must be a list"),
         ({"crew": {"models": ["nope"]}}, r"models\[0\] names nope, which is not in models"),
         ({"crew": {"models": [{"model": "m", "seats": 2}]}}, r"Unknown key\(s\) seats in models\[0\]"),
@@ -110,6 +144,53 @@ def test_the_crew_file_offers_every_local_model_unless_an_entry_names_it(config_
         ({"crew": {"admin": {"models": ["m"]}}}, "admin runs on Claude models only, and m is not one"),
         ({"crew": {"helper": {"models": []}}}, "models must be a non-empty list"),
         ({"crew": {"helper": {"models": ["claude"], "effort": "huge"}}}, "helper.effort 'huge' does not suit claude"),
+        (
+            {"roles": {"worker": {}}, "specialists": {"worker": {"description": "x", "models": ["m"]}}},
+            "Specialist worker has the name of a role of the config",
+        ),
+        (
+            {"roles": {"worker": {}}, "specialists": {"s": {"description": "x", "models": ["m"], "like": "boss"}}},
+            "s.like names boss, which is not a role of the config",
+        ),
+        (
+            {"roles": {"worker": {}}, "specialists": {"s": {"description": " ", "models": ["m"]}}},
+            "s needs a description",
+        ),
+        ({"roles": {"worker": {}}, "specialists": {"s": {"description": "x", "models": []}}}, "s needs models"),
+        ({"roles": {"worker": {}}, "specialists": {"s": {"description": "x"}}}, r"Invalid s: .*models"),
+        (
+            {"roles": {"worker": {}}, "specialists": {"s": {"description": "x", "models": ["nope"]}}},
+            "s.models names nope, which is not in models",
+        ),
+        (
+            {"roles": {"worker": {}}, "specialists": {"s": {"description": "x", "models": ["m"], "tools": "all"}}},
+            r"Unknown key\(s\) tools in s",
+        ),
+        (
+            {"roles": {"worker": {}}, "specialists": {"admin": {"description": "x", "models": ["m"]}}},
+            "Specialist name 'admin' must be",
+        ),
+        (
+            {
+                "models": models(small={"kind": "embedding"}),
+                "roles": {"worker": {}},
+                "specialists": {"s": {"description": "x", "models": ["small"]}},
+            },
+            "s.models names small, an embedding model",
+        ),
+        (
+            {"roles": {"worker": {}}, "skills": {"k": {"description": "x", "instructions": "y", "agents": ["boss"]}}},
+            "k.agents names boss, which is neither a role of the config nor a specialist",
+        ),
+        (
+            {"roles": {"worker": {}}, "skills": {"k": {"description": "x", "instructions": ""}}},
+            "Skill k needs a description and instructions",
+        ),
+        (
+            {"roles": {"worker": {}}, "skills": {"k": {"description": "x", "instructions": "y", "agents": "worker"}}},
+            "agents of skill k must be a list",
+        ),
+        ({"roles": {"worker": {}}, "skills": {"k y": {"description": "x", "instructions": "y"}}}, "Skill name 'k y'"),
         ({"agent": {"models": "m"}}, "agent.models must be a list"),
         ({"agent": {"models": ["claude"]}}, "agent.models names claude, which is not a local chat model"),
         ({"swarm": {"admin_mode": "auto"}}, "swarm.admin_mode 'auto' is not one of headless, manual"),

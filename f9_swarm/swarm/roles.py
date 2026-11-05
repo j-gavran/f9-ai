@@ -1,12 +1,14 @@
 """The roles of a swarm, the models its crew may run on, and the agents the Admin hires.
 
 A role of the config says what its agents do, with which powers and budgets per task. The crew file says which
-models the Admin and the helpers run on, and which the Admin may hire agents on. The Admin hires the crew for its
-goal: agents of a role on a model. For a special job it makes a role of its own, like one of the config.
+models the Admin and the helpers run on, and which the Admin may hire agents on. The specialists file holds roles
+for jobs that recur, each like a role of the config, and the skills file know-how for the agents of given roles.
+The Admin hires the crew for its goal: agents of a role or a specialist on a model, with skills. For a special job
+it makes a role of its own, like one of the config.
 """
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from f9_swarm.agents.tools import MODE_TOOLS
@@ -94,6 +96,52 @@ class CrewFile:
     admin: DeskModels | None
     helper: DeskModels | None
     models: list[CrewModel]
+
+
+@dataclass
+class Specialist:
+    """A specialist of the specialists file: a role for a job that recurs, which the Admin hires by its name."""
+
+    name: str
+    description: str  # what its agents can do: the Admin reads it to pick them, and they read it as their job
+    models: list[str]  # the models it may be hired on; `local` stands for every local chat model of the config
+    like: str = "worker"  # the role of the config whose kind, tools and budgets it has
+
+    def __post_init__(self) -> None:
+        self.name = str(self.name)
+        self.description = " ".join(str(self.description).split())
+        self.like = str(self.like)
+        if not NAME.match(self.name) or self.name in RESERVED:
+            raise ValueError(
+                f"Specialist name {self.name!r} must be letters, digits, - and _, and none of {', '.join(RESERVED)}."
+            )
+        if not self.description:
+            raise ValueError(f"Specialist {self.name} needs a description: what its agents can do.")
+        if not isinstance(self.models, list) or not self.models:
+            raise ValueError(f"Specialist {self.name} needs models: a list of the models it may be hired on.")
+        self.models = [str(model) for model in self.models]
+
+
+@dataclass
+class Skill:
+    """A skill of the skills file: know-how that goes into the instructions of the agents that have it."""
+
+    name: str
+    description: str  # what it is for, in a line: the Admin reads it to give the skill
+    instructions: str  # the know-how itself
+    agents: list[str] = field(default_factory=list)  # the roles and specialists whose agents have it
+
+    def __post_init__(self) -> None:
+        self.name = str(self.name)
+        self.description = " ".join(str(self.description).split())
+        self.instructions = str(self.instructions).strip()
+        if not NAME.match(self.name):
+            raise ValueError(f"Skill name {self.name!r} must be letters, digits, - and _.")
+        if not self.description or not self.instructions:
+            raise ValueError(f"Skill {self.name} needs a description and instructions.")
+        if not isinstance(self.agents, list):
+            raise ValueError(f"agents of skill {self.name} must be a list of roles and specialists.")
+        self.agents = [str(agent) for agent in self.agents]
 
 
 @dataclass

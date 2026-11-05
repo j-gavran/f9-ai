@@ -104,14 +104,19 @@ class Crew:
         """Return the roles the Admin made, by name: the role of the config each is like, and its own prompt."""
         made = {}
         for actor in self.board.actors():
-            if actor["spec"] and actor["role"] not in self.config.roles:
-                made[str(actor["role"])] = (str(actor["spec"]), str(actor["prompt"]))
+            role = str(actor["role"])
+            if actor["spec"] and role not in self.config.roles and role not in self.config.specialists:
+                made[role] = (str(actor["spec"]), str(actor["prompt"]))
         return made
 
     def base(self, role: str) -> Role | None:
-        """Return the role of the config that `role` is, or that the Admin made it like, or None."""
+        """Return the role of the config that `role` is, or that a specialist or a role the Admin made is like, or
+        None.
+        """
         if role in self.config.roles:
             return self.config.roles[role]
+        if role in self.config.specialists:
+            return self.config.roles[self.config.specialists[role].like]
         made = self.made_roles().get(role)
         return self.config.roles.get(made[0]) if made is not None else None
 
@@ -186,20 +191,28 @@ class Crew:
     def role_spec(self, role: str, like: str = "", prompt: str = "") -> tuple[str, str]:
         """Return the role of the config that `role` follows, and its own prompt.
 
-        `role` is a role of the config, a role the Admin made earlier, or a new one: made like role `like` of the
-        config, with `prompt`.
+        `role` is a role of the config, a specialist, a role the Admin made earlier, or a new one: made like role
+        `like` of the config, with `prompt`.
         """
         like = like.strip()
         prompt = prompt.strip()
         made = self.made_roles()
-        if role in self.config.roles or role in made:
-            spec, own = (role, "") if role in self.config.roles else made[role]
+        specialist = self.config.specialists.get(role)
+        if role in self.config.roles or specialist is not None or role in made:
+            if role in self.config.roles:
+                spec, own = role, ""
+            elif specialist is not None:
+                spec, own = specialist.like, specialist.description
+            else:
+                spec, own = made[role]
             if like not in ("", spec) or prompt not in ("", own):
                 raise BoardError(f"Role {role} exists already: hire it as it is, or make a role of another name.")
             return spec, own
         if like not in self.config.roles:
-            roles = ", ".join(self.config.roles) or "none"
-            raise BoardError(f"There is no role {role}: hire one of {roles}, or make {role} like one, with a prompt.")
+            known = ", ".join([*self.config.roles, *self.config.specialists]) or "none"
+            raise BoardError(
+                f"There is no role {role}: hire one of {known}, or make {role} like a role of the config, with a prompt."
+            )
         if not NAME.match(role) or role in RESERVED:
             raise BoardError(f"A new role needs a name of letters, digits, - and _, not {role!r}.")
         if not prompt:
@@ -216,17 +229,29 @@ class Crew:
         name: str = "",
         like: str = "",
         prompt: str = "",
+        skills: list[str] | None = None,
     ) -> list[str]:
         """Hire `count` agents of `role` on `model`, and return their names.
 
-        A new role is made like role `like` of the config, with `prompt` added to its instructions: a special job,
-        whose tasks go to its agents alone.
+        A specialist runs on its models only. A new role is made like role `like` of the config, with `prompt` added
+        to its instructions: a special job, whose tasks go to its agents alone. The agents have the skills of the
+        skills file for their role, and `skills` besides.
         """
         if count < 1:
             raise BoardError("Hire at least one agent.")
         if name and count > 1:
             raise BoardError("Hire a named agent alone; agents hired together are named after their role.")
         spec, own = self.role_spec(role, like, prompt)
+        specialist = self.config.specialists.get(role)
+        if specialist is not None and model not in specialist.models:
+            raise BoardError(f"A {role} works on {', '.join(specialist.models)}, not on {model}.")
+        for wanted in skills or []:
+            if wanted not in self.config.skills:
+                raise BoardError(f"There is no skill {wanted}: give one of {', '.join(self.config.skills) or 'none'}.")
+        has = []
+        for skill in self.config.skills.values():
+            if role in skill.agents or skill.name in (skills or []):
+                has.append(skill.name)
         effort = self.seat(model, effort, count)
         taken = set()
         for actor in self.board.actors():
@@ -242,20 +267,22 @@ class Crew:
             if f"{role}-{number}" not in taken:
                 names.append(f"{role}-{number}")
         at = f" at {effort} effort" if effort else ""
+        known = f", with skills {', '.join(has)}" if has else ""
         for new in names:
             self.board.add_actor(
-                new, self.config.roles[spec].rank, role=role, model=model, effort=effort, spec=spec, prompt=own
-            )
+                new, self.config.roles[spec].rank, role=role, model=model, effort=effort, spec=spec, prompt=own,
+                skills=has,
+            )  # fmt: skip
             self.reputation.start(new)
-            self.board.log("hire", by, new, f"Hired as {role} on {model}{at}.")
+            self.board.log("hire", by, new, f"Hired as {role} on {model}{at}{known}.")
         for item in self.board.inbox("admin"):
             if item["kind"] == "crew":
                 self.board.resolve(item["id"], f"hired {', '.join(names)}")
         return names
 
     def describe(self, roles: bool = True) -> str:
-        """Return the crew as the Admin reads it: the roles it may hire if `roles`, the models it may hire agents
-        on, and its agents with what they do now.
+        """Return the crew as the Admin reads it: the roles, specialists and skills it may hire and give if `roles`,
+        the models it may hire agents on, and its agents with what they do now.
         """
         lines = []
         if roles:
@@ -266,6 +293,25 @@ class Crew:
             for name, (like, prompt) in self.made_roles().items():
                 lines.append(f"- {name} (made like {like}): {' '.join(prompt.split())}")
             lines.append("")
+            if self.config.specialists:
+                offered = set()
+                for offer in self.offers():
+                    offered.add(offer.model)
+                lines.append("Specialists you may hire by name, for the jobs they know, on the models given:")
+                for specialist in self.config.specialists.values():
+                    on = []
+                    for allowed in specialist.models:
+                        if allowed in offered:
+                            on.append(allowed)
+                    where = f"on {', '.join(on)}" if on else "on none of the crew's models"
+                    lines.append(f"- {specialist.name} (like {specialist.like}; {where}): {specialist.description}")
+                lines.append("")
+            if self.config.skills:
+                lines.append("Skills, which agents get with their role, and which you may give the agents you hire:")
+                for skill in self.config.skills.values():
+                    has = f" (for {', '.join(skill.agents)})" if skill.agents else ""
+                    lines.append(f"- {skill.name}{has}: {skill.description}")
+                lines.append("")
         lines.append("Models you may hire agents on:")
         for offer in self.offers():
             model = self.config.models[offer.model]
@@ -298,8 +344,9 @@ class Crew:
             if found is not None:
                 doing = f"working on #{found['id']}, turn {found['turns']}, {found['tokens']} tokens: {found['title']}"
             status = f", {actor['status']}" if actor["status"] != "active" else ""
+            skills = f"; skills {', '.join(actor['skills'])}" if actor["skills"] else ""
             lines.append(
-                f"- {actor['name']}: {actor['role']} on {actor['model']}{effort}; {level}, score {actor['score']:g}{status}; {doing}"
+                f"- {actor['name']}: {actor['role']} on {actor['model']}{effort}{skills}; {level}, score {actor['score']:g}{status}; {doing}"
             )
         return "\n".join(lines)
 
@@ -312,8 +359,9 @@ class Crew:
 
     def role_for(self, task: dict[str, Any]) -> str | None:
         """Return the role that does `task`: the one it names, else the role that takes the hub's tasks of its kind."""
-        if task["role"] and (task["role"] in self.config.roles or task["role"] in self.made_roles()):
-            return str(task["role"])
+        role = str(task["role"])
+        if role and (role in self.config.roles or role in self.config.specialists or role in self.made_roles()):
+            return role
         return self.role_of_kind(task["kind"])
 
     def capacity(self, model: LocalModel) -> int:

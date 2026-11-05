@@ -1,0 +1,128 @@
+import json
+from pathlib import Path
+
+import pytest
+import yaml
+from test_crew import ROLES, add_task, make_swarm
+from test_teamwork import ADMIN, Direct
+
+from f9_swarm.cli import main as cli
+from f9_swarm.compute import hosts
+from f9_swarm.compute.hosts import HostState
+from f9_swarm.config import load_config
+from f9_swarm.swarm import lifecycle, member
+from f9_swarm.swarm.admin import AdminTools
+from f9_swarm.swarm.board import BoardError
+from f9_swarm.swarm.roles import spec_of
+
+SPECIALISTS = {
+    "numerics": {"description": "Knows floating point: traces where a loss turns NaN.", "models": ["claude"]},
+    "auditor": {"description": "Audits the numbers of a conclusion.", "like": "reviewer", "models": ["small", "m"]},
+}
+SKILLS = {
+    "kahan": {"description": "Sum floats exactly.", "instructions": "Use math.fsum.", "agents": ["numerics"]},
+    "bisect": {"description": "Find the commit that broke a test.", "instructions": "Use git bisect run.", "agents": ["worker"]},
+    "plots": {"description": "Plot with matplotlib.", "instructions": "Save PNG files; never call show()."},
+}  # fmt: skip
+
+
+@pytest.fixture
+def hub(config_file, tmp_path, monkeypatch):
+    """Return a hub with a worker, the specialists and the skills above."""
+    roster = {"worker": ("m", 1)}
+    hub = make_swarm(config_file, tmp_path, monkeypatch, ROLES, roster, specialists=SPECIALISTS, skills=SKILLS)
+    yield hub
+    hub.board.close()
+
+
+def test_the_admin_hires_a_specialist_by_name_on_its_models(hub):
+    with pytest.raises(BoardError, match="A numerics works on claude, not on m"):
+        hub.crew.hire("admin", "numerics", "m")
+    with pytest.raises(BoardError, match="Role numerics exists already"):
+        hub.crew.hire("admin", "numerics", "claude", like="worker", prompt="Another job")
+    assert hub.crew.hire("admin", "numerics", "claude") == ["numerics-1"]
+    spec = hub.crew.spec_of("numerics-1")
+    assert (spec.role, spec.kind, spec.mode) == ("numerics", "work", "read")  # like a worker, by default
+    assert spec.prompt.endswith("Knows floating point: traces where a loss turns NaN.")
+    assert hub.crew.made_roles() == {}  # a specialist is no role the Admin made
+    assert hub.crew.hire("admin", "auditor", "small") == ["auditor-1"]
+    assert hub.crew.spec_of("auditor-1").kind == "review"
+    special = add_task(hub, "Trace the NaN", role="numerics")
+    general = add_task(hub, "General work")
+    hub.crew.schedule()
+    assert hub.board.get_task(special)["assignee"] == "numerics-1"  # tasks that name it go to it alone
+    assert hub.board.get_task(general)["assignee"] == "worker-1"
+    with pytest.raises(BoardError, match="A numerics works on claude, not on m"):
+        hub.promote(ADMIN, "numerics-1", "Fast and right", None, "m")
+    text = hub.crew.describe()
+    assert "- numerics (like worker; on claude): Knows floating point: traces where a loss turns NaN." in text
+    assert "- auditor (like reviewer; on small, m): Audits the numbers of a conclusion." in text
+    # The Admin still makes up roles of its own, besides the specialists.
+    assert hub.crew.hire("admin", "tracer", "m", like="worker", prompt="Trace it.") == ["tracer-1"]
+    assert hub.crew.made_roles() == {"tracer": ("worker", "Trace it.")}
+
+
+def test_agents_have_the_skills_of_their_role_and_those_the_admin_gives(hub):
+    assert hub.board.actor("worker-1")["skills"] == ["bisect"]
+    with pytest.raises(BoardError, match="There is no skill dance: give one of kahan, bisect, plots"):
+        hub.crew.hire("admin", "worker", "m", skills=["dance"])
+    with pytest.raises(BoardError, match="skills must be a list of skill names"):
+        Direct(hub, ADMIN).post("/api/agents", {"role": "worker", "model": "m", "skills": "plots"})
+    hire = {"role": "numerics", "model": "claude", "skills": ["plots"]}
+    assert AdminTools(Direct(hub, ADMIN)).call("hire", json.dumps(hire)) == "Hired numerics-1."
+    assert hub.board.actor("numerics-1")["skills"] == ["kahan", "plots"]
+    assert hub.crew.hire("admin", "tracer", "m", like="worker", prompt="Trace it.", skills=["kahan"]) == ["tracer-1"]
+    assert hub.board.actor("tracer-1")["skills"] == ["kahan"]  # a role the Admin made has the skills it gives
+    text = hub.crew.describe()
+    assert "- kahan (for numerics): Sum floats exactly." in text and "- plots: Plot with matplotlib." in text
+    assert "- numerics-1: numerics on claude; skills kahan, plots;" in text
+    actor = {**hub.board.actor("numerics-1"), "level": "normal", "factor": 1.0}
+    skills = [hub.config.skills["kahan"], hub.config.skills["plots"]]
+    text = member.preamble(actor, spec_of(hub.config.roles, actor), skills, "Digest")
+    assert "\n\nYour skills\n\nkahan: Sum floats exactly.\nUse math.fsum.\n\nplots: Plot with matplotlib.\n" in text
+    assert "Your skills" not in member.preamble(actor, spec_of(hub.config.roles, actor), [], "Digest")
+
+
+def test_start_takes_the_crew_specialists_and_skills_files_by_path(config_file, tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: HostState(error="no ssh in tests"))
+    swarm = {"dir": str(tmp_path / "swarms"), "lease": str(tmp_path / "swarm.lease"), "refresh": 0.2}
+    path = config_file(roles={"worker": {}}, swarm=swarm)
+    config = ["--config", str(path)]
+    mine = tmp_path / "mine"
+    mine.mkdir()
+    (mine / "crew.yaml").write_text("models: [m]\n")
+    specialists = {"numerics": {"description": "Knows floating point.", "models": ["m"]}}
+    (mine / "specialists.yaml").write_text(yaml.safe_dump(specialists))
+    skills = {"kahan": {"description": "Sum floats exactly.", "instructions": "Use math.fsum.", "agents": ["numerics"]}}
+    (mine / "skills.yaml").write_text(yaml.safe_dump(skills))
+    with pytest.raises(SystemExit):
+        cli.main(["start", "Find the NaN", "--crew", str(mine / "nope.yaml"), *config])
+    error = capsys.readouterr().err
+    assert f"The crew file {mine / 'nope.yaml'} does not exist." in error and "Traceback" not in error
+    (mine / "bad.yaml").write_text("models: [nope]\n")
+    with pytest.raises(SystemExit):
+        cli.main(["start", "Find the NaN", "--crew", str(mine / "bad.yaml"), *config])
+    assert f"In the crew file {mine / 'bad.yaml'}: models[0] names nope" in capsys.readouterr().err
+    monkeypatch.chdir(mine)  # a relative path is relative to where the command runs
+    files = ["--crew", "crew.yaml", "--specialists", "specialists.yaml", "--skills", "skills.yaml"]
+    assert cli.main(["start", "Find the NaN", "--admin", "manual", *files, *config]) == 0
+    try:
+        directory = lifecycle.current(load_config(path).swarm)
+        assert isinstance(directory, Path)
+        for name in lifecycle.SWARM_FILES:
+            assert (directory / f"{name}.yaml").read_text() == (mine / f"{name}.yaml").read_text()
+        (mine / "specialists.yaml").write_text("{}\n")  # a later change of the file does not reach the swarm
+        capsys.readouterr()
+        assert cli.main(["agents", *config]) == 0
+        out = capsys.readouterr().out
+        assert "- numerics (like worker; on m): Knows floating point." in out
+        assert "- kahan (for numerics): Sum floats exactly." in out
+        assert "- claude" not in out  # the crew file given offers m alone
+        assert cli.main(["hire", "numerics", "--model", "m", *config]) == 0
+        assert "Hired numerics-1." in capsys.readouterr().out
+        assert cli.main(["hire", "worker", "--model", "m", "--skill", "kahan", *config]) == 0
+        assert cli.main(["agents", *config]) == 0
+        out = capsys.readouterr().out
+        assert "- numerics-1: numerics on m; skills kahan;" in out and "- worker-1: worker on m; skills kahan;" in out
+    finally:
+        assert cli.main(["stop", *config]) == 0
