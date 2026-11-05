@@ -5,9 +5,9 @@ the `<...>` parts. The session that starts the swarm is its Admin.
 
 The swarm works on one directory: code, an analysis, notes, anything its agents can read and run. Without a
 "Work on" line it takes the session's current directory. In a git repository every task works on its own
-branch, and at the end the Admin merges the accepted ones into one new branch for you to review. Your own
-branches stay as they are. Anywhere else the agents edit the files in place, so give it a copy if the
-originals matter.
+branch, and the hub merges the accepted ones into the swarm's integration branch, `swarm/<swarm>/integration`,
+for you to review. Your own branches stay as they are. Anywhere else the agents edit the files in place, so give
+it a copy if the originals matter.
 
 "Done when" matters most: the workers test against it, the inspector reviews against it, and the Admin stops
 on it. Make it something anyone can check, such as tests that pass, a fit that converges, or a question

@@ -1,0 +1,185 @@
+"""The swarm's git branches: a worktree and branch per task that writes, and the integration branch.
+
+Each task that writes works in a git worktree of its own, on the branch `swarm/<swarm>/t<task>-<agent>`, so that
+two agents never edit one file at once. The hub keeps the swarm's integration branch, `swarm/<swarm>/integration`:
+it starts at the commit of the user's checkout, and the work of every conclusion the Admin accepts is merged into
+it. New tasks start from it, and the agents that only read work in its worktree, so everyone builds on the
+accepted work. The user's own checkout and branches are never touched.
+"""
+
+import subprocess
+from pathlib import Path
+from typing import Any
+
+from f9_swarm.log import logger
+
+# Caches are left out of commits, also in a repository whose .gitignore does not exclude them.
+CACHES = [":(exclude,glob)**/__pycache__/**", ":(exclude,glob)**/*.pyc", ":(exclude,glob)**/.pytest_cache/**"]
+
+
+def git(path: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    """Run git in `path` and return the result, whatever its exit code."""
+    return subprocess.run(["git", "-C", str(path), *args], capture_output=True, text=True)
+
+
+def as_author(name: str) -> list[str]:
+    """Return the git options that make `name` the author of a commit."""
+    return ["-c", f"user.name={name}", "-c", f"user.email={name}@f9-swarm"]
+
+
+def is_repository(path: Path) -> bool:
+    """Return whether `path` is in a git work tree."""
+    found = git(path, "rev-parse", "--is-inside-work-tree")
+    return found.returncode == 0 and found.stdout.strip() == "true"
+
+
+def has_branch(path: Path, branch: str) -> bool:
+    """Return whether the repository of `path` has branch `branch`."""
+    return git(path, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}").returncode == 0
+
+
+def integration_branch(directory: Path) -> str:
+    """Return the integration branch of the swarm in `directory`."""
+    return f"swarm/{directory.name}/integration"
+
+
+def integration_tree(directory: Path) -> Path:
+    """Return where the worktree of the integration branch is, in which the agents that only read work."""
+    return directory / "worktrees" / "integration"
+
+
+def base_of(workdir: Path, directory: Path) -> str:
+    """Return what new work starts from: the integration branch, or without one, the commit of the checkout."""
+    branch = integration_branch(directory)
+    if has_branch(workdir, branch):
+        return branch
+    return git(workdir, "rev-parse", "HEAD").stdout.strip()
+
+
+def start_integration(workdir: Path, directory: Path) -> str | None:
+    """Make sure that the integration branch and its worktree exist, and return the branch; None outside git.
+
+    A new branch starts at the commit of the checkout at `workdir`; a resumed swarm goes on with its branch.
+    """
+    if not is_repository(workdir):
+        return None
+    branch = integration_branch(directory)
+    path = integration_tree(directory)
+    if path.is_dir():
+        return branch
+    path.parent.mkdir(parents=True, exist_ok=True)
+    git(workdir, "worktree", "prune")  # a worktree removed at the last stop
+    if has_branch(workdir, branch):
+        added = git(workdir, "worktree", "add", "-q", str(path), branch)
+    else:
+        added = git(workdir, "worktree", "add", "-q", "-b", branch, str(path), "HEAD")
+    if added.returncode != 0:
+        raise RuntimeError(f"Cannot check out the integration branch {branch}: {added.stderr.strip()[:300]}")
+    return branch
+
+
+def merge(path: Path, branch: str, message: str, author: str = "f9-swarm") -> bool:
+    """Merge `branch` into the branch checked out at `path`. On a conflict, undo the merge and return False."""
+    done = git(path, *as_author(author), "merge", "--no-ff", "--no-edit", "-m", message, branch)
+    if done.returncode == 0:
+        return True
+    git(path, "merge", "--abort")
+    logger.info(f"Merging {branch} in {path.name} failed: {(done.stdout + done.stderr).strip()[:300]}")
+    return False
+
+
+def merged(path: Path, branch: str, into: str = "HEAD") -> bool:
+    """Return whether all the work of `branch` is in `into` already."""
+    return git(path, "merge-base", "--is-ancestor", branch, into).returncode == 0
+
+
+def tree_of(directory: Path, task: dict[str, Any]) -> Path:
+    """Return where the worktree of `task` is: its own, or for a fix, that of the work it fixes."""
+    tree = task["parent"] if task["kind"] == "revise" and task["parent"] else task["id"]
+    return directory / "worktrees" / f"t{tree}"
+
+
+def worktree(workdir: Path, directory: Path, task: dict[str, Any], agent: str) -> tuple[Path, str] | None:
+    """Return a git worktree of `workdir` on a new branch for `task`, and the branch, or None outside git.
+
+    A new worktree starts from the integration branch. The Admin's acceptance merges the branch into it.
+    """
+    if not is_repository(workdir):
+        return None
+    path = tree_of(directory, task)
+    if path.exists():  # a retry, or a fix of the work done there: on the same branch
+        head = git(path, "rev-parse", "--abbrev-ref", "HEAD")
+        return path, head.stdout.strip()
+    branch = f"swarm/{directory.name}/t{task['id']}-{agent}"
+    start = git(workdir, "rev-parse", base_of(workdir, directory)).stdout.strip()
+    added = git(workdir, "worktree", "add", "-q", "-B", branch, str(path), start)
+    if added.returncode != 0:
+        raise RuntimeError(f"Cannot make the worktree of task #{task['id']}: {added.stderr.strip()[:300]}")
+    git(workdir, "update-ref", start_ref(directory, path.name), start)  # for its diff, once it is merged
+    return path, branch
+
+
+def start_ref(directory: Path, tree: str) -> str:
+    """Return the ref of the commit the worktree `tree` of the swarm in `directory` started from."""
+    return f"refs/f9-swarm/{directory.name}/{tree}"
+
+
+def branch_of(workdir: Path, directory: Path, task: dict[str, Any]) -> str | None:
+    """Return the branch with the work of `task`, or None when it has none.
+
+    It is named after the agent of the first attempt, and a fix works on the branch of the work it fixes.
+    """
+    pattern = f"refs/heads/swarm/{directory.name}/{tree_of(directory, task).name}-*"
+    found = git(workdir, "for-each-ref", "--format=%(refname:short)", pattern).stdout.split()
+    return found[0] if found else None
+
+
+def diff_of(workdir: Path, directory: Path, task: dict[str, Any]) -> str | None:
+    """Return what the branch of `task` changed, or None when it has no branch.
+
+    Before its work is merged into the integration branch, the diff is what merging it would add there; after,
+    what it changed since it started.
+    """
+    branch = branch_of(workdir, directory, task)
+    if branch is None:
+        return None
+    base = integration_branch(directory) if has_branch(workdir, integration_branch(directory)) else "HEAD"
+    start = start_ref(directory, tree_of(directory, task).name)
+    if (
+        base != "HEAD"
+        and merged(workdir, branch, base)
+        and git(workdir, "rev-parse", "--verify", "--quiet", start).returncode == 0
+    ):
+        return git(workdir, "diff", start, branch).stdout
+    return git(workdir, "diff", f"{base}...{branch}").stdout
+
+
+def remove_worktrees(workdir: Path, directory: Path) -> None:
+    """Remove the git worktrees of a swarm from the repository of `workdir`; their branches stay."""
+    root = directory / "worktrees"
+    if not root.is_dir():
+        return
+    for path in sorted(root.iterdir()):
+        done = git(workdir, "worktree", "remove", "--force", str(path))
+        if done.returncode != 0:
+            logger.warning(f"The worktree {path.name} stays: {done.stderr.strip()[:200]}")
+
+
+def commit(path: Path, task: dict[str, Any], agent: str) -> str | None:
+    """Commit what the agent changed in its worktree, and return the commit, or None when it changed nothing."""
+    added = git(path, "add", "-A", "--", ".", *CACHES)
+    if added.returncode != 0:
+        raise RuntimeError(f"Cannot stage the changes of task #{task['id']}: {added.stderr.strip()[:300]}")
+    if git(path, "diff", "--cached", "--quiet").returncode == 0:
+        return None
+    done = git(path, *as_author(agent), "commit", "-q", "-m", f"Task #{task['id']}: {task['title']}")
+    if done.returncode != 0:
+        raise RuntimeError(f"Cannot commit the changes of task #{task['id']}: {done.stderr.strip()[:300]}")
+    return git(path, "rev-parse", "--short", "HEAD").stdout.strip()
+
+
+def ahead(path: Path, base: str) -> str | None:
+    """Return the commit of the worktree at `path` when it holds work that `base`, a branch or commit, lacks."""
+    if merged(path, "HEAD", base):
+        return None
+    return git(path, "rev-parse", "--short", "HEAD").stdout.strip()

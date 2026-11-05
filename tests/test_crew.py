@@ -11,8 +11,8 @@ from f9_swarm.agents.model import Reply, ToolCall
 from f9_swarm.compute import hosts
 from f9_swarm.compute.hosts import HostState
 from f9_swarm.config import load_config
+from f9_swarm.swarm import branches, lifecycle, member
 from f9_swarm.swarm import crew as crew_module
-from f9_swarm.swarm import lifecycle, member
 from f9_swarm.swarm.board import BoardError
 from f9_swarm.swarm.client import HubClient
 from f9_swarm.swarm.hub import Hub
@@ -568,15 +568,15 @@ def test_a_stopped_swarm_removes_its_worktrees_and_keeps_the_branches(tmp_path):
     directory = tmp_path / "swarm"
     directory.mkdir()
     task = {"id": 7, "title": "Fix x", "kind": "work", "parent": None}
-    found = member.worktree(repo, directory, task, "fermi")
+    found = branches.worktree(repo, directory, task, "fermi")
     assert found is not None
     path, branch = found
     (path / "calc.py").write_text("x = 2\n")
-    assert member.commit(path, task, "fermi") is not None
-    assert member.worktree(repo, directory, task, "dirac") == (path, branch)  # a retry, on the same branch
+    assert branches.commit(path, task, "fermi") is not None
+    assert branches.worktree(repo, directory, task, "dirac") == (path, branch)  # a retry, on the same branch
     fix = {"id": 9, "title": "Fix #3: x", "kind": "revise", "parent": 7}
-    assert member.worktree(repo, directory, fix, "dirac") == (path, branch)  # a fix, on the branch it fixes
-    member.remove_worktrees(repo, directory)
+    assert branches.worktree(repo, directory, fix, "dirac") == (path, branch)  # a fix, on the branch it fixes
+    branches.remove_worktrees(repo, directory)
     assert not path.exists()
     listed = subprocess.run([*git, "worktree", "list"], capture_output=True, text=True).stdout
     assert str(path) not in listed

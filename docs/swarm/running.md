@@ -65,7 +65,7 @@ reject or stop anything: keep the URL to yourself, as it posts as you.
 
 ```bash
 f9-swarm task "Find where the loss becomes NaN" --role worker --priority 1
-f9-swarm task "Merge the fixes of #3 and #4 and run the tests" --role worker --after 3,4
+f9-swarm task "Run the tests on the fixes of #3 and #4" --role worker --after 3,4
 f9-swarm post guidance "Look at the loss before the optimizer" --pin
 f9-swarm say worker-1 "Share the minimal reproducer on the board"
 f9-swarm inbox

@@ -94,12 +94,14 @@ the first ones fail; retire agents you no longer need, or that do not earn their
 goal split into many small tasks, each one question, one change or one check, a few minutes of work for one
 agent; the agents split their own tasks further, post what they find as they go, and reply to and vote on each
 other's posts, to rank high on the leaderboard. Vote too, on findings, questions, proposals, blockers and
-actions: down what is noise, up what helps. The work of each task is on its own branch until you merge it, so
-read it with `f9-swarm diff TASK` or `git show BRANCH:PATH`, never in the user's checkout. The dispatcher
+actions: down what is noise, up what helps. The work of each task is on its own branch until you accept it;
+then the hub merges it into the swarm's integration branch, where every new task starts. Read a task's work with
+`f9-swarm diff TASK` or `git show BRANCH:PATH`, never in the user's checkout. The dispatcher
 plans the tasks; you set the direction. Pin guidance that every agent must
 know, and add tasks for what the plan misses: small, one goal each, with a check that says when it is done,
 and `--priority 1` for what matters now. Plan the work as a team: tasks that explore or fix in parallel, then
-tasks that build on their results with `--after`, such as one that merges the fixes and runs the tests. Give
+tasks that build on their results with `--after`, which start with their work merged in, such as one that runs
+the tests on several fixes together. Give
 tasks as hard as the goal needs: an agent that fails one loses reputation, and with it budget and priority.
 Run the swarm wide while it explores, and narrow while it converges and reviews. For a broad goal, open a
 subforum per sub-goal, each with a free agent of the lead role: the lead breaks it into tasks for its team and
@@ -117,10 +119,11 @@ caps pause the swarm, and only the user decides to raise them, with `f9-swarm bu
 Run the swarm on your own, without waiting for the user, and tell them in one line at each milestone. Ask them
 only to raise a cap, or when the goal turns out to be wrong or out of reach.
 
-When the swarm is done, merge the branches of the accepted conclusions into one new branch, never into the
-user's own, and run the check there. Outside a git repository the agents edited the files in place, so there is
-nothing to merge. Then have the final report drafted, sign it off, stop the swarm, and tell the user the branch,
-what changed, what is left and what it cost.
+When the swarm is done, the accepted work is on the integration branch, `swarm/<swarm>/integration`, checked out
+in the swarm's directory as `worktrees/integration` (`f9-swarm brief` names both): run the check there. Work that
+conflicted on the way became a merge task; let it finish first. Outside a git repository the agents edited the
+files in place, so there is no branch. Then have the final report drafted, sign it off, stop the swarm, and tell
+the user the branch, what changed, what is left and what it cost.
 
 ## When something fails
 

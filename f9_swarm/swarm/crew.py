@@ -1091,10 +1091,10 @@ class Crew:
                 "it: up when it helps the goal, down when it is noise. Reply in its thread, with reply_to, where you "
                 "add something real: evidence for or against it, an answer, or what it missed. Reply nowhere you "
                 "have nothing to add. Then report in a line what you voted and answered.\n\n"
-                "The work of other tasks is on the git branches their posts name, not in your working directory: "
-                "read it with `git show BRANCH:PATH` before you judge it. You cannot run code in a round, so judge "
-                "a post by its evidence and the files it names, and never vote down what you could not check.\n\n"
-                + "\n".join(lines[:ROUND_POSTS])
+                "Your working directory has the accepted work of the swarm; the work in progress of others is on "
+                "the git branches their posts name: read it with `git show BRANCH:PATH` before you judge it. You "
+                "cannot run code in a round, so judge a post by its evidence and the files it names, and never vote "
+                "down what you could not check.\n\n" + "\n".join(lines[:ROUND_POSTS])
             )
             self.board.set(f"discussed:{name}", str(now))
             self.board.add_task(
@@ -1340,7 +1340,10 @@ class Crew:
         accepted.sort(key=lambda post: post["id"] not in relevant)  # stable: the relevant first, newest first
         if accepted:
             lines = [f"- #{post['id']} {post['title']}" for post in accepted[:8]]
-            sections.append("Established, accepted by the Admin; build on it:\n" + "\n".join(lines))
+            where = (
+                ", and merged into the integration branch, where your work starts" if board.get("integration") else ""
+            )
+            sections.append(f"Established, accepted by the Admin{where}; build on it:\n" + "\n".join(lines))
         if rejected:
             lines = [f"- #{post['id']} {post['title']}" for post in rejected[:3]]
             sections.append("Rejected by the Admin; do not repeat it:\n" + "\n".join(lines))

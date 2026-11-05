@@ -175,15 +175,24 @@ The Clerk's briefing goes to the Admin, not on the board. When the Clerk does no
 ## Writing in parallel
 
 Workers that write work in their own git worktree of the swarm's directory, on the branch
-`swarm/<swarm>/t<task>-<agent>`, so two of them never edit one file at once. Each post of such a worker first
-commits its changes so far on that branch and names the commit, so that the others read the work while it goes
-on, with `git show BRANCH:PATH`: the work of a task is on its branch only, not in the user's checkout, until the
-Admin merges it. When the task ends, its changes are committed and the report names the commit. `f9-swarm diff
-TASK` shows them, also after a retry by another agent; the Admin merges the branches of accepted conclusions. A
-task that combines the work of others, such as
-a merge of several fixes, merges their branches into its own: the agents' instructions keep them out of other
-checkouts and off the main branch. In a directory that is no git repository, writing agents share the
-directory itself.
+`swarm/<swarm>/t<task>-<agent>`, so two of them never edit one file at once.
+
+The hub keeps the swarm's integration branch, `swarm/<swarm>/integration`. It starts at the commit of your
+checkout, and when the Admin accepts a conclusion, the hub merges the conclusion's branch into it; for a
+roll-up, the branches of the conclusions it cites. A branch that conflicts there becomes a merge task, of high
+priority, for an agent of its role: its worktree starts from the integration branch, and it resolves the
+conflict. Every new worktree starts from the integration branch, and a task that waits for others with
+`after` starts with their branches merged in, or is told which to merge itself when they conflict. The agents
+that only read, such as the dispatcher, the scribe and the rounds on the board, work in the worktree of the
+integration branch. So every agent builds on the accepted work, and your own checkout and branches are never
+touched.
+
+Each post of a writing agent first commits its changes so far and names the commit, so that the others read the
+work in progress with `git show BRANCH:PATH`. When the task ends, its changes are committed and the report names
+the commit. `f9-swarm diff TASK` shows what a task changed: before its acceptance, what merging it would add to the
+integration branch; after, what it changed since it started. When the swarm stops, the worktrees go and the
+branches stay: the integration branch holds the swarm's result. In a directory that is no git repository, the
+writing agents share the directory itself.
 
 ## Agents on Claude models
 

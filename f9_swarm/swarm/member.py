@@ -10,7 +10,6 @@ import json
 import logging
 import os
 import socket
-import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -23,6 +22,7 @@ from f9_swarm.compute.hosts import LocalModel, choose_server
 from f9_swarm.config import Config, load_config
 from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm.board import LONG
+from f9_swarm.swarm.branches import ahead, base_of, branch_of, commit, integration_tree, merge, tree_of, worktree
 from f9_swarm.swarm.client import HubClient
 from f9_swarm.swarm.lifecycle import files_of
 from f9_swarm.swarm.roles import CrewAgent, Skill, spec_of
@@ -61,11 +61,13 @@ and search with board_search. Cite what you build on in refs: its author gets cr
 - When your task is bigger than a small step and you have the split_task tool, split it: hand parts to others, \
 small and with one goal each, and do one part yourself.
 - Follow the Admin's instructions.
-- The work of each task is on its own git branch until the Admin merges it, so your working directory lacks the \
-work of others. Posts and reports name the branch of their work: read it with `git show BRANCH:PATH`, and see \
-what it changed with `git diff HEAD...BRANCH`. Never judge the work of others by your working directory.
+- The accepted work of the swarm is on its integration branch, where your working directory starts. The work \
+of a task is on a git branch of its own until the Admin accepts it, so your working directory lacks the work in \
+progress of others. Posts and reports name the branch of their work: read it with `git show BRANCH:PATH`, and \
+see what it changed with `git diff HEAD...BRANCH`. Never judge the work of others by your working directory.
 - Change files only in your working directory: never another checkout, and never the main branch. To combine \
-the work of others, merge their branches into yours; the Admin merges what it accepts.
+the work of others, merge their branches into yours; what the Admin accepts, the hub merges into the \
+integration branch.
 - Your standing: {agent["level"]}, score {agent["score"]:g}. Your budget for this task: \
 {int(spec.task_tokens * agent["factor"])} tokens and {spec.task_minutes * agent["factor"]:g} minutes. When it runs out \
 you must report at once.
@@ -112,78 +114,56 @@ def task_text(client: HubClient, task: dict[str, Any]) -> str:
     return f"Task #{task['id']}: {task['title']}{detail}"
 
 
-def worktree(workdir: Path, directory: Path, task: dict[str, Any], agent: str) -> tuple[Path, str] | None:
-    """Return a git worktree of `workdir` on a new branch for `task`, and the branch, or None when it is no git repository.
+def workplace(
+    client: HubClient, directory: Path, task: dict[str, Any], agent: str, spec: CrewAgent
+) -> tuple[Path, str | None, CrewAgent, str]:
+    """Return where `agent` does `task`: the working directory, the branch that keeps its work (None when it is
+    not kept), its spec, and a note for the task on what its working directory holds.
 
-    Agents that write work in their own worktree, so that two of them never edit one file at once. The Admin
-    merges the branch of an accepted conclusion.
+    Work that writes goes in a worktree of its own, from the integration branch, with the work of the tasks it
+    waits for merged in. A review reads the work where it was done. Every other task reads the accepted work of
+    the swarm in the worktree of the integration branch, which only the hub's merges change.
     """
-    inside = subprocess.run(
-        ["git", "-C", str(workdir), "rev-parse", "--is-inside-work-tree"], capture_output=True, text=True
-    )
-    if inside.returncode != 0 or inside.stdout.strip() != "true":
-        return None
-    path = tree_of(directory, task)
-    if path.exists():  # a retry, or a fix of the work done there: on the same branch
-        head = subprocess.run(
-            ["git", "-C", str(path), "rev-parse", "--abbrev-ref", "HEAD"], check=True, capture_output=True, text=True
-        )
-        return path, head.stdout.strip()
-    branch = f"swarm/{directory.name}/t{task['id']}-{agent}"
-    subprocess.run(
-        ["git", "-C", str(workdir), "worktree", "add", "-q", "-B", branch, str(path), "HEAD"],
-        check=True, capture_output=True,
-    )  # fmt: skip
-    return path, branch
+    checkout = Path(client.get("/api/state")["workdir"])
+    if task["kind"] in ("work", "revise", "answer") and spec.mode in ("write", "full"):
+        fresh = not tree_of(directory, task).exists()
+        found = worktree(checkout, directory, task, agent)
+        if found is None:
+            return checkout, None, spec, ""  # no git repository: the agents share the directory
+        path, branch = found
+        note = build_on(client, checkout, directory, task, path, agent) if fresh else ""
+        return path, None if task["kind"] == "answer" else branch, spec, note  # an answer only looks
+    if task["kind"] in ("review", "opinion"):
+        source = client.get(f"/api/posts/{task['post']}")["task"]
+        tree = tree_of(directory, client.get(f"/api/tasks/{source}")) if source is not None else None
+        if tree is not None and tree.is_dir():
+            return tree, None, spec, ""  # the work of the conclusion, where it was done
+    shared = integration_tree(directory)
+    if not shared.is_dir():
+        return checkout, None, spec, ""
+    if spec.mode in ("write", "full"):
+        spec = dataclasses.replace(spec, mode="read")
+    return shared, None, spec, ""
 
 
-def tree_of(directory: Path, task: dict[str, Any]) -> Path:
-    """Return where the worktree of `task` is: its own, or for a fix, that of the work it fixes."""
-    tree = task["parent"] if task["kind"] == "revise" and task["parent"] else task["id"]
-    return directory / "worktrees" / f"t{tree}"
-
-
-def remove_worktrees(workdir: Path, directory: Path) -> None:
-    """Remove the git worktrees of a swarm's tasks from the repository of `workdir`; their branches stay."""
-    root = directory / "worktrees"
-    if not root.is_dir():
-        return
-    for path in sorted(root.iterdir()):
-        done = subprocess.run(
-            ["git", "-C", str(workdir), "worktree", "remove", "--force", str(path)], capture_output=True, text=True
-        )
-        if done.returncode != 0:
-            logger.warning(f"The worktree {path.name} stays: {done.stderr.strip()[:200]}")
-
-
-def commit(path: Path, task: dict[str, Any], agent: str) -> str | None:
-    """Commit what the agent changed in its worktree, and return the commit, or None when it changed nothing.
-
-    Caches are left out, also in a repository whose .gitignore does not exclude them.
-    """
-    caches = [":(exclude,glob)**/__pycache__/**", ":(exclude,glob)**/*.pyc", ":(exclude,glob)**/.pytest_cache/**"]
-    subprocess.run(["git", "-C", str(path), "add", "-A", "--", ".", *caches], check=True, capture_output=True)
-    if subprocess.run(["git", "-C", str(path), "diff", "--cached", "--quiet"]).returncode == 0:
-        return None
-    subprocess.run(
-        ["git", "-C", str(path), "-c", f"user.name={agent}", "-c", f"user.email={agent}@f9-swarm",
-         "commit", "-q", "-m", f"Task #{task['id']}: {task['title']}"],
-        check=True, capture_output=True,
-    )  # fmt: skip
-    head = subprocess.run(["git", "-C", str(path), "rev-parse", "--short", "HEAD"], capture_output=True, text=True)
-    return head.stdout.strip()
-
-
-def ahead(path: Path, checkout: Path) -> str | None:
-    """Return the commit of the worktree at `path` when it holds work that the checkout at `checkout` lacks."""
-    base = subprocess.run(["git", "-C", str(checkout), "rev-parse", "HEAD"], capture_output=True, text=True)
-    merged = subprocess.run(
-        ["git", "-C", str(path), "merge-base", "--is-ancestor", "HEAD", base.stdout.strip()], capture_output=True
-    )
-    if merged.returncode == 0:
-        return None
-    head = subprocess.run(["git", "-C", str(path), "rev-parse", "--short", "HEAD"], capture_output=True, text=True)
-    return head.stdout.strip()
+def build_on(client: HubClient, checkout: Path, directory: Path, task: dict[str, Any], path: Path, agent: str) -> str:
+    """Merge the work of the tasks `task` waits for into its new worktree at `path`, and return a note on it."""
+    merged_in = []
+    conflicts = []
+    for earlier in task["after"]:
+        other = branch_of(checkout, directory, client.get(f"/api/tasks/{earlier}"))
+        if other is None:
+            continue
+        if merge(path, other, f"Build on task #{earlier}", author=agent):
+            merged_in.append(f"#{earlier}")
+        else:
+            conflicts.append(f"`git merge {other}` (task #{earlier})")
+    note = ""
+    if merged_in:
+        note = f"Your working directory has the work of task {', '.join(merged_in)} merged in."
+    if conflicts:
+        note += f" Merging the work of others conflicted: run {', '.join(conflicts)} and resolve the conflicts."
+    return note.strip()
 
 
 def heartbeat(client: HubClient, task: dict[str, Any], model: str) -> Any:
@@ -259,27 +239,15 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
     task = client.get(f"/api/tasks/{task_id}")
     if task["kind"] == "discuss":
         spec = dataclasses.replace(spec, mode="read")  # a round on the board only reads, wherever the agent writes
-    workdir = checkout = Path(client.get("/api/state")["workdir"])
-    branch = None
-    if task["kind"] in ("work", "revise", "answer") and spec.mode in ("write", "full"):
-        found = worktree(workdir, directory, task, agent["name"])
-        if found is not None:
-            workdir, branch = found
-            if task["kind"] == "answer":
-                branch = None  # an answer only looks: what it tried there is not kept
-    elif task["kind"] in ("review", "opinion"):
-        # A review reads the work where it was done: the worktree of the task the conclusion reports.
-        source = client.get(f"/api/posts/{task['post']}")["task"]
-        tree = tree_of(directory, client.get(f"/api/tasks/{source}")) if source is not None else None
-        if tree is not None and tree.is_dir():
-            workdir = tree
+    workdir, branch, spec, note = workplace(client, directory, task, agent["name"], spec)
+    checkout = Path(client.get("/api/state")["workdir"])
     digest = client.get("/api/digest", task=task_id)["text"]
     skills = []
     for name in agent["skills"]:
         skills.append(config.skills[name])
     prompt = system_prompt(workdir, spec.mode, preamble(agent, spec, skills, digest), FINISHING)
     store = RunStore(directory / "runs")
-    run = Run.new(task_text(client, task), spec.mode, workdir, prompt)
+    run = Run.new(f"{task_text(client, task)}\n\n{note}".strip(), spec.mode, workdir, prompt)
     run.client = socket.gethostname()
     run.pid = os.getpid()
 
@@ -288,7 +256,8 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
         if branch is None:
             return None
         commit(workdir, task, agent["name"])
-        return ahead(workdir, checkout)  # also the work of an earlier attempt, or of the conclusion a fix revises
+        # Also the work of an earlier attempt, or of the conclusion a fix revises, until it is accepted.
+        return ahead(workdir, base_of(checkout, directory))
 
     def committed() -> str | None:
         """Commit the task's changes before its report goes in, and say where they are."""
