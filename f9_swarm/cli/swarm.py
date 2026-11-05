@@ -195,6 +195,14 @@ def swarm_files(args: argparse.Namespace) -> dict[str, Path]:
 
 def start(args: argparse.Namespace, config: Config, config_file: Path) -> int:
     """Start a swarm and print its website."""
+    # Before anything is made: a goal the board refuses would leave a swarm without one, holding the GPUs.
+    if not args.goal.strip():
+        raise HubError("The goal is empty: say what the swarm should achieve, and what done means.")
+    if len(args.goal) > config.swarm.body_chars:
+        raise HubError(
+            f"The goal has {len(args.goal)} characters, the limit is {config.swarm.body_chars} (swarm.body_chars). "
+            "Put the details in a file in the working directory, and name the file in the goal."
+        )
     lease = config.swarm.make_lease()
     holder = lease.holder() if lease is not None and not args.claude_only else None
     if holder is not None:

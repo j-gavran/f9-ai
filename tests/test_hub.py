@@ -179,6 +179,17 @@ def test_on_claude_alone_the_crew_file_needs_a_claude_model(config_file, tmp_pat
     assert "The crew file offers no Claude model" in capsys.readouterr().err
 
 
+def test_a_goal_the_board_would_refuse_starts_nothing(config_file, tmp_path, capsys):
+    swarm = {"dir": str(tmp_path / "swarms"), "lease": str(tmp_path / "swarm.lease")}
+    path = config_file(roles={"worker": {}}, swarm=swarm)
+    limit = load_config(path).swarm.body_chars
+    assert cli.main(["start", "x" * (limit + 1), "--config", str(path)]) == 1
+    assert f"The goal has {limit + 1} characters, the limit is {limit}" in capsys.readouterr().err
+    assert cli.main(["start", "  ", "--config", str(path)]) == 1
+    assert "The goal is empty" in capsys.readouterr().err
+    assert not (tmp_path / "swarms").exists() and not (tmp_path / "swarm.lease").exists()  # no swarm, no lease
+
+
 def test_the_commands_run_a_whole_swarm(config_file, tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: HostState(error="no ssh in tests"))
     swarm = {"dir": str(tmp_path / "swarms"), "lease": str(tmp_path / "swarm.lease"), "refresh": 0.2}

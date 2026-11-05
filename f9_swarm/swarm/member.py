@@ -26,7 +26,7 @@ from f9_swarm.swarm.branches import ahead, base_of, branch_of, commit, integrati
 from f9_swarm.swarm.client import HubClient
 from f9_swarm.swarm.lifecycle import files_of
 from f9_swarm.swarm.roles import CrewAgent, Skill, spec_of
-from f9_swarm.swarm.tools import SPECS, TITLES, SwarmTools, render
+from f9_swarm.swarm.tools import TITLES, SwarmTools, board_tools, render
 
 FINISHING = """Finish with the report tool (on Claude Code: mcp__swarm__report), then reply with one line and no \
 tool call. A report that is not true costs you: never claim you ran, tested or checked something you did not."""
@@ -227,7 +227,8 @@ def claude_session(
     config_file = directory / "logs" / f"mcp-t{task['id']}.json"
     config_file.write_text(json.dumps({"mcpServers": {"swarm": server}}))
     config_file.chmod(0o600)
-    names = [*SPECS, "report"]
+    # The tools its MCP server offers, the staff's for the kind of its task too, such as create_task.
+    names = board_tools(task["kind"])
     options = SessionOptions(
         instructions=prompt, mcp_config=config_file, mcp_tools=[f"mcp__swarm__{name}" for name in names]
     )
