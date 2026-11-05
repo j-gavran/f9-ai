@@ -110,10 +110,20 @@ cap is your decision.
 ### The crew
 
 Pinning the goal raises a crew item, which wakes the Admin at once: its briefing lists the roles of the
-config, and the models of the crew file with their free slots, prices and limits, and the Admin hires. A crew
-for most goals is a dispatcher, workers, an inspector on a model of another family than the workers', and a
-scribe; a long or busy swarm also needs a clerk and a moderator. As the work changes, the Admin hires more,
-makes roles of its own for special jobs, and retires agents it no longer needs. As a manual Admin:
+config, and the models of the crew file with their free slots, prices and limits, and the Admin hires. It
+hires in waves, so that no agent waits for work and no task for an agent: first the agents that plan and
+check, a dispatcher, an inspector on a model of another family than the workers', and a scribe, with a worker
+or two for the first tasks; then workers as the dispatcher's tasks come in, up to all the room the crew file
+gives. A long or busy swarm also needs a clerk and a moderator. The hub keeps the crew fitted to the work:
+
+- When ready tasks wait `swarm.backlog_minutes` with no free agent of their role, and the crew file has room
+  for more agents, a hire item says which roles wait and where the room is: the local models with slots no
+  agent fills, and the Claude models under their cap. It closes once nothing waits.
+- When agents idle `swarm.idle_minutes`, an idle item says what the open tasks wait for: add tasks, have the
+  big ones split, or retire the agents the work cannot use.
+
+The briefing lists the ready tasks no agent can take, with the room. The Admin also makes roles of its own
+for special jobs. As a manual Admin:
 
 ```bash
 f9-swarm agents                                              # the roles, the models, and the crew

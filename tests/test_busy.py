@@ -3,6 +3,7 @@ import time
 import pytest
 from test_crew import ROLES, STAFF, add_task, make_swarm
 
+from f9_swarm.swarm.admin import briefing
 from f9_swarm.swarm.powers import Actor
 
 ADMIN = Actor("admin", "admin")
@@ -129,3 +130,44 @@ def test_the_idle_item_says_what_the_open_tasks_wait_for(staffed):
     first = staffed.board.add_task("admin", "Plan the work", role="dispatcher")
     staffed.board.add_task("admin", "Build on the plan", role="worker", after=[first])
     assert staffed.crew.open_work() == "the open tasks: 1 for the dispatchers, 1 waiting for other tasks to end"
+
+
+def test_tasks_that_wait_for_agents_ask_the_admin_to_hire(staffed):
+    for number in range(5):
+        add_task(staffed, f"Part {number}")
+    staffed.crew.schedule()  # the three workers take three
+    assert staffed.crew.backlog() == {"worker": 2}
+    assert staffed.crew.room() == ["m 2 free slot(s)", "claude (no cap; it costs money)"]
+    assert [item for item in staffed.board.inbox("admin") if item["kind"] == "hire"] == []  # it may clear soon
+    staffed.board.set("backlog_since", str(time.time() - staffed.settings.backlog_minutes * 60 - 1))
+    staffed.crew.schedule()
+    [item] = [item for item in staffed.board.inbox("admin") if item["kind"] == "hire"]
+    assert item["subject"] == (
+        "2 ready task(s) wait with no free agent to take them: 2 for the workers. Room to hire: m 2 free slot(s), "
+        "claude (no cap; it costs money). Hire for the roles that wait, as many as the tasks and the room allow."
+    )
+    assert "Ready tasks that no agent can take now: 2 for the workers. Room to hire: m 2 free slot(s)" in briefing(
+        staffed.crew, 5
+    )
+    staffed.crew.schedule()
+    assert len([item for item in staffed.board.inbox("admin") if item["kind"] == "hire"]) == 1  # one at a time
+    staffed.crew.hire("admin", "worker", "m", count=2)
+    staffed.crew.schedule()  # the new workers take the two
+    assert staffed.crew.backlog() == {}
+    assert staffed.board.inbox_item(item["id"])["resolution"] == "No ready task waits for an agent any more."
+
+
+def test_no_hire_item_without_room_or_in_the_narrow_phase(config_file, tmp_path, monkeypatch):
+    crew = {"models": ["local", {"model": "claude", "agents": 1}]}
+    hub = make_swarm(config_file, tmp_path, monkeypatch, ROLES, {"worker": ("claude", 1)}, crew=crew)
+    hub.crew.hire("admin", "worker", "m", count=2)
+    hub.crew.hire("admin", "worker", "small", count=1)
+    for number in range(6):
+        add_task(hub, f"Part {number}")
+    hub.board.set("backlog_since", str(time.time() - hub.settings.backlog_minutes * 60 - 1))
+    hub.crew.schedule()
+    assert hub.crew.backlog() == {"worker": 2} and hub.crew.room() == []  # every slot and agent is taken
+    assert [item for item in hub.board.inbox("admin") if item["kind"] == "hire"] == []
+    hub.board.set("phase", "narrow")
+    assert hub.crew.backlog() == {}  # the narrow phase holds work back on purpose
+    hub.board.close()

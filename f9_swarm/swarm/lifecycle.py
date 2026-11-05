@@ -61,6 +61,7 @@ class SwarmConfig:
     max_splits: int = 3  # subtasks an agent may split off the task it works on
     dispatch_minutes: float = 2.0  # idle agents with nothing to take get tasks planned for them after this long
     idle_minutes: float = 5.0  # agents idle for this long raise an item for the Admin; 0 turns it off
+    backlog_minutes: float = 3.0  # ready tasks no agent can take for this long, with room to hire: an item; 0: off
     check: str = ""  # the shell command that checks work merged onto the integration branch, such as its tests
     check_minutes: float = 10.0  # a check that runs longer fails
 

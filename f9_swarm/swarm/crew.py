@@ -879,6 +879,74 @@ class Crew:
                 )  # fmt: skip
                 self.board.set("idle_since", str(now))  # the next item after as long again
 
+    def backlog(self) -> dict[str, int]:
+        """Return how many ready open tasks of each role no agent of the role can take now: none is idle, or the
+        models of the idle ones have no free slot. The narrow phase holds work tasks back on purpose.
+        """
+        waiting: dict[str, int] = {}
+        narrow = self.board.get("phase") == "narrow"
+        for task in self.board.tasks("open"):
+            role = self.role_for(task)
+            if role is None or task["kind"] == "discuss" or (narrow and task["kind"] == "work") or not self.ready(task):
+                continue
+            waiting[role] = waiting.get(role, 0) + 1
+        for role in list(waiting):
+            able = sum(1 for actor in self.idle(role) if self.free(actor["model"], None))
+            if waiting[role] <= able:
+                del waiting[role]
+            else:
+                waiting[role] -= able
+        return waiting
+
+    def room(self) -> list[str]:
+        """Return where the crew file has room for more agents that would work at once: the local models with
+        slots no agent fills, and the Claude models under their cap.
+        """
+        found = []
+        counted: set[str] = set()
+        for offer in self.offers():
+            model = self.config.models[offer.model]
+            if isinstance(model, ClaudeModel):
+                if offer.agents is None:
+                    found.append(f"{offer.model} (no cap; it costs money)")
+                elif self.hired(offer) < offer.agents:
+                    found.append(f"{offer.model} {offer.agents - self.hired(offer)} more agent(s)")
+                continue
+            if offer.model in counted or not isinstance(model, LocalModel):
+                continue
+            counted.add(offer.model)
+            on = sum(1 for actor in self.agents() if actor["model"] == offer.model)
+            if self.capacity(model) > on:
+                found.append(f"{offer.model} {self.capacity(model) - on} free slot(s)")
+        return found
+
+    def ask_to_hire(self) -> None:
+        """Raise an item for the Admin to hire when ready tasks waited `backlog_minutes` for an agent that can take
+        them, and the crew file has room for more; close it once nothing waits.
+        """
+        waiting = self.backlog()
+        open_items = [item for item in self.board.inbox("admin") if item["kind"] == "hire"]
+        if not waiting:
+            self.board.set("backlog_since", "")
+            for item in open_items:
+                self.board.resolve(item["id"], "No ready task waits for an agent any more.")
+            return
+        now = time.time()
+        if not self.board.get("backlog_since"):
+            self.board.set("backlog_since", str(now))
+        since = float(self.board.get("backlog_since"))
+        if open_items or not self.settings.backlog_minutes or now - since < self.settings.backlog_minutes * 60:
+            return
+        room = self.room()
+        if not room:
+            return  # every slot and every agent the crew file allows works already
+        roles = ", ".join(f"{count} for the {role}s" for role, count in sorted(waiting.items()))
+        subject = (
+            f"{sum(waiting.values())} ready task(s) wait with no free agent to take them: {roles}. Room to hire: "
+            f"{', '.join(room)}. Hire for the roles that wait, as many as the tasks and the room allow."
+        )
+        self.board.raise_item("admin", "hire", subject[: self.settings.title_chars * 3], stakes=2)
+
     def open_work(self) -> str:
         """Return what the open tasks wait for, by role: why idle agents have nothing to take."""
         waiting: dict[str, int] = {}
@@ -963,6 +1031,7 @@ class Crew:
             self.start(task, agent, model)
             started.append(task["id"])
         self.keep_busy()  # for the agents left with nothing to take
+        self.ask_to_hire()  # and for the tasks left with no agent to take them
         return started
 
     def ready(self, task: dict[str, Any]) -> bool:

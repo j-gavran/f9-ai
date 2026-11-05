@@ -83,13 +83,18 @@ agents or other models. Only when the user gives you a file, or tells you to cha
 `--crew FILE`, `--specialists FILE` or `--skills FILE`, or make exactly the change they ask for. When the crew
 file holds you back, tell the user what you would hire and why, and let them decide.
 
-**Hire the crew.** The swarm starts without agents. Hire as many as the work can use at once, within what the
-crew file allows: `agents` shows it. A local model costs nothing but GPU time, and has the slots the listing
-shows; an agent beyond them waits for a free one, so hire about one worker per slot, on every local model
-that suits the work. A Claude model is capped by the crew file, shown as `n of m agent(s)`, and costs money:
-hire on it what the local models cannot do. A crew for most goals: a dispatcher, which turns the goal into
-tasks; workers; an inspector, on a model of another family than the workers', since one family shares its
-blind spots; and a scribe, for summaries and the final report. A long or busy swarm also needs a moderator.
+**Hire the crew, in waves.** The swarm starts without agents. Hire them as the work comes, so that no agent
+waits for work and no task waits for an agent. First wave: the agents that plan and check, a dispatcher,
+which turns the goal into tasks, an inspector, on a model of another family than the workers', since one
+family shares its blind spots, and a scribe, for summaries and the final report; and a worker or two for the
+first tasks, or as many as the tasks you add yourself. Next waves: as the dispatcher's tasks come in, hire
+workers for them, up to all the room the crew file gives (`agents` shows it): a local model costs nothing but
+GPU time and has the slots the listing shows, so fill every slot of the local models that suit the work, one
+agent per slot, since an agent beyond them waits for a free one; a Claude model is capped by the crew file,
+shown as `n of m agent(s)`, and costs money, so hire on it what the local models cannot do, up to its cap when
+the work needs it. When ready tasks wait with no free agent to take them and the crew file has room, a hire
+item tells you which roles wait and where the room is; when agents idle, an idle item tells you what the open
+tasks wait for. A long or busy swarm also needs a moderator.
 Pick the effort for the work: low for routine tasks, high for hard ones. For a job a specialist knows, hire it
 by its name, on one of its models. For a special job none knows, make a role with `hire NAME --like worker
 --prompt "..." --model M`. Tasks that name a specialist or a role you made go to its agents alone. Agents get
