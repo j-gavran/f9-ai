@@ -1,26 +1,64 @@
 import json
 from pathlib import Path
 
+import httpx2
+import openai
 import pytest
 
-from f9_swarm.agents.agent import ELIDED, TURN_LIMIT, Agent, AgentConfig, Directive, compact, preview, system_prompt
+from f9_swarm.agents.agent import (
+    ELIDED,
+    FULL,
+    NOTES,
+    NOTES_TOKENS,
+    OVERRUN,
+    STOP_REPORT,
+    TURN_LIMIT,
+    Agent,
+    AgentConfig,
+    Directive,
+    elide,
+    preview,
+    system_prompt,
+)
 from f9_swarm.agents.model import Reply, ToolCall
 from f9_swarm.agents.runs import Run, RunStore
 from f9_swarm.agents.tools import Tools
+from f9_swarm.web.monitor import run_events
 
 
 class FakeModel:
-    """Stand-in for `ModelClient` that returns scripted replies and records what it was sent."""
+    """Stand-in for `ModelClient` that returns scripted replies and records what it was sent and how."""
 
-    n_ctx = 1000
+    n_ctx = 10_000
 
-    def __init__(self, replies: list[Reply]) -> None:
+    def __init__(self, replies: list[Reply | Exception]) -> None:
         self.replies = replies
         self.sent: list[list[dict]] = []
+        self.calls: list[tuple[bool, bool, int | None]] = []  # with tools, thinking, and the output budget
 
-    def chat(self, messages: list[dict], tools: list[dict]) -> Reply:
+    def chat(self, messages: list[dict], tools: list[dict], think: bool = True, max_tokens: int | None = None) -> Reply:
         self.sent.append([dict(message) for message in messages])
-        return self.replies.pop(0)
+        self.calls.append((bool(tools), think, max_tokens))
+        reply = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+
+def too_long() -> openai.BadRequestError:
+    """Return the error of a server whose context a request overflows, made with openai's own httpx."""
+    response = httpx2.Response(400, request=httpx2.Request("POST", "http://127.0.0.1/v1/chat/completions"))
+    return openai.BadRequestError("the request exceeds the available context size", response=response, body=None)
+
+
+def write_big(directory: Path, lines: int = 300) -> None:
+    """Write big.txt: `lines` lines of 99 x, about 33 tokens each by the agent's estimate."""
+    (directory / "big.txt").write_text(("x" * 99 + "\n") * lines)
+
+
+def read_big(call: str, prompt_tokens: int = 100) -> Reply:
+    """Return a reply that reads big.txt."""
+    return Reply(tool_calls=[ToolCall(call, "read_file", json.dumps({"path": "big.txt"}))], prompt_tokens=prompt_tokens)
 
 
 @pytest.fixture
@@ -65,16 +103,82 @@ def test_turn_limit_asks_for_a_report_without_tools(tmp_path, store):
     assert final == "Unfinished."
     assert run.status == "max_turns"
     assert model.sent[-1][-1] == {"role": "user", "content": TURN_LIMIT}
+    assert model.calls[-1] == (False, False, None)  # the report: no tools, and no thinking to crowd it out
 
 
-def test_compaction_kicks_in_over_budget(tmp_path, store):
-    big = Reply(tool_calls=[ToolCall("c1", "read_file", json.dumps({"path": "big.txt"}))], prompt_tokens=900)
-    (tmp_path / "big.txt").write_text("x" * 5000)
-    filler = [Reply(tool_calls=[ToolCall(f"f{i}", "list_dir", "{}")], prompt_tokens=100) for i in range(4)]
-    model = FakeModel([big, *filler, Reply(content="Done.", prompt_tokens=900)])
+def test_a_full_context_hands_off_to_notes_and_goes_on(tmp_path, store):
+    write_big(tmp_path)
+    notes = "DONE: read big.txt\nFACTS: it holds 3000 x\nCHANGED: nothing\nNEXT: report"
+    model = FakeModel([read_big("c1"), Reply(content=notes, prompt_tokens=1100), Reply(content="It is all x.")])
     run = new_run(tmp_path)
-    Agent(run, model, Tools(tmp_path, "read"), store, AgentConfig(compact_at=0.5)).execute()
-    assert ELIDED in run.messages[3]["content"]
+    final = Agent(run, model, Tools(tmp_path, "read"), store, AgentConfig(compact_at=0.5, max_turns=10)).execute()
+    assert (final, run.status, run.compactions) == ("It is all x.", "done", 1)
+    assert model.sent[1][-1] == {"role": "user", "content": NOTES}
+    assert model.calls[1] == (False, False, NOTES_TOKENS)  # the notes: no tools, no thinking
+    assert [message["role"] for message in run.messages] == ["system", "user", "user", "assistant"]
+    resumed = run.messages[2]["content"]
+    assert resumed.startswith("Your notes from the earlier part of this task.") and notes in resumed
+    assert "You have 9 turns left" in resumed
+    # The transcript keeps what the model no longer sees, in order, and so does the monitor's timeline.
+    assert [message["role"] for message in run.earlier] == ["assistant", "tool", "user"]
+    assert "x" * 99 in run.earlier[1]["content"]
+    kinds = [event["kind"] for event in run_events(run)]
+    assert kinds == ["user", "assistant", "tool", "user", "user", "assistant"]
+    assert run.prompt_tokens == 100 + 1100
+
+
+def test_a_context_full_again_after_its_compactions_ends_the_run(tmp_path, store):
+    write_big(tmp_path)
+    replies = [read_big("c1"), Reply(content="NEXT: read it again"), read_big("c2"), Reply(content="Partial.")]
+    model = FakeModel(replies)
+    run = new_run(tmp_path)
+    config = AgentConfig(compact_at=0.5, max_compactions=1)
+    final = Agent(run, model, Tools(tmp_path, "read"), store, config).execute()
+    assert (final, run.status, run.compactions) == ("Partial.", "full", 1)
+    assert model.sent[-1][-1]["content"].endswith(FULL)
+    assert model.calls[-1] == (False, False, None)
+
+
+def test_a_context_too_full_for_notes_has_its_old_outputs_shortened(tmp_path, store):
+    write_big(tmp_path, lines=60)  # two reads fill the context
+    model = FakeModel([read_big("c1"), read_big("c2", prompt_tokens=3500), too_long(), Reply(content="Done.")])
+    run = new_run(tmp_path)
+    final = Agent(run, model, Tools(tmp_path, "read"), store, AgentConfig(compact_at=0.5)).execute()
+    assert (final, run.compactions) == ("Done.", 0)
+    assert ELIDED in run.messages[3]["content"]  # the first read, older than the two latest messages
+    assert ELIDED not in run.messages[5]["content"]
+
+
+def test_the_model_is_told_to_wrap_up_five_turns_before_the_limit(tmp_path, store):
+    looping = [Reply(tool_calls=[ToolCall(f"c{i}", "list_dir", "{}")]) for i in range(2)]
+    model = FakeModel([*looping, Reply(content="Done.")])
+    run = new_run(tmp_path)
+    Agent(run, model, Tools(tmp_path, "read"), store, AgentConfig(max_turns=6)).execute()
+    assert "Only 5 turns remain" not in json.dumps(model.sent[0])
+    assert model.sent[1][-1]["content"].endswith(
+        "Only 5 turns remain. Check only what is essential, then give your final report."
+    )
+
+
+def test_a_reply_cut_off_in_its_reasoning_goes_on_without_thinking(tmp_path, store):
+    lost = Reply(reasoning="hmm " * 500, finish_reason="length")
+    model = FakeModel([lost, Reply(tool_calls=[ToolCall("c1", "list_dir", "{}")]), Reply(content="Done.")])
+    run = new_run(tmp_path)
+    final = Agent(run, model, Tools(tmp_path, "read"), store, AgentConfig(max_turns=10)).execute()
+    assert (final, run.status) == ("Done.", "done")
+    assert "reasoning_content" not in run.messages[2]  # the reasoning that ate the budget is dropped
+    assert model.sent[1][-1] == {"role": "user", "content": OVERRUN}
+    assert [think for _, think, _ in model.calls] == [True, False, True]
+
+
+def test_replies_cut_off_in_their_reasoning_too_often_end_the_run(tmp_path, store):
+    lost = [Reply(reasoning="hmm", finish_reason="length") for _ in range(3)]
+    model = FakeModel([*lost, Reply(content="What I have.")])
+    run = new_run(tmp_path)
+    final = Agent(run, model, Tools(tmp_path, "read"), store, AgentConfig(max_turns=10)).execute()
+    assert (final, run.status) == ("What I have.", "done")
+    assert model.sent[-1][-1]["content"].endswith(STOP_REPORT)
+    assert model.calls[-1] == (False, False, None)
 
 
 def test_store_round_trip_and_lookup(tmp_path, store):
@@ -92,10 +196,12 @@ def test_agent_config_validates():
         AgentConfig(mode="root")
     with pytest.raises(ValueError, match="compact_at"):
         AgentConfig(compact_at=1.5)
+    with pytest.raises(ValueError, match="max_compactions must not be negative"):
+        AgentConfig(max_compactions=-1)
     assert AgentConfig(max_turns="3").max_turns == 3
 
 
-def test_compact_shortens_old_messages_once():
+def test_elide_shortens_old_messages_once():
     messages = [
         {"role": "system", "content": "s"},
         {"role": "user", "content": "u" * 1000},
@@ -104,12 +210,12 @@ def test_compact_shortens_old_messages_once():
         {"role": "tool", "tool_call_id": "2", "content": "short"},
         *[{"role": "user", "content": "z" * 1000} for _ in range(6)],
     ]
-    assert compact(messages) == 2
+    assert elide(messages) == 2
     assert "reasoning_content" not in messages[2]
     assert messages[3]["content"] == f"{'y' * 300}\n{ELIDED}"
     assert messages[1]["content"] == "u" * 1000
     assert messages[-1]["content"] == "z" * 1000
-    assert compact(messages) == 0
+    assert elide(messages) == 0
 
 
 def test_preview():

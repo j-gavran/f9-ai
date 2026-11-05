@@ -420,7 +420,7 @@ class ScriptedModel:
     def __init__(self):
         self.turn = 0
 
-    def chat(self, messages, tools):
+    def chat(self, messages, tools, think=True, max_tokens=None):
         self.turn += 1
         if self.turn == 1:
             return Reply(

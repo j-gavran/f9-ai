@@ -47,7 +47,8 @@ The modes:
 On a Claude model the same modes give the Claude Code tools `Read`, `Glob` and `Grep`, then `Edit` and
 `Write`, then `Bash`.
 
-Exit codes: `0` done, `1` error, `2` turn limit reached (a report is still printed), `130` interrupted.
+Exit codes: `0` done, `1` error, `2` turn limit or full context reached (a report is still printed),
+`130` interrupted.
 
 ## `f9-swarm runs`
 

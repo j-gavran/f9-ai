@@ -23,12 +23,12 @@ class Run:
     created: str
     mode: str
     workdir: str
-    messages: list[dict[str, Any]]
+    messages: list[dict[str, Any]]  # what the model sees: the system prompt, the task, and what followed
     host: str = ""  # where the model ran, a resumed run goes back there
     client: str = ""  # machine of the f9-swarm process
     pid: int = 0  # of the f9-swarm process
     model: str = ""  # the name of the model in the config
-    status: str = "running"  # running, done, max_turns, interrupted or error
+    status: str = "running"  # running, done, max_turns, full, stopped, interrupted or error
     turns: int = 0  # model turns so far, over every resume
     max_turns: int = 0  # the turn at which the current execution stops, 0 when unknown
     tool_calls: int = 0
@@ -38,6 +38,8 @@ class Run:
     cost_usd: float = 0.0  # what the run cost on a paid API
     elapsed_s: float = 0.0
     files_changed: list[str] = field(default_factory=list)
+    earlier: list[dict[str, Any]] = field(default_factory=list)  # messages compactions took out of `messages`
+    compactions: int = 0  # times the model wrote handoff notes and went on from them
     final: str | None = None
     error: str | None = None
 

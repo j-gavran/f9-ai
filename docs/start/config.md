@@ -64,7 +64,7 @@ models:
     hosts: [pc18]
     vram_mib: 19500
     args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
-           --jinja, -ngl, "99", -c, "262144", --parallel, "4"]
+           --jinja, -ngl, "99", -c, "262144", --parallel, "1"]
     template_kwargs: {enable_thinking: true}
 ```
 
@@ -126,7 +126,8 @@ The defaults of `run`.
 | `mode` | `read` | `none`, `read`, `write` or `full` |
 | `max_turns` | `40` | the most model turns of a run |
 | `max_tokens` | `32768` | the most output tokens of one turn |
-| `compact_at` | `0.75` | trim old tool outputs when the context is this full |
+| `compact_at` | `0.75` | when the context is this full, the model writes handoff notes, and the run goes on from them |
+| `max_compactions` | `3` | the handoff notes a run may write. A context full again after them ends the run with its report |
 | `request_timeout` | `1800` | seconds, a request may queue behind others |
 
 ## `tools`
