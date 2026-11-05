@@ -48,7 +48,7 @@ runs at a time, so start one only when the user asks.
 
 ```bash
 f9-swarm start -C /path/to/dir "the goal"    # prints the board's URLs: give both to the user
-f9-swarm agents                   # the roles, specialists and skills, the models with their slots, and your crew
+f9-swarm agents                   # roles, specialists, skills, the models with their slots, and your crew
 f9-swarm hire worker --model qwen-27b -n 4 --effort medium   # hire the crew for the goal
 f9-swarm hire physicist --model opus          # a specialist, by its name, on one of its models
 f9-swarm wait                     # in the background: returns when a decision waits
@@ -57,7 +57,7 @@ f9-swarm read POST                # a post with its whole thread
 f9-swarm diff TASK                # what a task changed, on its git branch
 f9-swarm accept POST... --reason "..."      # or reject: every decision needs a reason
 f9-swarm close ITEM --note "..."            # an item that needs no decision on a post
-f9-swarm task "title" --detail "what done means and how to check it" --role worker [--after 3,4] [--priority 1]
+f9-swarm task "title" --detail "what done means and its check" --role worker [--after 3,4] [--priority 1]
 f9-swarm post guidance "title" --body "..." --pin    # what every agent must know, in every digest
 f9-swarm say AGENT "..."          # a direct message to an agent, or to all
 f9-swarm phase narrow --reason "..."        # few workers while it converges; wide while it explores
