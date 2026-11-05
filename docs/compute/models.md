@@ -27,9 +27,12 @@ Measured on the GPUs of the pcs, RTX 4090s unless noted, with 400-token answers.
 | `nanbeige-33b` | 54k | 23.9 GB | 28 tok/s at 48k of context |
 | `qwen-9b` (2060) | 88k | 6.5 GB | 66 tok/s |
 
-- Each context is the longest that leaves 0.5 to 0.8 GB of the GPU free; qwen-9b's leaves that much on
-  pc11 next to its desktop. Qwen3.8-27B at 160k read a 140k-token prompt in 79 s, its memory unchanged,
-  and recalled a fact from its first line; Nanbeige4.3-33B did the same with 48k in 27 s.
+- Each context is the longest a clean GPU holds with room to load. A GPU with less free, such as pc13 next to
+  another user's small job or pc11 with its desktop, gets one of the model's `fallbacks` instead: qwen-27b
+  128k or 96k, nanbeige-33b 48k or 40k, qwen-9b 64k. A server starts with the largest context the free memory
+  holds, and tries the next when it runs out of memory while loading; agents read the context from their
+  server. Qwen3.8-27B at 160k read a 140k-token prompt in 79 s, its memory unchanged, and recalled a fact from
+  its first line; Nanbeige4.3-33B did the same with 48k in 27 s.
 - Every server has one slot (`--parallel 1`), so an agent gets the server's whole context, and a second
   request waits for the first. With several slots a server ran more agents at once (Qwen 144 tok/s in all
   with 4 slots of 32k), but each had too little context for real work.

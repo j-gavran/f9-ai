@@ -103,10 +103,15 @@ class LocalModel:
     template_kwargs: dict[str, Any] = field(default_factory=dict)
     effort: str | None = None  # its default reasoning effort, for a template that reads one; else None
     backend: str = "local"
+    # Smaller contexts, each with the GPU memory it takes, for a GPU with less free than vram_mib, such as one
+    # shared with a desktop or a small job: [{context: 131072, vram_mib: 22900}, ...].
+    fallbacks: list[Any] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if not isinstance(self.args, list) or not isinstance(self.hosts, list):
             raise ValueError(f"models.{self.name}.args and hosts must be lists.")
+        if not isinstance(self.fallbacks, list):
+            raise ValueError(f"models.{self.name}.fallbacks must be a list of contexts with their vram_mib.")
         if not isinstance(self.template_kwargs, dict):
             raise ValueError(f"models.{self.name}.template_kwargs must be a mapping.")
         self.name = str(self.name)
@@ -128,6 +133,30 @@ class LocalModel:
         self.effort = None if self.effort is None else str(self.effort)
         if self.effort is not None and self.effort not in LOCAL_EFFORTS:
             raise ValueError(f"models.{self.name}.effort '{self.effort}' is not one of {', '.join(LOCAL_EFFORTS)}.")
+        fallbacks = []
+        for entry in self.fallbacks:
+            if not isinstance(entry, dict) or set(entry) != {"context", "vram_mib"}:
+                raise ValueError(f"models.{self.name}.fallbacks takes entries of context and vram_mib, not {entry!r}.")
+            fallbacks.append((int(entry["context"]), int(entry["vram_mib"])))
+        self.fallbacks = sorted(fallbacks, reverse=True)
+        if self.fallbacks:
+            if self.context is None or self.vram_mib == 0:
+                raise ValueError(f"models.{self.name} needs -c in its args and a vram_mib to have fallbacks.")
+            if self.fallbacks[0][0] >= self.context or any(vram >= self.vram_mib for _, vram in self.fallbacks):
+                raise ValueError(f"models.{self.name}.fallbacks must take less context and memory than its args.")
+
+    @property
+    def context(self) -> int | None:
+        """Return the context of its args (their -c), or None when they do not set one."""
+        for flag in ("-c", "--ctx-size"):
+            if flag in self.args[:-1]:
+                return int(self.args[self.args.index(flag) + 1])
+        return None
+
+    @property
+    def least_vram_mib(self) -> int:
+        """Return the GPU memory its server takes at its smallest context."""
+        return min([self.vram_mib, *(vram for _, vram in self.fallbacks)])
 
     def chat_template_kwargs(self, effort: str | None) -> dict[str, Any]:
         """Return `template_kwargs` with `{effort}` filled in, leaving out the ones that need an effort when none is set."""
@@ -351,7 +380,7 @@ class HostState:
             return False
         if model.vram_mib == 0:
             return self.gpu_used_mib <= max_used_mib
-        return self.gpu_total_mib - self.gpu_used_mib >= model.vram_mib
+        return self.gpu_total_mib - self.gpu_used_mib >= model.least_vram_mib  # at a smaller context, if need be
 
     def rank(self, model: LocalModel, max_used_mib: int, reserved: int = 0) -> int | None:
         """Return how good the host is for a new run of `model`, lower is better, or None when it cannot serve.
@@ -539,6 +568,10 @@ class Server:
             "poll_interval": config.poll_interval,
             "yield_to_others": config.yield_to_others,
             "others_max_mib": config.others_max_mib,
+            # The contexts to choose from by the free GPU memory, largest first, with what each takes.
+            "contexts": [[self.model.context, self.model.vram_mib], *self.model.fallbacks]
+            if self.model.fallbacks
+            else [],
             "paths": [config.binary, self.model.file],
         }
 

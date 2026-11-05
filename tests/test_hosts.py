@@ -393,3 +393,47 @@ def test_the_limit_on_the_jobs_of_others_reaches_the_probe_and_the_supervisor(co
     monkeypatch.setattr(Host, "remote", lambda self, command, servers: json.dumps(probed))
     assert host.probe().others_max_mib == 300  # what the start of a server goes by
     assert host.servers["m"].settings()["others_max_mib"] == 300  # what its supervisor goes by
+
+
+def test_a_server_that_runs_out_of_memory_loading_starts_again_with_less_context(tmp_path):
+    port = free_port()
+    settings = fake_settings(tmp_path, port)
+    server = settings["servers"][0]
+    server["command"] = [*server["command"], "-c", "4096"]
+    server["env"] = {"FAKE_MAX_CONTEXT": "3000"}
+    server["contexts"] = [[4096, 0], [2048, 0], [1024, 0]]  # any free memory holds them: it starts with 4096
+    supervisor = subprocess.Popen([sys.executable, remote.__file__, "supervise", remote.encode(settings)])
+    try:
+        assert wait_for(lambda: _accepts(port), 10)
+        log = (tmp_path / "remote" / f"server-{port}.log").read_text()
+        assert "Out of GPU memory at a context of 4096: trying 2048" in log
+        assert "1024" not in log  # 2048 fits
+        assert remote.stop(settings) == "stopped the managed server"
+    finally:
+        supervisor.kill()
+
+
+def test_the_context_follows_the_free_memory_and_the_start_rule_the_smallest(config_file):
+    assert remote.with_context(["llama-server", "-c", "163840", "-ub", "2048"], 131072) == [
+        "llama-server", "-c", "131072", "-ub", "2048",
+    ]  # fmt: skip
+    assert remote.ran_out_of_memory("CUDA error: out of memory") and not remote.ran_out_of_memory("ready")
+    model = LocalModel(
+        name="q", family="f", file="/q.gguf", port=8080, hosts=["a"], args=["-c", "163840"], vram_mib=24200,
+        fallbacks=[{"context": 98304, "vram_mib": 21800}, {"context": 131072, "vram_mib": 22900}],
+    )  # fmt: skip
+    assert (model.context, model.fallbacks, model.least_vram_mib) == (163840, [(131072, 22900), (98304, 21800)], 21800)
+    beside_a_job = state(used=409, servers={"q": ServerState()}, processes=[GpuProcess(7, 386, "python", "anja")])
+    beside_a_job.others_max_mib = 500
+    assert beside_a_job.rank(model, 1000) == STARTABLE  # 24155 MiB free: not for 160k, but for 128k
+    assert state(used=3000, servers={"q": ServerState()}).rank(model, 1000) is None  # 21564 free: not even 96k
+    for wrong in (
+        {"args": ["-c", "163840"], "fallbacks": [{"context": 200000, "vram_mib": 1}]},
+        {"args": [], "fallbacks": [{"context": 1024, "vram_mib": 1}]},
+        {"args": ["-c", "4096"], "fallbacks": [{"context": 1024}]},
+    ):
+        with pytest.raises(ValueError, match="fallbacks"):
+            LocalModel(name="q", family="f", file="/q.gguf", port=8080, hosts=["a"], vram_mib=24200, **wrong)
+    config = load_config(config_file(server={"binary": "/opt/llama-server"}))
+    host = config.make_hosts()[0]
+    assert host.servers["m"].settings()["contexts"] == []  # no fallbacks: the args as they are

@@ -338,7 +338,7 @@ def _watch(process: subprocess.Popen[bytes], settings: dict[str, Any], server: d
         time.sleep(float(server["poll_interval"]))
         code = process.poll()
         if code is not None:
-            return f"the server exited with code {code}"
+            return f"the server exited with code {code}" + ("" if ready else " while loading")
         # Idle time counts from when the model has loaded, which can take minutes from ceph.
         if not ready:
             ready = healthy(port)
@@ -391,32 +391,63 @@ def supervise(settings: dict[str, Any]) -> int:
     logger.setLevel(logging.INFO)
 
     env = {**os.environ, **server["env"]}
-    with log.open("ab") as output:
-        # A new session lets the whole server process group be stopped at once.
-        process = subprocess.Popen(
-            server["command"],
-            stdin=subprocess.DEVNULL,
-            stdout=output,
-            stderr=subprocess.STDOUT,
-            env=env,
-            start_new_session=True,
-        )
-    state = {"pid": os.getpid(), "server_pid": process.pid}
-    _path(settings, server, "state").write_text(json.dumps(state))
-    logger.info(f"Started the server (pid {process.pid}): {shlex.join(server['command'])}")
+    contexts = [(int(context), int(vram)) for context, vram in server.get("contexts") or []]
+    if contexts:
+        gpus = gpu_state(settings["binary"])[0]
+        free = gpus[0]["total_mib"] - gpus[0]["used_mib"] if gpus else 0
+        # The largest context the free GPU memory holds; the smallest when none fits, for a try.
+        fitting = [entry for entry in contexts if entry[1] <= free] or contexts[-1:]
+        contexts = contexts[contexts.index(fitting[0]) :]
+    command = list(server["command"])
     for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
         signal.signal(signum, _raise_stop)
-    try:
-        reason = _watch(process, settings, server)
-    except Stop as e:
-        reason = str(e)
-    finally:
-        for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
-            signal.signal(signum, signal.SIG_IGN)
-        _terminate(process)
-        _path(settings, server, "state").unlink(missing_ok=True)
+    while True:
+        if contexts:
+            command = with_context(command, contexts[0][0])
+        start = log.stat().st_size
+        with log.open("ab") as output:
+            # A new session lets the whole server process group be stopped at once.
+            process = subprocess.Popen(
+                command, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, env=env,
+                start_new_session=True,
+            )  # fmt: skip
+        state = {"pid": os.getpid(), "server_pid": process.pid}
+        _path(settings, server, "state").write_text(json.dumps(state))
+        logger.info(f"Started the server (pid {process.pid}): {shlex.join(command)}")
+        try:
+            reason = _watch(process, settings, server)
+        except Stop as e:
+            reason = str(e)
+        finally:
+            _terminate(process)
+        with log.open("rb") as written:
+            written.seek(start)
+            output_text = written.read().decode("utf-8", "replace")
+        if reason.endswith("while loading") and len(contexts) > 1 and ran_out_of_memory(output_text):
+            logger.info(f"Out of GPU memory at a context of {contexts[0][0]}: trying {contexts[1][0]}")
+            contexts = contexts[1:]
+            continue
+        break
+    for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(signum, signal.SIG_IGN)
+    _path(settings, server, "state").unlink(missing_ok=True)
     logger.info(f"Stopped the server: {reason}")
     return 0
+
+
+def with_context(command: list[str], context: int) -> list[str]:
+    """Return `command` with its context, the value of -c or --ctx-size, set to `context`."""
+    command = list(command)
+    for flag in ("-c", "--ctx-size"):
+        if flag in command[:-1]:
+            command[command.index(flag) + 1] = str(context)
+    return command
+
+
+def ran_out_of_memory(output: str) -> bool:
+    """Return whether a server's output says it ran out of GPU memory."""
+    lowered = output.lower()
+    return "out of memory" in lowered or "failed to allocate" in lowered
 
 
 def stop(settings: dict[str, Any]) -> str:

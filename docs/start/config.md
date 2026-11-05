@@ -49,7 +49,8 @@ A local model runs in llama.cpp on the pcs it lists.
 | `hosts` | required | the pcs that may serve it, best first |
 | `args` | required | the server command line after the binary, with `{model}` (the file), `{port}` and `{name}` filled in; the model's sampling (`--temp`, `--top-p`, `--top-k`, `--min-p`) goes here |
 | `kind` | `chat` | `chat` or `embedding` |
-| `vram_mib` | `0` | the GPU memory its server takes, so that two small servers can share a GPU. `0` means the server needs the GPU to itself |
+| `vram_mib` | `0` | the GPU memory its server needs free to start, loading included, so that two small servers can share a GPU. `0` means the server needs the GPU to itself |
+| `fallbacks` | `[]` | smaller contexts, each `{context, vram_mib}`, for a GPU with less free, such as one shared with a desktop or a small job: a server starts with the largest context the free memory holds, and its supervisor tries the next when it runs out of memory while loading. Needs `-c` in `args` |
 | `template_kwargs` | `{}` | sent to the chat template with every request, with `{effort}` filled in, such as `reasoning_effort` for Qwen3.8 or `enable_thinking` for Nanbeige |
 | `effort` | `null` | the model's reasoning effort, `low`, `medium` or `high`, for a template that reads one; the shipped config sets it for every model, `null` for those that have none, such as Nanbeige, whose template only switches thinking on or off |
 
