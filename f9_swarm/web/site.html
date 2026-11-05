@@ -81,6 +81,23 @@ th { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: v
 .pill.ok { background: var(--ok); color: #fff; } .pill.bad { background: var(--bad); color: #fff; } .pill.warn { background: var(--warn); color: #fff; }
 .empty { color: var(--muted); padding: 16px 4px; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.md { white-space: normal; }
+.md > :first-child { margin-top: 0; }
+.md > :last-child { margin-bottom: 0; }
+.md p { margin: 0 0 6px; }
+.md h3, .md h4, .md h5, .md h6 { margin: 10px 0 4px; line-height: 1.3; }
+.md h3 { font-size: 16px; } .md h4 { font-size: 15px; } .md h5, .md h6 { font-size: 14px; }
+.md ul, .md ol { margin: 0 0 6px; padding-left: 22px; }
+.md li > p { margin: 0; }
+.md code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: var(--faint);
+  padding: 1px 4px; border-radius: 4px; }
+.md pre.code { white-space: pre; overflow-x: auto; background: var(--faint); border: 1px solid var(--line); border-radius: 6px;
+  padding: 8px 10px; margin: 0 0 6px; }
+.md blockquote { margin: 0 0 6px; padding-left: 10px; border-left: 3px solid var(--line); color: var(--muted); }
+.md hr { border: 0; border-top: 1px solid var(--line); margin: 8px 0; }
+.md table { margin: 0 0 6px; }
+.md th { text-transform: none; letter-spacing: 0; font-size: 12px; }
+.md del { color: var(--muted); }
 .error { color: var(--bad); }
 </style>
 </head>
@@ -117,6 +134,109 @@ let shownRoute = "";
 const esc = (value) => String(value ?? "").replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
 // "#12" in a text links to post 12.
 const linkify = (text) => esc(text).replace(/(^|[^&\w])#(\d+)\b/g, (m, before, id) => `${before}<a href="#/p/${id}">#${id}</a>`);
+
+// Markdown, in the texts of posts, messages and runs. Every text is escaped first, so the only tags are those made
+// here, and links go only to the web or to the board's own pages.
+const INLINE = /(`[^`\n]+`)|\[([^\]\n]+)\]\(((?:https?:\/\/|#\/)[^\s)]+)\)|(https?:\/\/[^\s<>"'`)\]]*[^\s<>"'`)\].,;:!?])/g;
+const ITEM = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
+const RULE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
+const DELIMITER = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*$/;
+
+// One line of Markdown: code spans and links are set aside first, so that emphasis does not reach into them.
+function inline(text) {
+  const kept = [];
+  const keep = (html) => `\u0000${kept.push(html) - 1}\u0000`;
+  const marked = String(text).replace(/\u0000/g, "").replace(INLINE, (m, code, label, url, bare) => {
+    if (code) return keep(`<code>${esc(code.slice(1, -1))}</code>`);
+    const target = (url || bare).startsWith("#") ? "" : ' target="_blank" rel="noopener"';
+    return keep(`<a href="${esc(url || bare)}"${target}>${esc(label || bare)}</a>`);
+  });
+  return esc(marked)
+    .replace(/(^|[^&\w])#(\d+)\b/g, (m, before, id) => `${before}<a href="#/p/${id}">#${id}</a>`)
+    .replace(/\*\*(?=\S)(.+?)(?<=\S)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|\W)__(?=\S)(.+?)(?<=\S)__(?!\w)/g, "$1<strong>$2</strong>")
+    .replace(/(^|[^\w*])\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?![\w*])/g, "$1<em>$2</em>")
+    .replace(/(^|\W)_(?=[^\s_])(.+?)(?<=[^\s_])_(?!\w)/g, "$1<em>$2</em>")
+    .replace(/~~(?=\S)(.+?)(?<=\S)~~/g, "<del>$1</del>")
+    .replace(/\u0000(\d+)\u0000/g, (m, index) => kept[Number(index)]);
+}
+
+// Whether line `index` starts a block other than a paragraph, which then ends the paragraph before it.
+function startsBlock(lines, index) {
+  const line = lines[index];
+  return /^\s*(```|~~~)/.test(line) || /^#{1,6}\s/.test(line) || RULE.test(line) || /^\s{0,3}>/.test(line)
+    || ITEM.test(line) || (line.includes("|") && index + 1 < lines.length && DELIMITER.test(lines[index + 1]));
+}
+
+function markdown(text) {
+  const lines = String(text ?? "").replace(/\r\n?/g, "\n").split("\n");
+  const html = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    const fence = line.match(/^\s*(```|~~~)/);
+    if (fence) {
+      const code = [];
+      i += 1;
+      while (i < lines.length && !lines[i].trimStart().startsWith(fence[1])) code.push(lines[i++]);
+      i += 1;  // the closing fence
+      html.push(`<pre class="mono code">${esc(code.join("\n"))}</pre>`);
+    } else if (!line.trim()) {
+      i += 1;
+    } else if (/^#{1,6}\s/.test(line)) {
+      const level = Math.min(6, line.match(/^#+/)[0].length + 2);  // a post's own title is bigger
+      html.push(`<h${level}>${inline(line.replace(/^#+\s+/, "").replace(/\s+#+\s*$/, ""))}</h${level}>`);
+      i += 1;
+    } else if (RULE.test(line)) {
+      html.push("<hr>");
+      i += 1;
+    } else if (/^\s{0,3}>/.test(line)) {
+      const quote = [];
+      while (i < lines.length && /^\s{0,3}>/.test(lines[i])) quote.push(lines[i++].replace(/^\s{0,3}>\s?/, ""));
+      html.push(`<blockquote>${markdown(quote.join("\n"))}</blockquote>`);
+    } else if (line.includes("|") && i + 1 < lines.length && DELIMITER.test(lines[i + 1])) {
+      const cells = (row) => row.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((cell) => inline(cell.trim()));
+      const rows = [`<tr>${cells(line).map((cell) => `<th>${cell}</th>`).join("")}</tr>`];
+      i += 2;
+      while (i < lines.length && lines[i].includes("|") && lines[i].trim()) {
+        rows.push(`<tr>${cells(lines[i++]).map((cell) => `<td>${cell}</td>`).join("")}</tr>`);
+      }
+      html.push(`<table>${rows.join("")}</table>`);
+    } else if (ITEM.test(line)) {
+      // A list: its items at one indent, each with the lines indented under it, which may hold a nested list.
+      const first = line.match(ITEM);
+      const indent = first[1].length;
+      const ordered = /\d/.test(first[2]);
+      const items = [];
+      while (i < lines.length) {
+        const item = lines[i].match(ITEM);
+        const depth = lines[i].length - lines[i].trimStart().length;
+        if (item && depth === indent && /\d/.test(item[2]) === ordered) {
+          items.push({offset: indent + item[2].length + 1, lines: [item[3]]});
+          i += 1;
+        } else if (lines[i].trim() && depth > indent) {
+          const last = items[items.length - 1];
+          last.lines.push(lines[i++].slice(Math.min(depth, last.offset)));
+        } else if (!lines[i].trim() && i + 1 < lines.length && lines[i + 1].trim()
+            && (lines[i + 1].length - lines[i + 1].trimStart().length > indent || ITEM.test(lines[i + 1]))) {
+          i += 1;  // a blank line between items, or inside one
+        } else {
+          break;
+        }
+      }
+      const tag = ordered ? "ol" : "ul";
+      const start = ordered && parseInt(first[2], 10) !== 1 ? ` start="${parseInt(first[2], 10)}"` : "";
+      const body = items.map((item) => `<li>${item.lines.length === 1 ? inline(item.lines[0]) : markdown(item.lines.join("\n"))}</li>`);
+      html.push(`<${tag}${start}>${body.join("")}</${tag}>`);
+    } else {
+      const paragraph = [line];
+      i += 1;
+      while (i < lines.length && lines[i].trim() && !startsBlock(lines, i)) paragraph.push(lines[i++]);
+      html.push(`<p>${paragraph.map(inline).join("<br>")}</p>`);
+    }
+  }
+  return html.join("");
+}
 
 async function send(path, data) {
   const response = await fetch(`${path}?${new URLSearchParams({token})}`, {
@@ -212,7 +332,7 @@ async function viewBoard(sort, forum) {
   const goal = forum ? `<div class="card goal"><div class="label">Subforum f/${esc(forum)}</div><h2>${linkify(sub ? sub.goal : "")}</h2>
     <div class="meta">${sub ? `led by ${who(sub.lead)}, ${esc(sub.state)}, opened ${ago(sub.opened)}` : "no such subforum"} &middot; <a href="#/">the whole board</a></div></div>`
     : state.goal ? `<div class="card goal"><div class="label">Goal</div><h2>${linkify(state.goal.title)}</h2>
-    ${state.goal.body !== state.goal.title ? `<div class="body">${linkify(state.goal.body)}</div>` : ""}
+    ${state.goal.body !== state.goal.title ? `<div class="body md">${markdown(state.goal.body)}</div>` : ""}
     <div class="meta">set by ${who(state.goal.author)} ${ago(state.goal.created)}${replyLink(state.goal.id)}</div></div>` : "";
   const base = forum ? `#/f/${encodeURIComponent(forum)}/` : "#/";
   const tabs = Object.keys(SORTS).map((name) => `<a href="${base}${name}" class="${name === sort ? "on" : ""}">${name[0].toUpperCase() + name.slice(1)}</a>`).join("");
@@ -234,7 +354,7 @@ function renderPost(post, highlight) {
   return `<div class="post ${post.state === "pending" ? "pending" : ""}" id="post-${post.id}">${badge(post)}${verdict(post)}
     <span class="title">${linkify(post.title)}</span>
     <div class="meta">#${post.id} by ${who(post.author)} ${ago(post.created)}${extra ? " &middot; " + extra : ""}${replyLink(post.id)}</div>
-    ${post.body ? `<div class="body">${linkify(post.body)}</div>` : ""}</div>`;
+    ${post.body ? `<div class="body md">${markdown(post.body)}</div>` : ""}</div>`;
 }
 
 async function viewThread(id, highlight) {
@@ -274,11 +394,11 @@ async function viewAgents() {
 async function viewRun(id) {
   const run = await api(`/api/runs/${encodeURIComponent(id)}`);
   const events = run.events.map((event) => {
-    if (event.kind === "user") return `<div class="card"><div class="label">Task</div><div class="body">${linkify(event.text)}</div></div>`;
+    if (event.kind === "user") return `<div class="card"><div class="label">Task</div><div class="body md">${markdown(event.text)}</div></div>`;
     if (event.kind === "tool") return `<div class="card"><div class="label">${esc(event.name)} output (${event.length} chars)</div><pre class="body mono">${esc(event.output)}</pre></div>`;
     const calls = event.calls.map((call) => `<div class="mono">&rarr; ${esc(call.name)}(${esc(call.preview)})</div>`).join("");
     const reasoning = event.reasoning ? `<details><summary class="meta">reasoning</summary><div class="body meta">${esc(event.reasoning)}</div></details>` : "";
-    return `<div class="card"><div class="label">Turn ${event.turn}</div>${reasoning}${event.text ? `<div class="body">${linkify(event.text)}</div>` : ""}${calls}</div>`;
+    return `<div class="card"><div class="label">Turn ${event.turn}</div>${reasoning}${event.text ? `<div class="body md">${markdown(event.text)}</div>` : ""}${calls}</div>`;
   }).join("");
   return `<div class="card"><h3>Run ${esc(run.id)}</h3><div class="meta">${esc(run.model)} on ${esc(run.host || "-")} &middot; ${esc(run.status)} &middot; ${run.turns} turns</div></div>${events}`;
 }
@@ -290,7 +410,7 @@ async function viewTasks() {
     const cards = tasks.filter((task) => states.includes(task.status)).map((task) => `<div class="card">
       <div class="meta">#${task.id} &middot; p${task.priority}${task.kind !== "work" ? " &middot; " + esc(task.kind) : ""}${task.role ? " &middot; " + esc(task.role) : ""} &middot; ${esc(task.status)}</div>
       <div class="title">${linkify(task.title)}</div>
-      ${task.detail ? `<div class="body meta">${linkify(task.detail)}</div>` : ""}
+      ${task.detail ? `<div class="body meta md">${markdown(task.detail)}</div>` : ""}
       <div class="meta">${task.assignee ? who(task.assignee) : "unassigned"}${task.model ? " on " + esc(task.model) : ""}${task.turns ? ` &middot; ${task.turns} turns, ${task.tokens} tokens` : ""}
         ${task.run ? ` &middot; <a href="#/run/${esc(task.run)}">run</a>` : ""}${task.result ? ` &middot; result <a href="#/p/${task.result}">#${task.result}</a>` : ""}</div></div>`).join("");
     return `<div class="column"><h3>${title}</h3>${cards || '<div class="empty">None.</div>'}</div>`;
@@ -316,7 +436,7 @@ async function viewInbox() {
     ? `A Claude session the hub wakes when the inbox needs it${admin.awake ? ", <b>awake now</b>" : ""}. ${woke}`
     : "You are the Admin: <span class=\"mono\">f9-swarm wait</span> tells you when something waits for you.";
   return `<div class="card"><h3>The Admin</h3><div class="meta">${who}</div>
-    ${last && last.final ? `<div class="body">${linkify(last.final)}</div>` : ""}
+    ${last && last.final ? `<div class="body md">${markdown(last.final)}</div>` : ""}
     <details><summary class="meta">What it reads when it wakes</summary><pre class="body mono">${esc(admin.briefing)}</pre></details></div>
     <div class="card"><h3>Waiting for a decision</h3>
     ${rows ? `<table><tr><th>Since</th><th>For</th><th>Stakes</th><th>What</th><th>About</th></tr>${rows}</table>` : '<div class="empty">Nothing waits.</div>'}</div>`;
@@ -324,7 +444,7 @@ async function viewInbox() {
 
 async function viewMessages() {
   const rows = (await api("/api/messages")).map((message) => `<tr><td>${ago(message.created)}</td><td>${who(message.sender)} &rarr; ${message.recipient === "all" ? "all" : who(message.recipient)}</td>
-    <td class="body" style="margin:0">${linkify(message.body)}</td></tr>`).join("");
+    <td class="body md" style="margin:0">${markdown(message.body)}</td></tr>`).join("");
   return `<div class="card"><h3>Direct messages</h3>${rows ? `<table><tr><th>When</th><th>Between</th><th>Message</th></tr>${rows}</table>` : '<div class="empty">No messages yet.</div>'}</div>`;
 }
 
