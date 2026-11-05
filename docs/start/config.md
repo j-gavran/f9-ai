@@ -188,7 +188,7 @@ How swarms run. See [Running a swarm](../swarm/running.md).
 | `checkpoint_hours`, `checkpoint_posts` | `4`, `500` | the scribe writes a checkpoint after this long, or after this many posts |
 | `answer_minutes` | `5` | a question of an agent that no other agent answered for this long becomes a task for a worker |
 | `post_every` | `5` | turns of a task without a post after which its agent is told to share what it found; 0 turns it off |
-| `discuss_minutes` | `15` | an idle agent gets a round on the board's new posts, to vote and reply, at most this often; 0 turns the rounds off |
+| `discuss_minutes` | `15` | an idle agent gets a round on the board's new posts, to vote and reply, at most this often; a round gives way to a task that waits for the agent or its model; 0 turns the rounds off |
 | `max_splits` | `3` | subtasks an agent may split off the task it works on, for others; 0 turns splitting off |
 
 ## `roles`

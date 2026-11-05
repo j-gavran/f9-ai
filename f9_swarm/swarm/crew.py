@@ -83,7 +83,8 @@ class Crew:
         self.config_file = config_file
         self.hosts_report: list[dict[str, Any]] = []  # the hub's last probe, for the free slots
         self._processes: dict[int, subprocess.Popen[bytes]] = {}
-        self._last: dict[int, tuple[int, int, int, float]] = {}  # per task: tokens and dollars at the last heartbeat
+        # Per attempt at a task: its tokens and dollars at its last heartbeat.
+        self._last: dict[tuple[int, int], tuple[int, int, int, float]] = {}
         (directory / "logs").mkdir(exist_ok=True)
 
     # The crew: the agents the Admin hired, of the roles of the config or of roles it made, on the crew's models.
@@ -419,12 +420,7 @@ class Crew:
         When no agent of the role has a model of another family, as on Claude alone, a review goes to the same
         family rather than nowhere.
         """
-        families = set()
-        for actor in self.agents():
-            if actor["role"] == role:
-                families.add(self.config.models[actor["model"]].family)
-        if families <= {avoid_family}:
-            avoid_family = None
+        avoid_family = self.avoided(role, avoid_family)
         last = self.board.busy_times()
 
         # A higher level first, as a reward. Then never busy, in the order of the crew, then idle the longest.
@@ -437,6 +433,37 @@ class Crew:
             if self.free(actor["model"], avoid_family):
                 return str(actor["name"]), str(actor["model"])
         return None
+
+    def avoided(self, role: str, family: str | None) -> str | None:
+        """Return the model family that agents of `role` avoid for a task that avoids `family`: none when no agent
+        of the role has a model of another family.
+        """
+        families = set()
+        for actor in self.agents():
+            if actor["role"] == role:
+                families.add(self.config.models[actor["model"]].family)
+        return None if families <= {family} else family
+
+    def preempt(self, role: str, family: str | None, busy: set[str], ended: set[int]) -> None:
+        """End a round on the board that keeps a ready task of `role` waiting: the round of an agent of the role,
+        or one on the model an idle agent of the role needs a slot of. Work and reviews come before rounds.
+        """
+        avoid = self.avoided(role, family)
+        wanted = set()  # the models of the idle agents of the role that may take the task
+        for actor in self.idle(role):
+            if actor["name"] not in busy and self.config.models[actor["model"]].family != avoid:
+                wanted.add(actor["model"])
+        for task in self.board.tasks("working"):
+            if task["kind"] != "discuss" or task["id"] in ended:
+                continue
+            agent = self.board.actor(task["assignee"])
+            if agent is None:
+                continue
+            fits = self.config.models[agent["model"]].family != avoid and agent["name"] not in busy
+            if (agent["role"] == role and fits) or task["model"] in wanted:
+                self.cancel(task["id"], "hub", f"Round #{task['id']} ends: a task of the {role}s waits.")
+                ended.add(task["id"])
+                return
 
     def family_of_author(self, task: dict[str, Any]) -> str | None:
         """Return the model family behind the post a review task is about."""
@@ -694,6 +721,7 @@ class Crew:
         self.keep_busy()
         started = []
         busy: set[str] = set()
+        ended: set[int] = set()  # rounds on the board ended in this pass, for tasks that wait
         working = 0
         for task in self.board.tasks("working"):
             if task["kind"] == "work":
@@ -722,8 +750,14 @@ class Crew:
                     and self.free(actor["model"], family)
                 ):
                     choice = (str(actor["name"]), str(actor["model"]))
+                elif actor is not None and actor["task"] is not None and task["kind"] != "discuss":
+                    current = self.board.get_task(actor["task"])  # a round of the agent gives way
+                    if current is not None and current["kind"] == "discuss" and current["status"] == "working":
+                        self.cancel(current["id"], "hub", f"Round #{current['id']} ends: task #{task['id']} waits.")
             else:
                 choice = self.pick(role, family, busy | self.asker(task))
+                if choice is None and task["kind"] != "discuss":
+                    self.preempt(role, family, busy | self.asker(task), ended)
             if choice is None:
                 continue
             agent, model = choice
@@ -755,7 +789,6 @@ class Crew:
             attempts=task["attempts"] + 1, turns=0, tokens=0, usd=0.0, calls=[], warned=0,
         )  # fmt: skip
         self.board.set_task(agent, task["id"])
-        self._last[task["id"]] = (0, 0, 0, 0.0)
         self.reputation.count({**task, "assignee": agent, "model": model}, "tasks")
         log = (self.directory / "logs" / f"t{task['id']}-{agent}.log").open("ab")
         command = [
@@ -847,23 +880,21 @@ class Crew:
     def heartbeat(self, actor: Actor, data: dict[str, Any]) -> dict[str, Any]:
         """Record a working agent's progress and answer with its news, and whether it must stop.
 
-        An agent that already reported still beats once, before its closing reply, to meter it.
+        An agent that already reported still beats once, before its closing reply, to meter it. When its report
+        opened the task again, for another attempt, that beat leaves the task alone.
         """
+        found = self.board.get_task(int(data.get("task") or 0))
+        attempt = int(data.get("attempt") or (found["attempts"] if found is not None else 0))  # by default the current
+        if found is not None and (found["assignee"] != actor.name or attempt != found["attempts"]):
+            result = self.board.get_post(found["result"]) if found["result"] else None
+            if result is not None and result["author"] == actor.name:
+                self.meter(actor, found, attempt, str(data.get("model") or found["model"]), data)
+                return {"messages": [], "stop": None, "cancelled": False}
         task = self.own_task(actor, data.get("task"), working=False)
-        spec = self.spec_of(actor.name)
+        self.meter(actor, task, attempt, task["model"], data)
         prompt_tokens = int(data.get("prompt_tokens") or 0)
-        cached_tokens = int(data.get("cached_tokens") or 0)
         output_tokens = int(data.get("completion_tokens") or 0)
         dollars = float(data.get("usd") or 0.0)
-        last = self._last.get(task["id"], (0, 0, 0, 0.0))
-        model = self.config.models.get(task["model"])
-        tier = "claude" if isinstance(model, ClaudeModel) else "local"
-        if (prompt_tokens, cached_tokens, output_tokens, dollars) != last:
-            self.board.record_usage(
-                actor.name, task["model"], tier, input_tokens=prompt_tokens - last[0], cached_tokens=cached_tokens - last[1],
-                output_tokens=output_tokens - last[2], usd=dollars - last[3], role=spec.role, task=task["id"],
-            )  # fmt: skip
-            self._last[task["id"]] = (prompt_tokens, cached_tokens, output_tokens, dollars)
         calls = [str(call) for call in data.get("calls") or []][-LOOP_STOP:]
         tokens = prompt_tokens + output_tokens
         self.board.update_task(
@@ -871,9 +902,9 @@ class Crew:
             calls=calls, run=str(data.get("run") or task["run"] or ""),
         )  # fmt: skip
         if task["status"] == "cancelled":
-            return {"messages": [], "stop": "Your task was cancelled."}
+            return {"messages": [], "stop": "Your task was cancelled.", "cancelled": True}
         if task["status"] != "working":
-            return {"messages": [], "stop": None}
+            return {"messages": [], "stop": None, "cancelled": False}
         news = self.news(actor.name, task)
         turns = int(data.get("turns") or 0)
         if task["kind"] in TALKING_KINDS and self.settings.post_every:
@@ -905,7 +936,26 @@ class Crew:
             news.append(
                 f"[hub] You made the same tool call {LOOP_WARN} times in a row. Change your approach, or report what blocks you."
             )
-        return {"messages": news, "stop": stop}
+        return {"messages": news, "stop": stop, "cancelled": False}
+
+    def meter(self, actor: Actor, task: dict[str, Any], attempt: int, model_name: str, data: dict[str, Any]) -> None:
+        """Record what attempt `attempt` at `task` spent on `model_name` since its last heartbeat."""
+        counts = (
+            int(data.get("prompt_tokens") or 0),
+            int(data.get("cached_tokens") or 0),
+            int(data.get("completion_tokens") or 0),
+            float(data.get("usd") or 0.0),
+        )
+        last = self._last.get((task["id"], attempt), (0, 0, 0, 0.0))
+        if counts == last:
+            return
+        tier = "claude" if isinstance(self.config.models.get(model_name), ClaudeModel) else "local"
+        self.board.record_usage(
+            actor.name, model_name, tier, input_tokens=counts[0] - last[0], cached_tokens=counts[1] - last[1],
+            output_tokens=counts[2] - last[2], usd=counts[3] - last[3], role=self.spec_of(actor.name).role,
+            task=task["id"],
+        )  # fmt: skip
+        self._last[(task["id"], attempt)] = counts
 
     def news(self, name: str, task: dict[str, Any]) -> list[str]:
         """Return what agent `name` has not heard yet, working on `task`: messages to it, posts that mention it,
@@ -999,7 +1049,7 @@ class Crew:
                 posted += 1
         key = f"posted:{task['id']}"
         seen, since = (self.board.get(key) or "0:0").split(":")
-        if posted != int(seen):
+        if posted != int(seen) or turns < int(since):  # a new post, or a new attempt, which counts from 0
             self.board.set(key, f"{posted}:{turns}")
             return 0
         return turns - int(since)
@@ -1041,6 +1091,9 @@ class Crew:
                 "it: up when it helps the goal, down when it is noise. Reply in its thread, with reply_to, where you "
                 "add something real: evidence for or against it, an answer, or what it missed. Reply nowhere you "
                 "have nothing to add. Then report in a line what you voted and answered.\n\n"
+                "The work of other tasks is on the git branches their posts name, not in your working directory: "
+                "read it with `git show BRANCH:PATH` before you judge it. You cannot run code in a round, so judge "
+                "a post by its evidence and the files it names, and never vote down what you could not check.\n\n"
                 + "\n".join(lines[:ROUND_POSTS])
             )
             self.board.set(f"discussed:{name}", str(now))
@@ -1253,6 +1306,15 @@ class Crew:
             sections.append(
                 "Your task builds on the results of these tasks; read them with board_read:\n" + "\n".join(built_on)
             )
+        earlier = []  # the posts of the attempts before this one: the agent goes on from where they stopped
+        for post in board.posts_of_task(task["id"], limit=8):
+            if post["state"] == "visible":
+                earlier.append(f"- #{post['id']} [{post['type']}] {post['title']} (by {post['author']})")
+        if earlier:
+            sections.append(
+                "An earlier attempt at your task posted these; read them with board_read, and go on from where it "
+                "stopped instead of starting over:\n" + "\n".join(earlier)
+            )
         pinned = []
         for post in board.latest_posts(limit=200):
             if post["pinned"] and post["type"] not in ("goal", "checkpoint", "report") and post["state"] == "visible":
@@ -1267,11 +1329,14 @@ class Crew:
                 relevant.add(post["id"])
         accepted = []
         rejected = []
+        waiting = []
         for post in board.latest_posts("conclusion", limit=300):
             if post["verdict"] == "accepted":
                 accepted.append(post)
             elif post["verdict"] == "rejected":
                 rejected.append(post)
+            elif post["verdict"] in ("", "contested") and post["state"] == "visible":
+                waiting.append(post)
         accepted.sort(key=lambda post: post["id"] not in relevant)  # stable: the relevant first, newest first
         if accepted:
             lines = [f"- #{post['id']} {post['title']}" for post in accepted[:8]]
@@ -1279,6 +1344,12 @@ class Crew:
         if rejected:
             lines = [f"- #{post['id']} {post['title']}" for post in rejected[:3]]
             sections.append("Rejected by the Admin; do not repeat it:\n" + "\n".join(lines))
+        if waiting:
+            lines = [f"- #{post['id']} {post['title']} (by {post['author']})" for post in waiting[:8]]
+            sections.append(
+                "Done, and waiting for its review or the Admin's decision; do not redo it. Its work is on the branch "
+                "it names, not in your working directory:\n" + "\n".join(lines)
+            )
         related = []
         if words:
             for post in board.search(" ".join(words[:12]), limit=8, any_word=True):

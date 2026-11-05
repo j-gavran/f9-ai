@@ -93,7 +93,9 @@ the first ones fail; retire agents you no longer need, or that do not earn their
 **Guide the work.** Divide and conquer: the swarm does the work together, not one agent alone. Have the
 goal split into many small tasks, each one question, one change or one check, a few minutes of work for one
 agent; the agents split their own tasks further, post what they find as they go, and reply to and vote on each
-other's posts, to rank high on the leaderboard. Vote too: down what is noise, up what helps. The dispatcher
+other's posts, to rank high on the leaderboard. Vote too, on findings, questions, proposals, blockers and
+actions: down what is noise, up what helps. The work of each task is on its own branch until you merge it, so
+read it with `f9-swarm diff TASK` or `git show BRANCH:PATH`, never in the user's checkout. The dispatcher
 plans the tasks; you set the direction. Pin guidance that every agent must
 know, and add tasks for what the plan misses: small, one goal each, with a check that says when it is done,
 and `--priority 1` for what matters now. Plan the work as a team: tasks that explore or fix in parallel, then

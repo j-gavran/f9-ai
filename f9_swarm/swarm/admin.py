@@ -170,8 +170,9 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         ["role", "model"],
     ),
     "vote": (
-        "Vote on a post: up when it helps the goal, down when it is noise. Votes tell its author to post more, or "
-        "less, and move it on the leaderboard.",
+        "Vote on a finding, question, proposal, blocker or action: up when it helps the goal, down when it is "
+        "noise. Votes tell its author to post more, or less, and move it on the leaderboard. Conclusions you "
+        "accept or reject instead.",
         {"post": {"type": "integer"}, "vote": {"type": "string", "enum": ["up", "down"]}},
         ["post", "vote"],
     ),

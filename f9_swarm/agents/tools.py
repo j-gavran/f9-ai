@@ -267,6 +267,10 @@ class Tools:
         self.allow_outside = allow_outside
         self.changed: set[str] = set()
 
+    def finishes(self, name: str) -> bool:
+        """Return whether tool `name` hands the run's report in, which may run even when the final report is due."""
+        return False
+
     def schemas(self) -> list[dict[str, Any]]:
         """Return the OpenAI tool definitions of the enabled tools."""
         schemas = []

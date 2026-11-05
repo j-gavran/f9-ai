@@ -17,6 +17,7 @@ MEMBER_TYPES = ("action", "finding", "question", "proposal", "conclusion", "bloc
 STAFF_TYPES = (*MEMBER_TYPES, "guidance")
 ADMIN_TYPES = (*STAFF_TYPES, "goal")
 SYSTEM_TYPES = ("review", "decision", "report", "checkpoint")  # written by the hub, never posted directly
+VOTED_TYPES = ("finding", "question", "proposal", "blocker", "action")  # a conclusion is reviewed, not voted on
 LONG = 8  # a final report or a checkpoint may be this many times as long as a post
 VERDICTS = ("", "accepted", "rejected", "contested", "revised")  # revised: a fix after a challenge replaced it
 REVIEWS = ("endorse", "challenge", "flag")
@@ -425,6 +426,11 @@ class Board:
             raise BoardError(f"There is no post {post_id} to vote on.")
         if post["author"] == voter:
             raise BoardError("Vote on the posts of others, not on your own.")
+        if post["type"] not in VOTED_TYPES:
+            raise BoardError(
+                f"#{post_id} is a {post['type']}: votes are on a {', '.join(VOTED_TYPES)}. A conclusion is judged by "
+                "its reviews and the Admin."
+            )
         if value not in (1, -1):
             raise BoardError(f"A vote is 1 or -1, not {value}.")
         with self._write() as db:
@@ -501,6 +507,10 @@ class Board:
     def posts_by(self, author: str, limit: int = 50) -> list[dict[str, Any]]:
         """Return the latest posts of `author`, newest first."""
         return self._all("SELECT * FROM posts WHERE author = ? ORDER BY id DESC LIMIT ?", author, limit)
+
+    def posts_of_task(self, task_id: int, limit: int = 50) -> list[dict[str, Any]]:
+        """Return the latest posts of task `task_id`, newest first."""
+        return self._all("SELECT * FROM posts WHERE task = ? ORDER BY id DESC LIMIT ?", task_id, limit)
 
     def latest_posts(self, kind: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
         """Return the latest posts, newest first, of one type if `kind`."""

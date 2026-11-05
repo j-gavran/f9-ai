@@ -25,7 +25,15 @@ from f9_swarm.compute.hosts import Host, host_report, probe_all
 from f9_swarm.config import Config, config_path, load_config
 from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm.admin import AdminDesk, briefing
-from f9_swarm.swarm.board import ADMIN_TYPES, MEMBER_TYPES, STAFF_TYPES, Board, BoardError, teamwork_text
+from f9_swarm.swarm.board import (
+    ADMIN_TYPES,
+    MEMBER_TYPES,
+    STAFF_TYPES,
+    VOTED_TYPES,
+    Board,
+    BoardError,
+    teamwork_text,
+)
 from f9_swarm.swarm.crew import Crew
 from f9_swarm.swarm.helpers import HelperDesk
 from f9_swarm.swarm.lease import LeaseTaken
@@ -137,6 +145,7 @@ class Hub:
             "claude_only": bool(board.get("claude_only")),
             "version": board.version,
             "refresh": self.settings.refresh,
+            "voted_types": list(VOTED_TYPES),
         }
 
     # Writes, each checked against the caller's powers.
@@ -147,7 +156,10 @@ class Hub:
         kind = str(data.get("type", ""))
         allowed = TYPES_OF_RANK.get(actor.rank, MEMBER_TYPES)
         if kind not in allowed:
-            raise Forbidden(f"{actor.name} ({actor.rank}) may post {', '.join(allowed)}, not {kind or 'nothing'}.")
+            raise Forbidden(
+                f"{actor.name} ({actor.rank}) may post {', '.join(allowed)}, not {kind or 'nothing'}. A reply is a "
+                "post of one of these types with reply_to."
+            )
         status = self.board.actor(actor.name)
         if status is not None and status["status"] in ("muted", "retired"):
             raise Forbidden(f"{actor.name} is {status['status']}.")

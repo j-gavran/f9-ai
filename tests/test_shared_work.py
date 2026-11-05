@@ -1,0 +1,171 @@
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+from test_crew import ROLES, add_task, make_swarm
+from test_teamwork import Direct
+
+from f9_swarm.agents.model import Reply, ToolCall
+from f9_swarm.cli.swarm import show_diff
+from f9_swarm.swarm import member
+from f9_swarm.swarm.powers import Actor
+
+
+def git(repo, *args):
+    """Run git in `repo` and return what it printed."""
+    command = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *args]
+    return subprocess.run(command, check=True, capture_output=True, text=True).stdout
+
+
+@pytest.fixture
+def team(config_file, tmp_path, monkeypatch):
+    """Return a hub whose workers change files in a git repository, its working directory."""
+    roles = {**ROLES, "worker": {"mode": "write", "task_tokens": 100_000, "task_minutes": 30, "max_turns": 4}}
+    hub = make_swarm(config_file, tmp_path, monkeypatch, roles, {"worker": ("m", 2), "reviewer": ("small", 1)})
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-q")
+    (repo / "calc.py").write_text("x = 1\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "Start")
+    hub.board.set("workdir", str(repo))
+    yield hub
+    hub.board.close()
+
+
+class Script:
+    """A model that gives scripted replies, then says it is done."""
+
+    n_ctx = 32768
+
+    def __init__(self, *replies):
+        self.replies = list(replies)
+
+    def chat(self, messages, tools, think=True, max_tokens=None):
+        return self.replies.pop(0) if self.replies else Reply(content="Done.", prompt_tokens=10)
+
+
+def call(name, **arguments):
+    return Reply(tool_calls=[ToolCall(f"c-{name}", name, json.dumps(arguments))], prompt_tokens=10)
+
+
+def work(hub, monkeypatch, task, *replies):
+    """Do `task` as its agent with a model that gives `replies`, and return the agent."""
+    hub.crew.schedule()
+    agent = hub.board.get_task(task)["assignee"]
+    monkeypatch.setattr(member, "connect", lambda *args: Script(*replies))
+    assert member.work(hub.config, hub.directory, Direct(hub, Actor(agent, "member")), task, "m") == 0
+    return agent
+
+
+def test_a_post_shares_the_work_so_far_on_the_task_branch(team, monkeypatch, capsys):
+    hub = team
+    repo = Path(hub.board.get("workdir"))
+    task = add_task(hub, "Make x two")
+    agent = work(
+        hub, monkeypatch, task,
+        call("write_file", path="calc.py", content="x = 2\n"),
+        call("post", type="finding", title="x was 1 in calc.py", body="Set it to 2."),
+        call("report", outcome="done", title="x is two", body="calc.py sets x = 2."),
+    )  # fmt: skip
+    branch = f"swarm/{hub.directory.name}/t{task}-{agent}"
+    finding = hub.board.posts_by(agent)[1]
+    head = git(repo, "rev-parse", "--short", branch).strip()
+    assert finding["body"] == (
+        f"Set it to 2.\n\nWork so far: commit {head} on branch {branch}, read its files with `git show {branch}:PATH`."
+    )
+    assert git(repo, "show", f"{branch}:calc.py") == "x = 2\n"  # committed when it posted, for all to read
+    assert (repo / "calc.py").read_text() == "x = 1\n"  # the checkout of the user stays as it was
+    # Nothing changed after the post: the report still names the commit of the work.
+    conclusion = hub.board.get_post(hub.board.get_task(task)["result"])
+    assert conclusion["body"].endswith(
+        f"Changes: commit {head} on branch {branch}, see them with `f9-swarm diff {task}`."
+    )
+    hub.board.update_task(task, assignee="worker-9")  # as after a retry: the branch keeps the first agent's name
+    assert show_diff(Direct(hub, Actor("admin", "admin")), hub.directory, task) == 0
+    assert "+x = 2" in capsys.readouterr().out
+
+
+def test_unfinished_work_opens_again_and_the_next_attempt_goes_on_from_it(team, monkeypatch):
+    hub = team
+    task = add_task(hub, "Make x two")
+    looking = [call("list_dir") for _ in range(4)]
+    agent = work(hub, monkeypatch, task, *looking, Reply(content="Half done: x is next.", prompt_tokens=10))
+    found = hub.board.get_task(task)
+    assert (found["status"], found["assignee"]) == ("open", None)  # its turns ran out on the first attempt
+    blocker = hub.board.get_post(found["result"])
+    assert (blocker["type"], blocker["title"], blocker["author"]) == ("blocker", "Half done: x is next.", agent)
+    hub.crew.schedule()
+    second = hub.board.get_task(task)["assignee"]
+    digest = hub.crew.digest(Actor(second, "member"), task)
+    assert "An earlier attempt at your task posted these" in digest
+    assert f"#{blocker['id']} [blocker] Half done: x is next. (by {agent})" in digest
+    # On its last attempt, unfinished work fails.
+    hub.board.update_task(task, status="open", assignee=None)
+    hub.board.set_task(second, None)
+    work(hub, monkeypatch, task, *looking, Reply(content="Still not done.", prompt_tokens=10))
+    assert hub.board.get_task(task)["status"] == "failed"
+
+
+def test_the_report_goes_in_when_the_turns_run_out(team, monkeypatch):
+    hub = team
+    task = add_task(hub, "Make x two")
+    looking = [call("list_dir") for _ in range(4)]
+    report = call("report", outcome="done", title="x is two", body="Checked calc.py.")
+    work(hub, monkeypatch, task, *looking, report, Reply(content="Reported.", prompt_tokens=10))
+    found = hub.board.get_task(task)
+    assert found["status"] == "review"  # the report of the model, not one made from its last reply
+    assert hub.board.get_post(found["result"])["title"] == "x is two"
+
+
+def test_a_second_opinion_without_a_verdict_flags_the_conclusion(team, monkeypatch):
+    hub = team
+    conclusion = hub.board.post("worker-2", "conclusion", "x is two", "calc.py sets it.")
+    task = hub.board.add_task(
+        "hub", f"Second opinion on #{conclusion}", role="reviewer", kind="opinion", post=conclusion
+    )
+    hub.crew.schedule()
+    agent = hub.board.get_task(task)["assignee"]
+    monkeypatch.setattr(member, "connect", lambda *args: Script(Reply(content="I cannot tell.", prompt_tokens=10)))
+    assert member.work(hub.config, hub.directory, Direct(hub, Actor(agent, "member")), task, "small") == 0
+    review = hub.board.get_post(hub.board.get_task(task)["result"])
+    assert (review["review"], review["title"]) == ("flag", "No verdict: I cannot tell.")
+
+
+def test_the_digest_lists_the_work_that_waits_for_a_decision(team):
+    hub = team
+    waiting = hub.board.post("worker-2", "conclusion", "x is two", "Changes: commit abc on branch swarm/s/t1-w")
+    accepted = hub.board.post("worker-2", "conclusion", "y is three")
+    hub.board.update_post(accepted, verdict="accepted")
+    task = add_task(hub, "Make x two")
+    hub.crew.schedule()
+    digest = hub.crew.digest(Actor(hub.board.get_task(task)["assignee"], "member"), task)
+    done = digest.split("Done, and waiting for its review or the Admin's decision")[1]
+    assert f"#{waiting} x is two (by worker-2)" in done and "y is three" not in done
+
+
+def test_the_closing_beat_after_a_report_that_opened_the_task_again_leaves_the_next_attempt_alone(team):
+    hub = team
+    task = add_task(hub, "Make x two")
+    hub.crew.schedule()
+    first = Actor(hub.board.get_task(task)["assignee"], "member")
+    beat = {"task": task, "attempt": 1, "model": "m", "run": "r1", "turns": 3, "prompt_tokens": 100}
+    hub.crew.heartbeat(first, beat)
+    blocked = {"task": task, "outcome": "blocked", "title": "Half done", "body": "x is next."}
+    hub.crew.report(first, blocked, hub.post)
+    hub.crew.schedule()  # the next attempt starts, maybe with the same agent
+    assert hub.board.get_task(task)["attempts"] == 2
+    answer = hub.crew.heartbeat(first, {**beat, "turns": 4, "prompt_tokens": 150})
+    assert answer == {"messages": [], "stop": None, "cancelled": False}
+    assert hub.board.get_task(task)["turns"] == 0  # the next attempt's
+    assert hub.board.spend()["by_tier"][0]["input_tokens"] == 150  # each token once
+
+
+def test_a_long_last_reply_still_reports_with_its_changes(team, monkeypatch):
+    hub = team
+    task = add_task(hub, "Make x two")
+    long_reply = Reply(content="x is two. " + "y" * 5000, prompt_tokens=10)
+    work(hub, monkeypatch, task, call("write_file", path="calc.py", content="x = 2\n"), long_reply)
+    conclusion = hub.board.get_post(hub.board.get_task(task)["result"])
+    assert len(conclusion["body"]) <= hub.settings.body_chars and "\n\nChanges: commit " in conclusion["body"]

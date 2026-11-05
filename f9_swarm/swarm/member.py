@@ -61,6 +61,9 @@ and search with board_search. Cite what you build on in refs: its author gets cr
 - When your task is bigger than a small step and you have the split_task tool, split it: hand parts to others, \
 small and with one goal each, and do one part yourself.
 - Follow the Admin's instructions.
+- The work of each task is on its own git branch until the Admin merges it, so your working directory lacks the \
+work of others. Posts and reports name the branch of their work: read it with `git show BRANCH:PATH`, and see \
+what it changed with `git diff HEAD...BRANCH`. Never judge the work of others by your working directory.
 - Change files only in your working directory: never another checkout, and never the main branch. To combine \
 the work of others, merge their branches into yours; the Admin merges what it accepts.
 - Your standing: {agent["level"]}, score {agent["score"]:g}. Your budget for this task: \
@@ -171,8 +174,22 @@ def commit(path: Path, task: dict[str, Any], agent: str) -> str | None:
     return head.stdout.strip()
 
 
-def heartbeat(client: HubClient, task_id: int) -> Any:
-    """Return the before-turn hook that reports progress to the hub and passes on its answer."""
+def ahead(path: Path, checkout: Path) -> str | None:
+    """Return the commit of the worktree at `path` when it holds work that the checkout at `checkout` lacks."""
+    base = subprocess.run(["git", "-C", str(checkout), "rev-parse", "HEAD"], capture_output=True, text=True)
+    merged = subprocess.run(
+        ["git", "-C", str(path), "merge-base", "--is-ancestor", "HEAD", base.stdout.strip()], capture_output=True
+    )
+    if merged.returncode == 0:
+        return None
+    head = subprocess.run(["git", "-C", str(path), "rev-parse", "--short", "HEAD"], capture_output=True, text=True)
+    return head.stdout.strip()
+
+
+def heartbeat(client: HubClient, task: dict[str, Any], model: str) -> Any:
+    """Return the before-turn hook that reports the progress of this attempt at `task` on `model` to the hub, and
+    passes on its answer.
+    """
 
     def beat(run: Run) -> Directive:
         calls = []
@@ -182,12 +199,12 @@ def heartbeat(client: HubClient, task_id: int) -> Any:
         answer = client.post(
             "/api/heartbeat",
             {
-                "task": task_id, "run": run.id, "turns": run.turns, "prompt_tokens": run.prompt_tokens,
-                "cached_tokens": run.cached_tokens, "completion_tokens": run.completion_tokens,
-                "usd": run.cost_usd, "calls": calls[-5:],
+                "task": task["id"], "attempt": task["attempts"], "model": model, "run": run.id, "turns": run.turns,
+                "prompt_tokens": run.prompt_tokens, "cached_tokens": run.cached_tokens,
+                "completion_tokens": run.completion_tokens, "usd": run.cost_usd, "calls": calls[-5:],
             },
         )  # fmt: skip
-        return Directive(messages=answer["messages"], stop=answer["stop"])
+        return Directive(messages=answer["messages"], stop=answer["stop"], cancelled=answer["cancelled"])
 
     return beat
 
@@ -242,7 +259,7 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
     task = client.get(f"/api/tasks/{task_id}")
     if task["kind"] == "discuss":
         spec = dataclasses.replace(spec, mode="read")  # a round on the board only reads, wherever the agent writes
-    workdir = Path(client.get("/api/state")["workdir"])
+    workdir = checkout = Path(client.get("/api/state")["workdir"])
     branch = None
     if task["kind"] in ("work", "revise", "answer") and spec.mode in ("write", "full"):
         found = worktree(workdir, directory, task, agent["name"])
@@ -266,18 +283,30 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
     run.client = socket.gethostname()
     run.pid = os.getpid()
 
-    def committed() -> str | None:
-        """Commit the task's changes before its report goes in, and say where they are."""
+    def latest() -> str | None:
+        """Commit what the task changed so far, and return its branch's commit when it holds work, or None."""
         if branch is None:
             return None
-        made = commit(workdir, task, agent["name"])
-        if made is None:
-            return None
-        return f"Changes: commit {made} on branch {branch}, see them with `f9-swarm diff {task_id}`."
+        commit(workdir, task, agent["name"])
+        return ahead(workdir, checkout)  # also the work of an earlier attempt, or of the conclusion a fix revises
 
-    tools = SwarmTools(workdir, spec.mode, config.tools, client, task, before_report=committed)
+    def committed() -> str | None:
+        """Commit the task's changes before its report goes in, and say where they are."""
+        head = latest()
+        if head is None:
+            return None
+        return f"Changes: commit {head} on branch {branch}, see them with `f9-swarm diff {task_id}`."
+
+    def shared() -> str | None:
+        """Commit the task's changes before a post goes in, so that others can read them, and say where they are."""
+        head = latest()
+        if head is None:
+            return None
+        return f"Work so far: commit {head} on branch {branch}, read its files with `git show {branch}:PATH`."
+
+    tools = SwarmTools(workdir, spec.mode, config.tools, client, task, before_report=committed, before_post=shared)
     settings = dataclasses.replace(config.agent, max_turns=spec.max_turns, mode=spec.mode)
-    beat = heartbeat(client, task_id)
+    beat = heartbeat(client, task, model_name)
     model = config.model(model_name)
     effort = spec.effort or model.effort  # the agent's, else the model's own
     if isinstance(model, ClaudeModel):
@@ -289,23 +318,21 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
     if tools.reported is None and client.get(f"/api/tasks/{task_id}")["status"] == "working":
         # The model ended without the report tool: its last reply is the report.
         title = next((line for line in final.splitlines() if line.strip()), "Report").strip()[:100]
-        if task["kind"] in ("work", "revise", "answer"):
-            outcome = "done" if run.status == "done" else "failed"
-            if task["kind"] == "answer":
-                outcome = "answered" if run.status == "done" else "unknown"
-            fields = {"outcome": outcome, "title": title, "body": final[: config.swarm.body_chars]}
-        elif task["kind"] == "review":
-            fields = {
-                "outcome": "flag",
-                "title": f"No verdict: {title}"[:100],
-                "body": final[: config.swarm.body_chars],
-            }
+        line = committed() or ""
+        limit = config.swarm.body_chars * (LONG if task["kind"] in ("report", "checkpoint") else 1)
+        body = f"{final[: limit - len(line) - 2]}\n\n{line}".strip()  # the line of the changes fits in
+        finished = run.status == "done"  # else it was stopped, or ran out of turns or context
+        if task["kind"] in ("review", "opinion"):
+            fields = {"outcome": "flag", "title": f"No verdict: {title}"[:100], "body": body}
+        elif task["kind"] == "answer":
+            fields = {"outcome": "answered" if finished else "unknown", "title": title, "body": body}
+        elif task["kind"] in ("work", "rollup", "revise"):
+            outcome = "done" if finished else "failed"
+            if not finished and task["kind"] != "revise" and task["attempts"] < config.swarm.attempts:
+                outcome = "blocked"  # the task opens again, and the next attempt goes on from its branch
+            fields = {"outcome": outcome, "title": title, "body": body}
         else:
-            limit = config.swarm.body_chars * (LONG if task["kind"] in ("report", "checkpoint") else 1)
-            fields = {"outcome": "done", "title": TITLES[task["kind"]], "body": final[:limit]}
-        line = committed()
-        if line:
-            fields["body"] = f"{fields['body']}\n\n{line}".strip()
+            fields = {"outcome": "done", "title": TITLES[task["kind"]], "body": body}
         tools.reported = client.post("/api/report", {**fields, "task": task_id})["post"]
     beat(run)  # a heartbeat comes before each turn, this one meters the last
     logger.info(f"Task #{task_id} ended: {run.status}, {run.turns} turns")
