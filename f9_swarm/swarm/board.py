@@ -60,7 +60,8 @@ CREATE TABLE IF NOT EXISTS tasks (
     created REAL NOT NULL, updated REAL NOT NULL, kind TEXT NOT NULL DEFAULT 'work', post INTEGER,
     model TEXT NOT NULL DEFAULT '', started REAL, heartbeat REAL, turns INTEGER NOT NULL DEFAULT 0,
     tokens INTEGER NOT NULL DEFAULT 0, usd REAL NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0,
-    calls TEXT NOT NULL DEFAULT '[]', warned INTEGER NOT NULL DEFAULT 0, after TEXT NOT NULL DEFAULT '[]'
+    calls TEXT NOT NULL DEFAULT '[]', warned INTEGER NOT NULL DEFAULT 0, after TEXT NOT NULL DEFAULT '[]',
+    closes TEXT NOT NULL DEFAULT '[]'
 );
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY, kind TEXT NOT NULL, actor TEXT NOT NULL, subject TEXT NOT NULL,
@@ -88,6 +89,13 @@ CREATE TABLE IF NOT EXISTS checks (
     tail TEXT NOT NULL DEFAULT '', seconds REAL NOT NULL DEFAULT 0, created REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS checks_post ON checks(post);
+CREATE TABLE IF NOT EXISTS comments (
+    label TEXT PRIMARY KEY, text TEXT NOT NULL DEFAULT '', created REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS closures (
+    id INTEGER PRIMARY KEY, label TEXT NOT NULL, post INTEGER NOT NULL, task INTEGER, decider TEXT NOT NULL,
+    merge TEXT NOT NULL DEFAULT '', created REAL NOT NULL
+);
 """
 
 
@@ -116,7 +124,7 @@ def _row(row: sqlite3.Row | None) -> dict[str, Any] | None:
     if row is None:
         return None
     data = dict(row)
-    for key in ("refs", "disputes", "calls", "after", "skills", "heads", "conflicts", "files"):
+    for key in ("refs", "disputes", "calls", "after", "skills", "heads", "conflicts", "files", "closes"):
         if isinstance(data.get(key), str):  # JSON lists; `calls` is also the count of calls in the meters
             data[key] = json.loads(data[key])
     return data
@@ -564,9 +572,10 @@ class Board:
         kind: str = "work",
         post: int | None = None,
         after: list[int] | None = None,
+        closes: list[str] | None = None,
     ) -> int:
         """Add a task and return its id. A review or summary task is about `post`; a task waits for the tasks of
-        `after` to be over, and starts with their results.
+        `after` to be over, and starts with their results; `closes` are the labels of the review comments it closes.
         """
         title = " ".join(title.split())
         if not title:
@@ -581,10 +590,10 @@ class Board:
         with self._write() as db:
             cursor = db.execute(
                 "INSERT INTO tasks (title, detail, role, priority, status, assignee, created_by, parent, subforum, created,"
-                " updated, kind, post, after) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " updated, kind, post, after, closes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     title, detail, role, priority, status, assignee, created_by, parent, subforum, now, now, kind, post,
-                    json.dumps(sorted(set(after or []))),
+                    json.dumps(sorted(set(after or []))), json.dumps(closes or []),
                 ),
             )  # fmt: skip
         return int(cursor.lastrowid or 0)
@@ -780,6 +789,33 @@ class Board:
             base,
             command,
         )
+
+    # The review comments the swarm closes, and which accepted conclusion closed each.
+
+    def add_comment(self, label: str, text: str = "") -> None:
+        """Register review comment `label`, with its text; a text given again replaces the old one."""
+        with self._write() as db:
+            db.execute(
+                "INSERT INTO comments (label, text, created) VALUES (?, ?, ?) "
+                "ON CONFLICT(label) DO UPDATE SET text = CASE WHEN excluded.text != '' THEN excluded.text ELSE text END",
+                (label, text, time.time()),
+            )
+
+    def comments(self) -> list[dict[str, Any]]:
+        """Return the registered review comments, in the order they came."""
+        return self._all("SELECT * FROM comments ORDER BY created, label")
+
+    def add_closure(self, label: str, post: int, task: int | None, decider: str, merge: str) -> None:
+        """Record that accepted conclusion `post` of `task` closes comment `label`, merged as commit `merge`."""
+        with self._write() as db:
+            db.execute(
+                "INSERT INTO closures (label, post, task, decider, merge, created) VALUES (?, ?, ?, ?, ?, ?)",
+                (label, post, task, decider, merge, time.time()),
+            )
+
+    def closures(self) -> list[dict[str, Any]]:
+        """Return the closures of review comments, oldest first."""
+        return self._all("SELECT * FROM closures ORDER BY id")
 
     def undecided(self) -> list[dict[str, Any]]:
         """Return the visible conclusions that wait for a decision, oldest first."""

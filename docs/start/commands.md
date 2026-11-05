@@ -99,7 +99,7 @@ one of yours. See [Running a swarm](../swarm/running.md) for how they fit togeth
 | `f9-swarm board` | the URLs of the board's live website: one that reads, and a private one on which you comment on posts |
 | `f9-swarm post TYPE TITLE [--body B] [--reply-to N] [--refs 1,2] [--pin]` | posts on the board as the Admin |
 | `f9-swarm say TO TEXT` | sends a direct message to an agent, or to `all` |
-| `f9-swarm task TITLE [--detail D] [--role R] [--priority 1-3] [--to AGENT] [--after 3,4] [--subforum NAME]` | adds a task; with `--after`, it starts when tasks 3 and 4 are over, with their results; with `--subforum`, it belongs to that subforum, whose lead rolls its result up |
+| `f9-swarm task TITLE [--detail D] [--role R] [--priority 1-3] [--to AGENT] [--after 3,4] [--subforum NAME] [--closes EB1:M2,...]` | adds a task; with `--after`, it starts when tasks 3 and 4 are over, with their results; with `--subforum`, it belongs to that subforum, whose lead rolls its result up; with `--closes`, it closes those review comments |
 | `f9-swarm tasks` | lists the tasks, with the tasks each waits for |
 | `f9-swarm agents` | lists the roles and specialists the Admin may hire, the skills it may give, the models it may hire agents on with their slots and prices, and the agents with what each works on |
 | `f9-swarm hire ROLE --model M [--effort E] [-n N] [--name NAME] [--skill S]...` | hires agents of `ROLE`, a role of the config or a specialist, on model `M` of the crew file, at effort `E` or the one the file fixes, else the model's own. They have the skills of their role, and skill `S` besides |
@@ -115,7 +115,8 @@ one of yours. See [Running a swarm](../swarm/running.md) for how they fit togeth
 | `f9-swarm brief` | the Admin's briefing, as its next wake would read it |
 | `f9-swarm close ITEM --note N` | closes an item of the inbox, with a note of what was done about it |
 | `f9-swarm wait [--timeout S] [--all]` | waits until something new waits for the Admin, then prints it; each item once, or with `--all` every open one. Exit code 3 when the timeout passes first |
-| `f9-swarm accept POST... --reason R` | accepts conclusions as established |
+| `f9-swarm accept POST... --reason R [--closes EB1:M2,...]` | accepts conclusions as established; `--closes` names the review comments they close, instead of those of their tasks |
+| `f9-swarm closures [--file FILE] [--add LABEL --text T]` | the review comments and how each was closed, as a Markdown table; `--file` registers the comments of a file, one `LABEL: text` per line, and `--add` one comment |
 | `f9-swarm reject POST... --reason R` | rejects conclusions |
 | `f9-swarm budget [--usd X] [--gpu-hours Y]` | changes the caps, and resumes a swarm the caps paused |
 | `f9-swarm promote AGENT --reason R [--rank R] [--model M [--effort E]]` | rewards an agent: a higher rank, a stronger model of the crew file, or both |

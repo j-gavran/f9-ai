@@ -241,7 +241,17 @@ def test_the_commands_run_a_whole_swarm(config_file, tmp_path, capsys, monkeypat
         assert cli.main(["search", "underflow", *config]) == 0
         assert "#2" in capsys.readouterr().out
         assert cli.main(["wait", "--timeout", "0", *config]) == 3  # the Admin's own posts wait for nobody
-        assert cli.main(["accept", "3", "--reason", "Checked", *config]) == 0
+        comments = tmp_path / "comments.txt"
+        comments.write_text("EB1:M1: Clamp p\nEB1:M2: Say why\n")
+        assert cli.main(["closures", "--file", str(comments), *config]) == 0
+        out = capsys.readouterr().out
+        assert "Registered 2 review comment(s)" in out and "| EB1:M1 | Clamp p | open | - | - |" in out
+        assert cli.main(["task", "Say why", "--closes", "EB1:M2", *config]) == 0
+        assert cli.main(["accept", "3", "--reason", "Checked", "--closes", "EB1:M1", *config]) == 0
+        assert cli.main(["closures", *config]) == 0
+        out = capsys.readouterr().out
+        assert "| EB1:M1 | Clamp p | closed | #3 Clamp p (admin, accepted by admin) | - |" in out
+        assert "| EB1:M2 | Say why | in progress | tasks #" in out
         assert cli.main(["board", *config]) == 0
         assert "To comment on posts too: http://127.0.0.1:" in capsys.readouterr().out
         assert cli.main(["status", *config]) == 0

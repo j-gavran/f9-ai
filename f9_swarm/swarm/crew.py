@@ -19,6 +19,7 @@ from f9_swarm.compute.hosts import LocalModel
 from f9_swarm.config import Config, check_effort
 from f9_swarm.swarm.board import Board, BoardError
 from f9_swarm.swarm.checks import facts, hold
+from f9_swarm.swarm.closures import table
 from f9_swarm.swarm.ladder import Ladder
 from f9_swarm.swarm.lifecycle import scratch_of
 from f9_swarm.swarm.powers import Actor, Forbidden
@@ -691,7 +692,7 @@ class Crew:
         title = f"Fix #{conclusion}: {post['title']}"[: self.settings.title_chars]
         self.board.add_task(
             "hub", title, detail, role=role, priority=1, parent=task["id"], subforum=task["subforum"], kind="revise",
-            post=conclusion,
+            post=conclusion, closes=task["closes"],
         )  # fmt: skip
         self.board.log("revise", "hub", post["author"], f"#{conclusion} goes back to be fixed: {summary}")
         return True
@@ -790,11 +791,15 @@ class Crew:
                 "Write the checkpoint the swarm continues from: what is established, citing the conclusions as #id; "
                 f"what is open; and the plan from here. At most {board.body_chars * 2} characters."
             )
+        closed = table(board)
+        if closed and kind == "report":
+            ask += " Include the closure table of the review comments below as it is, one row per comment."
         if guidance.strip():
             ask += f"\nThe Admin asks: {guidance.strip()}"
-        material = [
-            f"The goal: {board.get('goal')}",
-            "",
+        material = [f"The goal: {board.get('goal')}", ""]
+        if closed:
+            material += ["The review comments, and how each was closed, from the hub's ledger:", closed, ""]
+        material += [
             "Accepted conclusions, the knowledge base:",
             *(accepted or ["- none"]),
         ]
@@ -1526,6 +1531,13 @@ class Crew:
         goal = board.get("goal")
         if goal:
             sections.append(f"Goal of the swarm: {goal}")
+        if task["closes"]:
+            texts = {comment["label"]: comment["text"] for comment in board.comments()}
+            closes = [f"- {label}: {texts.get(label) or '(no text registered)'}" for label in task["closes"]]
+            sections.append(
+                "Your task closes these review comments: say in your report how, with the change or the evidence.\n"
+                + "\n".join(closes)
+            )
         checkpoint = board.get_post(int(board.get("checkpoint_post") or 0))
         if checkpoint is not None:
             sections.append(
