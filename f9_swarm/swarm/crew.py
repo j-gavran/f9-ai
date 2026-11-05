@@ -880,8 +880,8 @@ class Crew:
     def heartbeat(self, actor: Actor, data: dict[str, Any]) -> dict[str, Any]:
         """Record a working agent's progress and answer with its news, and whether it must stop.
 
-        An agent that already reported still beats once, before its closing reply, to meter it. When its report
-        opened the task again, for another attempt, that beat leaves the task alone.
+        A process whose task is over, since it reported, is told to stop; its last beat, after its closing reply,
+        meters it. When its report opened the task again, for another attempt, that beat leaves the task alone.
         """
         found = self.board.get_task(int(data.get("task") or 0))
         attempt = int(data.get("attempt") or (found["attempts"] if found is not None else 0))  # by default the current
@@ -904,7 +904,7 @@ class Crew:
         if task["status"] == "cancelled":
             return {"messages": [], "stop": "Your task was cancelled.", "cancelled": True}
         if task["status"] != "working":
-            return {"messages": [], "stop": None, "cancelled": False}
+            return {"messages": [], "stop": "Your report is in: your task is over.", "cancelled": True}
         news = self.news(actor.name, task)
         turns = int(data.get("turns") or 0)
         if task["kind"] in TALKING_KINDS and self.settings.post_every:

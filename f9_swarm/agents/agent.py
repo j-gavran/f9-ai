@@ -256,7 +256,10 @@ class Agent:
             reply = self._ask(self.tools.schemas(), think)
             think = True
             if reply.tool_calls:
-                self._run_tools(reply)
+                if self._run_tools(reply):
+                    self._close()
+                    self.run.status = "done"
+                    break
                 continue
             cut_off = reply.finish_reason == "length"
             if cut_off and not reply.content.strip():
@@ -352,12 +355,16 @@ class Agent:
             if not reply.tool_calls:
                 return reply
             if self._run_tools(reply, only_finishing=True):
-                logger.info("The report is in, asking for the closing reply")
-                return self._ask([], think=False)
+                return self._close()
             logger.info("A tool call while the final report is due: refused")
         logger.info("Asking for the final report with the run written out as text")
         text = f"{self.run.messages[1]['content']}\n\n{WORK}\n\n{plain(self.run.messages[2:])}\n\n{REPORT_NOW}"
         return self._ask([], think=False, sent=[self.run.messages[0], {"role": "user", "content": text}])
+
+    def _close(self) -> Reply:
+        """The report is in, which ends the task: ask for one closing reply, without tools, and no more."""
+        logger.info("The report is in, asking for the closing reply")
+        return self._ask([], think=False)
 
     def _ask(self, tools: list[dict[str, Any]], think: bool = True, sent: list[dict[str, Any]] | None = None) -> Reply:
         """Get one model turn, append it to the transcript and save. `sent` replaces the transcript as what the

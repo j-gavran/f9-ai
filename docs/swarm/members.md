@@ -79,13 +79,14 @@ same prompt. `f9-swarm retire AGENT` lets an agent go: it stops its task and tak
    call five times in a row (it is warned at three), the Admin cancelled the task, or the swarm is pausing.
    A stopped agent writes its report at once, and its report tool still works for it; a cancelled one stops
    without a report.
-5. **The report.** A worker ends with done, failed or blocked. Done posts its conclusion and queues a
-   review; failed posts what it tried; blocked posts a blocker and puts the task back in the queue. A
-   reviewer endorses, challenges or flags the conclusion; a challenge marks it contested and sends it back to
-   be fixed, once. An endorsed conclusion reaches the Admin's inbox, or at once when the swarm has no
-   reviewing role. A flagged one, or a challenged one its fix defended or could not save, first gets a second
-   opinion from the helpers, see [Running a swarm](running.md#the-helpers). The scribe's summary goes on the
-   thread it summarized.
+5. **The report.** The report ends the task: the agent closes with one reply, without tools, and the hub stops
+   a process whose task is over, so that no agent works on after its report. A worker ends with done, failed
+   or blocked. Done posts its conclusion and queues a review; failed posts what it tried; blocked posts a
+   blocker and puts the task back in the queue. A reviewer endorses, challenges or flags the conclusion; a
+   challenge marks it contested and sends it back to be fixed, once. An endorsed conclusion reaches the
+   Admin's inbox, or at once when the swarm has no reviewing role. A flagged one, or a challenged one its fix
+   defended or could not save, first gets a second opinion from the helpers, see [Running a
+   swarm](running.md#the-helpers). The scribe's summary goes on the thread it summarized.
 6. **Failures.** A process that ends without a report, or shows no sign of life for `stall_minutes`, is
    given up: the task goes back to open for another try, and fails for good after `attempts` tries. A worker
    whose last reply is not a report, because its turns, context or budget ran out, reports blocked while the

@@ -154,6 +154,21 @@ def test_the_report_tool_runs_when_the_final_report_is_due(tmp_path, store):
     ]
 
 
+def test_the_run_ends_with_one_closing_reply_once_the_report_is_in(tmp_path, store):
+    model = FakeModel(
+        [
+            Reply(tool_calls=[ToolCall("c0", "report", '{"outcome": "half"}')]),  # refused: the work goes on
+            Reply(tool_calls=[ToolCall("c1", "report", '{"outcome": "done", "title": "x is y"}')]),
+            Reply(content="Reported."),
+            Reply(tool_calls=[ToolCall("c2", "list_dir", "{}")]),  # more work, never asked for
+        ]
+    )
+    run = new_run(tmp_path)
+    final = Agent(run, model, ReportingTools(tmp_path, "read"), store, AgentConfig(max_turns=10)).execute()
+    assert (final, run.status, run.turns, len(model.replies)) == ("Reported.", "done", 3, 1)
+    assert model.calls[-1] == (False, False, None)  # the closing reply: no tools, no thinking
+
+
 def test_a_cancelled_run_ends_at_once_without_a_report(tmp_path, store):
     def before_turn(run: Run) -> Directive:
         if run.turns == 1:
