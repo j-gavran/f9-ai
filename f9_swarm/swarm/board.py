@@ -704,7 +704,12 @@ class Board:
             " AND t.result IN (SELECT id FROM posts WHERE verdict = 'accepted'))) AS accepted FROM posts p"
             " WHERE p.type = 'conclusion' AND p.verdict = 'revised'"
         )
-        after = self._one("SELECT COUNT(*) AS n FROM tasks WHERE after != '[]'")
+        # A task built on others once it reported a conclusion, on a task another agent did.
+        after = self._one(
+            "SELECT COUNT(*) AS n FROM tasks t JOIN posts r ON r.id = t.result WHERE r.type = 'conclusion'"
+            " AND EXISTS (SELECT 1 FROM json_each(t.after) a JOIN tasks d ON d.id = a.value"
+            " WHERE d.assignee != t.assignee)"
+        )
         return {
             "citations": int((citations or {}).get("n") or 0),
             "questions": int((questions or {}).get("asked") or 0),
