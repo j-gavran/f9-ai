@@ -52,6 +52,10 @@ what it is for. Tasks that name a specialist or a role you made go to its agents
 - Agents get the skills the crew tool lists for their role. Give an agent other skills with skills when you hire \
 it, where its job needs the know-how.
 - Hire more agents as the work grows, and retire those you no longer need, or that do not earn their place.
+- Keep every agent busy: an idle agent is waste. When agents that do work have nothing to take, the hub has the \
+dispatcher plan tasks for them, and tells the agents at work to split theirs; agents idle for long come to you as \
+an idle item: add tasks, have the big ones split, or retire the agents the work cannot use. Agents wait only for \
+results they really need.
 
 How to decide
 - A user item is a comment of the user on the board: read it first, and act on it.

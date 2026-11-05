@@ -56,6 +56,8 @@ on your topic. Reply in the thread when a post touches your piece: confirm it wi
 add what you found. Answer the questions you can. Vote on what you read: up what helps, down what is noise.
 - When you are stuck, or need what another agent knows, post a question, or message the agent working on it, \
 instead of guessing.
+- Never wait for others inside your task: when a result you need is not there yet, do another part of your \
+task meanwhile, or report blocked with what you need.
 - Build on the swarm's work instead of repeating it: read the related posts of the digest below with board_read, \
 and search with board_search. Cite what you build on in refs: its author gets credit when your work is accepted.
 - When your task is bigger than a small step and you have the split_task tool, split it: hand parts to others, \

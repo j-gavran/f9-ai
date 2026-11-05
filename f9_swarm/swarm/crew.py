@@ -56,7 +56,9 @@ OUTCOMES = {
 LONG_KINDS = ("report", "checkpoint")  # drafts that read the whole knowledge base: four times the budget
 SHORT_KINDS = ("discuss",)  # a round on the board: a quarter of the budget
 MATERIAL_CHARS = 12000
-DISPATCH_EVERY = 600.0  # seconds between proposals of new tasks when the queue runs dry
+IDLE_BACKOFF = 4  # the wait for planning doubles this many times at most, while agents stay idle after it
+SPLIT_AFTER = 3  # turns of a task, to read it first, before its agent hears that agents of its role are idle
+SPLIT_EVERY = 10  # turns between those reminders
 
 
 def topic(text: str) -> set[str]:
@@ -688,16 +690,67 @@ class Crew:
         detail = f"{ask}\n\n" + "\n".join(material)
         return board.add_task("hub", title, detail[:MATERIAL_CHARS], role=scribe, priority=1, kind=kind)
 
+    def unoccupied(self) -> list[dict[str, Any]]:
+        """Return the idle agents that do work and have nothing to take: their model could start a task now, and
+        no ready open task of their role waits for them.
+        """
+        ready: dict[str, int] = {}
+        for task in self.board.tasks("open"):
+            role = self.role_for(task)
+            if role is not None and self.ready(task):
+                ready[role] = ready.get(role, 0) + 1
+        found = []
+        for actor in self.agents():
+            base = self.base(str(actor["role"]))
+            if base is None or base.kind != "work" or actor["task"] is not None:
+                continue
+            if actor["status"] not in ("active", "probation") or not self.free(actor["model"], None):
+                continue
+            if ready.get(actor["role"], 0):
+                ready[actor["role"]] -= 1  # it takes one at the next round
+                continue
+            found.append(actor)
+        return found
+
     def keep_busy(self) -> None:
-        """Ask the dispatcher for the next tasks when there is no work left and agents are idle."""
-        if self.in_flight("work") or self.in_flight("dispatch"):
+        """Keep the agents that do work busy. Those with nothing to take get tasks planned for them by the
+        dispatcher at once, again after `dispatch_minutes`, and then less and less often while the plans leave them
+        idle. Agents idle for `idle_minutes` raise an item for the Admin. The narrow phase runs few tasks on purpose.
+        """
+        idle = self.unoccupied()
+        if not idle or self.board.get("phase") == "narrow":
+            self.board.set("idle_since", "")
+            self.board.set("idle_plans", "0")
             return
-        if time.time() - float(self.board.get("last_dispatch", "0")) < DISPATCH_EVERY:
-            return
-        work = self.role_of_kind("work")
-        if work is None or not self.idle(work):
-            return
-        self.dispatch("Propose the next tasks toward the goal")
+        now = time.time()
+        since = float(self.board.get("idle_since") or 0)
+        if not since:
+            since = now
+            self.board.set("idle_since", str(now))
+        names = ", ".join(f"{actor['name']} ({actor['role']})" for actor in idle)
+        plans = int(self.board.get("idle_plans") or 0)
+        wait = self.settings.dispatch_minutes * 60 * 2 ** min(plans, IDLE_BACKOFF)
+        if not self.in_flight("dispatch") and now - float(self.board.get("last_dispatch", "0")) >= wait:
+            planned = self.dispatch(
+                "Plan tasks for the idle agents",
+                f"These agents have nothing to do: {names}. Plan at least one small task for each, for its role, "
+                "toward the goal: a part of the work that no task covers yet, a part split off a big task, or the "
+                "next step that builds on accepted work. Leave an agent without a task only when all the work left "
+                "for its role waits for results in progress, and say which.",
+            )
+            if planned is not None:
+                self.board.set("idle_plans", str(plans + 1))
+        if self.settings.idle_minutes and now - since >= self.settings.idle_minutes * 60:
+            open_items = [item for item in self.board.inbox("admin") if item["kind"] == "idle"]
+            if not open_items:
+                minutes = int((now - since) / 60)
+                self.board.raise_item(
+                    "admin", "idle",
+                    f"{len(idle)} agents have had nothing to do for {minutes} minutes: {names}. Add tasks, have "
+                    "the big ones split, or retire the agents the work cannot use.",
+                    stakes=2,
+                )  # fmt: skip
+                self.board.set("idle_since", str(now))  # the next item after as long again
 
     def flag(self, agent: str, task: dict[str, Any], what: str, calls: list[str]) -> None:
         """Queue a task for the moderator about what the hub saw `agent` do, one at a time per agent."""
@@ -718,7 +771,6 @@ class Crew:
         """Give open tasks, highest priority first, to idle agents with a free model slot; return the tasks started."""
         if self.board.get("status") != "running":
             return []
-        self.keep_busy()
         started = []
         busy: set[str] = set()
         ended: set[int] = set()  # rounds on the board ended in this pass, for tasks that wait
@@ -766,6 +818,7 @@ class Crew:
                 working += 1
             self.start(task, agent, model)
             started.append(task["id"])
+        self.keep_busy()  # for the agents left with nothing to take
         return started
 
     def ready(self, task: dict[str, Any]) -> bool:
@@ -915,6 +968,8 @@ class Crew:
                     f"[hub] You worked {silent} turns without a post. Share what you found so far that others can "
                     "use, as a finding, or reply to the news."
                 )
+        if task["kind"] == "work" and self.settings.max_splits:
+            news.extend(self.split_hint(actor.name, task, turns))
         minutes = (time.time() - (task["started"] or time.time())) / 60
         budget = self.budget(actor.name, task["kind"])
         stop = None
@@ -956,6 +1011,30 @@ class Crew:
             task=task["id"],
         )  # fmt: skip
         self._last[(task["id"], attempt)] = counts
+
+    def split_hint(self, name: str, task: dict[str, Any], turns: int) -> list[str]:
+        """Return the news that agents of the role of `task` have nothing to do, so that agent `name` hands them
+        parts of its task: from turn SPLIT_AFTER, at most every SPLIT_EVERY turns, while the task may be split.
+        """
+        if turns < SPLIT_AFTER:
+            return []
+        peers = [actor for actor in self.unoccupied() if actor["role"] == task["role"] and actor["name"] != name]
+        if not peers:
+            return []
+        splits = 0
+        for other in self.board.tasks():
+            if other["parent"] == task["id"] and other["created_by"] == name:
+                splits += 1
+        key = f"split_hint:{task['id']}"
+        told = self.board.get(key)
+        if splits >= self.settings.max_splits or (told and 0 <= turns - int(told) < SPLIT_EVERY):
+            return []
+        self.board.set(key, str(turns))
+        who = "1 agent of your role has" if len(peers) == 1 else f"{len(peers)} agents of your role have"
+        return [
+            f"[hub] {who} nothing to do: hand parts of your task to others with split_task, each small with one "
+            "goal, and go on with your own part."
+        ]
 
     def news(self, name: str, task: dict[str, Any]) -> list[str]:
         """Return what agent `name` has not heard yet, working on `task`: messages to it, posts that mention it,
