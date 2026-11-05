@@ -71,11 +71,14 @@ f9-swarm sign-off POST --reason "..."       # then sign it off, and stop
 f9-swarm stop --reason "..."      # when the goal is met, or no longer worth its cost
 ```
 
-Three files say what the crew may be: the crew file, which models the crew may run on; the specialists
-file, which specialists you may hire by name; and the skills file, the know-how the agents get. `start` takes
-those of the shared install, unless the user gives their own: pass them with `--crew FILE`, `--specialists
-FILE` and `--skills FILE`. Never edit the shared install's files, which are everyone's: to change one, copy it,
-edit the copy and pass it.
+Three files say what the crew may be: the crew file, which models the crew may run on and how many agents on
+each; the specialists file, which specialists you may hire by name; and the skills file, the know-how the agents
+get. They are the user's, and they bind you. `start` takes those of the shared install,
+`/ceph/grid/home/atlas/jang/local_llm/f9-swarm/crew.yaml` and the others next to it: hire only what they allow.
+Never edit them, and never write a crew, specialists or skills file of your own, not even a copy, to get more
+agents or other models. Only when the user gives you a file, or tells you to change one, pass theirs with
+`--crew FILE`, `--specialists FILE` or `--skills FILE`, or make exactly the change they ask for. When the crew
+file holds you back, tell the user what you would hire and why, and let them decide.
 
 **Hire the crew.** The swarm starts without agents. Hire as many as the work can use at once, within what the
 crew file allows: `agents` shows it. A local model costs nothing but GPU time, and has the slots the listing
