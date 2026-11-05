@@ -1,8 +1,9 @@
 import stat
+import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +33,35 @@ BASE: dict[str, Any] = {
     },
     "hosts": [{"name": "a", "ssh": "a.example"}, {"name": "b", "ssh": "b.example"}],
 }
+
+
+REPOSITORY = Path(__file__).resolve().parents[1]
+
+
+def swarm_refs() -> set[str]:
+    """Return the swarm branches and refs of the repository the tests run from."""
+    found = subprocess.run(
+        ["git", "-C", str(REPOSITORY), "for-each-ref", "--format=%(refname)", "refs/heads/swarm/", "refs/f9-swarm/"],
+        capture_output=True, text=True,
+    )  # fmt: skip
+    return set(found.stdout.split())
+
+
+@pytest.fixture(autouse=True, scope="session")
+def repository_untouched() -> Iterator[None]:
+    """Fail the run when a test made swarm branches in the repository the tests run from."""
+    before = swarm_refs()
+    yield
+    made = sorted(swarm_refs() - before)
+    assert not made, f"Tests made {len(made)} branches in {REPOSITORY}, such as {made[0]}."
+
+
+@pytest.fixture(autouse=True)
+def away_from_the_repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run every test in its own directory: a swarm started in the current directory works on it, and makes
+    branches in its git repository, which must never be the one the tests run from.
+    """
+    monkeypatch.chdir(tmp_path)
 
 
 @pytest.fixture
