@@ -159,8 +159,9 @@ tools:
 # Headless Claude Code sessions, for work given to a Claude model. They use your Claude Code login.
 claude:
   command: claude            # the Claude Code command
-  run_usd: 1.0               # the most one run of Claude Code may spend: `f9-swarm run`, a task, an Admin wake or
-                             # a helpers' call; Claude Code stops it there. A swarm's total is swarm.budget_usd
+  run_usd: 1.0               # the most one run of Claude Code may spend: `f9-swarm run`, an Admin wake or a helpers'
+                             # call; Claude Code stops it there. A task may spend what its token budget needs at the
+                             # model's prices, at least this. A swarm's total is swarm.budget_usd
 
 # The live web page of `f9-swarm monitor`, served on 127.0.0.1 with a secret token in the URL.
 monitor:
@@ -229,7 +230,7 @@ swarm:
 #   max_turns, task_tokens, task_minutes (sized to the contexts of the models: 54k to 160k; a task that reads
 #   its material and plans needs more than one context's worth)
 #                 the budget per task (default 40, 50000, 30): a task stops when one is spent. Tokens are those
-#                 processed or generated, cache hits excluded
+#                 read or written: what the transcript grew by, and the output, whatever the server's cache did
 #   prompt        what its agents are for, added to their instructions
 #
 # A task goes to the agent of its role idle the longest whose model can take it now: a local model with a free
@@ -251,7 +252,8 @@ roles:
       for them with after and start with their work merged in, such as one that checks several fixes together.
       Accepted work is on the swarm's integration branch, where every task starts. No task only
       verifies work, which the reviewers do. Read the board first; never repeat a task that exists or a
-      conclusion that is accepted.
+      conclusion that is accepted. Plan first: read only enough to cut the work, then create the tasks; the
+      agents of the tasks read the files in full, not you.
   inspector:
     kind: review
     rank: staff
@@ -314,6 +316,8 @@ roles:
     prompt: >-
       You lead a subforum: you break its sub-goal into small tasks for your team, and when their work is over
       you post one conclusion for the sub-goal, with the evidence of your team, citing their conclusions.
+      Plan first: read only enough to cut the work, such as the sub-goal, the list of files and their
+      headings, then create the tasks; the agents of the tasks read the files in full, not you.
   worker:
     kind: work
     mode: full

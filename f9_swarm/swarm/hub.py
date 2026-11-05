@@ -123,6 +123,8 @@ class Hub:
         self.records = Records(config.state_dir / "records.json")
         self.reputation = Reputation(config, self.board, self.records)
         self.crew = Crew(config, self.board, directory, config_file, self.reputation)
+        self.config_file = config_file
+        self._config_mtime = self._mtime()
         self.desk = AdminDesk(config, self.board, directory, self.crew)
         self.helpers = HelperDesk(config, self.board, self.crew, directory)
         self.checker = Checker(config, self.board, directory, self.crew)
@@ -554,8 +556,14 @@ class Hub:
         if actor.rank != "admin":
             raise Forbidden("Only the Admin registers the review comments.")
         found = [(str(item.get("label", "")), str(item.get("text", ""))) for item in data.get("comments") or []]
+        known = {comment["label"]: comment["text"] for comment in self.board.comments()}
         for label, text in found:
             labels_of([label])
+            if known.get(label) and text.strip() and text.strip() != known[label] and not data.get("replace"):
+                raise BoardError(
+                    f"{label} is registered already, as: {known[label][:200]}. Pass replace to change its text."
+                )
+        for label, text in found:
             self.board.add_comment(label, text.strip())
         if found:
             self.board.set("comments_strict", "1")
@@ -909,8 +917,33 @@ class Hub:
         """Return the last host report of the meter."""
         return self._hosts_report
 
+    def _mtime(self) -> float:
+        try:
+            return self.config_file.stat().st_mtime
+        except OSError:
+            return 0.0
+
+    def reload_roles(self) -> None:
+        """Take the roles of the config file again when it changed, so that a change of their budgets, turns or
+        prompts holds for the hub's checks as for the tasks that start from now on, which read the file. A config
+        that does not load leaves the roles as they were.
+        """
+        mtime = self._mtime()
+        if mtime == self._config_mtime:
+            return
+        self._config_mtime = mtime
+        try:
+            fresh = load_config(self.config_file, files_of(self.directory))
+        except Exception as e:  # noqa: BLE001  a config half written, or wrong, must not stop the hub
+            logger.warning(f"The changed config does not load, the roles stay as they were: {e}")
+            self.board.log("config", "hub", "swarm", f"The changed config does not load: {str(e)[:300]}")
+            return
+        self.config.roles.update(fresh.roles)
+        self.board.log("config", "hub", "swarm", "The config changed: the roles, their budgets and prompts, hold now.")
+
     def tick(self) -> None:
         """Do one round of the hub: renew the lease, meter, check the caps and the age, and run the crew."""
+        self.reload_roles()
         if self.lease is not None and time.time() - self._last_lease >= 60:
             self.lease.renew(self.swarm)
             self._last_lease = time.time()
@@ -1050,7 +1083,10 @@ def _route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str]
             task = board.get_task(_int(parts[1], "task"))
             if task is None:
                 raise NotFound(f"No task {parts[1]}.")
-            return task
+            worker = board.actor(task["assignee"]) if task["assignee"] else None
+            if worker is None or not worker["spec"]:
+                return task
+            return {**task, "budget": hub.crew.budget(task["assignee"], task["kind"])}  # what the hub holds it to
         if parts == ["me"]:
             return {**(board.actor(actor.name) or {}), **hub.reputation.standing(actor.name)}
         if len(parts) == 2 and parts[0] == "runs":

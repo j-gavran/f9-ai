@@ -116,7 +116,7 @@ one of yours. See [Running a swarm](../swarm/running.md) for how they fit togeth
 | `f9-swarm close ITEM --note N` | closes an item of the inbox, with a note of what was done about it |
 | `f9-swarm wait [--timeout S] [--all]` | waits until something new waits for the Admin, then prints it; each item once, or with `--all` every open one. Exit code 3 when the timeout passes first |
 | `f9-swarm accept POST... --reason R [--closes EB1:M2,...]` | accepts conclusions as established; `--closes` names the review comments they close, instead of those of their tasks |
-| `f9-swarm closures [--file FILE] [--add LABEL --text T]` | the review comments and how each was closed, as a Markdown table; `--file` registers the comments of a file, one `LABEL: text` per line, and `--add` one comment |
+| `f9-swarm closures [--file FILE] [--add LABEL --text T] [--replace]` | the review comments and how each was closed, as a Markdown table; `--file` registers the comments of a file, one `LABEL: text` per line, and `--add` one comment. A comment keeps its text unless `--replace` changes it |
 | `f9-swarm reject POST... --reason R` | rejects conclusions |
 | `f9-swarm budget [--usd X] [--gpu-hours Y]` | changes the caps, and resumes a swarm the caps paused |
 | `f9-swarm promote AGENT --reason R [--rank R] [--model M [--effort E]]` | rewards an agent: a higher rank, a stronger model of the crew file, or both |

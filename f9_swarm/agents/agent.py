@@ -398,10 +398,14 @@ class Agent:
         return reply
 
     def _count(self, reply: Reply) -> None:
-        """Add the tokens of `reply` to the run's."""
+        """Add the tokens of `reply` to the run's. Its work counts what the prompt added to the transcript, and the
+        output: a server whose cache another task evicted reads the whole transcript again, which the GPU meter
+        counts but the task's budget does not.
+        """
         self.run.prompt_tokens += reply.prompt_tokens - reply.cached_tokens
         self.run.cached_tokens += reply.cached_tokens
         self.run.completion_tokens += reply.completion_tokens
+        self.run.work_tokens += max(0, reply.prompt_tokens - self.context) + reply.completion_tokens
 
     def _run_tools(self, reply: Reply, only_finishing: bool = False) -> bool:
         """Run the tool calls of `reply`, append their outputs and save. Return whether a call handed the report in.
