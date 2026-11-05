@@ -18,7 +18,7 @@ from f9_swarm.agents.claude import ClaudeModel
 from f9_swarm.compute.hosts import LocalModel
 from f9_swarm.config import Config, check_effort
 from f9_swarm.swarm.board import Board, BoardError
-from f9_swarm.swarm.checks import hold
+from f9_swarm.swarm.checks import facts, hold
 from f9_swarm.swarm.ladder import Ladder
 from f9_swarm.swarm.lifecycle import scratch_of
 from f9_swarm.swarm.powers import Actor, Forbidden
@@ -55,6 +55,7 @@ OUTCOMES = {
     "answer": ("answered", "unknown"),  # an answer to a question no agent answered
     "revise": ("done", "holds", "failed"),  # a fix, or a defence, of a challenged conclusion
     "discuss": ("done",),  # a round on the board's new posts: votes and replies
+    "decide": ("accept", "pass"),  # the deputy's decision on a routine conclusion, for the Admin
 }
 LONG_KINDS = ("report", "checkpoint")  # drafts that read the whole knowledge base: four times the budget
 SHORT_KINDS = ("discuss",)  # a round on the board: a quarter of the budget
@@ -471,16 +472,65 @@ class Crew:
                 return
 
     def family_of_author(self, task: dict[str, Any]) -> str | None:
-        """Return the model family behind the post a review task is about."""
-        if task["kind"] != "review" or task["post"] is None:
+        """Return the model family behind the post a review or a decision is about."""
+        if task["kind"] not in ("review", "decide") or task["post"] is None:
             return None
         post = self.board.get_post(task["post"])
         if post is None or post["task"] is None:
             return None
         source = self.board.get_task(post["task"])
-        if source is None or source["model"] not in self.config.models:
-            return None
-        return self.config.models[source["model"]].family
+        return self.family(source["model"]) if source is not None else None
+
+    def family(self, model: str) -> str | None:
+        """Return the family of `model`, None when the config does not know it."""
+        found = self.config.models.get(model)
+        return found.family if found is not None else None
+
+    # The deputy: an agent the Admin hires to accept the routine conclusions, which the hub checks are routine.
+
+    def not_routine(self, conclusion: int) -> str:
+        """Return why conclusion `conclusion` is not the deputy's to accept, or "" when it is: undisputed work of a
+        task, endorsed by a reviewer of another model family than its author's, and ready, its work merging and
+        passing the hub's check against the integration branch as it is now. The rest is the Admin's.
+        """
+        post = self.board.get_post(conclusion)
+        task = self.board.get_task(post["task"]) if post is not None and post["task"] is not None else None
+        if post is None or post["type"] != "conclusion" or task is None or task["kind"] not in ("work", "revise"):
+            return "it is no conclusion of a task's work"
+        if post["verdict"]:
+            return f"it is {post['verdict']}"
+        author = self.family(task["model"])
+        others = False
+        for reply in self.board.thread(post["thread"]):
+            if reply["type"] != "review" or reply["parent"] != conclusion:
+                continue
+            if reply["review"] in ("challenge", "flag"):
+                return f"{reply['author']} {reply['review']}s it in #{reply['id']}"
+            review = self.board.get_task(reply["task"]) if reply["task"] is not None else None
+            if reply["review"] == "endorse" and review is not None and self.family(review["model"]) != author:
+                others = True
+        if not others:
+            return "no reviewer of another model family than its author's endorsed it"
+        for item in self.board.inbox("admin"):
+            if item["post"] == conclusion and item["stakes"] >= 3:
+                return f"an urgent item is about it: {item['subject']}"
+        known = facts(self.board, self.directory, post)
+        if not known["ready"]:
+            return f"its work is not ready: it {known['check']}"
+        return ""
+
+    def endorsed(self, conclusion: int, subject: str) -> None:
+        """Send endorsed conclusion `conclusion` on: to the deputy when it is routine and the swarm has one, else
+        to the Admin, with `subject`.
+        """
+        deputy = self.role_of_kind("decide")
+        if deputy is not None and not self.not_routine(conclusion):
+            if not any(task["post"] == conclusion for task in self.in_flight("decide")):
+                post = self.board.get_post(conclusion)
+                title = f"Decide #{conclusion}: {post['title'] if post else ''}"[: self.settings.title_chars]
+                self.board.add_task("hub", title, role=deputy, priority=2, kind="decide", post=conclusion)
+            return
+        self.board.raise_item("admin", "conclusion", subject, stakes=2, post=conclusion)
 
     # Subforums: a sub-goal each, led by a lead agent that rolls its team's conclusions up into one.
 
@@ -1259,10 +1309,11 @@ class Crew:
                 kind="discuss", assignee=name,
             )  # fmt: skip
 
-    def report(self, actor: Actor, data: dict[str, Any], post: Any) -> dict[str, Any]:
+    def report(self, actor: Actor, data: dict[str, Any], post: Any, settle: Any = None) -> dict[str, Any]:
         """Finish an agent's task with its report, and return the post that holds it.
 
-        `post` is the hub's posting function, so a report goes through the same checks as any post.
+        `post` is the hub's posting function, so a report goes through the same checks as any post, and `settle`
+        its function that decides conclusions, for the deputy's acceptances.
         """
         task = self.own_task(actor, data.get("task"))
         outcome = str(data.get("outcome", ""))
@@ -1323,9 +1374,7 @@ class Crew:
             if outcome == "endorse" and self.awaits_rollup(target):
                 self.board.log("endorse", actor.name, "swarm", f"#{target} waits for its lead's roll-up.", post=target)
             elif outcome == "endorse":
-                self.board.raise_item(
-                    "admin", "conclusion", f"{actor.name} endorses #{target}: {title}", stakes=2, post=target
-                )
+                self.endorsed(target, f"{actor.name} endorses #{target}: {title}")
             elif outcome == "challenge":
                 self.board.update_post(target, verdict="contested")
                 why = f"{actor.name} challenged it in #{post_id}: {title}\n{body}\n\nCheck the challenge against the work."
@@ -1377,6 +1426,21 @@ class Crew:
             )
         elif task["kind"] == "brief":
             self.board.set("clerk_note", body.strip()[: self.settings.body_chars])  # for the Admin, not the board
+        elif task["kind"] == "decide":
+            target = int(task["post"])
+            if outcome == "accept":
+                why = self.not_routine(target) if settle is not None else "only the Admin decides here"
+                if why:
+                    raise BoardError(
+                        f"#{target} is not yours to accept: {why}. Report pass, with what the Admin should look at."
+                    )
+                post_id = settle(actor.name, [target], "accepted", body.strip() or title)[0]
+            else:
+                post_id = self.board.post(
+                    actor.name, "review", title, body, reply_to=target, review="flag", task=task["id"]
+                )
+                subject = f"{actor.name} passes #{target} to you: {title}"[: self.settings.title_chars * 2]
+                self.board.raise_item("admin", "conclusion", subject, stakes=2, post=target)
         elif task["kind"] == "discuss":
             pass  # its votes and replies are on the board already
         else:

@@ -25,10 +25,15 @@ def team(config_file, tmp_path, monkeypatch):
     hub.board.close()
 
 
-def make_team(config_file, tmp_path, monkeypatch):
-    """Return a hub whose workers change files in a git repository, with its integration branch."""
-    roles = {**ROLES, "worker": {"mode": "write", "task_tokens": 100_000, "task_minutes": 30, "max_turns": 6}}
-    hub = make_swarm(config_file, tmp_path, monkeypatch, roles, {"worker": ("m", 2), "reviewer": ("small", 1)})
+def make_team(config_file, tmp_path, monkeypatch, roles=None, roster=None):
+    """Return a hub whose workers change files in a git repository, with its integration branch, and the agents
+    of `roles` and `roster` besides.
+    """
+    worker = {"mode": "write", "task_tokens": 100_000, "task_minutes": 30, "max_turns": 6}
+    roles = {**ROLES, "worker": worker, **(roles or {})}
+    hub = make_swarm(
+        config_file, tmp_path, monkeypatch, roles, {"worker": ("m", 2), "reviewer": ("small", 1), **(roster or {})}
+    )
     repo = tmp_path / "repo"
     repo.mkdir()
     git(repo, "init", "-q", "-b", "main")

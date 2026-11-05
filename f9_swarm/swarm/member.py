@@ -114,6 +114,21 @@ def task_text(client: HubClient, task: dict[str, Any]) -> str:
             f"challenge or flag.\n\n{checked}"
             f"The conclusion:\n{render(conclusion)}\n\nThe posts it cites:\n{sources}"
         )
+    if task["kind"] == "decide":
+        conclusion = client.get(f"/api/posts/{task['post']}")
+        thread = client.get(f"/api/threads/{conclusion['thread']}")
+        reviews = [render(post) for post in thread if post["type"] == "review" and post["parent"] == conclusion["id"]]
+        cited = [render(client.get(f"/api/posts/{ref}")) for ref in conclusion["refs"][:5]]
+        return (
+            f"Task #{task['id']}: decide conclusion #{conclusion['id']} for the Admin. A reviewer of another model "
+            "family endorsed it, and its work merges and passes the hub's check; its work is in your working "
+            "directory. Accept it when its claims hold against the files it cites, it brings no new number or "
+            "result without the file it comes from, and nothing on the board contradicts it: the hub then merges "
+            "it. Otherwise pass it to the Admin, with what needs its judgement. You never reject.\n\n"
+            f"The hub's check of its work: it {conclusion['check'] or 'was not checked'}.\n\n"
+            f"The conclusion:\n{render(conclusion)}\n\nIts reviews:\n{chr(10).join(reviews) or '(none)'}\n\n"
+            f"The posts it cites:\n{chr(10).join(cited) or '(it cites nothing)'}"
+        )
     if task["kind"] == "summary":
         posts = client.get(f"/api/threads/{task['post']}")
         thread = "\n\n".join(render(post) for post in posts)
@@ -154,7 +169,7 @@ def workplace(
         path, branch = found
         note = build_on(client, checkout, directory, task, path, agent) if fresh else ""
         return path, None if task["kind"] == "answer" else branch, spec, note, path  # an answer only looks
-    if task["kind"] in ("review", "opinion"):
+    if task["kind"] in ("review", "opinion", "decide"):
         source = client.get(f"/api/posts/{task['post']}")["task"]
         work = client.get(f"/api/tasks/{source}") if source is not None else None
         tree = tree_of(directory, work) if work is not None else None
@@ -355,6 +370,8 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
         finished = run.status == "done"  # else it was stopped, or ran out of turns or context
         if task["kind"] in ("review", "opinion"):
             fields = {"outcome": "flag", "title": f"No verdict: {title}"[:100], "body": body}
+        elif task["kind"] == "decide":
+            fields = {"outcome": "pass", "title": f"No decision: {title}"[:100], "body": body}
         elif task["kind"] == "answer":
             fields = {"outcome": "answered" if finished else "unknown", "title": title, "body": body}
         elif task["kind"] in ("work", "rollup", "revise"):

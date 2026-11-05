@@ -19,7 +19,7 @@ def test_repo_config_loads():
         "pc10": ["qwen-9b"], "pc11": ["qwen-9b"], "pc12": ["qwen-27b"], "pc13": ["qwen-27b"], "pc14": ["qwen-27b"],
         "pc16": ["qwen-27b"], "pc17": ["nanbeige-33b"], "pc18": ["nanbeige-33b"],
     }  # one model per pc, which has its whole GPU  # fmt: skip
-    assert list(config.roles) == ["dispatcher", "inspector", "moderator", "clerk", "scribe", "lead", "worker"]
+    assert list(config.roles) == ["dispatcher", "inspector", "deputy", "moderator", "clerk", "scribe", "lead", "worker"]
     assert (config.crew.admin.models, config.crew.helper.models) == (["opus", "fable"], ["haiku", "sonnet"])
     offers = [(offer.model, offer.effort, offer.agents) for offer in config.crew.models]
     assert offers == [

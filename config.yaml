@@ -26,7 +26,7 @@ ssh:
 # server command line is `binary` followed by `args`, with {model} (the file), {port} and {name} filled in.
 # `vram_mib` is the GPU memory its server needs free to start, so two small servers can share a GPU; 0 means the
 # server needs the GPU to itself. `fallbacks` are smaller contexts, each with the memory it needs: a server starts
-# with the largest the free memory holds, and its supervisor tries the next when it runs out of memory loading. `family` keeps models with the same blind spots from reviewing each other.
+# with the largest the free memory holds, and its supervisor tries the next when it runs out of memory loading. `family` keeps models with the same blind spots from reviewing each other; each Claude model is a family of its own, so that sonnet reviews haiku.
 # A Claude model runs as a headless Claude Code session; its prices, in dollars per million tokens, are for
 # the cost meter. Every model sets its `effort`, its reasoning effort, explicitly: null where it has none. The
 # effort the crew file fixes, or the Admin hires an agent at, wins over it, and `run --effort` over both.
@@ -85,7 +85,7 @@ models:
     effort: null             # its chat template only thinks or not, and template_kwargs turns thinking on
   haiku:
     backend: claude
-    family: claude
+    family: claude-haiku     # a model of its own, so the Claude models review each other
     id: claude-haiku-5-5
     effort: low              # its default effort when the agent sets none: low, medium, high, xhigh or max
     input_usd: 0.10          # for prompts up to 100K tokens, 0.50 beyond
@@ -93,7 +93,7 @@ models:
     cache_read_usd: 0.01
   sonnet:
     backend: claude
-    family: claude
+    family: claude-sonnet    # a model of its own, so the Claude models review each other
     id: claude-sonnet-5-5
     effort: medium
     input_usd: 2.0
@@ -101,7 +101,7 @@ models:
     cache_read_usd: 0.20
   opus:
     backend: claude
-    family: claude
+    family: claude-opus      # a model of its own, so the Claude models review each other
     id: claude-opus-5-5
     effort: medium
     input_usd: 4.0
@@ -109,7 +109,7 @@ models:
     cache_read_usd: 0.20
   fable:
     backend: claude
-    family: claude
+    family: claude-fable     # a model of its own, so the Claude models review each other
     id: claude-fable-5-1
     effort: high
     input_usd: 10.0
@@ -217,8 +217,9 @@ swarm:
 #
 #   kind          the tasks its agents take (default work): work, review (of a conclusion), summary (of threads,
 #                 and the drafts of checkpoints and of the final report), dispatch (the goal or a plan into
-#                 tasks), moderate (what the hub flags about an agent), brief (the Admin's briefing) or lead (a
-#                 subforum: its tasks, and one conclusion for the Admin)
+#                 tasks), moderate (what the hub flags about an agent), brief (the Admin's briefing), lead (a
+#                 subforum: its tasks, and one conclusion for the Admin) or decide (the routine conclusions, which
+#                 the deputy accepts for the Admin)
 #   rank          their powers (default member): member, staff or lead, see `powers` below
 #   mode          the tools of their tasks, as for `f9-swarm run` (default read); agents that write work in
 #                 their own git worktree
@@ -260,6 +261,19 @@ roles:
       claims, and that its evidence supports the claim. Check each number against the file it comes from: open
       the file and compare the value. Endorse only what you verified, challenge with what is wrong, and flag
       what you cannot judge for a second opinion.
+  deputy:
+    kind: decide
+    rank: staff
+    mode: read
+    max_turns: 15
+    task_tokens: 100000
+    task_minutes: 10
+    prompt: >-
+      You take the routine decisions off the Admin. The hub gives you only conclusions that a reviewer of
+      another model family endorsed, and whose work merges and passes the hub's check. Read the conclusion,
+      its reviews, the check and its changes. Accept it when its claims hold against the files it cites, it
+      brings no new number or result without the file it comes from, and nothing on the board contradicts it.
+      Otherwise pass it to the Admin, with what needs its judgement. You never reject.
   moderator:
     kind: moderate
     rank: staff

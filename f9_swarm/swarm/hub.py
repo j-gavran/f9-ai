@@ -294,8 +294,14 @@ class Hub:
         reason = str(data.get("reason", "")).strip()
         if not reason:
             raise BoardError("Every decision needs a reason.")
+        return self.settle(actor.name, _ids(data.get("posts"), "posts"), verdict, reason)
+
+    def settle(self, decider: str, posts: list[int], verdict: str, reason: str) -> list[int]:
+        """Decide conclusions `posts` with `verdict` for `reason`, as `decider`: the Admin, or the deputy for a
+        routine one; return the decision posts.
+        """
         decisions = []
-        for post_id in _ids(data.get("posts"), "posts"):
+        for post_id in posts:
             post = self.board.get_post(post_id)
             if post is None or post["type"] != "conclusion":
                 raise BoardError(f"Post {post_id} is not a conclusion.")
@@ -306,9 +312,9 @@ class Hub:
                 if task["kind"] == "revise" and task["parent"]:  # the work it fixed ends with it
                     self.board.update_task(task["parent"], status="done" if verdict == "accepted" else "failed")
             title = f"{verdict.capitalize()}: {post['title']}"[: self.settings.title_chars]
-            decision = self.board.post(actor.name, "decision", title, body=reason, reply_to=post_id)
+            decision = self.board.post(decider, "decision", title, body=reason, reply_to=post_id)
             self.crew.after_post(decision, every=1)  # the thread closes: its summary stands for it now
-            self.reputation.apply(EVENT_OF_VERDICT[verdict], actor.name, post["author"], reason, post=post_id)
+            self.reputation.apply(EVENT_OF_VERDICT[verdict], decider, post["author"], reason, post=post_id)
             self.judge_reviews(post_id, verdict)
             # The reviews still to come would judge what is decided; an accepted conclusion needs no fix either.
             kinds = ("review", "opinion", "revise") if verdict == "accepted" else ("review", "opinion")
@@ -322,11 +328,11 @@ class Hub:
                 self.crew.ladder.miss(post_id)
             if task is not None:
                 self.reputation.count(task, verdict)
-                if task["created_by"] not in ("hub", actor.name):  # the staff answer for their team's outcomes
+                if task["created_by"] not in ("hub", decider):  # the staff answer for their team's outcomes
                     sign = 1.0 if verdict == "accepted" else -1.0
                     why = f"Task #{task['id']}, which it created, led to conclusion #{post_id}, {verdict}."
                     self.reputation.apply("team", "hub", task["created_by"], why, sign=sign, post=post_id)
-            self.board.resolve_post(post_id, f"{verdict} by {actor.name}")
+            self.board.resolve_post(post_id, f"{verdict} by {decider}")
             decisions.append(decision)
         return decisions
 
@@ -1059,7 +1065,7 @@ def _route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str]
             return hub.crew.heartbeat(actor, data)
         if parts == ["report"]:
             hub.powers.check(actor, "report")
-            return hub.crew.report(actor, data, hub.post)
+            return hub.crew.report(actor, data, hub.post, hub.settle)
         if parts == ["agents"]:
             hub.powers.check(actor, "hire")
             skills = data.get("skills") or []

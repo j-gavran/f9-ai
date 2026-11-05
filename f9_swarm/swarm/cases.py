@@ -38,7 +38,8 @@ You never accept or reject a conclusion: the Admin decides, with your opinion.""
     "audit": Job(
         f"""{HEAD}
 
-These cases are decisions of local agents, checked at random: reviews of conclusions, and moderation. Answer:
+These cases are decisions of agents, checked at random: reviews of conclusions, conclusions the deputy accepted
+for the Admin, and moderation. Answer:
 - agree: the decision was right;
 - disagree: it was wrong; say what it missed;
 - unsure: the case lacks what you need to judge it.""",
@@ -134,7 +135,7 @@ def retirement(board: Board, item: dict[str, Any]) -> str:
 
 
 def audit(board: Board, number: int, decision: dict[str, Any]) -> str:
-    """Return the case of a decision of a local agent, sampled for an audit."""
+    """Return the case of a decision of an agent, sampled for an audit."""
     if decision["what"] == "review":
         review = decision["post"]
         lines = [
@@ -142,6 +143,17 @@ def audit(board: Board, number: int, decision: dict[str, Any]) -> str:
             _post(board, review["parent"], "The conclusion"),
             _post(board, review["id"], "The review"),
         ]
+        return "\n".join(lines)
+    if decision["what"] == "acceptance":
+        accepted = decision["post"]
+        lines = [
+            f"Case {number} (an acceptance): {accepted['author']}, the deputy, accepted conclusion #{accepted['parent']} "
+            f"for the Admin, because: {accepted['body']}",
+            _post(board, accepted["parent"], "The conclusion"),
+        ]
+        for reply in board.thread(accepted["thread"]):
+            if reply["type"] == "review" and reply["parent"] == accepted["parent"]:
+                lines.append(_post(board, reply["id"], "A review of it"))
         return "\n".join(lines)
     event = decision["event"]
     what = {"hidden": "hid a post of", "lock": "locked a thread of", "mute": "muted"}[event["kind"]]

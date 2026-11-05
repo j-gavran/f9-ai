@@ -125,7 +125,9 @@ Before a conclusion's review, the hub merges its work onto the integration branc
 goes back to the swarm to be fixed, and never reaches you. The briefing gives each conclusion's task, branch,
 changes, check and reviews, and marks it READY when a reviewer endorsed it and its work merges and passes the
 check against the integration branch as it is now. Accept a ready conclusion when nothing on the board
-contradicts it; you need not rerun the check. Reject with what is wrong, and add a task to check what you cannot
+contradicts it; you need not rerun the check. Hire a deputy (`f9-swarm hire deputy --model M`) to take
+the routine acceptances off you: the hub sends it the ready conclusions that a reviewer of another model family
+endorsed, it accepts them or passes them up, and the briefing lists what it accepted. Reject with what is wrong, and add a task to check what you cannot
 tell. Every decision needs a reason, which the whole swarm reads, and it cancels the reviews still to come.
 Close the other items with a note, then wait again. The caps pause the swarm, and only the user decides to raise
 them, with `f9-swarm budget`.
