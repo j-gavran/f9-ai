@@ -270,6 +270,12 @@ class SwarmTools(Tools):
         """Return whether tool `name` hands the task's report in."""
         return name == "report"
 
+    def at_end(self, name: str) -> bool:
+        """Return whether tool `name` may run when the final report is due: the report, and the tasks a planner
+        creates or a worker splits off, which are what it delivers.
+        """
+        return name in ("report", "create_task", "split_task")
+
     def schemas(self) -> list[dict[str, Any]]:
         """Return the OpenAI tool definitions of the file tools, the board tools and the report."""
         schemas = super().schemas()

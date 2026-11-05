@@ -131,6 +131,7 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
                 "items": {"type": "integer"},
                 "description": "Tasks whose results it builds on: it starts when they are over, with their results",
             },
+            "subforum": {"type": "string", "description": "The subforum it belongs to, whose lead rolls it up"},
         },
         ["title", "detail"],
     ),
@@ -340,8 +341,12 @@ class AdminTools:
         agent: str = "",
         priority: int = 2,
         after: list[int] | None = None,
+        subforum: str = "",
     ) -> str:
-        data = {"title": title, "detail": detail, "role": role, "to": agent, "priority": priority, "after": after or []}
+        data = {
+            "title": title, "detail": detail, "role": role, "to": agent, "priority": priority, "after": after or [],
+            "subforum": subforum,
+        }  # fmt: skip
         return f"Added task #{self.client.post('/api/tasks', data)['id']}."
 
     def _post(self, title: str, body: str = "", pin: bool = False) -> str:

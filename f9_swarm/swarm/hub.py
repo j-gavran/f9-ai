@@ -263,6 +263,13 @@ class Hub:
                 raise BoardError(
                     f"Your task has {splits} subtasks, as many as it may: do the rest yourself, or report."
                 )
+        forum = str(data.get("subforum", ""))
+        if forum:
+            forums = self.crew.subforums()
+            if forum not in forums:
+                raise BoardError(f"There is no subforum {forum}: open it with its sub-goal first.")
+            if forums[forum]["state"] == "closed":
+                raise BoardError(f"Subforum {forum} is closed: its roll-up was accepted.")
         return self.board.add_task(
             actor.name,
             str(data.get("title", "")),
@@ -271,7 +278,7 @@ class Hub:
             priority=_int(data.get("priority", 2), "priority"),
             assignee=str(assignee) if assignee else None,
             parent=None if data.get("parent") is None else _int(data["parent"], "parent"),
-            subforum=str(data.get("subforum", "")),
+            subforum=forum,
             after=_ids(data.get("after"), "after"),
         )
 
@@ -304,7 +311,7 @@ class Hub:
                 self.credit(post, task)
                 self.integrate(post, task)
             if task is not None and task["kind"] == "rollup":
-                self.close_subforum(task["subforum"], post, verdict)
+                self.close_subforum(task["subforum"], post, verdict, reason)
             if verdict == "rejected":
                 self.crew.ladder.miss(post_id)
             if task is not None:
@@ -608,8 +615,10 @@ class Hub:
             kind="lead", subforum=name,
         )  # fmt: skip
 
-    def close_subforum(self, name: str, rollup: dict[str, Any], verdict: str) -> None:
-        """Close subforum `name` on the Admin's verdict on its roll-up; its team shares the outcome."""
+    def close_subforum(self, name: str, rollup: dict[str, Any], verdict: str, reason: str = "") -> None:
+        """Close subforum `name` on the Admin's verdict on its roll-up; its team shares the outcome. A rejected
+        roll-up opens it again, and its lead plans the work that meets the sub-goal, with the Admin's reason.
+        """
         forums = self.crew.subforums()
         if name not in forums:
             return
@@ -620,7 +629,12 @@ class Hub:
                 why = f"The roll-up #{rollup['id']} of subforum {name}, which builds on #{ref}, was {verdict}."
                 self.reputation.apply("team", "hub", cited["author"], why, sign=sign, post=rollup["id"])
         forums[name]["state"] = "closed" if verdict == "accepted" else "open"
+        if verdict == "rejected":
+            forums[name]["asked"] = 1  # the plan below is its lead's one more
         self.board.set("subforums", json.dumps(forums))
+        if verdict == "rejected":
+            why = f"The Admin rejected your roll-up #{rollup['id']} of subforum {name}: {reason or 'no reason given'}"
+            self.crew.plan_subforum(name, f"{why}\nPlan the tasks that meet the sub-goal now.")
 
     def sign_off(self, actor: Actor, post_id: int, reason: str) -> None:
         """Sign off the final report `post_id`, and write it next to the archived board."""

@@ -503,45 +503,85 @@ class Crew:
         forum = self.subforums().get(task["subforum"])
         return forum is not None and forum["state"] == "open"
 
+    def plan_subforum(self, name: str, why: str) -> int | None:
+        """Give the lead of subforum `name` a task to plan its team's work, saying `why`, and return it."""
+        forum = self.subforums().get(name)
+        lead = self.board.actor(forum["lead"]) if forum is not None else None
+        if forum is None or lead is None:
+            return None
+        detail = (
+            f"{why}\nYour sub-goal: {forum['goal']}\nBreak it into tasks for your team with create_task: small, each "
+            "with one goal and a check that says when it is done, for the role worker. Create them as soon as you "
+            "know them, before you read more: tasks you did not create are lost when your budget runs out."
+        )
+        return self.board.add_task(
+            "hub", f"Plan subforum {name}", detail, role=str(lead["role"]), priority=1, assignee=forum["lead"],
+            kind="lead", subforum=name,
+        )  # fmt: skip
+
     def check_subforums(self) -> None:
-        """Ask the lead of a subforum whose work is over to roll its team's conclusions up into one."""
+        """Keep each subforum moving. When its team's work is over and holds conclusions not rolled up yet, its lead
+        rolls them up into one. When it has nothing in progress and nothing new, its lead plans again, once, then the
+        Admin hears of it. A roll-up that failed, or was cancelled, opens it again.
+        """
         forums = self.subforums()
+        changed = False
         for name, forum in forums.items():
-            if forum["state"] != "open":
+            if forum["state"] == "closed":
                 continue
-            tasks = self.board.tasks()
-            work = [task for task in tasks if task["subforum"] == name and task["kind"] in ("work", "revise")]
-            planned = any(
-                task["subforum"] == name and task["kind"] == "lead" and task["status"] == "done" for task in tasks
-            )
-            concluded = {
-                post["id"] for post in self.board.latest_posts("conclusion", limit=300) if post["subforum"] == name
-            }
-            # The roll-up waits for the team's work, and for the reviews of its conclusions, not for decisions:
-            # the Admin decides the roll-up, not each conclusion of the team.
-            busy = False
-            for task in tasks:
-                running = task["status"] in ("open", "assigned", "working")
-                if running and (task in work or (task["kind"] in ("review", "opinion") and task["post"] in concluded)):
-                    busy = True
-            if not planned or busy or not work:
+            tasks = [task for task in self.board.tasks() if task["subforum"] == name]
+            if forum["state"] == "rolling up":
+                rollups = sorted((task for task in tasks if task["kind"] == "rollup"), key=lambda task: task["id"])
+                if rollups and rollups[-1]["status"] in ("failed", "cancelled"):
+                    forum.update(state="open", asked=1)  # the plan below is its lead's one more
+                    changed = True
+                    why = f"Your roll-up, task #{rollups[-1]['id']}, {rollups[-1]['status']}."
+                    self.plan_subforum(name, f"{why} Plan the work the sub-goal still needs.")
                 continue
-            lines = []
-            for post in self.board.latest_posts("conclusion", limit=300):
-                if post["subforum"] == name and post["author"] != forum["lead"] and post["verdict"] != "revised":
-                    lines.append(f"- #{post['id']} {post['title']} ({post['author']})")
-            detail = (
-                f"Your sub-goal: {forum['goal']}\nThe conclusions of your team:\n" + ("\n".join(lines) or "- none")
-                + "\nPost one conclusion for the sub-goal with the report tool: the claim, and the evidence of your "
-                "team, citing their conclusions in refs. Report failed if the sub-goal was not met."
-            )  # fmt: skip
-            lead = self.board.actor(forum["lead"])
-            role = lead["role"] if lead is not None else ""
-            self.board.add_task(
-                "hub", f"Roll up subforum {name}", detail, role=role, priority=1, assignee=forum["lead"],
-                kind="rollup", subforum=name,
-            )  # fmt: skip
-            forum["state"] = "rolling up"
+            running = ("open", "assigned", "working")
+            if any(task["status"] in running and task["kind"] in ("lead", "work", "revise") for task in tasks):
+                continue  # its lead plans, or its team works
+            team = [
+                post for post in self.board.latest_posts("conclusion", limit=300)
+                if post["subforum"] == name and post["author"] != forum["lead"] and post["verdict"] != "revised"
+            ]  # fmt: skip
+            concluded = {post["id"] for post in team}
+            # The roll-up waits for the reviews of the team's conclusions, not for decisions: the Admin decides the
+            # roll-up, not each conclusion of the team.
+            if any(
+                task["kind"] in ("review", "opinion") and task["post"] in concluded and task["status"] in running
+                for task in self.board.tasks()
+            ):
+                continue
+            if concluded - set(forum.get("rolled", [])):
+                lines = [f"- #{post['id']} {post['title']} ({post['author']})" for post in team]
+                detail = (
+                    f"Your sub-goal: {forum['goal']}\nThe conclusions of your team:\n" + "\n".join(lines)
+                    + "\nPost one conclusion for the sub-goal with the report tool: the claim, and the evidence of your "
+                    "team, citing their conclusions in refs. Report failed if the sub-goal was not met."
+                )  # fmt: skip
+                lead = self.board.actor(forum["lead"])
+                self.board.add_task(
+                    "hub", f"Roll up subforum {name}", detail, role=lead["role"] if lead is not None else "",
+                    priority=1, assignee=forum["lead"], kind="rollup", subforum=name,
+                )  # fmt: skip
+                forum.update(state="rolling up", rolled=sorted(concluded), asked=0, stuck=False)
+                changed = True
+                continue
+            # Nothing in progress, and nothing new to roll up: its lead plans once more, then the Admin decides.
+            if not forum.get("asked"):
+                forum["asked"] = 1
+                changed = True
+                self.plan_subforum(name, "Your subforum has no work in progress, and nothing new to roll up.")
+            elif not forum.get("stuck"):
+                forum["stuck"] = True
+                changed = True
+                subject = (
+                    f"Subforum {name} has no work and nothing to roll up, though its lead planned twice. Add tasks "
+                    f"with `f9-swarm task --subforum {name}`, or have it planned on a stronger model."
+                )
+                self.board.raise_item("admin", "subforum", subject, stakes=2, post=forum["post"])
+        if changed:
             self.board.set("subforums", json.dumps(forums))
 
     def check_questions(self) -> None:

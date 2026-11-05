@@ -356,7 +356,6 @@ class Agent:
                 return reply
             if self._run_tools(reply, only_finishing=True):
                 return self._close()
-            logger.info("A tool call while the final report is due: refused")
         logger.info("Asking for the final report with the run written out as text")
         text = f"{self.run.messages[1]['content']}\n\n{WORK}\n\n{plain(self.run.messages[2:])}\n\n{REPORT_NOW}"
         return self._ask([], think=False, sent=[self.run.messages[0], {"role": "user", "content": text}])
@@ -407,11 +406,13 @@ class Agent:
     def _run_tools(self, reply: Reply, only_finishing: bool = False) -> bool:
         """Run the tool calls of `reply`, append their outputs and save. Return whether a call handed the report in.
 
-        With `only_finishing`, when the final report is due, every call but the one that hands it in is refused.
+        With `only_finishing`, when the final report is due, every call is refused but the report and what the run
+        delivers, such as the tasks a planner creates.
         """
         finished = False
         for call in reply.tool_calls:
-            if only_finishing and not self.tools.finishes(call.name):
+            if only_finishing and not self.tools.at_end(call.name):
+                logger.info(f"  -> {call.name}: refused, the final report is due")
                 self.run.messages.append({"role": "tool", "tool_call_id": call.id, "content": REFUSED})
                 continue
             logger.info(f"  -> {call.name}({preview(call.arguments)})")

@@ -58,7 +58,7 @@ f9-swarm read POST                # a post with its whole thread
 f9-swarm diff TASK                # what a task changed, on its git branch
 f9-swarm accept POST... --reason "..."      # or reject: every decision needs a reason
 f9-swarm close ITEM --note "..."            # an item that needs no decision on a post
-f9-swarm task "title" --detail "what done means and its check" --role worker [--after 3,4] [--priority 1]
+f9-swarm task "title" --detail "what done means and its check" --role worker [--after 3,4] [--priority 1] [--subforum NAME]
 f9-swarm post guidance "title" --body "..." --pin    # what every agent must know, in every digest
 f9-swarm say AGENT "..."          # a direct message to an agent, or to all
 f9-swarm vote POST up             # or down: tells its author to post more, or less

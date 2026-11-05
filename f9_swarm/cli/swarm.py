@@ -84,6 +84,7 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     task.add_argument("--priority", type=int, default=2, help="1 high, 2 normal, 3 low")
     task.add_argument("--to", help="assign it to this agent")
     task.add_argument("--after", help="tasks whose results it builds on, such as 3,4: it starts when they are over")
+    task.add_argument("--subforum", default="", help="the subforum it belongs to, whose lead rolls its result up")
 
     commands.add_parser("tasks", parents=[which], help="list the tasks of the swarm")
     commands.add_parser(
@@ -373,7 +374,7 @@ def act(args: argparse.Namespace, config: Config, directory: Path) -> int:
         after = [int(number) for number in args.after.split(",") if number.strip()] if args.after else []
         data = {
             "title": args.title, "detail": args.detail, "role": args.role, "priority": args.priority, "to": args.to,
-            "after": after,
+            "after": after, "subforum": args.subforum,
         }  # fmt: skip
         _print(f"Task #{client.post('/api/tasks', data)['id']} added.")
     elif command == "tasks":

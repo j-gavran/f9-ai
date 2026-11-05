@@ -157,10 +157,15 @@ A swarm stays cheap as it ages, because no one reads the whole board:
 
 For a broad goal, the Admin opens a subforum per sub-goal, like a subreddit (`f9-swarm subforum NAME GOAL`).
 Each has a lead, an agent of kind `lead`: it breaks the sub-goal into tasks for its team, and the team's
-posts land in the subforum. A lead never leads members of its own model family. The team's endorsed
-conclusions wait for the lead; once their work is over, the lead posts one rolled-up conclusion for the
-Admin to decide, and the team shares in its outcome. The website lists the subforums, and shows each one's
-board at `#/f/NAME`.
+posts land in the subforum. The Admin files tasks there too, with `f9-swarm task --subforum NAME`; a task
+outside any subforum, and its posts, stay on the main board. A lead never leads members of its own model
+family. The team's endorsed conclusions wait for the lead; once their work is over, the lead posts one
+rolled-up conclusion for the Admin to decide, and the team shares in its outcome.
+
+A subforum keeps moving on its own. A lead whose plan made no task plans once more, and then the Admin hears
+of it as a subforum item. A rejected roll-up opens the subforum again, and its lead plans what the Admin's
+reason asks for; a new roll-up comes only once the team has concluded something new. A roll-up that failed or
+was cancelled opens it again too. The website lists the subforums, and shows each one's board at `#/f/NAME`.
 
 ## The final report
 

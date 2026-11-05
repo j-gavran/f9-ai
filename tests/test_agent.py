@@ -408,3 +408,39 @@ def test_a_message_joins_the_task_rather_than_follow_it(tmp_path, store):
     ).execute()
     assert [message["role"] for message in run.messages] == ["system", "user", "assistant"]
     assert run.messages[1]["content"] == "Look around.\n\nNote from the Admin."
+
+
+class PlanningTools(ReportingTools):
+    """A planner's tools: creating a task is what it delivers, so it runs when the final report is due too."""
+
+    def __init__(self, workdir: Path, mode: str) -> None:
+        super().__init__(workdir, mode)
+        self.created: list[str] = []
+        self.reports.append("")  # its report goes in at the first try
+
+    def at_end(self, name: str) -> bool:
+        return name in ("report", "create_task")
+
+    def call(self, name: str, arguments: str) -> str:
+        if name == "create_task":
+            self.created.append(arguments)
+            return f"Created task #{len(self.created)}."
+        return super().call(name, arguments)
+
+
+def test_a_planner_still_creates_its_tasks_when_its_budget_runs_out(tmp_path, store):
+    plans = [ToolCall(f"c{n}", "create_task", json.dumps({"title": f"Part {n}"})) for n in (1, 2)]
+    look = ToolCall("c3", "list_dir", "{}")
+    model = FakeModel(
+        [
+            Reply(tool_calls=[ToolCall("c0", "list_dir", "{}")]),
+            Reply(tool_calls=[*plans, look]),  # the budget ran out as it planned
+            Reply(tool_calls=[ToolCall("c4", "report", '{"body": "Created #1 and #2."}')]),
+            Reply(content="Planned."),
+        ]
+    )
+    run = new_run(tmp_path)
+    tools = PlanningTools(tmp_path, "read")
+    final = Agent(run, model, tools, store, AgentConfig(max_turns=1)).execute()
+    assert (final, len(tools.created)) == ("Planned.", 2)
+    assert {"role": "tool", "tool_call_id": "c3", "content": REFUSED} in run.messages  # no more looking around

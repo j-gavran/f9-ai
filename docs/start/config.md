@@ -223,7 +223,7 @@ roles:
 | `rank` | `member` | which [powers](#powers) its agents have: `member`, `staff` or `lead` |
 | `mode` | `read` | the tools of its tasks, as for `f9-swarm run`; agents that write work in their own git worktree |
 | `max_turns` | `40` | the most model turns of a task |
-| `task_tokens` | `50000` | tokens a task may process or generate, cache hits excluded |
+| `task_tokens` | `300000` | tokens a task may process or generate, cache hits excluded; the shipped roles are sized to the models' contexts |
 | `task_minutes` | `30` | minutes a task may take |
 | `prompt` | empty | what its agents are for, added to their instructions |
 

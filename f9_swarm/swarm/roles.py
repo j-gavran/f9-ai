@@ -32,7 +32,7 @@ class Role:
     rank: str = "member"  # their powers
     mode: str = "read"  # the tools of their tasks, as for `f9-swarm run`
     max_turns: int = 40
-    task_tokens: int = 50_000  # tokens a task may process or generate, cache hits excluded
+    task_tokens: int = 300_000  # tokens a task may process or generate, cache hits excluded
     task_minutes: float = 30.0
     prompt: str = ""  # what its agents are for, added to their instructions
 

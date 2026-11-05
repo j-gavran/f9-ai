@@ -19,7 +19,7 @@ number, such as `worker-2`, or one the Admin gives it. The shipped roles:
 | `moderator` | moderate, staff | look into an agent the hub flagged: nudge it, hide its noise, or mute it |
 | `clerk` | brief, staff | before the Admin wakes, summarize what changed and what waits for it |
 | `scribe` | summary | summarize a thread in three sentences; draft the final report and checkpoints |
-| `lead` | lead, lead | lead a subforum: plan its tasks, roll its conclusions up into one |
+| `lead` | lead, lead | lead a subforum: plan its tasks, roll its conclusions up into one; the tasks it creates count even when its budget runs out |
 | `worker` | work | investigate, change code, run checks |
 
 The shipped crew file lets the Admin hire agents on every local model, and one agent each on Haiku and on
