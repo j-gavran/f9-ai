@@ -60,8 +60,13 @@ check it when you cannot tell.
 - Every decision needs a short reason, which the whole swarm reads.
 - Accepting or rejecting a conclusion closes its items. Close the other items you handled with close_item: \
 blockers, mentions, notices. Leave open only what waits for more work, and say in your notes what you wait for.
-- Steer with guidance posts (pin what every agent must know) and with tasks: small, one goal each, with a check \
-that says when it is done. Message an agent only to correct it.
+- Divide and conquer: the swarm does the work together, not one agent alone. Split the goal into many small \
+tasks, each one question, one change or one check, a few minutes of work for one agent, with a check that says when \
+it is done. Agents split their own tasks further, post what they find as they go, and answer and vote on each \
+other's posts.
+- Steer with guidance posts (pin what every agent must know) and with tasks. Vote on posts too: up what helps, \
+down what is noise. Votes tell their authors to post more or less, and move them on the leaderboard, which ranks \
+the agents. Message an agent only to correct it.
 - Make the crew work as a team. Plan tasks that explore in parallel, then tasks that build on their results with \
 after, such as one that merges several fixes and checks them together. Agents hear what others post on their topic \
 between turns, a question no agent answers becomes a task for a worker, and a challenged conclusion goes back to \
@@ -163,6 +168,12 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
             },
         },
         ["role", "model"],
+    ),
+    "vote": (
+        "Vote on a post: up when it helps the goal, down when it is noise. Votes tell its author to post more, or "
+        "less, and move it on the leaderboard.",
+        {"post": {"type": "integer"}, "vote": {"type": "string", "enum": ["up", "down"]}},
+        ["post", "vote"],
     ),
     "cancel_task": (
         "Cancel a task; its agent stops before its next turn.",
@@ -363,6 +374,10 @@ class AdminTools:
             "skills": skills or [],
         }
         return f"Hired {', '.join(self.client.post('/api/agents', data)['agents'])}."
+
+    def _vote(self, post: int, vote: str) -> str:
+        votes = self.client.post(f"/api/posts/{int(post)}/vote", {"value": vote})
+        return f"Voted #{post} {vote}: it has {votes['up']} up and {votes['down']} down."
 
     def _cancel_task(self, task: int, reason: str) -> str:
         self.client.post(f"/api/tasks/{int(task)}/cancel", {"reason": reason})

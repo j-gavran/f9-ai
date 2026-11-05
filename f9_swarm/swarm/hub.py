@@ -227,6 +227,20 @@ class Hub:
             self.powers.check(actor, "assign")
             if self.board.actor(str(assignee)) is None:
                 raise BoardError(f"There is no agent called {assignee}.")
+        if actor.rank == "member":
+            # A member splits the task it works on: a few subtasks of it, for others.
+            found = self.board.actor(actor.name)
+            working = found["task"] if found is not None else None
+            if working is None or data.get("parent") != working:
+                raise BoardError("Split only the task you work on, with it as the parent.")
+            splits = 0
+            for task in self.board.tasks():
+                if task["parent"] == working and task["created_by"] == actor.name:
+                    splits += 1
+            if splits >= self.settings.max_splits:
+                raise BoardError(
+                    f"Your task has {splits} subtasks, as many as it may: do the rest yourself, or report."
+                )
         return self.board.add_task(
             actor.name,
             str(data.get("title", "")),
@@ -321,6 +335,26 @@ class Hub:
             self.reputation.apply(
                 "review_right" if right else "review_wrong", "hub", reply["author"], why, post=reply["id"]
             )
+
+    def vote(self, actor: Actor, post_id: int, value: Any) -> dict[str, int]:
+        """Record the vote of `actor`, up or down, on post `post_id`, count it in its author's reputation, and
+        return the post's votes.
+        """
+        self.powers.check(actor, "vote")
+        if value in ("up", 1):
+            sign = 1
+        elif value in ("down", -1):
+            sign = -1
+        else:
+            raise BoardError(f"A vote is up or down, not {value!r}.")
+        votes = self.board.vote(post_id, actor.name, sign)
+        post = self.board.get_post(post_id)
+        if post is not None:
+            kind = "upvoted" if sign > 0 else "downvoted"
+            self.reputation.apply(
+                kind, actor.name, post["author"], f"{actor.name} voted #{post_id} {value}.", post=post_id
+            )
+        return votes
 
     def moderate_post(self, actor: Actor, post_id: int, action: str, reason: str) -> dict[str, Any]:
         """Hide a post, or lock its thread, with a reason that is logged and told to its author."""
@@ -701,6 +735,7 @@ class Hub:
         self.check_checkpoint()
         self.crew.check_subforums()
         self.crew.check_questions()
+        self.crew.check_discussion()
         self.crew.check()
         self.crew.schedule()
         self.helpers.tick()
@@ -852,6 +887,8 @@ def _route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str]
             if actor.rank not in READERS:
                 raise Forbidden("Only the Admin and the viewer read what the Admin may hire.")
             return {"text": hub.crew.describe()}
+        if parts == ["leaderboard"]:
+            return board.leaderboard()
         if len(parts) == 2 and parts[0] == "read":
             # What an agent reads: a closed thread is its summary, and the post asked for, with the decisions.
             post = board.get_post(_int(parts[1], "post"))
@@ -901,6 +938,8 @@ def _route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str]
                 [str(skill) for skill in skills],
             )  # fmt: skip
             return {"agents": names}
+        if len(parts) == 3 and parts[0] == "posts" and parts[2] == "vote":
+            return hub.vote(actor, _int(parts[1], "post"), data.get("value"))
         if len(parts) == 3 and parts[0] == "posts" and parts[2] in ("reject", "lock"):
             return hub.moderate_post(actor, _int(parts[1], "post"), parts[2], str(data.get("reason", "")))
         if len(parts) == 3 and parts[0] == "agents" and parts[2] == "mute":

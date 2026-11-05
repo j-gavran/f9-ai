@@ -263,7 +263,7 @@ def test_an_appeal_is_heard_by_a_helper_then_by_the_admin(hub, monkeypatch):
     task = hub.add_task(ADMIN, {"title": "Find it", "role": "worker", "to": "worker-1"})
     hub.crew.schedule()
     digest = hub.crew.digest(Actor("worker-1", "member"), task)
-    assert "Your standing: reduced, score -3." in digest and f"[event {penalty}] reject by admin (-3)" in digest
+    assert "Your standing: reduced, score -3, rank " in digest and f"[event {penalty}] reject by admin (-3)" in digest
     item = hub.appeal(Actor("worker-1", "member"), penalty, "The Admin missed the run in #2")
     assert hub.board.inbox_item(item)["tier"] == "helper"
     with pytest.raises(BoardError, match="appealed already"):

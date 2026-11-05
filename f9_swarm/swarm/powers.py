@@ -7,7 +7,8 @@ POWERS = {
     "post",  # write posts of the member types on the board
     "message",  # send direct messages
     "report",  # finish one's own task with a conclusion
-    "create_task",
+    "vote",  # vote a post of another up or down
+    "create_task",  # members split off a few subtasks of their own task
     "assign",  # assign and reassign tasks
     "nudge",  # send an instruction that the agent must acknowledge
     "review",  # endorse, challenge or flag a conclusion for Haiku
@@ -36,14 +37,14 @@ ADMIN_ONLY = {
     "stop",
 }
 RANKS = ("member", "staff", "lead", "helper")  # the Admin, the viewer and the user are fixed ranks
-USER_POWERS = {"post", "message"}  # the swarm's owner on the website: comments and messages, no decisions
+USER_POWERS = {"post", "message", "vote"}  # the swarm's owner on the website: comments, messages and votes
 DEFAULT_POWERS = {
-    "member": ["post", "message", "report"],
+    "member": ["post", "message", "report", "vote", "create_task"],
     "staff": [
-        "post", "message", "report", "create_task", "assign", "nudge", "review", "reject_post", "lock_thread",
-        "mute_temporarily", "small_reputation", "read_messages",
+        "post", "message", "report", "vote", "create_task", "assign", "nudge", "review", "reject_post",
+        "lock_thread", "mute_temporarily", "small_reputation", "read_messages",
     ],
-    "lead": ["post", "message", "report", "create_task", "assign", "nudge", "small_reputation"],
+    "lead": ["post", "message", "report", "vote", "create_task", "assign", "nudge", "small_reputation"],
     "helper": [
         "post", "message", "settle_dispute", "probation", "hear_appeal", "audit", "review_retirement", "read_messages",
     ],

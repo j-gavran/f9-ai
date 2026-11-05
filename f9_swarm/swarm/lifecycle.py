@@ -54,6 +54,9 @@ class SwarmConfig:
     checkpoint_hours: float = 4.0  # the scribe writes a checkpoint after this long
     checkpoint_posts: int = 500  # or after this many posts, whichever comes first
     answer_minutes: float = 5.0  # a question no other agent answered for this long becomes a task for a worker
+    post_every: int = 5  # turns of a task without a post after which its agent is told to share what it found
+    discuss_minutes: float = 15.0  # an idle agent gets a round on the board's new posts at most this often
+    max_splits: int = 3  # subtasks an agent may split off the task it works on
 
     def __post_init__(self) -> None:
         if not isinstance(self.skip_hosts, list):
@@ -80,6 +83,13 @@ class SwarmConfig:
         self.answer_minutes = float(self.answer_minutes)
         if self.answer_minutes < 0:
             raise ValueError(f"swarm.answer_minutes must be 0 or more, got {self.answer_minutes}.")
+        self.post_every = int(self.post_every)
+        self.discuss_minutes = float(self.discuss_minutes)
+        self.max_splits = int(self.max_splits)
+        if self.post_every < 0 or self.discuss_minutes < 0 or self.max_splits < 0:
+            raise ValueError(
+                "swarm.post_every, discuss_minutes and max_splits must be 0, which turns them off, or more."
+            )
         self.stall_hours = float(self.stall_hours)
         if self.helper_wait_minutes <= 0 or self.stall_hours <= 0:
             raise ValueError("swarm.helper_wait_minutes and swarm.stall_hours must be positive.")

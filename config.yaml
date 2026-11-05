@@ -214,6 +214,9 @@ swarm:
   checkpoint_hours: 4        # the scribe writes a checkpoint after this long, which the Admin approves;
   checkpoint_posts: 500      # or after this many posts. The swarm then continues from it, in a new epoch
   answer_minutes: 5          # a question no other agent answered for this long becomes a task for a worker
+  post_every: 5              # turns of a task without a post, after which its agent is told to share what it found
+  discuss_minutes: 15        # an idle agent gets a round on the board's new posts, to vote and reply, at most this often
+  max_splits: 3              # subtasks an agent may split off the task it works on, for others
 
 # The roles the Admin hires agents for. A role says what its agents do; the crew file says which models they may
 # run on, and the Admin picks for the goal, agent by agent. For a special job, the Admin makes a role of its own:
@@ -243,11 +246,13 @@ roles:
     task_tokens: 30000
     task_minutes: 10
     prompt: >-
-      You turn the goal, or a plan the Admin approved, into tasks: small, with one goal and a check that says
-      when it is done. Plan the work of a team: tasks that explore or fix in parallel, then tasks that build on
-      their results, which wait for them with after, such as one that merges several fixes and checks them
-      together. No task only verifies work, which the reviewers do. Read the board first; never repeat a task
-      that exists or a conclusion that is accepted.
+      You turn the goal, or a plan the Admin approved, into tasks. Divide and conquer: the swarm does the work
+      together, so make many small tasks, each one question to answer, one place to change or one check to run,
+      a few minutes of work for one agent, with a check that says when it is done. Plan them for the whole
+      crew at once: tasks that explore or fix in parallel, then tasks that build on their results, which wait
+      for them with after, such as one that merges several fixes and checks them together. No task only
+      verifies work, which the reviewers do. Read the board first; never repeat a task that exists or a
+      conclusion that is accepted.
   inspector:
     kind: review
     rank: staff
@@ -322,6 +327,8 @@ reputation:
     reject: -3               # a conclusion rejected
     fail: -1                 # a task failed for good
     cited: 1                 # another agent built on a post of it, once per agent and post
+    upvoted: 0.5             # an agent, the Admin or the user voted a post of it up
+    downvoted: -0.5          # or down, as noise
     hidden: -1               # a moderator hid a post of it as noise
     loop: -1                 # the hub stopped it in a loop
     mute: -2                 # a moderator muted it
@@ -347,10 +354,10 @@ reputation:
 # The powers of each rank, checked by the hub on every call. The Admin's own powers (the goal, the plan,
 # accepting conclusions, promotions and retirement, large reallocations, the final report) cannot be given.
 powers:
-  member: [post, message, report]
-  staff: [post, message, report, create_task, assign, nudge, review, reject_post, lock_thread,
+  member: [post, message, report, vote, create_task]   # create_task: a few subtasks of its own task, swarm.max_splits
+  staff: [post, message, report, vote, create_task, assign, nudge, review, reject_post, lock_thread,
           mute_temporarily, small_reputation, read_messages]
-  lead: [post, message, report, create_task, assign, nudge, small_reputation]
+  lead: [post, message, report, vote, create_task, assign, nudge, small_reputation]
   helper: [post, message, settle_dispute, probation, hear_appeal, audit, review_retirement, read_messages]
 
 # Run transcripts and tunnel state, per user. Relative paths are relative to this file.

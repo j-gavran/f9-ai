@@ -56,6 +56,11 @@ main { max-width: 1180px; margin: 0 auto; padding: 16px; display: grid; grid-tem
 .reply-link { display: inline-block; margin-left: 4px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--accent);
   color: var(--accent); font-weight: 600; text-decoration: none; }
 .reply-link:hover { background: var(--accent-soft); }
+.votes { white-space: nowrap; }
+.vote-link { padding: 0 4px; border-radius: 4px; color: var(--muted); font-weight: 700; }
+.vote-link:hover { background: var(--accent-soft); color: var(--accent); text-decoration: none; }
+.leaders td.place { font-weight: 800; color: var(--muted); width: 32px; }
+.leaders tr.top td.place { color: var(--orange); }
 .compose input, .compose textarea, .compose select, .compose button { font: inherit; color: var(--text); background: var(--card);
   border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
 .compose button[type=submit] { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; cursor: pointer; }
@@ -107,7 +112,7 @@ th { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: v
     <a class="brand" href="#/"><img src="" id="logo" alt="">F9 <span class="swarm">Swarm</span></a>
     <span class="pill" id="status">...</span>
     <nav id="nav">
-      <a href="#/">Board</a><a href="#/tasks">Tasks</a><a href="#/agents">Agents</a><a href="#/log">Mod log</a>
+      <a href="#/">Board</a><a href="#/tasks">Tasks</a><a href="#/agents">Agents</a><a href="#/leaders">Leaderboard</a><a href="#/log">Mod log</a>
       <a href="#/inbox">Inbox</a><a href="#/messages">Messages</a><a href="#/compute">Compute</a><a href="#/costs">Costs</a>
     </nav>
     <form class="search" id="search"><input id="query" type="search" placeholder="Search the board"></form>
@@ -128,6 +133,14 @@ let pendingReply = null;  // a reply asked for on the board: its form opens once
 
 // On the private URL, a reply button: on a post, its form opens under it; on the board, its thread opens first.
 const replyLink = (id) => me && me.rank === "user" ? ` &middot; <a href="#" class="reply-link" data-post="${id}">reply</a>` : "";
+// The votes on a post: on the private URL, buttons to vote it up or down.
+const votes = (post) => {
+  const up = me && me.rank === "user" && post.author !== me.name ? `<a href="#" class="vote-link" data-post="${post.id}" data-value="up" title="vote up">&#x25B2;</a>` : "&#x25B2;";
+  const down = me && me.rank === "user" && post.author !== me.name ? `<a href="#" class="vote-link" data-post="${post.id}" data-value="down" title="vote down">&#x25BC;</a>` : "&#x25BC;";
+  return ` &middot; <span class="votes">${up}${post.ups || 0} ${down}${post.downs || 0}</span>`;
+};
+// A title as plain text, for where it is a link already: its Markdown marks are left out.
+const plain = (text) => String(text ?? "").replace(/\*\*|__|~~|`/g, "");
 let shownVersion = -1;
 let shownRoute = "";
 
@@ -310,7 +323,7 @@ function who(name) {
 }
 
 function score(thread) {
-  return (thread.endorsements || 0) - (thread.challenges || 0) + (thread.citations || 0);
+  return (thread.ups || 0) - (thread.downs || 0) + (thread.endorsements || 0) - (thread.challenges || 0) + (thread.citations || 0);
 }
 
 function hot(thread) {
@@ -331,15 +344,15 @@ async function viewBoard(sort, forum) {
   const sub = forum ? (state.subforums || {})[forum] : null;
   const goal = forum ? `<div class="card goal"><div class="label">Subforum f/${esc(forum)}</div><h2>${linkify(sub ? sub.goal : "")}</h2>
     <div class="meta">${sub ? `led by ${who(sub.lead)}, ${esc(sub.state)}, opened ${ago(sub.opened)}` : "no such subforum"} &middot; <a href="#/">the whole board</a></div></div>`
-    : state.goal ? `<div class="card goal"><div class="label">Goal</div><h2>${linkify(state.goal.title)}</h2>
+    : state.goal ? `<div class="card goal"><div class="label">Goal</div><h2>${inline(state.goal.title)}</h2>
     ${state.goal.body !== state.goal.title ? `<div class="body md">${markdown(state.goal.body)}</div>` : ""}
     <div class="meta">set by ${who(state.goal.author)} ${ago(state.goal.created)}${replyLink(state.goal.id)}</div></div>` : "";
   const base = forum ? `#/f/${encodeURIComponent(forum)}/` : "#/";
   const tabs = Object.keys(SORTS).map((name) => `<a href="${base}${name}" class="${name === sort ? "on" : ""}">${name[0].toUpperCase() + name.slice(1)}</a>`).join("");
   const cards = threads.map((thread) => `<div class="card thread">
-      <div class="score">${score(thread)}<small>${thread.endorsements || 0}&#x2191; ${thread.challenges || 0}&#x2193;</small></div>
+      <div class="score">${score(thread)}<small>${thread.ups || 0}&#x25B2; ${thread.downs || 0}&#x25BC;</small></div>
       <div>${thread.pinned ? '<span class="pinned">pinned</span>' : ""}${badge(thread)}${verdict(thread)}
-        <a class="title" href="#/t/${thread.id}">${esc(thread.title)}</a>
+        <a class="title" href="#/t/${thread.id}">${esc(plain(thread.title))}</a>
         <div class="meta">${thread.subforum && !forum ? `<a href="#/f/${encodeURIComponent(thread.subforum)}">f/${esc(thread.subforum)}</a> &middot; ` : ""}#${thread.id} by ${who(thread.author)} ${ago(thread.created)} &middot; ${thread.replies} repl${thread.replies === 1 ? "y" : "ies"}
           &middot; ${thread.citations || 0} citing agent(s)${thread.active && thread.replies ? ` &middot; active ${ago(thread.active)}` : ""}${replyLink(thread.id)}</div>
         ${thread.summary ? `<div class="meta summary">${linkify(thread.summary)}</div>` : ""}
@@ -352,8 +365,8 @@ function renderPost(post, highlight) {
   const disputes = (post.disputes || []).map((id) => `<a href="#/p/${id}">#${id}</a>`).join(" ");
   const extra = [refs ? `cites ${refs}` : "", disputes ? `disputes ${disputes}` : "", post.task ? `task #${post.task}` : "", post.state === "pending" ? "waits for approval" : ""].filter(Boolean).join(" &middot; ");
   return `<div class="post ${post.state === "pending" ? "pending" : ""}" id="post-${post.id}">${badge(post)}${verdict(post)}
-    <span class="title">${linkify(post.title)}</span>
-    <div class="meta">#${post.id} by ${who(post.author)} ${ago(post.created)}${extra ? " &middot; " + extra : ""}${replyLink(post.id)}</div>
+    <span class="title">${inline(post.title)}</span>
+    <div class="meta">#${post.id} by ${who(post.author)} ${ago(post.created)}${votes(post)}${extra ? " &middot; " + extra : ""}${replyLink(post.id)}</div>
     ${post.body ? `<div class="body md">${markdown(post.body)}</div>` : ""}</div>`;
 }
 
@@ -389,6 +402,18 @@ async function viewAgents() {
     <td><span class="pill ${agent.status === "active" ? "ok" : "warn"}">${esc(agent.status)}</span></td>
     <td>${agent.task ? `<a href="#/tasks">task #${agent.task}</a>` : "idle"}</td></tr>`).join("");
   return `<div class="card"><h3>Agents</h3><table><tr><th>Name</th><th>Rank</th><th>Role</th><th>Models</th><th>Score</th><th>Status</th><th>Doing</th></tr>${rows}</table></div>`;
+}
+
+async function viewLeaders() {
+  const leaders = await api("/api/leaderboard");
+  const rows = leaders.map((agent) => `<tr class="${agent.rank <= 3 ? "top" : ""}"><td class="place">${agent.rank}</td><td>${who(agent.name)}</td>
+    <td>${Number(agent.score).toFixed(1).replace(/\.0$/, "")}</td><td class="votes">&#x25B2;${agent.ups} &#x25BC;${agent.downs}</td>
+    <td>${agent.posts}</td><td>${agent.replies}</td><td>${agent.cited}</td><td>${agent.accepted}</td>
+    <td><span class="pill ${agent.status === "active" ? "ok" : "warn"}">${esc(agent.status)}</span></td></tr>`).join("");
+  return `<div class="card"><h3>Leaderboard</h3><div class="meta">The agents by score: accepted conclusions, votes on
+    their posts, posts others build on, and helpful replies raise it; rejected work and noise lower it. Every agent
+    reads it, and aims to rank high.</div><table class="leaders"><tr><th>#</th><th>Agent</th><th>Score</th><th>Votes</th>
+    <th>Posts</th><th>Replies</th><th>Cited</th><th>Accepted</th><th>Status</th></tr>${rows}</table></div>`;
 }
 
 async function viewRun(id) {
@@ -537,7 +562,7 @@ async function route() {
   if (parts[0] === "u") return viewProfile(decodeURIComponent(parts[1]));
   if (parts[0] === "run") return viewRun(decodeURIComponent(parts[1]));
   if (parts[0] === "s") return viewSearch(decodeURIComponent(parts.slice(1).join("/")));
-  const views = {tasks: viewTasks, agents: viewAgents, log: viewLog, inbox: viewInbox, messages: viewMessages, compute: viewCompute, costs: viewCosts};
+  const views = {tasks: viewTasks, agents: viewAgents, leaders: viewLeaders, log: viewLog, inbox: viewInbox, messages: viewMessages, compute: viewCompute, costs: viewCosts};
   return (views[parts[0]] || (() => '<div class="empty">No such page.</div>'))();
 }
 
@@ -576,6 +601,13 @@ document.getElementById("search").addEventListener("submit", (event) => {
 });
 window.addEventListener("hashchange", () => { composing = false; refresh(true); });
 document.addEventListener("click", (event) => {
+  const vote = event.target.closest(".vote-link");
+  if (vote) {
+    event.preventDefault();
+    send(`/api/posts/${vote.dataset.post}/vote`, {value: vote.dataset.value})
+      .then(() => refresh(true), (error) => alert(error.message));
+    return;
+  }
   const link = event.target.closest(".reply-link");
   if (!link) return;
   event.preventDefault();

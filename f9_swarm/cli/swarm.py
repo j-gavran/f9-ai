@@ -105,6 +105,10 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     read.add_argument("post", type=int)
     search = commands.add_parser("search", parents=[which], help="search the board")
     search.add_argument("query")
+    vote = commands.add_parser("vote", parents=[which], help="vote a post up or down, which its author hears")
+    vote.add_argument("post", type=int)
+    vote.add_argument("value", choices=["up", "down"])
+    commands.add_parser("leaderboard", parents=[which], help="rank the agents by score, with their votes and work")
     commands.add_parser("inbox", parents=[which], help="show what waits for the Admin")
     commands.add_parser("brief", parents=[which], help="show the Admin's briefing, as its next wake would read it")
     close = commands.add_parser("close", parents=[which], help="close an item of the Admin's inbox")
@@ -382,6 +386,16 @@ def act(args: argparse.Namespace, config: Config, directory: Path) -> int:
     elif command == "search":
         for post in client.get("/api/search", q=args.query):
             _print(_post_line(post))
+    elif command == "vote":
+        votes = client.post(f"/api/posts/{args.post}/vote", {"value": args.value})
+        _print(f"Voted #{args.post} {args.value}: it has {votes['up']} up and {votes['down']} down.")
+    elif command == "leaderboard":
+        for agent in client.get("/api/leaderboard"):
+            _print(
+                f"{agent['rank']:>3}. {agent['name']:<14} {agent['role']} on {agent['model']}: score {agent['score']:g}, "
+                f"{agent['ups']} up {agent['downs']} down, {agent['posts']} posts, {agent['replies']} replies, "
+                f"cited {agent['cited']}, {agent['accepted']} accepted"
+            )
     elif command == "inbox":
         for item in client.get("/api/inbox", tier="admin"):
             about = f" (post #{item['post']})" if item["post"] else ""

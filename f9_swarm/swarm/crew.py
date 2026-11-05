@@ -28,6 +28,10 @@ SUMMARY_EVERY = 3  # new posts in a thread before the scribe summarizes it again
 DIGEST_CHARS = 8000  # about 2000 tokens
 WORD = re.compile(r"[A-Za-z0-9_]{4,}")
 NEWS_RELATED = 3  # posts and tasks of others on its topic that a working agent hears of per turn
+VOTE_HOURS = 1.0  # the votes on an agent's posts of this many hours tell it to post more, or less
+TALKING_KINDS = ("work", "revise", "answer")  # tasks whose agent is told to share what it found as it goes
+DISCUSSED_TYPES = ("finding", "proposal", "question", "blocker")  # posts an idle agent votes on and answers
+ROUND_POSTS = 5  # posts in one round on the board
 COMMON = frozenset(
     "about after also been before both check could does done each find from have into just make more most must "
     "need only other over same should some such than that their them then there these they this those through "
@@ -47,8 +51,10 @@ OUTCOMES = {
     "checkpoint": ("done",),  # the scribe's checkpoint, which the swarm continues from
     "answer": ("answered", "unknown"),  # an answer to a question no agent answered
     "revise": ("done", "holds", "failed"),  # a fix, or a defence, of a challenged conclusion
+    "discuss": ("done",),  # a round on the board's new posts: votes and replies
 }
 LONG_KINDS = ("report", "checkpoint")  # drafts that read the whole knowledge base: four times the budget
+SHORT_KINDS = ("discuss",)  # a round on the board: a quarter of the budget
 MATERIAL_CHARS = 12000
 DISPATCH_EVERY = 600.0  # seconds between proposals of new tasks when the queue runs dry
 
@@ -827,6 +833,8 @@ class Crew:
         """Return the budget of a task of `kind` of agent `name`: its tokens and minutes, as its level scales them."""
         spec = self.spec_of(name)
         factor = self.reputation.standing(name)["factor"] * (4 if kind in LONG_KINDS else 1)
+        if kind in SHORT_KINDS:
+            factor /= 4
         return {"tokens": int(spec.task_tokens * factor), "minutes": spec.task_minutes * factor}
 
     def own_task(self, actor: Actor, task_id: Any, working: bool = True) -> dict[str, Any]:
@@ -867,6 +875,15 @@ class Crew:
         if task["status"] != "working":
             return {"messages": [], "stop": None}
         news = self.news(actor.name, task)
+        turns = int(data.get("turns") or 0)
+        if task["kind"] in TALKING_KINDS and self.settings.post_every:
+            silent = self.silent_turns(actor.name, task, turns)
+            backing_off = self.board.vote_balance(actor.name, time.time() - VOTE_HOURS * 3600) < 0
+            if silent and silent % self.settings.post_every == 0 and not backing_off:
+                news.append(
+                    f"[hub] You worked {silent} turns without a post. Share what you found so far that others can "
+                    "use, as a finding, or reply to the news."
+                )
         minutes = (time.time() - (task["started"] or time.time())) / 60
         budget = self.budget(actor.name, task["kind"])
         stop = None
@@ -896,7 +913,7 @@ class Crew:
         topic of its task. What came before the task started is in its digest.
         """
         messages, posts = self.board.unseen(name)
-        lines = []
+        lines = self.standing_news(name)
         for message in messages:
             to = " (to all)" if message["recipient"] == "all" else ""
             lines.append(f"[message from {message['sender']}{to}] {message['body']}")
@@ -941,6 +958,96 @@ class Crew:
         for _, _, line in related[:NEWS_RELATED]:
             lines.append(line)
         return lines
+
+    def standing_news(self, name: str) -> list[str]:
+        """Return the news of agent `name` about its standing: the votes on its posts it has not heard of, with
+        whether to post more or less, and a change of its rank on the leaderboard.
+        """
+        lines = []
+        votes: dict[int, list[int]] = {}
+        for vote in self.board.unheard_votes(name):
+            counts = votes.setdefault(int(vote["post"]), [0, 0])
+            counts[0 if vote["value"] > 0 else 1] += 1
+        for post_id, (up, down) in votes.items():
+            lines.append(f"[votes on your #{post_id}: {up} up, {down} down]")
+        if votes:
+            balance = self.board.vote_balance(name, time.time() - VOTE_HOURS * 3600)
+            if balance < 0:
+                lines.append(
+                    f"[hub] Your posts of the last hour got more votes down than up ({balance:+d}): post less, and "
+                    "only what others can use."
+                )
+            elif balance > 0:
+                lines.append(f"[hub] Others find your posts useful ({balance:+d}): keep sharing what you find.")
+        board = self.board.leaderboard()
+        for agent in board:
+            if agent["name"] == name:
+                key = f"rank:{name}"
+                before = int(self.board.get(key) or 0)
+                if before and agent["rank"] != before:
+                    way = "up" if agent["rank"] < before else "down"
+                    lines.append(f"[hub] You moved {way} to rank {agent['rank']} of {len(board)} on the leaderboard.")
+                if agent["rank"] != before:
+                    self.board.set(key, str(agent["rank"]))
+        return lines
+
+    def silent_turns(self, name: str, task: dict[str, Any], turns: int) -> int:
+        """Return how many of its `turns` agent `name` worked on `task` since its last post, or since it started."""
+        posted = 0
+        for post in self.board.posts_by(name, limit=200):
+            if post["task"] == task["id"]:
+                posted += 1
+        key = f"posted:{task['id']}"
+        seen, since = (self.board.get(key) or "0:0").split(":")
+        if posted != int(seen):
+            self.board.set(key, f"{posted}:{turns}")
+            return 0
+        return turns - int(since)
+
+    def check_discussion(self) -> None:
+        """Give an idle agent of the work or the reviews a round on the board, at most every `discuss_minutes`:
+        the new posts of others it has not voted on, to vote on and to answer where it adds something.
+        """
+        if not self.settings.discuss_minutes or self.board.get("status") != "running":
+            return
+        now = time.time()
+        recent = []
+        for post in self.board.latest_posts(limit=200):
+            if post["type"] in DISCUSSED_TYPES and post["state"] == "visible" and now - post["created"] < 3600:
+                recent.append(post)
+        if not recent:
+            return
+        waiting = set()
+        for task in self.board.tasks():
+            if task["kind"] == "discuss" and task["status"] in ("open", "assigned", "working"):
+                waiting.add(task["assignee"])
+        for actor in self.agents():
+            name = actor["name"]
+            base = self.config.roles.get(actor["spec"])
+            if base is None or base.kind not in ("work", "review") or actor["task"] or actor["status"] != "active":
+                continue
+            last = float(self.board.get(f"discussed:{name}") or 0)
+            if name in waiting or now - last < self.settings.discuss_minutes * 60:
+                continue
+            voted = self.board.voted_on(name)
+            lines = []
+            for post in recent:
+                if post["author"] != name and post["id"] not in voted and post["created"] > last:
+                    lines.append(f"- #{post['id']} [{post['type']}] {post['title']} (by {post['author']})")
+            if not lines:
+                continue
+            detail = (
+                "These posts of other agents are new since your last round. Read each with board_read, and vote on "
+                "it: up when it helps the goal, down when it is noise. Reply in its thread, with reply_to, where you "
+                "add something real: evidence for or against it, an answer, or what it missed. Reply nowhere you "
+                "have nothing to add. Then report in a line what you voted and answered.\n\n"
+                + "\n".join(lines[:ROUND_POSTS])
+            )
+            self.board.set(f"discussed:{name}", str(now))
+            self.board.add_task(
+                "hub", "Vote on and answer the new posts of others", detail, role=str(actor["role"]), priority=3,
+                kind="discuss", assignee=name,
+            )  # fmt: skip
 
     def report(self, actor: Actor, data: dict[str, Any], post: Any) -> dict[str, Any]:
         """Finish an agent's task with its report, and return the post that holds it.
@@ -1057,6 +1164,8 @@ class Crew:
             )
         elif task["kind"] == "brief":
             self.board.set("clerk_note", body.strip()[: self.settings.body_chars])  # for the Admin, not the board
+        elif task["kind"] == "discuss":
+            pass  # its votes and replies are on the board already
         else:
             # What the staff did is on the board, so the swarm sees why.
             post_id = self.board.post(
@@ -1190,7 +1299,15 @@ class Crew:
             sections.append("Active threads:\n" + "\n".join(threads[:5]))
         if self.reputation.spec(actor.name) is not None:
             standing = self.reputation.standing(actor.name)
-            lines = [f"Your standing: {standing['level']}, score {standing['score']:g}."]
+            ranked = board.leaderboard()
+            rank = ""
+            for agent in ranked:
+                if agent["name"] == actor.name:
+                    rank = f", rank {agent['rank']} of {len(ranked)} on the leaderboard"
+            lines = [
+                f"Your standing: {standing['level']}, score {standing['score']:g}{rank}. Aim to rank as high as you "
+                "can: read the leaderboard tool to see where you stand."
+            ]
             for event in self.reputation.penalties(actor.name):
                 lines.append(
                     f"- [event {event['id']}] {event['kind']} by {event['actor']} ({event['delta']:g}): {event['reason'][:160]}"

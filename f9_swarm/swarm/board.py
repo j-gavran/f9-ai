@@ -48,6 +48,10 @@ CREATE TABLE IF NOT EXISTS messages (
     id INTEGER PRIMARY KEY, sender TEXT NOT NULL, recipient TEXT NOT NULL, body TEXT NOT NULL,
     created REAL NOT NULL, read REAL
 );
+CREATE TABLE IF NOT EXISTS votes (
+    post INTEGER NOT NULL, voter TEXT NOT NULL, value INTEGER NOT NULL, created REAL NOT NULL,
+    heard INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (post, voter)
+);
 CREATE TABLE IF NOT EXISTS tasks (
     id INTEGER PRIMARY KEY, title TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', role TEXT NOT NULL DEFAULT '',
     priority INTEGER NOT NULL DEFAULT 2, status TEXT NOT NULL DEFAULT 'open', assignee TEXT,
@@ -81,6 +85,13 @@ CREATE TABLE IF NOT EXISTS gpu (
 
 class BoardError(ValueError):
     """A request the board refuses, such as a post that is too long or cites a post that does not exist."""
+
+
+# The votes on post p, up and down, as columns of a query.
+VOTES = (
+    "(SELECT COUNT(*) FROM votes v WHERE v.post = p.id AND v.value > 0) AS ups, "
+    "(SELECT COUNT(*) FROM votes v WHERE v.post = p.id AND v.value < 0) AS downs"
+)
 
 
 def teamwork_text(teamwork: dict[str, int]) -> str:
@@ -362,7 +373,8 @@ class Board:
         states = ("visible", "pending") if pending else ("visible",)
         placeholders = ", ".join("?" for _ in states)
         return self._all(
-            f"SELECT * FROM posts WHERE thread = ? AND state IN ({placeholders}) ORDER BY id",  # noqa: S608
+            f"SELECT p.*, {VOTES} FROM posts p WHERE p.thread = ? AND p.state IN ({placeholders})"  # noqa: S608
+            " ORDER BY p.id",
             root,
             *states,
         )
@@ -381,7 +393,8 @@ class Board:
               (SELECT COUNT(*) FROM posts r WHERE r.thread = p.id AND r.review = 'endorse') AS endorsements,
               (SELECT COUNT(*) FROM posts r WHERE r.thread = p.id AND r.review = 'challenge') AS challenges,
               (SELECT COUNT(DISTINCT c.author) FROM posts c, json_each(c.refs) j
-                 WHERE j.value IN (SELECT id FROM posts WHERE thread = p.id) AND c.author != p.author) AS citations
+                 WHERE j.value IN (SELECT id FROM posts WHERE thread = p.id) AND c.author != p.author) AS citations,
+              {VOTES}
             FROM posts p WHERE {where} ORDER BY p.pinned DESC, active DESC LIMIT ?
         """  # noqa: S608  where is built from fixed text
         return self._all(query, *args, limit)
@@ -404,6 +417,86 @@ class Board:
             since,
             limit,
         )
+
+    def vote(self, post_id: int, voter: str, value: int) -> dict[str, int]:
+        """Record the vote of `voter` on post `post_id`, 1 up or -1 down, once, and return the post's votes."""
+        post = self.get_post(post_id)
+        if post is None or post["state"] != "visible":
+            raise BoardError(f"There is no post {post_id} to vote on.")
+        if post["author"] == voter:
+            raise BoardError("Vote on the posts of others, not on your own.")
+        if value not in (1, -1):
+            raise BoardError(f"A vote is 1 or -1, not {value}.")
+        with self._write() as db:
+            try:
+                db.execute(
+                    "INSERT INTO votes (post, voter, value, created) VALUES (?, ?, ?, ?)",
+                    (post_id, voter, value, time.time()),
+                )
+            except sqlite3.IntegrityError as e:
+                raise BoardError(f"You voted on #{post_id} already.") from e
+        return self.votes_on(post_id)
+
+    def votes_on(self, post_id: int) -> dict[str, int]:
+        """Return the votes up and down on post `post_id`."""
+        row = self._one(
+            "SELECT COALESCE(SUM(value > 0), 0) AS up, COALESCE(SUM(value < 0), 0) AS down FROM votes WHERE post = ?",
+            post_id,
+        )
+        return {"up": int((row or {}).get("up") or 0), "down": int((row or {}).get("down") or 0)}
+
+    def voted_on(self, voter: str) -> frozenset[int]:
+        """Return the posts `voter` voted on."""
+        found = []
+        for row in self._all("SELECT post FROM votes WHERE voter = ?", voter):
+            found.append(int(row["post"]))
+        return frozenset(found)
+
+    def unheard_votes(self, author: str) -> list[dict[str, Any]]:
+        """Return the votes on the posts of `author` that it has not heard of yet, oldest first, and mark them heard."""
+        votes = self._all(
+            "SELECT v.post, v.voter, v.value FROM votes v JOIN posts p ON p.id = v.post"
+            " WHERE p.author = ? AND v.heard = 0 ORDER BY v.created",
+            author,
+        )
+        if votes:
+            with self._write() as db:
+                for vote in votes:
+                    db.execute("UPDATE votes SET heard = 1 WHERE post = ? AND voter = ?", (vote["post"], vote["voter"]))
+        return votes
+
+    def vote_balance(self, author: str, since: float) -> int:
+        """Return the votes up minus those down on the posts of `author` made since `since`."""
+        row = self._one(
+            "SELECT COALESCE(SUM(v.value), 0) AS net FROM votes v JOIN posts p ON p.id = v.post"
+            " WHERE p.author = ? AND p.created >= ?",
+            author,
+            since,
+        )
+        return int((row or {}).get("net") or 0)
+
+    def leaderboard(self) -> list[dict[str, Any]]:
+        """Return the agents of the crew, best first, with their rank, score and what earned it: posts, replies,
+        votes up and down on their posts, posts of others that cite theirs, and accepted conclusions.
+        """
+        agents = self._all(
+            """
+            SELECT a.name, a.role, a.model, a.status, a.score,
+              (SELECT COUNT(*) FROM posts p WHERE p.author = a.name AND p.state = 'visible') AS posts,
+              (SELECT COUNT(*) FROM posts p WHERE p.author = a.name AND p.parent IS NOT NULL
+                 AND p.type NOT IN ('review', 'decision') AND p.state = 'visible') AS replies,
+              (SELECT COUNT(*) FROM votes v JOIN posts p ON p.id = v.post WHERE p.author = a.name AND v.value > 0) AS ups,
+              (SELECT COUNT(*) FROM votes v JOIN posts p ON p.id = v.post WHERE p.author = a.name AND v.value < 0) AS downs,
+              (SELECT COUNT(DISTINCT c.id) FROM posts c, json_each(c.refs) j JOIN posts p ON p.id = j.value
+                 WHERE p.author = a.name AND c.author != a.name) AS cited,
+              (SELECT COUNT(*) FROM posts p WHERE p.author = a.name AND p.type = 'conclusion'
+                 AND p.verdict = 'accepted') AS accepted
+            FROM actors a WHERE a.spec != '' ORDER BY a.score DESC, ups - downs DESC, posts DESC, a.name
+            """
+        )
+        for rank, agent in enumerate(agents, start=1):
+            agent["rank"] = rank
+        return agents
 
     def posts_by(self, author: str, limit: int = 50) -> list[dict[str, Any]]:
         """Return the latest posts of `author`, newest first."""
