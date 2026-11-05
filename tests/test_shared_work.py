@@ -68,7 +68,11 @@ def test_a_post_shares_the_work_so_far_on_the_task_branch(team, monkeypatch, cap
         call("write_file", path="calc.py", content="x = 2\n"),
         call("post", type="finding", title="x was 1 in calc.py", body="Set it to 2."),
         call("report", outcome="done", title="x is two", body="calc.py sets x = 2."),
+        call("post", type="finding", title="More after the report", body="The task is over."),
     )  # fmt: skip
+    assert [post["title"] for post in hub.board.posts_by(agent)] == ["x is two", "x was 1 in calc.py"]  # no more
+    answer = hub.crew.heartbeat(Actor(agent, "member"), {"task": task, "attempt": 1})
+    assert (answer["stop"], answer["cancelled"]) == ("Your report is in: your task is over.", True)
     branch = f"swarm/{hub.directory.name}/t{task}-{agent}"
     finding = hub.board.posts_by(agent)[1]
     head = git(repo, "rev-parse", "--short", branch).strip()
