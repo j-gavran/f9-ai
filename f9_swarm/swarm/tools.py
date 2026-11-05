@@ -230,6 +230,13 @@ STAFF["lead"] = {"create_task": STAFF["dispatch"]["create_task"]}
 REPORTS["rollup"] = REPORTS["work"]  # a lead's rolled-up conclusion, reviewed like any other
 
 
+def board_tools(kind: str) -> dict[str, tuple[str, dict[str, Any], list[str]]]:
+    """Return the board's tools of an agent on a task of `kind`: those of every agent, those of the staff for
+    the kind, such as create_task for a dispatcher or split_task for a worker, and its report.
+    """
+    return {**SPECS, **STAFF.get(kind, {}), "report": REPORTS[kind]}
+
+
 def render(post: dict[str, Any]) -> str:
     """Return a post as text for a model."""
     verdict = f", {post['verdict']}" if post.get("verdict") else ""
@@ -266,8 +273,7 @@ class SwarmTools(Tools):
     def schemas(self) -> list[dict[str, Any]]:
         """Return the OpenAI tool definitions of the file tools, the board tools and the report."""
         schemas = super().schemas()
-        specs = {**SPECS, **STAFF.get(self.task["kind"], {}), "report": REPORTS[self.task["kind"]]}
-        for name, (description, properties, required) in specs.items():
+        for name, (description, properties, required) in board_tools(self.task["kind"]).items():
             parameters = {"type": "object", "properties": properties, "required": required}
             schemas.append(
                 {"type": "function", "function": {"name": name, "description": description, "parameters": parameters}}
@@ -276,7 +282,7 @@ class SwarmTools(Tools):
 
     def call(self, name: str, arguments: str) -> str:
         """Run tool `name`: a board tool here, a file tool in `Tools`."""
-        if name not in SPECS and name not in STAFF.get(self.task["kind"], {}) and name != "report":
+        if name not in board_tools(self.task["kind"]):
             return super().call(name, arguments)
         try:
             kwargs = json.loads(arguments or "{}")

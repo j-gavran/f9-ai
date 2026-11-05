@@ -1,15 +1,19 @@
 import json
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from test_crew import ROLES, add_task, make_swarm
 from test_teamwork import Direct
 
 from f9_swarm.agents.model import Reply, ToolCall
+from f9_swarm.agents.tools import ToolsConfig
 from f9_swarm.cli.swarm import show_diff
+from f9_swarm.config import load_config
 from f9_swarm.swarm import member
 from f9_swarm.swarm.powers import Actor
+from f9_swarm.swarm.tools import SwarmTools
 
 
 def git(repo, *args):
@@ -173,3 +177,25 @@ def test_a_long_last_reply_still_reports_with_its_changes(team, monkeypatch):
     work(hub, monkeypatch, task, call("write_file", path="calc.py", content="x = 2\n"), long_reply)
     conclusion = hub.board.get_post(hub.board.get_task(task)["result"])
     assert len(conclusion["body"]) <= hub.settings.body_chars and "\n\nChanges: commit " in conclusion["body"]
+
+
+@pytest.mark.parametrize(("kind", "staff"), [("dispatch", "create_task"), ("work", "split_task"), ("moderate", "mute")])
+def test_an_agent_on_claude_may_call_every_tool_its_mcp_server_offers(config_file, tmp_path, monkeypatch, kind, staff):
+    sessions = []
+
+    class Session:
+        def __init__(self, claude, model, effort, options, before_turn=None):
+            sessions.append(options)
+
+        def execute(self, run, store):
+            return "Done."
+
+    monkeypatch.setattr(member, "ClaudeSession", Session)
+    config = load_config(config_file())
+    (tmp_path / "logs").mkdir()
+    task = {"id": 3, "kind": kind}
+    client = SimpleNamespace(token="not-a-token")  # noqa: S106  a stand-in: the session never starts
+    member.claude_session(config, config.model("claude"), None, tmp_path, client, task, None, None, None, "Work.")
+    offered = SwarmTools(tmp_path, "none", ToolsConfig(), client, task).schemas()  # what its MCP server serves
+    assert sessions[0].mcp_tools == [f"mcp__swarm__{schema['function']['name']}" for schema in offered]
+    assert f"mcp__swarm__{staff}" in sessions[0].mcp_tools
