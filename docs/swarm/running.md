@@ -111,10 +111,10 @@ makes roles of its own for special jobs, and retires agents it no longer needs. 
 
 ```bash
 f9-swarm agents                                              # the roles, the models, and the crew
-f9-swarm hire dispatcher --model gemma-26b --effort medium
+f9-swarm hire dispatcher --model nanbeige-33b
 f9-swarm hire worker --model qwen-27b -n 3 --effort medium
-f9-swarm hire inspector --model gemma-31b
-f9-swarm hire scribe --model gemma-26b
+f9-swarm hire inspector --model nanbeige-33b
+f9-swarm hire scribe --model qwen-9b
 f9-swarm retire worker-3 --reason "The exploration is over"
 ```
 

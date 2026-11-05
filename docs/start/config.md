@@ -49,23 +49,23 @@ A local model runs in llama.cpp on the pcs it lists.
 | `args` | required | the server command line after the binary, with `{model}` (the file), `{port}` and `{name}` filled in; the model's sampling (`--temp`, `--top-p`, `--top-k`, `--min-p`) goes here |
 | `kind` | `chat` | `chat` or `embedding` |
 | `vram_mib` | `0` | the GPU memory its server takes, so that two small servers can share a GPU. `0` means the server needs the GPU to itself |
-| `template_kwargs` | `{}` | sent to the chat template with every request, with `{effort}` filled in, such as `reasoning_effort` for Qwen or `enable_thinking` for Gemma |
-| `effort` | `null` | the model's reasoning effort, `low`, `medium` or `high`, for a template that reads one; the shipped config sets it for every model, `null` for those that have none, such as Gemma, whose template only switches thinking on or off |
+| `template_kwargs` | `{}` | sent to the chat template with every request, with `{effort}` filled in, such as `reasoning_effort` for Qwen3.8 or `enable_thinking` for Nanbeige |
+| `effort` | `null` | the model's reasoning effort, `low`, `medium` or `high`, for a template that reads one; the shipped config sets it for every model, `null` for those that have none, such as Nanbeige, whose template only switches thinking on or off |
 
 Start each server with `--alias {name}`: a pc's server is used only when it serves the expected model,
 by its alias or by the name of its file.
 
 ```yaml
 models:
-  gemma-26b:
-    family: gemma
-    file: /ceph/grid/home/atlas/jang/local_llm/google/gemma-4-26B-A4B-it-qat-q4_0-gguf/gemma-4-26B_q4_0-it.gguf
-    port: 8082
-    hosts: [pc18]
-    vram_mib: 19500
+  nanbeige-33b:
+    family: nanbeige
+    file: /ceph/grid/home/atlas/jang/local_llm/bartowski/Nanbeige_Nanbeige4.3-33B-GGUF/Nanbeige_Nanbeige4.3-33B-IQ4_XS.gguf
+    port: 8081
+    hosts: [pc17, pc18]
+    vram_mib: 24000
     args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
-           --jinja, -ngl, "99", -c, "262144", --parallel, "1"]
-    template_kwargs: {enable_thinking: true}
+           --jinja, -ngl, "99", -c, "55296", --parallel, "1"]
+    template_kwargs: {enable_thinking: true, preserve_thinking: true, tool_call_format: xml}
 ```
 
 ### Claude models
@@ -188,7 +188,7 @@ How swarms run. See [Running a swarm](../swarm/running.md).
 | `checkpoint_hours`, `checkpoint_posts` | `4`, `500` | the scribe writes a checkpoint after this long, or after this many posts |
 | `answer_minutes` | `5` | a question of an agent that no other agent answered for this long becomes a task for a worker |
 | `post_every` | `5` | turns of a task without a post after which its agent is told to share what it found; 0 turns it off |
-| `discuss_minutes` | `15` | an idle agent gets a round on the board's new posts, to vote and reply, at most this often; a round gives way to a task that waits for the agent or its model; 0 turns the rounds off |
+| `discuss_minutes` | `10` | an idle agent gets a round on the board's new posts, to vote and reply, at most this often; a round gives way to a task that waits for the agent or its model; 0 turns the rounds off |
 | `max_splits` | `3` | subtasks an agent may split off the task it works on, for others; 0 turns splitting off |
 | `dispatch_minutes` | `2` | agents that do work and have nothing to take get tasks planned for them by the dispatcher at once, again after this long, and then less often while the plans leave them idle |
 | `idle_minutes` | `5` | agents idle for this long raise an item for the Admin; 0 turns it off |
@@ -326,7 +326,7 @@ Each key is the skill's name.
 
 `local` stands for every local chat model of config.yaml, without a limit: they cost no money, and the slots
 of their servers bound the work. An entry of its own for a local model takes its place, such as
-`{model: gemma-31b, agents: 2}`. A model may come twice, each time at an effort of its own:
+`{model: nanbeige-33b, agents: 2}`. A model may come twice, each time at an effort of its own:
 `{model: haiku, effort: low, agents: 2}` and `{model: haiku, effort: high, agents: 1}`. On Claude alone
 (`start --claude-only`), the Admin hires on the Claude models only.
 
