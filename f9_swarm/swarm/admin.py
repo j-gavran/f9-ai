@@ -542,6 +542,11 @@ def briefing(crew: Crew, items: int) -> str:
             )
             for post in new[-NEW_POSTS:]:
                 lines.append(_post_line(post))
+    backlog = crew.backlog()
+    if backlog:
+        roles = ", ".join(f"{count} for the {role}s" for role, count in sorted(backlog.items()))
+        room = ", ".join(crew.room()) or "none: every slot and agent the crew file allows is taken"
+        lines.append(f"\nReady tasks that no agent can take now: {roles}. Room to hire: {room}.")
     waiting = board.inbox("admin")
     lines.append(f"\nWaiting for your decision: {len(waiting)} item(s), most important first.")
     for item in waiting[:items]:
