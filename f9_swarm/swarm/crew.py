@@ -445,6 +445,21 @@ class Crew:
                 return str(actor["name"]), str(actor["model"])
         return None
 
+    def fallback(self, task: dict[str, Any], role: str) -> str | None:
+        """Return the role an open task for `role`, a specialist or a role the Admin made, falls back to: the role
+        of the config it is like, once the task waited `fallback_minutes` with none of its own agents free. None
+        for a role of the config, or before then.
+        """
+        if not self.settings.fallback_minutes or role in self.config.roles:
+            return None
+        if role in self.config.specialists:
+            like = self.config.specialists[role].like
+        else:
+            like = self.made_roles().get(role, ("", ""))[0]
+        if not like or like == role or time.time() - task["updated"] < self.settings.fallback_minutes * 60:
+            return None
+        return like
+
     def avoided(self, role: str, family: str | None) -> str | None:
         """Return the model family that agents of `role` avoid for a task that avoids `family`: none when no agent
         of the role has a model of another family.
@@ -1024,6 +1039,13 @@ class Crew:
                         self.cancel(current["id"], "hub", f"Round #{current['id']} ends: task #{task['id']} waits.")
             else:
                 choice = self.pick(role, family, busy | self.asker(task))
+                like = self.fallback(task, role) if choice is None else None
+                if like is not None:
+                    choice = self.pick(like, family, busy | self.asker(task))
+                    if choice is not None:
+                        minutes = (time.time() - task["updated"]) / 60
+                        why = f"Task #{task['id']} waited {minutes:.0f} minutes for a {role}: {choice[0]}, a {like}, takes it."
+                        self.board.log("fallback", "hub", choice[0], why)
                 if choice is None and task["kind"] != "discuss":
                     self.preempt(role, family, busy | self.asker(task), ended)
             if choice is None:
@@ -1626,6 +1648,15 @@ class Crew:
             goal = f"{goal[: self.settings.body_chars]} ... (the whole goal: board_read #{board.get('goal_post')})"
         if goal:
             sections.append(f"Goal of the swarm: {goal}")
+        agent = board.actor(actor.name)
+        if task["role"] and agent is not None and task["role"] != agent["role"]:
+            meant = task["role"]
+            job = self.config.specialists[meant].description if meant in self.config.specialists else ""
+            job = job or self.made_roles().get(meant, ("", ""))[1]
+            sections.append(
+                f"This task was meant for a {meant}, and none was free, so it is yours: work as one would. "
+                f"{job}".strip()
+            )
         if task["closes"]:
             texts = {comment["label"]: comment["text"] for comment in board.comments()}
             closes = [f"- {label}: {texts.get(label) or '(no text registered)'}" for label in task["closes"]]

@@ -121,6 +121,9 @@ gives. A long or busy swarm also needs a clerk and a moderator. The hub keeps th
   agent fills, and the Claude models under their cap. It closes once nothing waits.
 - When agents idle `swarm.idle_minutes`, an idle item says what the open tasks wait for: add tasks, have the
   big ones split, or retire the agents the work cannot use.
+- A task for a specialist, or a role the Admin made, that waits `swarm.fallback_minutes` (10) with none of
+  its agents free goes to an idle agent of the role it is like, such as a worker; the digest tells that agent
+  what the task was meant for.
 
 The briefing lists the ready tasks no agent can take, with the room. The Admin also makes roles of its own
 for special jobs. As a manual Admin:

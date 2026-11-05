@@ -436,7 +436,8 @@ class HostState:
         elif self.others():
             parts.append(f"servers stopped, GPU free enough ({self._memory()}, by {self._users()})")
         elif not parts and self.gpu_used_mib > max_used_mib:
-            parts.append(f"GPU busy, {self._memory()}")
+            # Memory no job of others holds, such as a desktop's: a model that fits next to it still starts.
+            parts.append(f"servers stopped, GPU free for models that fit ({self._memory()}, by no job of others)")
         elif not parts:
             parts.append(f"servers stopped, GPU free ({self._memory()})")
         return ", ".join(parts)
