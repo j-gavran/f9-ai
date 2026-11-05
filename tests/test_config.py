@@ -15,14 +15,15 @@ def test_repo_config_loads():
     served = {}
     for host in config.make_hosts():
         served[host.name] = list(host.servers)
-    assert served["pc18"] == ["gemma-26b"]
-    assert served["pc10"] == ["qwen-9b", "gemma-e4b"]  # the small models of the 8 GB cards
+    assert served == {
+        "pc10": ["qwen-9b"], "pc11": ["qwen-9b"], "pc12": ["qwen-27b"], "pc13": ["qwen-27b"], "pc14": ["qwen-27b"],
+        "pc16": ["qwen-27b"], "pc17": ["gemma-31b"], "pc18": ["gemma-31b"],
+    }  # one model per pc, which has its whole GPU  # fmt: skip
     assert list(config.roles) == ["dispatcher", "inspector", "moderator", "clerk", "scribe", "lead", "worker"]
     assert (config.crew.admin.models, config.crew.helper.models) == (["opus", "fable"], ["haiku", "sonnet"])
     offers = [(offer.model, offer.effort, offer.agents) for offer in config.crew.models]
     assert offers == [
-        ("qwen-27b", None, None), ("gemma-31b", None, None), ("gemma-26b", None, None), ("qwen-9b", None, None),
-        ("gemma-e4b", None, None),
+        ("qwen-27b", None, None), ("gemma-31b", None, None), ("qwen-9b", None, None),
         ("haiku", "high", 1), ("opus", "high", 1),
     ]  # every local chat model, and one Haiku and one Opus agent  # fmt: skip
     model = config.model(config.agent.models[0])
@@ -34,7 +35,7 @@ def test_repo_config_loads():
     assert config.state_dir == Path("~/.local/state/f9-swarm").expanduser()
     raw = yaml.safe_load(DEFAULT_PATH.read_text())
     assert [name for name, entry in raw["models"].items() if "effort" not in entry] == []  # set for each model
-    assert (config.models["qwen-27b"].effort, config.models["gemma-26b"].effort) == ("medium", None)
+    assert (config.models["qwen-27b"].effort, config.models["gemma-31b"].effort) == ("medium", None)
 
 
 def test_defaults_and_host_overrides(config_file):

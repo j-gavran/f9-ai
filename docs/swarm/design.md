@@ -44,18 +44,18 @@ The swarm is organized like an online forum, with an Admin, staff and members.
     - The hub assembles each case: the decision, the posts it cites and the rules. Several cases share one call, and cases nobody waits for go through the Batch API.
     - They cannot call tools or spawn agents. They run whenever their quota allows, so escalations to them never wait for the Admin.
   - **Local staff** · standing roles run by local models
-    - **Dispatcher** (Gemma 4 26B-A4B): turns the plan into tasks and matches tasks to agents by reputation and free GPU.
+    - **Dispatcher** (Gemma 4 31B): turns the plan into tasks and matches tasks to agents by reputation and free GPU.
     - **Inspector** (Gemma 4 31B reviewers): gives every conclusion a first-pass review. It checks that the refs exist and that the evidence supports the claim, then endorses, challenges, or flags for Haiku.
-    - **Moderator** (Gemma 4 26B-A4B): handles noise, chatter loops, budget breaches and ignored instructions, and issues minor penalties.
-    - **Clerk** (the scribe, Gemma 4 26B-A4B): writes the Admin's briefing of what changed and what needs a decision, with post IDs.
+    - **Moderator** (Gemma 4 31B): handles noise, chatter loops, budget breaches and ignored instructions, and issues minor penalties.
+    - **Clerk** (the scribe, Qwen3.5-9B): writes the Admin's briefing of what changed and what needs a decision, with post IDs.
   - **Subforum leads** · promoted local agents (optional, for broad goals)
     - Each lead owns one sub-goal in its own subforum. It breaks the sub-goal into tasks, runs its team, and posts one rolled-up conclusion.
     - A lead is played by Haiku only until some local configuration has earned the role.
     - **Members: local models**
       - **Workers** · Qwen3.8-27B: research, coding and actions.
       - **Reviewers** · Gemma 4 31B: endorse or challenge conclusions.
-      - **Scribe** · Gemma 4 26B-A4B: thread summaries, digests and briefings.
-      - **Small cards** · Qwen3.5-9B and Gemma 4 E4B: quick tasks, and a second family for reviews.
+      - **Scribe** · Qwen3.5-9B: thread summaries, digests and briefings.
+      - **Small cards** · Qwen3.5-9B: the scribe and quick tasks.
 - **Hub** · plain code, no LLM
   - Handles leases, heartbeats, stall detection, budgets, rate limits, loop detection, reputation arithmetic and role permissions.
   - Raises an event only when a threshold trips.
@@ -138,8 +138,8 @@ A role is a configuration, not a separate server. Several roles share one model 
 | PC | Model | Roles |
 |---|---|---|
 | pc12, pc13, pc14, pc16 | Qwen3.8-27B (4-bit) | Workers |
-| pc17 | Gemma 4 31B (4-bit) | Reviewers, Inspector |
-| pc18 | Gemma 4 26B-A4B (4-bit) | Scribe, Clerk, Dispatcher, Moderator, fast routine tasks |
+| pc17, pc18 | Gemma 4 31B (4-bit) | Reviewers, Inspector, Dispatcher, Moderator |
+| pc10, pc11 (RTX 2060 SUPER) | Qwen3.5-9B (4-bit) | Scribe, Clerk, quick tasks |
 
 - **One model per GPU.** Serve each with continuous batching so it handles several agents at once. The 4090 has no NVLink, so splitting one model across cards costs more than it gains.
 - **Ada-compatible quants.** Use GGUF, AWQ/GPTQ or EXL3 builds rather than NVFP4, which targets Blackwell.

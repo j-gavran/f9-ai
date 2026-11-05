@@ -57,14 +57,14 @@ by its alias or by the name of its file.
 
 ```yaml
 models:
-  gemma-26b:
+  gemma-31b:
     family: gemma
-    file: /ceph/grid/home/atlas/jang/local_llm/google/gemma-4-26B-A4B-it-qat-q4_0-gguf/gemma-4-26B_q4_0-it.gguf
-    port: 8082
-    hosts: [pc18]
-    vram_mib: 19500
+    file: /ceph/grid/home/atlas/jang/local_llm/unsloth/gemma-4-31B-it-qat-GGUF/gemma-4-31B-it-qat-UD-Q4_K_XL.gguf
+    port: 8081
+    hosts: [pc17, pc18]
+    vram_mib: 22200
     args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
-           --jinja, -ngl, "99", -c, "262144", --parallel, "1"]
+           --jinja, -ngl, "99", -c, "65536", --parallel, "1"]
     template_kwargs: {enable_thinking: true}
 ```
 
@@ -188,7 +188,7 @@ How swarms run. See [Running a swarm](../swarm/running.md).
 | `checkpoint_hours`, `checkpoint_posts` | `4`, `500` | the scribe writes a checkpoint after this long, or after this many posts |
 | `answer_minutes` | `5` | a question of an agent that no other agent answered for this long becomes a task for a worker |
 | `post_every` | `5` | turns of a task without a post after which its agent is told to share what it found; 0 turns it off |
-| `discuss_minutes` | `15` | an idle agent gets a round on the board's new posts, to vote and reply, at most this often; a round gives way to a task that waits for the agent or its model; 0 turns the rounds off |
+| `discuss_minutes` | `10` | an idle agent gets a round on the board's new posts, to vote and reply, at most this often; a round gives way to a task that waits for the agent or its model; 0 turns the rounds off |
 | `max_splits` | `3` | subtasks an agent may split off the task it works on, for others; 0 turns splitting off |
 
 ## `roles`

@@ -55,7 +55,7 @@ class SwarmConfig:
     checkpoint_posts: int = 500  # or after this many posts, whichever comes first
     answer_minutes: float = 5.0  # a question no other agent answered for this long becomes a task for a worker
     post_every: int = 5  # turns of a task without a post after which its agent is told to share what it found
-    discuss_minutes: float = 15.0  # an idle agent gets a round on the board's new posts at most this often
+    discuss_minutes: float = 10.0  # an idle agent gets a round on the board's new posts at most this often
     max_splits: int = 3  # subtasks an agent may split off the task it works on
 
     def __post_init__(self) -> None:

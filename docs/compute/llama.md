@@ -76,8 +76,8 @@ clear from its path. All current models are public:
 
 ```bash
 cd /ceph/grid/home/atlas/jang/local_llm
-repo=google/gemma-4-E4B-it-qat-q4_0-gguf
-file=gemma-4-E4B_q4_0-it.gguf
+repo=unsloth/Qwen3.5-9B-GGUF
+file=Qwen3.5-9B-IQ4_XS.gguf
 mkdir -p $repo
 curl -L -C - -o $repo/$file.part "https://huggingface.co/$repo/resolve/main/$file" && mv $repo/$file.part $repo/$file
 ```

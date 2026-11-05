@@ -48,23 +48,10 @@ models:
     family: gemma
     file: /ceph/grid/home/atlas/jang/local_llm/unsloth/gemma-4-31B-it-qat-GGUF/gemma-4-31B-it-qat-UD-Q4_K_XL.gguf
     port: 8081
-    hosts: [pc17]
+    hosts: [pc17, pc18]
     vram_mib: 22200            # measured 22.1 GB with 64k of context, 41 tok/s
     args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
            --jinja, -ngl, "99", -c, "65536", --parallel, "1", -ub, "1024",
-           --cache-type-k, q8_0, --cache-type-v, q8_0,
-           --temp, "1.0", --top-p, "0.95", --top-k, "64", --min-p, "0.0"]
-    template_kwargs: {enable_thinking: true}
-    effort: null             # Gemma's chat template has no effort levels: it only thinks or not, and
-                             # template_kwargs turns thinking on
-  gemma-26b:
-    family: gemma
-    file: /ceph/grid/home/atlas/jang/local_llm/google/gemma-4-26B-A4B-it-qat-q4_0-gguf/gemma-4-26B_q4_0-it.gguf
-    port: 8082
-    hosts: [pc18]
-    vram_mib: 19500            # measured 19.0 GB with 256k of context, 179 tok/s
-    args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
-           --jinja, -ngl, "99", -c, "262144", --parallel, "1", -ub, "1024",
            --cache-type-k, q8_0, --cache-type-v, q8_0,
            --temp, "1.0", --top-p, "0.95", --top-k, "64", --min-p, "0.0"]
     template_kwargs: {enable_thinking: true}
@@ -83,19 +70,6 @@ models:
            --temp, "0.6", --top-p, "0.95", --top-k, "20", --min-p, "0.0"]
     template_kwargs: {enable_thinking: true}
     effort: null             # its chat template only thinks or not, and template_kwargs turns thinking on
-  gemma-e4b:
-    family: gemma
-    file: /ceph/grid/home/atlas/jang/local_llm/google/gemma-4-E4B-it-qat-q4_0-gguf/gemma-4-E4B_q4_0-it.gguf
-    port: 8084
-    hosts: [pc11, pc10]
-    vram_mib: 4700             # measured 4.5 GB with 128k of context, 78 tok/s on a 2060
-    args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
-           --jinja, -ngl, "99", -c, "131072", --parallel, "1", -ub, "512",
-           --cache-type-k, q8_0, --cache-type-v, q8_0,
-           --temp, "1.0", --top-p, "0.95", --top-k, "64", --min-p, "0.0"]
-    template_kwargs: {enable_thinking: true}
-    effort: null             # Gemma's chat template has no effort levels: it only thinks or not, and
-                             # template_kwargs turns thinking on
   haiku:
     backend: claude
     family: claude
@@ -151,7 +125,7 @@ hosts:
 
 # The defaults of `f9-swarm run`, and the settings of every request of an agent to a local model.
 agent:
-  models: [qwen-27b, gemma-26b]   # tried without --model, the first with a free slot; Claude ones cost money
+  models: [qwen-27b, gemma-31b]   # tried without --model, the first with a free slot; Claude ones cost money
   mode: read                 # none, read, write or full
   max_turns: 40              # model turns per run, the monitor shows progress against it
   max_tokens: 32768          # output tokens per model turn
@@ -215,7 +189,7 @@ swarm:
   checkpoint_posts: 500      # or after this many posts. The swarm then continues from it, in a new epoch
   answer_minutes: 5          # a question no other agent answered for this long becomes a task for a worker
   post_every: 5              # turns of a task without a post, after which its agent is told to share what it found
-  discuss_minutes: 15        # an idle agent gets a round on the board's new posts, to vote and reply, at most this often
+  discuss_minutes: 10        # an idle agent gets a round on the board's new posts, to vote and reply, at most this often
   max_splits: 3              # subtasks an agent may split off the task it works on, for others
 
 # The roles the Admin hires agents for. A role says what its agents do; the crew file says which models they may
