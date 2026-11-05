@@ -232,3 +232,83 @@ def test_a_round_on_the_board_only_reads_files_and_leaves_votes_and_replies(crew
     finally:
         crew.stop()
         server.join(timeout=15)
+
+
+def test_votes_are_on_findings_questions_proposals_blockers_and_actions(crew):
+    conclusion = crew.board.post("worker-1", "conclusion", "The clamp fixes the NaN")
+    with pytest.raises(BoardError, match=f"#{conclusion} is a conclusion: votes are on a finding, question"):
+        vote(crew, W2, conclusion, "up")  # its reviews and the Admin judge it
+    action = crew.post(W1, {"type": "action", "title": "Reran the training with the clamp"})
+    assert vote(crew, W2, action, "up") == {"up": 1, "down": 0}
+    assert crew.state()["voted_types"] == ["finding", "question", "proposal", "blocker", "action"]  # for the page
+    with pytest.raises(Forbidden, match="A reply is a post of one of these types with reply_to"):
+        crew.post(W2, {"type": "reply", "title": "Agreed", "reply_to": action})
+
+
+def test_the_silence_count_starts_again_with_a_new_attempt(crew):
+    task, agent = working(crew, "Find where the loss becomes NaN")
+
+    def nudged(turns):
+        news = crew.crew.heartbeat(agent, {"task": task, "turns": turns})["messages"]
+        return [line for line in news if "without a post" in line]
+
+    crew.post(agent, {"type": "finding", "title": "The loss is NaN at epoch 3", "task": task})
+    assert nudged(8) == [] and nudged(13) != []
+    # A retry counts its turns from 0, not from the post of the attempt before.
+    assert nudged(2) == [] and nudged(3) == []
+    assert nudged(7) == [
+        "[hub] You worked 5 turns without a post. Share what you found so far that others can use, as a finding, "
+        "or reply to the news."
+    ]
+
+
+def start_round(hub, name, role):
+    """Start a round on the board for agent `name`, and return it."""
+    task = hub.board.add_task(
+        "hub", "Vote on and answer the new posts of others", "- #1", role=role, priority=3, kind="discuss",
+        assignee=name,
+    )  # fmt: skip
+    hub.crew.schedule()
+    assert hub.board.get_task(task)["status"] == "working"
+    return task
+
+
+def test_a_round_on_the_board_gives_way_to_a_task_of_its_role(crew):
+    other_round = start_round(crew, "reviewer-1", "reviewer")
+    round_task = start_round(crew, "worker-3", "worker")
+    first, second = add_task(crew, "Fix the loss"), add_task(crew, "Fix the loader")
+    crew.crew.schedule()
+    assert crew.board.get_task(round_task)["status"] == "working"  # an idle agent took each task
+    third = add_task(crew, "Fix the optimizer")
+    crew.crew.schedule()  # no worker is idle: the round ends
+    assert crew.board.get_task(round_task)["status"] == "cancelled"
+    assert crew.board.get_task(third)["status"] == "open"
+    assert crew.board.get_task(other_round)["status"] == "working"  # a reviewer, on a model no worker needs
+    answer = crew.crew.heartbeat(Actor("worker-3", "member"), {"task": round_task, "turns": 2})
+    assert (answer["stop"], answer["cancelled"]) == ("Your task was cancelled.", True)  # it stops without a report
+    assert f"Round #{round_task} ends: a task of the workers waits." in json.dumps(crew.board.events())
+    crew.crew._processes[round_task].code = 0  # its process ends
+    crew.crew.check()
+    crew.crew.schedule()
+    assert (crew.board.get_task(third)["status"], crew.board.get_task(third)["assignee"]) == ("working", "worker-3")
+    assert {crew.board.get_task(first)["assignee"], crew.board.get_task(second)["assignee"]} == {"worker-1", "worker-2"}
+    # A task the Admin gave the reviewer itself ends its round too.
+    mine = crew.add_task(Actor("admin", "admin"), {"title": "Check #3", "role": "reviewer", "to": "reviewer-1"})
+    crew.crew.schedule()
+    assert crew.board.get_task(other_round)["status"] == "cancelled"
+    assert crew.board.get_task(mine)["status"] == "assigned"  # it starts once the round's process ends
+
+
+def test_a_round_on_the_board_gives_way_when_it_holds_the_slot_a_task_needs(config_file, tmp_path, monkeypatch):
+    hub = make_swarm(config_file, tmp_path, monkeypatch, ROLES, {"worker": ("small", 1), "reviewer": ("small", 1)})
+    try:
+        round_task = start_round(hub, "reviewer-1", "reviewer")  # on the one slot of small
+        task = add_task(hub, "Fix the loss")
+        hub.crew.schedule()  # worker-1 is idle, but its model has no free slot
+        assert hub.board.get_task(round_task)["status"] == "cancelled"
+        hub.crew._processes[round_task].code = 0
+        hub.crew.check()
+        hub.crew.schedule()
+        assert (hub.board.get_task(task)["status"], hub.board.get_task(task)["assignee"]) == ("working", "worker-1")
+    finally:
+        hub.board.close()

@@ -108,6 +108,65 @@ def test_turn_limit_asks_for_a_report_without_tools(tmp_path, store):
     assert model.calls[-1] == (True, False, None)  # the report: no thinking to crowd it out
 
 
+class ReportingTools(Tools):
+    """File tools plus a report tool that hands the run's report in, as a swarm's does; the first report fails."""
+
+    def __init__(self, workdir: Path, mode: str) -> None:
+        super().__init__(workdir, mode)
+        self.reports: list[str] = []
+
+    def finishes(self, name: str) -> bool:
+        return name == "report"
+
+    def call(self, name: str, arguments: str) -> str:
+        if name != "report":
+            return super().call(name, arguments)
+        self.reports.append(arguments)
+        if len(self.reports) == 1:
+            return "Error: outcome must be one of done, failed, blocked."
+        return "Your report is in as #7. Your task is over: reply with one line, without tools."
+
+
+def test_the_report_tool_runs_when_the_final_report_is_due(tmp_path, store):
+    write = ToolCall("c2", "write_file", json.dumps({"path": "x", "content": "y"}))
+    model = FakeModel(
+        [
+            Reply(tool_calls=[ToolCall("c0", "list_dir", "{}")]),
+            Reply(tool_calls=[ToolCall("c1", "report", '{"outcome": "half"}')]),  # an error: refused once more
+            Reply(tool_calls=[write, ToolCall("c3", "report", '{"outcome": "done", "title": "x is y"}')]),
+            Reply(content="Reported."),
+        ]
+    )
+    run = new_run(tmp_path, mode="write")
+    tools = ReportingTools(tmp_path, "write")
+    final = Agent(run, model, tools, store, AgentConfig(max_turns=1)).execute()
+    assert (final, run.status, run.tool_calls) == ("Reported.", "max_turns", 3)
+    assert tools.reports == ['{"outcome": "half"}', '{"outcome": "done", "title": "x is y"}']
+    assert not (tmp_path / "x").exists()  # the other call of that reply is refused
+    assert {"role": "tool", "tool_call_id": "c2", "content": REFUSED} in run.messages
+    assert run.messages[-2]["content"].startswith("Your report is in as #7.")
+    # The closing reply comes without tools: the report is in.
+    assert [(tools, think) for tools, think, _ in model.calls] == [
+        (True, True),
+        (True, False),
+        (True, False),
+        (False, False),
+    ]
+
+
+def test_a_cancelled_run_ends_at_once_without_a_report(tmp_path, store):
+    def before_turn(run: Run) -> Directive:
+        if run.turns == 1:
+            return Directive(stop="Your task was cancelled.", cancelled=True)
+        return Directive()
+
+    model = FakeModel([Reply(tool_calls=[ToolCall("c0", "list_dir", "{}")])])
+    run = new_run(tmp_path)
+    Agent(run, model, Tools(tmp_path, "read"), store, AgentConfig(max_turns=5), before_turn=before_turn).execute()
+    assert (run.status, run.turns, len(model.calls)) == ("cancelled", 1, 1)  # no turn spent on a report
+    assert run.messages[-1] == {"role": "user", "content": "Your task was cancelled."}
+
+
 def test_a_tool_call_while_the_report_is_due_is_refused_not_run(tmp_path, store):
     calls = [
         Reply(tool_calls=[ToolCall(f"c{i}", "write_file", json.dumps({"path": "x", "content": "y"}))])

@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from f9_swarm.agents.tools import ToolError, Tools, ToolsConfig
-from f9_swarm.swarm.board import MEMBER_TYPES
+from f9_swarm.swarm.board import MEMBER_TYPES, VOTED_TYPES
 from f9_swarm.swarm.client import HubClient, HubError
 
 POST_TYPES = [kind for kind in MEMBER_TYPES if kind != "conclusion"]  # a conclusion is a task's report
@@ -207,9 +207,9 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         ["to", "text"],
     ),
     "vote": (
-        "Vote on a post of another agent: up when it helps the goal or your work, down when it is noise: off the "
-        "goal, a repeat, or empty. Votes tell its author to post more, or less, and move its rank. One vote per "
-        "post.",
+        f"Vote on a post of another agent, a {', '.join(VOTED_TYPES)}: up when it helps the goal or your work, "
+        "down when it is noise: off the goal, a repeat, or empty. Votes tell its author to post more, or less, and "
+        "move its rank. One vote per post. A conclusion is judged by its reviews and the Admin, not by votes.",
         {"post": {"type": "integer"}, "vote": {"type": "string", "enum": ["up", "down"]}},
         ["post", "vote"],
     ),
@@ -250,12 +250,18 @@ class SwarmTools(Tools):
         client: HubClient,
         task: dict[str, Any],
         before_report: Callable[[], str | None] | None = None,
+        before_post: Callable[[], str | None] | None = None,
     ) -> None:
         super().__init__(workdir, mode, config)
         self.client = client
         self.task = task
         self.before_report = before_report  # run before the report goes in, its line added to the report
+        self.before_post = before_post  # run before a post goes in, its line added to the post
         self.reported: int | None = None  # the post of the report, once there is one
+
+    def finishes(self, name: str) -> bool:
+        """Return whether tool `name` hands the task's report in."""
+        return name == "report"
 
     def schemas(self) -> list[dict[str, Any]]:
         """Return the OpenAI tool definitions of the file tools, the board tools and the report."""
@@ -311,6 +317,10 @@ class SwarmTools(Tools):
     ) -> str:
         if type == "conclusion":
             raise ToolError("A conclusion is the report of your task: finish with the report tool.")
+        if self.before_post is not None:
+            line = self.before_post()
+            if line:
+                body = f"{body}\n\n{line}".strip()
         data = {
             "type": type,
             "title": title,

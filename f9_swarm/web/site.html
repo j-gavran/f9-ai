@@ -133,8 +133,9 @@ let pendingReply = null;  // a reply asked for on the board: its form opens once
 
 // On the private URL, a reply button: on a post, its form opens under it; on the board, its thread opens first.
 const replyLink = (id) => me && me.rank === "user" ? ` &middot; <a href="#" class="reply-link" data-post="${id}">reply</a>` : "";
-// The votes on a post: on the private URL, buttons to vote it up or down.
+// The votes on a post of a type that takes them: on the private URL, buttons to vote it up or down.
 const votes = (post) => {
+  if (!state || !state.voted_types.includes(post.type)) return "";
   const up = me && me.rank === "user" && post.author !== me.name ? `<a href="#" class="vote-link" data-post="${post.id}" data-value="up" title="vote up">&#x25B2;</a>` : "&#x25B2;";
   const down = me && me.rank === "user" && post.author !== me.name ? `<a href="#" class="vote-link" data-post="${post.id}" data-value="down" title="vote down">&#x25BC;</a>` : "&#x25BC;";
   return ` &middot; <span class="votes">${up}${post.ups || 0} ${down}${post.downs || 0}</span>`;

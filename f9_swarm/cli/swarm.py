@@ -16,6 +16,7 @@ from f9_swarm.swarm import lifecycle
 from f9_swarm.swarm.board import teamwork_text
 from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.lease import LeaseTaken, describe
+from f9_swarm.swarm.member import tree_of
 
 STOP_WAIT = 120.0  # seconds for the hub to stop the swarm's servers and exit
 WAIT_POLL = 5.0  # seconds between looks at the inbox in `wait`
@@ -450,11 +451,18 @@ def show_diff(client: HubClient, directory: Path, task_id: int) -> int:
     task = client.get(f"/api/tasks/{task_id}")
     if not task["assignee"]:
         raise HubError(f"Task #{task_id} was never worked on.")
-    branch = f"swarm/{directory.name}/t{task_id}-{task['assignee']}"
     workdir = client.get("/api/state")["workdir"]
-    result = subprocess.run(["git", "-C", workdir, "diff", f"HEAD...{branch}"], capture_output=True, text=True)
+    # The branch is named after the agent of the first attempt, and a fix works on the branch of what it fixes.
+    pattern = f"refs/heads/swarm/{directory.name}/{tree_of(directory, task).name}-*"
+    found = subprocess.run(
+        ["git", "-C", workdir, "for-each-ref", "--format=%(refname:short)", pattern], capture_output=True, text=True
+    )
+    branches = found.stdout.split()
+    if not branches:
+        raise HubError(f"No changes of task #{task_id}: it has no branch.")
+    result = subprocess.run(["git", "-C", workdir, "diff", f"HEAD...{branches[0]}"], capture_output=True, text=True)
     if result.returncode != 0:
-        raise HubError(f"No changes of task #{task_id}: {result.stderr.strip() or 'no branch ' + branch}")
+        raise HubError(f"No changes of task #{task_id}: {result.stderr.strip()}")
     sys.stdout.write(result.stdout or f"Task #{task_id} changed nothing.\n")
     return 0
 

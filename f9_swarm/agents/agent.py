@@ -72,6 +72,7 @@ class Directive:
 
     messages: list[str] = field(default_factory=list)
     stop: str | None = None  # why the run must end now, such as a spent budget
+    cancelled: bool = False  # the task was called off: the run ends at once, without a report
 
 
 @dataclass
@@ -233,6 +234,11 @@ class Agent:
             full = self._size() > self.budget and not self._hand_off(left)
             if directive.messages:
                 self._tell("\n\n".join(directive.messages))
+            if directive.stop is not None and directive.cancelled:
+                logger.info(f"Stopping without a report: {directive.stop}")
+                self._tell(directive.stop)
+                self.run.status = "cancelled"
+                break
             if directive.stop is not None:
                 logger.info(f"Stopping: {directive.stop}")
                 self._tell(f"{directive.stop} {STOP_REPORT}")
@@ -337,16 +343,18 @@ class Agent:
         """Ask for the final report, without thinking, so that the whole output budget goes to it.
 
         The tools stay offered, since a model asked without them may write a call out as text, where the server
-        parses none. A call is refused rather than run, and the report asked for again. A model that still calls
-        tools gets its run written out as plain text, with no calls to imitate, and no tools.
+        parses none. A call is refused rather than run, and the report asked for again, unless it is the tool that
+        hands the report in, such as a swarm's report tool: then the run closes with one more reply. A model that
+        still calls other tools gets its run written out as plain text, with no calls to imitate, and no tools.
         """
         for _ in range(MAX_REFUSALS):
             reply = self._ask(self.tools.schemas(), think=False)
             if not reply.tool_calls:
                 return reply
+            if self._run_tools(reply, only_finishing=True):
+                logger.info("The report is in, asking for the closing reply")
+                return self._ask([], think=False)
             logger.info("A tool call while the final report is due: refused")
-            for call in reply.tool_calls:
-                self.run.messages.append({"role": "tool", "tool_call_id": call.id, "content": REFUSED})
         logger.info("Asking for the final report with the run written out as text")
         text = f"{self.run.messages[1]['content']}\n\n{WORK}\n\n{plain(self.run.messages[2:])}\n\n{REPORT_NOW}"
         return self._ask([], think=False, sent=[self.run.messages[0], {"role": "user", "content": text}])
@@ -389,14 +397,24 @@ class Agent:
         self.run.cached_tokens += reply.cached_tokens
         self.run.completion_tokens += reply.completion_tokens
 
-    def _run_tools(self, reply: Reply) -> None:
-        """Run the tool calls of `reply`, append their outputs and save."""
+    def _run_tools(self, reply: Reply, only_finishing: bool = False) -> bool:
+        """Run the tool calls of `reply`, append their outputs and save. Return whether a call handed the report in.
+
+        With `only_finishing`, when the final report is due, every call but the one that hands it in is refused.
+        """
+        finished = False
         for call in reply.tool_calls:
+            if only_finishing and not self.tools.finishes(call.name):
+                self.run.messages.append({"role": "tool", "tool_call_id": call.id, "content": REFUSED})
+                continue
             logger.info(f"  -> {call.name}({preview(call.arguments)})")
             output = self.tools.call(call.name, call.arguments)
             if output.startswith(("Error", "[exit code", "[timed out")):
                 logger.info(f"     {output.splitlines()[0][:160]}")
+            elif self.tools.finishes(call.name):
+                finished = True
             self.run.messages.append({"role": "tool", "tool_call_id": call.id, "content": output})
-        self.run.tool_calls += len(reply.tool_calls)
+            self.run.tool_calls += 1
         self.run.files_changed = sorted(set(self.run.files_changed) | self.tools.changed)
         self.store.save(self.run)
+        return finished

@@ -2,6 +2,7 @@ import json
 import subprocess
 import threading
 import time
+from types import SimpleNamespace
 from typing import ClassVar
 
 import pytest
@@ -58,7 +59,8 @@ def make_swarm(config_file, tmp_path, monkeypatch, roles, roster, crew=None, **f
     and the skills. The processes of the tasks are fakes.
     """
     FakeProcess.started = []
-    monkeypatch.setattr(crew_module.subprocess, "Popen", FakeProcess)
+    fake = SimpleNamespace(Popen=FakeProcess, TimeoutExpired=subprocess.TimeoutExpired, DEVNULL=subprocess.DEVNULL)
+    monkeypatch.setattr(crew_module, "subprocess", fake)  # only the crew's: git and the rest run for real
     path = config_file(
         roles=roles, crew=crew or {"models": ["local", "claude"]}, swarm={"dir": str(tmp_path / "swarms")}, **files
     )
