@@ -13,7 +13,7 @@ f9-swarm run --model haiku -C ~/proj "Review the diff of this branch against mai
 
 | Flag | Why |
 |---|---|
-| `--tools` and `--allowedTools` | only the Claude Code tools of the run's mode: `Read`, `Glob`, `Grep`, then `Edit` and `Write`, then `Bash` |
+| `--tools` and `--allowedTools` | only the Claude Code tools of the run's mode: `Read`, `Glob`, `Grep`, then `Edit` and `Write`, then `Bash`. The modes without `Bash` get it for the read-only git commands alone, such as `git show` and `git diff`, to read the work of others on its branch |
 | `--disallowedTools "Bash(git push *)" "Bash(sudo *)"` | the same speed bump as the bash guard of the local tools |
 | `--permission-prompts none` | anything that would need a permission prompt is refused |
 | `--restricted` | no settings files, and the file tools stay inside the working directory |

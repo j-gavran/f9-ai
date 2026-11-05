@@ -240,3 +240,13 @@ def test_the_admin_sets_the_check_of_the_swarm(team, monkeypatch):
     except Exception as e:  # noqa: BLE001  Forbidden
         assert "Only the Admin sets the swarm's check" in str(e)
     assert git(hub.board.get("workdir"), "status", "--porcelain") == ""  # the checkout of the user is untouched
+
+
+def test_a_conclusion_decided_while_it_is_checked_goes_nowhere(team, monkeypatch):
+    hub = team
+    _, conclusion = change(hub, monkeypatch, "Make x two", "calc.py", "x = (\n")
+    job = hub.checker.next_job()
+    accept(hub, conclusion)  # while its check runs, which takes minutes for a big build
+    hub.checker.run(job)
+    assert hub.board.last_check(conclusion)["status"] == "merges"
+    assert tasks_of(hub, "review", conclusion) == [] and tasks_of(hub, "revise", conclusion) == []

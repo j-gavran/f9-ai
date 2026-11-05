@@ -16,7 +16,11 @@ from typing import Any
 
 MAX_READ_LINES = 5000
 COMMAND_TIMEOUT = 60  # seconds for a git or find_module call
-GIT_COMMANDS = {"status", "diff", "log", "show", "blame", "grep", "ls-files", "rev-parse", "merge-base", "shortlog"}
+GIT_COMMANDS = {
+    "status", "diff", "log", "show", "blame", "grep", "ls-files", "rev-parse", "merge-base", "shortlog", "branch",
+    "for-each-ref",
+}  # fmt: skip
+BRANCH_LISTING = {"-a", "--all", "-r", "--remotes", "-v", "-vv", "--verbose", "-l", "--list"}  # git branch only lists
 GIT_REFUSED = ("--output", "-O", "--open-files-in-pager", "--ext-diff")  # write files or run programs
 MAX_GREP_FILE = 5_000_000  # bytes, larger files are skipped
 DEFAULT_SKIP_DIRS = [
@@ -103,7 +107,7 @@ TOOL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "git": (
         "Run a read-only git command in the working directory: " + ", ".join(sorted(GIT_COMMANDS)) + ". Pass the "
         "subcommand and its arguments as on the command line after 'git', such as 'diff main...HEAD -- src/' or "
-        "'log --oneline -20'. Commands that change the repository are refused.",
+        "'log --oneline -20'; branch only lists branches. Commands that change the repository are refused.",
         {"args": {"type": "string", "description": "Subcommand and arguments"}},
         ["args"],
     ),
@@ -519,6 +523,11 @@ class Tools:
         for arg in argv[1:]:
             if arg.startswith(GIT_REFUSED):
                 raise ToolError(f"The git option {arg} is refused, because it can write files or run programs.")
+        if argv[0] == "branch":
+            listing = "-l" in argv or "--list" in argv  # then the other arguments are patterns
+            for arg in argv[1:]:
+                if (arg.startswith("-") and arg not in BRANCH_LISTING) or (not arg.startswith("-") and not listing):
+                    raise ToolError("git branch only lists branches here: -a, -r, -v, or --list PATTERN.")
         # No pager, and no index refresh, which `git status` would otherwise write.
         env = {**os.environ, "GIT_PAGER": "cat", "GIT_OPTIONAL_LOCKS": "0", "TERM": "dumb"}
         try:

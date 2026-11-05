@@ -68,6 +68,13 @@ MENTION = re.compile(r"(?<![\w@])@admin\b")
 WAKE_TIMEOUT = 120.0  # seconds a stopping hub waits for the Admin's wake to end
 
 
+def who(decider: str, start: bool = True) -> str:
+    """Return how a text names `decider`: the Admin, or the deputy by name."""
+    if decider == "admin":
+        return "The Admin" if start else "the Admin"
+    return decider
+
+
 class NotFound(Exception):
     """No such page, post, task or agent."""
 
@@ -315,13 +322,14 @@ class Hub:
             decision = self.board.post(decider, "decision", title, body=reason, reply_to=post_id)
             self.crew.after_post(decision, every=1)  # the thread closes: its summary stands for it now
             self.reputation.apply(EVENT_OF_VERDICT[verdict], decider, post["author"], reason, post=post_id)
-            self.judge_reviews(post_id, verdict)
-            # The reviews still to come would judge what is decided; an accepted conclusion needs no fix either.
-            kinds = ("review", "opinion", "revise") if verdict == "accepted" else ("review", "opinion")
-            self.crew.drop_reviews(post_id, f"#{post_id} was {verdict} already.", kinds)
+            self.judge_reviews(post_id, verdict, decider)
+            # The reviews and decisions still to come would judge what is decided, but for the decider's own task;
+            # an accepted conclusion needs no fix either.
+            kinds = ("review", "opinion", "decide", *(("revise",) if verdict == "accepted" else ()))
+            self.crew.drop_reviews(post_id, f"#{post_id} was {verdict} already.", kinds, keep=decider)
             if verdict == "accepted":
                 self.credit(post, task)
-                self.integrate(post, task)
+                self.integrate(post, task, decider)
             if task is not None and task["kind"] == "rollup":
                 self.close_subforum(task["subforum"], post, verdict, reason)
             if verdict == "rejected":
@@ -349,7 +357,7 @@ class Hub:
         if branch is not None:
             self.board.set("integration", branch)
 
-    def integrate(self, post: dict[str, Any], task: dict[str, Any] | None) -> None:
+    def integrate(self, post: dict[str, Any], task: dict[str, Any] | None, decider: str = "admin") -> None:
         """Merge the work of accepted conclusion `post` into the integration branch: that of its task, or for a
         roll-up, that of the conclusions of its subforum it cites. Work that conflicts becomes a task that merges it.
         """
@@ -368,7 +376,7 @@ class Hub:
                     self.board.log("merge", "hub", "swarm", f"Merged {branch} into {integration}: {message}.")
                     continue
                 detail = (
-                    f"The Admin accepted conclusion #{post['id']}, whose work is on the branch {branch}, but it "
+                    f"{who(decider)} accepted conclusion #{post['id']}, whose work is on the branch {branch}, but it "
                     f"conflicts with the swarm's integration branch {integration}. Your working directory starts from "
                     f"the integration branch: merge the work with `git merge {branch}`, resolve every conflict so "
                     "that the work of both sides holds, run the tests, and report done with what you resolved. When "
@@ -404,7 +412,7 @@ class Hub:
                 why = f"Its challenge #{reply['id']} of #{original['id']} led to the fix #{post['id']}, accepted."
                 self.reputation.apply("review_right", "hub", reply["author"], why, post=reply["id"])
 
-    def judge_reviews(self, post_id: int, verdict: str) -> None:
+    def judge_reviews(self, post_id: int, verdict: str, decider: str = "admin") -> None:
         """Score the reviews of conclusion `post_id` against the Admin's verdict on it."""
         post = self.board.get_post(post_id)
         if post is None:
@@ -417,7 +425,7 @@ class Hub:
             ):
                 continue
             right = (reply["review"] == "endorse") == (verdict == "accepted")
-            why = f"Its review #{reply['id']} {reply['review']}s #{post_id}, which the Admin {verdict}."
+            why = f"Its review #{reply['id']} {reply['review']}s #{post_id}, which {who(decider, False)} {verdict}."
             self.reputation.apply(
                 "review_right" if right else "review_wrong", "hub", reply["author"], why, post=reply["id"]
             )

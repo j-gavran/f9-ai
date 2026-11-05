@@ -252,6 +252,9 @@ def test_git_reads_the_repository(repo):
     assert call(tools, "git", args="log --format=%s").endswith("first\n")
     assert call(tools, "git", args="show --stat HEAD").startswith("[exit code 0]\ncommit ")
     assert call(tools, "git", args="log nosuchref").startswith("[exit code 128]")
+    assert call(tools, "git", args="branch -a").endswith("* main\n")  # it lists branches, to find the work of others
+    assert "main" in call(tools, "git", args="branch --list ma*")
+    assert "refs/heads/main" in call(tools, "git", args="for-each-ref refs/heads")
 
 
 @pytest.mark.parametrize(
@@ -265,6 +268,9 @@ def test_git_reads_the_repository(repo):
         ("grep -O cat def", "refused"),
         ("diff --ext-diff", "refused"),
         ("log 'unclosed", "Cannot parse"),
+        ("branch new-one", "git branch only lists branches"),
+        ("branch -D main", "git branch only lists branches"),
+        ("branch -m main other", "git branch only lists branches"),
     ],
 )
 def test_git_refuses_writes_and_programs(repo, args, message):
