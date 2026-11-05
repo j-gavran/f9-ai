@@ -70,16 +70,19 @@ models:
     template_kwargs: {enable_thinking: true}
     effort: null             # Gemma's chat template has no effort levels: it only thinks or not, and
                              # template_kwargs turns thinking on
-  qwen-embed:
+  qwen-9b:
     family: qwen
-    kind: embedding
-    effort: null             # an embedding model does not reason
-    file: /ceph/grid/home/atlas/jang/local_llm/Qwen/Qwen3-Embedding-0.6B-GGUF/Qwen3-Embedding-0.6B-Q8_0.gguf
+    file: /ceph/grid/home/atlas/jang/local_llm/unsloth/Qwen3.5-9B-GGUF/Qwen3.5-9B-IQ4_XS.gguf
     port: 8083
-    hosts: [pc10, pc11, pc18]
-    vram_mib: 2100             # measured 1.8 GB on a 2060, 2.1 GB on a 4090
+    hosts: [pc10, pc11]
+    vram_mib: 6100             # measured 6.0 GB with 2 slots of 32k, 66 tok/s alone, 53 each with 2 on a 2060
+    # Qwen3.5 keeps a full attention cache in 8 of its 32 layers only, so its context is cheap.
     args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
-           --embedding, --pooling, last, -ngl, "99", -c, "4096", --parallel, "4", -ub, "1024", -b, "1024"]
+           --jinja, -ngl, "99", -c, "65536", --parallel, "2", -ub, "512",
+           --cache-type-k, q8_0, --cache-type-v, q8_0,
+           --temp, "0.6", --top-p, "0.95", --top-k, "20", --min-p, "0.0"]
+    template_kwargs: {enable_thinking: true}
+    effort: null             # its chat template only thinks or not, and template_kwargs turns thinking on
   gemma-e4b:
     family: gemma
     file: /ceph/grid/home/atlas/jang/local_llm/google/gemma-4-E4B-it-qat-q4_0-gguf/gemma-4-E4B_q4_0-it.gguf

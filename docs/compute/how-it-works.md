@@ -33,8 +33,8 @@ tools run here, on local files               binary and models read from /ceph
 ## Servers and GPUs
 
 - **One server per model and pc.** Every model has its own port, so all users share one server per
-  model and pc. A pc can serve several models: pc18 serves the scribe model and the embedding model side
-  by side.
+  model and pc. A pc can serve several models, side by side when its GPU has room for them: pc10 and pc11
+  serve Qwen3.5-9B or Gemma 4 E4B.
 - **Room on the GPU.** Every model declares the GPU memory its server takes (`vram_mib`). A server starts
   only when the GPU has that much free and nobody else's job runs on it. A model with `vram_mib: 0`
   needs the GPU to itself.

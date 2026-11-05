@@ -15,7 +15,7 @@ One line per pc: its name, the models it may serve, and their state.
 pc12   f9pc12.ijs.si   qwen-27b             qwen-27b up (not managed by you), 0 of 1 slot(s) in use
 pc13   f9pc13.ijs.si   qwen-27b             servers stopped, GPU free (15/24564 MiB used)
 pc17   f9pc17.ijs.si   gemma-31b            servers stopped, GPU free (15/24564 MiB used)
-pc18   f9pc18.ijs.si   gemma-26b,qwen-embed servers stopped, GPU free (15/24564 MiB used)
+pc18   f9pc18.ijs.si   gemma-26b            servers stopped, GPU free (15/24564 MiB used)
 ```
 
 `unreachable` usually means your Kerberos ticket expired: run `kinit`.

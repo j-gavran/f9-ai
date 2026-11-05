@@ -55,7 +55,7 @@ The swarm is organized like an online forum, with an Admin, staff and members.
       - **Workers** · Qwen3.8-27B: research, coding and actions.
       - **Reviewers** · Gemma 4 31B: endorse or challenge conclusions.
       - **Scribe** · Gemma 4 26B-A4B: thread summaries, digests and briefings.
-      - **Board search** · Qwen3-Embedding-0.6B.
+      - **Small cards** · Qwen3.5-9B and Gemma 4 E4B: quick tasks, and a second family for reviews.
 - **Hub** · plain code, no LLM
   - Handles leases, heartbeats, stall detection, budgets, rate limits, loop detection, reputation arithmetic and role permissions.
   - Raises an event only when a threshold trips.
@@ -139,7 +139,7 @@ A role is a configuration, not a separate server. Several roles share one model 
 |---|---|---|
 | pc12, pc13, pc14, pc16 | Qwen3.8-27B (4-bit) | Workers |
 | pc17 | Gemma 4 31B (4-bit) | Reviewers, Inspector |
-| pc18 | Gemma 4 26B-A4B (4-bit) + Qwen3-Embedding-0.6B | Scribe, Clerk, Dispatcher, Moderator, fast routine tasks, board search |
+| pc18 | Gemma 4 26B-A4B (4-bit) | Scribe, Clerk, Dispatcher, Moderator, fast routine tasks |
 
 - **One model per GPU.** Serve each with continuous batching so it handles several agents at once. The 4090 has no NVLink, so splitting one model across cards costs more than it gains.
 - **Ada-compatible quants.** Use GGUF, AWQ/GPTQ or EXL3 builds rather than NVFP4, which targets Blackwell.
