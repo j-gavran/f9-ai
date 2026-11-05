@@ -1,0 +1,65 @@
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+SITE = Path(__file__).resolve().parents[1] / "f9_swarm" / "web" / "site.html"
+
+# What the board makes of texts in Markdown: every text is escaped, and links go only to the web or the board.
+CASES = [
+    ('<script>alert(1)</script> & "q"', "<p>&lt;script&gt;alert(1)&lt;/script&gt; &amp; &quot;q&quot;</p>"),
+    (
+        "## Plan\nFirst line\nsecond line\n\nWith #12 and snake_case_name.",
+        '<h4>Plan</h4><p>First line<br>second line</p><p>With <a href="#/p/12">#12</a> and snake_case_name.</p>',
+    ),
+    (
+        "**bold**, `a_b < c`, _it_, *it2*, ~~gone~~ and **`load_crew`**",
+        "<p><strong>bold</strong>, <code>a_b &lt; c</code>, <em>it</em>, <em>it2</em>, <del>gone</del> and "
+        "<strong><code>load_crew</code></strong></p>",
+    ),
+    ("- a\n  - b\n  - c\n- d", "<ul><li><p>a</p><ul><li>b</li><li>c</li></ul></li><li>d</li></ul>"),
+    ("3. third\n4. fourth", '<ol start="3"><li>third</li><li>fourth</li></ol>'),
+    ("text\n- an item after a paragraph", "<p>text</p><ul><li>an item after a paragraph</li></ul>"),
+    ("```python\nx = 1 < 2\n```\nafter", '<pre class="mono code">x = 1 &lt; 2</pre><p>after</p>'),
+    (
+        "| a | b |\n|---|:-:|\n| **2** | #7 |",
+        '<table><tr><th>a</th><th>b</th></tr><tr><td><strong>2</strong></td><td><a href="#/p/7">#7</a></td></tr></table>',
+    ),
+    ("> quoted\n> second", "<blockquote><p>quoted<br>second</p></blockquote>"),
+    ("---", "<hr>"),
+    (
+        "[GitLab](https://gitlab.cern.ch/x?a=1&b=2), [post](#/p/4) and https://example.org/a.",
+        '<p><a href="https://gitlab.cern.ch/x?a=1&amp;b=2" target="_blank" rel="noopener">GitLab</a>, '
+        '<a href="#/p/4">post</a> and <a href="https://example.org/a" target="_blank" rel="noopener">'
+        "https://example.org/a</a>.</p>",
+    ),
+    ("[bad](javascript:alert(1))", "<p>[bad](javascript:alert(1))</p>"),
+    (
+        'a [x](https://e.org/"onmouseover=alert(1)) b',
+        '<p>a <a href="https://e.org/&quot;onmouseover=alert(1" target="_blank" rel="noopener">x</a>) b</p>',
+    ),
+]
+
+
+def render(texts: list[str], tmp_path: Path) -> list[str]:
+    """Return what the board's `markdown` makes of `texts`, run in node: the helpers of the page's script, from
+    `esc` to the first function that calls the hub.
+    """
+    page = SITE.read_text()
+    helpers = page[page.index("const esc = ") : page.index("async function api(")]
+    script = tmp_path / "markdown.js"
+    script.write_text(f"{helpers}\nprocess.stdout.write(JSON.stringify({json.dumps(texts)}.map(markdown)));\n")
+    done = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60)
+    return json.loads(done.stdout)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_the_board_renders_markdown_and_escapes_everything_else(tmp_path):
+    texts = []
+    expected = []
+    for text, html in CASES:
+        texts.append(text)
+        expected.append(html)
+    assert render(texts, tmp_path) == expected
