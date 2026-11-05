@@ -36,6 +36,8 @@ def test_repo_config_loads():
     raw = yaml.safe_load(DEFAULT_PATH.read_text())
     assert [name for name, entry in raw["models"].items() if "effort" not in entry] == []  # set for each model
     assert (config.models["qwen-27b"].effort, config.models["nanbeige-33b"].effort) == ("medium", None)
+    qwen = next(host for host in config.make_hosts() if host.name == "pc13").servers["qwen-27b"]
+    assert qwen.settings()["contexts"] == [[163840, 24200], (131072, 22900), (98304, 21800)]  # for the supervisor
 
 
 def test_defaults_and_host_overrides(config_file):
