@@ -19,12 +19,5 @@ ml-engineer:
 
 tester:
   description: >-
-    Writes small pytest tests that reproduce a bug before it is fixed, and tests the edge cases a change touches.
+    Writes small tests that reproduce a bug before it is fixed, and tests the edge cases a change touches.
   models: [local]
-
-security-reviewer:
-  description: >-
-    Reviews changes for secrets on command lines or in files, unsafe shell and file handling, and services
-    reachable beyond localhost or without a token.
-  like: inspector
-  models: [local, opus]
