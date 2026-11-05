@@ -43,6 +43,7 @@ def test_defaults_and_host_overrides(config_file):
     config = load_config(config_file(hosts=hosts))
     first, second = config.hosts
     assert (first.server.python, second.server.python) == ("python3", "python3.12")
+    assert first.server.others_max_mib == 500  # the jobs of others a server may share a GPU with
     model = config.model("m")
     assert isinstance(model, LocalModel)
     assert model.command("/opt/llama-server") == [

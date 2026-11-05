@@ -36,12 +36,13 @@ tools run here, on local files               binary and models read from /ceph
   model and pc. A pc can serve several models, side by side when its GPU has room for them; the shipped
   config gives each pc one model, with its whole GPU.
 - **Room on the GPU.** Every model declares the GPU memory its server takes (`vram_mib`). A server starts
-  only when the GPU has that much free and nobody else's job runs on it. A model with `vram_mib: 0`
+  only when the GPU has that much free, and the jobs of other users on it take at most `others_max_mib`
+  (500 MiB) together, such as an idle notebook that holds a little memory. A model with `vram_mib: 0`
   needs the GPU to itself.
-- **Stopping.** A supervisor stops its server after `idle_timeout` seconds without a connected client,
-  or when someone else's job starts on the GPU while the server is idle. Any process of the configured
-  llama-server binary is one of the swarm's servers, whoever started it, so the servers on one GPU do not
-  push each other off.
+- **Stopping.** A supervisor stops its server after `idle_timeout` seconds without a connected client, or
+  when the jobs of others on the GPU grow past `others_max_mib` while the server is idle. Any process of
+  the configured llama-server binary is one of the swarm's servers, whoever started it, so the servers on
+  one GPU do not push each other off.
 - **The right model.** A server is used only when it serves the expected model: its alias, set with
   `--alias {name}`, or a model file of the same name. This also covers servers started by hand, which
   report their file.

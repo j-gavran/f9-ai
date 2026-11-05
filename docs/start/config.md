@@ -20,8 +20,9 @@ How model servers run on the GPU pcs, shared by every local model. A host can ov
 | `idle_timeout` | `600` | seconds without a connected client before a server stops |
 | `startup_timeout` | `300` | seconds to wait for a model to load (the shipped config sets 600, a cold read from ceph on a busy pc is slow) |
 | `poll_interval` | `10` | seconds between the supervisor's checks |
-| `yield_to_others` | `true` | stop an idle server as soon as someone else's job uses the GPU |
-| `max_gpu_used_mib` | `1000` | memory a GPU may have in use, by the desktop for example, and still count as free |
+| `yield_to_others` | `true` | stop an idle server as soon as the jobs of others take more than `others_max_mib` of the GPU |
+| `max_gpu_used_mib` | `1000` | memory a GPU may have in use, by the desktop for example, and still count as free for a model with `vram_mib: 0` |
+| `others_max_mib` | `500` | memory other users' jobs may take on a GPU, all together, with a server still starting and running next to them; a job whose memory the driver does not report counts as more |
 | `python` | `python3` | runs the supervisor on the pc, standard library only |
 | `remote_dir` | `/tmp/f9-swarm-{user}` | the supervisor script, state and server logs on each pc |
 

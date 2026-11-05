@@ -60,6 +60,7 @@ class ServerConfig:
     poll_interval: float = 10.0
     yield_to_others: bool = True
     max_gpu_used_mib: int = 1000
+    others_max_mib: int = 500  # GPU memory the jobs of others may take, all together, with a server next to them
     python: str = "python3"
     remote_dir: str = "/tmp/f9-swarm-{user}"  # noqa: S108  `start` checks that the directory is ours
 
@@ -73,6 +74,9 @@ class ServerConfig:
         self.poll_interval = float(self.poll_interval)
         self.yield_to_others = _check_bool(self.yield_to_others, "server.yield_to_others")
         self.max_gpu_used_mib = int(self.max_gpu_used_mib)
+        self.others_max_mib = int(self.others_max_mib)
+        if self.others_max_mib < 0:
+            raise ValueError(f"server.others_max_mib must not be negative, got {self.others_max_mib}.")
         self.python = str(self.python)
         self.remote_dir = str(self.remote_dir)
         for name in ("idle_timeout", "startup_timeout", "poll_interval"):
@@ -280,10 +284,13 @@ class HostState:
     logged_in: list[str] = field(default_factory=list)
     gpu_error: str | None = None
     error: str | None = None  # the probe itself failed
+    others_max_mib: int = 0  # GPU memory the jobs of others may take, all together, and a server still start
 
     @classmethod
-    def from_probe(cls, data: dict[str, Any]) -> Self:
-        """Build the state from the JSON printed by `remote.py probe`."""
+    def from_probe(cls, data: dict[str, Any], others_max_mib: int = 0) -> Self:
+        """Build the state from the JSON printed by `remote.py probe`, for a host whose servers start next to
+        the jobs of others that take at most `others_max_mib` of GPU memory together.
+        """
         servers = {}
         for name, server in data["servers"].items():
             servers[name] = ServerState.from_probe(server)
@@ -299,6 +306,7 @@ class HostState:
             processes=processes,
             logged_in=data["logged_in"],
             gpu_error=data["gpu_error"],
+            others_max_mib=others_max_mib,
         )
 
     @property
@@ -325,9 +333,21 @@ class HostState:
                 others.append(process)
         return others
 
+    @property
+    def crowded(self) -> bool:
+        """Return whether the jobs of others take more GPU memory than a server may start next to: more than
+        `others_max_mib` together, or an amount the driver does not report.
+        """
+        used = 0
+        for process in self.others():
+            if process.used_mib == 0:
+                return True  # "[N/A]": it could be anything
+            used += process.used_mib
+        return used > self.others_max_mib
+
     def can_start(self, model: LocalModel, max_used_mib: int) -> bool:
-        """Return whether the GPU has room for a server of `model` and nobody else's job runs on it."""
-        if self.gpu_error is not None or self.others():
+        """Return whether the GPU has room for a server of `model`, and the jobs of others leave it to us."""
+        if self.gpu_error is not None or self.crowded:
             return False
         if model.vram_mib == 0:
             return self.gpu_used_mib <= max_used_mib
@@ -382,8 +402,10 @@ class HostState:
             parts.append(self.gpu_error)
         elif self.others() and parts:
             parts.append(f"GPU also used by {self._users()}")
-        elif self.others():
+        elif self.crowded:
             parts.append(f"GPU busy, {self._memory()} by {self._users()}")
+        elif self.others():
+            parts.append(f"servers stopped, GPU free enough ({self._memory()}, by {self._users()})")
         elif not parts and self.gpu_used_mib > max_used_mib:
             parts.append(f"GPU busy, {self._memory()}")
         elif not parts:
@@ -490,7 +512,7 @@ class Host:
         """Return the state of the host, with the end of your server logs there if `with_log`."""
         try:
             output = self.remote("inspect" if with_log else "probe", list(self.servers.values()))
-            return HostState.from_probe(json.loads(output))
+            return HostState.from_probe(json.loads(output), self.settings.others_max_mib)
         except (HostUnavailable, json.JSONDecodeError) as e:
             return HostState(error=str(e))
 
@@ -516,6 +538,7 @@ class Server:
             "idle_timeout": config.idle_timeout,
             "poll_interval": config.poll_interval,
             "yield_to_others": config.yield_to_others,
+            "others_max_mib": config.others_max_mib,
             "paths": [config.binary, self.model.file],
         }
 

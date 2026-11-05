@@ -35,7 +35,7 @@ and edits files, runs commands when you allow it, and prints a final report.
   group's network. Three models are configured, one per pc: Qwen3.8-27B for work, Nanbeige4.3-33B for reviews
   and the staff, and the small Qwen3.5-9B on the 8 GB cards.
 - **Servers start only when needed.** A model's server starts on a pc whose GPU has room, and stops after
-  ten minutes without use, or as soon as the pc's owner starts a job on the GPU.
+  ten minutes without use, or as soon as someone else's job on the GPU takes more than 500 MB.
 - **Claude models work too.** A task given to Haiku, Sonnet, Opus or Fable runs as a headless Claude Code
   session on your Claude login, confined to the tools of its mode, with its cost recorded.
 
