@@ -76,7 +76,7 @@ def test_every_request_needs_the_token(monitor):
     assert get(monitor, "/api/runs", auth="")[0] == 403
     status, body = get(monitor, "/")
     assert status == 200
-    assert b"<title>F9 swarm</title>" in body
+    assert b"<title>F9 Swarm Monitor</title>" in body
     assert b"{{" not in body
     assert b"const RUNS_EVERY = 2.0 * 1000;" in body
 
