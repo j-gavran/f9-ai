@@ -79,6 +79,10 @@ $f9 stop --reason "Goal met"
 $f9 report                         # the final report, also after the swarm stopped
 ```
 
+To start one, paste the prompt of [`instructions/admin_prompt.md`](instructions/admin_prompt.md) into Claude
+Code, and fill in the goal and the check that says it is met. On ceph it is at
+`/ceph/grid/home/atlas/jang/local_llm/instructions/admin_prompt.md`.
+
 [Running a swarm](docs/swarm/running.md) explains how the parts fit together.
 
 ## Documentation
