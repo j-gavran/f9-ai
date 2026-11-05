@@ -27,6 +27,13 @@ CLAUDE_TOOLS = {
     "full": ["Read", "Glob", "Grep", "Edit", "Write", "Bash"],
 }
 REFUSED = ["Bash(git push *)", "Bash(sudo *)"]  # a speed bump, as the bash guard of the local tools
+# The read-only git commands, which the modes without Bash may run: to see the work of others on its branch.
+READ_GIT = [
+    f"Bash(git {command}{rest})"
+    for command in ("diff", "log", "show", "status", "blame", "grep", "ls-files", "rev-parse", "merge-base",
+                    "for-each-ref")
+    for rest in ("", " *")
+]  # fmt: skip
 EFFORTS = ("low", "medium", "high", "xhigh", "max")  # what `claude --effort` takes
 
 
@@ -95,8 +102,14 @@ def session_command(
 ) -> list[str]:
     """Return the `claude` command line of a headless session in permission `mode`."""
     options = options or SessionOptions()
-    tools = ",".join(CLAUDE_TOOLS[mode])
-    allowed = ",".join([*CLAUDE_TOOLS[mode], *options.mcp_tools])
+    names = list(CLAUDE_TOOLS[mode])
+    permitted = [*names, *options.mcp_tools]
+    if names and "Bash" not in names:
+        # Bash for the read-only git commands alone: any other command would need a prompt, which is refused.
+        names.append("Bash")
+        permitted += READ_GIT
+    tools = ",".join(names)
+    allowed = ",".join(permitted)
     refused = list(REFUSED)
     dirs = []
     if CLAUDE_TOOLS[mode]:

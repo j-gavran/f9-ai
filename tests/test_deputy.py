@@ -33,7 +33,7 @@ def reviewed(hub, monkeypatch):
     return conclusion
 
 
-def decide(hub, task, outcome, title="Holds", body="calc.py sets x = 2."):
+def decide(hub, task, outcome, title="Holds", body="calc.py sets x = 2.\n\n- Checked with `git show`."):
     """Report `outcome` on decide task `task` as its deputy, and return the answer."""
     hub.crew.schedule()
     deputy = hub.board.get_task(task)["assignee"]
@@ -54,13 +54,17 @@ def test_the_deputy_accepts_a_routine_conclusion_for_the_admin(team, monkeypatch
     answer = decide(hub, task["id"], "accept")
     assert hub.board.get_post(conclusion)["verdict"] == "accepted"
     decision = hub.board.get_post(answer["post"])
-    assert (decision["type"], decision["author"], decision["body"]) == ("decision", "deputy-1", "calc.py sets x = 2.")
+    assert (decision["type"], decision["author"]) == ("decision", "deputy-1")
+    assert decision["body"] == "calc.py sets x = 2.\n\n- Checked with `git show`."
     assert hub.board.get_task(task["id"])["status"] == "done"
+    scored = [event["reason"] for event in hub.board.events("reviewer-1") if event["kind"] == "review_right"]
+    assert scored == [f"Its review #{decision['parent'] + 1} endorses #{conclusion}, which deputy-1 accepted."]
     integration = hub.board.get("integration")
     assert git(hub.board.get("workdir"), "show", f"{integration}:calc.py") == "x = 2\ny = 1\n"  # merged, as ever
     text = briefing(hub.crew, 10)
     assert "Accepted for you since your last wake, by the deputy; the helpers audit a sample:" in text
-    assert f"- #{conclusion}: Accepted: Make x two (deputy-1, #{decision['id']}: calc.py sets x = 2.)" in text
+    line = f"- #{conclusion}: Accepted: Make x two (deputy-1, #{decision['id']}: calc.py sets x = 2. - Checked with "
+    assert f"{line}`git show`.)\n" in text  # on one line
     # The helpers audit its acceptances, though it runs on Claude.
     [candidate] = [found for found in hub.helpers.audit_candidates() if found["job"] == "accept"]
     assert (candidate["decider"], candidate["about"]) == ("deputy-1", conclusion)
@@ -117,3 +121,20 @@ def test_the_claude_models_review_each_other():
     config = load_config(Path(__file__).resolve().parents[1] / "config.yaml")
     families = [config.models[name].family for name in ("haiku", "sonnet", "opus", "fable")]
     assert len(set(families)) == 4  # so a reviewer on Sonnet takes the work of Haiku
+
+
+def test_a_decision_of_the_admin_cancels_the_deputys_task(team, monkeypatch):
+    hub = team
+    conclusion = reviewed(hub, monkeypatch)
+    [task] = tasks_of(hub, "decide", conclusion)
+    hub.decide(ADMIN, {"posts": [conclusion], "verdict": "accepted", "reason": "Checked it myself."})
+    assert hub.board.get_task(task["id"])["status"] == "cancelled"
+    # The deputy's own acceptance leaves its task to its report.
+    _, other = change(hub, monkeypatch, "Add z", "z.py", "z = 1\n")
+    assert hub.checker.step()
+    [review] = tasks_of(hub, "review", other)
+    endorse(hub, review["id"])
+    [mine] = tasks_of(hub, "decide", other)
+    decide(hub, mine["id"], "accept")
+    assert hub.board.get_task(mine["id"])["status"] == "done"
+    assert not any(f"Task #{mine['id']} is over" in event["reason"] for event in hub.board.events())

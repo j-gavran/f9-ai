@@ -511,9 +511,8 @@ def briefing(crew: Crew, items: int) -> str:
     if deputy:
         lines.append("\nAccepted for you since your last wake, by the deputy; the helpers audit a sample:")
         for post in deputy[-NEW_POSTS:]:
-            lines.append(
-                f"- #{post['parent']}: {post['title']} ({post['author']}, #{post['id']}: {post['body'][:150]})"
-            )
+            reason = " ".join(post["body"].split())[:150]  # on one line, as the other items
+            lines.append(f"- #{post['parent']}: {post['title']} ({post['author']}, #{post['id']}: {reason})")
     note = board.get("clerk_note")
     if note:
         lines.append(f"\nThe Clerk's briefing:\n{note}")

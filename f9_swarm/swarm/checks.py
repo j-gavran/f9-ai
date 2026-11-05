@@ -425,10 +425,10 @@ class Checker:
         accepted work, or fails the check that the integration branch passes, goes back to its role to be fixed;
         the rest goes on to its review.
         """
-        post = job.post
+        post = self.board.get_post(job.post["id"]) if job.post is not None else None
         task = self.board.get_task(post["task"]) if post is not None and post["task"] is not None else None
-        if post is None or task is None:
-            return
+        if post is None or task is None or post["verdict"]:
+            return  # decided while it was checked: nothing to send on
         integration = self.board.get("integration")
         why = ""
         if status == "conflict":

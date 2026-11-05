@@ -708,15 +708,18 @@ class Crew:
                 "admin", "conclusion", f"{post['author']}: {post['title']}", stakes=2, post=conclusion
             )
 
-    def drop_reviews(self, conclusion: int, reason: str, kinds: tuple[str, ...] = ("review", "opinion")) -> None:
+    def drop_reviews(
+        self, conclusion: int, reason: str, kinds: tuple[str, ...] = ("review", "opinion"), keep: str = ""
+    ) -> None:
         """Cancel the tasks of `kinds` about conclusion `conclusion` that are not over, for `reason`: it was decided
-        or replaced, so they would judge what is judged already.
+        or replaced, so they would judge what is judged already. The task of agent `keep`, the decider, stays.
         """
         for task in self.board.tasks():
             if (
                 task["post"] == conclusion
                 and task["kind"] in kinds
                 and task["status"] in ("open", "assigned", "working")
+                and (not keep or task["assignee"] != keep)
             ):
                 self.cancel(task["id"], "hub", f"Task #{task['id']} is over: {reason}")
 
@@ -865,11 +868,28 @@ class Crew:
                 minutes = int((now - since) / 60)
                 self.board.raise_item(
                     "admin", "idle",
-                    f"{len(idle)} agents have had nothing to do for {minutes} minutes: {names}. Add tasks, have "
-                    "the big ones split, or retire the agents the work cannot use.",
+                    f"{len(idle)} agents have had nothing to do for {minutes} minutes: {names}; {self.open_work()}. "
+                    "Add tasks, have the big ones split, or retire the agents the work cannot use.",
                     stakes=2,
                 )  # fmt: skip
                 self.board.set("idle_since", str(now))  # the next item after as long again
+
+    def open_work(self) -> str:
+        """Return what the open tasks wait for, by role: why idle agents have nothing to take."""
+        waiting: dict[str, int] = {}
+        blocked = 0
+        for task in self.board.tasks("open"):
+            role = self.role_for(task)
+            if role is None:
+                continue
+            if self.ready(task):
+                waiting[role] = waiting.get(role, 0) + 1
+            else:
+                blocked += 1
+        parts = [f"{count} for the {role}s" for role, count in sorted(waiting.items())]
+        if blocked:
+            parts.append(f"{blocked} waiting for other tasks to end")
+        return f"the open tasks: {', '.join(parts)}" if parts else "no task is open"
 
     def flag(self, agent: str, task: dict[str, Any], what: str, calls: list[str]) -> None:
         """Queue a task for the moderator about what the hub saw `agent` do, one at a time per agent."""

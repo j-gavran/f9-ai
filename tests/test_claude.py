@@ -31,8 +31,11 @@ def new_run(workdir: Path, mode: str = "read") -> Run:
 def test_the_session_is_confined_to_the_tools_of_its_mode():
     config = ClaudeConfig()
     read = session_command(config, MODEL, "read", "medium")
-    assert read[read.index("--tools") + 1] == "Read,Glob,Grep"
-    assert read[read.index("--allowedTools") + 1] == "Read,Glob,Grep"
+    assert read[read.index("--tools") + 1] == "Read,Glob,Grep,Bash"  # Bash for the read-only git commands alone
+    allowed = read[read.index("--allowedTools") + 1].split(",")
+    assert allowed[:3] == ["Read", "Glob", "Grep"] and "Bash" not in allowed
+    assert {"Bash(git show *)", "Bash(git diff *)", "Bash(git status)"} <= set(allowed)
+    assert not any("push" in name or "branch" in name or "commit" in name for name in allowed)
     assert read[read.index("--model") + 1] == "claude-test"
     assert read[read.index("--effort") + 1] == "medium"
     assert read[read.index("--max-budget-usd") + 1] == "1"
@@ -85,8 +88,8 @@ def test_the_board_comes_as_mcp_tools(tmp_path):
     )
     command = session_command(ClaudeConfig(), MODEL, "read", None, options)
     assert command[command.index("--mcp-config") + 1] == str(tmp_path / "mcp.json")
-    assert command[command.index("--allowedTools") + 1] == "Read,Glob,Grep,mcp__swarm__post"
-    assert command[command.index("--tools") + 1] == "Read,Glob,Grep"  # built-in tools only
+    assert command[command.index("--allowedTools") + 1].startswith("Read,Glob,Grep,mcp__swarm__post,Bash(git diff)")
+    assert command[command.index("--tools") + 1] == "Read,Glob,Grep,Bash"  # built-in tools only
     assert command[command.index("--append-system-prompt") + 1] == "Be a worker."
     assert "--strict-mcp-config" in command  # no other MCP server than the board
 

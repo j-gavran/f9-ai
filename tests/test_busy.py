@@ -79,6 +79,7 @@ def test_agents_idle_for_long_come_to_the_admin(staffed):
     staffed.crew.schedule()
     [item] = [item for item in staffed.board.inbox("admin") if item["kind"] == "idle"]
     assert item["subject"].startswith("3 agents have had nothing to do for 5 minutes: worker-1 (worker), worker-2")
+    assert "worker-3 (worker); no task is open. Add tasks" in item["subject"]  # why they are idle
     assert item["stakes"] == 2
     staffed.board.set("idle_since", str(time.time() - staffed.settings.idle_minutes * 60 - 1))
     staffed.crew.schedule()
@@ -122,3 +123,9 @@ def test_a_working_agent_hears_that_agents_of_its_role_are_idle(staffed):
     staffed.add_task(agent, {"title": "Fix is_leap", "role": "worker", "parent": task})  # for one of the two
     staffed.board.set(f"split_hint:{task}", "0")
     assert hints(30) == []  # split as far as it may, though one agent of its role stays idle
+
+
+def test_the_idle_item_says_what_the_open_tasks_wait_for(staffed):
+    first = staffed.board.add_task("admin", "Plan the work", role="dispatcher")
+    staffed.board.add_task("admin", "Build on the plan", role="worker", after=[first])
+    assert staffed.crew.open_work() == "the open tasks: 1 for the dispatchers, 1 waiting for other tasks to end"
