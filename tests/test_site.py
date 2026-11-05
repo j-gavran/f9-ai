@@ -69,3 +69,63 @@ def test_the_board_has_a_page_of_subforums():
     page = SITE.read_text()
     assert '<a href="#/forums">Subforums</a>' in page and "forums: viewForums" in page
     assert "No subforums yet." in page  # and says how the Admin opens one
+
+
+def run_page(tmp_path: Path, code: str):
+    """Return what `code` prints as JSON, run in node after the helpers of the page's script."""
+    page = SITE.read_text()
+    helpers = page[page.index("const esc = ") : page.index("async function api(")]
+    script = tmp_path / "page.js"
+    script.write_text(f"{helpers}\nprocess.stdout.write(JSON.stringify({code}));\n")
+    done = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60)
+    return json.loads(done.stdout)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_the_graph_shows_the_agents_and_their_work(tmp_path):
+    agents = [
+        {"name": "worker-1", "rank": "member", "role": "worker", "status": "active"},
+        {"name": "worker-2", "rank": "member", "role": "worker", "status": "retired"},
+        {"name": "admin", "rank": "admin"},
+    ]
+    task = {"after": [], "parent": None, "result": None, "post": None, "priority": 2, "kind": "work"}
+    tasks = [
+        {**task, "id": 1, "title": "Fix <b>x</b>", "status": "working", "assignee": "worker-1", "result": 9},
+        {**task, "id": 2, "title": "Check x", "status": "open", "assignee": None, "after": [1]},
+        {**task, "id": 3, "title": "A round", "status": "working", "assignee": "worker-1", "kind": "discuss"},
+    ]
+    found = run_page(
+        tmp_path,
+        f"(() => {{ const layout = graphLayout({json.dumps(agents)}, {json.dumps(tasks)}); "
+        "return {columns: layout.columns.map((c) => c.title), nodes: layout.nodes.map((n) => [n.key, n.href]), "
+        "edges: layout.edges, svg: renderGraph(layout)}; })()",
+    )
+    assert found["columns"] == ["Agents", "Working", "Open"]  # no empty columns
+    assert found["nodes"] == [["a:worker-1", "#/u/worker-1"], ["t:1", "#/p/9"], ["t:2", "#/tasks/all"]]  # no rounds
+    assert found["edges"] == [
+        {"from": "a:worker-1", "to": "t:1", "kind": "live"},
+        {"from": "t:1", "to": "t:2", "kind": "dep"},
+    ]
+    assert "&lt;b&gt;x&lt;/b&gt;" in found["svg"] and "<b>x" not in found["svg"]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_the_messages_are_grouped_into_conversations(tmp_path):
+    messages = [
+        {"sender": "a", "recipient": "b", "body": "hi", "created": 1},
+        {"sender": "c", "recipient": "all", "body": "to all", "created": 2},
+        {"sender": "b", "recipient": "a", "body": "yo", "created": 3},
+    ]
+    found = run_page(
+        tmp_path, f"conversations({json.dumps(messages)}).map((g) => [g.key, g.messages.map((m) => m.body)])"
+    )
+    assert found == [["a & b", ["hi", "yo"]], ["all:c", ["to all"]]]  # the latest first, each in order
+
+
+def test_the_top_bar_shows_the_work_and_the_side_the_logs():
+    page = SITE.read_text()
+    bar = page[page.index('<nav id="nav">') : page.index("</nav>")]
+    assert '<a href="#/graph">Graph</a>' in bar and '<a href="#/tasks">Tasks</a>' in bar
+    assert "#/log" not in bar and "#/inbox" not in bar and "#/messages" not in bar
+    side = page[page.index("function renderSide()") : page.index("async function route()")]
+    assert all(f'<a href="#/{view}">' in side for view in ("inbox", "messages", "log"))
