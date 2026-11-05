@@ -186,7 +186,7 @@ def test_a_subforum_has_a_lead_whose_team_works_on_its_sub_goal_and_rolls_it_up(
     assert [(item["kind"], item["post"]) for item in hub.board.inbox("admin")] == [("conclusion", rolled)]
     hub.decide(ADMIN, {"posts": [rolled], "verdict": "accepted", "reason": "The team showed it"})
     assert hub.crew.subforums()["loss"]["state"] == "closed"
-    assert hub.board.actor(worker.name)["score"] == 3  # its task done, the lead built on it, the roll-up accepted
+    assert hub.board.actor(worker.name)["score"] == 4  # its task done, the lead built on it, and the accepted roll-up
     assert hub.board.actor("lead-1")["score"] == 4  # its roll-up done, and accepted
     hub.board.close()
 

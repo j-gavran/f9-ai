@@ -86,7 +86,10 @@ def hub(config_file, tmp_path, fake_claude, monkeypatch):
 
 
 def challenged(hub, verdict="challenge"):
-    """Have the worker conclude and the reviewer `verdict` it, and return the conclusion."""
+    """Have the worker conclude and the reviewer `verdict` it, and return the conclusion.
+
+    A challenged conclusion first goes back to be fixed: the worker defends it, and the challenge goes on up.
+    """
     task = hub.add_task(ADMIN, {"title": "Find where the loss becomes NaN", "role": "worker"})
     hub.crew.schedule()
     report = {"task": task, "outcome": "done", "title": "Clamp p", "body": "log(0) at epoch 3."}
@@ -94,6 +97,10 @@ def challenged(hub, verdict="challenge"):
     review = hub.crew.schedule()[0]
     data = {"task": review, "outcome": verdict, "title": "No test shows it", "body": "The run is not attached."}
     hub.crew.report(Actor("reviewer-1", "member"), data, hub.post)
+    if verdict == "challenge":
+        fix = hub.crew.schedule()[0]
+        defence = {"task": fix, "outcome": "holds", "title": "The run holds", "body": "Epoch 3 is finite now."}
+        hub.crew.report(Actor("worker-1", "member"), defence, hub.post)
     return conclusion
 
 
@@ -113,7 +120,7 @@ def test_a_challenge_gets_a_second_opinion_before_it_reaches_the_admin(hub, fake
     assert arguments[arguments.index("--model") + 1] == "claude-test"
     assert arguments[arguments.index("--system-prompt") + 1] == JOBS["dispute"].rules
     assert arguments[arguments.index("--tools") + 1] == ""
-    assert arguments[-1].startswith(f"Case {item['id']} (contested): reviewer-1 challenges #{conclusion}")
+    assert arguments[-1].startswith(f"Case {item['id']} (contested): worker-1 defends #{conclusion}")
     assert "The reviews:\n  #" in arguments[-1] and "challenge by reviewer-1: No test shows it" in arguments[-1]
     opinion = hub.board.thread(conclusion)[-1]
     assert (opinion["author"], opinion["review"], opinion["title"]) == (
@@ -143,8 +150,7 @@ def test_what_the_helpers_cannot_judge_goes_to_the_admin_at_once(hub, monkeypatc
 
 
 def test_the_helpers_keep_to_their_quota_and_pass_up_what_waits_too_long(hub, monkeypatch):
-    for _ in range(3):
-        challenged(hub)
+    conclusions = [challenged(hub) for _ in range(3)]
     items = hub.board.inbox("helper")
     answer(monkeypatch, *({"case": item["id"], "verdict": "fails", "reason": "No run backs it."} for item in items))
     hub.helpers.tick()
@@ -157,7 +163,7 @@ def test_the_helpers_keep_to_their_quota_and_pass_up_what_waits_too_long(hub, mo
     hub.helpers.tick()
     assert hub.board.inbox("helper") == []
     kinds = [(item["kind"], item["subject"].split(":")[0]) for item in hub.board.inbox("admin")]
-    assert ("contested", "reviewer-1 challenges #6") in kinds  # the third, passed up as it was
+    assert ("contested", f"worker-1 defends #{conclusions[2]} after its challenge") in kinds  # passed up as it was
     assert sum(1 for kind, _ in kinds if kind == "conclusion") == 2
 
 

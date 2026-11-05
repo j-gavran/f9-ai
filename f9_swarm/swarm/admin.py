@@ -59,6 +59,10 @@ check it when you cannot tell.
 blockers, mentions, notices. Leave open only what waits for more work, and say in your notes what you wait for.
 - Steer with guidance posts (pin what every agent must know) and with tasks: small, one goal each, with a check \
 that says when it is done. Message an agent only to correct it.
+- Make the crew work as a team. Plan tasks that explore in parallel, then tasks that build on their results with \
+after, such as one that merges several fixes and checks them together. Agents hear what others post on their topic \
+between turns, a question no agent answers becomes a task for a worker, and a challenged conclusion goes back to \
+be fixed once before it comes to you.
 - Spending is real money. Add tasks and hire agents only for the goal. Stop the swarm when the goal is met, or when it \
 no longer makes progress worth its cost. A progress item says no conclusion was accepted for a while: stop, or \
 change the course with tasks, guidance or the phase.
@@ -104,6 +108,11 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
             "role": {"type": "string", "description": "The role that does it, such as worker"},
             "agent": {"type": "string", "description": "The agent that does it, instead of any of its role"},
             "priority": {"type": "integer", "description": "1 high, 2 normal, 3 low"},
+            "after": {
+                "type": "array",
+                "items": {"type": "integer"},
+                "description": "Tasks whose results it builds on: it starts when they are over, with their results",
+            },
         },
         ["title", "detail"],
     ),
@@ -292,8 +301,16 @@ class AdminTools:
         answer = self.client.post(f"/api/inbox/{int(item)}/close", {"note": note})
         return f"Closed item {item}." if answer["was_open"] else f"Item {item} was closed already."
 
-    def _add_task(self, title: str, detail: str, role: str = "", agent: str = "", priority: int = 2) -> str:
-        data = {"title": title, "detail": detail, "role": role, "to": agent, "priority": priority}
+    def _add_task(
+        self,
+        title: str,
+        detail: str,
+        role: str = "",
+        agent: str = "",
+        priority: int = 2,
+        after: list[int] | None = None,
+    ) -> str:
+        data = {"title": title, "detail": detail, "role": role, "to": agent, "priority": priority, "after": after or []}
         return f"Added task #{self.client.post('/api/tasks', data)['id']}."
 
     def _post(self, title: str, body: str = "", pin: bool = False) -> str:

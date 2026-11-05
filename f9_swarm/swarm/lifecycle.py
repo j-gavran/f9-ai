@@ -50,6 +50,7 @@ class SwarmConfig:
     narrow_workers: int = 1  # work tasks at once in the narrow phase, while the swarm converges and reviews
     checkpoint_hours: float = 4.0  # the scribe writes a checkpoint after this long
     checkpoint_posts: int = 500  # or after this many posts, whichever comes first
+    answer_minutes: float = 5.0  # a question no other agent answered for this long becomes a task for a worker
 
     def __post_init__(self) -> None:
         if not isinstance(self.skip_hosts, list):
@@ -73,6 +74,9 @@ class SwarmConfig:
         self.checkpoint_posts = int(self.checkpoint_posts)
         if self.checkpoint_hours <= 0 or self.checkpoint_posts < 1:
             raise ValueError("swarm.checkpoint_hours and checkpoint_posts must be positive.")
+        self.answer_minutes = float(self.answer_minutes)
+        if self.answer_minutes < 0:
+            raise ValueError(f"swarm.answer_minutes must be 0 or more, got {self.answer_minutes}.")
         self.stall_hours = float(self.stall_hours)
         if self.helper_wait_minutes <= 0 or self.stall_hours <= 0:
             raise ValueError("swarm.helper_wait_minutes and swarm.stall_hours must be positive.")

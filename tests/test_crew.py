@@ -249,8 +249,10 @@ def test_reviews_endorse_challenge_or_flag(swarm):
     post = swarm.board.get_post(challenge["post"])
     assert (post["type"], post["review"], post["parent"]) == ("review", "challenge", conclusion)
     assert swarm.board.get_post(conclusion)["verdict"] == "contested"
-    kinds = [item["kind"] for item in swarm.board.inbox("admin")]
-    assert "contested" in kinds
+    fix = next(entry for entry in swarm.board.tasks() if entry["kind"] == "revise")
+    assert (fix["post"], fix["parent"], fix["role"], fix["priority"]) == (conclusion, task, "worker", 1)
+    assert "The test is missing" in fix["detail"]
+    assert swarm.board.inbox("admin") == []  # it goes back to be fixed before it comes to the Admin
 
 
 def test_a_conclusion_reaches_the_admin_with_its_review(swarm):
@@ -521,9 +523,10 @@ def test_the_staff_hide_posts_lock_threads_and_mute(staffed):
         staffed.moderate_post(moderator, noise, "reject", " ")
     staffed.moderate_post(moderator, noise, "reject", "A progress note, not a finding")
     assert staffed.board.get_post(noise)["state"] == "hidden"
-    assert (
-        staffed.board.news("worker-1")[-1]
-        == f"[message from moderator-1] I hid your post #{noise}: A progress note, not a finding"
+    told = staffed.board.unseen("worker-1")[0][-1]
+    assert (told["sender"], told["body"]) == (
+        "moderator-1",
+        f"I hid your post #{noise}: A progress note, not a finding",
     )
     staffed.moderate_post(moderator, noise, "lock", "Settled")
     assert staffed.board.get_post(noise)["locked"] == 1
@@ -561,11 +564,15 @@ def test_a_stopped_swarm_removes_its_worktrees_and_keeps_the_branches(tmp_path):
     subprocess.run([*git, "commit", "-q", "-m", "Start"], check=True)
     directory = tmp_path / "swarm"
     directory.mkdir()
-    found = member.worktree(repo, directory, {"id": 7, "title": "Fix x"}, "fermi")
+    task = {"id": 7, "title": "Fix x", "kind": "work", "parent": None}
+    found = member.worktree(repo, directory, task, "fermi")
     assert found is not None
     path, branch = found
     (path / "calc.py").write_text("x = 2\n")
-    assert member.commit(path, {"id": 7, "title": "Fix x"}, "fermi") is not None
+    assert member.commit(path, task, "fermi") is not None
+    assert member.worktree(repo, directory, task, "dirac") == (path, branch)  # a retry, on the same branch
+    fix = {"id": 9, "title": "Fix #3: x", "kind": "revise", "parent": 7}
+    assert member.worktree(repo, directory, fix, "dirac") == (path, branch)  # a fix, on the branch it fixes
     member.remove_worktrees(repo, directory)
     assert not path.exists()
     listed = subprocess.run([*git, "worktree", "list"], capture_output=True, text=True).stdout

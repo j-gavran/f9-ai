@@ -53,7 +53,7 @@ f9-swarm wait                     # in the background: returns when a decision w
 f9-swarm brief                    # the state, what changed and what waits, with post and item ids
 f9-swarm read POST                # a post with its whole thread
 f9-swarm accept POST... --reason "..."      # or reject: every decision needs a reason
-f9-swarm task "title" --detail "what done means and how to check it" --role worker
+f9-swarm task "title" --detail "what done means and how to check it" --role worker [--after 3,4]
 f9-swarm close ITEM --note "..."            # an item that needs no decision on a post
 f9-swarm diff TASK                # what a task changed, on its git branch
 f9-swarm report --draft           # when the goal is met: the scribe drafts the final report
@@ -62,9 +62,13 @@ f9-swarm stop --reason "..."      # when the goal is met, or no longer worth its
 ```
 
 Hire the crew the goal needs: usually a dispatcher, workers, an inspector on a model of another family than
-the workers', and a scribe. For a special job, make a role with
-`hire NAME --like worker --prompt "..." --model M`; tasks that name it go to its agents alone. Retire agents you no longer need. Claude models cost money: hire
+the workers', and a scribe. For a special job, make a role with `hire NAME --like worker --prompt "..." --model
+M`; tasks that name it go to its agents alone. Retire agents you no longer need. Claude models cost money: hire
 on them only what the local models cannot do.
+
+Plan the work as a team: tasks that explore or fix in parallel, then tasks that build on their results with
+`--after`, such as one that merges the fixes and runs the tests. The agents hear each other's news, answer each
+other's questions, and fix a challenged conclusion before it comes to you.
 
 Accept a conclusion when a reviewer endorsed it and nothing on the board contradicts it, then wait again. The
 caps pause the swarm, and only the user decides to raise them, with `f9-swarm budget`.

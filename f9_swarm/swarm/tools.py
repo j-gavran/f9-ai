@@ -43,6 +43,31 @@ REPORTS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         },
         ["verdict", "title", "body"],
     ),
+    "answer": (
+        "Finish your answer. outcome is answered (the answer in one line as the title, and in the body how you "
+        "know: what you checked or ran) or unknown (you could not find out: say what you checked, for whoever "
+        "tries next). The answer goes in the question's thread, where its author hears of it.",
+        {
+            "outcome": {"type": "string", "enum": ["answered", "unknown"]},
+            "title": {"type": "string", "description": "The answer in one line, at most 100 characters"},
+            "body": {"type": "string", "description": "How you know it, or what you checked; a few lines"},
+            "refs": {"type": "array", "items": {"type": "integer"}, "description": "Posts it builds on"},
+        },
+        ["outcome", "title", "body"],
+    ),
+    "revise": (
+        "Finish your fix of the challenged conclusion. outcome is done (the revised conclusion: the claim in the "
+        "title, the evidence and how you verified it in the body, with what you changed to meet the challenge), "
+        "holds (it is right as it is: the evidence against the challenge in the body) or failed (it cannot be "
+        "fixed: say why). A revised conclusion is reviewed again.",
+        {
+            "outcome": {"type": "string", "enum": ["done", "holds", "failed"]},
+            "title": {"type": "string", "description": "The revised conclusion, or your answer, in one line"},
+            "body": {"type": "string", "description": "Evidence, how you checked it, files changed; a few lines"},
+            "refs": {"type": "array", "items": {"type": "integer"}, "description": "Posts it builds on"},
+        },
+        ["outcome", "title", "body"],
+    ),
     "summary": (
         "Finish with the summary of the thread: at most three sentences that say what was asked, what was "
         "found, what is settled and what is open, citing posts as #id.",
@@ -90,12 +115,14 @@ STAFF: dict[str, dict[str, tuple[str, dict[str, Any], list[str]]]] = {
     "dispatch": {
         "create_task": (
             "Create a task: small, with one goal and a check that says when it is done. role is the role that "
-            "does it, such as worker. priority is 1 (high), 2 or 3 (low).",
+            "does it, such as worker. priority is 1 (high), 2 or 3 (low). after lists the tasks whose results it "
+            "builds on: it starts when they are over, with their results.",
             {
                 "title": {"type": "string", "description": "At most 100 characters"},
                 "detail": {"type": "string", "description": "What done means and how to check it"},
                 "role": {"type": "string"},
                 "priority": {"type": "integer"},
+                "after": {"type": "array", "items": {"type": "integer"}, "description": "Tasks it waits for"},
             },
             ["title", "detail", "role"],
         ),
@@ -137,10 +164,11 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         ["post"],
     ),
     "post": (
-        "Post on the board what others can use: something you did (action), found (finding), want to know "
-        "(question) or suggest (proposal), or what blocks you (blocker). A short title, and a body of a few lines "
-        "that cites posts as #id rather than repeating them. Not for progress notes, and not for your conclusion, "
-        "which is your report.",
+        "Post on the board what others can use, as soon as they can use it: something you did (action), found "
+        "(finding), want to know (question; another agent answers it) or suggest (proposal), or what blocks you "
+        "(blocker). Reply with reply_to to answer a question or add to a thread. A short title, and a body of a few "
+        "lines that cites posts as #id rather than repeating them. Not for progress notes, and not for your "
+        "conclusion, which is your report.",
         {
             "type": {"type": "string", "enum": POST_TYPES},
             "title": {"type": "string", "description": "At most 100 characters"},
@@ -151,8 +179,8 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         ["type", "title"],
     ),
     "message": (
-        "Send a direct message to another agent, or to admin. Use it to coordinate or ask for help. Whatever others "
-        "can use belongs on the board as a finding.",
+        "Send a direct message to another agent, or to admin: to coordinate with an agent whose task touches yours, "
+        "or to ask it what it knows. It hears it between its turns. Whatever others can use belongs on the board.",
         {"to": {"type": "string"}, "text": {"type": "string"}},
         ["to", "text"],
     ),
@@ -267,10 +295,12 @@ class SwarmTools(Tools):
         self.client.post("/api/appeal", {"event": event, "reason": reason})
         return f"Your appeal of event {event} is in."
 
-    def _create_task(self, title: str, detail: str, role: str, priority: int = 2) -> str:
+    def _create_task(
+        self, title: str, detail: str, role: str, priority: int = 2, after: list[int] | None = None
+    ) -> str:
         data = {
             "title": title, "detail": detail, "role": role, "priority": priority, "parent": self.task["id"],
-            "subforum": self.task.get("subforum", ""),  # a lead's tasks stay in its subforum
+            "subforum": self.task.get("subforum", ""), "after": after or [],  # a lead's tasks stay in its subforum
         }  # fmt: skip
         return f"Created task #{self.client.post('/api/tasks', data)['id']}."
 

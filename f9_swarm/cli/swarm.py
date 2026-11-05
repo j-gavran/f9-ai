@@ -13,6 +13,7 @@ from typing import Any
 from f9_swarm.agents.claude import ClaudeModel
 from f9_swarm.config import Config, load_crew
 from f9_swarm.swarm import lifecycle
+from f9_swarm.swarm.board import teamwork_text
 from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.lease import LeaseTaken, describe
 
@@ -69,6 +70,7 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     task.add_argument("--role", default="", help="the role that should do it, such as worker or reviewer")
     task.add_argument("--priority", type=int, default=2, help="1 high, 2 normal, 3 low")
     task.add_argument("--to", help="assign it to this agent")
+    task.add_argument("--after", help="tasks whose results it builds on, such as 3,4: it starts when they are over")
 
     commands.add_parser("tasks", parents=[which], help="list the tasks of the swarm")
     commands.add_parser(
@@ -246,6 +248,7 @@ def status(args: argparse.Namespace, config: Config, directory: Path) -> int:
     _print(
         f"progress {measures['accepted']} accepted, {measures['rejected']} rejected{per}; waste ${measures['waste']['usd']:g}"
     )
+    _print(f"teamwork {teamwork_text(measures['teamwork'])}")
     admin = client.get("/api/admin")
     last = admin["last_wake"]
     woke = (
@@ -319,13 +322,18 @@ def act(args: argparse.Namespace, config: Config, directory: Path) -> int:
         client.post("/api/messages", {"to": args.to, "body": args.text})
         _print(f"Sent to {args.to}.")
     elif command == "task":
-        data = {"title": args.title, "detail": args.detail, "role": args.role, "priority": args.priority, "to": args.to}
+        after = [int(number) for number in args.after.split(",") if number.strip()] if args.after else []
+        data = {
+            "title": args.title, "detail": args.detail, "role": args.role, "priority": args.priority, "to": args.to,
+            "after": after,
+        }  # fmt: skip
         _print(f"Task #{client.post('/api/tasks', data)['id']} added.")
     elif command == "tasks":
         for task in client.get("/api/tasks"):
             assignee = task["assignee"] or "-"
+            waits = f" (after {', '.join(f'#{earlier}' for earlier in task['after'])})" if task["after"] else ""
             _print(
-                f"#{task['id']:<4} p{task['priority']} {task['status']:<9} {assignee:<12} {task['role'] or '-':<10} {task['title']}"
+                f"#{task['id']:<4} p{task['priority']} {task['status']:<9} {assignee:<12} {task['role'] or '-':<10} {task['title']}{waits}"
             )
     elif command == "agents":
         _print(client.get("/api/crew")["text"])

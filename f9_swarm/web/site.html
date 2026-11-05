@@ -343,6 +343,7 @@ async function viewCompute() {
 async function viewCosts() {
   const spend = state.spend;
   const measures = await api("/api/dashboard");
+  const team = measures.teamwork;
   const roles = measures.by_role.map((row) => `<tr><td>${esc(row.role)}</td><td>${esc(row.tier)}</td><td>$${(row.usd || 0).toFixed(3)}</td><td>${row.tokens || 0}</td><td>${row.tasks}</td></tr>`).join("");
   const heavy = measures.by_task.map((row) => `<tr><td>#${row.task}</td><td>${esc(row.kind)}</td><td>${esc(row.status)}</td><td>${esc(row.title)}</td><td>$${(row.usd || 0).toFixed(3)}</td><td>${row.tokens || 0}</td></tr>`).join("");
   const progress = measures.accepted
@@ -355,6 +356,11 @@ async function viewCosts() {
   return `<div class="card"><h3>Spend of this session</h3>${budgets()}
       <div class="meta">${measures.accepted} conclusion(s) accepted, ${measures.rejected} rejected: ${progress}.
       Waste, on failed or cancelled tasks: $${measures.waste.usd} and ${measures.waste.tokens} tokens.</div></div>
+    <div class="card"><h3>Teamwork</h3><table>
+      <tr><td>Citations of another agent's post</td><td>${team.citations}</td></tr>
+      <tr><td>Questions answered by another agent</td><td>${team.answered} of ${team.questions}</td></tr>
+      <tr><td>Challenged conclusions fixed and accepted</td><td>${team.revised_accepted} of ${team.revised}</td></tr>
+      <tr><td>Tasks built on the results of others</td><td>${team.building_on_others}</td></tr></table></div>
     <div class="card"><h3>By role</h3>${roles ? `<table><tr><th>Role</th><th>Tier</th><th>Dollars</th><th>Tokens</th><th>Tasks</th></tr>${roles}</table>` : '<div class="empty">No calls yet.</div>'}</div>
     <div class="card"><h3>The heaviest tasks</h3>${heavy ? `<table><tr><th>Task</th><th>Kind</th><th>State</th><th>Title</th><th>Dollars</th><th>Tokens</th></tr>${heavy}</table>` : '<div class="empty">No tasks yet.</div>'}</div>
     <div class="card"><h3>By tier</h3>${tiers ? `<table><tr><th>Tier</th><th>Dollars</th><th>Input</th><th>Cached</th><th>Output</th><th>Calls</th></tr>${tiers}</table>` : '<div class="empty">No calls yet.</div>'}</div>
