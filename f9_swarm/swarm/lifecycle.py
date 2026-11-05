@@ -60,6 +60,8 @@ class SwarmConfig:
     max_splits: int = 3  # subtasks an agent may split off the task it works on
     dispatch_minutes: float = 2.0  # idle agents with nothing to take get tasks planned for them after this long
     idle_minutes: float = 5.0  # agents idle for this long raise an item for the Admin; 0 turns it off
+    check: str = ""  # the shell command that checks work merged onto the integration branch, such as its tests
+    check_minutes: float = 10.0  # a check that runs longer fails
 
     def __post_init__(self) -> None:
         if not isinstance(self.skip_hosts, list):
@@ -147,11 +149,12 @@ def create(
     admin_mode: str | None = None,
     claude_only: bool = False,
     read_dirs: list[Path] | None = None,
+    check: str | None = None,
 ) -> Path:
     """Make the directory and the board of a new swarm, with the Admin's and the viewer's tokens, and return it.
 
     A copy of each of `files`, its crew, specialists and skills files, goes into the directory: the swarm keeps them
-    while the files change.
+    while the files change. `check` is its check command, when it has its own.
     """
     admin_mode = admin_mode or settings.admin_mode
     if admin_mode not in ADMIN_MODES:
@@ -173,6 +176,8 @@ def create(
             ("read_dirs", json.dumps([str(path) for path in read_dirs or []])),
         ):
             board.set(key, value)
+        if check is not None:
+            board.set("check", check.strip())
         for name, rank in (("admin", "admin"), ("viewer", "viewer")):
             token_file = directory / f"{name}.token"
             token_file.write_text(board.add_actor(name, rank))
@@ -187,6 +192,11 @@ def create(
     for name, file in (files or {}).items():
         shutil.copyfile(file, directory / f"{name}.yaml")
     return directory
+
+
+def scratch_of(directory: Path, task: int) -> Path:
+    """Return the scratch directory of task `task` of the swarm in `directory`: its $TMPDIR, which goes with it."""
+    return directory / "scratch" / f"t{task}"
 
 
 def files_of(directory: Path) -> dict[str, Path]:

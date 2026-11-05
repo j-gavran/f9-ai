@@ -79,6 +79,7 @@ class SessionOptions:
     mcp_config: Path | None = None  # a JSON file of MCP servers, the only ones the session may use
     mcp_tools: list[str] = field(default_factory=list)  # the MCP tools it may call, such as mcp__swarm__post
     read_dirs: list[str] = field(default_factory=list)  # directories it may read besides its working directory
+    write_dirs: list[str] = field(default_factory=list)  # and those it may also write in, such as its scratch
 
 
 def price(model: ClaudeModel, usage: dict[str, Any]) -> float:
@@ -103,6 +104,7 @@ def session_command(
             dirs.append(directory.rstrip("/") or "/")
             # Read only: --add-dir opens a directory to every file tool, so the edits there are denied.
             refused += [f"Edit(/{dirs[-1]}/**)", f"Write(/{dirs[-1]}/**)"]
+        dirs += [directory.rstrip("/") for directory in options.write_dirs if directory.rstrip("/")]
     command = [
         config.command, "-p",
         "--model", model.id,

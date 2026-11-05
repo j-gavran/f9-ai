@@ -208,7 +208,7 @@ def test_the_commands_run_a_whole_swarm(config_file, tmp_path, capsys, monkeypat
     monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: HostState(error="no ssh in tests"))
     swarm = {"dir": str(tmp_path / "swarms"), "lease": str(tmp_path / "swarm.lease"), "refresh": 0.2}
     config = ["--config", str(config_file(roles={"worker": {}}, swarm=swarm))]
-    assert cli.main(["start", "Find the NaN", "--admin", "manual", *config]) == 0
+    assert cli.main(["start", "Find the NaN", "--admin", "manual", "--check", "true", *config]) == 0
     out = capsys.readouterr().out
     assert "goal pinned as post 1" in out
     assert "You are the Admin. Hire the crew first" in out
@@ -250,6 +250,10 @@ def test_the_commands_run_a_whole_swarm(config_file, tmp_path, capsys, monkeypat
         assert cli.main(["brief", *config]) == 0
         assert capsys.readouterr().out.startswith("Goal: Find the NaN\n")
         assert cli.main(["close", "99", "--note", "Nothing to do", *config]) == 1  # no such item
+        assert cli.main(["checks", *config]) == 0
+        assert capsys.readouterr().out.startswith("Check: `true`\n")
+        assert cli.main(["checks", "--command", "", *config]) == 0
+        assert capsys.readouterr().out.startswith("Check: none; the hub test-merges the work only.")
         assert cli.main(["phase", "narrow", "--reason", "Converging", *config]) == 0
         assert cli.main(["status", *config]) == 0
         assert ", running, narrow, started" in capsys.readouterr().out

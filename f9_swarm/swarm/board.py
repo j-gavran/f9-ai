@@ -81,6 +81,13 @@ CREATE TABLE IF NOT EXISTS gpu (
     id INTEGER PRIMARY KEY, time REAL NOT NULL, host TEXT NOT NULL, seconds REAL NOT NULL,
     serving INTEGER NOT NULL, utilization INTEGER, power_w REAL
 );
+CREATE TABLE IF NOT EXISTS checks (
+    id INTEGER PRIMARY KEY, post INTEGER, base TEXT NOT NULL, heads TEXT NOT NULL DEFAULT '[]',
+    command TEXT NOT NULL DEFAULT '', status TEXT NOT NULL, conflicts TEXT NOT NULL DEFAULT '[]',
+    files TEXT NOT NULL DEFAULT '[]', stat TEXT NOT NULL DEFAULT '', code INTEGER, warnings INTEGER,
+    tail TEXT NOT NULL DEFAULT '', seconds REAL NOT NULL DEFAULT 0, created REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS checks_post ON checks(post);
 """
 
 
@@ -109,7 +116,7 @@ def _row(row: sqlite3.Row | None) -> dict[str, Any] | None:
     if row is None:
         return None
     data = dict(row)
-    for key in ("refs", "disputes", "calls", "after", "skills"):
+    for key in ("refs", "disputes", "calls", "after", "skills", "heads", "conflicts", "files"):
         if isinstance(data.get(key), str):  # JSON lists; `calls` is also the count of calls in the meters
             data[key] = json.loads(data[key])
     return data
@@ -724,6 +731,62 @@ class Board:
                 "UPDATE inbox SET resolved = ?, resolution = ? WHERE post = ? AND resolved IS NULL",
                 (time.time(), resolution, post),
             )
+
+    # The hub's checks of the work of conclusions, and of the integration branch itself (post None).
+
+    def add_check(
+        self,
+        post: int | None,
+        base: str,
+        heads: list[str],
+        command: str,
+        status: str,
+        conflicts: list[str] | None = None,
+        files: list[str] | None = None,
+        stat: str = "",
+        code: int | None = None,
+        warnings: int | None = None,
+        tail: str = "",
+        seconds: float = 0.0,
+    ) -> int:
+        """Record a check: of conclusion `post`, whose work is the branches and commits of `heads`, merged onto the
+        integration branch at commit `base`; or of the integration branch alone, for `post` None. Return its id.
+        """
+        with self._write() as db:
+            cursor = db.execute(
+                "INSERT INTO checks (post, base, heads, command, status, conflicts, files, stat, code, warnings, tail,"
+                " seconds, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    post, base, json.dumps(heads), command, status, json.dumps(conflicts or []),
+                    json.dumps(files or []), stat, code, warnings, tail, seconds, time.time(),
+                ),
+            )  # fmt: skip
+        return int(cursor.lastrowid or 0)
+
+    def last_check(self, post: int) -> dict[str, Any] | None:
+        """Return the latest check of the work of conclusion `post`."""
+        return self._one("SELECT * FROM checks WHERE post = ? ORDER BY id DESC LIMIT 1", post)
+
+    def baselines(self, command: str, limit: int = 2) -> list[dict[str, Any]]:
+        """Return the latest checks of the integration branch alone with `command`, newest first."""
+        return self._all(
+            "SELECT * FROM checks WHERE post IS NULL AND command = ? ORDER BY id DESC LIMIT ?", command, limit
+        )
+
+    def baseline(self, base: str, command: str) -> dict[str, Any] | None:
+        """Return the check of the integration branch at commit `base` with `command`."""
+        return self._one(
+            "SELECT * FROM checks WHERE post IS NULL AND base = ? AND command = ? ORDER BY id DESC LIMIT 1",
+            base,
+            command,
+        )
+
+    def undecided(self) -> list[dict[str, Any]]:
+        """Return the visible conclusions that wait for a decision, oldest first."""
+        return self._all(
+            "SELECT * FROM posts WHERE type = 'conclusion' AND verdict IN ('', 'contested') AND state = 'visible'"
+            " ORDER BY id"
+        )
 
     # The meters.
 

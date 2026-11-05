@@ -20,6 +20,7 @@ from f9_swarm.config import Config
 from f9_swarm.log import logger
 from f9_swarm.swarm.board import Board
 from f9_swarm.swarm.branches import integration_tree
+from f9_swarm.swarm.checks import facts, integration_line
 from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.crew import Crew
 from f9_swarm.swarm.roles import DeskModels
@@ -287,9 +288,12 @@ class AdminTools:
 
     def _inbox(self) -> str:
         lines = []
-        for item in self.client.get("/api/inbox", tier="admin"):
-            about = f" (post #{item['post']})" if item["post"] else ""
-            lines.append(f"[{item['id']}] stakes {item['stakes']} {item['kind']}: {item['subject']}{about}")
+        for item in self.client.get("/api/inbox", tier="admin", facts=1):
+            about = [f"post #{item['post']}"] if item["post"] else []
+            about += [item["check"]] if item.get("check") else []
+            about += ["READY"] if item.get("ready") else []
+            notes = f" ({'; '.join(about)})" if about else ""
+            lines.append(f"[{item['id']}] stakes {item['stakes']} {item['kind']}: {item['subject']}{notes}")
         return "\n".join(lines) or "Nothing waits."
 
     def _read_post(self, post: int) -> str:
@@ -500,6 +504,9 @@ def briefing(crew: Crew, items: int) -> str:
     if board.get("integration"):
         where = integration_tree(crew.directory)
         lines.insert(4, f"Accepted work: on the integration branch {board.get('integration')}, checked out in {where}.")
+        checked = integration_line(board, crew.config)
+        if checked is not None:
+            lines.insert(5, checked)
     note = board.get("clerk_note")
     if note:
         lines.append(f"\nThe Clerk's briefing:\n{note}")
@@ -514,14 +521,20 @@ def briefing(crew: Crew, items: int) -> str:
     waiting = board.inbox("admin")
     lines.append(f"\nWaiting for your decision: {len(waiting)} item(s), most important first.")
     for item in waiting[:items]:
-        lines.append(f"- [{item['id']}] stakes {item['stakes']} {item['kind']}: {item['subject']}")
         about = board.get_post(item["post"]) if item["post"] else None
+        known = facts(board, crew.directory, about) if about is not None and about["type"] == "conclusion" else None
+        ready = " (ready)" if known is not None and known["ready"] else ""
+        lines.append(f"- [{item['id']}] stakes {item['stakes']} {item['kind']}{ready}: {item['subject']}")
         if about is not None:
             excerpt = " ".join(about["body"].split())[:EXCERPT_CHARS]
             lines.append(f"  {_post_line(about)[2:]}: {excerpt}")
+            for line in known["lines"] if known is not None else []:
+                lines.append(f"  {line}")
             for reply in board.thread(about["thread"]):
                 if reply["type"] == "review" and reply["parent"] == about["id"]:
-                    lines.append(f"  #{reply['id']} {reply['review']} by {reply['author']}: {reply['title']}")
+                    reviewer = board.actor(reply["author"])
+                    on = f" on {reviewer['model']}" if reviewer is not None and reviewer["model"] else ""
+                    lines.append(f"  #{reply['id']} {reply['review']} by {reply['author']}{on}: {reply['title']}")
     if len(waiting) > items:
         lines.append(f"({len(waiting) - items} more wait; the inbox tool lists them.)")
     text = "\n".join(lines)

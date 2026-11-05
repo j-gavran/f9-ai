@@ -20,6 +20,13 @@ START = "x = 1\ny = 1\n"
 @pytest.fixture
 def team(config_file, tmp_path, monkeypatch):
     """Return a hub whose workers change files in a git repository, with its integration branch."""
+    hub = make_team(config_file, tmp_path, monkeypatch)
+    yield hub
+    hub.board.close()
+
+
+def make_team(config_file, tmp_path, monkeypatch):
+    """Return a hub whose workers change files in a git repository, with its integration branch."""
     roles = {**ROLES, "worker": {"mode": "write", "task_tokens": 100_000, "task_minutes": 30, "max_turns": 6}}
     hub = make_swarm(config_file, tmp_path, monkeypatch, roles, {"worker": ("m", 2), "reviewer": ("small", 1)})
     repo = tmp_path / "repo"
@@ -30,8 +37,7 @@ def team(config_file, tmp_path, monkeypatch):
     git(repo, "commit", "-q", "-m", "Start")
     hub.board.set("workdir", str(repo))
     hub.start_integration()
-    yield hub
-    hub.board.close()
+    return hub
 
 
 def repo_of(hub):
@@ -211,6 +217,7 @@ def test_a_worktree_lasts_as_long_as_its_task(team, monkeypatch):
     work = hub.board.get_task(task)
     assert not tree_of(hub.directory, work).exists()  # its work is on its branch
     # The review reads that work in a checkout of its own, gone when the review ends.
+    assert hub.checker.step()  # the hub's check of the work comes first
     review = next(t for t in hub.board.tasks() if t["kind"] == "review" and t["post"] == conclusion)
     hub.crew.schedule()
     reviewer = hub.board.get_task(review["id"])["assignee"]

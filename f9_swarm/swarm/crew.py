@@ -7,6 +7,7 @@ Plain code, no model: assignment by priority, budgets, loops and stalls are all 
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -17,7 +18,9 @@ from f9_swarm.agents.claude import ClaudeModel
 from f9_swarm.compute.hosts import LocalModel
 from f9_swarm.config import Config, check_effort
 from f9_swarm.swarm.board import Board, BoardError
+from f9_swarm.swarm.checks import hold
 from f9_swarm.swarm.ladder import Ladder
+from f9_swarm.swarm.lifecycle import scratch_of
 from f9_swarm.swarm.powers import Actor, Forbidden
 from f9_swarm.swarm.reputation import LEVELS, Reputation
 from f9_swarm.swarm.roles import NAME, RESERVED, CrewAgent, CrewModel, Role, slots, spec_of
@@ -617,32 +620,55 @@ class Crew:
                 subforum=question["subforum"],
             )  # fmt: skip
 
-    def revise(self, conclusion: int, challenge: int) -> bool:
-        """Give challenged conclusion `conclusion` back to its role, to fix or to defend, and return whether it went.
+    def revise(self, conclusion: int, why: str, summary: str) -> bool:
+        """Give conclusion `conclusion` back to its role, to fix or to defend, for `why`, a challenge of a reviewer
+        or the hub's check, and return whether it went; `summary` says why in a few words, for the log.
 
-        It goes back once: a challenged revision, a roll-up, and work that no hired agent can do go on up.
+        It goes back once: a revision, a roll-up, and work that no hired agent can do go on up.
         """
         post = self.board.get_post(conclusion)
         task = self.board.get_task(post["task"]) if post is not None and post["task"] else None
-        review = self.board.get_post(challenge)
-        if post is None or task is None or review is None or task["kind"] != "work":
+        if post is None or task is None or task["kind"] != "work":
             return False
         role = self.role_for(task)
         if role is None or not any(actor["role"] == role for actor in self.agents()):
             return False
         detail = (
-            f"{review['author']} challenged conclusion #{conclusion} of task #{task['id']} ({task['title']}) in "
-            f"#{challenge}: {review['title']}\n{review['body']}\n\nRead the conclusion and the challenge with board_read, "
-            "and check them. Fix the work and report done with the revised conclusion, or report holds with the "
-            "evidence that it is right as it is, or failed if it cannot be fixed."
+            f"Conclusion #{conclusion} of task #{task['id']} ({task['title']}) goes back to be fixed. {why}\n\n"
+            "Read the conclusion and its thread with board_read. Fix the work and report done with the revised "
+            "conclusion, or report holds with the evidence that it is right as it is, or failed if it cannot be fixed."
         )
         title = f"Fix #{conclusion}: {post['title']}"[: self.settings.title_chars]
         self.board.add_task(
             "hub", title, detail, role=role, priority=1, parent=task["id"], subforum=task["subforum"], kind="revise",
             post=conclusion,
         )  # fmt: skip
-        self.board.log("revise", "hub", post["author"], f"#{conclusion} goes back to be fixed: {review['title']}")
+        self.board.log("revise", "hub", post["author"], f"#{conclusion} goes back to be fixed: {summary}")
         return True
+
+    def forward(self, task: dict[str, Any], conclusion: int) -> None:
+        """Send conclusion `conclusion` of `task` on: to its review, else to the Admin, unless the lead of its
+        subforum rolls it up.
+        """
+        if self.ask_review(task, conclusion) or self.awaits_rollup(conclusion):
+            return
+        post = self.board.get_post(conclusion)
+        if post is not None:
+            self.board.raise_item(
+                "admin", "conclusion", f"{post['author']}: {post['title']}", stakes=2, post=conclusion
+            )
+
+    def drop_reviews(self, conclusion: int, reason: str, kinds: tuple[str, ...] = ("review", "opinion")) -> None:
+        """Cancel the tasks of `kinds` about conclusion `conclusion` that are not over, for `reason`: it was decided
+        or replaced, so they would judge what is judged already.
+        """
+        for task in self.board.tasks():
+            if (
+                task["post"] == conclusion
+                and task["kind"] in kinds
+                and task["status"] in ("open", "assigned", "working")
+            ):
+                self.cancel(task["id"], "hub", f"Task #{task['id']} is over: {reason}")
 
     def in_flight(self, kind: str) -> list[dict[str, Any]]:
         """Return the tasks of `kind` that are open or being worked on."""
@@ -761,6 +787,9 @@ class Crew:
         if not idle or self.board.get("phase") == "narrow":
             self.board.set("idle_since", "")
             self.board.set("idle_plans", "0")
+            for item in self.board.inbox("admin"):
+                if item["kind"] == "idle":  # it is over: the agents have work again
+                    self.board.resolve(item["id"], "The agents have work again.")
             return
         now = time.time()
         since = float(self.board.get("idle_since") or 0)
@@ -893,8 +922,11 @@ class Crew:
             model,
             str(self.config_file),
         ]
-        # The token goes in the environment, not on the command line, which other users can read.
-        env = {**os.environ, "F9_SWARM_TOKEN": self.board.token(agent)}
+        scratch = scratch_of(self.directory, task["id"])
+        scratch.mkdir(parents=True, exist_ok=True)
+        # The token goes in the environment, not on the command line, which other users can read. What the agent
+        # runs keeps its temporary files in the scratch directory of the task, which goes when the task ends.
+        env = {**os.environ, "F9_SWARM_TOKEN": self.board.token(agent), "TMPDIR": str(scratch)}
         self._processes[task["id"]] = subprocess.Popen(
             command, stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env, start_new_session=True
         )
@@ -902,8 +934,15 @@ class Crew:
     # Life signs.
 
     def check(self) -> None:
-        """Release the tasks whose process died without a report, or that showed no sign of life for too long."""
+        """Release the tasks whose process died without a report, or that showed no sign of life for too long, and
+        remove the scratch directories of the tasks that are over.
+        """
         now = time.time()
+        scratch = self.directory / "scratch"
+        for path in sorted(scratch.iterdir()) if scratch.is_dir() else []:
+            task = self.board.get_task(int(path.name[1:])) if path.name[1:].isdigit() else None
+            if task is None or task["status"] not in ("assigned", "working"):
+                shutil.rmtree(path, ignore_errors=True)
         for task_id, process in list(self._processes.items()):
             task = self.board.get_task(task_id)
             code = process.poll()
@@ -1257,8 +1296,8 @@ class Crew:
                 },
             )
             status = {"done": "review", "failed": "failed", "blocked": "open"}[outcome]
-            if outcome == "done" and not self.ask_review(task, post_id) and not self.awaits_rollup(post_id):
-                self.board.raise_item("admin", "conclusion", f"{actor.name}: {title}", stakes=2, post=post_id)
+            if outcome == "done" and not hold(self.board, self.directory, task, post_id):
+                self.forward(task, post_id)  # else the hub's first check of its work sends it on
         elif task["kind"] == "opinion":
             target = int(task["post"])
             local = self.ladder.local()
@@ -1289,7 +1328,8 @@ class Crew:
                 )
             elif outcome == "challenge":
                 self.board.update_post(target, verdict="contested")
-                if not self.revise(target, post_id):
+                why = f"{actor.name} challenged it in #{post_id}: {title}\n{body}\n\nCheck the challenge against the work."
+                if not self.revise(target, why, title):
                     self.escalate("contested", f"{actor.name} challenges #{target}: {title}", 3, target)
             elif outcome == "flag":
                 self.escalate("flagged", f"{actor.name} flags #{target} for a second opinion: {title}", 2, target)
@@ -1308,10 +1348,12 @@ class Crew:
                 fix = {"type": "conclusion", "title": title, "body": body, "refs": sorted({*refs, original})}
                 post_id = post(actor, {**fix, "task": task["id"], "subforum": task["subforum"]})
                 self.board.update_post(original, verdict="revised")
+                self.board.resolve_post(original, f"revised by #{post_id}")
+                self.drop_reviews(original, f"#{original} was revised by #{post_id}.")
                 self.reputation.apply("done", "hub", actor.name, f"Task #{task['id']} revised #{original}: {title}")
                 status = "review"
-                if not self.ask_review(task, post_id) and not self.awaits_rollup(post_id):
-                    self.board.raise_item("admin", "conclusion", f"{actor.name}: {title}", stakes=2, post=post_id)
+                if not hold(self.board, self.directory, task, post_id):
+                    self.forward(task, post_id)
             else:
                 # Defended or given up: the answer goes on the thread, and the challenge goes on up with it.
                 said = f"#{original} holds" if outcome == "holds" else f"Could not fix #{original}"

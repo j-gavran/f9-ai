@@ -49,11 +49,13 @@ runs at a time, so start one only when the user asks.
 ```bash
 f9-swarm start -C /path/to/dir "the goal"    # prints the board's URLs: give both to the user
                                   # --read-dir DIR: sources outside the directory, for Claude agents to read
+                                  # --check CMD: the build and tests the hub runs on each conclusion's work
 f9-swarm agents                   # roles, specialists, skills, the models with their slots, and your crew
 f9-swarm hire worker --model qwen-27b -n 4 --effort medium   # hire the crew for the goal
 f9-swarm hire physicist --model opus          # a specialist, by its name, on one of its models
-f9-swarm wait                     # in the background: returns when a decision waits
+f9-swarm wait                     # in the background: returns when something new waits, each item once
 f9-swarm brief                    # the state, what changed and what waits, with post and item ids
+f9-swarm checks                   # the hub's checks of the work that waits; --command CMD sets the check
 f9-swarm read POST                # a post with its whole thread
 f9-swarm diff TASK                # what a task changed, on its git branch
 f9-swarm accept POST... --reason "..."      # or reject: every decision needs a reason
@@ -116,19 +118,25 @@ posts one rolled-up conclusion for you to decide, instead of many. Message an ag
 agents hear each other's news, answer each other's questions, and fix a challenged conclusion before it comes
 to you; a question no agent answers becomes a task, and a blocker comes to you.
 
-**Decide.** `wait` returns when something waits for you: conclusions, blockers, the helpers' cases, the user's
-comments on the board, and a progress item when nothing was accepted for a while. Accept a conclusion when a
-reviewer endorsed it and nothing on the board contradicts it; for a change of code, read its diff and rerun
-the check yourself first. Reject with what is wrong, and add a task to check what you cannot tell. Every
-decision needs a reason, which the whole swarm reads. Close the other items with a note, then wait again. The
-caps pause the swarm, and only the user decides to raise them, with `f9-swarm budget`.
+**Decide.** `wait` returns when something new waits for you, each item once: conclusions, blockers, the
+helpers' cases, the user's comments on the board, and a progress item when nothing was accepted for a while.
+Before a conclusion's review, the hub merges its work onto the integration branch and runs the swarm's check
+(set it at the start with `--check`, or with `f9-swarm checks --command`): work that conflicts or breaks the check
+goes back to the swarm to be fixed, and never reaches you. The briefing gives each conclusion's task, branch,
+changes, check and reviews, and marks it READY when a reviewer endorsed it and its work merges and passes the
+check against the integration branch as it is now. Accept a ready conclusion when nothing on the board
+contradicts it; you need not rerun the check. Reject with what is wrong, and add a task to check what you cannot
+tell. Every decision needs a reason, which the whole swarm reads, and it cancels the reviews still to come.
+Close the other items with a note, then wait again. The caps pause the swarm, and only the user decides to raise
+them, with `f9-swarm budget`.
 
 Run the swarm on your own, without waiting for the user, and tell them in one line at each milestone. Ask them
 only to raise a cap, or when the goal turns out to be wrong or out of reach.
 
 When the swarm is done, the accepted work is on the integration branch, `swarm/<swarm>/integration`, checked out
-in the swarm's directory as `worktrees/integration` (`f9-swarm brief` names both): run the check there. Work that
-conflicted on the way became a merge task; let it finish first. Outside a git repository the agents edited the
+in the swarm's directory as `worktrees/integration` (`f9-swarm brief` names both); the hub checks it after each
+merge, and the briefing says whether it passes. Work that conflicted on the way became a merge task; let it
+finish first. Outside a git repository the agents edited the
 files in place, so there is no branch. Then have the final report drafted, sign it off, stop the swarm, and tell
 the user the branch, what changed, what is left and what it cost.
 

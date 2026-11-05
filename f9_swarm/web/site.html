@@ -117,6 +117,8 @@ th { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: v
 .error { color: var(--bad); }
 .chip { display: inline-block; padding: 0 8px; border-radius: 999px; font-size: 11px; font-weight: 650; background: var(--faint);
   color: var(--muted); margin-left: 4px; white-space: nowrap; }
+.chip.ok { background: var(--ok); color: #fff; } .chip.bad { background: var(--bad); color: #fff; }
+.check { margin-top: 4px; } .check.ok { color: var(--ok); } .check.bad { color: var(--bad); }
 .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; background: var(--muted); flex: none; }
 .s-working, .s-assigned { background: var(--accent); } .s-open { background: var(--line); border: 1px solid var(--muted); }
 .s-review { background: var(--orange); } .s-done { background: var(--ok); } .s-failed { background: var(--bad); } .s-cancelled { background: var(--muted); }
@@ -507,10 +509,12 @@ function renderPost(post, highlight) {
   const refs = (post.refs || []).map((id) => `<a href="#/p/${id}">#${id}</a>`).join(" ");
   const disputes = (post.disputes || []).map((id) => `<a href="#/p/${id}">#${id}</a>`).join(" ");
   const extra = [refs ? `cites ${refs}` : "", disputes ? `disputes ${disputes}` : "", post.task ? `task #${post.task}` : "", post.state === "pending" ? "waits for approval" : ""].filter(Boolean).join(" &middot; ");
+  const passed = /^(merges|is on the integration)/.test(post.check || "") && !/fails|ran out/.test(post.check || "");
+  const check = post.check ? `<div class="meta check ${passed ? "ok" : "bad"}">The hub's check: it ${esc(post.check)}.</div>` : "";
   return `<div class="post ${post.state === "pending" ? "pending" : ""}" id="post-${post.id}">${badge(post)}${verdict(post)}
     <span class="title">${inline(post.title)}</span>
     <div class="meta">#${post.id} by ${who(post.author)} ${ago(post.created)}${votes(post)}${extra ? " &middot; " + extra : ""}${replyLink(post.id)}</div>
-    ${post.body ? `<div class="body md">${markdown(post.body)}</div>` : ""}</div>`;
+    ${post.body ? `<div class="body md">${markdown(post.body)}</div>` : ""}${check}</div>`;
 }
 
 async function viewThread(id, highlight) {
@@ -645,10 +649,10 @@ async function viewLog(kind) {
 }
 
 async function viewInbox() {
-  const [items, admin] = await Promise.all([api("/api/inbox"), api("/api/admin")]);
+  const [items, admin] = await Promise.all([api("/api/inbox", {facts: 1}), api("/api/admin")]);
   const STAKES = {3: "urgent", 2: "important", 1: "routine"};
   const rows = items.map((item) => `<div class="card stakes-${item.stakes}"><div class="feed-item" style="border:0;padding:0">
-      <div><span class="chip" style="margin-left:0">${esc(item.kind)}</span><span class="chip">${STAKES[item.stakes] || esc(item.stakes)}</span>${item.tier !== "admin" ? `<span class="chip">for ${esc(item.tier)}</span>` : ""}</div>
+      <div><span class="chip" style="margin-left:0">${esc(item.kind)}</span><span class="chip">${STAKES[item.stakes] || esc(item.stakes)}</span>${item.tier !== "admin" ? `<span class="chip">for ${esc(item.tier)}</span>` : ""}${item.ready ? '<span class="chip ok">ready</span>' : item.check ? `<span class="chip ${/fails|conflicts/.test(item.check) ? "bad" : ""}">${esc(item.check)}</span>` : ""}</div>
       <div class="when">${ago(item.created)}</div>
       <div class="text">${linkify(item.subject)}${item.post ? ` <a href="#/p/${item.post}">open #${item.post}</a>` : ""}</div></div></div>`).join("");
   const last = admin.last_wake;

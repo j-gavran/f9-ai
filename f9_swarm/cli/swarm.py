@@ -58,6 +58,11 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
         help="a directory Claude agents may read besides the working directory, such as the sources of the work; "
         "repeat it for more (local agents read anywhere)",
     )
+    start.add_argument(
+        "--check",
+        help="a shell command that checks the work of each conclusion, merged onto the integration branch, such as "
+        "its build and tests; the hub runs it before the conclusion goes to review (default: swarm.check)",
+    )
 
     stop = commands.add_parser("stop", parents=[which], help="stop the swarm, its servers, and archive its board")
     stop.add_argument("--reason", default="stopped by the Admin", help="why, for the moderation log")
@@ -117,13 +122,20 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     vote.add_argument("post", type=int)
     vote.add_argument("value", choices=["up", "down"])
     commands.add_parser("leaderboard", parents=[which], help="rank the agents by score, with their votes and work")
-    commands.add_parser("inbox", parents=[which], help="show what waits for the Admin")
+    commands.add_parser("inbox", parents=[which], help="show what waits for the Admin, and which are ready")
+    checks = commands.add_parser(
+        "checks", parents=[which], help="show the hub's checks of the work that waits for a decision"
+    )
+    checks.add_argument(
+        "--command", dest="check_command", help="set the swarm's check command; an empty one turns the check off"
+    )
     commands.add_parser("brief", parents=[which], help="show the Admin's briefing, as its next wake would read it")
     close = commands.add_parser("close", parents=[which], help="close an item of the Admin's inbox")
     close.add_argument("item", type=int)
     close.add_argument("--note", required=True, help="what was done about it, for the record")
-    wait = commands.add_parser("wait", parents=[which], help="wait until something waits for the Admin")
+    wait = commands.add_parser("wait", parents=[which], help="wait until something new waits for the Admin")
     wait.add_argument("--timeout", type=float, default=3600, help="seconds to wait at most (default 3600)")
+    wait.add_argument("--all", action="store_true", help="return every open item, also those returned before")
 
     for verdict in ("accept", "reject"):
         decide = commands.add_parser(verdict, parents=[which], help=f"{verdict} conclusions, with a reason")
@@ -240,8 +252,9 @@ def start(args: argparse.Namespace, config: Config, config_file: Path) -> int:
     # A Claude Code session that starts a swarm is its Admin; Claude Code marks the commands it runs.
     admin = args.admin or ("manual" if os.environ.get("CLAUDECODE") == "1" else config.swarm.admin_mode)
     directory = lifecycle.create(
-        config.swarm, args.goal, workdir, budget_usd, gpu_hours, config.files, admin, args.claude_only, read_dirs
-    )
+        config.swarm, args.goal, workdir, budget_usd, gpu_hours, config.files, admin, args.claude_only, read_dirs,
+        args.check,
+    )  # fmt: skip
     lifecycle.start_hub(directory, config_file)
     lifecycle.set_current(config.swarm, directory)
     client = HubClient.admin(directory)
@@ -419,16 +432,21 @@ def act(args: argparse.Namespace, config: Config, directory: Path) -> int:
                 f"cited {agent['cited']}, {agent['accepted']} accepted"
             )
     elif command == "inbox":
-        for item in client.get("/api/inbox", tier="admin"):
-            about = f" (post #{item['post']})" if item["post"] else ""
-            _print(f"[{item['id']}] stakes {item['stakes']} {item['kind']:<10} {item['subject']}{about}")
+        for item in client.get("/api/inbox", tier="admin", facts=1):
+            _print(_item_line(item))
+    elif command == "checks":
+        if args.check_command is not None:
+            found = client.post("/api/checks", {"command": args.check_command})
+        else:
+            found = client.get("/api/checks")
+        _print_checks(found)
     elif command == "brief":
         _print(client.get("/api/admin")["briefing"])
     elif command == "close":
         answer = client.post(f"/api/inbox/{args.item}/close", {"note": args.note})
         _print(f"Closed item {args.item}." if answer["was_open"] else f"Item {args.item} was closed already.")
     elif command == "wait":
-        return wait(client, args.timeout)
+        return wait(client, directory, args.timeout, args.all)
     elif command in ("accept", "reject"):
         verdict = "accepted" if command == "accept" else "rejected"
         decisions = client.post("/api/decide", {"posts": args.posts, "verdict": verdict, "reason": args.reason})[
@@ -479,17 +497,57 @@ def show_diff(client: HubClient, directory: Path, task_id: int) -> int:
     return 0
 
 
-def wait(client: HubClient, timeout: float) -> int:
-    """Wait until the Admin's inbox has items and print them, or return 3 when `timeout` passes first."""
+def _item_line(item: dict[str, Any]) -> str:
+    """Return an item of the Admin's inbox in a line: for a conclusion, what the hub's check found, and whether it
+    is ready to decide.
+    """
+    about = []
+    if item["post"]:
+        about.append(f"post #{item['post']}")
+    if item.get("check"):
+        about.append(item["check"])
+    if item.get("ready"):
+        about.append("READY")
+    notes = f" ({'; '.join(about)})" if about else ""
+    return f"[{item['id']}] stakes {item['stakes']} {item['kind']:<10} {item['subject']}{notes}"
+
+
+def _print_checks(found: dict[str, Any]) -> None:
+    """Print the check command, the check of the integration branch, and the work that waits for a decision."""
+    if found["command"]:
+        _print(f"Check: `{found['command']}`")
+    else:
+        _print("Check: none; the hub test-merges the work only. Set one with `f9-swarm checks --command CMD`.")
+    latest = found["integration"]
+    if latest is not None:
+        warnings = f", {latest['warnings']} warnings" if latest["warnings"] is not None else ""
+        _print(f"The integration branch at {latest['base'][:10]}: {latest['status']}{warnings}")
+    for conclusion in found["conclusions"]:
+        state = "READY" if conclusion["ready"] else conclusion["check"]
+        _print(f"#{conclusion['post']:<5} {state:<17} {conclusion['author']}: {conclusion['title']}")
+        if conclusion["text"]:
+            _print(f"       {conclusion['text']}")
+
+
+def wait(client: HubClient, directory: Path, timeout: float, every: bool = False) -> int:
+    """Wait until the Admin's inbox has items it did not return before, print them, and remember them; or return 3
+    when `timeout` passes first. With `every`, print every open item.
+    """
+    cursor = directory / "wait.cursor"  # the last item it returned
+    try:
+        seen = 0 if every else int(cursor.read_text())
+    except (OSError, ValueError):
+        seen = 0
     deadline = time.monotonic() + timeout
     while True:
-        items = client.get("/api/inbox", tier="admin")
+        items = [item for item in client.get("/api/inbox", tier="admin") if item["id"] > seen]
         if items:
-            for item in items:
-                about = f" (post #{item['post']})" if item["post"] else ""
-                _print(f"[{item['id']}] stakes {item['stakes']} {item['kind']:<10} {item['subject']}{about}")
+            for item in client.get("/api/inbox", tier="admin", facts=1):
+                if item["id"] > seen:
+                    _print(_item_line(item))
+            cursor.write_text(str(max(seen, *(item["id"] for item in items))))
             return 0
         if time.monotonic() >= deadline:
-            _print("Nothing waits for the Admin.")
+            _print("Nothing new waits for the Admin; `f9-swarm inbox` lists what waits.")
             return 3
         time.sleep(min(WAIT_POLL, max(0.0, deadline - time.monotonic())))

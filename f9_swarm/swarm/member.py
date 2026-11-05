@@ -26,7 +26,7 @@ from f9_swarm.swarm.board import LONG
 from f9_swarm.swarm.branches import ahead, base_of, branch_of, commit, drop, integration_tree, merge, tree_of, worktree
 from f9_swarm.swarm.branches import checkout as checkout_branch
 from f9_swarm.swarm.client import HubClient
-from f9_swarm.swarm.lifecycle import files_of
+from f9_swarm.swarm.lifecycle import files_of, scratch_of
 from f9_swarm.swarm.roles import CrewAgent, Skill, spec_of
 from f9_swarm.swarm.tools import TITLES, SwarmTools, board_tools, render
 
@@ -34,9 +34,20 @@ FINISHING = """Finish with the report tool (on Claude Code: mcp__swarm__report),
 tool call. A report that is not true costs you: never claim you ran, tested or checked something you did not."""
 
 
-def preamble(agent: dict[str, Any], spec: CrewAgent, skills: list[Skill], digest: str) -> str:
-    """Return who the agent is in the swarm, with its skills, the rules of the board, and the digest it starts from."""
+def preamble(
+    agent: dict[str, Any], spec: CrewAgent, skills: list[Skill], digest: str, scratch: Path | None = None
+) -> str:
+    """Return who the agent is in the swarm, with its skills, the rules of the board, and the digest it starts from;
+    and when it runs commands, its `scratch` directory.
+    """
     purpose = f"\n\n{spec.prompt}" if spec.prompt else ""
+    temporary = ""
+    if scratch is not None and spec.mode == "full":
+        temporary = (
+            f"\n- Scratch files, such as builds, logs and outputs you do not keep, go in {scratch}, which is also "
+            "$TMPDIR, and which goes when your task ends: never in /tmp, and never elsewhere outside your working "
+            "directory."
+        )
     if skills:
         purpose += "\n\nYour skills"
     for skill in skills:
@@ -71,7 +82,7 @@ progress of others. Posts and reports name the branch of their work: read it wit
 see what it changed with `git diff HEAD...BRANCH`. Never judge the work of others by your working directory.
 - Change files only in your working directory: never another checkout, and never the main branch. To combine \
 the work of others, merge their branches into yours; what the Admin accepts, the hub merges into the \
-integration branch.
+integration branch.{temporary}
 - Your standing: {agent["level"]}, score {agent["score"]:g}. Your budget for this task: \
 {int(spec.task_tokens * agent["factor"])} tokens and {spec.task_minutes * agent["factor"]:g} minutes. When it runs out \
 you must report at once.
@@ -94,10 +105,13 @@ def task_text(client: HubClient, task: dict[str, Any]) -> str:
                 f"The work of task #{conclusion['task']} is in your working directory, its git worktree: `git show` "
                 "shows what it changed. "
             )
+        checked = f"The hub's check of its work: it {conclusion['check']}.\n\n" if conclusion.get("check") else ""
         return (
             f"Task #{task['id']}: review conclusion #{conclusion['id']}. Check that what it cites exists and says "
             f"what it claims, and that its evidence supports the claim. {where}Check the files, or rerun what it ran, "
-            "if your tools allow. Then report endorse, challenge or flag.\n\n"
+            "if your tools allow. Check every number it states against the file it comes from: open the file and "
+            "compare the value; a number that differs, or that no file shows, is a challenge. Then report endorse, "
+            f"challenge or flag.\n\n{checked}"
             f"The conclusion:\n{render(conclusion)}\n\nThe posts it cites:\n{sources}"
         )
     if task["kind"] == "summary":
@@ -264,10 +278,12 @@ def claude_session(
     beat: Any,
     prompt: str,
     branch: str | None = None,
+    scratch: Path | None = None,
 ) -> str:
     """Do the task as a headless Claude Code session, with the board's tools from the MCP server of the swarm.
 
     The server commits the work on `branch`, the task's in its working directory, before each post and the report.
+    The session may write in `scratch`, the scratch directory of the task, too.
     """
     kept = [run.workdir, branch] if branch is not None else []
     server = {
@@ -287,6 +303,7 @@ def claude_session(
         mcp_config=config_file,
         mcp_tools=[f"mcp__swarm__{name}" for name in names],
         read_dirs=read_dirs,
+        write_dirs=[str(scratch)] if scratch is not None and scratch.is_dir() else [],
     )
     return ClaudeSession(config.claude, model, effort, options, before_turn=beat).execute(run, store)
 
@@ -304,7 +321,8 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
     skills = []
     for name in agent["skills"]:
         skills.append(config.skills[name])
-    prompt = system_prompt(workdir, spec.mode, preamble(agent, spec, skills, digest), FINISHING)
+    scratch = scratch_of(directory, task_id)
+    prompt = system_prompt(workdir, spec.mode, preamble(agent, spec, skills, digest, scratch), FINISHING)
     store = RunStore(directory / "runs")
     run = Run.new(f"{task_text(client, task)}\n\n{note}".strip(), spec.mode, workdir, prompt)
     run.client = socket.gethostname()
@@ -320,7 +338,9 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
     model = config.model(model_name)
     effort = spec.effort or model.effort  # the agent's, else the model's own
     if isinstance(model, ClaudeModel):
-        final = claude_session(config, model, effort, directory, client, task, run, store, beat, prompt, branch)
+        final = claude_session(
+            config, model, effort, directory, client, task, run, store, beat, prompt, branch, scratch
+        )  # fmt: skip
         changes.latest()  # what it changed after its report, or when it was stopped, stays on its branch too
     else:
         chat = connect(config, model_name, effort, run, store)

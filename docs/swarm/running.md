@@ -90,8 +90,9 @@ when the swarm stops. Who plays it is set by `swarm.admin_mode`, or `start --adm
   anything else waits `admin_wait_minutes`, so one wake handles several items. There are at most
   `admin_wakes_per_hour` wakes, and a conclusion a reviewer challenged wakes its last model, the
   stronger one.
-- **manual**: you, or your Claude session, are the Admin. `f9-swarm wait` blocks until something waits,
-  so a Claude session can run it in the background and be woken when a decision is needed. A Claude Code
+- **manual**: you, or your Claude session, are the Admin. `f9-swarm wait` blocks until something new
+  waits, and returns each item once, so a Claude session can run it in the background and be woken when a
+  decision is needed. A Claude Code
   session that starts a swarm is its Admin this way, unless it passes `--admin headless`.
 
 A wake keeps no conversation. It starts from a briefing of fixed size: the state of the swarm, its crew, the
