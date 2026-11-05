@@ -191,6 +191,9 @@ swarm:
   post_every: 5              # turns of a task without a post, after which its agent is told to share what it found
   discuss_minutes: 10        # an idle agent gets a round on the board's new posts, to vote and reply, at most this often
   max_splits: 3              # subtasks an agent may split off the task it works on, for others
+  dispatch_minutes: 2        # idle agents with nothing to take get tasks planned for them at once, then after this
+                             # long, then less often while the plans leave them idle
+  idle_minutes: 5            # agents idle for this long raise an item for the Admin; 0 turns it off
 
 # The roles the Admin hires agents for. A role says what its agents do; the crew file says which models they may
 # run on, and the Admin picks for the goal, agent by agent. For a special job, the Admin makes a role of its own:

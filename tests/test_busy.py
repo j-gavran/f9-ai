@@ -1,0 +1,124 @@
+import time
+
+import pytest
+from test_crew import ROLES, STAFF, add_task, make_swarm
+
+from f9_swarm.swarm.powers import Actor
+
+ADMIN = Actor("admin", "admin")
+
+
+@pytest.fixture
+def staffed(config_file, tmp_path, monkeypatch):
+    """Return a hub with three workers on Claude, whose slots are never short, and a dispatcher."""
+    roster = {"worker": ("claude", 3), "dispatcher": ("small", 1)}
+    hub = make_swarm(config_file, tmp_path, monkeypatch, {**ROLES, **STAFF}, roster)
+    yield hub
+    hub.board.close()
+
+
+def plans(hub):
+    return [task for task in hub.board.tasks() if task["kind"] == "dispatch"]
+
+
+def plan_done(hub, plan):
+    """Have the dispatcher finish its plan `plan` without creating a task."""
+    hub.crew.schedule()
+    dispatcher = Actor(hub.board.get_task(plan["id"])["assignee"], "staff")
+    hub.crew.report(dispatcher, {"task": plan["id"], "outcome": "done", "body": "Nothing to plan."}, hub.post)
+
+
+def test_idle_agents_get_tasks_planned_while_others_work(staffed):
+    task = add_task(staffed, "Find where the loss becomes NaN")
+    assert staffed.crew.schedule() == [task]
+    busy = staffed.board.get_task(task)["assignee"]
+    idle = [f"worker-{n} (worker)" for n in (1, 2, 3) if f"worker-{n}" != busy]
+    [plan] = plans(staffed)  # one task in flight does not keep the other two workers busy
+    assert (plan["title"], plan["role"], plan["priority"]) == ("Plan tasks for the idle agents", "dispatcher", 1)
+    assert plan["detail"].startswith(f"These agents have nothing to do: {', '.join(idle)}. Plan at least one")
+    staffed.crew.schedule()
+    assert len(plans(staffed)) == 1  # one plan at a time
+
+
+def test_no_plan_while_open_tasks_wait_for_the_idle_agents(staffed):
+    for title in ("One", "Two", "Three"):
+        add_task(staffed, title)
+    staffed.crew.keep_busy()  # between two rounds: the next one gives the open tasks to the idle workers
+    assert plans(staffed) == [] and staffed.crew.unoccupied() == []
+
+
+def test_planning_backs_off_while_its_plans_leave_agents_idle(staffed):
+    staffed.crew.schedule()
+    [first] = plans(staffed)
+    plan_done(staffed, first)
+    staffed.crew.schedule()
+    assert len(plans(staffed)) == 1  # the next plan only after swarm.dispatch_minutes
+    minutes = staffed.settings.dispatch_minutes
+    staffed.board.set("last_dispatch", str(time.time() - minutes * 60 - 1))
+    staffed.crew.schedule()
+    assert len(plans(staffed)) == 1  # its plan left them idle: twice as long now
+    staffed.board.set("last_dispatch", str(time.time() - 2 * minutes * 60 - 1))
+    staffed.crew.schedule()
+    second = plans(staffed)[-1]
+    assert len(plans(staffed)) == 2
+    plan_done(staffed, second)
+    staffed.board.set("last_dispatch", str(time.time() - 2 * minutes * 60 - 1))
+    staffed.crew.schedule()
+    assert len(plans(staffed)) == 2  # four times as long
+    add_task(staffed, "Work at last")
+    for title in ("More", "And more"):
+        add_task(staffed, title)
+    staffed.crew.schedule()
+    assert staffed.board.get("idle_plans") == "0"  # everyone busy: the next idle agent gets a plan at once
+
+
+def test_agents_idle_for_long_come_to_the_admin(staffed):
+    staffed.crew.schedule()
+    assert [item for item in staffed.board.inbox("admin") if item["kind"] == "idle"] == []
+    staffed.board.set("idle_since", str(time.time() - staffed.settings.idle_minutes * 60 - 1))
+    staffed.crew.schedule()
+    [item] = [item for item in staffed.board.inbox("admin") if item["kind"] == "idle"]
+    assert item["subject"].startswith("3 agents have had nothing to do for 5 minutes: worker-1 (worker), worker-2")
+    assert item["stakes"] == 2
+    staffed.board.set("idle_since", str(time.time() - staffed.settings.idle_minutes * 60 - 1))
+    staffed.crew.schedule()
+    assert len([item for item in staffed.board.inbox("admin") if item["kind"] == "idle"]) == 1  # one at a time
+
+
+def test_the_narrow_phase_plans_nothing_for_idle_agents(staffed):
+    staffed.board.set("phase", "narrow")
+    staffed.crew.schedule()
+    assert plans(staffed) == []
+
+
+def test_agents_without_a_free_slot_are_not_idle(config_file, tmp_path, monkeypatch):
+    hub = make_swarm(config_file, tmp_path, monkeypatch, {**ROLES, **STAFF}, {"worker": ("small", 2)})
+    try:
+        hub.crew.hire("admin", "dispatcher", "claude")
+        add_task(hub, "One")
+        hub.crew.schedule()  # the one slot of small is taken: the other worker could not start a task anyway
+        assert plans(hub) == []
+    finally:
+        hub.board.close()
+
+
+def test_a_working_agent_hears_that_agents_of_its_role_are_idle(staffed):
+    task = add_task(staffed, "Fix the three bugs")
+    staffed.crew.schedule()
+    agent = Actor(staffed.board.get_task(task)["assignee"], "member")
+
+    def hints(turns):
+        news = staffed.crew.heartbeat(agent, {"task": task, "turns": turns})["messages"]
+        return [line for line in news if "nothing to do" in line]
+
+    assert hints(1) == []  # it reads its task first
+    assert hints(3) == [
+        "[hub] 2 agents of your role have nothing to do: hand parts of your task to others with split_task, each "
+        "small with one goal, and go on with your own part."
+    ]
+    assert hints(4) == [] and hints(12) == []
+    assert len(hints(13)) == 1  # again after SPLIT_EVERY turns
+    staffed.settings.max_splits = 1
+    staffed.add_task(agent, {"title": "Fix is_leap", "role": "worker", "parent": task})  # for one of the two
+    staffed.board.set(f"split_hint:{task}", "0")
+    assert hints(30) == []  # split as far as it may, though one agent of its role stays idle

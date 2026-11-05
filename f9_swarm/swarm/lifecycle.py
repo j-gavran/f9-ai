@@ -57,6 +57,8 @@ class SwarmConfig:
     post_every: int = 5  # turns of a task without a post after which its agent is told to share what it found
     discuss_minutes: float = 10.0  # an idle agent gets a round on the board's new posts at most this often
     max_splits: int = 3  # subtasks an agent may split off the task it works on
+    dispatch_minutes: float = 2.0  # idle agents with nothing to take get tasks planned for them after this long
+    idle_minutes: float = 5.0  # agents idle for this long raise an item for the Admin; 0 turns it off
 
     def __post_init__(self) -> None:
         if not isinstance(self.skip_hosts, list):
@@ -89,6 +91,12 @@ class SwarmConfig:
         if self.post_every < 0 or self.discuss_minutes < 0 or self.max_splits < 0:
             raise ValueError(
                 "swarm.post_every, discuss_minutes and max_splits must be 0, which turns them off, or more."
+            )
+        self.dispatch_minutes = float(self.dispatch_minutes)
+        self.idle_minutes = float(self.idle_minutes)
+        if self.dispatch_minutes <= 0 or self.idle_minutes < 0:
+            raise ValueError(
+                "swarm.dispatch_minutes must be positive, and idle_minutes 0, which turns it off, or more."
             )
         self.stall_hours = float(self.stall_hours)
         if self.helper_wait_minutes <= 0 or self.stall_hours <= 0:

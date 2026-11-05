@@ -480,11 +480,11 @@ def test_a_member_does_its_task_end_to_end(swarm, monkeypatch):
 
 
 def test_the_dispatcher_proposes_tasks_when_the_queue_runs_dry(staffed):
+    staffed.crew.schedule()  # nothing to start: the idle workers get tasks planned, from the next round
     started = staffed.crew.schedule()
     dispatch = [task for task in staffed.board.tasks() if task["kind"] == "dispatch"]
-    assert [(task["title"], task["role"]) for task in dispatch] == [
-        ("Propose the next tasks toward the goal", "dispatcher")
-    ]
+    assert [(task["title"], task["role"]) for task in dispatch] == [("Plan tasks for the idle agents", "dispatcher")]
+    assert dispatch[0]["detail"].startswith("These agents have nothing to do: worker-1 (worker), worker-2 (worker).")
     assert started == [dispatch[0]["id"]]
     staffed.crew.schedule()
     assert len([task for task in staffed.board.tasks() if task["kind"] == "dispatch"]) == 1  # one at a time
