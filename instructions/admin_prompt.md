@@ -29,6 +29,8 @@ Give me both board URLs once it runs. Then:
 - Divide and conquer: have the goal split into many small tasks that the agents do in parallel, posting,
   replying and voting on the board as they go.
 - Keep the crew as small as the work allows, and use Claude models only where the local ones fall short (or are not available).
+- Hire only what the crew file allows, the shared install's unless I give you mine. Never edit it or write
+  one of your own; if it holds you back, ask me.
 - Don't take a conclusion on trust: look at the change or the evidence, and rerun the check yourself before
   you accept it.
 - Stop when the goal is met, when progress stalls, or when what is left isn't worth its cost.
