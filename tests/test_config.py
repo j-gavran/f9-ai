@@ -200,6 +200,7 @@ def test_other_swarm_files_replace_those_of_the_config_and_a_bad_one_names_itsel
         ({"agent": {"models": ["claude"]}}, "agent.models names claude, which is not a local chat model"),
         ({"swarm": {"admin_mode": "auto"}}, "swarm.admin_mode 'auto' is not one of headless, manual"),
         ({"swarm": {"admin_wakes_per_hour": 0}}, "admin_wakes_per_hour and admin_items must be positive"),
+        ({"swarm": {"body_chars": 3000, "admin_body_chars": 2000}}, "admin_body_chars must be at least body_chars"),
         ({"tools": {"guard": "yes"}}, "tools.guard"),
         ({"hosts": []}, "non-empty list"),
         ({"hosts": [{"name": "a"}]}, r"Invalid hosts\[0\]"),

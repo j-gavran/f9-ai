@@ -102,7 +102,8 @@ class Hub:
         self.config = config
         self.settings = config.swarm
         self.directory = directory
-        self.board = Board(directory / "swarm.db", self.settings.title_chars, self.settings.body_chars)
+        settings = self.settings
+        self.board = Board(directory / "swarm.db", settings.title_chars, settings.body_chars, settings.admin_body_chars)
         self.powers: PowersConfig = config.powers
         self.lease = self.settings.make_lease()
         self.swarm = directory.name
@@ -538,8 +539,8 @@ class Hub:
         """Replace the Admin's notes for its next wake."""
         if actor.rank != "admin":
             raise Forbidden("Only the Admin keeps notes.")
-        if len(text) > self.settings.body_chars:
-            raise BoardError(f"The notes have {len(text)} characters, the limit is {self.settings.body_chars}.")
+        if len(text) > self.settings.admin_body_chars:
+            raise BoardError(f"The notes have {len(text)} characters, the limit is {self.settings.admin_body_chars}.")
         self.board.set("admin_notes", text.strip())
 
     def add_comments(self, actor: Actor, data: dict[str, Any]) -> list[dict[str, Any]]:

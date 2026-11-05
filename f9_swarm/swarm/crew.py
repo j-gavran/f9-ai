@@ -1529,6 +1529,8 @@ class Crew:
         board = self.board
         sections = []
         goal = board.get("goal")
+        if len(goal) > self.settings.body_chars:  # the Admin's goal may be long: the digest keeps room for the rest
+            goal = f"{goal[: self.settings.body_chars]} ... (the whole goal: board_read #{board.get('goal_post')})"
         if goal:
             sections.append(f"Goal of the swarm: {goal}")
         if task["closes"]:

@@ -48,6 +48,15 @@ def test_posts_are_short_and_cite_real_posts(board):
     assert board.get_post(1)["title"] == "spaces collapse"
 
 
+def test_the_admin_may_post_more(tmp_path):
+    board = Board(tmp_path / "swarm.db", title_chars=40, body_chars=200, admin_body_chars=500)
+    assert board.post("admin", "guidance", "Read this", body="x" * 500)
+    with pytest.raises(BoardError, match="the limit is 500"):
+        board.post("admin", "guidance", "Too long", body="x" * 501)
+    with pytest.raises(BoardError, match="the limit is 200"):
+        board.post("worker-1", "finding", "t", body="x" * 201)  # the agents keep theirs
+
+
 def test_a_locked_thread_takes_no_replies(board):
     root = board.post("a", "question", "Why?")
     board.update_post(root, locked=1)
