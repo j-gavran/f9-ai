@@ -15,13 +15,14 @@ def test_repo_config_loads():
     served = {}
     for host in config.make_hosts():
         served[host.name] = list(host.servers)
-    assert served["pc18"] == ["gemma-26b", "qwen-embed"]
-    assert served["pc10"] == ["qwen-embed", "gemma-e4b"]  # the small models fit on the 8 GB cards
+    assert served["pc18"] == ["gemma-26b"]
+    assert served["pc10"] == ["qwen-9b", "gemma-e4b"]  # the small models of the 8 GB cards
     assert list(config.roles) == ["dispatcher", "inspector", "moderator", "clerk", "scribe", "lead", "worker"]
     assert (config.crew.admin.models, config.crew.helper.models) == (["opus", "fable"], ["haiku", "sonnet"])
     offers = [(offer.model, offer.effort, offer.agents) for offer in config.crew.models]
     assert offers == [
-        ("qwen-27b", None, None), ("gemma-31b", None, None), ("gemma-26b", None, None), ("gemma-e4b", None, None),
+        ("qwen-27b", None, None), ("gemma-31b", None, None), ("gemma-26b", None, None), ("qwen-9b", None, None),
+        ("gemma-e4b", None, None),
         ("haiku", "high", 1), ("opus", "high", 1),
     ]  # every local chat model, and one Haiku and one Opus agent  # fmt: skip
     model = config.model(config.agent.models[0])

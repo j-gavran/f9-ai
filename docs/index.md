@@ -32,8 +32,8 @@ them, and is growing into a swarm of agents that work toward one goal under a Cl
 and edits files, runs commands when you allow it, and prints a final report.
 
 - **Local models are free and private.** They run on the F9 GPU pcs, so code and data never leave the
-  group's network. Four models are configured: Qwen3.8-27B for work, Gemma 4 31B for reviews, the fast
-  Gemma 4 26B-A4B, and Qwen3-Embedding-0.6B for search.
+  group's network. Five models are configured: Qwen3.8-27B for work, Gemma 4 31B for reviews, the fast
+  Gemma 4 26B-A4B, and the small Qwen3.5-9B and Gemma 4 E4B on the 8 GB cards.
 - **Servers start only when needed.** A model's server starts on a pc whose GPU has room, and stops after
   ten minutes without use, or as soon as the pc's owner starts a job on the GPU.
 - **Claude models work too.** A task given to Haiku, Sonnet, Opus or Fable runs as a headless Claude Code
