@@ -197,7 +197,8 @@ def facts(board: Board, directory: Path, post: dict[str, Any]) -> dict[str, Any]
     if task is not None:
         by = f" by {task['assignee']}" if task["assignee"] else ""
         on = f" on {task['model']}" if task["model"] else ""
-        lines.append(f"task #{task['id']} ({task['kind']}){by}{on}")
+        closes = f"; it closes {', '.join(task['closes'])}" if task["closes"] else ""
+        lines.append(f"task #{task['id']} ({task['kind']}){by}{on}{closes}")
     base = current_base(board)
     workdir = Path(board.get("workdir")) if board.get("workdir") else None
     heads = heads_of(board, directory, post, work_branches(workdir, directory)) if workdir and base else []

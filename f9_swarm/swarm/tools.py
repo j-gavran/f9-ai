@@ -139,6 +139,11 @@ STAFF: dict[str, dict[str, tuple[str, dict[str, Any], list[str]]]] = {
                 "role": {"type": "string"},
                 "priority": {"type": "integer"},
                 "after": {"type": "array", "items": {"type": "integer"}, "description": "Tasks it waits for"},
+                "closes": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "The labels of the review comments it closes, such as EB1:M2",
+                },
             },
             ["title", "detail", "role"],
         ),
@@ -154,6 +159,11 @@ STAFF: dict[str, dict[str, tuple[str, dict[str, Any], list[str]]]] = {
                 "detail": {"type": "string", "description": "What done means and how to check it"},
                 "role": {"type": "string"},
                 "after": {"type": "array", "items": {"type": "integer"}, "description": "Tasks it waits for"},
+                "closes": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "The labels of the review comments it closes, by default those of your task",
+                },
             },
             ["title", "detail"],
         ),
@@ -373,10 +383,13 @@ class SwarmTools(Tools):
             )
         return "\n".join(lines) or "The leaderboard is empty."
 
-    def _split_task(self, title: str, detail: str, role: str = "", after: list[int] | None = None) -> str:
+    def _split_task(
+        self, title: str, detail: str, role: str = "", after: list[int] | None = None, closes: list[str] | None = None
+    ) -> str:
         data = {
             "title": title, "detail": detail, "role": role or self.task["role"], "priority": self.task["priority"],
             "parent": self.task["id"], "subforum": self.task.get("subforum", ""), "after": after or [],
+            "closes": closes or [],
         }  # fmt: skip
         return f"Created task #{self.client.post('/api/tasks', data)['id']}."
 
@@ -385,11 +398,18 @@ class SwarmTools(Tools):
         return f"Your appeal of event {event} is in."
 
     def _create_task(
-        self, title: str, detail: str, role: str, priority: int = 2, after: list[int] | None = None
+        self,
+        title: str,
+        detail: str,
+        role: str,
+        priority: int = 2,
+        after: list[int] | None = None,
+        closes: list[str] | None = None,
     ) -> str:
         data = {
             "title": title, "detail": detail, "role": role, "priority": priority, "parent": self.task["id"],
             "subforum": self.task.get("subforum", ""), "after": after or [],  # a lead's tasks stay in its subforum
+            "closes": closes or [],
         }  # fmt: skip
         return f"Created task #{self.client.post('/api/tasks', data)['id']}."
 

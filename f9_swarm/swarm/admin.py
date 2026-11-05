@@ -22,6 +22,7 @@ from f9_swarm.swarm.board import Board
 from f9_swarm.swarm.branches import integration_tree
 from f9_swarm.swarm.checks import facts, integration_line
 from f9_swarm.swarm.client import HubClient, HubError
+from f9_swarm.swarm.closures import summary
 from f9_swarm.swarm.crew import Crew
 from f9_swarm.swarm.roles import DeskModels
 
@@ -105,8 +106,13 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "search": ("Search the board for posts by their words.", {"query": {"type": "string"}}, ["query"]),
     "tasks": ("List the tasks with their state, role and agent.", {}, []),
     "accept": (
-        "Accept conclusions as established. The reason is posted on the board.",
-        {"posts": {"type": "array", "items": {"type": "integer"}}, "reason": {"type": "string"}},
+        "Accept conclusions as established. The reason is posted on the board. closes, when given, are the review "
+        "comments they close, instead of those of their tasks.",
+        {
+            "posts": {"type": "array", "items": {"type": "integer"}},
+            "reason": {"type": "string"},
+            "closes": {"type": "array", "items": {"type": "string"}, "description": "Comment labels, such as EB1:M2"},
+        },
         ["posts", "reason"],
     ),
     "reject": (
@@ -133,6 +139,11 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
                 "description": "Tasks whose results it builds on: it starts when they are over, with their results",
             },
             "subforum": {"type": "string", "description": "The subforum it belongs to, whose lead rolls it up"},
+            "closes": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "The labels of the review comments it closes, such as EB1:M2",
+            },
         },
         ["title", "detail"],
     ),
@@ -321,14 +332,17 @@ class AdminTools:
             )
         return "\n".join(lines) or "No tasks."
 
-    def _decide(self, posts: list[int], reason: str, verdict: str) -> str:
-        answer = self.client.post("/api/decide", {"posts": posts, "verdict": verdict, "reason": reason})
+    def _decide(self, posts: list[int], reason: str, verdict: str, closes: list[str] | None = None) -> str:
+        data: dict[str, Any] = {"posts": posts, "verdict": verdict, "reason": reason}
+        if closes is not None:
+            data["closes"] = closes
+        answer = self.client.post("/api/decide", data)
         return (
             f"{verdict.capitalize()}; the decisions are posts {', '.join(f'#{post}' for post in answer['decisions'])}."
         )
 
-    def _accept(self, posts: list[int], reason: str) -> str:
-        return self._decide(posts, reason, "accepted")
+    def _accept(self, posts: list[int], reason: str, closes: list[str] | None = None) -> str:
+        return self._decide(posts, reason, "accepted", closes)
 
     def _reject(self, posts: list[int], reason: str) -> str:
         return self._decide(posts, reason, "rejected")
@@ -346,10 +360,11 @@ class AdminTools:
         priority: int = 2,
         after: list[int] | None = None,
         subforum: str = "",
+        closes: list[str] | None = None,
     ) -> str:
         data = {
             "title": title, "detail": detail, "role": role, "to": agent, "priority": priority, "after": after or [],
-            "subforum": subforum,
+            "subforum": subforum, "closes": closes or [],
         }  # fmt: skip
         return f"Added task #{self.client.post('/api/tasks', data)['id']}."
 
@@ -507,6 +522,9 @@ def briefing(crew: Crew, items: int) -> str:
         checked = integration_line(board, crew.config)
         if checked is not None:
             lines.insert(5, checked)
+    comments = summary(board)
+    if comments is not None:
+        lines.insert(4, comments)
     deputy = [post for post in new_posts(board, float(board.get("admin_handled", "0"))) if post["type"] == "decision"]
     if deputy:
         lines.append("\nAccepted for you since your last wake, by the deputy; the helpers audit a sample:")

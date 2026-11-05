@@ -173,6 +173,26 @@ of it as a subforum item. A rejected roll-up opens the subforum again, and its l
 reason asks for; a new roll-up comes only once the team has concluded something new. A roll-up that failed or
 was cancelled opens it again too. The website lists the subforums, and shows each one's board at `#/f/NAME`.
 
+## Review comments
+
+For a goal such as answering the comments of a review, the hub keeps a ledger of which work closes which
+comment, and builds the closure table from it:
+
+1. Register the comments: `f9-swarm closures --file comments.txt`, with one `LABEL: text` per line, such as
+   `EB1:M2: Say which FF value enters the fit.` From then on, a label nobody registered is refused, as a typo
+   would be. Without a registry, labels are registered as they are used.
+2. Name the comments a task closes: `f9-swarm task ... --closes EB1:M2`, or `closes` in the `create_task` tool
+   of the dispatcher and the leads. A task split off another, and the fix of a challenged or failing
+   conclusion, close what their task closes. The agent of the task reads the text of its comments in its
+   digest, and says in its report how it closed them.
+3. When the Admin, or the deputy, accepts a conclusion of such a task, the hub records the comment, the
+   conclusion, who accepted it and the commit that merged its work into the integration branch. For a
+   roll-up, the comments of the work it brings. `f9-swarm accept ... --closes` names other comments, or none.
+
+`f9-swarm closures` prints the table: each comment closed, with the conclusions and commits that closed it; in
+progress, with its tasks; or open. The Admin's briefing counts them, the scribe's draft of the final report
+includes the table, and so does the report a stopping swarm leaves.
+
 ## The final report
 
 When the goal is met, the Admin asks the scribe for the final report (`f9-swarm report --draft`). The hub

@@ -15,6 +15,7 @@ from f9_swarm.swarm import lifecycle
 from f9_swarm.swarm.board import teamwork_text
 from f9_swarm.swarm.branches import diff_of
 from f9_swarm.swarm.client import HubClient, HubError
+from f9_swarm.swarm.closures import read_file
 from f9_swarm.swarm.lease import LeaseTaken, describe
 
 STOP_WAIT = 120.0  # seconds for the hub to stop the swarm's servers and exit
@@ -90,6 +91,7 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     task.add_argument("--to", help="assign it to this agent")
     task.add_argument("--after", help="tasks whose results it builds on, such as 3,4: it starts when they are over")
     task.add_argument("--subforum", default="", help="the subforum it belongs to, whose lead rolls its result up")
+    task.add_argument("--closes", default="", help="the review comments it closes, such as EB1:M2,EB1:M3")
 
     commands.add_parser("tasks", parents=[which], help="list the tasks of the swarm")
     commands.add_parser(
@@ -141,6 +143,16 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
         decide = commands.add_parser(verdict, parents=[which], help=f"{verdict} conclusions, with a reason")
         decide.add_argument("posts", type=int, nargs="+", help="the conclusions")
         decide.add_argument("--reason", required=True, help="why, logged on the board")
+        if verdict == "accept":
+            decide.add_argument(
+                "--closes", help="the review comments they close, instead of those of their tasks, such as EB1:M2"
+            )
+    closures = commands.add_parser(
+        "closures", parents=[which], help="show the review comments and how each was closed, as a Markdown table"
+    )
+    closures.add_argument("--file", help="register the comments of a file, one `LABEL: text` per line")
+    closures.add_argument("--add", help="register one comment by its label, such as EB1:M2, with --text")
+    closures.add_argument("--text", default="", help="the text of the comment of --add")
 
     subforum = commands.add_parser("subforum", parents=[which], help="open a subforum for a sub-goal, with a lead")
     subforum.add_argument("name", help="short: letters, digits, - and _")
@@ -387,7 +399,7 @@ def act(args: argparse.Namespace, config: Config, directory: Path) -> int:
         after = [int(number) for number in args.after.split(",") if number.strip()] if args.after else []
         data = {
             "title": args.title, "detail": args.detail, "role": args.role, "priority": args.priority, "to": args.to,
-            "after": after, "subforum": args.subforum,
+            "after": after, "subforum": args.subforum, "closes": args.closes,
         }  # fmt: skip
         _print(f"Task #{client.post('/api/tasks', data)['id']} added.")
     elif command == "tasks":
@@ -434,6 +446,16 @@ def act(args: argparse.Namespace, config: Config, directory: Path) -> int:
     elif command == "inbox":
         for item in client.get("/api/inbox", tier="admin", facts=1):
             _print(_item_line(item))
+    elif command == "closures":
+        comments = [{"label": label, "text": text} for label, text in read_file(Path(args.file))] if args.file else []
+        if args.add:
+            comments.append({"label": args.add, "text": args.text})
+        if comments:
+            found = client.post("/api/closures", {"comments": comments})
+            _print(f"Registered {len(comments)} review comment(s); tasks and acceptances name only these now.")
+        else:
+            found = client.get("/api/closures")
+        _print(found["table"] or "No review comments yet: register them with --file or --add.")
     elif command == "checks":
         if args.check_command is not None:
             found = client.post("/api/checks", {"command": args.check_command})
@@ -449,9 +471,10 @@ def act(args: argparse.Namespace, config: Config, directory: Path) -> int:
         return wait(client, directory, args.timeout, args.all)
     elif command in ("accept", "reject"):
         verdict = "accepted" if command == "accept" else "rejected"
-        decisions = client.post("/api/decide", {"posts": args.posts, "verdict": verdict, "reason": args.reason})[
-            "decisions"
-        ]
+        data = {"posts": args.posts, "verdict": verdict, "reason": args.reason}
+        if getattr(args, "closes", None) is not None:
+            data["closes"] = args.closes
+        decisions = client.post("/api/decide", data)["decisions"]
         _print(
             f"{verdict.capitalize()} {', '.join(f'#{post}' for post in args.posts)}; decisions posted as {', '.join(f'#{post}' for post in decisions)}."
         )

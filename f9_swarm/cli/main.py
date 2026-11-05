@@ -55,6 +55,7 @@ SWARM_COMMANDS = {
     "start", "stop", "status", "board", "post", "say", "task", "tasks", "read", "search", "inbox", "wait",
     "accept", "reject", "budget", "agents", "hire", "cancel", "diff", "brief", "close", "phase", "promote",
     "retire", "overturn", "report", "sign-off", "approve-checkpoint", "subforum", "vote", "leaderboard", "checks",
+    "closures",
 }  # fmt: skip
 
 

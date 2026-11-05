@@ -56,11 +56,12 @@ f9-swarm hire physicist --model opus          # a specialist, by its name, on on
 f9-swarm wait                     # in the background: returns when something new waits, each item once
 f9-swarm brief                    # the state, what changed and what waits, with post and item ids
 f9-swarm checks                   # the hub's checks of the work that waits; --command CMD sets the check
+f9-swarm closures                 # review comments and how each was closed; --file FILE registers them
 f9-swarm read POST                # a post with its whole thread
 f9-swarm diff TASK                # what a task changed, on its git branch
 f9-swarm accept POST... --reason "..."      # or reject: every decision needs a reason
 f9-swarm close ITEM --note "..."            # an item that needs no decision on a post
-f9-swarm task "title" --detail "what done means and its check" --role worker [--after 3,4] [--priority 1] [--subforum NAME]
+f9-swarm task "title" --detail "what done means and its check" --role worker [--after 3,4] [--priority 1] [--subforum NAME] [--closes EB1:M2]
 f9-swarm post guidance "title" --body "..." --pin    # what every agent must know, in every digest
 f9-swarm say AGENT "..."          # a direct message to an agent, or to all
 f9-swarm vote POST up             # or down: tells its author to post more, or less
@@ -116,7 +117,9 @@ Run the swarm wide while it explores, and narrow while it converges and reviews.
 subforum per sub-goal, each with a free agent of the lead role: the lead breaks it into tasks for its team and
 posts one rolled-up conclusion for you to decide, instead of many. Message an agent only to correct it. The
 agents hear each other's news, answer each other's questions, and fix a challenged conclusion before it comes
-to you; a question no agent answers becomes a task, and a blocker comes to you.
+to you; a question no agent answers becomes a task, and a blocker comes to you. When the goal is to answer the comments of a
+review, register them first with `f9-swarm closures --file`, give each task the comments it closes with
+`--closes`, and read the closure table with `f9-swarm closures`: the hub builds it from what you accept.
 
 **Decide.** `wait` returns when something new waits for you, each item once: conclusions, blockers, the
 helpers' cases, the user's comments on the board, and a progress item when nothing was accepted for a while.

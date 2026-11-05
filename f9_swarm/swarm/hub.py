@@ -43,6 +43,7 @@ from f9_swarm.swarm.branches import (
     start_integration,
 )
 from f9_swarm.swarm.checks import Checker, check_text, command_of, current_base, facts, work_of
+from f9_swarm.swarm.closures import labels_of, register, status, table
 from f9_swarm.swarm.crew import Crew
 from f9_swarm.swarm.helpers import HelperDesk
 from f9_swarm.swarm.lease import LeaseTaken
@@ -273,6 +274,11 @@ class Hub:
                 raise BoardError(
                     f"Your task has {splits} subtasks, as many as it may: do the rest yourself, or report."
                 )
+        closes = labels_of(data.get("closes"))
+        parent = self.board.get_task(_int(data["parent"], "parent")) if data.get("parent") is not None else None
+        if not closes and parent is not None and parent["kind"] in ("work", "revise"):
+            closes = list(parent["closes"])  # a part of a task closes what the task closes
+        register(self.board, closes)
         forum = str(data.get("subforum", ""))
         if forum:
             forums = self.crew.subforums()
@@ -290,6 +296,7 @@ class Hub:
             parent=None if data.get("parent") is None else _int(data["parent"], "parent"),
             subforum=forum,
             after=_ids(data.get("after"), "after"),
+            closes=closes,
         )
 
     def decide(self, actor: Actor, data: dict[str, Any]) -> list[int]:
@@ -301,11 +308,17 @@ class Hub:
         reason = str(data.get("reason", "")).strip()
         if not reason:
             raise BoardError("Every decision needs a reason.")
-        return self.settle(actor.name, _ids(data.get("posts"), "posts"), verdict, reason)
+        closes = labels_of(data["closes"]) if data.get("closes") is not None else None
+        if closes:
+            register(self.board, closes)
+        return self.settle(actor.name, _ids(data.get("posts"), "posts"), verdict, reason, closes)
 
-    def settle(self, decider: str, posts: list[int], verdict: str, reason: str) -> list[int]:
+    def settle(
+        self, decider: str, posts: list[int], verdict: str, reason: str, closes: list[str] | None = None
+    ) -> list[int]:
         """Decide conclusions `posts` with `verdict` for `reason`, as `decider`: the Admin, or the deputy for a
-        routine one; return the decision posts.
+        routine one; return the decision posts. An accepted conclusion closes the review comments of `closes`, or
+        when it is None, those of the tasks of its work.
         """
         decisions = []
         for post_id in posts:
@@ -329,7 +342,9 @@ class Hub:
             self.crew.drop_reviews(post_id, f"#{post_id} was {verdict} already.", kinds, keep=decider)
             if verdict == "accepted":
                 self.credit(post, task)
+                before = current_base(self.board)
                 self.integrate(post, task, decider)
+                self.close_comments(post, task, decider, closes, before)
             if task is not None and task["kind"] == "rollup":
                 self.close_subforum(task["subforum"], post, verdict, reason)
             if verdict == "rejected":
@@ -387,6 +402,29 @@ class Hub:
                     role=source["role"], priority=1,
                 )  # fmt: skip
                 self.board.log("merge", "hub", "swarm", f"{branch} conflicts with {integration}: task #{merging}.")
+
+    def close_comments(
+        self,
+        post: dict[str, Any],
+        task: dict[str, Any] | None,
+        decider: str,
+        closes: list[str] | None,
+        before: str | None,
+    ) -> None:
+        """Record in the ledger the review comments that accepted conclusion `post` closes: `closes`, or those of
+        its task and of the work it brings, with the commit that merged it when the integration branch moved from
+        `before`.
+        """
+        if closes is None:
+            closes = []
+            for source in [task, *work_of(self.board, post)]:
+                for label in source["closes"] if source is not None else []:
+                    if label not in closes:
+                        closes.append(label)
+        after = current_base(self.board)
+        merge = after if after is not None and after != before else ""
+        for label in closes:
+            self.board.add_closure(label, post["id"], task["id"] if task is not None else None, decider, merge)
 
     def credit(self, post: dict[str, Any], task: dict[str, Any] | None) -> None:
         """Credit those whose work accepted conclusion `post` built on, once each: the authors of the posts it
@@ -503,6 +541,21 @@ class Hub:
         if len(text) > self.settings.body_chars:
             raise BoardError(f"The notes have {len(text)} characters, the limit is {self.settings.body_chars}.")
         self.board.set("admin_notes", text.strip())
+
+    def add_comments(self, actor: Actor, data: dict[str, Any]) -> list[dict[str, Any]]:
+        """Register review comments, `comments` of `data`, each with a label and its text, and return the state of
+        every comment. From then on, tasks and acceptances may name only the comments registered.
+        """
+        if actor.rank != "admin":
+            raise Forbidden("Only the Admin registers the review comments.")
+        found = [(str(item.get("label", "")), str(item.get("text", ""))) for item in data.get("comments") or []]
+        for label, text in found:
+            labels_of([label])
+            self.board.add_comment(label, text.strip())
+        if found:
+            self.board.set("comments_strict", "1")
+            self.board.log("comments", actor.name, "swarm", f"Registered {len(found)} review comment(s).")
+        return status(self.board)
 
     def set_check(self, actor: Actor, command: str) -> None:
         """Set the swarm's check command, which the hub runs on the work of each conclusion; empty for none."""
@@ -741,6 +794,9 @@ class Hub:
             for post in reversed(board.latest_posts("conclusion", limit=500)):
                 if post["verdict"] == "accepted":
                     lines.append(f"- #{post['id']} {post['title']} ({post['author']})")
+        closed = table(board)
+        if closed:
+            lines += ["", "## The review comments", "", closed]
         # The measures of the session: its baseline for the cost plan.
         lines += ["", "## What it cost", ""]
         lines.append(
@@ -1027,6 +1083,8 @@ def _route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str]
             if actor.rank not in READERS:
                 raise Forbidden("Only the Admin and the viewer read the checks.")
             return hub.checks()
+        if parts == ["closures"]:
+            return {"comments": status(board), "table": table(board)}
         if parts == ["admin"]:
             if actor.rank not in READERS:
                 raise Forbidden("Only the Admin and the viewer read the Admin's briefing.")
@@ -1118,6 +1176,8 @@ def _route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str]
         if parts == ["checks"]:
             hub.set_check(actor, str(data.get("command", "")))
             return hub.checks()
+        if parts == ["closures"]:
+            return {"comments": hub.add_comments(actor, data), "table": table(board)}
         if parts == ["budget"]:
             hub.set_budget(actor, data)
             return hub.state()
