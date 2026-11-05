@@ -207,6 +207,9 @@ swarm:
   dispatch_minutes: 2        # idle agents with nothing to take get tasks planned for them at once, then after this
                              # long, then less often while the plans leave them idle
   idle_minutes: 5            # agents idle for this long raise an item for the Admin; 0 turns it off
+  check: ""                  # the shell command that checks the work of each conclusion, merged onto the
+                             # integration branch: its build and tests. `start --check` sets a swarm's own
+  check_minutes: 10          # a check that runs longer fails
 
 # The roles the Admin hires agents for. A role says what its agents do; the crew file says which models they may
 # run on, and the Admin picks for the goal, agent by agent. For a special job, the Admin makes a role of its own:
@@ -254,8 +257,9 @@ roles:
     task_minutes: 20
     prompt: >-
       You give every conclusion its first review: you check that what it cites exists and says what it
-      claims, and that its evidence supports the claim. Endorse only what you verified, challenge with what is
-      wrong, and flag what you cannot judge for a second opinion.
+      claims, and that its evidence supports the claim. Check each number against the file it comes from: open
+      the file and compare the value. Endorse only what you verified, challenge with what is wrong, and flag
+      what you cannot judge for a second opinion.
   moderator:
     kind: moderate
     rank: staff

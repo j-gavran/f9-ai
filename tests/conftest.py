@@ -1,3 +1,7 @@
+import contextlib
+import json
+import os
+import signal
 import stat
 import subprocess
 import sys
@@ -62,6 +66,22 @@ def away_from_the_repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     branches in its git repository, which must never be the one the tests run from.
     """
     monkeypatch.chdir(tmp_path)
+
+
+@pytest.fixture(autouse=True)
+def no_hub_left(tmp_path: Path) -> Iterator[None]:
+    """Stop the hub processes a test started and left running, such as when a check the test relies on is broken:
+    one would run on, idle, long after the tests.
+    """
+    yield
+    for found in tmp_path.glob("**/hub.json"):
+        try:
+            pid = int(json.loads(found.read_text())["pid"])
+        except (OSError, ValueError, KeyError):
+            continue
+        if pid != os.getpid():  # a hub in a thread of the test runs in this process, and stops with the test
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.kill(pid, signal.SIGTERM)
 
 
 @pytest.fixture

@@ -42,6 +42,7 @@ from f9_swarm.swarm.branches import (
     remove_worktrees,
     start_integration,
 )
+from f9_swarm.swarm.checks import Checker, check_text, command_of, current_base, facts, work_of
 from f9_swarm.swarm.crew import Crew
 from f9_swarm.swarm.helpers import HelperDesk
 from f9_swarm.swarm.lease import LeaseTaken
@@ -115,6 +116,7 @@ class Hub:
         self.crew = Crew(config, self.board, directory, config_file, self.reputation)
         self.desk = AdminDesk(config, self.board, directory, self.crew)
         self.helpers = HelperDesk(config, self.board, self.crew, directory)
+        self.checker = Checker(config, self.board, directory, self.crew)
 
     # Callers.
 
@@ -155,6 +157,7 @@ class Hub:
             "refresh": self.settings.refresh,
             "voted_types": list(VOTED_TYPES),
             "integration": board.get("integration") or "",
+            "check": command_of(board, self.config),
             "read_dirs": json.loads(board.get("read_dirs") or "[]"),
         }
 
@@ -307,6 +310,9 @@ class Hub:
             self.crew.after_post(decision, every=1)  # the thread closes: its summary stands for it now
             self.reputation.apply(EVENT_OF_VERDICT[verdict], actor.name, post["author"], reason, post=post_id)
             self.judge_reviews(post_id, verdict)
+            # The reviews still to come would judge what is decided; an accepted conclusion needs no fix either.
+            kinds = ("review", "opinion", "revise") if verdict == "accepted" else ("review", "opinion")
+            self.crew.drop_reviews(post_id, f"#{post_id} was {verdict} already.", kinds)
             if verdict == "accepted":
                 self.credit(post, task)
                 self.integrate(post, task)
@@ -343,15 +349,7 @@ class Hub:
         """
         if not self.board.get("integration") or task is None:
             return
-        sources = [task] if task["kind"] in ("work", "revise") else []
-        if task["kind"] == "rollup":
-            for ref in post["refs"]:
-                cited = self.board.get_post(ref)
-                if cited is None or cited["type"] != "conclusion" or cited["subforum"] != post["subforum"]:
-                    continue
-                found = self.board.get_task(cited["task"]) if cited["task"] is not None else None
-                if found is not None and found["kind"] in ("work", "revise"):
-                    sources.append(found)
+        sources = work_of(self.board, post)
         workdir = Path(self.board.get("workdir"))
         integration = self.board.get("integration")
         with self._merging:
@@ -491,6 +489,30 @@ class Hub:
         if len(text) > self.settings.body_chars:
             raise BoardError(f"The notes have {len(text)} characters, the limit is {self.settings.body_chars}.")
         self.board.set("admin_notes", text.strip())
+
+    def set_check(self, actor: Actor, command: str) -> None:
+        """Set the swarm's check command, which the hub runs on the work of each conclusion; empty for none."""
+        if actor.rank != "admin":
+            raise Forbidden("Only the Admin sets the swarm's check.")
+        self.board.set("check", command.strip())
+        what = f"The check is now `{command.strip()}`." if command.strip() else "The swarm has no check now."
+        self.board.log("check", actor.name, "swarm", what)
+
+    def checks(self) -> dict[str, Any]:
+        """Return the check command, the latest check of the integration branch, and what is known of the work of
+        each conclusion that waits for a decision.
+        """
+        command = command_of(self.board, self.config)
+        base = current_base(self.board)
+        latest = self.board.baselines(command, limit=1) if command else []
+        conclusions = []
+        for post in self.board.undecided():
+            found = facts(self.board, self.directory, post)
+            conclusions.append({"post": post["id"], "title": post["title"], "author": post["author"],
+                                "check": found["check"], "ready": found["ready"],
+                                "text": check_text(self.board, post, base)})  # fmt: skip
+        return {"command": command, "base": base, "integration": latest[0] if latest else None,
+                "conclusions": conclusions}  # fmt: skip
 
     def admin(self) -> dict[str, Any]:
         """Return who plays the Admin, whether it is awake, its last wake and the briefing it would get now."""
@@ -853,8 +875,10 @@ class Hub:
         self.crew.stop_all()
         self.desk.join(WAKE_TIMEOUT)  # their usage goes on the board before the board closes
         self.helpers.join(WAKE_TIMEOUT)
+        self.checker.stop(WAKE_TIMEOUT)
         if self.board.get("workdir"):
             remove_worktrees(Path(self.board.get("workdir")), self.directory)  # the work stays on its branches
+        shutil.rmtree(self.directory / "scratch", ignore_errors=True)
         for host in self.hosts:
             state = host.probe()
             for name, server in host.servers.items():
@@ -879,6 +903,7 @@ class Hub:
         self.board.set("status", "running")
         self.start_integration()
         self.crew.recover()
+        self.checker.start()
         server = HubServer(("127.0.0.1", 0), self)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -925,12 +950,13 @@ def _route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str]
             posts = board.thread(_int(parts[1], "thread"), pending=pending)
             if not posts:
                 raise NotFound(f"No thread {parts[1]}.")
-            return posts
+            base = current_base(board) if any(post["type"] == "conclusion" for post in posts) else None
+            return [{**post, "check": check_text(board, post, base)} for post in posts]
         if len(parts) == 2 and parts[0] == "posts":
             post = board.get_post(_int(parts[1], "post"))
             if post is None:
                 raise NotFound(f"No post {parts[1]}.")
-            return post
+            return {**post, "check": check_text(board, post, current_base(board))}
         if parts == ["posts"]:
             return board.latest_posts(query.get("type"), _int(query.get("limit", 50), "limit"))
         if parts == ["search"]:
@@ -970,7 +996,23 @@ def _route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str]
         if parts == ["inbox"]:
             if actor.rank not in READERS:
                 raise Forbidden("Only the Admin reads its inbox.")
-            return board.inbox(query.get("tier"))
+            items = board.inbox(query.get("tier"))
+            if not query.get("facts"):
+                return items
+            # What the Admin decides on: whether a conclusion is ready, and what the hub's check found.
+            described = []
+            for entry in items:
+                about = board.get_post(entry["post"]) if entry["post"] else None
+                if about is None or about["type"] != "conclusion":
+                    described.append(entry)
+                    continue
+                known = facts(board, hub.directory, about)
+                described.append({**entry, "check": known["check"], "ready": known["ready"]})
+            return described
+        if parts == ["checks"]:
+            if actor.rank not in READERS:
+                raise Forbidden("Only the Admin and the viewer read the checks.")
+            return hub.checks()
         if parts == ["admin"]:
             if actor.rank not in READERS:
                 raise Forbidden("Only the Admin and the viewer read the Admin's briefing.")
@@ -1059,6 +1101,9 @@ def _route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str]
         if parts == ["notes"]:
             hub.set_notes(actor, str(data.get("text", "")))
             return {"saved": True}
+        if parts == ["checks"]:
+            hub.set_check(actor, str(data.get("command", "")))
+            return hub.checks()
         if parts == ["budget"]:
             hub.set_budget(actor, data)
             return hub.state()

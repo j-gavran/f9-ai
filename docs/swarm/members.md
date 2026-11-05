@@ -202,6 +202,42 @@ integration branch; after, what it changed since it started. When the swarm stop
 branches stay: the integration branch holds the swarm's result. In a directory that is no git repository, the
 writing agents share the directory itself.
 
+## The hub's check
+
+Before anyone reviews a conclusion whose task left work on its branch, the hub checks that work: it merges the
+branch onto the integration branch in a worktree of its own, `worktrees/check`, and runs the swarm's check
+command there, such as its build and its tests. The command is `swarm.check` in the config, `start --check` for
+one swarm, or `f9-swarm checks --command` while it runs; without one, the hub only test-merges. It runs one check
+at a time, in a thread of the hub, within `swarm.check_minutes`, and keeps the ignored files of the worktree,
+such as earlier builds, so that a build only redoes what changed.
+
+- Work that conflicts with the integration branch goes back to its role as a fix task, which merges the
+  integration branch into the work and resolves the conflicts.
+- Work that fails the check, while the integration branch alone passes it, goes back as a fix task, with the
+  end of the check's output.
+- The rest goes on to its review, and its reviewer reads what the check found. A fix goes back once: a fix that
+  fails again goes on to its review, and to the Admin, with what failed.
+
+The hub checks the integration branch itself first, and again after each merge into it. A merge that breaks the
+check becomes a task of the swarm, of high priority: find the merge that broke it, and fix it. A check that the
+integration branch fails from the start comes to the Admin once: the command, or the branch, needs fixing.
+
+What a check found goes with the conclusion: on the board, to its reviewer, and in the Admin's briefing, with
+its task, its branch and what it changed. A conclusion that a reviewer endorsed, and whose work merges and
+passes the check against the integration branch as it is now, is ready: the briefing, `f9-swarm inbox` and
+`f9-swarm checks` mark it so. When the integration branch moves on, the hub checks the waiting work again. The
+whole output of each check is in the swarm's directory, as `logs/checks/c<check>.log`.
+
+## Housekeeping
+
+The hub keeps the board tidy, so that the Admin does not have to:
+
+- A decision cancels the reviews of its conclusion that are still to come; an acceptance cancels its fixes too.
+  A fix that is accepted replaces its conclusion, and the reviews of the old one stop.
+- Each task has a scratch directory of its own, `scratch/t<task>` in the swarm's directory and its `$TMPDIR`,
+  for builds and outputs it does not keep; it goes when the task ends.
+- An item about idle agents closes once they have work again.
+
 ## Agents on Claude models
 
 A member on a Claude model works as a headless Claude Code session. Its board tools come from a small MCP
