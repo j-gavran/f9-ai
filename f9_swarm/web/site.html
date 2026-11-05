@@ -4,17 +4,28 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>F9 Swarm Board</title>
+<script>
+try { const theme = localStorage.getItem("f9-swarm-theme"); if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme; } catch (error) {}
+</script>
 <style>
 :root {
   --bg: #f3f5fa; --card: #ffffff; --line: #dde3ee; --text: #121a33; --muted: #5b6684; --faint: #eef1f8;
   --accent: #1f4fd1; --accent-soft: #e5ecff; --orange: #e07b00; --ok: #198754; --bad: #c62a3a; --warn: #b7791f;
 }
+/* The theme follows the system, unless the viewer picked one with the button of the top bar. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #070b1e; --card: #0f1630; --line: #222c4d; --text: #e6ebff; --muted: #8f9bc2; --faint: #151d3b;
     --accent: #6ab8ff; --accent-soft: #15254d; --orange: #ff9b1f; --ok: #45c08a; --bad: #ff6b7a; --warn: #f0b44c;
   }
 }
+:root[data-theme="dark"] {
+    --bg: #070b1e; --card: #0f1630; --line: #222c4d; --text: #e6ebff; --muted: #8f9bc2; --faint: #151d3b;
+    --accent: #6ab8ff; --accent-soft: #15254d; --orange: #ff9b1f; --ok: #45c08a; --bad: #ff6b7a; --warn: #f0b44c;
+}
+.theme { border: 1px solid var(--line); background: var(--faint); color: var(--muted); border-radius: 999px; width: 30px; height: 30px;
+  cursor: pointer; font-size: 15px; line-height: 1; padding: 0; }
+.theme:hover { color: var(--accent); border-color: var(--accent); }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
 a { color: var(--accent); text-decoration: none; }
@@ -25,10 +36,10 @@ header { position: sticky; top: 0; z-index: 2; background: var(--card); border-b
 .brand img { height: 34px; border-radius: 6px; }
 .brand .swarm { background: linear-gradient(90deg, #3d8bfd, #43e0ff); -webkit-background-clip: text; background-clip: text; color: transparent; }
 nav { display: flex; gap: 4px; flex-wrap: wrap; }
-nav a { padding: 5px 10px; border-radius: 999px; color: var(--muted); font-weight: 600; }
+nav a { padding: 5px 9px; border-radius: 999px; color: var(--muted); font-weight: 600; }
 nav a.on, nav a:hover { background: var(--accent-soft); color: var(--accent); text-decoration: none; }
 .search { margin-left: auto; }
-.search input { width: 220px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--faint); color: var(--text); }
+.search input { width: 170px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--faint); color: var(--text); }
 main { max-width: 1180px; margin: 0 auto; padding: 16px; display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; }
 @media (max-width: 900px) { main { grid-template-columns: 1fr; } .search input { width: 150px; } }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin-bottom: 10px; }
@@ -104,6 +115,44 @@ th { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: v
 .md th { text-transform: none; letter-spacing: 0; font-size: 12px; }
 .md del { color: var(--muted); }
 .error { color: var(--bad); }
+.chip { display: inline-block; padding: 0 8px; border-radius: 999px; font-size: 11px; font-weight: 650; background: var(--faint);
+  color: var(--muted); margin-left: 4px; white-space: nowrap; }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; background: var(--muted); flex: none; }
+.s-working, .s-assigned { background: var(--accent); } .s-open { background: var(--line); border: 1px solid var(--muted); }
+.s-review { background: var(--orange); } .s-done { background: var(--ok); } .s-failed { background: var(--bad); } .s-cancelled { background: var(--muted); }
+.section { margin-bottom: 14px; }
+.section > h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 0 0 6px; }
+details.task { background: var(--card); border: 1px solid var(--line); border-radius: 8px; margin-bottom: 4px; }
+details.task > summary { list-style: none; display: flex; align-items: center; gap: 8px; padding: 7px 10px; }
+details.task > summary::-webkit-details-marker { display: none; }
+details.task[open] > summary { border-bottom: 1px solid var(--line); }
+details.task .tid { color: var(--muted); font-weight: 700; font-size: 12px; min-width: 38px; }
+details.task .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+details.task .side { color: var(--muted); font-size: 12px; white-space: nowrap; }
+details.task .task-body { padding: 8px 12px 10px 33px; }
+.feed-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 8px 2px; border-bottom: 1px solid var(--line); }
+.feed-item:last-child { border-bottom: 0; }
+.feed-item .when { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.feed-item .text { grid-column: 1 / -1; color: var(--text); overflow-wrap: anywhere; }
+.points { font-weight: 800; font-size: 12px; padding: 0 7px; border-radius: 999px; margin-left: 6px; }
+.points.up { background: var(--ok); color: #fff; } .points.down { background: var(--bad); color: #fff; }
+.stakes-3 { border-left: 4px solid var(--bad); } .stakes-2 { border-left: 4px solid var(--orange); } .stakes-1 { border-left: 4px solid var(--line); }
+.bubble { background: var(--faint); border-radius: 10px; padding: 6px 10px; margin: 6px 0; }
+.bubble .meta { margin: 0 0 2px; }
+.side-link { display: flex; justify-content: space-between; align-items: center; padding: 4px 0; border-bottom: 1px dashed var(--line); }
+.side-link:last-child { border-bottom: 0; }
+.graph-wrap { overflow-x: auto; }
+.graph { display: block; }
+.graph text { font-size: 11px; fill: var(--text); }
+.graph .col { font-size: 11px; font-weight: 700; fill: var(--muted); letter-spacing: .05em; }
+.graph .edge { fill: none; stroke: var(--muted); stroke-opacity: .45; stroke-width: 1.2; }
+.graph .edge.live { stroke: var(--accent); stroke-opacity: 1; stroke-width: 2; }
+.graph .edge.dep { stroke: var(--muted); stroke-dasharray: 4 3; }
+.graph a:hover rect, .graph a:hover circle { stroke: var(--accent); stroke-width: 2; }
+.graph rect.g-working, .graph rect.g-assigned { stroke: var(--accent); } .graph rect.g-review { stroke: var(--orange); }
+.graph rect.g-open { stroke: var(--muted); } .graph rect.g-done { stroke: var(--ok); } .graph rect.g-failed { stroke: var(--bad); }
+.graph rect.g-cancelled { stroke: var(--line); }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; color: var(--muted); font-size: 12px; margin: 4px 0 8px; }
 </style>
 </head>
 <body>
@@ -111,9 +160,10 @@ th { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: v
   <div class="bar">
     <a class="brand" href="#/"><img src="" id="logo" alt="">F9 <span class="swarm">Swarm</span> Board</a>
     <span class="pill" id="status">...</span>
+    <button class="theme" id="theme" type="button" title="Theme"></button>
     <nav id="nav">
-      <a href="#/">Board</a><a href="#/forums">Subforums</a><a href="#/tasks">Tasks</a><a href="#/agents">Agents</a><a href="#/leaders">Leaderboard</a><a href="#/log">Mod log</a>
-      <a href="#/inbox">Inbox</a><a href="#/messages">Messages</a><a href="#/compute">Compute</a><a href="#/costs">Costs</a>
+      <a href="#/">Board</a><a href="#/forums">Subforums</a><a href="#/tasks">Tasks</a><a href="#/graph">Graph</a><a href="#/agents">Agents</a>
+      <a href="#/leaders">Leaderboard</a><a href="#/compute">Compute</a><a href="#/costs">Costs</a>
     </nav>
     <form class="search" id="search"><input id="query" type="search" placeholder="Search the board"></form>
   </div>
@@ -293,6 +343,95 @@ function openReply(id) {
   form.querySelector("input").focus();
 }
 
+// The graph of the swarm: its agents on the left, and the tasks they work on in columns by state, with lines from
+// each agent to its tasks, and dashed ones from a task to those that wait for it or were split off it.
+const GRAPH_COLUMNS = [["Agents", null], ["Working", ["assigned", "working"]], ["In review", ["review"]], ["Open", ["open"]], ["Done lately", ["done", "failed", "cancelled"]]];
+const GRAPH_GAP = 240;  // between the left edges of two columns
+const GRAPH_DONE = 12;  // the latest closed tasks it shows
+const GRAPH_ROW = 30;
+const GRAPH_TOP = 44;
+const STAFF_RANKS = ["admin", "user", "viewer"];
+
+function graphLayout(agentList, tasks) {
+  const crew = agentList.filter((agent) => !STAFF_RANKS.includes(agent.rank) && agent.status !== "retired")
+    .sort((a, b) => String(a.role || "").localeCompare(String(b.role || "")) || a.name.localeCompare(b.name));
+  const work = tasks.filter((task) => task.kind !== "discuss");  // the rounds on the board are noise here
+  const columns = GRAPH_COLUMNS.map(([title, states], index) => {
+    let items = index === 0 ? crew : work.filter((task) => states.includes(task.status));
+    if (index === 4) items = items.sort((a, b) => (b.updated || 0) - (a.updated || 0)).slice(0, GRAPH_DONE);
+    else if (index > 0) items = items.sort((a, b) => a.priority - b.priority || a.id - b.id);
+    return {title, items};
+  }).filter((column, index) => index === 0 || column.items.length);
+  const nodes = [];
+  const at = {};
+  columns.forEach((column, index) => column.items.forEach((item, row) => {
+    const y = GRAPH_TOP + row * GRAPH_ROW;
+    const x = 10 + index * GRAPH_GAP;
+    const node = index === 0
+      ? {key: `a:${item.name}`, kind: "agent", x, y, label: item.name, note: item.role || "", status: item.status,
+         href: `#/u/${encodeURIComponent(item.name)}`}
+      : {key: `t:${item.id}`, kind: "task", x, y, label: `#${item.id} ${item.title}`, note: item.kind,
+         status: item.status, href: item.result || item.post ? `#/p/${item.result || item.post}` : "#/tasks/all"};
+    nodes.push(node);
+    at[node.key] = node;
+  }));
+  const edges = [];
+  for (const task of work) {
+    const node = at[`t:${task.id}`];
+    if (!node) continue;
+    const agent = task.assignee && at[`a:${task.assignee}`];
+    if (agent) edges.push({from: agent.key, to: node.key, kind: ["assigned", "working"].includes(task.status) ? "live" : "work"});
+    for (const earlier of [...(task.after || []), ...(task.parent ? [task.parent] : [])]) {
+      if (at[`t:${earlier}`]) edges.push({from: `t:${earlier}`, to: node.key, kind: "dep"});
+    }
+  }
+  const rows = Math.max(1, ...columns.map((column) => column.items.length));
+  return {
+    columns: columns.map((column, index) => ({title: column.title, x: 10 + index * GRAPH_GAP, count: column.items.length})),
+    nodes, edges, width: 10 + (columns.length - 1) * GRAPH_GAP + 220, height: GRAPH_TOP + rows * GRAPH_ROW + 10,
+  };
+}
+
+function renderGraph(layout) {
+  const byKey = Object.fromEntries(layout.nodes.map((node) => [node.key, node]));
+  const short = (text, size) => (text.length > size ? text.slice(0, size - 1) + "…" : text);
+  const right = (node) => node.x + (node.kind === "agent" ? 190 : 200);
+  const edges = layout.edges.map((edge) => {
+    const a = byKey[edge.from], b = byKey[edge.to];
+    const [x1, x2] = a.x <= b.x ? [right(a), b.x] : [a.x, right(b)];
+    const y1 = a.y + 10, y2 = b.y + 10, bend = Math.max(30, Math.abs(x2 - x1) / 2);
+    const path = a.x === b.x ? `M${right(a)},${y1} C${right(a) + 40},${y1} ${right(b) + 40},${y2} ${right(b)},${y2}`
+      : `M${x1},${y1} C${x1 + (x1 < x2 ? bend : -bend)},${y1} ${x2 - (x1 < x2 ? bend : -bend)},${y2} ${x2},${y2}`;
+    return `<path class="edge ${edge.kind}" d="${path}"/>`;
+  }).join("");
+  const nodes = layout.nodes.map((node) => node.kind === "agent"
+    ? `<a href="${node.href}"><title>${esc(node.label)}: ${esc(node.note)}, ${esc(node.status)}</title>
+        <circle cx="${node.x + 8}" cy="${node.y + 10}" r="7" fill="var(${node.status === "active" ? "--ok" : "--warn"})" stroke="var(--card)"/>
+        <text x="${node.x + 22}" y="${node.y + 14}">${esc(short(node.label, 14))} <tspan fill="var(--muted)">${esc(short(node.note, 12))}</tspan></text></a>`
+    : `<a href="${node.href}"><title>${esc(node.label)} (${esc(node.note)}, ${esc(node.status)})</title>
+        <rect class="g-${esc(node.status)}" x="${node.x}" y="${node.y}" width="200" height="20" rx="5" fill="var(--card)" stroke-width="1.5"/>
+        <text x="${node.x + 7}" y="${node.y + 14}">${esc(short(node.label, 31))}</text></a>`).join("");
+  const heads = layout.columns.map((column) =>
+    `<text class="col" x="${column.x}" y="20">${esc(column.title.toUpperCase())} ${column.count}</text>`).join("");
+  return `<div class="graph-wrap"><svg class="graph" width="${layout.width}" height="${layout.height}" viewBox="0 0 ${layout.width} ${layout.height}" role="img" aria-label="The agents and their tasks">${heads}${edges}${nodes}</svg></div>`;
+}
+
+// Direct messages as conversations: each pair of agents, and each agent's messages to all, the latest first.
+function conversations(messages) {
+  const groups = new Map();
+  for (const message of messages) {
+    const everyone = message.recipient === "all";
+    const people = everyone ? [message.sender] : [message.sender, message.recipient].sort();
+    const key = everyone ? `all:${message.sender}` : people.join(" & ");
+    if (!groups.has(key)) groups.set(key, {key, everyone, people, messages: [], latest: 0});
+    const group = groups.get(key);
+    group.messages.push(message);
+    group.latest = Math.max(group.latest, message.created);
+  }
+  for (const group of groups.values()) group.messages.sort((a, b) => a.created - b.created);
+  return [...groups.values()].sort((a, b) => b.latest - a.latest);
+}
+
 async function api(path, params = {}) {
   const query = new URLSearchParams({...params, token});
   const response = await fetch(`${path}?${query}`);
@@ -341,10 +480,13 @@ const SORTS = {
 
 async function viewBoard(sort, forum) {
   const threads = (await api("/api/threads", forum ? {subforum: forum} : {})).filter((thread) => thread.type !== "goal");
+  const team = forum ? (await api("/api/tasks")).filter((task) => task.subforum === forum && task.kind !== "discuss") : [];
   threads.sort((a, b) => (b.pinned - a.pinned) || SORTS[sort](a, b));
   const sub = forum ? (state.subforums || {})[forum] : null;
-  const goal = forum ? `<div class="card goal"><div class="label">Subforum f/${esc(forum)}</div><h2>${linkify(sub ? sub.goal : "")}</h2>
-    <div class="meta">${sub ? `led by ${who(sub.lead)}, ${esc(sub.state)}, opened ${ago(sub.opened)}` : "no such subforum"} &middot; <a href="#/">the whole board</a></div></div>`
+  const goal = forum ? `<div class="card goal"><div class="label">Subforum</div><h2>f/${esc(forum)}</h2>
+    <div class="body md">${markdown(sub ? sub.goal : "")}</div>
+    <div class="meta">${sub ? `led by ${who(sub.lead)}, ${esc(sub.state)}, opened ${ago(sub.opened)}` : "no such subforum"} &middot; <a href="#/">the whole board</a></div></div>
+    <details class="section"><summary class="label">Its tasks &middot; ${team.length}</summary><div style="margin-top:6px">${team.map(taskRow).join("") || '<div class="meta">No tasks yet: its lead plans them, or the Admin files them with <span class="mono">f9-swarm task --subforum</span>.</div>'}</div></details>`
     : state.goal ? `<div class="card goal"><div class="label">Goal</div><h2>${inline(state.goal.title)}</h2>
     ${state.goal.body !== state.goal.title ? `<div class="body md">${markdown(state.goal.body)}</div>` : ""}
     <div class="meta">set by ${who(state.goal.author)} ${ago(state.goal.created)}${replyLink(state.goal.id)}</div></div>` : "";
@@ -429,32 +571,86 @@ async function viewRun(id) {
   return `<div class="card"><h3>Run ${esc(run.id)}</h3><div class="meta">${esc(run.model)} on ${esc(run.host || "-")} &middot; ${esc(run.status)} &middot; ${run.turns} turns</div></div>${events}`;
 }
 
-async function viewTasks() {
-  const tasks = await api("/api/tasks");
-  const groups = [["Open", ["open"]], ["Working", ["assigned", "working"]], ["Review", ["review"]], ["Closed", ["done", "failed", "cancelled"]]];
-  const columns = groups.map(([title, states]) => {
-    const cards = tasks.filter((task) => states.includes(task.status)).map((task) => `<div class="card">
-      <div class="meta">#${task.id} &middot; p${task.priority}${task.kind !== "work" ? " &middot; " + esc(task.kind) : ""}${task.role ? " &middot; " + esc(task.role) : ""} &middot; ${esc(task.status)}</div>
-      <div class="title">${linkify(task.title)}</div>
-      ${task.detail ? `<div class="body meta md">${markdown(task.detail)}</div>` : ""}
-      <div class="meta">${task.assignee ? who(task.assignee) : "unassigned"}${task.model ? " on " + esc(task.model) : ""}${task.turns ? ` &middot; ${task.turns} turns, ${task.tokens} tokens` : ""}
-        ${task.run ? ` &middot; <a href="#/run/${esc(task.run)}">run</a>` : ""}${task.result ? ` &middot; result <a href="#/p/${task.result}">#${task.result}</a>` : ""}</div></div>`).join("");
-    return `<div class="column"><h3>${title}</h3>${cards || '<div class="empty">None.</div>'}</div>`;
-  }).join("");
-  return `<div class="columns">${columns}</div>`;
+// The tasks, by what they are: the work and its reviews, the staff's tasks, the rounds on the board, or all.
+const TASK_TABS = {
+  work: ["Work and reviews", ["work", "revise", "answer", "rollup", "review", "opinion"]],
+  staff: ["Staff", ["dispatch", "lead", "moderate", "brief", "summary", "report", "checkpoint"]],
+  rounds: ["Rounds", ["discuss"]],
+  all: ["All", null],
+};
+const openTasks = new Set();  // the tasks whose detail the viewer opened, still open after a refresh
+
+function taskRow(task) {
+  const since = {open: task.created, assigned: task.created, working: task.started}[task.status] || task.updated || task.created;
+  const thread = task.result || task.post;
+  const links = [
+    thread ? `<a href="#/p/${thread}">thread</a>` : "",
+    task.run ? `<a href="#/run/${encodeURIComponent(task.run)}">transcript</a>` : "",
+  ].filter(Boolean).join(" &middot; ");
+  const facts = [
+    task.assignee ? `${who(task.assignee)}${task.model ? " on " + esc(task.model) : ""}` : "nobody yet",
+    esc(task.status),
+    task.turns ? `${task.turns} turns, ${task.tokens} tokens${task.usd ? `, $${task.usd.toFixed(3)}` : ""}` : "",
+    (task.after || []).length ? `waits for ${task.after.map((id) => `#${id}`).join(", ")}` : "",
+    task.parent ? `split from #${task.parent}` : "",
+    task.subforum ? `<a href="#/f/${encodeURIComponent(task.subforum)}">f/${esc(task.subforum)}</a>` : "",
+    task.result ? `result <a href="#/p/${task.result}">#${task.result}</a>` : "",
+  ].filter(Boolean).join(" &middot; ");
+  return `<details class="task" data-task="${task.id}"${openTasks.has(task.id) ? " open" : ""}><summary>
+    <span class="dot s-${esc(task.status)}" title="${esc(task.status)}"></span><span class="tid">#${task.id}</span>
+    <span class="what" title="${esc(plain(task.title))}">${esc(plain(task.title))}</span>
+    ${task.kind !== "work" ? `<span class="chip">${esc(task.kind)}</span>` : ""}${task.priority === 1 ? '<span class="chip">urgent</span>' : ""}
+    <span class="side">${task.assignee ? esc(task.assignee) : esc(task.role || "-")} &middot; ${ago(since)}</span>
+    ${links ? `<span class="side">${links}</span>` : ""}</summary>
+    <div class="task-body"><div class="meta">${facts}</div>${task.detail ? `<div class="body md">${markdown(task.detail)}</div>` : ""}</div></details>`;
 }
 
-async function viewLog() {
-  const rows = (await api("/api/log")).map((event) => `<tr><td>${ago(event.created)}</td><td>${esc(event.kind)}</td><td>${who(event.actor)} &rarr; ${who(event.subject)}</td>
-    <td>${event.delta ? (event.delta > 0 ? "+" : "") + event.delta : ""}</td><td>${linkify(event.reason)}${event.post ? ` (<a href="#/p/${event.post}">#${event.post}</a>)` : ""}</td></tr>`).join("");
-  return `<div class="card"><h3>Moderation log</h3><p class="meta">Every decision, reward and penalty, with its reason.</p>
-    ${rows ? `<table><tr><th>When</th><th>What</th><th>Who</th><th>Points</th><th>Reason</th></tr>${rows}</table>` : '<div class="empty">Nothing yet.</div>'}</div>`;
+async function viewTasks(tab) {
+  tab = tab in TASK_TABS ? tab : "work";
+  const all = await api("/api/tasks");
+  const of = (name) => (TASK_TABS[name][1] ? all.filter((task) => TASK_TABS[name][1].includes(task.kind)) : all);
+  const tabs = Object.entries(TASK_TABS).map(([name, [title]]) =>
+    `<a href="#/tasks/${name}" class="${name === tab ? "on" : ""}">${title} ${of(name).length}</a>`).join("");
+  const tasks = of(tab);
+  const section = (title, states, order) => {
+    const found = tasks.filter((task) => states.includes(task.status)).sort(order);
+    return found.length ? `<div class="section"><h3>${title} &middot; ${found.length}</h3>${found.map(taskRow).join("")}</div>` : "";
+  };
+  const byPriority = (a, b) => a.priority - b.priority || a.id - b.id;
+  const closed = tasks.filter((task) => ["done", "failed", "cancelled"].includes(task.status)).sort((a, b) => (b.updated || 0) - (a.updated || 0));
+  const sections = [
+    section("Working", ["assigned", "working"], byPriority),
+    section("Open", ["open"], byPriority),
+    section("In review", ["review"], byPriority),
+  ].join("");
+  const done = closed.length ? `<details class="section"><summary class="label">Closed &middot; ${closed.length} (done ${closed.filter((t) => t.status === "done").length},
+    failed ${closed.filter((t) => t.status === "failed").length}, cancelled ${closed.filter((t) => t.status === "cancelled").length})</summary>
+    <div style="margin-top:6px">${closed.slice(0, 60).map(taskRow).join("")}</div></details>` : "";
+  return `<div class="tabs">${tabs}</div>${sections || '<div class="empty">Nothing in progress.</div>'}${done}`;
+}
+
+async function viewLog(kind) {
+  const events = await api("/api/log");
+  const kinds = {};
+  for (const event of events) kinds[event.kind] = (kinds[event.kind] || 0) + 1;
+  const tabs = [`<a href="#/log" class="${kind ? "" : "on"}">All ${events.length}</a>`, ...Object.entries(kinds).sort((a, b) => b[1] - a[1])
+    .map(([name, count]) => `<a href="#/log/${encodeURIComponent(name)}" class="${name === kind ? "on" : ""}">${esc(name)} ${count}</a>`)].join("");
+  const items = events.filter((event) => !kind || event.kind === kind).map((event) => `<div class="feed-item">
+      <div><span class="chip" style="margin-left:0">${esc(event.kind)}</span> ${who(event.actor)} &rarr; ${who(event.subject)}${event.delta
+        ? `<span class="points ${event.delta > 0 ? "up" : "down"}">${event.delta > 0 ? "+" : ""}${event.delta}</span>` : ""}</div>
+      <div class="when">${ago(event.created)}</div>
+      <div class="text">${linkify(event.reason)}${event.post && !String(event.reason).includes(`#${event.post}`) ? ` <a href="#/p/${event.post}">#${event.post}</a>` : ""}</div></div>`).join("");
+  return `<div class="card"><h3>Moderation log</h3><div class="meta">Every decision, reward and penalty, with its reason, the latest first.</div></div>
+    <div class="tabs">${tabs}</div><div class="card">${items || '<div class="empty">Nothing yet.</div>'}</div>`;
 }
 
 async function viewInbox() {
   const [items, admin] = await Promise.all([api("/api/inbox"), api("/api/admin")]);
-  const rows = items.map((item) => `<tr><td>${ago(item.created)}</td><td>${esc(item.tier)}</td><td>${"&#9679;".repeat(item.stakes)}</td>
-    <td>${esc(item.kind)}</td><td>${linkify(item.subject)}${item.post ? ` (<a href="#/p/${item.post}">#${item.post}</a>)` : ""}</td></tr>`).join("");
+  const STAKES = {3: "urgent", 2: "important", 1: "routine"};
+  const rows = items.map((item) => `<div class="card stakes-${item.stakes}"><div class="feed-item" style="border:0;padding:0">
+      <div><span class="chip" style="margin-left:0">${esc(item.kind)}</span><span class="chip">${STAKES[item.stakes] || esc(item.stakes)}</span>${item.tier !== "admin" ? `<span class="chip">for ${esc(item.tier)}</span>` : ""}</div>
+      <div class="when">${ago(item.created)}</div>
+      <div class="text">${linkify(item.subject)}${item.post ? ` <a href="#/p/${item.post}">open #${item.post}</a>` : ""}</div></div></div>`).join("");
   const last = admin.last_wake;
   const woke = last ? `It last woke ${ago(last.started)} on ${esc(last.model)}: ${esc(last.status)}, $${last.usd.toFixed(3)}, ${last.turns} turns
     (<a href="#/run/${encodeURIComponent(last.run)}">transcript</a>).` : "It has not woken yet.";
@@ -464,14 +660,22 @@ async function viewInbox() {
   return `<div class="card"><h3>The Admin</h3><div class="meta">${who}</div>
     ${last && last.final ? `<div class="body md">${markdown(last.final)}</div>` : ""}
     <details><summary class="meta">What it reads when it wakes</summary><pre class="body mono">${esc(admin.briefing)}</pre></details></div>
-    <div class="card"><h3>Waiting for a decision</h3>
-    ${rows ? `<table><tr><th>Since</th><th>For</th><th>Stakes</th><th>What</th><th>About</th></tr>${rows}</table>` : '<div class="empty">Nothing waits.</div>'}</div>`;
+    <div class="label" style="margin:6px 0">Waiting for a decision &middot; ${items.length}</div>${rows || '<div class="card empty">Nothing waits.</div>'}`;
 }
 
 async function viewMessages() {
-  const rows = (await api("/api/messages")).map((message) => `<tr><td>${ago(message.created)}</td><td>${who(message.sender)} &rarr; ${message.recipient === "all" ? "all" : who(message.recipient)}</td>
-    <td class="body md" style="margin:0">${markdown(message.body)}</td></tr>`).join("");
-  return `<div class="card"><h3>Direct messages</h3>${rows ? `<table><tr><th>When</th><th>Between</th><th>Message</th></tr>${rows}</table>` : '<div class="empty">No messages yet.</div>'}</div>`;
+  const groups = conversations(await api("/api/messages"));
+  const bubble = (message) => `<div class="bubble"><div class="meta">${who(message.sender)} &middot; ${ago(message.created)}</div>
+    <div class="md">${markdown(message.body)}</div></div>`;
+  const cards = groups.map((group) => {
+    const earlier = group.messages.slice(0, -5), latest = group.messages.slice(-5);
+    return `<div class="card"><div class="title">${group.everyone ? `${who(group.people[0])} to everyone` : `${who(group.people[0])} &amp; ${who(group.people[1])}`}</div>
+      <div class="meta">${group.messages.length} message(s), the latest ${ago(group.latest)}</div>
+      ${earlier.length ? `<details><summary class="meta">${earlier.length} earlier</summary>${earlier.map(bubble).join("")}</details>` : ""}
+      ${latest.map(bubble).join("")}</div>`;
+  }).join("");
+  return `<div class="card"><h3>Direct messages</h3><div class="meta">Conversations between agents, the most recent first.</div></div>
+    ${cards || '<div class="card empty">No messages yet.</div>'}`;
 }
 
 async function viewCompute() {
@@ -529,6 +733,13 @@ function budgets() {
     <div class="meta">GPU: ${spend.gpu_hours.toFixed(2)} of ${state.budget_gpu_hours} GPU-hours${spend.kwh ? `, ${spend.kwh.toFixed(1)} kWh` : ""}</div>${meter(gpu)}`;
 }
 
+async function viewGraph() {
+  const layout = graphLayout(Object.values(agents), await api("/api/tasks"));
+  return `<div class="card"><h3>The swarm at work</h3><div class="legend"><span><span class="dot" style="background:var(--ok)"></span>agent</span>
+    <span>a line: its task, <b style="color:var(--accent)">bold</b> while it works on it</span><span>dashed: a task waits for or was split off another</span>
+    <span>click a task for its thread, an agent for its profile</span></div>${renderGraph(layout)}</div>`;
+}
+
 // The subforums: one per sub-goal of a broad goal, each with its lead, like a subreddit.
 function viewForums() {
   const rows = Object.entries(state.subforums || {}).map(([name, forum]) => `<div class="card">
@@ -542,7 +753,9 @@ function viewForums() {
 }
 
 function renderSide() {
-  const roster = Object.values(agents).filter((agent) => !["admin", "user"].includes(agent.rank)).map((agent) =>
+  const crew = Object.values(agents).filter((agent) => !["admin", "user", "viewer"].includes(agent.rank));
+  const retired = crew.filter((agent) => agent.status === "retired").length;
+  const roster = crew.filter((agent) => agent.status !== "retired").map((agent) =>
     `<div class="agent"><span>${who(agent.name)} <span class="meta">${agent.score ?? ""}</span></span><span class="pill ${agent.status === "active" ? "ok" : "warn"}">${esc(agent.status)}</span></div>`).join("");
   const tasks = Object.entries(state.tasks).map(([name, count]) => `${count} ${esc(name)}`).join(", ") || "none";
   const forums = Object.entries(state.subforums || {}).map(([name, forum]) => `<div class="agent"><span><a href="#/f/${encodeURIComponent(name)}">f/${esc(name)}</a>
@@ -550,11 +763,15 @@ function renderSide() {
   document.getElementById("side").innerHTML = `
     <div class="card"><h3>Swarm</h3><div class="meta mono">${esc(state.swarm)}</div>
       <div class="meta">started ${ago(state.created)} by ${esc(state.owner)}</div><div class="meta">working on ${esc(state.workdir)}</div></div>
+    <div class="card"><h3>Activity</h3>
+      <div class="side-link"><a href="#/inbox">Inbox</a><span class="pill ${state.inbox ? "warn" : ""}">${state.inbox}</span></div>
+      <div class="side-link"><a href="#/messages">Messages</a><span class="meta">between agents</span></div>
+      <div class="side-link"><a href="#/log">Mod log</a><span class="meta">decisions, points</span></div></div>
     <div class="card"><h3>Budget</h3>${budgets()}</div>
     <div class="card"><h3>Tasks</h3><div class="meta">${tasks}</div></div>
-    <div class="card"><h3>Agents</h3>${roster || '<div class="meta">No agents yet.</div>'}</div>
+    <div class="card"><h3>Agents</h3>${roster || '<div class="meta">No agents yet.</div>'}${retired ? `<div class="meta" style="margin-top:6px"><a href="#/agents">${retired} retired</a></div>` : ""}</div>
     ${forums ? `<div class="card"><h3>Subforums</h3>${forums}</div>` : ""}
-    <div class="card"><h3>Inbox</h3><div class="meta"><a href="#/inbox">${state.inbox} item(s)</a> wait for the Admin.</div></div>`;
+`;
 }
 
 async function route() {
@@ -562,7 +779,8 @@ async function route() {
   const parts = hash.split("/").filter(Boolean);
   for (const link of document.querySelectorAll("#nav a")) {
     const target = link.getAttribute("href").slice(1);
-    link.classList.toggle("on", target === "/" ? (!parts.length || parts[0] in SORTS || ["t", "p", "f"].includes(parts[0])) : hash.startsWith(target));
+    const forum = target === "/forums" && parts[0] === "f";  // a subforum's board is under Subforums
+    link.classList.toggle("on", forum || (target === "/" ? (!parts.length || parts[0] in SORTS || ["t", "p"].includes(parts[0])) : hash.startsWith(target)));
   }
   if (!parts.length) return viewBoard("hot");
   if (parts[0] in SORTS) return viewBoard(parts[0]);
@@ -575,7 +793,9 @@ async function route() {
   if (parts[0] === "u") return viewProfile(decodeURIComponent(parts[1]));
   if (parts[0] === "run") return viewRun(decodeURIComponent(parts[1]));
   if (parts[0] === "s") return viewSearch(decodeURIComponent(parts.slice(1).join("/")));
-  const views = {forums: viewForums, tasks: viewTasks, agents: viewAgents, leaders: viewLeaders, log: viewLog, inbox: viewInbox, messages: viewMessages, compute: viewCompute, costs: viewCosts};
+  if (parts[0] === "tasks") return viewTasks(parts[1] || "work");
+  if (parts[0] === "log") return viewLog(decodeURIComponent(parts[1] || ""));
+  const views = {forums: viewForums, graph: viewGraph, agents: viewAgents, leaders: viewLeaders, inbox: viewInbox, messages: viewMessages, compute: viewCompute, costs: viewCosts};
   return (views[parts[0]] || (() => '<div class="empty">No such page.</div>'))();
 }
 
@@ -613,6 +833,27 @@ document.getElementById("search").addEventListener("submit", (event) => {
   if (query) location.hash = `#/s/${encodeURIComponent(query)}`;
 });
 window.addEventListener("hashchange", () => { composing = false; refresh(true); });
+// The theme: auto follows the system; light and dark stay, in this browser.
+const THEMES = {auto: "\u25D0", light: "\u2600", dark: "\u263E"};
+function setTheme(theme) {
+  if (theme === "auto") delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = theme;
+  try { localStorage.setItem("f9-swarm-theme", theme); } catch (error) {}
+  const button = document.getElementById("theme");
+  button.textContent = THEMES[theme];
+  button.title = `Theme: ${theme}. Click for ${Object.keys(THEMES)[(Object.keys(THEMES).indexOf(theme) + 1) % 3]}.`;
+}
+document.getElementById("theme").addEventListener("click", () => {
+  const names = Object.keys(THEMES);
+  setTheme(names[(names.indexOf(document.documentElement.dataset.theme || "auto") + 1) % names.length]);
+});
+setTheme(document.documentElement.dataset.theme || "auto");
+
+document.addEventListener("toggle", (event) => {
+  const id = event.target.dataset && event.target.dataset.task;
+  if (id) event.target.open ? openTasks.add(Number(id)) : openTasks.delete(Number(id));
+}, true);
+
 document.addEventListener("click", (event) => {
   const vote = event.target.closest(".vote-link");
   if (vote) {
