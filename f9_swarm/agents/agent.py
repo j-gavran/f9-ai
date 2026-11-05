@@ -23,6 +23,7 @@ MAX_REFUSALS = 2  # tool calls refused while the final report is due, before it 
 WRAP_UP = 5  # turns left when the model is told to wrap up
 CHARS_PER_TOKEN = 3  # a cautious guess at the tokens of the messages since the last turn
 NOTES_TOKENS = 4096  # the output budget of handoff notes
+PLAIN_OUTPUT_CHARS = 1500  # of each tool output, when a run is written out as plain text
 ELIDED = "[... older tool output elided to save context, re-run the tool if you need it again]"
 
 CUT_OFF = "Your reply was cut off by the output token limit. Continue, and be more concise."
@@ -36,6 +37,8 @@ TURN_LIMIT = "Turn limit reached. Do not call any more tools. Give your final re
 FULL = "Your context is full. Do not call any more tools. Give your final report now, including what is unfinished."
 STOP_REPORT = "Do not call any more tools. Give your final report now, including what is unfinished."
 REFUSED = "Error: no more tool calls. Give your final report now, as plain text, including what is unfinished."
+WORK = "What you did so far, written out as text:"
+REPORT_NOW = "Give your final report now, as plain text, including what is unfinished. You cannot call tools anymore."
 NOTES = """Your context is full, so the output of your tool calls so far is about to be discarded. Write handoff \
 notes for yourself: you will go on with only these notes, the task and your instructions, and no other memory of \
 what you read or did.
@@ -154,6 +157,25 @@ def elide(messages: list[dict[str, Any]], keep_recent: int = KEEP_RECENT) -> int
             del message["reasoning_content"]
             changed += 1
     return changed
+
+
+def plain(messages: list[dict[str, Any]]) -> str:
+    """Return `messages` as plain text: what the model wrote, the tools it called and what they returned."""
+    parts = []
+    for message in messages:
+        content = str(message.get("content") or "").strip()
+        if message["role"] == "assistant":
+            if content:
+                parts.append(f"You wrote: {content}")
+            for call in message.get("tool_calls") or []:
+                parts.append(f"You called {call['function']['name']}({preview(call['function']['arguments'])}).")
+        elif message["role"] == "tool":
+            if len(content) > PLAIN_OUTPUT_CHARS:
+                content = f"{content[:PLAIN_OUTPUT_CHARS]}\n[... cut]"
+            parts.append(f"It returned:\n{content}")
+        elif content:
+            parts.append(content)
+    return "\n\n".join(parts)
 
 
 def preview(arguments: str) -> str:
@@ -315,7 +337,8 @@ class Agent:
         """Ask for the final report, without thinking, so that the whole output budget goes to it.
 
         The tools stay offered, since a model asked without them may write a call out as text, where the server
-        parses none. A call is refused rather than run, and the report asked for again: at last without tools.
+        parses none. A call is refused rather than run, and the report asked for again. A model that still calls
+        tools gets its run written out as plain text, with no calls to imitate, and no tools.
         """
         for _ in range(MAX_REFUSALS):
             reply = self._ask(self.tools.schemas(), think=False)
@@ -324,17 +347,21 @@ class Agent:
             logger.info("A tool call while the final report is due: refused")
             for call in reply.tool_calls:
                 self.run.messages.append({"role": "tool", "tool_call_id": call.id, "content": REFUSED})
-        return self._ask([], think=False)
+        logger.info("Asking for the final report with the run written out as text")
+        text = f"{self.run.messages[1]['content']}\n\n{WORK}\n\n{plain(self.run.messages[2:])}\n\n{REPORT_NOW}"
+        return self._ask([], think=False, sent=[self.run.messages[0], {"role": "user", "content": text}])
 
-    def _ask(self, tools: list[dict[str, Any]], think: bool = True) -> Reply:
-        """Get one model turn, append it to the transcript and save."""
+    def _ask(self, tools: list[dict[str, Any]], think: bool = True, sent: list[dict[str, Any]] | None = None) -> Reply:
+        """Get one model turn, append it to the transcript and save. `sent` replaces the transcript as what the
+        model reads.
+        """
         self.run.turns += 1
         start = time.monotonic()
         try:
-            reply = self.model.chat(self.run.messages, tools, think=think)
+            reply = self.model.chat(self.run.messages if sent is None else sent, tools, think=think)
         except openai.BadRequestError as e:
             # Several large tool outputs in one turn can overflow the window before the notes are due.
-            if "context" not in str(e).lower() or elide(self.run.messages, keep_recent=2) == 0:
+            if sent is not None or "context" not in str(e).lower() or elide(self.run.messages, keep_recent=2) == 0:
                 raise
             logger.info("Context overflow, shortened the old tool outputs and retrying")
             reply = self.model.chat(self.run.messages, tools, think=think)

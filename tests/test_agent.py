@@ -12,6 +12,7 @@ from f9_swarm.agents.agent import (
     NOTES_TOKENS,
     OVERRUN,
     REFUSED,
+    REPORT_NOW,
     STOP_REPORT,
     TURN_LIMIT,
     Agent,
@@ -118,6 +119,14 @@ def test_a_tool_call_while_the_report_is_due_is_refused_not_run(tmp_path, store)
     assert (final, run.status, run.tool_calls) == ("Unfinished.", "max_turns", 1)
     assert not (tmp_path / "x").exists()  # refused, never run
     assert run.messages[6] == {"role": "tool", "tool_call_id": "c1", "content": REFUSED}
+    # The last request writes the run out as text: no tool calls to imitate, and no tools.
+    system, request = model.sent[-1]
+    assert system["role"] == "system" and request["role"] == "user"
+    assert request["content"].startswith("Look around.\n\nWhat you did so far, written out as text:")
+    assert "You called list_dir()." in request["content"] and f"It returned:\n{tmp_path}:" in request["content"]
+    assert "You called write_file(path='x', content=<1 chars>)." in request["content"]
+    assert request["content"].endswith(REPORT_NOW)
+    assert run.messages[-1] == {"role": "assistant", "content": "Unfinished."}  # the transcript keeps the report
     assert [(tools, think) for tools, think, _ in model.calls] == [
         (True, True),
         (True, False),
