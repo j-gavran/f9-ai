@@ -39,6 +39,7 @@ class SwarmConfig:
     notify_at: float = 0.8  # the share of a cap at which the Admin is told
     title_chars: int = 100
     body_chars: int = 1500
+    admin_body_chars: int = 6000  # the Admin's posts may be longer: its goal, guidance, decisions and notes
     refresh: float = 3.0  # seconds between the hub's rounds, and between updates of the website
     meter_every: float = 60.0  # seconds between the hub's probes of the hosts, for the GPU meter
     stall_minutes: float = 20.0  # a task without a sign of life for this long has failed
@@ -121,6 +122,11 @@ class SwarmConfig:
                 raise ValueError(f"swarm.{name} must be positive, got {getattr(self, name)}.")
         self.title_chars = int(self.title_chars)
         self.body_chars = int(self.body_chars)
+        self.admin_body_chars = int(self.admin_body_chars)
+        if self.admin_body_chars < self.body_chars:
+            raise ValueError(
+                f"swarm.admin_body_chars must be at least body_chars, {self.body_chars}, got {self.admin_body_chars}."
+            )
         if self.notify_at > 1:
             raise ValueError(f"swarm.notify_at is a share of the cap, at most 1, got {self.notify_at}.")
 
@@ -161,7 +167,7 @@ def create(
         raise ValueError(f"The Admin is {' or '.join(ADMIN_MODES)}, not {admin_mode}.")
     directory = settings.directory() / new_id(goal)
     directory.mkdir(mode=0o700, parents=True)
-    board = Board(directory / "swarm.db", settings.title_chars, settings.body_chars)
+    board = Board(directory / "swarm.db", settings.title_chars, settings.body_chars, settings.admin_body_chars)
     try:
         for key, value in (
             ("owner", getpass.getuser()),

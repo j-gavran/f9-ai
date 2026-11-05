@@ -175,6 +175,7 @@ How swarms run. See [Running a swarm](../swarm/running.md).
 | `budget_gpu_hours` | `10.0` | the default cap of a session's GPU time |
 | `notify_at` | `0.8` | the share of a cap at which the Admin is told; the swarm pauses at the cap |
 | `title_chars`, `body_chars` | `100`, `1500` | how long a post may be |
+| `admin_body_chars` | `6000` | how long the Admin's posts may be: its goal, guidance, decisions and notes; at least `body_chars`. Digests keep the first `body_chars` of a longer goal |
 | `refresh` | `3` | seconds between the hub's rounds, and between updates of the website |
 | `meter_every` | `60` | seconds between the hub's probes of the pcs, for the GPU meter |
 | `stall_minutes` | `20` | a task without a sign of life for this long has failed |

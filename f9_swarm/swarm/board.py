@@ -142,10 +142,13 @@ def _rows(rows: list[sqlite3.Row]) -> list[dict[str, Any]]:
 class Board:
     """The database of one swarm."""
 
-    def __init__(self, path: Path, title_chars: int = 100, body_chars: int = 1500) -> None:
+    def __init__(
+        self, path: Path, title_chars: int = 100, body_chars: int = 1500, admin_body_chars: int | None = None
+    ) -> None:
         self.path = path
         self.title_chars = title_chars
         self.body_chars = body_chars
+        self.admin_body_chars = admin_body_chars or body_chars  # the Admin's posts may be longer
         self._lock = threading.Lock()
         self._db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
@@ -332,7 +335,7 @@ class Board:
             raise BoardError("A post needs a title.")
         if len(title) > self.title_chars:
             raise BoardError(f"The title has {len(title)} characters, the limit is {self.title_chars}.")
-        limit = self.body_chars * (LONG if long else 1)
+        limit = (self.admin_body_chars if author == "admin" else self.body_chars) * (LONG if long else 1)
         if len(body) > limit:
             raise BoardError(f"The body has {len(body)} characters, the limit is {limit}: say less, or cite posts.")
         cited = sorted(set(refs or []) | set(disputes or []) | ({reply_to} if reply_to else set()))

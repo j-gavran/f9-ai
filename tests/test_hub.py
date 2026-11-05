@@ -7,6 +7,7 @@ import httpx
 import pytest
 
 from f9_swarm.cli import main as cli
+from f9_swarm.cli.swarm import check_goal
 from f9_swarm.compute import hosts
 from f9_swarm.compute.hosts import HostState
 from f9_swarm.config import load_config
@@ -182,11 +183,12 @@ def test_on_claude_alone_the_crew_file_needs_a_claude_model(config_file, tmp_pat
 def test_a_goal_the_board_would_refuse_starts_nothing(config_file, tmp_path, capsys):
     swarm = {"dir": str(tmp_path / "swarms"), "lease": str(tmp_path / "swarm.lease")}
     path = config_file(roles={"worker": {}}, swarm=swarm)
-    limit = load_config(path).swarm.body_chars
+    limit = load_config(path).swarm.admin_body_chars  # the goal is the Admin's: it may be longer than a post
     assert cli.main(["start", "x" * (limit + 1), "--config", str(path)]) == 1
     assert f"The goal has {limit + 1} characters, the limit is {limit}" in capsys.readouterr().err
     assert cli.main(["start", "  ", "--config", str(path)]) == 1
     assert "The goal is empty" in capsys.readouterr().err
+    check_goal("x" * (load_config(path).swarm.body_chars + 1), load_config(path))  # longer than a post: the Admin's
     assert not (tmp_path / "swarms").exists() and not (tmp_path / "swarm.lease").exists()  # no swarm, no lease
 
 

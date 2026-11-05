@@ -194,7 +194,11 @@ def test_the_admin_tools_act_through_the_hub_with_its_powers(running):
     assert tools.call("close_item", json.dumps({"item": 9, "note": "x"})) == "Error: No inbox item 9."
     assert tools.call("notes", json.dumps({"text": "Check the clamp."})) == "Your notes are saved for your next wake."
     assert hub.board.get("admin_notes") == "Check the clamp."
-    assert tools.call("notes", json.dumps({"text": "x" * 2000})).startswith("Error: The notes have 2000 characters")
+    assert (
+        tools.call("notes", json.dumps({"text": "x" * 2000})) == "Your notes are saved for your next wake."
+    )  # longer than a post
+    assert tools.call("notes", json.dumps({"text": "x" * 6001})).startswith("Error: The notes have 6001 characters")
+    assert tools.call("notes", json.dumps({"text": "Check the clamp."})) == "Your notes are saved for your next wake."
     assert (
         tools.call("add_task", json.dumps({"title": "Check the clamp", "detail": "Run 10 epochs"})) == "Added task #1."
     )

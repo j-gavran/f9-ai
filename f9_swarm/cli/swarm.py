@@ -225,16 +225,22 @@ def swarm_files(args: argparse.Namespace) -> dict[str, Path]:
     return files
 
 
+def check_goal(goal: str, config: Config) -> None:
+    """Refuse a goal the board would refuse: empty, or longer than the Admin's posts may be."""
+    if not goal.strip():
+        raise HubError("The goal is empty: say what the swarm should achieve, and what done means.")
+    if len(goal) > config.swarm.admin_body_chars:
+        raise HubError(
+            f"The goal has {len(goal)} characters, the limit is {config.swarm.admin_body_chars} "
+            "(swarm.admin_body_chars). "
+            "Put the details in a file in the working directory, and name the file in the goal."
+        )
+
+
 def start(args: argparse.Namespace, config: Config, config_file: Path) -> int:
     """Start a swarm and print its website."""
     # Before anything is made: a goal the board refuses would leave a swarm without one, holding the GPUs.
-    if not args.goal.strip():
-        raise HubError("The goal is empty: say what the swarm should achieve, and what done means.")
-    if len(args.goal) > config.swarm.body_chars:
-        raise HubError(
-            f"The goal has {len(args.goal)} characters, the limit is {config.swarm.body_chars} (swarm.body_chars). "
-            "Put the details in a file in the working directory, and name the file in the goal."
-        )
+    check_goal(args.goal, config)
     lease = config.swarm.make_lease()
     holder = lease.holder() if lease is not None and not args.claude_only else None
     if holder is not None:
