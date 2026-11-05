@@ -58,8 +58,9 @@ tools run here, on local files               binary and models read from /ceph
   up to `max_compactions` times. A context full again after that ends the run with its report, as `full`.
   The review bot on pc12 works the same way.
 - Five turns before the turn limit, the model is told to wrap up. At the limit, and when a run must stop,
-  it is asked for its final report without tools and without thinking, so the whole output budget goes to
-  the report.
+  it is asked for its final report without thinking, so the whole output budget goes to the report. A tool
+  call it makes then is refused, not run, and the report asked for again, at last without tools: a model
+  asked without tools may write a call out as text instead of a report.
 - A reply cut off in its reasoning, with nothing written, is dropped, and the next turn runs without
   thinking. After three such replies the run must report. An empty or cut-off answer gets up to two
   follow-ups.

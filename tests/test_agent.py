@@ -11,6 +11,7 @@ from f9_swarm.agents.agent import (
     NOTES,
     NOTES_TOKENS,
     OVERRUN,
+    REFUSED,
     STOP_REPORT,
     TURN_LIMIT,
     Agent,
@@ -103,7 +104,26 @@ def test_turn_limit_asks_for_a_report_without_tools(tmp_path, store):
     assert final == "Unfinished."
     assert run.status == "max_turns"
     assert model.sent[-1][-1] == {"role": "user", "content": TURN_LIMIT}
-    assert model.calls[-1] == (False, False, None)  # the report: no tools, and no thinking to crowd it out
+    assert model.calls[-1] == (True, False, None)  # the report: no thinking to crowd it out
+
+
+def test_a_tool_call_while_the_report_is_due_is_refused_not_run(tmp_path, store):
+    calls = [
+        Reply(tool_calls=[ToolCall(f"c{i}", "write_file", json.dumps({"path": "x", "content": "y"}))])
+        for i in range(1, 3)
+    ]
+    model = FakeModel([Reply(tool_calls=[ToolCall("c0", "list_dir", "{}")]), *calls, Reply(content="Unfinished.")])
+    run = new_run(tmp_path, mode="write")
+    final = Agent(run, model, Tools(tmp_path, "write"), store, AgentConfig(max_turns=1)).execute()
+    assert (final, run.status, run.tool_calls) == ("Unfinished.", "max_turns", 1)
+    assert not (tmp_path / "x").exists()  # refused, never run
+    assert run.messages[6] == {"role": "tool", "tool_call_id": "c1", "content": REFUSED}
+    assert [(tools, think) for tools, think, _ in model.calls] == [
+        (True, True),
+        (True, False),
+        (True, False),
+        (False, False),
+    ]
 
 
 def test_a_full_context_hands_off_to_notes_and_goes_on(tmp_path, store):
@@ -136,7 +156,7 @@ def test_a_context_full_again_after_its_compactions_ends_the_run(tmp_path, store
     final = Agent(run, model, Tools(tmp_path, "read"), store, config).execute()
     assert (final, run.status, run.compactions) == ("Partial.", "full", 1)
     assert model.sent[-1][-1]["content"].endswith(FULL)
-    assert model.calls[-1] == (False, False, None)
+    assert model.calls[-1] == (True, False, None)
 
 
 def test_a_context_too_full_for_notes_has_its_old_outputs_shortened(tmp_path, store):
@@ -178,7 +198,7 @@ def test_replies_cut_off_in_their_reasoning_too_often_end_the_run(tmp_path, stor
     final = Agent(run, model, Tools(tmp_path, "read"), store, AgentConfig(max_turns=10)).execute()
     assert (final, run.status) == ("What I have.", "done")
     assert model.sent[-1][-1]["content"].endswith(STOP_REPORT)
-    assert model.calls[-1] == (False, False, None)
+    assert model.calls[-1] == (True, False, None)
 
 
 def test_store_round_trip_and_lookup(tmp_path, store):
@@ -289,7 +309,8 @@ def test_the_swarm_can_send_messages_and_stop_a_run(tmp_path, store):
     assert (final, run.status, seen) == ("Partial report.", "stopped", [0, 1, 2])
     assert run.messages[4] == {"role": "user", "content": "[worker-2] The clamp is in losses.py."}
     assert run.messages[-2]["content"].startswith("Your token budget is spent. Do not call any more tools.")
-    assert model.sent[-1][-1]["role"] == "user"  # the report was asked for without tools
+    assert model.sent[-1][-1]["role"] == "user"
+    assert model.calls[-1] == (True, False, None)  # the report was asked for without thinking
 
 
 def test_a_message_joins_the_task_rather_than_follow_it(tmp_path, store):

@@ -19,6 +19,7 @@ from f9_swarm.log import logger
 KEEP_RECENT = 6  # trailing messages that eliding leaves alone
 MAX_NUDGES = 2  # follow-ups when a reply is cut off or empty
 MAX_OVERRUNS = 3  # replies cut off in their reasoning before the run must report
+MAX_REFUSALS = 2  # tool calls refused while the final report is due, before it is asked for without tools
 WRAP_UP = 5  # turns left when the model is told to wrap up
 CHARS_PER_TOKEN = 3  # a cautious guess at the tokens of the messages since the last turn
 NOTES_TOKENS = 4096  # the output budget of handoff notes
@@ -34,6 +35,7 @@ WRAP_UP_NOTE = "Only {left} turns remain. Check only what is essential, then giv
 TURN_LIMIT = "Turn limit reached. Do not call any more tools. Give your final report now, including what is unfinished."
 FULL = "Your context is full. Do not call any more tools. Give your final report now, including what is unfinished."
 STOP_REPORT = "Do not call any more tools. Give your final report now, including what is unfinished."
+REFUSED = "Error: no more tool calls. Give your final report now, as plain text, including what is unfinished."
 NOTES = """Your context is full, so the output of your tool calls so far is about to be discarded. Write handoff \
 notes for yourself: you will go on with only these notes, the task and your instructions, and no other memory of \
 what you read or did.
@@ -310,7 +312,18 @@ class Agent:
         return True
 
     def _conclude(self) -> Reply:
-        """Ask for the final report, without tools or thinking, so that the whole output budget goes to it."""
+        """Ask for the final report, without thinking, so that the whole output budget goes to it.
+
+        The tools stay offered, since a model asked without them may write a call out as text, where the server
+        parses none. A call is refused rather than run, and the report asked for again: at last without tools.
+        """
+        for _ in range(MAX_REFUSALS):
+            reply = self._ask(self.tools.schemas(), think=False)
+            if not reply.tool_calls:
+                return reply
+            logger.info("A tool call while the final report is due: refused")
+            for call in reply.tool_calls:
+                self.run.messages.append({"role": "tool", "tool_call_id": call.id, "content": REFUSED})
         return self._ask([], think=False)
 
     def _ask(self, tools: list[dict[str, Any]], think: bool = True) -> Reply:
