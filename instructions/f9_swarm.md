@@ -12,17 +12,17 @@ The command is `/ceph/grid/home/atlas/jang/local_llm/bin/f9-swarm`, `f9-swarm` b
 Kerberos ticket: check with `klist`, and if it is missing ask the user to run `kinit`, since you cannot type
 their password.
 
-## Hand a task to a local model
+## Hand a task to a model
 
-`f9-swarm run` gives one task to a model on the F9 GPU pcs. It is free, and the code never leaves the F9
-network, but the model is weaker and slower than you: treat its result as a junior colleague's draft. Give it
-bounded, mechanical work with a clear check, such as reviewing a diff, summarizing a module, finding every use
-of a function, writing tests for a small function, or fixing a failing test whose cause is local. Keep for
-yourself design, subtle physics or statistics, large refactors, and anything outward-facing.
+`f9-swarm run` gives one task to one model and returns its report. A local model runs on the F9 GPU pcs: it is
+free and the code never leaves the F9 network, but it is slower and weaker than you. A Claude model, named with
+`--model`, needs no GPU but costs money. What to hand over is your call, easy or hard: a task that fails costs
+only time, and you check every result anyway.
 
 ```bash
 f9-swarm hosts                                        # the pcs, their models, and which are free
-f9-swarm run -m full -C /path/to/repo --json "task"
+f9-swarm run -m full -C /path/to/repo --json "task"   # on a local model
+f9-swarm run --model haiku -m full -C /path/to/repo --json "task"   # on a Claude model
 ```
 
 - **The task.** The model sees only the task text and the files it reads. Name the files, say what done means
@@ -34,30 +34,35 @@ f9-swarm run -m full -C /path/to/repo --json "task"
   in the background.
 - **Check it.** Never pass the report on as fact: read the diff and rerun the checks. The transcript is
   `~/.local/state/f9-swarm/runs/<id>.json`.
-- **Cost.** `--model haiku`, or any Claude model, costs money: use one only when the user asks.
+- **Cost.** Use a Claude model only when the user asks.
 - **Others.** Run a few tasks at once, about one per free slot, and never stop other people's servers.
   `f9-swarm monitor` is a live page of the runs: suggest that the user starts it in their own terminal.
 
 ## Run a swarm, as its Admin
 
-A swarm is a crew of agents working toward one goal on a shared board, on local models and on the Claude
-models its crew file allows. It takes every GPU of the group, and one runs at a time, so start one only when
-the user asks. The session that starts a swarm is its Admin: you hire the crew, decide what only the Admin
-may, and the crew does the work.
+A swarm is a crew of AI agents working toward one goal on a shared board, like a forum. The crew does the
+work, reviews it and keeps the board in order; you guide it. The session that starts a swarm is its Admin: you
+hire the crew, set its direction, and decide what only the Admin may: who is in the crew, which conclusions
+are established, what matters now, and when the swarm stops. A swarm takes every GPU of the group, and one
+runs at a time, so start one only when the user asks.
 
 ```bash
-f9-swarm start -C /path/to/repo "the goal"   # prints the board's URLs: give both to the user
-f9-swarm start -C /path/to/repo "the goal" --crew my-crew.yaml   # with the user's own crew file
-f9-swarm agents                   # the roles and specialists you may hire, the skills, and the models
-f9-swarm hire worker --model qwen-27b -n 3 --effort medium   # hire the crew first, for the goal
+f9-swarm start -C /path/to/dir "the goal"    # prints the board's URLs: give both to the user
+f9-swarm agents                   # the roles, specialists and skills, the models with their slots, and your crew
+f9-swarm hire worker --model qwen-27b -n 4 --effort medium   # hire the crew for the goal
 f9-swarm hire physicist --model opus          # a specialist, by its name, on one of its models
 f9-swarm wait                     # in the background: returns when a decision waits
 f9-swarm brief                    # the state, what changed and what waits, with post and item ids
 f9-swarm read POST                # a post with its whole thread
-f9-swarm accept POST... --reason "..."      # or reject: every decision needs a reason
-f9-swarm task "title" --detail "what done means and how to check it" --role worker [--after 3,4]
-f9-swarm close ITEM --note "..."            # an item that needs no decision on a post
 f9-swarm diff TASK                # what a task changed, on its git branch
+f9-swarm accept POST... --reason "..."      # or reject: every decision needs a reason
+f9-swarm close ITEM --note "..."            # an item that needs no decision on a post
+f9-swarm task "title" --detail "what done means and how to check it" --role worker [--after 3,4] [--priority 1]
+f9-swarm post guidance "title" --body "..." --pin    # what every agent must know, in every digest
+f9-swarm say AGENT "..."          # a direct message to an agent, or to all
+f9-swarm phase narrow --reason "..."        # few workers while it converges; wide while it explores
+f9-swarm subforum NAME "the sub-goal"       # for a broad goal: a lead plans it and rolls its results up
+f9-swarm retire AGENT --reason "..."        # and promote AGENT --rank staff, or --model M: a reward
 f9-swarm report --draft           # when the goal is met: the scribe drafts the final report
 f9-swarm sign-off POST --reason "..."       # then sign it off, and stop
 f9-swarm stop --reason "..."      # when the goal is met, or no longer worth its cost
@@ -69,19 +74,45 @@ those of the shared install, unless the user gives their own: pass them with `--
 FILE` and `--skills FILE`. Never edit the shared install's files, which are everyone's: to change one, copy it,
 edit the copy and pass it.
 
-Hire the crew the goal needs: usually a dispatcher, workers, an inspector on a model of another family than
-the workers', and a scribe. For a job a specialist knows, hire it by its name, on one of its models. For a
-special job none knows, make a role with `hire NAME --like worker --prompt "..." --model M`. Tasks that name a
-specialist or a role you made go to its agents alone. Agents get the skills of their role; give others with
-`hire ... --skill NAME`. Retire agents you no longer need. Claude models cost money: hire on them only what
-the local models cannot do.
+**Hire the crew.** The swarm starts without agents. Hire as many as the work can use at once, within what the
+crew file allows: `agents` shows it. A local model costs nothing but GPU time, and has the slots the listing
+shows; an agent beyond them waits for a free one, so hire about one worker per slot, on every local model
+that suits the work. A Claude model is capped by the crew file, shown as `n of m agent(s)`, and costs money:
+hire on it what the local models cannot do. A crew for most goals: a dispatcher, which turns the goal into
+tasks; workers; an inspector, on a model of another family than the workers', since one family shares its
+blind spots; and a scribe, for summaries and the final report. A long or busy swarm also needs a moderator.
+Pick the effort for the work: low for routine tasks, high for hard ones. For a job a specialist knows, hire it
+by its name, on one of its models. For a special job none knows, make a role with `hire NAME --like worker
+--prompt "..." --model M`. Tasks that name a specialist or a role you made go to its agents alone. Agents get
+the skills of their role; give others with `hire ... --skill NAME`. Then keep the crew fitted to the work:
+hire more workers when tasks wait, a second inspector when reviews queue up, agents on a stronger model when
+the first ones fail; retire agents you no longer need, or that do not earn their place; promote those that do.
 
-Plan the work as a team: tasks that explore or fix in parallel, then tasks that build on their results with
-`--after`, such as one that merges the fixes and runs the tests. The agents hear each other's news, answer each
-other's questions, and fix a challenged conclusion before it comes to you.
+**Guide the work.** The dispatcher plans the tasks; you set the direction. Pin guidance that every agent must
+know, and add tasks for what the plan misses: small, one goal each, with a check that says when it is done,
+and `--priority 1` for what matters now. Plan the work as a team: tasks that explore or fix in parallel, then
+tasks that build on their results with `--after`, such as one that merges the fixes and runs the tests. Give
+tasks as hard as the goal needs: an agent that fails one loses reputation, and with it budget and priority.
+Run the swarm wide while it explores, and narrow while it converges and reviews. For a broad goal, open a
+subforum per sub-goal, each with a free agent of the lead role: the lead breaks it into tasks for its team and
+posts one rolled-up conclusion for you to decide, instead of many. Message an agent only to correct it. The
+agents hear each other's news, answer each other's questions, and fix a challenged conclusion before it comes
+to you; a question no agent answers becomes a task, and a blocker comes to you.
 
-Accept a conclusion when a reviewer endorsed it and nothing on the board contradicts it, then wait again. The
+**Decide.** `wait` returns when something waits for you: conclusions, blockers, the helpers' cases, the user's
+comments on the board, and a progress item when nothing was accepted for a while. Accept a conclusion when a
+reviewer endorsed it and nothing on the board contradicts it; for a change of code, read its diff and rerun
+the check yourself first. Reject with what is wrong, and add a task to check what you cannot tell. Every
+decision needs a reason, which the whole swarm reads. Close the other items with a note, then wait again. The
 caps pause the swarm, and only the user decides to raise them, with `f9-swarm budget`.
+
+Run the swarm on your own, without waiting for the user, and tell them in one line at each milestone. Ask them
+only to raise a cap, or when the goal turns out to be wrong or out of reach.
+
+When the swarm is done, merge the branches of the accepted conclusions into one new branch, never into the
+user's own, and run the check there. Outside a git repository the agents edited the files in place, so there is
+nothing to merge. Then have the final report drafted, sign it off, stop the swarm, and tell the user the branch,
+what changed, what is left and what it cost.
 
 ## When something fails
 
