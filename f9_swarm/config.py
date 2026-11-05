@@ -12,16 +12,16 @@ from f9_swarm.agents.agent import AgentConfig
 from f9_swarm.agents.claude import EFFORTS, ClaudeConfig, ClaudeModel
 from f9_swarm.agents.tools import ToolsConfig
 from f9_swarm.compute.hosts import LOCAL_EFFORTS, Host, HostConfig, LocalModel, ServerConfig
-from f9_swarm.swarm.lifecycle import SwarmConfig
+from f9_swarm.swarm.lifecycle import SWARM_FILES, SwarmConfig
 from f9_swarm.swarm.powers import PowersConfig
 from f9_swarm.swarm.reputation import ReputationConfig
-from f9_swarm.swarm.roles import CrewFile, CrewModel, DeskModels, Role
+from f9_swarm.swarm.roles import CrewFile, CrewModel, DeskModels, Role, Skill, Specialist
 from f9_swarm.web.monitor import MonitorConfig
 
 DEFAULT_PATH = Path(__file__).resolve().parents[1] / "config.yaml"
 TOP_LEVEL_KEYS = {
     "server", "ssh", "models", "hosts", "agent", "tools", "claude", "monitor", "swarm", "powers", "reputation", "roles",
-    "crew", "state_dir",
+    "crew", "specialists", "skills", "state_dir",
 }  # fmt: skip
 CREW_KEYS = {"admin", "helper", "models"}
 DEFAULT_STATE_DIR = "~/.local/state/f9-swarm"  # per user, the config may be shared
@@ -47,7 +47,9 @@ class Config:
     reputation: ReputationConfig
     roles: dict[str, Role]  # what the Admin may hire agents for, by name
     crew: CrewFile  # who decides, who helps, and the models the Admin may hire agents on
-    crew_file: Path | None
+    specialists: dict[str, Specialist]  # roles for jobs that recur, which the Admin hires by name
+    skills: dict[str, Skill]  # know-how for the agents of given roles and specialists, by name
+    files: dict[str, Path]  # the crew, specialists and skills files, by name: a swarm keeps a copy of each
     state_dir: Path
 
     def model(self, name: str) -> Model:
@@ -163,7 +165,7 @@ def load_crew(path: Path, models: dict[str, Model]) -> CrewFile:
     data = _mapping(yaml.safe_load(path.read_text()), str(path))
     unknown = sorted(set(data) - CREW_KEYS)
     if unknown:
-        raise ValueError(f"Unknown key(s) {', '.join(unknown)} at the top of the crew file {path}.")
+        raise ValueError(f"Unknown key(s) {', '.join(unknown)} at the top.")
     entries = data.get("models") or []
     if not isinstance(entries, list):
         raise ValueError(f"models of the crew file must be a list of models the Admin may hire on, got {entries!r}.")
@@ -204,6 +206,53 @@ def load_crew(path: Path, models: dict[str, Model]) -> CrewFile:
     )
 
 
+def load_specialists(path: Path, roles: dict[str, Role], models: dict[str, Model]) -> dict[str, Specialist]:
+    """Read and validate the specialists file at `path`: the specialists the Admin may hire, by name.
+
+    `local` in the models of a specialist stands for every local chat model of the config.
+    """
+    found = {}
+    for name, entry in _mapping(yaml.safe_load(path.read_text()), str(path)).items():
+        specialist = _build(Specialist, {**_mapping(entry, str(name)), "name": name}, str(name))
+        if specialist.name in roles:
+            raise ValueError(f"Specialist {specialist.name} has the name of a role of the config.")
+        if specialist.like not in roles:
+            raise ValueError(f"{specialist.name}.like names {specialist.like}, which is not a role of the config.")
+        allowed: list[str] = []
+        for model in specialist.models:
+            if model == "local":
+                for local in models.values():
+                    if isinstance(local, LocalModel) and local.kind == "chat" and local.name not in allowed:
+                        allowed.append(local.name)
+                continue
+            found_model = models.get(model)
+            if found_model is None:
+                raise ValueError(f"{specialist.name}.models names {model}, which is not in models.")
+            if isinstance(found_model, LocalModel) and found_model.kind != "chat":
+                raise ValueError(
+                    f"{specialist.name}.models names {model}, an {found_model.kind} model, which no agent runs on."
+                )
+            if model not in allowed:
+                allowed.append(model)
+        specialist.models = allowed
+        found[specialist.name] = specialist
+    return found
+
+
+def load_skills(path: Path, roles: dict[str, Role], specialists: dict[str, Specialist]) -> dict[str, Skill]:
+    """Read and validate the skills file at `path`: know-how for the agents of the roles and specialists each names."""
+    found = {}
+    for name, entry in _mapping(yaml.safe_load(path.read_text()), str(path)).items():
+        skill = _build(Skill, {**_mapping(entry, str(name)), "name": name}, str(name))
+        for agent in skill.agents:
+            if agent not in roles and agent not in specialists:
+                raise ValueError(
+                    f"{skill.name}.agents names {agent}, which is neither a role of the config nor a specialist."
+                )
+        found[skill.name] = skill
+    return found
+
+
 def _roles(data: dict[str, Any]) -> dict[str, Role]:
     """Build the roles of the config, by name."""
     roles = {}
@@ -212,8 +261,10 @@ def _roles(data: dict[str, Any]) -> dict[str, Role]:
     return roles
 
 
-def load_config(path: Path, crew: Path | None = None) -> Config:
-    """Read and validate the config at `path`, with its crew file, or with `crew` instead."""
+def load_config(path: Path, files: dict[str, Path] | None = None) -> Config:
+    """Read and validate the config at `path`, with the crew, specialists and skills files it names, or those of
+    `files` instead.
+    """
     data = _mapping(yaml.safe_load(path.read_text()), str(path))
     unknown = sorted(set(data) - TOP_LEVEL_KEYS)
     if unknown:
@@ -253,10 +304,31 @@ def load_config(path: Path, crew: Path | None = None) -> Config:
     for name in swarm.skip_hosts:
         if name not in names:
             raise ValueError(f"swarm.skip_hosts names {name}, which is not in hosts.")
-    if crew is None and data.get("crew"):
-        crew = Path(str(data["crew"])).expanduser()
-        if not crew.is_absolute():
-            crew = path.resolve().parent / crew
+    roles = _roles(_mapping(data.get("roles"), "roles"))
+    found: dict[str, Path] = {}
+    for name in SWARM_FILES:
+        file = (files or {}).get(name)
+        if file is None and data.get(name):
+            file = Path(str(data[name])).expanduser()
+            if not file.is_absolute():
+                file = path.resolve().parent / file
+        if file is not None:
+            found[name] = file
+    crew = CrewFile(None, None, [])
+    specialists: dict[str, Specialist] = {}
+    skills: dict[str, Skill] = {}
+    for name, file in found.items():  # in the order of SWARM_FILES: skills name specialists
+        if not file.is_file():
+            raise ValueError(f"The {name} file {file} does not exist.")
+        try:
+            if name == "crew":
+                crew = load_crew(file, models)
+            elif name == "specialists":
+                specialists = load_specialists(file, roles, models)
+            else:
+                skills = load_skills(file, roles, specialists)
+        except (ValueError, yaml.YAMLError) as e:
+            raise ValueError(f"In the {name} file {file}: {e}") from e
     agent = _build(AgentConfig, _mapping(data.get("agent"), "agent"), "agent")
     for name in agent.models:
         model = models.get(name)
@@ -273,8 +345,10 @@ def load_config(path: Path, crew: Path | None = None) -> Config:
         swarm=swarm,
         powers=_build(PowersConfig, _mapping(data.get("powers"), "powers"), "powers"),
         reputation=_build(ReputationConfig, _mapping(data.get("reputation"), "reputation"), "reputation"),
-        roles=_roles(_mapping(data.get("roles"), "roles")),
-        crew=load_crew(crew, models) if crew is not None else CrewFile(None, None, []),
-        crew_file=crew,
+        roles=roles,
+        crew=crew,
+        specialists=specialists,
+        skills=skills,
+        files=found,
         state_dir=state_dir,
     )

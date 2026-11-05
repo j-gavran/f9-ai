@@ -52,14 +52,15 @@ class FakeProcess:
         return self.code
 
 
-def make_swarm(config_file, tmp_path, monkeypatch, roles, roster, crew=None):
+def make_swarm(config_file, tmp_path, monkeypatch, roles, roster, crew=None, **files):
     """Return a hub, not serving, with the agents of `roster` hired, by role: a model and how many, and the swarm
-    running. The crew file is `crew`, by default every local model and Claude. The processes of the tasks are fakes.
+    running. The crew file is `crew`, by default every local model and Claude, and `files` may give the specialists
+    and the skills. The processes of the tasks are fakes.
     """
     FakeProcess.started = []
     monkeypatch.setattr(crew_module.subprocess, "Popen", FakeProcess)
     path = config_file(
-        roles=roles, crew=crew or {"models": ["local", "claude"]}, swarm={"dir": str(tmp_path / "swarms")}
+        roles=roles, crew=crew or {"models": ["local", "claude"]}, swarm={"dir": str(tmp_path / "swarms")}, **files
     )
     config = load_config(path)
     directory = lifecycle.create(config.swarm, "Find the NaN", tmp_path, 5.0, 10.0)

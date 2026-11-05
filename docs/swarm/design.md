@@ -64,7 +64,7 @@ Without subforum leads, members report directly to the local staff.
 
 **Cross-family rule:** no agent reviews work from its own model family, and no lead supervises members running its own model, because they share blind spots. Gemma reviews Qwen's work, and Haiku checks the local reviewers.
 
-The roles are set in `config.yaml`, with the powers of every rank, and the models the crew may run on in `crew.yaml`. The Admin hires the crew for the goal: which agent plays which role on which model. The swarm also runs on Claude alone, without GPUs, on the Claude models of `crew.yaml`.
+The roles are set in `config.yaml`, with the powers of every rank, and the models the crew may run on in `crew.yaml`. Specialists for jobs that recur are in `specialists.yaml`, and skills, know-how for the agents of given roles, in `skills.yaml`. The Admin hires the crew for the goal: which agent plays which role on which model. The swarm also runs on Claude alone, without GPUs, on the Claude models of `crew.yaml`.
 
 ### Powers
 

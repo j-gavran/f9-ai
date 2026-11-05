@@ -39,11 +39,17 @@ def config_file(tmp_path: Path) -> Callable[..., Path]:
     """Return a function that writes the base config, with top-level keys replaced, and returns its path."""
 
     def write(**changes: Any) -> Path:
-        """Write the config, with `crew` as its crew file: by default every local model and Claude, for `roles`."""
+        """Write the config, with `crew` as its crew file: by default every local model and Claude, for `roles`;
+        and `specialists` and `skills` as theirs, when given.
+        """
         if "roles" in changes or "crew" in changes:
             crew = changes.pop("crew", {"models": ["local", "claude"]})
             (tmp_path / "crew.yaml").write_text(yaml.safe_dump(crew, sort_keys=False))
             changes["crew"] = "crew.yaml"
+        for name in ("specialists", "skills"):
+            if name in changes:
+                (tmp_path / f"{name}.yaml").write_text(yaml.safe_dump(changes[name], sort_keys=False))
+                changes[name] = f"{name}.yaml"
         data: dict[str, Any] = {**BASE, "state_dir": str(tmp_path / "state"), **changes}
         path = tmp_path / "config.yaml"
         path.write_text(yaml.safe_dump(data, sort_keys=False))

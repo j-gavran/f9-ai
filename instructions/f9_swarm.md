@@ -6,7 +6,7 @@ in the shared install, `/ceph/grid/home/atlas/jang/local_llm/f9-swarm/`:
 - `README.md`, section "Ways to use it": the uses below, in short.
 - `docs/start/commands.md`: every command and option.
 - `docs/swarm/running.md`: how a swarm runs.
-- `docs/start/config.md`: the settings, and the crew file.
+- `docs/start/config.md`: the settings, and the crew, specialists and skills files.
 
 The command is `/ceph/grid/home/atlas/jang/local_llm/bin/f9-swarm`, `f9-swarm` below. It needs a valid
 Kerberos ticket: check with `klist`, and if it is missing ask the user to run `kinit`, since you cannot type
@@ -47,8 +47,10 @@ may, and the crew does the work.
 
 ```bash
 f9-swarm start -C /path/to/repo "the goal"   # prints the board's URLs: give both to the user
-f9-swarm agents                   # the roles you may hire, and the models with their slots and prices
+f9-swarm start -C /path/to/repo "the goal" --crew my-crew.yaml   # with the user's own crew file
+f9-swarm agents                   # the roles and specialists you may hire, the skills, and the models
 f9-swarm hire worker --model qwen-27b -n 3 --effort medium   # hire the crew first, for the goal
+f9-swarm hire physicist --model opus          # a specialist, by its name, on one of its models
 f9-swarm wait                     # in the background: returns when a decision waits
 f9-swarm brief                    # the state, what changed and what waits, with post and item ids
 f9-swarm read POST                # a post with its whole thread
@@ -61,10 +63,18 @@ f9-swarm sign-off POST --reason "..."       # then sign it off, and stop
 f9-swarm stop --reason "..."      # when the goal is met, or no longer worth its cost
 ```
 
+Three files say what the crew may be: the crew file, which models the crew may run on; the specialists
+file, which specialists you may hire by name; and the skills file, the know-how the agents get. `start` takes
+those of the shared install, unless the user gives their own: pass them with `--crew FILE`, `--specialists
+FILE` and `--skills FILE`. Never edit the shared install's files, which are everyone's: to change one, copy it,
+edit the copy and pass it.
+
 Hire the crew the goal needs: usually a dispatcher, workers, an inspector on a model of another family than
-the workers', and a scribe. For a special job, make a role with `hire NAME --like worker --prompt "..." --model
-M`; tasks that name it go to its agents alone. Retire agents you no longer need. Claude models cost money: hire
-on them only what the local models cannot do.
+the workers', and a scribe. For a job a specialist knows, hire it by its name, on one of its models. For a
+special job none knows, make a role with `hire NAME --like worker --prompt "..." --model M`. Tasks that name a
+specialist or a role you made go to its agents alone. Agents get the skills of their role; give others with
+`hire ... --skill NAME`. Retire agents you no longer need. Claude models cost money: hire on them only what
+the local models cannot do.
 
 Plan the work as a team: tasks that explore or fix in parallel, then tasks that build on their results with
 `--after`, such as one that merges the fixes and runs the tests. The agents hear each other's news, answer each

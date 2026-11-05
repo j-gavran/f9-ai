@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from f9_swarm.agents.claude import ClaudeModel
-from f9_swarm.config import Config, load_crew
+from f9_swarm.config import Config
 from f9_swarm.swarm import lifecycle
 from f9_swarm.swarm.board import teamwork_text
 from f9_swarm.swarm.client import HubClient, HubError
@@ -33,6 +33,12 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     start.add_argument("--gpu-hours", type=float, help="the cap of the session's GPU time (default: from the config)")
     start.add_argument(
         "--crew", help="the crew file: the models of the Admin, of the helpers and of the crew (default: the config's)"
+    )
+    start.add_argument(
+        "--specialists", help="the specialists file: roles the Admin may hire by name (default: the config's)"
+    )
+    start.add_argument(
+        "--skills", help="the skills file: know-how for the agents of given roles (default: the config's)"
     )
     start.add_argument(
         "--admin",
@@ -84,6 +90,12 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     hire.add_argument("--name", help="the name of a single agent (default: after its role)")
     hire.add_argument("--like", help="for a new role: the role whose kind, tools and budgets it has")
     hire.add_argument("--prompt", help="for a new role: what its agents are for")
+    hire.add_argument(
+        "--skill",
+        action="append",
+        default=[],
+        help="a skill that `agents` lists, besides those of the role; repeatable",
+    )
     cancel = commands.add_parser("cancel", parents=[which], help="cancel a task, stopping its agent")
     cancel.add_argument("task", type=int)
     cancel.add_argument("--reason", default="", help="why, for the moderation log")
@@ -166,6 +178,17 @@ def _print(text: str) -> None:
     sys.stdout.write(f"{text}\n")
 
 
+def swarm_files(args: argparse.Namespace) -> dict[str, Path]:
+    """Return the crew, specialists and skills files that `start` names on the command line."""
+    files = {}
+    if args.command == "start":
+        for name in lifecycle.SWARM_FILES:
+            given = getattr(args, name)
+            if given:
+                files[name] = Path(given).expanduser().resolve()
+    return files
+
+
 def start(args: argparse.Namespace, config: Config, config_file: Path) -> int:
     """Start a swarm and print its website."""
     lease = config.swarm.make_lease()
@@ -180,10 +203,8 @@ def start(args: argparse.Namespace, config: Config, config_file: Path) -> int:
         raise HubError(f"Working directory {workdir} does not exist.")
     budget_usd = args.budget_usd if args.budget_usd is not None else config.swarm.budget_usd
     gpu_hours = args.gpu_hours if args.gpu_hours is not None else config.swarm.budget_gpu_hours
-    crew = Path(args.crew).expanduser().resolve() if args.crew else config.crew_file
-    offers = load_crew(crew, config.models).models if crew is not None else []
     claude = False
-    for offer in offers:
+    for offer in config.crew.models:
         if isinstance(config.models[offer.model], ClaudeModel):
             claude = True
     if args.claude_only and not claude:
@@ -192,7 +213,9 @@ def start(args: argparse.Namespace, config: Config, config_file: Path) -> int:
         )
     # A Claude Code session that starts a swarm is its Admin; Claude Code marks the commands it runs.
     admin = args.admin or ("manual" if os.environ.get("CLAUDECODE") == "1" else config.swarm.admin_mode)
-    directory = lifecycle.create(config.swarm, args.goal, workdir, budget_usd, gpu_hours, crew, admin, args.claude_only)
+    directory = lifecycle.create(
+        config.swarm, args.goal, workdir, budget_usd, gpu_hours, config.files, admin, args.claude_only
+    )
     lifecycle.start_hub(directory, config_file)
     lifecycle.set_current(config.swarm, directory)
     client = HubClient.admin(directory)
@@ -340,7 +363,7 @@ def act(args: argparse.Namespace, config: Config, directory: Path) -> int:
     elif command == "hire":
         data = {
             "role": args.role, "model": args.model, "effort": args.effort, "count": args.count, "name": args.name,
-            "like": args.like, "prompt": args.prompt,
+            "like": args.like, "prompt": args.prompt, "skills": args.skill,
         }  # fmt: skip
         _print(f"Hired {', '.join(client.post('/api/agents', data)['agents'])}.")
     elif command == "cancel":

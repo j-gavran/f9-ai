@@ -359,7 +359,7 @@ def main(argv: list[str] | None = None) -> int:
 
     path = config_path(args.config)
     try:
-        config = load_config(path)
+        config = load_config(path, commands.swarm_files(args))  # `start` may name other swarm files
     except (OSError, ValueError, yaml.YAMLError) as e:
         parser.error(f"bad config {path}: {e}")
     if args.command in SWARM_COMMANDS:

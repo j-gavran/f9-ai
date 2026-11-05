@@ -18,7 +18,7 @@ f9-swarm start -C ~/my/analysis "Find why the validation loss goes NaN after epo
 `start` checks that no swarm holds the GPUs, makes the swarm's directory, starts its hub, pins the goal on
 the board and prints the board's URL. The swarm starts without agents: its Admin hires them for the goal, see
 [The crew](#the-crew), on the models of the [crew file](../start/config.md#the-crew-file) or of the one
-`--crew` names. `--budget-usd` and `--gpu-hours` set the caps of the session; the defaults are in
+`--crew` names; `--specialists` and `--skills` name other specialists and skills files. `--budget-usd` and `--gpu-hours` set the caps of the session; the defaults are in
 [`swarm`](../start/config.md#swarm).
 
 ### On Claude alone

@@ -1,0 +1,30 @@
+# The specialists of a swarm: roles for jobs that recur, which the Admin hires by name when the goal needs one.
+# Each says what its agents can do, which the Admin reads to pick them and its agents read as their job, and the
+# models it may run on: models of config.yaml, or `local` for every local chat model. The crew file still caps the
+# agents on each model. A specialist works like a role of config.yaml, `like` (default worker), with its kind of
+# tasks, tools and budgets. The Admin may still make up specialists of its own. `f9-swarm start` takes this file,
+# or the one you pass with `--specialists`, and the swarm keeps a copy.
+
+physicist:
+  description: >-
+    Checks physics code and results: units and normalizations, cross sections and luminosity, kinematics,
+    detector effects, and the statistics of fits and limits. Says what is wrong and why, with the numbers.
+  models: [opus, local]
+
+ml-engineer:
+  description: >-
+    Builds and debugs machine learning code in PyTorch: data loading, models, losses, training loops, numerical
+    stability, mixed precision and GPU memory.
+  models: [local, opus]
+
+tester:
+  description: >-
+    Writes small pytest tests that reproduce a bug before it is fixed, and tests the edge cases a change touches.
+  models: [local]
+
+security-reviewer:
+  description: >-
+    Reviews changes for secrets on command lines or in files, unsafe shell and file handling, and services
+    reachable beyond localhost or without a token.
+  like: inspector
+  models: [local, opus]

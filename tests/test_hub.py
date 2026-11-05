@@ -145,9 +145,9 @@ def test_a_swarm_keeps_a_copy_of_its_crew_file_and_starts_without_agents(config_
     crew = {"models": ["m", {"model": "claude", "agents": 1}]}
     path = config_file(roles={"worker": {}}, crew=crew, swarm={"dir": str(tmp_path / "swarms"), "refresh": 0.2})
     config = load_config(path)
-    directory = lifecycle.create(config.swarm, "Find the NaN", tmp_path, 1.0, 2.0, config.crew_file)
+    directory = lifecycle.create(config.swarm, "Find the NaN", tmp_path, 1.0, 2.0, config.files)
     (tmp_path / "crew.yaml").write_text("models: []\n")  # a later change of the file does not reach the swarm
-    hub = Hub(load_config(path, directory / "crew.yaml"), directory, path)
+    hub = Hub(load_config(path, lifecycle.files_of(directory)), directory, path)
     thread = threading.Thread(target=hub.run, daemon=True)
     thread.start()
     try:
@@ -279,11 +279,11 @@ def test_the_user_comments_on_posts_from_a_private_url(running, tmp_path):
 def test_the_user_keeps_their_name_from_the_agents_the_admin_hires(config_file, tmp_path, monkeypatch):
     path = config_file(roles={"worker": {}}, swarm={"dir": str(tmp_path / "swarms")})
     config = load_config(path)
-    hub = Hub(config, lifecycle.create(config.swarm, "Find the NaN", tmp_path, 1.0, 2.0, config.crew_file), path)
+    hub = Hub(config, lifecycle.create(config.swarm, "Find the NaN", tmp_path, 1.0, 2.0, config.files), path)
     with pytest.raises(BoardError, match="new name"):
         hub.crew.hire("admin", "worker", "m", name=getpass.getuser())
     hub.board.close()
     monkeypatch.setattr(getpass, "getuser", lambda: "admin")
-    hub = Hub(config, lifecycle.create(config.swarm, "Find the NaN", tmp_path, 1.0, 2.0, config.crew_file), path)
+    hub = Hub(config, lifecycle.create(config.swarm, "Find the NaN", tmp_path, 1.0, 2.0, config.files), path)
     assert hub.board.actor("user")["rank"] == "user"  # an owner called like the hub's own actors
     hub.board.close()

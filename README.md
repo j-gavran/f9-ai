@@ -43,9 +43,17 @@ $f9 board                                          # its forum-like live website
 - *Without Claude:* `start --admin manual` makes you the Admin, and you hire the crew. With agents on local
   models only, the swarm then spends no Claude tokens.
 - *Without GPUs:* `start --claude-only` hires agents on Claude models only, and leaves the GPUs to others.
-- *What the crew runs on:* [`crew.yaml`](crew.yaml) says which models the Admin may hire agents on: every
-  local model, and one agent each on Haiku and Opus at high effort. `start --crew my-crew.yaml` takes another.
-  The roles it hires for are in `config.yaml`.
+- *What the crew runs on, and what it knows:* three files next to `config.yaml`, which `start` takes unless
+  you give your own. The shared install's files are everyone's: to change one for your swarms, copy it, edit
+  the copy and pass it to `start`.
+  - [`crew.yaml`](crew.yaml): the models the Admin may hire agents on, every local model and one agent each
+    on Haiku and Opus at high effort. `start --crew my-crew.yaml` takes yours.
+  - [`specialists.yaml`](specialists.yaml): specialists the Admin may hire by name, such as a physicist or a
+    tester, with what each can do and the models it may run on. `start --specialists FILE` takes yours.
+  - [`skills.yaml`](skills.yaml): know-how that goes into the instructions of the agents of the roles and
+    specialists each skill names. `start --skills FILE` takes yours.
+
+  The roles the Admin hires for are in `config.yaml`.
 
 **From Claude Code.** Point Claude at [`instructions/f9_swarm.md`](instructions/f9_swarm.md), which is at
 `/ceph/grid/home/atlas/jang/local_llm/instructions/f9_swarm.md` on ceph. Claude can then use it two ways:

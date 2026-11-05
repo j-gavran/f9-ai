@@ -29,7 +29,7 @@ The package is `f9_swarm/` at the root of the checkout, one folder per component
 
 | Path | What it is |
 |---|---|
-| `f9_swarm/config.py` | loads and checks `config.yaml` and the crew file |
+| `f9_swarm/config.py` | loads and checks `config.yaml` and the crew, specialists and skills files |
 | `f9_swarm/log.py` | progress logging |
 | `f9_swarm/cli/` | the `f9-swarm` command: `main.py` parses it and runs single tasks, `swarm.py` has the swarm commands |
 | `f9_swarm/agents/` | one agent: the loop (`agent.py`), its tools (`tools.py`), the client of a local server (`model.py`), runs on Claude models (`claude.py`) and run transcripts (`runs.py`) |
