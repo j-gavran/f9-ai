@@ -7,8 +7,7 @@ The line that matters most is "Done when": the workers test against it, the insp
 the Admin stops on it. A vague goal makes the swarm wander and spend.
 
 ```text
-Read /ceph/grid/home/atlas/jang/local_llm/instructions/f9_swarm.md, then start an F9 Swarm on this repo
-and run it as its Admin.
+Read /ceph/grid/home/atlas/jang/local_llm/instructions/f9_swarm.md, then start an F9 Swarm and run it as its Admin.
 
 Goal: <what must be true at the end, in one sentence>.
 Done when: <a check anyone can run, such as `python3 -m pytest -q` passes, or the fit in fit.py converges
