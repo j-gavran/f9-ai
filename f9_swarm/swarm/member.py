@@ -11,6 +11,7 @@ import logging
 import os
 import socket
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +23,8 @@ from f9_swarm.compute.hosts import LocalModel, choose_server
 from f9_swarm.config import Config, load_config
 from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm.board import LONG
-from f9_swarm.swarm.branches import ahead, base_of, branch_of, commit, integration_tree, merge, tree_of, worktree
+from f9_swarm.swarm.branches import ahead, base_of, branch_of, commit, drop, integration_tree, merge, tree_of, worktree
+from f9_swarm.swarm.branches import checkout as checkout_branch
 from f9_swarm.swarm.client import HubClient
 from f9_swarm.swarm.lifecycle import files_of
 from f9_swarm.swarm.roles import CrewAgent, Skill, spec_of
@@ -118,34 +120,42 @@ def task_text(client: HubClient, task: dict[str, Any]) -> str:
 
 def workplace(
     client: HubClient, directory: Path, task: dict[str, Any], agent: str, spec: CrewAgent
-) -> tuple[Path, str | None, CrewAgent, str]:
+) -> tuple[Path, str | None, CrewAgent, str, Path | None]:
     """Return where `agent` does `task`: the working directory, the branch that keeps its work (None when it is
-    not kept), its spec, and a note for the task on what its working directory holds.
+    not kept), its spec, a note for the task on what its working directory holds, and the worktree to remove
+    when the task ends (None for a shared one).
 
     Work that writes goes in a worktree of its own, from the integration branch, with the work of the tasks it
-    waits for merged in. A review reads the work where it was done. Every other task reads the accepted work of
-    the swarm in the worktree of the integration branch, which only the hub's merges change.
+    waits for merged in, or for a retry or a fix, from the branch of the work. A review reads the work in a
+    checkout of its branch. Every other task reads the accepted work of the swarm in the worktree of the
+    integration branch, which only the hub's merges change. A worktree lasts only as long as its task, since
+    each holds a whole checkout of the repository.
     """
     checkout = Path(client.get("/api/state")["workdir"])
     if task["kind"] in ("work", "revise", "answer") and spec.mode in ("write", "full"):
-        fresh = not tree_of(directory, task).exists()
+        fresh = not tree_of(directory, task).exists() and branch_of(checkout, directory, task) is None
         found = worktree(checkout, directory, task, agent)
         if found is None:
-            return checkout, None, spec, ""  # no git repository: the agents share the directory
+            return checkout, None, spec, "", None  # no git repository: the agents share the directory
         path, branch = found
         note = build_on(client, checkout, directory, task, path, agent) if fresh else ""
-        return path, None if task["kind"] == "answer" else branch, spec, note  # an answer only looks
+        return path, None if task["kind"] == "answer" else branch, spec, note, path  # an answer only looks
     if task["kind"] in ("review", "opinion"):
         source = client.get(f"/api/posts/{task['post']}")["task"]
-        tree = tree_of(directory, client.get(f"/api/tasks/{source}")) if source is not None else None
+        work = client.get(f"/api/tasks/{source}") if source is not None else None
+        tree = tree_of(directory, work) if work is not None else None
         if tree is not None and tree.is_dir():
-            return tree, None, spec, ""  # the work of the conclusion, where it was done
+            return tree, None, spec, "", None  # the work of the conclusion, where it was done
+        reviewed = branch_of(checkout, directory, work) if work is not None else None
+        if reviewed is not None:
+            look = checkout_branch(checkout, directory, f"r{task['id']}", reviewed)
+            return look, None, spec, "", look  # the work of the conclusion, from its branch
     shared = integration_tree(directory)
     if not shared.is_dir():
-        return checkout, None, spec, ""
+        return checkout, None, spec, "", None
     if spec.mode in ("write", "full"):
         spec = dataclasses.replace(spec, mode="read")
-    return shared, None, spec, ""
+    return shared, None, spec, "", None
 
 
 def build_on(client: HubClient, checkout: Path, directory: Path, task: dict[str, Any], path: Path, agent: str) -> str:
@@ -166,6 +176,43 @@ def build_on(client: HubClient, checkout: Path, directory: Path, task: dict[str,
     if conflicts:
         note += f" Merging the work of others conflicted: run {', '.join(conflicts)} and resolve the conflicts."
     return note.strip()
+
+
+@dataclass
+class Changes:
+    """The work of a task on its branch: committed before each post and the report, which say where it is.
+
+    Used by the member for a local model, and by the MCP server of the board for a Claude session.
+    """
+
+    checkout: Path  # the user's checkout, of the repository the branches are in
+    directory: Path  # the swarm's
+    task: dict[str, Any]
+    agent: str
+    workdir: Path  # the task's worktree
+    branch: str | None  # None when the work is not kept, as for an answer
+
+    def latest(self) -> str | None:
+        """Commit what the task changed so far, and return its branch's commit when it holds work, or None."""
+        if self.branch is None:
+            return None
+        commit(self.workdir, self.task, self.agent)
+        # Also the work of an earlier attempt, or of the conclusion a fix revises, until it is accepted.
+        return ahead(self.workdir, base_of(self.checkout, self.directory))
+
+    def for_report(self) -> str | None:
+        """Commit the task's changes before its report goes in, and say where they are."""
+        head = self.latest()
+        if head is None:
+            return None
+        return f"Changes: commit {head} on branch {self.branch}, see them with `f9-swarm diff {self.task['id']}`."
+
+    def for_post(self) -> str | None:
+        """Commit the task's changes before a post goes in, so that others can read them, and say where they are."""
+        head = self.latest()
+        if head is None:
+            return None
+        return f"Work so far: commit {head} on branch {self.branch}, read its files with `git show {self.branch}:PATH`."
 
 
 def heartbeat(client: HubClient, task: dict[str, Any], model: str) -> Any:
@@ -216,11 +263,16 @@ def claude_session(
     store: RunStore,
     beat: Any,
     prompt: str,
+    branch: str | None = None,
 ) -> str:
-    """Do the task as a headless Claude Code session, with the board's tools from the MCP server of the swarm."""
+    """Do the task as a headless Claude Code session, with the board's tools from the MCP server of the swarm.
+
+    The server commits the work on `branch`, the task's in its working directory, before each post and the report.
+    """
+    kept = [run.workdir, branch] if branch is not None else []
     server = {
         "command": sys.executable,
-        "args": ["-m", "f9_swarm.swarm.mcp", str(directory), str(task["id"])],
+        "args": ["-m", "f9_swarm.swarm.mcp", str(directory), str(task["id"]), *kept],
         "env": {"F9_SWARM_TOKEN": client.token},
     }
     # In a file only its owner reads: on the command line, the token would show in everyone's `ps`.
@@ -229,8 +281,12 @@ def claude_session(
     config_file.chmod(0o600)
     # The tools its MCP server offers, the staff's for the kind of its task too, such as create_task.
     names = board_tools(task["kind"])
+    read_dirs = [str(path) for path in client.get("/api/state").get("read_dirs", [])]  # also from an older hub
     options = SessionOptions(
-        instructions=prompt, mcp_config=config_file, mcp_tools=[f"mcp__swarm__{name}" for name in names]
+        instructions=prompt,
+        mcp_config=config_file,
+        mcp_tools=[f"mcp__swarm__{name}" for name in names],
+        read_dirs=read_dirs,
     )
     return ClaudeSession(config.claude, model, effort, options, before_turn=beat).execute(run, store)
 
@@ -242,7 +298,7 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
     task = client.get(f"/api/tasks/{task_id}")
     if task["kind"] == "discuss":
         spec = dataclasses.replace(spec, mode="read")  # a round on the board only reads, wherever the agent writes
-    workdir, branch, spec, note = workplace(client, directory, task, agent["name"], spec)
+    workdir, branch, spec, note, temporary = workplace(client, directory, task, agent["name"], spec)
     checkout = Path(client.get("/api/state")["workdir"])
     digest = client.get("/api/digest", task=task_id)["text"]
     skills = []
@@ -254,35 +310,18 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
     run.client = socket.gethostname()
     run.pid = os.getpid()
 
-    def latest() -> str | None:
-        """Commit what the task changed so far, and return its branch's commit when it holds work, or None."""
-        if branch is None:
-            return None
-        commit(workdir, task, agent["name"])
-        # Also the work of an earlier attempt, or of the conclusion a fix revises, until it is accepted.
-        return ahead(workdir, base_of(checkout, directory))
-
-    def committed() -> str | None:
-        """Commit the task's changes before its report goes in, and say where they are."""
-        head = latest()
-        if head is None:
-            return None
-        return f"Changes: commit {head} on branch {branch}, see them with `f9-swarm diff {task_id}`."
-
-    def shared() -> str | None:
-        """Commit the task's changes before a post goes in, so that others can read them, and say where they are."""
-        head = latest()
-        if head is None:
-            return None
-        return f"Work so far: commit {head} on branch {branch}, read its files with `git show {branch}:PATH`."
-
-    tools = SwarmTools(workdir, spec.mode, config.tools, client, task, before_report=committed, before_post=shared)
+    changes = Changes(checkout, directory, task, agent["name"], workdir, branch)
+    committed = changes.for_report
+    tools = SwarmTools(
+        workdir, spec.mode, config.tools, client, task, before_report=committed, before_post=changes.for_post
+    )
     settings = dataclasses.replace(config.agent, max_turns=spec.max_turns, mode=spec.mode)
     beat = heartbeat(client, task, model_name)
     model = config.model(model_name)
     effort = spec.effort or model.effort  # the agent's, else the model's own
     if isinstance(model, ClaudeModel):
-        final = claude_session(config, model, effort, directory, client, task, run, store, beat, prompt)
+        final = claude_session(config, model, effort, directory, client, task, run, store, beat, prompt, branch)
+        changes.latest()  # what it changed after its report, or when it was stopped, stays on its branch too
     else:
         chat = connect(config, model_name, effort, run, store)
         final = Agent(run, chat, tools, store, settings, before_turn=beat).execute()
@@ -307,6 +346,9 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
             fields = {"outcome": "done", "title": TITLES[task["kind"]], "body": body}
         tools.reported = client.post("/api/report", {**fields, "task": task_id})["post"]
     beat(run)  # a heartbeat comes before each turn, this one meters the last
+    if temporary is not None:
+        changes.latest()  # its work stays on its branch, where a retry, a fix or a review finds it
+        drop(checkout, temporary)
     logger.info(f"Task #{task_id} ended: {run.status}, {run.turns} turns")
     return 0
 

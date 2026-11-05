@@ -190,6 +190,20 @@ def test_a_goal_the_board_would_refuse_starts_nothing(config_file, tmp_path, cap
     assert not (tmp_path / "swarms").exists() and not (tmp_path / "swarm.lease").exists()  # no swarm, no lease
 
 
+def test_a_swarm_knows_the_directories_its_claude_agents_may_read(config_file, tmp_path, capsys):
+    path = config_file(roles={"worker": {}}, swarm={"dir": str(tmp_path / "swarms")})
+    assert cli.main(["start", "Find the NaN", "--read-dir", str(tmp_path / "nowhere"), "--config", str(path)]) == 1
+    assert f"The directory to read {tmp_path / 'nowhere'} does not exist." in capsys.readouterr().err
+    config = load_config(path)
+    sources = tmp_path / "sources"
+    sources.mkdir()
+    hub = Hub(config, lifecycle.create(config.swarm, "Find the NaN", tmp_path, 1.0, 2.0, read_dirs=[sources]), path)
+    try:
+        assert hub.state()["read_dirs"] == [str(sources)]  # for the Claude sessions of its members
+    finally:
+        hub.board.close()
+
+
 def test_the_commands_run_a_whole_swarm(config_file, tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: HostState(error="no ssh in tests"))
     swarm = {"dir": str(tmp_path / "swarms"), "lease": str(tmp_path / "swarm.lease"), "refresh": 0.2}

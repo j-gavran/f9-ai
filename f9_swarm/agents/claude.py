@@ -78,6 +78,15 @@ class SessionOptions:
     instructions: str = f"{DELEGATED}\n\nFinishing\n{REPORT}"  # appended to Claude Code's system prompt
     mcp_config: Path | None = None  # a JSON file of MCP servers, the only ones the session may use
     mcp_tools: list[str] = field(default_factory=list)  # the MCP tools it may call, such as mcp__swarm__post
+    read_dirs: list[str] = field(default_factory=list)  # directories it may read besides its working directory
+
+
+def price(model: ClaudeModel, usage: dict[str, Any]) -> float:
+    """Return what `usage`, the tokens of a Claude response, costs at the prices of `model`, in dollars."""
+    written = int(usage.get("input_tokens") or 0) + int(usage.get("cache_creation_input_tokens") or 0)
+    read = int(usage.get("cache_read_input_tokens") or 0)
+    output = int(usage.get("output_tokens") or 0)
+    return (written * model.input_usd + read * model.cache_read_usd + output * model.output_usd) / 1e6
 
 
 def session_command(
@@ -87,11 +96,19 @@ def session_command(
     options = options or SessionOptions()
     tools = ",".join(CLAUDE_TOOLS[mode])
     allowed = ",".join([*CLAUDE_TOOLS[mode], *options.mcp_tools])
+    refused = list(REFUSED)
+    dirs = []
+    if CLAUDE_TOOLS[mode]:
+        for directory in options.read_dirs:
+            dirs.append(directory.rstrip("/") or "/")
+            # Read only: --add-dir opens a directory to every file tool, so the edits there are denied.
+            refused += [f"Edit(/{dirs[-1]}/**)", f"Write(/{dirs[-1]}/**)"]
     command = [
         config.command, "-p",
         "--model", model.id,
         "--output-format", "stream-json", "--verbose",
         "--restricted", "--strict-mcp-config", "--no-session-persistence",
+        *(["--add-dir", *dirs] if dirs else []),
         "--tools", tools,
         "--permission-prompts", "none",
         "--max-budget-usd", f"{config.run_usd:g}",
@@ -100,7 +117,7 @@ def session_command(
     if options.mcp_config is not None:
         command += ["--mcp-config", str(options.mcp_config)]
     if allowed:
-        command += ["--allowedTools", allowed, "--disallowedTools", *REFUSED]
+        command += ["--allowedTools", allowed, "--disallowedTools", *refused]
     if effort:
         command += ["--effort", effort]
     return command
@@ -132,11 +149,15 @@ class ClaudeSession:
         self.model = model
         self.effort = effort
         self.options = options or SessionOptions()
+        self._base = (0, 0, 0, 0.0)  # the run's tokens and dollars before this session
+        self._usage: dict[str, dict[str, Any]] = {}  # the usage of each response of the session, by message id
         self.before_turn = before_turn  # asked at every new turn; it can stop the session, not talk to it
 
     def execute(self, run: Run, store: RunStore) -> str:
         """Run the session for the last user message of `run` and return its final report."""
         start = time.monotonic()
+        self._base = (run.prompt_tokens, run.cached_tokens, run.completion_tokens, run.cost_usd)
+        self._usage = {}
         command = session_command(self.config, self.model, run.mode, self.effort, self.options)
         task = str(run.messages[-1]["content"])
         logger.debug(f"Starting {self.model.name}: {' '.join(command[:4])} ...")
@@ -208,6 +229,10 @@ class ClaudeSession:
     def _record(self, run: Run, event: dict[str, Any]) -> None:
         """Add a stream event to the transcript, in the shape the local agent loop writes."""
         message = event.get("message") or {}
+        if event.get("type") == "assistant" and message.get("id") and message.get("usage"):
+            # Metered as it goes, so that a session stopped before its result still counts.
+            self._usage[message["id"]] = message["usage"]
+            self._meter(run, list(self._usage.values()), None)
         if event.get("type") == "assistant":
             text = []
             calls = []
@@ -245,12 +270,23 @@ class ClaudeSession:
                         output = f"Error: {output}"
                     run.messages.append({"role": "tool", "tool_call_id": block.get("tool_use_id"), "content": output})
 
+    def _meter(self, run: Run, usages: list[dict[str, Any]], cost: float | None) -> None:
+        """Set the run's tokens and dollars: those before this session, and those of `usages`, at `cost` dollars,
+        or at the model's prices when the session did not say.
+        """
+        prompt, cached, completion, dollars = self._base
+        spent = 0.0
+        for usage in usages:
+            prompt += int(usage.get("input_tokens") or 0) + int(usage.get("cache_creation_input_tokens") or 0)
+            cached += int(usage.get("cache_read_input_tokens") or 0)
+            completion += int(usage.get("output_tokens") or 0)
+            spent += price(self.model, usage)
+        run.prompt_tokens, run.cached_tokens, run.completion_tokens = prompt, cached, completion
+        run.cost_usd = round(dollars + (cost if cost else spent), 6)
+
     def _finish(self, run: Run, result: dict[str, Any]) -> None:
-        usage = result.get("usage") or {}
-        run.prompt_tokens += int(usage.get("input_tokens") or 0) + int(usage.get("cache_creation_input_tokens") or 0)
-        run.cached_tokens += int(usage.get("cache_read_input_tokens") or 0)
-        run.completion_tokens += int(usage.get("output_tokens") or 0)
-        run.cost_usd = round(run.cost_usd + float(result.get("total_cost_usd") or 0.0), 6)
+        # The result's totals stand for the session; its own dollars, where Claude Code reports them.
+        self._meter(run, [result.get("usage") or {}], float(result.get("total_cost_usd") or 0.0))
         final = str(result.get("result") or "")
         if result.get("is_error") or result.get("subtype") != "success":
             run.status = "error"

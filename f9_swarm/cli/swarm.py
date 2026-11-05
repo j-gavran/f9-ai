@@ -51,6 +51,13 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
         action="store_true",
         help="run every role on its Claude models: no GPU, and no lease to wait for",
     )
+    start.add_argument(
+        "--read-dir",
+        action="append",
+        default=[],
+        help="a directory Claude agents may read besides the working directory, such as the sources of the work; "
+        "repeat it for more (local agents read anywhere)",
+    )
 
     stop = commands.add_parser("stop", parents=[which], help="stop the swarm, its servers, and archive its board")
     stop.add_argument("--reason", default="stopped by the Admin", help="why, for the moderation log")
@@ -213,6 +220,12 @@ def start(args: argparse.Namespace, config: Config, config_file: Path) -> int:
     workdir = Path(args.workdir or os.getcwd()).expanduser().resolve()
     if not workdir.is_dir():
         raise HubError(f"Working directory {workdir} does not exist.")
+    read_dirs = []
+    for given in [*config.swarm.read_dirs, *args.read_dir]:
+        path = Path(given).expanduser().resolve()
+        if not path.is_dir():
+            raise HubError(f"The directory to read {path} does not exist.")
+        read_dirs.append(path)
     budget_usd = args.budget_usd if args.budget_usd is not None else config.swarm.budget_usd
     gpu_hours = args.gpu_hours if args.gpu_hours is not None else config.swarm.budget_gpu_hours
     claude = False
@@ -226,7 +239,7 @@ def start(args: argparse.Namespace, config: Config, config_file: Path) -> int:
     # A Claude Code session that starts a swarm is its Admin; Claude Code marks the commands it runs.
     admin = args.admin or ("manual" if os.environ.get("CLAUDECODE") == "1" else config.swarm.admin_mode)
     directory = lifecycle.create(
-        config.swarm, args.goal, workdir, budget_usd, gpu_hours, config.files, admin, args.claude_only
+        config.swarm, args.goal, workdir, budget_usd, gpu_hours, config.files, admin, args.claude_only, read_dirs
     )
     lifecycle.start_hub(directory, config_file)
     lifecycle.set_current(config.swarm, directory)

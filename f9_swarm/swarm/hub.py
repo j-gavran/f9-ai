@@ -155,6 +155,7 @@ class Hub:
             "refresh": self.settings.refresh,
             "voted_types": list(VOTED_TYPES),
             "integration": board.get("integration") or "",
+            "read_dirs": json.loads(board.get("read_dirs") or "[]"),
         }
 
     # Writes, each checked against the caller's powers.

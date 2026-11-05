@@ -48,6 +48,7 @@ runs at a time, so start one only when the user asks.
 
 ```bash
 f9-swarm start -C /path/to/dir "the goal"    # prints the board's URLs: give both to the user
+                                  # --read-dir DIR: sources outside the directory, for Claude agents to read
 f9-swarm agents                   # roles, specialists, skills, the models with their slots, and your crew
 f9-swarm hire worker --model qwen-27b -n 4 --effort medium   # hire the crew for the goal
 f9-swarm hire physicist --model opus          # a specialist, by its name, on one of its models

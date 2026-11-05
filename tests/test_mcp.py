@@ -1,7 +1,9 @@
 import io
 import json
+import subprocess
 
 from f9_swarm.agents.tools import ToolsConfig
+from f9_swarm.swarm import branches, mcp
 from f9_swarm.swarm.admin import SPECS, AdminTools
 from f9_swarm.swarm.mcp import BoardServer
 from f9_swarm.swarm.tools import SwarmTools
@@ -123,3 +125,30 @@ def test_the_admin_tools_are_served_over_mcp():
     assert [tool["name"] for tool in answers[0]["result"]["tools"]] == list(SPECS)
     assert answers[1]["result"]["content"][0]["text"] == "Accepted; the decisions are posts #11."
     assert hub.posted == [("/api/decide", {"posts": [4], "verdict": "accepted", "reason": "Verified by a rerun"})]
+
+
+def test_the_work_of_a_claude_worker_is_committed_before_its_report(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    (repo / "calc.py").write_text("x = 1\n")
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "Start"], check=True)
+    directory = tmp_path / "swarm"
+    task = {"id": 4, "kind": "work", "title": "Make x two", "parent": None}
+    path, branch = branches.worktree(repo, directory, task, "sonnet-1")
+    (path / "calc.py").write_text("x = 2\n")  # as Claude Code's Edit leaves it
+
+    class Hub(FakeHub):
+        def get(self, path, **params):
+            return {"/api/tasks/4": task, "/api/state": {"workdir": str(repo)}, "/api/me": {"name": "sonnet-1"}}[path]
+
+    hub = Hub()
+    tools = mcp.tools_of(directory, ["4", str(path), branch], hub)
+    tools.call("report", json.dumps({"outcome": "done", "title": "x is two", "body": "Set it."}))
+    body = hub.posted[-1][1]["body"]
+    assert body.startswith("Set it.\n\nChanges: commit ") and f"on branch {branch}" in body
+    shown = subprocess.run([*git, "show", f"{branch}:calc.py"], capture_output=True, text=True).stdout
+    assert shown == "x = 2\n"  # on its branch, for its review and the Admin's acceptance
+    assert mcp.tools_of(directory, ["4"], hub).before_report is None  # a task without a worktree keeps nothing

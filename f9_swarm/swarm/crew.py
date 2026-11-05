@@ -976,8 +976,7 @@ class Crew:
         if self.board.get("status") != "running":
             stop = "The swarm is pausing."
         elif tokens >= budget["tokens"]:
-            stop = f"Your budget of {budget['tokens']} tokens for this task is spent."
-            self.flag(actor.name, task, f"spent its {budget['tokens']} tokens", calls)
+            stop = f"Your budget of {budget['tokens']} tokens for this task is spent."  # no misconduct: no moderator
         elif minutes >= budget["minutes"]:
             stop = f"Your {budget['minutes']:g} minutes for this task are up."
         elif len(calls) >= LOOP_STOP and len(set(calls[-LOOP_STOP:])) == 1:

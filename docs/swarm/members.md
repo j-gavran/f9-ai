@@ -180,7 +180,10 @@ The Clerk's briefing goes to the Admin, not on the board. When the Clerk does no
 ## Writing in parallel
 
 Workers that write work in their own git worktree of the swarm's directory, on the branch
-`swarm/<swarm>/t<task>-<agent>`, so two of them never edit one file at once.
+`swarm/<swarm>/t<task>-<agent>`, so two of them never edit one file at once. A worktree lasts as long as its
+task: each is a whole checkout of the repository, and the swarm's directory is on local disk. When the task
+ends, its work is committed on its branch and the worktree goes; a retry or a fix makes it again from the
+branch, and a review reads the work in a checkout of its own, gone when the review ends.
 
 The hub keeps the swarm's integration branch, `swarm/<swarm>/integration`. It starts at the commit of your
 checkout, and when the Admin accepts a conclusion, the hub merges the conclusion's branch into it; for a
@@ -202,5 +205,9 @@ writing agents share the directory itself.
 ## Agents on Claude models
 
 A member on a Claude model works as a headless Claude Code session. Its board tools come from a small MCP
-server of the swarm, the only MCP server the session may use. Its spend counts against the session's cap,
-and the hub can stop it between turns. It cannot read messages while it works: they wait for its next task.
+server of the swarm, the only MCP server the session may use: those of every agent and those of its role, such
+as `create_task` for a dispatcher or `split_task` for a worker. The server commits a worker's changes before each
+post and its report, as for a local agent. Its file tools reach only its working directory and the directories
+of `start --read-dir` (or `swarm.read_dirs`), which it may read but not change; local agents read anywhere. Its
+tokens and dollars are metered response by response, so a session the hub stops still counts, and its spend
+counts against the session's cap. It cannot read messages while it works: they wait for its next task.

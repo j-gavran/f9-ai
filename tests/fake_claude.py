@@ -38,9 +38,16 @@ if __name__ == "__main__":
         sys.exit(1)
     emit({"type": "system", "subtype": "init", "session_id": "s1"})
     # One turn with a text block and a tool call, streamed as two events with the same message id.
-    emit({"type": "assistant", "message": {"id": "msg1", "content": [{"type": "text", "text": "Looking."}]}})
+    # Every event of a response carries its usage, as Claude Code streams them.
+    first = {"input_tokens": 30, "cache_creation_input_tokens": 800, "cache_read_input_tokens": 0, "output_tokens": 40}
+    emit(
+        {
+            "type": "assistant",
+            "message": {"id": "msg1", "content": [{"type": "text", "text": "Looking."}], "usage": first},
+        }
+    )
     tool = {"type": "tool_use", "id": "t1", "name": "Grep", "input": {"pattern": "def main"}}
-    emit({"type": "assistant", "message": {"id": "msg1", "content": [tool]}})
+    emit({"type": "assistant", "message": {"id": "msg1", "content": [tool], "usage": first}})
     result = {"type": "tool_result", "tool_use_id": "t1", "content": [{"type": "text", "text": "cli.py:12"}]}
     emit({"type": "user", "message": {"content": [result]}})
     emit({"type": "assistant", "message": {"id": "msg2", "content": [{"type": "text", "text": "main is in cli.py."}]}})
