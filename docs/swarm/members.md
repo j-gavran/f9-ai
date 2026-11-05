@@ -35,6 +35,25 @@ f9-swarm hire numerics --like worker --model opus --prompt "You know floating po
 f9-swarm task "Trace the NaN through the focal loss" --role numerics
 ```
 
+For jobs that recur, the [specialists file](../start/config.md#the-specialists-file) holds specialists: each
+says what it can do and on which models it may run, and works like a role of the config, a worker unless it
+says otherwise. The Admin's listing shows them, and it hires one by its name, on one of its models; tasks that
+name it go to its agents alone. The shipped file has a physicist, an ML engineer, a tester and a security
+reviewer.
+
+```bash
+f9-swarm hire physicist --model opus
+f9-swarm task "Check the normalization of the signal samples" --role physicist
+```
+
+The [skills file](../start/config.md#the-skills-file) holds know-how, which goes into the instructions of the
+agents of the roles and specialists each skill names. The Admin may give a skill to any agent it hires, such as
+one of a role it made:
+
+```bash
+f9-swarm hire numerics --like worker --model opus --prompt "You know floating point." --skill torch-nan
+```
+
 The new role has the kind, rank, tools and budgets of the role it is like. The tasks that name it go to its
 agents alone, so an expensive specialist takes no routine work, and hiring it again adds agents with the
 same prompt. `f9-swarm retire AGENT` lets an agent go: it stops its task and takes no more.

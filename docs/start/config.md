@@ -1,9 +1,12 @@
 # YAML Configuration
 
-Every setting is in `config.yaml` at the root of the checkout, and the crew of a swarm in the
-[crew file](#the-crew-file) it names, `crew.yaml`. Use another config with `--config PATH` or
-`$F9_SWARM_CONFIG`, and another crew with `f9-swarm start --crew PATH`. Unknown keys are an error, so a typo
-does not go unnoticed. Command line options of `run` override the `agent` section.
+Every setting is in `config.yaml` at the root of the checkout. What the crew of a swarm may be is in three
+files it names: the [crew file](#the-crew-file) `crew.yaml`, the [specialists file](#the-specialists-file)
+`specialists.yaml` and the [skills file](#the-skills-file) `skills.yaml`. Use another config with
+`--config PATH` or `$F9_SWARM_CONFIG`, and other files for a swarm with `f9-swarm start --crew PATH`,
+`--specialists PATH` and `--skills PATH`. The shared install's files are everyone's: to change one for your
+swarms, copy it, edit the copy and pass it. Unknown keys are an error, so a typo does not go unnoticed. Command
+line options of `run` override the `agent` section.
 
 ## `server`
 
@@ -219,16 +222,19 @@ A task goes to the agent of its role idle the longest whose model can take it no
 free slot, or a Claude model. So agents on Claude work alongside local ones, not only when every local
 slot is taken.
 
-## `crew`
+## `crew`, `specialists` and `skills`
 
-The crew file, relative to the config file: `crew.yaml` in the shipped config. Without one, the Admin has no
-models to hire agents on, a headless Admin none to wake on, and there are no helpers.
+The crew, specialists and skills files, relative to the config file: `crew.yaml`, `specialists.yaml` and
+`skills.yaml` in the shipped config. Without a crew file, the Admin has no models to hire agents on, a headless
+Admin none to wake on, and there are no helpers. Without the others, there are no specialists and no skills.
 
 ## The crew file
 
 What the crew of a swarm may run on, in its own YAML file: the models of the Admin and of the helpers, and
 those the Admin may hire agents on. `f9-swarm start` takes the config's crew file, or the one `--crew` names,
 and the swarm keeps a copy of it in its directory: changing the file later does not change a running swarm.
+The same holds for the specialists and skills files. A file that is missing or wrong stops `start` with a line
+that names it.
 
 ```yaml
 admin:
@@ -259,6 +265,58 @@ Each entry of `models` is `local`, the name of a model, or:
 | `model` | required | a model of `models` in config.yaml, not an embedding one |
 | `effort` | `null` | the effort of every agent on it; `null` lets the Admin pick one, else the model's own |
 | `agents` | `null` | the most agents on it at once; `null` for no limit |
+
+## The specialists file
+
+Specialists are roles for jobs that recur, which the Admin hires by name when the goal needs one. Each says
+what its agents can do, which the Admin reads to pick them and its agents read as their job, and the models it
+may run on. The Admin still makes up roles of its own for jobs no specialist knows.
+
+```yaml
+# specialists.yaml
+physicist:
+  description: >-
+    Checks physics code and results: units and normalizations, cross sections and luminosity, kinematics,
+    detector effects, and the statistics of fits and limits.
+  models: [opus, local]
+security-reviewer:
+  description: Reviews changes for secrets on command lines or in files, and unsafe shell and file handling.
+  like: inspector
+  models: [local, opus]
+```
+
+Each key is the specialist's name, which its agents are named after (`physicist-1`), and which tasks give as
+their role. It must differ from the roles of the config.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `description` | required | what its agents can do, in a sentence or two: the Admin's listing shows it, and it goes into the agents' instructions |
+| `models` | required | the models it may be hired on: models of `models`, or `local` for every local chat model. The crew file still caps the agents on each model, so the Admin hires a specialist on the models both allow |
+| `like` | `worker` | the role of the config whose kind of tasks, tools and budgets it has: `inspector`, say, for a specialist that reviews |
+
+## The skills file
+
+Skills are know-how for the agents: commands, checks and pitfalls of a kind of work. A skill goes into the
+instructions of every agent of the roles and specialists it names, and the Admin may give it to any agent it
+hires, with `hire --skill`.
+
+```yaml
+# skills.yaml
+torch-nan:
+  description: Find where a PyTorch loss or gradient turns NaN or infinite.
+  agents: [ml-engineer]
+  instructions: |
+    Reproduce on a small batch with a fixed seed (`torch.manual_seed`), on the CPU if the GPU is busy.
+    `torch.autograd.set_detect_anomaly(True)` names the operation whose backward made the NaN.
+```
+
+Each key is the skill's name.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `description` | required | what it is for, in a line: the Admin's listing shows it |
+| `instructions` | required | the know-how itself. Keep it short: it goes into the prompt of every agent that has it |
+| `agents` | `[]` | the roles of the config and the specialists whose agents have it, from the moment they are hired |
 
 `local` stands for every local chat model of config.yaml, without a limit: they cost no money, and the slots
 of their servers bound the work. An entry of its own for a local model takes its place, such as

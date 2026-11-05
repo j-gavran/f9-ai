@@ -16,8 +16,9 @@ default, not a goal.
 
 Run everything through `uv` from the repo root: `uv sync` once, then `uv run f9-swarm ...`.
 Usage, commands and the design are in `docs/` (built with Zensical, see `docs/develop/docs.md`),
-every setting is in `config.yaml`, with the roles of a swarm's agents, and the models its crew may run on are in
-`crew.yaml`.
+every setting is in `config.yaml`, with the roles of a swarm's agents. The models its crew may run on are in
+`crew.yaml`, the specialists the Admin may hire in `specialists.yaml` and the agents' skills in `skills.yaml`;
+`f9-swarm start` takes others with `--crew`, `--specialists` and `--skills`.
 
 - The shared install is this checkout on `/ceph/grid/home/atlas/jang/local_llm/f9-swarm`, and
   everyone runs `/ceph/grid/home/atlas/jang/local_llm/bin/f9-swarm`. A change here is live for all
@@ -100,7 +101,7 @@ A strong check lets you work alone. "Make it work" needs constant clarification.
   for the user goes through `sys.stdout.write`, never `print`.
 - Explicit `for` loops once a comprehension needs arithmetic, nesting or a condition. No clever
   one-liners like `next(iter(x.values()))`.
-- Every setting lives in `config.yaml` (the models of the crew in `crew.yaml`), as a dataclass next to the code that uses it (`ServerConfig`,
+- Every setting lives in `config.yaml` (the crew's models, specialists and skills in their own files), as a dataclass next to the code that uses it (`ServerConfig`,
   `AgentConfig`, `ToolsConfig`). `__post_init__` casts and validates the YAML values, and unknown keys
   are an error. A new setting gets a default in the dataclass, a commented line in `config.yaml` and a
   mention in the README. CLI flags are parsed in `cli.py` and override the `agent` section.
