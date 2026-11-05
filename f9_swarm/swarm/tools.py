@@ -43,6 +43,16 @@ REPORTS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         },
         ["verdict", "title", "body"],
     ),
+    "decide": (
+        "Finish your decision. outcome is accept (it holds: the hub accepts it for the Admin and merges its work; "
+        "say why in the body) or pass (the Admin should judge it: say what it should look at). You never reject.",
+        {
+            "outcome": {"type": "string", "enum": ["accept", "pass"]},
+            "title": {"type": "string", "description": "Your decision in one line"},
+            "body": {"type": "string", "description": "What you checked, and why it holds or what is unsure"},
+        },
+        ["outcome", "title", "body"],
+    ),
     "answer": (
         "Finish your answer. outcome is answered (the answer in one line as the title, and in the body how you "
         "know: what you checked or ran) or unknown (you could not find out: say what you checked, for whoever "

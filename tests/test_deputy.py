@@ -1,0 +1,119 @@
+from pathlib import Path
+
+import pytest
+from test_checks import endorse, tasks_of
+from test_integration import ADMIN, change, make_team
+from test_shared_work import git, work
+from test_teamwork import Direct
+
+from f9_swarm.config import load_config
+from f9_swarm.swarm import member
+from f9_swarm.swarm.admin import briefing
+from f9_swarm.swarm.board import BoardError
+from f9_swarm.swarm.cases import audit
+from f9_swarm.swarm.powers import Actor
+
+DEPUTY = {"deputy": {"kind": "decide", "rank": "staff", "mode": "read"}}
+
+
+@pytest.fixture
+def team(config_file, tmp_path, monkeypatch):
+    """Return a hub with workers that change files in a git repository, a reviewer and a deputy on Claude."""
+    hub = make_team(config_file, tmp_path, monkeypatch, DEPUTY, {"deputy": ("claude", 1)})
+    yield hub
+    hub.board.close()
+
+
+def reviewed(hub, monkeypatch):
+    """Have a worker make x two, the hub check it and its reviewer endorse it; return the conclusion."""
+    _, conclusion = change(hub, monkeypatch, "Make x two", "calc.py", "x = 2\ny = 1\n")
+    assert hub.checker.step()
+    [review] = tasks_of(hub, "review", conclusion)
+    endorse(hub, review["id"])
+    return conclusion
+
+
+def decide(hub, task, outcome, title="Holds", body="calc.py sets x = 2."):
+    """Report `outcome` on decide task `task` as its deputy, and return the answer."""
+    hub.crew.schedule()
+    deputy = hub.board.get_task(task)["assignee"]
+    data = {"task": task, "outcome": outcome, "title": title, "body": body}
+    return hub.crew.report(Actor(deputy, "staff"), data, hub.post, hub.settle)
+
+
+def test_the_deputy_accepts_a_routine_conclusion_for_the_admin(team, monkeypatch):
+    hub = team
+    conclusion = reviewed(hub, monkeypatch)
+    assert [item for item in hub.board.inbox("admin") if item["post"] == conclusion] == []  # not the Admin's
+    [task] = tasks_of(hub, "decide", conclusion)
+    assert task["role"] == "deputy"
+    text = member.task_text(Direct(hub, ADMIN), task)
+    assert text.startswith(f"Task #{task['id']}: decide conclusion #{conclusion} for the Admin.")
+    assert "The hub's check of its work: it merges cleanly onto the integration branch" in text
+    assert "[review endorse] Holds -- by reviewer-1" in text
+    answer = decide(hub, task["id"], "accept")
+    assert hub.board.get_post(conclusion)["verdict"] == "accepted"
+    decision = hub.board.get_post(answer["post"])
+    assert (decision["type"], decision["author"], decision["body"]) == ("decision", "deputy-1", "calc.py sets x = 2.")
+    assert hub.board.get_task(task["id"])["status"] == "done"
+    integration = hub.board.get("integration")
+    assert git(hub.board.get("workdir"), "show", f"{integration}:calc.py") == "x = 2\ny = 1\n"  # merged, as ever
+    text = briefing(hub.crew, 10)
+    assert "Accepted for you since your last wake, by the deputy; the helpers audit a sample:" in text
+    assert f"- #{conclusion}: Accepted: Make x two (deputy-1, #{decision['id']}: calc.py sets x = 2.)" in text
+    # The helpers audit its acceptances, though it runs on Claude.
+    [candidate] = [found for found in hub.helpers.audit_candidates() if found["job"] == "accept"]
+    assert (candidate["decider"], candidate["about"]) == ("deputy-1", conclusion)
+    case = audit(hub.board, 1, candidate)
+    assert case.startswith(f"Case 1 (an acceptance): deputy-1, the deputy, accepted conclusion #{conclusion}")
+    assert "A review of it: #" in case
+
+
+def test_the_hub_checks_again_when_the_deputy_accepts(team, monkeypatch):
+    hub = team
+    conclusion = reviewed(hub, monkeypatch)
+    [task] = tasks_of(hub, "decide", conclusion)
+    # The integration branch moves on before the deputy decides: the check of the work is old.
+    _, other = change(hub, monkeypatch, "Add z", "z.py", "z = 1\n")
+    hub.decide(ADMIN, {"posts": [other], "verdict": "accepted", "reason": "Checked."})
+    with pytest.raises(BoardError, match=f"#{conclusion} is not yours to accept: its work is not ready"):
+        decide(hub, task["id"], "accept")
+    with pytest.raises(BoardError, match="reports accept, pass, not reject"):
+        decide(hub, task["id"], "reject")  # the deputy never rejects
+    answer = decide(hub, task["id"], "pass", "The check is old", "z.py was merged since.")
+    flag = hub.board.get_post(answer["post"])
+    assert (flag["type"], flag["review"], flag["parent"]) == ("review", "flag", conclusion)
+    [item] = [item for item in hub.board.inbox("admin") if item["post"] == conclusion]
+    assert item["subject"] == f"deputy-1 passes #{conclusion} to you: The check is old"
+    assert hub.board.get_post(conclusion)["verdict"] == ""
+
+
+def test_what_is_not_routine_goes_to_the_admin(config_file, tmp_path, monkeypatch):
+    # The only reviewer runs on the model family of the work: its endorsement is not enough for the deputy.
+    roster = {"deputy": ("claude", 1), "reviewer": ("m", 1)}
+    hub = make_team(config_file, tmp_path, monkeypatch, DEPUTY, roster)
+    conclusion = reviewed(hub, monkeypatch)
+    assert tasks_of(hub, "decide", conclusion) == []
+    [item] = [item for item in hub.board.inbox("admin") if item["post"] == conclusion]
+    assert item["subject"].startswith(f"reviewer-1 endorses #{conclusion}")
+    assert hub.crew.not_routine(conclusion) == "no reviewer of another model family than its author's endorsed it"
+    hub.board.close()
+
+
+def test_a_deputy_that_ends_without_deciding_passes(config_file, tmp_path, monkeypatch):
+    hub = make_team(config_file, tmp_path, monkeypatch, DEPUTY, {"deputy": ("small", 1)})
+    conclusion = reviewed(hub, monkeypatch)
+    [task] = tasks_of(hub, "decide", conclusion)
+    work(hub, monkeypatch, task["id"])  # its model replies without the report tool
+    [item] = [item for item in hub.board.inbox("admin") if item["post"] == conclusion]
+    assert item["subject"].startswith(f"deputy-1 passes #{conclusion} to you: No decision: ")
+    assert hub.board.get_post(conclusion)["verdict"] == ""
+    run = hub.board.get_task(task["id"])
+    assert run["status"] == "done"
+    hub.board.close()
+
+
+def test_the_claude_models_review_each_other():
+    config = load_config(Path(__file__).resolve().parents[1] / "config.yaml")
+    families = [config.models[name].family for name in ("haiku", "sonnet", "opus", "fable")]
+    assert len(set(families)) == 4  # so a reviewer on Sonnet takes the work of Haiku

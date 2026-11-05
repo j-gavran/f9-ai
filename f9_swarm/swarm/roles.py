@@ -16,7 +16,7 @@ from f9_swarm.agents.tools import MODE_TOOLS
 # What an agent does: work on the goal, review a conclusion, summarize a thread, turn the goal or a plan into
 # tasks, handle what the hub flags about an agent, write the Admin's briefing, and lead a subforum: break its
 # sub-goal into tasks and roll its conclusions up into one.
-KINDS = ("work", "review", "summary", "dispatch", "moderate", "brief", "lead")
+KINDS = ("work", "review", "summary", "dispatch", "moderate", "brief", "lead", "decide")
 ROLE_RANKS = ("member", "staff", "lead")
 PARALLEL = re.compile(r"^(-np|--parallel)$")
 NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,31}$")  # @-mentionable on the board

@@ -24,8 +24,9 @@ the board and prints the board's URL. The swarm starts without agents: its Admin
 ### On Claude alone
 
 `start --claude-only` runs a swarm without GPUs, so it holds no lease and other people's runs go on. The Admin
-hires agents on the Claude models of the crew file only, so the file needs one. Reviews then go to the same
-model family, as there is no other.
+hires agents on the Claude models of the crew file only, so the file needs one. Each Claude model is a family
+of its own, so a reviewer on Sonnet reviews the work of Haiku; with one Claude model only, the reviews go to
+the same model, as there is no other.
 
 ## Watch
 

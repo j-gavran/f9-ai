@@ -2,8 +2,8 @@
 
 The hub assembles each case itself and puts several cases of one job in one call. A helper cannot call tools or
 spawn agents, and never accepts a conclusion or retires an agent: it passes its cases up to the Admin, already
-judged. The jobs are second opinions on disputed conclusions, audits of local decisions, appeals of penalties,
-and reviews before retirement.
+judged. The jobs are second opinions on disputed conclusions, audits of local decisions and of the deputy's
+acceptances, appeals of penalties, and reviews before retirement.
 """
 
 import dataclasses
@@ -124,6 +124,13 @@ class HelperDesk:
             job = "second_opinion" if task is not None and task["kind"] == "opinion" else "review"
             found.append({"what": "review", "id": f"post:{post['id']}", "post": post, "decider": post["author"],
                           "model": task["model"] if task else "", "job": job, "about": post["id"]})  # fmt: skip
+        for post in self.board.latest_posts("decision", limit=100):
+            # The deputy's acceptances, on whatever model: the Admin's own decisions are not audited.
+            if post["author"] == "admin" or f"post:{post['id']}" in audited:
+                continue
+            decider = self.board.actor(post["author"])
+            found.append({"what": "acceptance", "id": f"post:{post['id']}", "post": post, "decider": post["author"],
+                          "model": decider["model"] if decider else "", "job": "accept", "about": post["parent"]})  # fmt: skip
         for event in self.board.events(limit=300):
             if event["kind"] in MODERATION and f"event:{event['id']}" not in audited:
                 found.append({"what": event["kind"], "id": f"event:{event['id']}", "event": event, "decider": event["actor"],
@@ -132,8 +139,8 @@ class HelperDesk:
         for decision in found:
             spec = self.reputation.spec(decision["decider"])
             model = self.config.models.get(decision["model"] or (spec.model if spec else ""))
-            if spec is None or model is None or isinstance(model, ClaudeModel):
-                continue  # the audits check local agents
+            if spec is None or model is None or (isinstance(model, ClaudeModel) and decision["job"] != "accept"):
+                continue  # the audits check local agents, and every deputy
             decision["key"] = config_key(spec, model.name)
             local.append(decision)
         # Configurations still earning their place are checked most; the sort keeps a floor for the others.

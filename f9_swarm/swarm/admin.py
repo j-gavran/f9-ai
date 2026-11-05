@@ -507,6 +507,13 @@ def briefing(crew: Crew, items: int) -> str:
         checked = integration_line(board, crew.config)
         if checked is not None:
             lines.insert(5, checked)
+    deputy = [post for post in new_posts(board, float(board.get("admin_handled", "0"))) if post["type"] == "decision"]
+    if deputy:
+        lines.append("\nAccepted for you since your last wake, by the deputy; the helpers audit a sample:")
+        for post in deputy[-NEW_POSTS:]:
+            lines.append(
+                f"- #{post['parent']}: {post['title']} ({post['author']}, #{post['id']}: {post['body'][:150]})"
+            )
     note = board.get("clerk_note")
     if note:
         lines.append(f"\nThe Clerk's briefing:\n{note}")

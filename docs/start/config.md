@@ -77,7 +77,7 @@ A Claude model runs as a headless Claude Code session, see [Claude models](../co
 | Key | Default | Meaning |
 |---|---|---|
 | `backend` | | `claude` |
-| `family` | required | `claude` |
+| `family` | required | one of its own, such as `claude-haiku`: Claude models of different sizes review each other |
 | `id` | required | the model id, such as `claude-haiku-5-5` |
 | `input_usd`, `output_usd`, `cache_read_usd` | `0` | prices in dollars per million tokens, for the cost meter |
 | `effort` | `null` | the model's default reasoning effort: `low`, `medium`, `high`, `xhigh` or `max` |
@@ -99,7 +99,7 @@ With none, a local model runs at its template's default and a Claude model at Cl
 ```yaml
 # config.yaml
 models:
-  haiku: {backend: claude, family: claude, id: claude-haiku-5-5, effort: low}
+  haiku: {backend: claude, family: claude-haiku, id: claude-haiku-5-5, effort: low}
 # crew.yaml
 models:
   - {model: haiku, effort: high, agents: 1}  # high, whatever Haiku's own
