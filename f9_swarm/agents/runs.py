@@ -35,6 +35,7 @@ class Run:
     prompt_tokens: int = 0  # prompt tokens the model had to read, over every turn, cache hits excluded
     cached_tokens: int = 0  # prompt tokens read from the cache
     completion_tokens: int = 0
+    work_tokens: int = 0  # what the run read and wrote: its context's growth and its output, whatever the cache did
     cost_usd: float = 0.0  # what the run cost on a paid API
     elapsed_s: float = 0.0
     files_changed: list[str] = field(default_factory=list)

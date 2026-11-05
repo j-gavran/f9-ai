@@ -35,11 +35,20 @@ tool call. A report that is not true costs you: never claim you ran, tested or c
 
 
 def preamble(
-    agent: dict[str, Any], spec: CrewAgent, skills: list[Skill], digest: str, scratch: Path | None = None
+    agent: dict[str, Any],
+    spec: CrewAgent,
+    skills: list[Skill],
+    digest: str,
+    scratch: Path | None = None,
+    budget: dict[str, Any] | None = None,
 ) -> str:
     """Return who the agent is in the swarm, with its skills, the rules of the board, and the digest it starts from;
     and when it runs commands, its `scratch` directory.
     """
+    budget = budget or {
+        "tokens": int(spec.task_tokens * agent["factor"]),
+        "minutes": spec.task_minutes * agent["factor"],
+    }
     purpose = f"\n\n{spec.prompt}" if spec.prompt else ""
     temporary = ""
     if scratch is not None and spec.mode == "full":
@@ -84,8 +93,8 @@ see what it changed with `git diff HEAD...BRANCH`. Never judge the work of other
 the work of others, merge their branches into yours; what the Admin accepts, the hub merges into the \
 integration branch.{temporary}
 - Your standing: {agent["level"]}, score {agent["score"]:g}. Your budget for this task: \
-{int(spec.task_tokens * agent["factor"])} tokens and {spec.task_minutes * agent["factor"]:g} minutes. When it runs out \
-you must report at once.
+{budget["tokens"]} tokens and {budget["minutes"]:g} minutes, counted as what you read and write. When it runs out \
+you must report at once: read only what the task needs, and post as you go.
 
 Digest
 {digest}"""
@@ -260,11 +269,22 @@ def heartbeat(client: HubClient, task: dict[str, Any], model: str) -> Any:
                 "task": task["id"], "attempt": task["attempts"], "model": model, "run": run.id, "turns": run.turns,
                 "prompt_tokens": run.prompt_tokens, "cached_tokens": run.cached_tokens,
                 "completion_tokens": run.completion_tokens, "usd": run.cost_usd, "calls": calls[-5:],
+                "work_tokens": run.work_tokens,
             },
         )  # fmt: skip
         return Directive(messages=answer["messages"], stop=answer["stop"], cancelled=answer["cancelled"])
 
     return beat
+
+
+def run_cap(config: Config, model: ClaudeModel, tokens: int, left: float) -> float:
+    """Return the dollars a Claude session of a task may spend: enough for its budget of `tokens` at the model's
+    prices, cache writes and output alike, and at least `claude.run_usd`; at most `left`, what is left of the
+    swarm's money. The hub stops the task at its budget of tokens; this cap is the backstop.
+    """
+    needed = tokens * (model.input_usd * 1.25 + model.output_usd) / 1e6
+    cap = max(config.claude.run_usd, needed)
+    return round(max(min(cap, left), 0.01), 2) if left > 0 else cap
 
 
 def connect(config: Config, model_name: str, effort: str | None, run: Run, store: RunStore) -> ModelClient:
@@ -337,7 +357,8 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
     for name in agent["skills"]:
         skills.append(config.skills[name])
     scratch = scratch_of(directory, task_id)
-    prompt = system_prompt(workdir, spec.mode, preamble(agent, spec, skills, digest, scratch), FINISHING)
+    budget = task.get("budget")  # what the hub enforces; a hub before it said so leaves the role's
+    prompt = system_prompt(workdir, spec.mode, preamble(agent, spec, skills, digest, scratch, budget), FINISHING)
     store = RunStore(directory / "runs")
     run = Run.new(f"{task_text(client, task)}\n\n{note}".strip(), spec.mode, workdir, prompt)
     run.client = socket.gethostname()
@@ -353,9 +374,20 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
     model = config.model(model_name)
     effort = spec.effort or model.effort  # the agent's, else the model's own
     if isinstance(model, ClaudeModel):
-        final = claude_session(
-            config, model, effort, directory, client, task, run, store, beat, prompt, branch, scratch
-        )  # fmt: skip
+        tokens = int((budget or {}).get("tokens") or spec.task_tokens * agent["factor"])
+        state = client.get("/api/state")
+        left = float(state.get("budget_usd") or 0) - float((state.get("spend") or {}).get("usd") or 0)
+        claude = dataclasses.replace(
+            config, claude=dataclasses.replace(config.claude, run_usd=run_cap(config, model, tokens, left))
+        )
+        try:
+            final = claude_session(
+                claude, model, effort, directory, client, task, run, store, beat, prompt, branch, scratch
+            )  # fmt: skip
+        except RuntimeError as e:  # its cost is metered and its work kept below, and the task goes on or fails
+            logger.warning(f"The Claude session ended badly: {e}")
+            run.status = "error"
+            final = f"Stopped: {e}"
         changes.latest()  # what it changed after its report, or when it was stopped, stays on its branch too
     else:
         chat = connect(config, model_name, effort, run, store)
@@ -367,7 +399,8 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
         line = committed() or ""
         limit = config.swarm.body_chars * (LONG if task["kind"] in ("report", "checkpoint") else 1)
         body = f"{final[: limit - len(line) - 2]}\n\n{line}".strip()  # the line of the changes fits in
-        finished = run.status == "done"  # else it was stopped, or ran out of turns or context
+        finished = run.status == "done"  # else it was stopped, or ran out of turns, context, budget or money
+        fields: dict[str, Any]
         if task["kind"] in ("review", "opinion"):
             fields = {"outcome": "flag", "title": f"No verdict: {title}"[:100], "body": body}
         elif task["kind"] == "decide":
@@ -378,7 +411,7 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
             outcome = "done" if finished else "failed"
             if not finished and task["kind"] != "revise" and task["attempts"] < config.swarm.attempts:
                 outcome = "blocked"  # the task opens again, and the next attempt goes on from its branch
-            fields = {"outcome": outcome, "title": title, "body": body}
+            fields = {"outcome": outcome, "title": title, "body": body, "stopped": not finished}
         else:
             fields = {"outcome": "done", "title": TITLES[task["kind"]], "body": body}
         tools.reported = client.post("/api/report", {**fields, "task": task_id})["post"]

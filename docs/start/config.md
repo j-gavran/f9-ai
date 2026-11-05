@@ -148,7 +148,7 @@ The defaults of `run`.
 | Key | Default | Meaning |
 |---|---|---|
 | `command` | `claude` | the Claude Code command |
-| `run_usd` | `1.0` | the most one run of Claude Code may spend: a run of `f9-swarm run`, a task of a Claude agent, a wake of the Admin or a call of the helpers. Claude Code stops it there. The cap of a whole swarm is [`swarm.budget_usd`](#swarm) |
+| `run_usd` | `1.0` | the most one run of Claude Code may spend: a run of `f9-swarm run`, a wake of the Admin or a call of the helpers. Claude Code stops it there. A task of a Claude agent may spend what its token budget needs at the model's prices, at least this and at most what is left of the swarm's money; a task stopped there is metered at Claude Code's own count and goes on in its next attempt. The cap of a whole swarm is [`swarm.budget_usd`](#swarm) |
 
 ## `monitor`
 
@@ -225,7 +225,7 @@ roles:
 | `rank` | `member` | which [powers](#powers) its agents have: `member`, `staff` or `lead` |
 | `mode` | `read` | the tools of its tasks, as for `f9-swarm run`; agents that write work in their own git worktree |
 | `max_turns` | `40` | the most model turns of a task |
-| `task_tokens` | `300000` | tokens a task may process or generate, cache hits excluded; the shipped roles are sized to the models' contexts |
+| `task_tokens` | `300000` | tokens a task may read or write: what its transcript grew by and its output, so a local server that reads the transcript again because another task took its cache costs the task nothing. The agent is told at 80%, and the hub stops it at 100%. The hub takes the roles again when the config file changes, so a change of the budgets holds from then on; the shipped roles are sized to the models' contexts |
 | `task_minutes` | `30` | minutes a task may take |
 | `prompt` | empty | what its agents are for, added to their instructions |
 

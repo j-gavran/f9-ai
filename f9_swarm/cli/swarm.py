@@ -153,6 +153,7 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     closures.add_argument("--file", help="register the comments of a file, one `LABEL: text` per line")
     closures.add_argument("--add", help="register one comment by its label, such as EB1:M2, with --text")
     closures.add_argument("--text", default="", help="the text of the comment of --add")
+    closures.add_argument("--replace", action="store_true", help="change the text of comments registered already")
 
     subforum = commands.add_parser("subforum", parents=[which], help="open a subforum for a sub-goal, with a lead")
     subforum.add_argument("name", help="short: letters, digits, - and _")
@@ -457,7 +458,7 @@ def act(args: argparse.Namespace, config: Config, directory: Path) -> int:
         if args.add:
             comments.append({"label": args.add, "text": args.text})
         if comments:
-            found = client.post("/api/closures", {"comments": comments})
+            found = client.post("/api/closures", {"comments": comments, "replace": args.replace})
             _print(f"Registered {len(comments)} review comment(s); tasks and acceptances name only these now.")
         else:
             found = client.get("/api/closures")

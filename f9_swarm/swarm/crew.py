@@ -64,6 +64,10 @@ MATERIAL_CHARS = 12000
 IDLE_BACKOFF = 4  # the wait for planning doubles this many times at most, while agents stay idle after it
 SPLIT_AFTER = 3  # turns of a task, to read it first, before its agent hears that agents of its role are idle
 SPLIT_EVERY = 10  # turns between those reminders
+LOW_BUDGET = 0.8  # the share of its token budget at which an agent is told to wrap up
+PLANNING_KINDS = ("dispatch", "lead")  # tasks that are done by creating tasks
+PLAN_AFTER = 4  # turns of a planning task without a task created, before the hub tells its agent to plan
+PLAN_EVERY = 3  # turns between those reminders
 
 
 def topic(text: str) -> set[str]:
@@ -1172,7 +1176,10 @@ class Crew:
         output_tokens = int(data.get("completion_tokens") or 0)
         dollars = float(data.get("usd") or 0.0)
         calls = [str(call) for call in data.get("calls") or []][-LOOP_STOP:]
-        tokens = prompt_tokens + output_tokens
+        # What the task read and wrote; a local server whose cache another task evicted reads the transcript again,
+        # which is not the task's doing. A Claude session, whose cache holds, counts what it processed.
+        tokens = int(data.get("work_tokens") or 0) or prompt_tokens + output_tokens
+        before = int(task["tokens"] or 0)  # at the last beat, to warn once when the budget runs low
         self.board.update_task(
             task["id"], heartbeat=time.time(), turns=int(data.get("turns") or 0), tokens=tokens, usd=dollars,
             calls=calls, run=str(data.get("run") or task["run"] or ""),
@@ -1195,6 +1202,19 @@ class Crew:
             news.extend(self.split_hint(actor.name, task, turns))
         minutes = (time.time() - (task["started"] or time.time())) / 60
         budget = self.budget(actor.name, task["kind"])
+        if before < budget["tokens"] * LOW_BUDGET <= tokens < budget["tokens"]:
+            news.append(
+                f"[hub] You have used {tokens} of your {budget['tokens']} tokens. Finish the step you are on, post "
+                "what you found, and report: the task stops when they are spent."
+            )
+        if task["kind"] in PLANNING_KINDS and turns >= PLAN_AFTER and (turns - PLAN_AFTER) % PLAN_EVERY == 0:
+            made = [found for found in self.board.tasks() if found["created_by"] == actor.name]
+            if not any(found["created"] >= (task["started"] or 0) for found in made):
+                news.append(
+                    f"[hub] You have created no task in {turns} turns. Plan now, from what you know: create the "
+                    "tasks with create_task, small and with one goal each. The agents of the tasks read the files; "
+                    "you need only enough of them to cut the work."
+                )
         stop = None
         if self.board.get("status") != "running":
             stop = "The swarm is pausing."
@@ -1429,6 +1449,10 @@ class Crew:
             kind = {"done": "conclusion", "failed": "finding", "blocked": "blocker"}[outcome]
             if outcome == "failed":
                 title = f"Could not finish #{task['id']}: {title}"[: self.settings.title_chars]
+            elif outcome == "blocked" and data.get("stopped"):
+                # Stopped at its budget or its turns, it goes on in its next attempt: nothing for the Admin.
+                kind = "finding"
+                title = f"Unfinished, its next attempt goes on: {title}"[: self.settings.title_chars]
             post_id = post(
                 actor,
                 {

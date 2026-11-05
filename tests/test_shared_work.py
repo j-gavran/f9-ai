@@ -102,13 +102,15 @@ def test_unfinished_work_opens_again_and_the_next_attempt_goes_on_from_it(team, 
     agent = work(hub, monkeypatch, task, *looking, Reply(content="Half done: x is next.", prompt_tokens=10))
     found = hub.board.get_task(task)
     assert (found["status"], found["assignee"]) == ("open", None)  # its turns ran out on the first attempt
-    blocker = hub.board.get_post(found["result"])
-    assert (blocker["type"], blocker["title"], blocker["author"]) == ("blocker", "Half done: x is next.", agent)
+    unfinished = hub.board.get_post(found["result"])
+    title = "Unfinished, its next attempt goes on: Half done: x is next."
+    assert (unfinished["type"], unfinished["title"], unfinished["author"]) == ("finding", title, agent)
+    assert [item for item in hub.board.inbox("admin") if item["kind"] == "blocker"] == []  # nothing for the Admin
     hub.crew.schedule()
     second = hub.board.get_task(task)["assignee"]
     digest = hub.crew.digest(Actor(second, "member"), task)
     assert "An earlier attempt at your task posted these" in digest
-    assert f"#{blocker['id']} [blocker] Half done: x is next. (by {agent})" in digest
+    assert f"#{unfinished['id']} [finding] {title} (by {agent})" in digest
     # On its last attempt, unfinished work fails.
     hub.board.update_task(task, status="open", assignee=None)
     hub.board.set_task(second, None)
