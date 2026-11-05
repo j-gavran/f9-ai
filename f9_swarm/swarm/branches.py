@@ -100,16 +100,25 @@ def tree_of(directory: Path, task: dict[str, Any]) -> Path:
 
 
 def worktree(workdir: Path, directory: Path, task: dict[str, Any], agent: str) -> tuple[Path, str] | None:
-    """Return a git worktree of `workdir` on a new branch for `task`, and the branch, or None outside git.
+    """Return a git worktree of `workdir` for `task`, and its branch, or None outside git.
 
-    A new worktree starts from the integration branch. The Admin's acceptance merges the branch into it.
+    New work gets a new branch from the integration branch, which the Admin's acceptance merges it into. A retry,
+    or a fix of the work done there, goes on with the branch of the work: in its worktree when it is still there,
+    or in a new one, since a worktree goes when its task ends.
     """
     if not is_repository(workdir):
         return None
     path = tree_of(directory, task)
-    if path.exists():  # a retry, or a fix of the work done there: on the same branch
+    if path.exists():
         head = git(path, "rev-parse", "--abbrev-ref", "HEAD")
         return path, head.stdout.strip()
+    git(workdir, "worktree", "prune")  # a worktree removed by hand
+    known = branch_of(workdir, directory, task)
+    if known is not None:
+        added = git(workdir, "worktree", "add", "-q", str(path), known)
+        if added.returncode != 0:
+            raise RuntimeError(f"Cannot check out the work of task #{task['id']}: {added.stderr.strip()[:300]}")
+        return path, known
     branch = f"swarm/{directory.name}/t{task['id']}-{agent}"
     start = git(workdir, "rev-parse", base_of(workdir, directory)).stdout.strip()
     added = git(workdir, "worktree", "add", "-q", "-B", branch, str(path), start)
@@ -154,15 +163,45 @@ def diff_of(workdir: Path, directory: Path, task: dict[str, Any]) -> str | None:
     return git(workdir, "diff", f"{base}...{branch}").stdout
 
 
+def checkout(workdir: Path, directory: Path, name: str, branch: str) -> Path:
+    """Check `branch` out, detached, into a worktree of its own named `name`, such as a review's look at the work
+    of the task it reviews, and return it. What is done there is not kept.
+    """
+    path = directory / "worktrees" / name
+    git(workdir, "worktree", "prune")
+    if not path.exists():
+        added = git(workdir, "worktree", "add", "-q", "--detach", str(path), branch)
+        if added.returncode != 0:
+            raise RuntimeError(f"Cannot check out {branch}: {added.stderr.strip()[:300]}")
+    return path
+
+
+def drop(workdir: Path, path: Path) -> None:
+    """Remove the worktree at `path`, whatever is in it: its task is over, and its work is on its branch."""
+    done = git(workdir, "worktree", "remove", "--force", str(path))
+    if done.returncode != 0:
+        logger.warning(f"The worktree {path.name} stays: {done.stderr.strip()[:200]}")
+
+
 def remove_worktrees(workdir: Path, directory: Path) -> None:
-    """Remove the git worktrees of a swarm from the repository of `workdir`; their branches stay."""
+    """Remove the git worktrees of a swarm from the repository of `workdir`; their branches stay, with what the
+    worktrees of tasks still held, committed as unfinished.
+    """
     root = directory / "worktrees"
     if not root.is_dir():
         return
     for path in sorted(root.iterdir()):
-        done = git(workdir, "worktree", "remove", "--force", str(path))
-        if done.returncode != 0:
-            logger.warning(f"The worktree {path.name} stays: {done.stderr.strip()[:200]}")
+        if path.name.startswith("t") and git(path, "status", "--porcelain").stdout.strip():
+            git(path, "add", "-A", "--", ".", *CACHES)
+            git(
+                path,
+                *as_author("f9-swarm"),
+                "commit",
+                "-q",
+                "-m",
+                f"Task #{path.name[1:]}: unfinished when the swarm stopped",
+            )
+        drop(workdir, path)
 
 
 def commit(path: Path, task: dict[str, Any], agent: str) -> str | None:

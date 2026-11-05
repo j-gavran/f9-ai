@@ -63,3 +63,9 @@ def test_the_board_renders_markdown_and_escapes_everything_else(tmp_path):
         texts.append(text)
         expected.append(html)
     assert render(texts, tmp_path) == expected
+
+
+def test_the_board_has_a_page_of_subforums():
+    page = SITE.read_text()
+    assert '<a href="#/forums">Subforums</a>' in page and "forums: viewForums" in page
+    assert "No subforums yet." in page  # and says how the Admin opens one

@@ -18,6 +18,7 @@ from typing import Any, TextIO
 from f9_swarm.agents.tools import ToolsConfig
 from f9_swarm.swarm.admin import AdminTools
 from f9_swarm.swarm.client import HubClient
+from f9_swarm.swarm.member import Changes
 from f9_swarm.swarm.tools import SwarmTools
 
 PROTOCOL = "2025-06-18"  # answered when the client asks for none
@@ -89,15 +90,24 @@ def main(argv: list[str]) -> int:
     directory = Path(argv[0])
     port = int(json.loads((directory / "hub.json").read_text())["port"])
     client = HubClient(port, os.environ["F9_SWARM_TOKEN"])
-    tools: SwarmTools | AdminTools
-    if argv[1] == "admin":
-        tools = AdminTools(client)
-    else:
-        task = client.get(f"/api/tasks/{int(argv[1])}")
-        workdir = Path(client.get("/api/state")["workdir"])
-        tools = SwarmTools(workdir, "none", ToolsConfig(), client, task)
-    BoardServer(tools).serve(sys.stdin, sys.stdout)
+    BoardServer(tools_of(directory, argv[1:], client)).serve(sys.stdin, sys.stdout)
     return 0
+
+
+def tools_of(directory: Path, which: list[str], client: Any) -> SwarmTools | AdminTools:
+    """Return the tools to serve: the Admin's, or those of task `which[0]`. With its worktree and branch after
+    it, the work there is committed before each post and the report, as for a local agent.
+    """
+    if which[0] == "admin":
+        return AdminTools(client)
+    task = client.get(f"/api/tasks/{int(which[0])}")
+    checkout = Path(client.get("/api/state")["workdir"])
+    tools = SwarmTools(checkout, "none", ToolsConfig(), client, task)
+    if len(which) == 3:
+        changes = Changes(checkout, directory, task, client.get("/api/me")["name"], Path(which[1]), which[2])
+        tools.before_report = changes.for_report
+        tools.before_post = changes.for_post
+    return tools
 
 
 if __name__ == "__main__":

@@ -32,6 +32,7 @@ class SwarmConfig:
     lease: str = ""  # the lease file on a shared filesystem, empty for no lease
     lease_stale: float = 300.0  # seconds after which a lease nobody renewed is free
     skip_hosts: list[str] = field(default_factory=list)  # hosts a swarm leaves alone
+    read_dirs: list[str] = field(default_factory=list)  # what Claude agents may read besides the working directory
     max_hours: float = 8.0  # a swarm stops after this long, below the lifetime of a Kerberos ticket
     budget_usd: float = 5.0  # the default cap of a session's API spend
     budget_gpu_hours: float = 10.0  # the default cap of a session's GPU time
@@ -63,6 +64,9 @@ class SwarmConfig:
     def __post_init__(self) -> None:
         if not isinstance(self.skip_hosts, list):
             raise ValueError(f"swarm.skip_hosts must be a list, got {self.skip_hosts!r}.")
+        if not isinstance(self.read_dirs, list):
+            raise ValueError(f"swarm.read_dirs must be a list of directories, got {self.read_dirs!r}.")
+        self.read_dirs = [str(Path(path).expanduser()) for path in self.read_dirs]
         self.stall_minutes = float(self.stall_minutes)
         self.attempts = int(self.attempts)
         if self.stall_minutes <= 0 or self.attempts < 1:
@@ -142,6 +146,7 @@ def create(
     files: dict[str, Path] | None = None,
     admin_mode: str | None = None,
     claude_only: bool = False,
+    read_dirs: list[Path] | None = None,
 ) -> Path:
     """Make the directory and the board of a new swarm, with the Admin's and the viewer's tokens, and return it.
 
@@ -165,6 +170,7 @@ def create(
             ("admin_mode", admin_mode),
             ("claude_only", "1" if claude_only else ""),
             ("phase", "wide"),
+            ("read_dirs", json.dumps([str(path) for path in read_dirs or []])),
         ):
             board.set(key, value)
         for name, rank in (("admin", "admin"), ("viewer", "viewer")):

@@ -70,7 +70,9 @@ def test_accepted_work_goes_on_the_integration_branch_where_new_work_starts(team
     assert (repo / "calc.py").read_text() == START and git(repo, "branch", "--show-current").strip() == "main"
     # New work starts from the accepted work, and a task that only reads reads it.
     second, _ = change(hub, monkeypatch, "Add z", "z.py", "z = 1\n")
-    assert (tree_of(hub.directory, hub.board.get_task(second)) / "calc.py").read_text() == "x = 2\ny = 1\n"
+    second_branch = branch_of(repo, hub.directory, hub.board.get_task(second))
+    assert git(repo, "show", f"{second_branch}:calc.py") == "x = 2\ny = 1\n"  # it started from the accepted work
+    assert not tree_of(hub.directory, hub.board.get_task(second)).exists()  # its worktree went with its task
     accept(hub, hub.board.get_task(second)["result"])
     assert git(repo, "show", f"{integration}:z.py") == "z = 1\n"
     assert (integration_tree(hub.directory) / "z.py").read_text() == "z = 1\n"  # its worktree follows
@@ -143,8 +145,9 @@ def test_a_task_that_builds_on_others_starts_with_their_work(team, monkeypatch):
     z_task, _ = change(hub, monkeypatch, "Add z", "z.py", "z = 1\n")
     both = hub.add_task(ADMIN, {"title": "Check x and z", "role": "worker", "after": [two_task, z_task]})
     work(hub, monkeypatch, both, call("report", outcome="done", title="Both there", body="Read them."))
-    tree = tree_of(hub.directory, hub.board.get_task(both))
-    assert (tree / "calc.py").read_text() == "x = 2\ny = 1\n" and (tree / "z.py").read_text() == "z = 1\n"
+    both_branch = branch_of(repo_of(hub), hub.directory, hub.board.get_task(both))
+    assert git(repo_of(hub), "show", f"{both_branch}:calc.py") == "x = 2\ny = 1\n"
+    assert git(repo_of(hub), "show", f"{both_branch}:z.py") == "z = 1\n"
     assert (
         f"Task #{both}: Check x and z\n\nYour working directory has the work of task #{two_task}, #{z_task} merged in."
         in run_of(hub, both)["messages"][1]["content"]
@@ -199,3 +202,37 @@ def test_a_swarm_outside_git_has_no_integration_branch(config_file, tmp_path, mo
         assert hub.state()["integration"] == "" and not integration_tree(hub.directory).exists()
     finally:
         hub.board.close()
+
+
+def test_a_worktree_lasts_as_long_as_its_task(team, monkeypatch):
+    hub = team
+    repo = repo_of(hub)
+    task, conclusion = change(hub, monkeypatch, "Make x two", "calc.py", "x = 2\ny = 1\n")
+    work = hub.board.get_task(task)
+    assert not tree_of(hub.directory, work).exists()  # its work is on its branch
+    # The review reads that work in a checkout of its own, gone when the review ends.
+    review = next(t for t in hub.board.tasks() if t["kind"] == "review" and t["post"] == conclusion)
+    hub.crew.schedule()
+    reviewer = hub.board.get_task(review["id"])["assignee"]
+    verdict = call("report", verdict="endorse", title="Holds", body="calc.py sets x = 2.")
+    monkeypatch.setattr(member, "connect", lambda *args: Script(verdict))
+    assert member.work(hub.config, hub.directory, Direct(hub, Actor(reviewer, "member")), review["id"], "small") == 0
+    run = run_of(hub, review["id"])
+    assert run["workdir"] == str(hub.directory / "worktrees" / f"r{review['id']}")
+    assert not (hub.directory / "worktrees" / f"r{review['id']}").exists()
+    # A fix of the work goes on with its branch, in a worktree made again from it.
+    fix = {"id": 99, "kind": "revise", "parent": task, "title": "Fix x"}
+    path, branch = worktree(repo, hub.directory, fix, "worker-2")
+    assert branch == branch_of(repo, hub.directory, work) and (path / "calc.py").read_text() == "x = 2\ny = 1\n"
+
+
+def test_what_a_worktree_holds_when_the_swarm_stops_stays_on_its_branch(team):
+    hub = team
+    repo = repo_of(hub)
+    task = {"id": 7, "kind": "work", "title": "Make y two", "parent": None}
+    path, branch = worktree(repo, hub.directory, task, "worker-1")
+    (path / "calc.py").write_text("x = 1\ny = 2\n")  # its agent was stopped before it reported
+    remove_worktrees(repo, hub.directory)
+    assert not path.exists()
+    assert git(repo, "show", f"{branch}:calc.py") == "x = 1\ny = 2\n"
+    assert git(repo, "log", "-1", "--format=%s", branch).strip() == "Task #7: unfinished when the swarm stopped"

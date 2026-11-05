@@ -194,8 +194,10 @@ def test_an_agent_on_claude_may_call_every_tool_its_mcp_server_offers(config_fil
     config = load_config(config_file())
     (tmp_path / "logs").mkdir()
     task = {"id": 3, "kind": kind}
-    client = SimpleNamespace(token="not-a-token")  # noqa: S106  a stand-in: the session never starts
+    state = {"read_dirs": ["/ceph/data"]}
+    client = SimpleNamespace(token="not-a-token", get=lambda path: state)  # noqa: S106  the session never starts
     member.claude_session(config, config.model("claude"), None, tmp_path, client, task, None, None, None, "Work.")
     offered = SwarmTools(tmp_path, "none", ToolsConfig(), client, task).schemas()  # what its MCP server serves
     assert sessions[0].mcp_tools == [f"mcp__swarm__{schema['function']['name']}" for schema in offered]
     assert f"mcp__swarm__{staff}" in sessions[0].mcp_tools
+    assert sessions[0].read_dirs == ["/ceph/data"]  # the swarm's directories to read, from the hub

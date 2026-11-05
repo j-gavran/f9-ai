@@ -507,6 +507,15 @@ def test_an_approved_plan_goes_to_the_dispatcher(staffed):
     assert (task["post"], task["priority"]) == (plan, 1)
 
 
+def test_a_spent_budget_stops_the_task_without_the_moderator(staffed):
+    task = add_task(staffed, "Big job")
+    staffed.crew.schedule()
+    agent = Actor(staffed.board.get_task(task)["assignee"], "member")
+    answer = staffed.crew.heartbeat(agent, {"task": task, "turns": 9, "prompt_tokens": 10**7})
+    assert answer["stop"].startswith("Your budget of ") and answer["stop"].endswith(" tokens for this task is spent.")
+    assert [t for t in staffed.board.tasks() if t["kind"] == "moderate"] == []  # running out is no misconduct
+
+
 def test_a_loop_goes_to_the_moderator(staffed):
     task = add_task(staffed, "Loop")
     staffed.crew.schedule()

@@ -105,3 +105,27 @@ def test_the_hub_can_stop_a_session(claude, tmp_path):
     assert run.status == "stopped"
     assert final == "Stopped: Your budget is spent.\n\nLooking."
     assert turns == [1]
+
+
+PRICED = ClaudeModel(name="haiku", family="claude", id="claude-test", input_usd=1.0, output_usd=5.0, cache_read_usd=0.1)
+
+
+def test_a_session_stopped_before_its_result_is_metered_as_it_went(claude, tmp_path):
+    config, _ = claude
+    run = new_run(tmp_path)
+    stop = Directive(stop="Your budget is spent.")
+    ClaudeSession(config, PRICED, before_turn=lambda run: stop).execute(run, RunStore(tmp_path / "runs"))
+    assert run.status == "stopped"
+    assert (run.prompt_tokens, run.cached_tokens, run.completion_tokens) == (830, 0, 40)  # its first response
+    assert run.cost_usd == round((830 * 1.0 + 40 * 5.0) / 1e6, 6)  # at the model's prices: no result said
+
+
+def test_a_session_reads_the_swarms_directories_and_writes_only_its_own():
+    config = ClaudeConfig()
+    write = session_command(config, MODEL, "write", None, SessionOptions(read_dirs=["/ceph/data/"]))
+    assert write[write.index("--add-dir") + 1] == "/ceph/data"
+    refused = write[write.index("--disallowedTools") + 1 :]
+    assert "Edit(//ceph/data/**)" in refused and "Write(//ceph/data/**)" in refused  # read only
+    read = session_command(config, MODEL, "read", None, SessionOptions(read_dirs=["/ceph/data"]))
+    assert read[read.index("--add-dir") + 1] == "/ceph/data"
+    assert "--add-dir" not in session_command(config, MODEL, "none", None, SessionOptions(read_dirs=["/ceph/data"]))

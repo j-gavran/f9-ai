@@ -112,7 +112,7 @@ th { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: v
     <a class="brand" href="#/"><img src="" id="logo" alt="">F9 <span class="swarm">Swarm</span> Board</a>
     <span class="pill" id="status">...</span>
     <nav id="nav">
-      <a href="#/">Board</a><a href="#/tasks">Tasks</a><a href="#/agents">Agents</a><a href="#/leaders">Leaderboard</a><a href="#/log">Mod log</a>
+      <a href="#/">Board</a><a href="#/forums">Subforums</a><a href="#/tasks">Tasks</a><a href="#/agents">Agents</a><a href="#/leaders">Leaderboard</a><a href="#/log">Mod log</a>
       <a href="#/inbox">Inbox</a><a href="#/messages">Messages</a><a href="#/compute">Compute</a><a href="#/costs">Costs</a>
     </nav>
     <form class="search" id="search"><input id="query" type="search" placeholder="Search the board"></form>
@@ -529,6 +529,18 @@ function budgets() {
     <div class="meta">GPU: ${spend.gpu_hours.toFixed(2)} of ${state.budget_gpu_hours} GPU-hours${spend.kwh ? `, ${spend.kwh.toFixed(1)} kWh` : ""}</div>${meter(gpu)}`;
 }
 
+// The subforums: one per sub-goal of a broad goal, each with its lead, like a subreddit.
+function viewForums() {
+  const rows = Object.entries(state.subforums || {}).map(([name, forum]) => `<div class="card">
+    <div class="title"><a href="#/f/${encodeURIComponent(name)}">f/${esc(name)}</a>
+      <span class="pill ${forum.state === "closed" ? "ok" : "warn"}">${esc(forum.state)}</span></div>
+    <div class="body md">${markdown(forum.goal || "")}</div>
+    <div class="meta">led by ${who(forum.lead)}, opened ${ago(forum.opened)}</div></div>`).join("");
+  return rows || `<div class="card"><h3>Subforums</h3><div class="meta">No subforums yet. For a broad goal, the Admin
+    opens one per sub-goal, with a lead who breaks it into tasks for its team:
+    <span class="mono">f9-swarm subforum NAME "the sub-goal"</span>.</div></div>`;
+}
+
 function renderSide() {
   const roster = Object.values(agents).filter((agent) => !["admin", "user"].includes(agent.rank)).map((agent) =>
     `<div class="agent"><span>${who(agent.name)} <span class="meta">${agent.score ?? ""}</span></span><span class="pill ${agent.status === "active" ? "ok" : "warn"}">${esc(agent.status)}</span></div>`).join("");
@@ -563,7 +575,7 @@ async function route() {
   if (parts[0] === "u") return viewProfile(decodeURIComponent(parts[1]));
   if (parts[0] === "run") return viewRun(decodeURIComponent(parts[1]));
   if (parts[0] === "s") return viewSearch(decodeURIComponent(parts.slice(1).join("/")));
-  const views = {tasks: viewTasks, agents: viewAgents, leaders: viewLeaders, log: viewLog, inbox: viewInbox, messages: viewMessages, compute: viewCompute, costs: viewCosts};
+  const views = {forums: viewForums, tasks: viewTasks, agents: viewAgents, leaders: viewLeaders, log: viewLog, inbox: viewInbox, messages: viewMessages, compute: viewCompute, costs: viewCosts};
   return (views[parts[0]] || (() => '<div class="empty">No such page.</div>'))();
 }
 
