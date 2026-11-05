@@ -4,7 +4,6 @@ import argparse
 import datetime as dt
 import os
 import socket
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -14,9 +13,9 @@ from f9_swarm.agents.claude import ClaudeModel
 from f9_swarm.config import Config
 from f9_swarm.swarm import lifecycle
 from f9_swarm.swarm.board import teamwork_text
+from f9_swarm.swarm.branches import diff_of
 from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.lease import LeaseTaken, describe
-from f9_swarm.swarm.member import tree_of
 
 STOP_WAIT = 120.0  # seconds for the hub to stop the swarm's servers and exit
 WAIT_POLL = 5.0  # seconds between looks at the inbox in `wait`
@@ -447,23 +446,14 @@ def act(args: argparse.Namespace, config: Config, directory: Path) -> int:
 
 
 def show_diff(client: HubClient, directory: Path, task_id: int) -> int:
-    """Print what task `task_id` changed on its branch, against the commit it started from."""
+    """Print what task `task_id` changed on its branch, against where it started: the integration branch."""
     task = client.get(f"/api/tasks/{task_id}")
     if not task["assignee"]:
         raise HubError(f"Task #{task_id} was never worked on.")
-    workdir = client.get("/api/state")["workdir"]
-    # The branch is named after the agent of the first attempt, and a fix works on the branch of what it fixes.
-    pattern = f"refs/heads/swarm/{directory.name}/{tree_of(directory, task).name}-*"
-    found = subprocess.run(
-        ["git", "-C", workdir, "for-each-ref", "--format=%(refname:short)", pattern], capture_output=True, text=True
-    )
-    branches = found.stdout.split()
-    if not branches:
+    diff = diff_of(Path(client.get("/api/state")["workdir"]), directory, task)
+    if diff is None:
         raise HubError(f"No changes of task #{task_id}: it has no branch.")
-    result = subprocess.run(["git", "-C", workdir, "diff", f"HEAD...{branches[0]}"], capture_output=True, text=True)
-    if result.returncode != 0:
-        raise HubError(f"No changes of task #{task_id}: {result.stderr.strip()}")
-    sys.stdout.write(result.stdout or f"Task #{task_id} changed nothing.\n")
+    sys.stdout.write(diff or f"Task #{task_id} changed nothing.\n")
     return 0
 
 

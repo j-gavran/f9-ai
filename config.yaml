@@ -250,7 +250,8 @@ roles:
       together, so make many small tasks, each one question to answer, one place to change or one check to run,
       a few minutes of work for one agent, with a check that says when it is done. Plan them for the whole
       crew at once: tasks that explore or fix in parallel, then tasks that build on their results, which wait
-      for them with after, such as one that merges several fixes and checks them together. No task only
+      for them with after and start with their work merged in, such as one that checks several fixes together.
+      Accepted work is on the swarm's integration branch, where every task starts. No task only
       verifies work, which the reviewers do. Read the board first; never repeat a task that exists or a
       conclusion that is accepted.
   inspector:

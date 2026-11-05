@@ -34,11 +34,18 @@ from f9_swarm.swarm.board import (
     BoardError,
     teamwork_text,
 )
+from f9_swarm.swarm.branches import (
+    branch_of,
+    integration_tree,
+    merge,
+    merged,
+    remove_worktrees,
+    start_integration,
+)
 from f9_swarm.swarm.crew import Crew
 from f9_swarm.swarm.helpers import HelperDesk
 from f9_swarm.swarm.lease import LeaseTaken
 from f9_swarm.swarm.lifecycle import files_of
-from f9_swarm.swarm.member import remove_worktrees
 from f9_swarm.swarm.powers import Actor, Forbidden, PowersConfig
 from f9_swarm.swarm.records import Records
 from f9_swarm.swarm.reputation import Reputation
@@ -100,6 +107,7 @@ class Hub:
             self.hosts = []
         self._hosts_report: list[dict[str, Any]] = []
         self._stopping = threading.Event()
+        self._merging = threading.Lock()  # one merge into the integration branch at a time
         self._last_meter = time.time()
         self._last_lease = 0.0
         self.records = Records(config.state_dir / "records.json")
@@ -146,6 +154,7 @@ class Hub:
             "version": board.version,
             "refresh": self.settings.refresh,
             "voted_types": list(VOTED_TYPES),
+            "integration": board.get("integration") or "",
         }
 
     # Writes, each checked against the caller's powers.
@@ -292,6 +301,7 @@ class Hub:
             self.judge_reviews(post_id, verdict)
             if verdict == "accepted":
                 self.credit(post, task)
+                self.integrate(post, task)
             if task is not None and task["kind"] == "rollup":
                 self.close_subforum(task["subforum"], post, verdict)
             if verdict == "rejected":
@@ -305,6 +315,58 @@ class Hub:
             self.board.resolve_post(post_id, f"{verdict} by {actor.name}")
             decisions.append(decision)
         return decisions
+
+    def start_integration(self) -> None:
+        """Make sure the integration branch of the swarm and its worktree exist, when it works on a git repository."""
+        workdir = self.board.get("workdir")
+        if not workdir:
+            return
+        try:
+            branch = start_integration(Path(workdir), self.directory)
+        except RuntimeError as e:
+            logger.warning(f"The swarm works without an integration branch: {e}")
+            return
+        if branch is not None:
+            self.board.set("integration", branch)
+
+    def integrate(self, post: dict[str, Any], task: dict[str, Any] | None) -> None:
+        """Merge the work of accepted conclusion `post` into the integration branch: that of its task, or for a
+        roll-up, that of the conclusions of its subforum it cites. Work that conflicts becomes a task that merges it.
+        """
+        if not self.board.get("integration") or task is None:
+            return
+        sources = [task] if task["kind"] in ("work", "revise") else []
+        if task["kind"] == "rollup":
+            for ref in post["refs"]:
+                cited = self.board.get_post(ref)
+                if cited is None or cited["type"] != "conclusion" or cited["subforum"] != post["subforum"]:
+                    continue
+                found = self.board.get_task(cited["task"]) if cited["task"] is not None else None
+                if found is not None and found["kind"] in ("work", "revise"):
+                    sources.append(found)
+        workdir = Path(self.board.get("workdir"))
+        integration = self.board.get("integration")
+        with self._merging:
+            for source in sources:
+                branch = branch_of(workdir, self.directory, source)
+                if branch is None or merged(workdir, branch, integration):
+                    continue  # no work of its own, or merged already
+                message = f"Accepted #{post['id']}: {post['title']}"
+                if merge(integration_tree(self.directory), branch, message):
+                    self.board.log("merge", "hub", "swarm", f"Merged {branch} into {integration}: {message}.")
+                    continue
+                detail = (
+                    f"The Admin accepted conclusion #{post['id']}, whose work is on the branch {branch}, but it "
+                    f"conflicts with the swarm's integration branch {integration}. Your working directory starts from "
+                    f"the integration branch: merge the work with `git merge {branch}`, resolve every conflict so "
+                    "that the work of both sides holds, run the tests, and report done with what you resolved. When "
+                    "the Admin accepts it, the hub merges your branch into the integration branch."
+                )
+                merging = self.board.add_task(
+                    "hub", f"Merge the work of #{post['id']} into the integration branch", detail,
+                    role=source["role"], priority=1,
+                )  # fmt: skip
+                self.board.log("merge", "hub", "swarm", f"{branch} conflicts with {integration}: task #{merging}.")
 
     def credit(self, post: dict[str, Any], task: dict[str, Any] | None) -> None:
         """Credit those whose work accepted conclusion `post` built on, once each: the authors of the posts it
@@ -617,6 +679,8 @@ class Hub:
             f"{spend['gpu_hours']:g} GPU-hours.",
             "",
         ]
+        if board.get("integration"):
+            lines += [f"The accepted work is on the branch `{board.get('integration')}` of {board.get('workdir')}.", ""]
         measures = board.dashboard()
         signed = board.get_post(int(board.get("report_post") or 0))
         if signed is not None:
@@ -798,6 +862,7 @@ class Hub:
             self.lease.acquire(self.swarm)
             self._last_lease = time.time()
         self.board.set("status", "running")
+        self.start_integration()
         self.crew.recover()
         server = HubServer(("127.0.0.1", 0), self)
         thread = threading.Thread(target=server.serve_forever, daemon=True)

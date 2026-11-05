@@ -19,6 +19,7 @@ from f9_swarm.agents.runs import Run, RunStore
 from f9_swarm.config import Config
 from f9_swarm.log import logger
 from f9_swarm.swarm.board import Board
+from f9_swarm.swarm.branches import integration_tree
 from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.crew import Crew
 from f9_swarm.swarm.roles import DeskModels
@@ -68,9 +69,12 @@ other's posts.
 down what is noise. Votes tell their authors to post more or less, and move them on the leaderboard, which ranks \
 the agents. Message an agent only to correct it.
 - Make the crew work as a team. Plan tasks that explore in parallel, then tasks that build on their results with \
-after, such as one that merges several fixes and checks them together. Agents hear what others post on their topic \
-between turns, a question no agent answers becomes a task for a worker, and a challenged conclusion goes back to \
-be fixed once before it comes to you.
+after, which start with their work merged in, such as one that checks several fixes together. Agents hear what \
+others post on their topic between turns, a question no agent answers becomes a task for a worker, and a \
+challenged conclusion goes back to be fixed once before it comes to you.
+- What you accept, the hub merges into the swarm's integration branch, where every new task starts and the \
+agents that only read look; work that conflicts there becomes a merge task. At the end, the integration branch \
+holds the swarm's result.
 - Spending is real money. Add tasks and hire agents only for the goal. Stop the swarm when the goal is met, or when it \
 no longer makes progress worth its cost. A progress item says no conclusion was accepted for a while: stop, or \
 change the course with tasks, guidance or the phase.
@@ -482,6 +486,9 @@ def briefing(crew: Crew, items: int) -> str:
         f"\n{crew.describe(roles=not crew.agents())}",
         f"\nYour notes from your last wake:\n{board.get('admin_notes') or '(none: this is your first wake)'}",
     ]
+    if board.get("integration"):
+        where = integration_tree(crew.directory)
+        lines.insert(4, f"Accepted work: on the integration branch {board.get('integration')}, checked out in {where}.")
     note = board.get("clerk_note")
     if note:
         lines.append(f"\nThe Clerk's briefing:\n{note}")
