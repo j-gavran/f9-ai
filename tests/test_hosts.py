@@ -89,7 +89,12 @@ def state(used: int = 15, servers: dict | None = None, processes: list | None = 
         ),
         (state(servers={"m": ServerState(supervised=True)}), STARTING, "m starting"),
         (state(used=15), STARTABLE, "servers stopped, GPU free (15/24564 MiB used)"),
-        (state(used=3000), None, "GPU busy, 3000/24564 MiB used"),
+        # Memory no job of others holds, such as a desktop's: only a model that needs the whole GPU cannot start.
+        (
+            state(used=3000),
+            None,
+            "servers stopped, GPU free for models that fit (3000/24564 MiB used, by no job of others)",
+        ),
         (
             state(used=900, processes=[GpuProcess(7, 900, "python", "anja")]),
             None,

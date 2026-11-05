@@ -97,10 +97,16 @@ item tells you which roles wait and where the room is; when agents idle, an idle
 tasks wait for. A long or busy swarm also needs a moderator.
 Pick the effort for the work: low for routine tasks, high for hard ones. For a job a specialist knows, hire it
 by its name, on one of its models. For a special job none knows, make a role with `hire NAME --like worker
---prompt "..." --model M`. Tasks that name a specialist or a role you made go to its agents alone. Agents get
-the skills of their role; give others with `hire ... --skill NAME`. Then keep the crew fitted to the work:
-hire more workers when tasks wait, a second inspector when reviews queue up, agents on a stronger model when
-the first ones fail; retire agents you no longer need, or that do not earn their place; promote those that do.
+--prompt "..." --model M`. Tasks that name a specialist or a role you made go to its agents first; one that
+waits `swarm.fallback_minutes` (10) with none of them free goes to an idle agent of the role it is like, so
+name a specialist only for what needs one. Agents get the skills of their role; give others with
+`hire ... --skill NAME`. Then keep the crew fitted to the work: hire more workers when tasks wait, a second
+inspector when reviews queue up, on a model of a family neither the work nor the other reviewers have, agents
+on a stronger model when the first ones fail; retire agents you no longer need, or that do not earn their
+place, such as planners that make no tasks; promote those that do. Use the few local slots well: give the
+local models mechanical tasks that say exactly what to do, such as checking each number of a text against its
+file, comparing checksums, making tables from JSON, finding old paths, or building the note; keep the writing
+that needs judgement for the Claude agents. The small models, such as qwen-9b, take the simplest of them.
 Keep every agent busy: an idle agent is waste. The hub has the dispatcher plan tasks for agents with nothing to
 take, and tells the agents at work to split theirs; when agents stay idle anyway, an idle item comes to you: add
 tasks, have the big ones split, or retire the agents the work cannot use.

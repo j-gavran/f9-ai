@@ -196,6 +196,7 @@ How swarms run. See [Running a swarm](../swarm/running.md).
 | `max_splits` | `3` | subtasks an agent may split off the task it works on, for others; 0 turns splitting off |
 | `dispatch_minutes` | `2` | agents that do work and have nothing to take get tasks planned for them by the dispatcher at once, again after this long, and then less often while the plans leave them idle |
 | `idle_minutes` | `5` | agents idle for this long raise an item for the Admin; 0 turns it off |
+| `fallback_minutes` | `10` | a task for a specialist, or a role the Admin made, that waits this long with none of its agents free goes to an idle agent of the role it is like; 0 turns it off |
 | `backlog_minutes` | `3` | ready tasks that no agent can take for this long, while the crew file has room for more agents, raise an item for the Admin to hire; 0 turns it off |
 
 ## `roles`

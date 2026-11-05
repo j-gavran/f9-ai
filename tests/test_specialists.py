@@ -1,4 +1,5 @@
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,7 @@ from f9_swarm.config import load_config
 from f9_swarm.swarm import lifecycle, member
 from f9_swarm.swarm.admin import AdminTools
 from f9_swarm.swarm.board import BoardError
+from f9_swarm.swarm.powers import Actor
 from f9_swarm.swarm.roles import spec_of
 
 SPECIALISTS = {
@@ -126,3 +128,32 @@ def test_start_takes_the_crew_specialists_and_skills_files_by_path(config_file, 
         assert "- numerics-1: numerics on m; skills kahan;" in out and "- worker-1: worker on m; skills kahan;" in out
     finally:
         assert cli.main(["stop", *config]) == 0
+
+
+def test_a_task_for_a_busy_specialist_falls_back_to_its_role(config_file, tmp_path, monkeypatch):
+    specialists = {"physicist": {"description": "Checks the physics of a fit.", "models": ["claude"]}}
+    hub = make_swarm(config_file, tmp_path, monkeypatch, ROLES, {"worker": ("m", 1)}, specialists=specialists)
+    hub.crew.hire("admin", "physicist", "claude")
+    first = hub.add_task(Actor("admin", "admin"), {"title": "Check the fit", "role": "physicist"})
+    second = hub.add_task(Actor("admin", "admin"), {"title": "Check the pull plot", "role": "physicist"})
+    hub.crew.schedule()
+    assert hub.board.get_task(first)["assignee"] == "physicist-1"
+    assert hub.board.get_task(second)["status"] == "open"  # it waits for the physicist, though worker-1 is idle
+    hub.board.update_task(second, status="open")  # its wait starts now
+    hub.crew.schedule()
+    assert hub.board.get_task(second)["status"] == "open"
+    with hub.board._write() as db:  # it waited longer than fallback_minutes
+        db.execute(
+            "UPDATE tasks SET updated = ? WHERE id = ?", (time.time() - hub.settings.fallback_minutes * 60 - 1, second)
+        )
+    hub.crew.schedule()
+    assert hub.board.get_task(second)["assignee"] == "worker-1"
+    assert hub.board.events()[0]["reason"].startswith(
+        f"Task #{second} waited 10 minutes for a physicist: worker-1, a worker"
+    )
+    digest = hub.crew.digest(Actor("worker-1", "member"), second)
+    assert (
+        "This task was meant for a physicist, and none was free, so it is yours: work as one would. Checks the physics"
+        in digest
+    )
+    hub.board.close()
