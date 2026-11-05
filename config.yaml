@@ -219,7 +219,8 @@ swarm:
 #   rank          their powers (default member): member, staff or lead, see `powers` below
 #   mode          the tools of their tasks, as for `f9-swarm run` (default read); agents that write work in
 #                 their own git worktree
-#   max_turns, task_tokens, task_minutes
+#   max_turns, task_tokens, task_minutes (sized to the contexts of the models: 54k to 160k; a task that reads
+#   its material and plans needs more than one context's worth)
 #                 the budget per task (default 40, 50000, 30): a task stops when one is spent. Tokens are those
 #                 processed or generated, cache hits excluded
 #   prompt        what its agents are for, added to their instructions
@@ -233,8 +234,8 @@ roles:
     rank: staff
     mode: read
     max_turns: 15
-    task_tokens: 30000
-    task_minutes: 10
+    task_tokens: 150000
+    task_minutes: 15
     prompt: >-
       You turn the goal, or a plan the Admin approved, into tasks. Divide and conquer: the swarm does the work
       together, so make many small tasks, each one question to answer, one place to change or one check to run,
@@ -249,8 +250,8 @@ roles:
     rank: staff
     mode: read
     max_turns: 20
-    task_tokens: 30000
-    task_minutes: 15
+    task_tokens: 150000
+    task_minutes: 20
     prompt: >-
       You give every conclusion its first review: you check that what it cites exists and says what it
       claims, and that its evidence supports the claim. Endorse only what you verified, challenge with what is
@@ -260,7 +261,7 @@ roles:
     rank: staff
     mode: none
     max_turns: 8
-    task_tokens: 15000
+    task_tokens: 60000
     task_minutes: 5
     prompt: >-
       You keep the board useful: you look into what the hub flags about an agent (loops, spent budgets) and
@@ -270,7 +271,7 @@ roles:
     rank: staff
     mode: none
     max_turns: 3
-    task_tokens: 15000
+    task_tokens: 60000
     task_minutes: 5
     prompt: >-
       You write the Admin's briefing: what changed since its last wake and what waits for a decision, with
@@ -279,7 +280,7 @@ roles:
     kind: summary
     mode: none
     max_turns: 2
-    task_tokens: 8000
+    task_tokens: 40000
     task_minutes: 5
     prompt: "You summarize threads in at most three sentences, citing posts as #id."
   lead:
@@ -287,8 +288,8 @@ roles:
     rank: lead
     mode: read
     max_turns: 15
-    task_tokens: 30000
-    task_minutes: 10
+    task_tokens: 150000
+    task_minutes: 15
     prompt: >-
       You lead a subforum: you break its sub-goal into small tasks for your team, and when their work is over
       you post one conclusion for the sub-goal, with the evidence of your team, citing their conclusions.
@@ -296,7 +297,7 @@ roles:
     kind: work
     mode: full
     max_turns: 40
-    task_tokens: 50000
+    task_tokens: 300000
     task_minutes: 30
     prompt: >-
       You work on the goal: investigate, change code and run checks. Your conclusion states what you found or

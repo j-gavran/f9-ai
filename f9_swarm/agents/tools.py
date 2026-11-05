@@ -271,6 +271,10 @@ class Tools:
         """Return whether tool `name` hands the run's report in, which may run even when the final report is due."""
         return False
 
+    def at_end(self, name: str) -> bool:
+        """Return whether tool `name` may run when the final report is due: the report, or what the run delivers."""
+        return self.finishes(name)
+
     def schemas(self) -> list[dict[str, Any]]:
         """Return the OpenAI tool definitions of the enabled tools."""
         schemas = []
