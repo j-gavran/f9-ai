@@ -36,6 +36,9 @@ Measured on the GPUs of the pcs, RTX 4090s unless noted, with 400-token answers.
 - Every server has one slot (`--parallel 1`), so an agent gets the server's whole context, and a second
   request waits for the first. With several slots a server ran more agents at once (Qwen 144 tok/s in all
   with 4 slots of 32k), but each had too little context for real work.
+- Every server keeps up to 16 GiB of prompt caches in RAM (`--cache-ram 16384`): when an agent's turn
+  comes after another agent's on the one slot, its transcript comes back from RAM instead of being read again.
+  With the default, 8 GiB, a swarm with more agents than slots read a third of its prompts again.
 - Every chat model returns parsed tool calls and its reasoning.
 - Loading a model takes 6 to 40 s when the pc has the file in its page cache, and 3 to more than 5
   minutes when it reads it cold from ceph, longer on a busy pc.

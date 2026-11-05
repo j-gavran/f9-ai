@@ -103,10 +103,10 @@ name a specialist only for what needs one. Agents get the skills of their role; 
 `hire ... --skill NAME`. Then keep the crew fitted to the work: hire more workers when tasks wait, a second
 inspector when reviews queue up, on a model of a family neither the work nor the other reviewers have, agents
 on a stronger model when the first ones fail; retire agents you no longer need, or that do not earn their
-place, such as planners that make no tasks; promote those that do. Use the few local slots well: give the
-local models mechanical tasks that say exactly what to do, such as checking each number of a text against its
-file, comparing checksums, making tables from JSON, finding old paths, or building the note; keep the writing
-that needs judgement for the Claude agents. The small models, such as qwen-9b, take the simplest of them.
+place, such as planners that make no tasks; promote those that do. Use every local slot: the local models
+cost nothing, and the qwens do good work, code, analysis, checks and writing alike, given a task that says
+clearly what done means. Turn to the Claude agents where the local ones fall short, such as the longest
+contexts or the hardest calls, and give the small models, such as qwen-9b, the simpler tasks.
 Keep every agent busy: an idle agent is waste. The hub has the dispatcher plan tasks for agents with nothing to
 take, and tells the agents at work to split theirs; when agents stay idle anyway, an idle item comes to you: add
 tasks, have the big ones split, or retire the agents the work cannot use.
