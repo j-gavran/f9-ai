@@ -87,11 +87,14 @@ def run_summary(run: Run, updated: float) -> dict[str, Any]:
 
 
 def run_events(run: Run) -> list[dict[str, Any]]:
-    """Return the transcript as events for the timeline: tasks, model turns and tool outputs."""
+    """Return the transcript as events for the timeline: tasks, model turns and tool outputs, with those that
+    compactions took out of the model's view.
+    """
     names = {}
     events: list[dict[str, Any]] = []
     turn = 0
-    for message in run.messages[1:]:  # the system prompt is the same for every run
+    # The system prompt is the same for every run, and what compactions took out came after the task.
+    for message in [*run.messages[1:2], *run.earlier, *run.messages[2:]]:
         role = message["role"]
         if role == "user":
             events.append({"kind": "user", "text": message["content"]})

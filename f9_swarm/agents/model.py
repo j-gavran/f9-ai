@@ -77,34 +77,46 @@ class ModelClient:
         self._client: openai.OpenAI | None = None
         self.max_tokens = max_tokens
         # llama.cpp passes these through to the chat template, which may read the effort or a thinking switch.
-        kwargs = server.model.chat_template_kwargs(effort)
-        self.extra_body = {"chat_template_kwargs": kwargs} if kwargs else None
+        self.template_kwargs = server.model.chat_template_kwargs(effort)
 
-    def chat(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> Reply:
-        """Send `messages` and return the assembled reply."""
+    def chat(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        think: bool = True,
+        max_tokens: int | None = None,
+    ) -> Reply:
+        """Send `messages` and return the assembled reply, without thinking if not `think`, and with `max_tokens`
+        output tokens at most instead of the client's.
+        """
         for attempt in range(1, ATTEMPTS):
             try:
-                return self._stream(messages, tools)
+                return self._stream(messages, tools, think, max_tokens)
             except openai.APIConnectionError as e:
                 logger.info(f"Connection to the model failed ({type(e).__name__}), retry {attempt}/{ATTEMPTS - 1}")
                 time.sleep(3 * attempt)
                 self.server.ensure()
-        return self._stream(messages, tools)
+        return self._stream(messages, tools, think, max_tokens)
 
-    def _stream(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> Reply:
+    def _stream(
+        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], think: bool, max_tokens: int | None
+    ) -> Reply:
         base_url = f"{self.server.root}/v1"
         # A reopened tunnel gets a new local port, and so a new client.
         if self._client is None or str(self._client.base_url).rstrip("/") != base_url:
             self._client = openai.OpenAI(
                 base_url=base_url, api_key="local", timeout=self.request_timeout, max_retries=0
             )
+        kwargs = dict(self.template_kwargs)
+        if not think:
+            kwargs["enable_thinking"] = False  # the switch of the chat templates that can think; others ignore it
         # Messages carry `reasoning_content`, which the OpenAI types do not know about.
         chunks = self._client.chat.completions.create(
             model=self.model,
             messages=cast("list[ChatCompletionMessageParam]", messages),
             tools=cast("list[ChatCompletionToolParam]", tools) if tools else openai.omit,
-            max_tokens=self.max_tokens,
-            extra_body=self.extra_body,
+            max_tokens=max_tokens or self.max_tokens,
+            extra_body={"chat_template_kwargs": kwargs} if kwargs else None,
             stream=True,
             stream_options={"include_usage": True},
         )

@@ -30,7 +30,7 @@ f9-swarm run --model haiku -m full -C /path/to/repo --json "task"   # on a Claud
 - **Modes.** `-m none`, `read` (the default, with read-only git), `write` (edits inside `-C`) or `full` (also
   bash). Use the least that works. Never pass `--allow-outside` or `--no-guard` unless the user asks.
 - **The result.** `--json` prints `id`, `status`, `files_changed`, `cost_usd` and `final`, the report. Exit
-  code 0 is done, 2 the turn limit, 1 an error. A run takes minutes, plus up to 3 to start a server, so run it
+  code 0 is done, 2 the turn limit or a full context, 1 an error. A run takes minutes, plus up to 3 to start a server, so run it
   in the background.
 - **Check it.** Never pass the report on as fact: read the diff and rerun the checks. The transcript is
   `~/.local/state/f9-swarm/runs/<id>.json`.

@@ -22,23 +22,22 @@ smaller than the plain Q4_K_M builds.
 
 Measured on the GPUs of the pcs, RTX 4090s unless noted, with 400-token answers.
 
-| Model | Slots | GPU memory | Alone | 2 at once | 4 at once |
-|---|---|---|---|---|---|
-| `qwen-27b` | 4 of 32k | 22.5 GB | 46 tok/s | 42 each | 38 each, 144 in all |
-| `gemma-31b` | 2 of 32k | 22.1 GB | 41 tok/s | 40 each | queue, 79 in all |
-| `gemma-26b` | 4 of 64k | 19.0 GB | 179 tok/s | 150 each | 117 each, 453 in all |
-| `qwen-9b` (2060) | 2 of 32k | 6.0 GB | 66 tok/s | 53 each | queue, 103 in all |
-| `gemma-e4b` (2060) | 2 of 16k | 3.3 GB | 78 tok/s | 72 each | queue, 143 in all |
+| Model | Context of an agent | GPU memory | Speed |
+|---|---|---|---|
+| `qwen-27b` | 128k | 22.5 GB | 46 tok/s |
+| `gemma-31b` | 64k | 22.1 GB | 41 tok/s |
+| `gemma-26b` | 256k | 19.0 GB | 179 tok/s |
+| `qwen-9b` (2060) | 64k | 6.0 GB | 66 tok/s |
+| `gemma-e4b` (2060) | 128k | 4.5 GB | 78 tok/s |
 
+- Every server has one slot (`--parallel 1`), so an agent gets the server's whole context, and a second
+  request waits for the first. With several slots a server ran more agents at once (Qwen 144 tok/s in all
+  with 4 slots of 32k), but each had too little context for real work.
 - Every chat model returns parsed tool calls and its reasoning.
 - Loading a model takes 6 to 40 s when the pc has the file in its page cache, and 3 to more than 5
   minutes when it reads it cold from ceph, longer on a busy pc.
-- With 2 slots of 64k, Qwen generates 83 tok/s in all at 2 at once. Four slots of 32k nearly double the
-  throughput in the same memory, at the price of a shorter context per run.
-- A 4-bit V cache (`--cache-type-v q4_0`) would give each Qwen slot 44k in the same memory, but drops 4
-  requests at once to 6 tok/s each. It is not used.
 
-## Why so many agents fit
+## Why long contexts fit
 
 Most layers of these models do not keep a cache that grows with the context.
 
@@ -47,10 +46,12 @@ Most layers of these models do not keep a cache that grows with the context.
   cost 4.6 GB.
 - **Gemma 4 31B** has global attention in 10 of its 60 layers and a 1024-token sliding window in the
   others: about 44 KB per token, plus a fixed amount per slot.
-- **Gemma 4 26B-A4B** has global attention in 5 of its 30 layers: about 11 KB per token, so 4 slots of
-  64k fit in 19 GB.
+- **Gemma 4 26B-A4B** has global attention in 5 of its 30 layers: about 11 KB per token, so 256k fit in
+  19 GB.
 - **Qwen3.5-9B** has full attention in 8 of its 32 layers, with 4 key-value heads of 256 dimensions:
-  about 17 KB per token at 8 bits, so 2 slots of 32k cost 1.1 GB.
+  about 17 KB per token at 8 bits, so 64k cost 1.1 GB.
+- **Gemma 4 E4B** keeps its own global cache in 4 of its 42 layers, since its last 18 layers share the
+  cache of earlier ones: 128k of context take 4.5 GB in all.
 
 ## Adding a model
 
