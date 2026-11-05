@@ -277,12 +277,12 @@ may run on. The Admin still makes up roles of its own for jobs no specialist kno
 physicist:
   description: >-
     Checks physics code and results: units and normalizations, cross sections and luminosity, kinematics,
-    detector effects, and the statistics of fits and limits.
+    detector effects, and the statistics of fits and limits. Says what is wrong and why, with the numbers.
   models: [opus, local]
-security-reviewer:
-  description: Reviews changes for secrets on command lines or in files, and unsafe shell and file handling.
-  like: inspector
-  models: [local, opus]
+tester:
+  description: >-
+    Writes small tests that reproduce a bug before it is fixed, and tests the edge cases a change touches.
+  models: [local]
 ```
 
 Each key is the specialist's name, which its agents are named after (`physicist-1`), and which tasks give as
