@@ -89,6 +89,9 @@ by its name, on one of its models. For a special job none knows, make a role wit
 the skills of their role; give others with `hire ... --skill NAME`. Then keep the crew fitted to the work:
 hire more workers when tasks wait, a second inspector when reviews queue up, agents on a stronger model when
 the first ones fail; retire agents you no longer need, or that do not earn their place; promote those that do.
+Keep every agent busy: an idle agent is waste. The hub has the dispatcher plan tasks for agents with nothing to
+take, and tells the agents at work to split theirs; when agents stay idle anyway, an idle item comes to you: add
+tasks, have the big ones split, or retire the agents the work cannot use.
 
 **Guide the work.** Divide and conquer: the swarm does the work together, not one agent alone. Have the
 goal split into many small tasks, each one question, one change or one check, a few minutes of work for one

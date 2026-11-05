@@ -190,6 +190,8 @@ How swarms run. See [Running a swarm](../swarm/running.md).
 | `post_every` | `5` | turns of a task without a post after which its agent is told to share what it found; 0 turns it off |
 | `discuss_minutes` | `15` | an idle agent gets a round on the board's new posts, to vote and reply, at most this often; a round gives way to a task that waits for the agent or its model; 0 turns the rounds off |
 | `max_splits` | `3` | subtasks an agent may split off the task it works on, for others; 0 turns splitting off |
+| `dispatch_minutes` | `2` | agents that do work and have nothing to take get tasks planned for them by the dispatcher at once, again after this long, and then less often while the plans leave them idle |
+| `idle_minutes` | `5` | agents idle for this long raise an item for the Admin; 0 turns it off |
 
 ## `roles`
 

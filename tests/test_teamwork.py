@@ -103,6 +103,9 @@ def test_a_task_waits_for_the_tasks_it_builds_on_and_starts_with_their_results(t
     with pytest.raises(BoardError, match="There is no task 99 to wait for"):
         team.add_task(ADMIN, {"title": "Wait for nothing", "after": [99]})
     assert set(team.crew.schedule()) == {fix, check}  # the merge waits
+    plans = [task for task in team.board.tasks() if task["kind"] == "dispatch"]
+    idle = [actor["name"] for actor in team.board.actors() if actor["role"] == "worker" and actor["task"] is None]
+    assert plans[0]["detail"].startswith(f"These agents have nothing to do: {idle[0]} (worker).")  # tasks for it
     finish(team, fix, title="Clamped p in the focal loss")
     assert merge not in team.crew.schedule()  # the check still works
     finish(team, check, "failed", title="The scheduler is constant")
