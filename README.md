@@ -23,7 +23,7 @@ f9=/ceph/grid/home/atlas/jang/local_llm/bin/f9-swarm
 $f9 hosts                                          # the GPU pcs, the models they serve, and their state
 $f9 run -C ~/proj "What does src/io.py do?"        # read-only by default
 $f9 run -m full -C ~/proj "Fix the failing test in tests/test_io.py and run pytest"
-$f9 run --model gemma-31b "Summarise README.md"    # another model from config.yaml
+$f9 run --model nanbeige-33b "Summarise README.md"    # another model from config.yaml
 $f9 run --model haiku -C ~/proj "Review the diff"  # a Claude model, as a Claude Code session
 $f9 runs                                           # your recent runs
 $f9 monitor                                        # a live web page of the pcs and your runs

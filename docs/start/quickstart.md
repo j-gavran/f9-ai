@@ -14,8 +14,8 @@ One line per pc: its name, the models it may serve, and their state.
 ```text
 pc12   f9pc12.ijs.si   qwen-27b             qwen-27b up (not managed by you), 0 of 1 slot(s) in use
 pc13   f9pc13.ijs.si   qwen-27b             servers stopped, GPU free (15/24564 MiB used)
-pc17   f9pc17.ijs.si   gemma-31b            servers stopped, GPU free (15/24564 MiB used)
-pc18   f9pc18.ijs.si   gemma-31b            servers stopped, GPU free (15/24564 MiB used)
+pc17   f9pc17.ijs.si   nanbeige-33b         servers stopped, GPU free (15/24564 MiB used)
+pc18   f9pc18.ijs.si   nanbeige-33b         servers stopped, GPU free (15/24564 MiB used)
 ```
 
 `unreachable` usually means your Kerberos ticket expired: run `kinit`.
@@ -60,7 +60,7 @@ its owner at once.
 
 ## Next
 
-- Another model: `f9-swarm run --model gemma-31b "..."`. The models are listed in the
+- Another model: `f9-swarm run --model nanbeige-33b "..."`. The models are listed in the
   [configuration](config.md#models).
 - A Claude model: `f9-swarm run --model haiku "..."`, see [Claude models](../compute/claude.md).
 - Every command and option: the [command reference](commands.md).
