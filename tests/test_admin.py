@@ -199,6 +199,14 @@ def test_the_admin_tools_act_through_the_hub_with_its_powers(running):
     )  # longer than a post
     assert tools.call("notes", json.dumps({"text": "x" * 6001})).startswith("Error: The notes have 6001 characters")
     assert tools.call("notes", json.dumps({"text": "Check the clamp."})) == "Your notes are saved for your next wake."
+    assert tools.call("checks", "{}").startswith("Check: none; the hub test-merges the work only. Set one with")
+    assert tools.call("checks", json.dumps({"command": "make test"})).startswith("Check: `make test`")
+    assert tools.call("closures", "{}") == "No review comments yet: register them with comments."
+    table = tools.call("closures", json.dumps({"comments": [{"label": "EB1:M1", "text": "x must be two"}]}))
+    assert "| EB1:M1 | x must be two | open | - | - |" in table
+    assert tools.call("closures", json.dumps({"comments": [{"label": "EB1:M1", "text": "y"}]})).startswith(
+        "Error: EB1:M1 is registered already"
+    )
     assert (
         tools.call("add_task", json.dumps({"title": "Check the clamp", "detail": "Run 10 epochs"})) == "Added task #1."
     )

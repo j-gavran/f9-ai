@@ -14,6 +14,18 @@ The swarm is built in phases. Each phase is one merge request, and each is measu
 | 7. Long runs | Subforums and leads, board tiers, the knowledge base, checkpoints and the final report | done |
 | 8. Tuning | A reference session as the baseline, then routing by difficulty, cached test results and the guardrail values, each measured against it | the dashboard is built; the tuning needs real sessions |
 
+## Since the phases
+
+Live swarms then showed where the Admin spent its time, and the swarm took that work over:
+
+- **The integration branch.** Accepted work is merged into `swarm/<swarm>/integration`, where new work starts.
+- **The hub's check.** The work of each conclusion is test-merged and built before its review; what fails
+  goes back to be fixed.
+- **The deputy.** A role that accepts routine, reviewed conclusions for the Admin, audited by the helpers.
+- **The review-comment ledger.** Which work closes which comment of a review, and the closure table.
+- **A busy crew.** Hiring in waves, hire and idle items, and specialist tasks that fall back to their role.
+- **Fair budgets.** A task pays for what it reads and writes, and the hub and its agents agree on the budget.
+
 ## Decisions made while planning
 
 - **One user at a time.** A swarm takes every GPU in its layout, so only one swarm runs at a time. While

@@ -250,6 +250,27 @@ def integration_line(board: Board, config: Config) -> str | None:
     )
 
 
+def checks_lines(found: dict[str, Any], how_to_set: str) -> list[str]:
+    """Return the hub's checks, as `Hub.checks` gives them, in lines: the command, the integration branch, and the
+    work of each conclusion that waits for a decision. `how_to_set` says how to set a command, when there is none.
+    """
+    lines = [
+        f"Check: `{found['command']}`"
+        if found["command"]
+        else f"Check: none; the hub test-merges the work only. {how_to_set}"
+    ]
+    latest = found["integration"]
+    if latest is not None:
+        warnings = f", {latest['warnings']} warnings" if latest["warnings"] is not None else ""
+        lines.append(f"The integration branch at {latest['base'][:10]}: {latest['status']}{warnings}")
+    for conclusion in found["conclusions"]:
+        state = "READY" if conclusion["ready"] else conclusion["check"]
+        lines.append(f"#{conclusion['post']:<5} {state:<17} {conclusion['author']}: {conclusion['title']}")
+        if conclusion["text"]:
+            lines.append(f"       {conclusion['text']}")
+    return lines
+
+
 def prepare(workdir: Path, tree: Path, base: str) -> None:
     """Make the worktree of the checks at `tree` a clean checkout of commit `base` of the repository of `workdir`.
     Ignored files stay, such as the builds of earlier checks, so that a build only redoes what changed.
