@@ -80,34 +80,71 @@
   white-space: nowrap;
 }
 
-/* the home page hides the sidebars, keep its text in one narrow column */
+/* ---- The home page ---------------------------------------------------------------------------------------- */
+
+/* the home page hides the sidebars: one column, wide enough for the cards */
 .md-main:has(.f9-hero) .md-content {
-  max-width: 50rem;
+  max-width: 62rem;
   margin: 0 auto;
 }
 
-/* the home page header: text on the left, logo on the right */
+.md-main:has(.f9-hero) .md-typeset h2 {
+  margin-top: 2.4rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+/* the hero: a dark panel in both schemes, like the logo: a detector grid and the glow of a collision */
 .md-typeset .f9-hero {
+  --f9-navy: #070b1e;
+  position: relative;
   display: grid;
-  grid-template-columns: 3fr 2fr;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 4fr);
   align-items: center;
-  gap: 1.6rem;
-  margin: 1rem 0 2.5rem;
+  gap: 2rem;
+  margin: 0.6rem 0 1.2rem;
+  padding: 2.2rem 2.4rem;
+  overflow: hidden;
+  border: 1px solid #3d8bfd33;
+  border-radius: 1rem;
+  color: #dfe8ff;
+  background:
+    radial-gradient(ellipse 45% 55% at 78% 30%, #ff9b1f2e, transparent 70%),
+    radial-gradient(ellipse 60% 70% at 15% 110%, #3d8bfd33, transparent 70%),
+    repeating-linear-gradient(90deg, #6ab8ff0d 0 1px, transparent 1px 3.2rem),
+    repeating-linear-gradient(0deg, #6ab8ff0d 0 1px, transparent 1px 3.2rem),
+    var(--f9-navy);
+  box-shadow: 0 1.2rem 3rem -1.2rem #070b1e99;
+}
+
+/* a grid item is as wide as its widest line by default: let the terminal scroll instead */
+.md-typeset .f9-hero__text {
+  min-width: 0;
+}
+
+.md-typeset .f9-hero__kicker {
+  margin: 0 0 0.4rem;
+  color: #ff9b1f;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
 }
 
 .md-typeset .f9-hero h1 {
-  margin: 0 0 0.3rem;
-  font-size: 3rem;
+  margin: 0 0 0.4rem;
+  color: #ffffff;
+  font-size: 3.2rem;
   font-weight: 800;
-  letter-spacing: -0.03em;
-  line-height: 1.1;
+  letter-spacing: -0.035em;
+  line-height: 1.05;
 }
 
 .md-typeset .f9-hero h1 .headerlink {
   display: none;
 }
 
-/* "Swarm" in the blue of the logo */
+/* "Swarm" in the blues of the logo */
 .f9-hero__swarm {
   background: linear-gradient(90deg, #3d8bfd, #43e0ff);
   -webkit-background-clip: text;
@@ -116,30 +153,326 @@
 }
 
 .md-typeset .f9-hero__tagline {
-  margin: 0 0 0.8rem;
+  margin: 0 0 0.9rem;
+  color: #ffffff;
   font-size: 1.1rem;
   font-weight: 600;
   line-height: 1.4;
 }
 
+.md-typeset .f9-hero__text > p {
+  color: #c4d2f5;
+}
+
+.md-typeset .f9-hero a:not(.md-button) {
+  color: #6ab8ff;
+}
+
+/* a terminal with the command that starts a swarm */
+.md-typeset .f9-term {
+  margin: 1rem 0 0.4rem;
+  padding: 0.7rem 0.9rem;
+  overflow-x: auto;
+  border: 1px solid #6ab8ff26;
+  border-radius: 0.5rem;
+  background: #00000059;
+  color: #e8efff;
+  font-family: var(--md-code-font-family);
+  font-size: 0.66rem;
+  line-height: 1.7;
+}
+
+.f9-term__prompt {
+  margin-right: 0.4em;
+  color: #43e0ff;
+  user-select: none;
+}
+
+.f9-term__out {
+  color: #8fa3cf;
+}
+
 .md-typeset .f9-hero .md-button {
-  margin: 0.4rem 0.4rem 0 0;
+  margin: 0.6rem 0.4rem 0 0;
   padding: 0.5em 1.4em;
+  border: 1px solid #6ab8ff66;
+  background-color: #ffffff0f;
+  color: #e8efff;
+}
+
+.md-typeset .f9-hero .md-button:hover {
+  border-color: #43e0ff;
+  background-color: #43e0ff1a;
+  color: #ffffff;
+}
+
+.md-typeset .f9-hero .md-button--primary {
+  border-color: #3d8bfd;
+  background-color: #3d8bfd;
+  color: #ffffff;
+}
+
+.md-typeset .f9-hero .md-button--primary:hover {
+  border-color: #6ab8ff;
+  background-color: #6ab8ff;
+  color: var(--f9-navy);
 }
 
 .md-typeset .f9-hero__logo {
   display: block;
   width: 100%;
-  max-width: 16rem;
+  max-width: 17rem;
   margin: 0 auto;
-  border-radius: 0.8rem;
-  box-shadow: 0 0.4rem 1.6rem #3d8bfd40;
+  border-radius: 0.9rem;
+  box-shadow: 0 0 0 1px #6ab8ff33, 0 0.6rem 2.4rem #3d8bfd59;
+}
+
+/* the numbers: a strip under the hero */
+.md-typeset .f9-stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.8rem;
+  margin: 0 0 0.6rem;
+}
+
+.md-typeset .f9-stats > div {
+  padding: 0.7rem 0.9rem;
+  border-left: 3px solid var(--md-accent-fg-color);
+  border-radius: 0.3rem;
+  background: var(--md-accent-fg-color--transparent);
+}
+
+.md-typeset .f9-stats strong {
+  display: block;
+  color: var(--md-default-fg-color);
+  font-size: 1.5rem;
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.md-typeset .f9-stats span {
+  color: var(--md-default-fg-color--light);
+  font-size: 0.7rem;
+}
+
+/* the features: cards with an icon */
+.md-typeset .f9-cards {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.9rem;
+}
+
+.md-typeset .f9-cards > div {
+  padding: 0.2rem 1rem 0.4rem;
+  border: 1px solid var(--md-default-fg-color--lightest);
+  border-radius: 0.6rem;
+  background: var(--md-default-bg-color);
+  transition: border-color 0.2s, box-shadow 0.2s, transform 0.2s;
+}
+
+.md-typeset .f9-cards > div:hover {
+  border-color: var(--md-primary-fg-color--light);
+  box-shadow: 0 0.4rem 1.2rem -0.4rem #3d8bfd4d;
+  transform: translateY(-2px);
+}
+
+.md-typeset .f9-cards > div > p {
+  margin: 0.5em 0;
+  font-size: 0.72rem;
+  line-height: 1.55;
+}
+
+.md-typeset .f9-cards > div > p > strong {
+  font-size: 0.82rem;
+}
+
+.md-typeset .f9-cards__icon {
+  box-sizing: border-box;
+  width: 2.1rem;
+  height: 2.1rem;
+  margin-top: 0.6rem;
+  padding: 0.4rem;
+  border-radius: 0.5rem;
+  background: linear-gradient(135deg, #3d8bfd26, #43e0ff26);
+  color: var(--md-primary-fg-color);
+}
+
+.md-typeset .f9-cards__icon svg {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  fill: currentColor;
+}
+
+/* the path of a task: six steps joined by arrows */
+.md-typeset .f9-flow > ol {
+  counter-reset: flow;
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 1.1rem;
+  margin: 1rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+.md-typeset .f9-flow > ol > li {
+  counter-increment: flow;
+  position: relative;
+  margin: 0;
+  padding: 0.6rem 0.6rem 0.5rem;
+  border-top: 3px solid var(--md-primary-fg-color--light);
+  border-radius: 0.4rem;
+  background: var(--md-code-bg-color);
+  text-align: center;
+}
+
+.md-typeset .f9-flow > ol > li:last-child {
+  border-top-color: var(--md-accent-fg-color);
+}
+
+.md-typeset .f9-flow > ol > li::before {
+  content: counter(flow);
+  display: block;
+  color: var(--md-default-fg-color--light);
+  font-size: 0.6rem;
+  font-weight: 700;
+}
+
+.md-typeset .f9-flow > ol > li:not(:last-child)::after {
+  content: "→";
+  position: absolute;
+  top: 50%;
+  right: -1rem;
+  transform: translateY(-50%);
+  color: var(--md-primary-fg-color--light);
+  font-weight: 700;
+}
+
+.md-typeset .f9-flow > ol > li > p {
+  margin: 0.1em 0;
+  font-size: 0.66rem;
+  line-height: 1.4;
+}
+
+.md-typeset .f9-flow > ol > li > p:first-child {
+  font-size: 0.8rem;
+}
+
+/* the tiers: four cards, cheapest first, with what each costs */
+.md-typeset .f9-tiers > ol {
+  counter-reset: tier;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.9rem;
+  margin: 1rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+.md-typeset .f9-tiers > ol > li {
+  counter-increment: tier;
+  position: relative;
+  margin: 0;
+  padding: 0.6rem 0.9rem 0.4rem 0.9rem;
+  border: 1px solid var(--md-default-fg-color--lightest);
+  border-radius: 0.6rem;
+}
+
+.md-typeset .f9-tiers > ol > li::before {
+  content: counter(tier);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  margin-bottom: 0.3rem;
+  border-radius: 50%;
+  background-color: var(--md-primary-fg-color);
+  color: var(--md-primary-bg-color);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.md-typeset .f9-tiers > ol > li > p {
+  margin: 0.3em 0;
+  font-size: 0.72rem;
+}
+
+.md-typeset .f9-tag {
+  display: inline-block;
+  margin-left: 0.2rem;
+  padding: 0 0.45em;
+  border-radius: 1em;
+  background: var(--md-default-fg-color--lightest);
+  color: var(--md-default-fg-color--light);
+  font-size: 0.6rem;
+  font-weight: 600;
+  vertical-align: 0.1em;
+}
+
+.md-typeset .f9-tag--free {
+  background: #2ea04326;
+  color: #2ea043;
+}
+
+.md-typeset .f9-tag--paid {
+  background: var(--md-accent-fg-color--transparent);
+  color: var(--md-accent-fg-color);
+}
+
+/* start here: a grid of links, each a title and a line */
+.md-typeset .f9-links > p {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.7rem;
+}
+
+.md-typeset .f9-links a {
+  display: block;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--md-default-fg-color--lightest);
+  border-radius: 0.5rem;
+  color: var(--md-default-fg-color);
+  font-size: 0.75rem;
+  line-height: 1.4;
+  text-decoration: none;
+  transition: border-color 0.2s, background-color 0.2s;
+}
+
+.md-typeset .f9-links a:hover {
+  border-color: var(--md-primary-fg-color--light);
+  background-color: var(--md-accent-fg-color--transparent);
+}
+
+.md-typeset .f9-links a .twemoji {
+  color: var(--md-primary-fg-color);
+}
+
+.md-typeset .f9-links a span:not(.twemoji) {
+  color: var(--md-default-fg-color--light);
+  font-size: 0.66rem;
+}
+
+/* narrower screens: fewer columns */
+@media screen and (max-width: 59.984375em) {
+  .md-typeset .f9-flow > ol {
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  .md-typeset .f9-flow > ol > li:nth-child(3)::after {
+    display: none;
+  }
+
+  .md-typeset .f9-links > p {
+    grid-template-columns: repeat(2, 1fr);
+  }
 }
 
 @media screen and (max-width: 44.984375em) {
   .md-typeset .f9-hero {
-    grid-template-columns: 1fr;
-    gap: 0.8rem;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+    padding: 1.4rem 1.2rem;
     text-align: center;
   }
 
@@ -150,67 +483,35 @@
   }
 
   .md-typeset .f9-hero__logo {
-    max-width: 12rem;
+    max-width: 11rem;
   }
 
   .md-typeset .f9-hero h1 {
     font-size: 2.4rem;
   }
-}
 
-/* the tiers of the swarm as numbered steps joined by a dashed line */
-.md-typeset .f9-tiers > ol {
-  counter-reset: step;
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 1rem;
-  margin: 1.2em 0;
-  padding: 0;
-  list-style: none;
-}
+  .md-typeset .f9-term {
+    text-align: left;
+  }
 
-.md-typeset .f9-tiers > ol > li {
-  counter-increment: step;
-  position: relative;
-  margin: 0;
-  padding-top: 2.4rem;
-}
-
-.md-typeset .f9-tiers > ol > li::before {
-  content: counter(step);
-  position: absolute;
-  top: 0;
-  left: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 1.8rem;
-  height: 1.8rem;
-  border-radius: 50%;
-  background-color: var(--md-primary-fg-color);
-  color: var(--md-primary-bg-color);
-  font-weight: 700;
-}
-
-.md-typeset .f9-tiers > ol > li:not(:last-child)::after {
-  content: "";
-  position: absolute;
-  top: 0.9rem;
-  left: 2.4rem;
-  right: -0.4rem;
-  border-top: 0.1rem dashed var(--md-default-fg-color--lighter);
-}
-
-.md-typeset .f9-tiers > ol > li > p {
-  margin: 0.2em 0;
-}
-
-@media screen and (max-width: 44.984375em) {
+  .md-typeset .f9-stats,
   .md-typeset .f9-tiers > ol {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .md-typeset .f9-cards {
     grid-template-columns: 1fr;
   }
 
-  .md-typeset .f9-tiers > ol > li:not(:last-child)::after {
+  .md-typeset .f9-flow > ol {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .md-typeset .f9-flow > ol > li::after {
     display: none;
+  }
+
+  .md-typeset .f9-links > p {
+    grid-template-columns: 1fr;
   }
 }
