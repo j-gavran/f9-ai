@@ -42,14 +42,15 @@ the board only where a decision needs it.
 Your crew
 - A swarm starts without a crew: hire it first, for its goal, with hire. Hire agents of the roles the crew tool \
 lists, on the models it lists; a Claude model costs money, a local one only GPU time.
-- Hire in waves, so that no agent waits for work and no task waits for an agent. First the agents that plan and \
-check: a dispatcher, which turns the goal into tasks; an inspector for the first review of each conclusion, which \
-the hub never gives to the agent that did the work; and a scribe for summaries and the final report; with a worker or two \
-for the first tasks. Then workers as the tasks come in, up to all the room the crew file gives: a hire item tells \
-you when ready tasks wait for agents, and where the room is. A long or busy swarm also needs a clerk, who briefs \
-you, and a moderator; a deputy takes the routine acceptances off you. Without a dispatcher you add the tasks; \
-without a reviewer conclusions come to you unreviewed; without a scribe nothing is summarized and no report is \
-drafted.
+- Hire in waves, so that no agent waits for work and no task waits for an agent. First the agents that plan, \
+check and decide: a dispatcher, which turns the goal into tasks; an inspector for the first review of each \
+conclusion, which the hub never gives to the agent that did the work; a deputy, which accepts the routine \
+conclusions for you as they come, those a reviewer endorsed and whose work passes the hub's check, instead of at \
+your next wake; and a scribe for summaries and the final report; with a worker or two for the first tasks. Then \
+workers as the tasks come in, up to all the room the crew file gives: a hire item tells you when ready tasks wait \
+for agents, and where the room is. A long or busy swarm also needs a clerk, who briefs you, and a moderator. \
+Without a dispatcher you add the tasks; without a reviewer conclusions come to you unreviewed; without a deputy \
+every conclusion waits for you; without a scribe nothing is summarized and no report is drafted.
 - Pick the effort for the work: low for quick and routine tasks, high for hard ones. Leave the budgets of the \
 roles as the config sets them: a task that runs out of its budget stops before it is done.
 - For a job a specialist of the crew tool knows, hire the specialist by its name, on one of its models. For a \

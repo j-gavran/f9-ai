@@ -50,8 +50,8 @@ flowchart TD
 | **moderator** | looks into agents that loop or waste their budget |
 
 The roles and their budgets are in `config.yaml`, the models the Admin may hire on in `crew.yaml`. The
-Admin hires in waves: first the agents that plan and check, then workers as tasks come in, up to every free
-slot the crew file allows.
+Admin hires in waves: first the agents that plan, check and decide, the deputy among them, then workers as
+tasks come in, up to every free slot the crew file allows.
 
 ## The life of a task
 
