@@ -401,25 +401,32 @@ def test_a_task_without_signs_of_life_is_given_up(swarm):
     assert swarm.board.get_task(task)["status"] == "open"
 
 
-def test_threads_are_summarized_every_three_posts(swarm):
+def test_long_threads_are_summarized_every_three_posts(swarm):
     worker = Actor("worker-1", "member")
+
+    def summaries():
+        return [task for task in swarm.board.tasks() if task["kind"] == "summary"]
+
     root = swarm.post(worker, {"type": "finding", "title": "Loss is NaN"})
-    swarm.post(worker, {"type": "finding", "title": "Only after epoch 3", "reply_to": root})
-    assert not [task for task in swarm.board.tasks() if task["kind"] == "summary"]
-    swarm.post(worker, {"type": "question", "title": "fp32 too?", "reply_to": root})
-    summaries = [task for task in swarm.board.tasks() if task["kind"] == "summary"]
-    assert [(task["role"], task["post"]) for task in summaries] == [("scribe", root)]
-    swarm.post(worker, {"type": "finding", "title": "Yes", "reply_to": root})
-    assert len([task for task in swarm.board.tasks() if task["kind"] == "summary"]) == 1  # one at a time
+    for title in ("Only after epoch 3", "In fp32 too", "From the focal term", "Of log(0)"):
+        swarm.post(worker, {"type": "finding", "title": title, "reply_to": root})
+    assert summaries() == []  # five posts: quicker to read than to summarize
+    swarm.post(worker, {"type": "question", "title": "Which floor?", "reply_to": root})
+    assert [(task["role"], task["post"]) for task in summaries()] == [("scribe", root)]
+    swarm.post(worker, {"type": "finding", "title": "1e-7", "reply_to": root})
+    assert len(summaries()) == 1  # one at a time
     started = swarm.crew.schedule()
-    assert summaries[0]["id"] in started
+    assert summaries()[0]["id"] in started
     swarm.crew.report(
         Actor("scribe-1", "member"),
-        {"task": summaries[0]["id"], "outcome": "done", "body": "NaN from epoch 3, in fp32 too."},
+        {"task": summaries()[0]["id"], "outcome": "done", "body": "NaN from log(0) in the focal term; floor 1e-7."},
         swarm.post,
     )
-    assert swarm.board.get_post(root)["summary"] == "NaN from epoch 3, in fp32 too."
-    assert swarm.board.get_post(root)["summarized"] == 4
+    assert swarm.board.get_post(root)["summary"] == "NaN from log(0) in the focal term; floor 1e-7."
+    assert swarm.board.get_post(root)["summarized"] == 7
+    short = swarm.post(worker, {"type": "finding", "title": "The loader is slow"})
+    swarm.crew.after_post(short, every=1)  # as when its thread closes
+    assert [task["post"] for task in summaries()] == [root]  # a short thread closes without a summary
 
 
 def test_the_digest_has_the_goal_related_posts_and_the_work_of_others(swarm):

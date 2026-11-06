@@ -28,6 +28,7 @@ from f9_swarm.swarm.roles import NAME, RESERVED, CrewAgent, CrewModel, Role, slo
 LOOP_WARN = 3  # the same tool call this many times in a row earns a warning
 LOOP_STOP = 5  # and this many ends the task
 SUMMARY_EVERY = 3  # new posts in a thread before the scribe summarizes it again
+SUMMARY_MIN = 6  # posts a thread has before it gets a summary: a shorter one is quicker to read than to summarize
 DIGEST_CHARS = 8000  # about 2000 tokens
 WORD = re.compile(r"[A-Za-z0-9_]{4,}")
 NEWS_RELATED = 3  # posts and tasks of others on its topic that a working agent hears of per turn
@@ -1463,16 +1464,24 @@ class Crew:
         if not self.settings.discuss_minutes or self.board.get("status") != "running":
             return
         now = time.time()
+        waiting = set()
+        rounds = set()  # the tasks of rounds and answers: what they post is no reason for another round
+        for task in self.board.tasks():
+            if task["kind"] in ("discuss", "reply"):
+                rounds.add(task["id"])
+            if task["kind"] == "discuss" and task["status"] in ("open", "assigned", "working"):
+                waiting.add(task["assignee"])
         recent = []
         for post in self.board.latest_posts(limit=200):
-            if post["type"] in DISCUSSED_TYPES and post["state"] == "visible" and now - post["created"] < 3600:
+            if (
+                post["type"] in DISCUSSED_TYPES
+                and post["state"] == "visible"
+                and now - post["created"] < 3600
+                and post["task"] not in rounds
+            ):
                 recent.append(post)
         if not recent:
             return
-        waiting = set()
-        for task in self.board.tasks():
-            if task["kind"] == "discuss" and task["status"] in ("open", "assigned", "working"):
-                waiting.add(task["assignee"])
         for actor in self.agents():
             name = actor["name"]
             base = self.config.roles.get(actor["spec"])
@@ -1490,9 +1499,10 @@ class Crew:
                 continue
             detail = (
                 "These posts of other agents are new since your last round. Read each with board_read, and vote on "
-                "it: up when it helps the goal, down when it is noise. Reply in its thread, with reply_to, where you "
-                "add something real: evidence for or against it, an answer, or what it missed. Reply nowhere you "
-                "have nothing to add. Then report in a line what you voted and answered.\n\n"
+                "it: up when it helps the goal, down when it is noise. Reply in its thread, with reply_to, only where "
+                "you change or add to it: evidence against it, an answer to its question, or what it missed. A post "
+                "that only confirms another is noise: your vote up says it holds. Then report in a line what you "
+                "voted and answered.\n\n"
                 "Your working directory has the accepted work of the swarm; the work in progress of others is on "
                 "the git branches their posts name: read it with `git show BRANCH:PATH` before you judge it. You "
                 "cannot run code in a round, so judge a post by its evidence and the files it names, and never vote "
@@ -1689,7 +1699,10 @@ class Crew:
         if role is None or post is None:
             return
         root = self.board.get_post(post["thread"])
-        if root is None or len(self.board.thread(root["id"])) - root["summarized"] < every:
+        if root is None:
+            return
+        size = len(self.board.thread(root["id"]))
+        if size < SUMMARY_MIN or size - root["summarized"] < every:
             return
         for task in self.board.tasks():
             if (
