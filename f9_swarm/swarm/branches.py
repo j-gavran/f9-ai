@@ -7,6 +7,7 @@ it. New tasks start from it, and the agents that only read work in its worktree,
 accepted work. The user's own checkout and branches are never touched.
 """
 
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -113,8 +114,11 @@ def worktree(workdir: Path, directory: Path, task: dict[str, Any], agent: str) -
         return None
     path = tree_of(directory, task)
     if path.exists():
-        head = git(path, "rev-parse", "--abbrev-ref", "HEAD")
-        return path, head.stdout.strip()
+        top = git(path, "rev-parse", "--show-toplevel")
+        if top.returncode == 0 and Path(top.stdout.strip()).resolve() == path.resolve():
+            head = git(path, "rev-parse", "--abbrev-ref", "HEAD")
+            return path, head.stdout.strip()
+        shutil.rmtree(path, ignore_errors=True)  # no worktree any more, such as a directory an agent made in its place
     git(workdir, "worktree", "prune")  # a worktree removed by hand
     known = branch_of(workdir, directory, task)
     if known is not None:

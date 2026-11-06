@@ -2,7 +2,7 @@ import json
 import time
 
 import pytest
-from test_crew import ROLES, STAFF, add_task, finish, make_swarm
+from test_crew import ROLES, STAFF, add_task, end_processes, finish, make_swarm
 
 from f9_swarm.agents.tools import ToolsConfig
 from f9_swarm.swarm import member
@@ -178,6 +178,21 @@ def test_a_question_nobody_answers_becomes_a_task_for_another_worker(team):
     items = [item for item in team.board.inbox("admin") if item["kind"] == "question"]
     assert [item["post"] for item in items] == [other]
     assert items[0]["subject"].startswith(f"Nobody could answer #{other}; worker-2 tried: The history does not say")
+
+
+def test_a_fix_waits_for_the_process_of_the_work_it_fixes_whose_worktree_it_takes(team):
+    task = add_task(team, "Find the NaN")
+    team.crew.schedule()
+    worker = Actor(team.board.get_task(task)["assignee"], "member")
+    report = {"task": task, "outcome": "done", "title": "Blame the scheduler", "body": "Checked."}
+    team.crew.report(worker, report, team.post)  # its process still ends, and removes the worktree when it does
+    finish(team, working(team, "review"), "challenge", title="The scheduler is constant")
+    team.crew.schedule()
+    [fix] = [found for found in team.board.tasks() if found["kind"] == "revise"]
+    assert team.board.get_task(fix["id"])["status"] == "open"
+    end_processes()
+    team.crew.schedule()
+    assert team.board.get_task(fix["id"])["status"] == "working"
 
 
 def test_a_challenged_conclusion_goes_back_to_be_fixed_once(team):

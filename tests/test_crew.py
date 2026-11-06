@@ -282,10 +282,15 @@ def test_nothing_starts_while_the_swarm_is_paused(swarm):
 
 
 def finish(hub, task_id, outcome="done", **fields):
+    """Report task `task_id` as its agent; its process then ends, as a member's does after its report."""
     task = hub.board.get_task(task_id)
     actor = Actor(task["assignee"], "member")
     data = {"task": task_id, "outcome": outcome, "title": fields.pop("title", "Clamp p"), "body": "Checked.", **fields}
-    return hub.crew.report(actor, data, hub.post)
+    answer = hub.crew.report(actor, data, hub.post)
+    for process in FakeProcess.started:
+        if process.command[4] == str(task_id) and process.code is None:
+            process.code = 0
+    return answer
 
 
 def test_a_conclusion_is_reviewed_by_another_family_first_then_by_any_other_agent(swarm):

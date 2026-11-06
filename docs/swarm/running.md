@@ -185,7 +185,9 @@ one subforum per area, like a subreddit (`f9-swarm subforum NAME GOAL`), each wi
 kind `lead` on a model the workers do not fill. The lead breaks the area into tasks for the workers, and the
 team's posts land in the subforum. The Admin then decides one roll-up per area instead of every conclusion, and
 writes no tasks of the areas: the dispatcher, the leads and the agents that plan put each new task in the subforum
-of its area (`subforum` of `create_task`), and a lead sees the findings of its area that no task takes up yet. The Admin files tasks there too, with `f9-swarm task --subforum NAME`; a task
+of its area (`subforum` of `create_task`), and a lead sees the findings of its area that no task takes up yet.
+When agents have nothing to do, the leads of the areas still at work plan more for them before the dispatcher
+does, and the conclusions of an area wait for its roll-up, however often the hub checks their work again. The Admin files tasks there too, with `f9-swarm task --subforum NAME`; a task
 outside any subforum, and its posts, stay on the main board. The team's endorsed conclusions wait for the lead; once their work is over, the lead posts one
 rolled-up conclusion for the Admin to decide, and the team shares in its outcome.
 

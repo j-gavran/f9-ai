@@ -143,6 +143,7 @@ def test_a_checkpoint_comes_after_enough_posts_and_starts_a_new_epoch(hub):
 def test_a_subforum_has_a_lead_whose_team_works_on_its_sub_goal_and_rolls_it_up(config_file, tmp_path, monkeypatch):
     fake = SimpleNamespace(Popen=FakeProcess, TimeoutExpired=subprocess.TimeoutExpired, DEVNULL=subprocess.DEVNULL)
     monkeypatch.setattr(crew_module, "subprocess", fake)
+    monkeypatch.setattr(crew_module, "PLAN_GRACE", 1e9)  # the roll-up follows the work alone
     roles = {**ROLES, "lead": {"kind": "lead", "rank": "lead"}}
     path = config_file(roles=roles, crew=CREW, swarm={"dir": str(tmp_path / "swarms")})
     config = load_config(path)
