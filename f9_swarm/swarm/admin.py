@@ -20,7 +20,7 @@ from f9_swarm.config import Config
 from f9_swarm.log import logger
 from f9_swarm.swarm.board import Board
 from f9_swarm.swarm.branches import integration_tree
-from f9_swarm.swarm.checks import facts, integration_line
+from f9_swarm.swarm.checks import checks_lines, facts, integration_line
 from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.closures import summary
 from f9_swarm.swarm.crew import Crew
@@ -42,15 +42,20 @@ the board only where a decision needs it.
 Your crew
 - A swarm starts without a crew: hire it first, for its goal, with hire. Hire agents of the roles the crew tool \
 lists, on the models it lists; a Claude model costs money, a local one only GPU time.
-- A crew for most goals: a dispatcher, which turns the goal into tasks; workers, as many as the work can use at \
-once; an inspector for the first review of each conclusion, on a model of another family than the workers'; and a \
-scribe for summaries and the final report. A long or busy swarm also needs a clerk, who briefs you, and a moderator. \
-Without a dispatcher you add the tasks; without a reviewer conclusions come to you unreviewed; without a scribe \
-nothing is summarized and no report is drafted.
-- Pick the effort for the work: low for quick and routine tasks, high for hard ones.
+- Hire in waves, so that no agent waits for work and no task waits for an agent. First the agents that plan and \
+check: a dispatcher, which turns the goal into tasks; an inspector for the first review of each conclusion, on a \
+model of another family than the workers'; and a scribe for summaries and the final report; with a worker or two \
+for the first tasks. Then workers as the tasks come in, up to all the room the crew file gives: a hire item tells \
+you when ready tasks wait for agents, and where the room is. A long or busy swarm also needs a clerk, who briefs \
+you, and a moderator; a deputy takes the routine acceptances off you. Without a dispatcher you add the tasks; \
+without a reviewer conclusions come to you unreviewed; without a scribe nothing is summarized and no report is \
+drafted.
+- Pick the effort for the work: low for quick and routine tasks, high for hard ones. Leave the budgets of the \
+roles as the config sets them: a task that runs out of its budget stops before it is done.
 - For a job a specialist of the crew tool knows, hire the specialist by its name, on one of its models. For a \
 special job none knows, make a role of its own: hire it with like, a role of the crew tool, and a prompt that says \
-what it is for. Tasks that name a specialist or a role you made go to its agents alone.
+what it is for. Tasks that name a specialist or a role you made go to its agents first, and to an agent of the \
+role it is like when none of them is free for a while: name one only for what needs it.
 - Agents get the skills the crew tool lists for their role. Give an agent other skills with skills when you hire \
 it, where its job needs the know-how.
 - Hire more agents as the work grows, and retire those you no longer need, or that do not earn their place.
@@ -63,8 +68,11 @@ results they really need.
 
 How to decide
 - A user item is a comment of the user on the board: read it first, and act on it.
-- Accept a conclusion when its evidence holds: a reviewer endorsed it and nothing on the board contradicts it. \
-Reject it with what is wrong. When a reviewer challenged or flagged it, read its thread first, and add a task to \
+- Before its review, the hub merges a conclusion's work onto the integration branch and runs the swarm's check, \
+which the checks tool shows and sets: work that conflicts or breaks the check goes back to be fixed. The briefing \
+marks a conclusion READY when a reviewer endorsed it and its work merges and passes. Accept a conclusion when its \
+evidence holds: a reviewer endorsed it and nothing on the board contradicts it; for a ready one you need not rerun \
+the check. Reject it with what is wrong. When a reviewer challenged or flagged it, read its thread first, and add a task to \
 check it when you cannot tell.
 - Every decision needs a short reason, which the whole swarm reads.
 - Accepting or rejecting a conclusion closes its items. Close the other items you handled with close_item: \
@@ -89,6 +97,8 @@ change the course with tasks, guidance or the phase.
 - Run the swarm wide while it explores, and narrow, with few workers, while it converges and reviews.
 - For a broad goal, open a subforum per sub-goal: its lead breaks it into tasks for its team, and posts one \
 rolled-up conclusion for you to decide instead of many.
+- When the goal is to answer the comments of a review, register them with the closures tool, give each task the \
+comments it closes with closes, and read the closure table with closures: the hub builds it from what you accept.
 - When the goal is met, ask the scribe for the final report with draft_report. Read it in full, then sign it \
 off, or draft it again with guidance, and stop the swarm. A checkpoint item: approve it when it states rightly \
 what is established and what is open; the swarm continues from it, and the threads quiet since close.
@@ -256,6 +266,29 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         {"post": {"type": "integer"}, "reason": {"type": "string"}},
         ["post", "reason"],
     ),
+    "checks": (
+        "Show the hub's checks: its check command, whether the integration branch passes it, and what the check "
+        "found in the work of each conclusion that waits for a decision. command, when given, sets the check "
+        "command first, such as the build and the tests; an empty one turns the check off.",
+        {"command": {"type": "string"}},
+        [],
+    ),
+    "closures": (
+        "Show the review comments and how each was closed, as a table. comments, when given, registers them "
+        "first, each with its label, such as EB1:M2, and its text; replace changes a text registered already.",
+        {
+            "comments": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {"label": {"type": "string"}, "text": {"type": "string"}},
+                    "required": ["label", "text"],
+                },
+            },
+            "replace": {"type": "boolean"},
+        },
+        [],
+    ),
     "stop_swarm": (
         "Stop the swarm and its servers: when the goal is met, or no longer worth its cost.",
         {"reason": {"type": "string"}},
@@ -296,6 +329,21 @@ class AdminTools:
             return f"Error: {e}"
         except (TypeError, ValueError) as e:
             return f"Error: wrong arguments for {name}: {e}"
+
+    def _checks(self, command: str | None = None) -> str:
+        found = (
+            self.client.post("/api/checks", {"command": command})
+            if command is not None
+            else self.client.get("/api/checks")
+        )
+        return "\n".join(checks_lines(found, "Set one with the command of this tool."))
+
+    def _closures(self, comments: list[dict[str, str]] | None = None, replace: bool = False) -> str:
+        if comments:
+            found = self.client.post("/api/closures", {"comments": comments, "replace": replace})
+        else:
+            found = self.client.get("/api/closures")
+        return str(found["table"]) or "No review comments yet: register them with comments."
 
     def _inbox(self) -> str:
         lines = []

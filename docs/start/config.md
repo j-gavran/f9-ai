@@ -198,6 +198,8 @@ How swarms run. See [Running a swarm](../swarm/running.md).
 | `idle_minutes` | `5` | agents idle for this long raise an item for the Admin; 0 turns it off |
 | `fallback_minutes` | `10` | a task for a specialist, or a role the Admin made, that waits this long with none of its agents free goes to an idle agent of the role it is like; 0 turns it off |
 | `backlog_minutes` | `3` | ready tasks that no agent can take for this long, while the crew file has room for more agents, raise an item for the Admin to hire; 0 turns it off |
+| `check` | `""` | the shell command that checks the work of each conclusion, merged onto the integration branch, such as its build and tests; `start --check` sets a swarm's own, and `f9-swarm checks --command` changes it while it runs. Empty: the hub only test-merges |
+| `check_minutes` | `10` | a check that runs longer is stopped; its conclusion goes on to its review, which hears that the check ran out of time |
 
 ## `roles`
 

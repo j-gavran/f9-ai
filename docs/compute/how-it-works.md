@@ -68,7 +68,8 @@ tools run here, on local files               binary and models read from /ceph
   follow-ups.
 - The transcript, with every message, tool call and output, is saved to
   `~/.local/state/f9-swarm/runs/<id>.json` after every turn, the messages the notes replaced included.
-  Runs record their prompt tokens, the part of them the server had cached, and the output tokens.
+  Runs record their prompt tokens, the part of them the server had cached, and the output tokens, and their
+  work: what the transcript grew by, and the output, which a swarm's task budgets count.
 
 ## Things to know
 

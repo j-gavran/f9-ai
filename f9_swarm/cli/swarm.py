@@ -14,6 +14,7 @@ from f9_swarm.config import Config
 from f9_swarm.swarm import lifecycle
 from f9_swarm.swarm.board import teamwork_text
 from f9_swarm.swarm.branches import diff_of
+from f9_swarm.swarm.checks import checks_lines
 from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.closures import read_file
 from f9_swarm.swarm.lease import LeaseTaken, describe
@@ -544,19 +545,8 @@ def _item_line(item: dict[str, Any]) -> str:
 
 def _print_checks(found: dict[str, Any]) -> None:
     """Print the check command, the check of the integration branch, and the work that waits for a decision."""
-    if found["command"]:
-        _print(f"Check: `{found['command']}`")
-    else:
-        _print("Check: none; the hub test-merges the work only. Set one with `f9-swarm checks --command CMD`.")
-    latest = found["integration"]
-    if latest is not None:
-        warnings = f", {latest['warnings']} warnings" if latest["warnings"] is not None else ""
-        _print(f"The integration branch at {latest['base'][:10]}: {latest['status']}{warnings}")
-    for conclusion in found["conclusions"]:
-        state = "READY" if conclusion["ready"] else conclusion["check"]
-        _print(f"#{conclusion['post']:<5} {state:<17} {conclusion['author']}: {conclusion['title']}")
-        if conclusion["text"]:
-            _print(f"       {conclusion['text']}")
+    for line in checks_lines(found, "Set one with `f9-swarm checks --command CMD`."):
+        _print(line)
 
 
 def wait(client: HubClient, directory: Path, timeout: float, every: bool = False) -> int:

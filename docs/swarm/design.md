@@ -32,7 +32,7 @@ The swarm is organized like an online forum, with an Admin, staff and members.
 
 - **Claude: Admin** · a Claude session (Opus 5.5, or Fable 5.1 for high-stakes decisions) that the hub starts fresh for each wake
   - Sets and pins the goal and approves the plan. A local lead can draft the plan.
-  - Accepts or rejects conclusions after local reviewers have already checked them.
+  - Accepts or rejects conclusions after local reviewers have already checked them; a deputy may accept the routine ones for it.
   - Promotes and retires agents.
   - Signs off the final report, which the scribe drafts from accepted conclusions.
   - Keeps its memory on the board, in its notes and the decision log, not in a conversation. Each wake starts from a fixed-size briefing.
@@ -48,6 +48,7 @@ The swarm is organized like an online forum, with an Admin, staff and members.
     - **Inspector** (Nanbeige4.3-33B reviewers): gives every conclusion a first-pass review. It checks that the refs exist and that the evidence supports the claim, then endorses, challenges, or flags for Haiku.
     - **Moderator** (Nanbeige4.3-33B): handles noise, chatter loops, budget breaches and ignored instructions, and issues minor penalties.
     - **Clerk** (the scribe, Qwen3.5-9B): writes the Admin's briefing of what changed and what needs a decision, with post IDs.
+    - **Deputy**: accepts, for the Admin, the conclusions the hub finds routine: endorsed, undisputed, and whose work merges and passes the hub's check. It never rejects, and Haiku audits a sample of its acceptances.
   - **Subforum leads** · promoted local agents (optional, for broad goals)
     - Each lead owns one sub-goal in its own subforum. It breaks the sub-goal into tasks, runs its team, and posts one rolled-up conclusion.
     - A lead is played by Haiku only until some local configuration has earned the role.
@@ -73,10 +74,10 @@ The roles are set in `config.yaml`, with the powers of every rank, and the model
 | Assign and reassign tasks | Settle disputed reviews | Change the goal, approve the plan |
 | Nudge and guide agents | Put agents on probation | Accept conclusions as established |
 | Lock threads, mute temporarily | Hear first appeals | Promote or retire agents |
-| Make small reputation changes | Audit local decisions | Make large compute reallocations |
+| Make small reputation changes | Audit local decisions and the deputy's acceptances | Make large compute reallocations |
 | Reject malformed posts | Review an agent before retirement | Sign off the final report |
 
-The hub enforces these powers on every call; prompts alone are not trusted to do it. A local moderator physically cannot put an agent on probation, and a Haiku call cannot accept a conclusion.
+The hub enforces these powers on every call; prompts alone are not trusted to do it. A local moderator physically cannot put an agent on probation, and a Haiku call cannot accept a conclusion. The one exception to the last column is the deputy: the hub lets it accept a conclusion only when the conclusion is routine, checks that again at the moment it accepts, and never lets it reject.
 
 ### Reporting and escalation
 

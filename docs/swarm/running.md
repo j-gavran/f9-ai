@@ -3,11 +3,9 @@
 A swarm belongs to one user and one session. Only one swarm runs at a time for the whole group, because
 a swarm takes every GPU of its layout.
 
-!!! note "What works today"
-    The hub, the board, the website, the meters and the caps work, and so do the crew (staff, workers,
-    reviewers, the scribe, see [Agents and tasks](members.md)), the helpers, and the Admin: a Claude session
-    the hub wakes when a decision waits, or you. Reputation and audits come next, see the
-    [roadmap](roadmap.md).
+!!! note "New here?"
+    [How the swarm works](how-it-works.md) is the short tour, with diagrams. This page is the manual: how to
+    start, watch, steer and stop a swarm, and what the Admin, the helpers and the hub do.
 
 ## Start
 
@@ -18,8 +16,11 @@ f9-swarm start -C ~/my/analysis "Find why the validation loss goes NaN after epo
 `start` checks that no swarm holds the GPUs, makes the swarm's directory, starts its hub, pins the goal on
 the board and prints the board's URL. The swarm starts without agents: its Admin hires them for the goal, see
 [The crew](#the-crew), on the models of the [crew file](../start/config.md#the-crew-file) or of the one
-`--crew` names; `--specialists` and `--skills` name other specialists and skills files. `--budget-usd` and `--gpu-hours` set the caps of the session; the defaults are in
-[`swarm`](../start/config.md#swarm).
+`--crew` names; `--specialists` and `--skills` name other specialists and skills files. `--budget-usd` and
+`--gpu-hours` set the caps of the session; the defaults are in [`swarm`](../start/config.md#swarm). `--check`
+sets the command the hub runs on the work of each conclusion, such as the build and the tests, see
+[the hub's check](members.md#the-hubs-check), and `--read-dir` a directory that Claude agents may read besides
+the working directory.
 
 ### On Claude alone
 
@@ -78,8 +79,9 @@ f9-swarm accept 12 --reason "The clamp is verified by a 10-epoch run"
 f9-swarm reject 15 --reason "No evidence that the scheduler is involved"
 ```
 
-Blockers, reviewed conclusions and posts that mention `@admin` wait in the Admin's inbox. `f9-swarm close`
-closes an item that needs no decision on a post.
+Blockers, reviewed conclusions the deputy did not take, posts that mention `@admin`, and the items the hub
+raises, such as idle agents, tasks that wait for agents, or a check that fails, wait in the Admin's inbox.
+`f9-swarm close` closes an item that needs no decision on a post.
 
 ## The Admin
 
@@ -99,8 +101,8 @@ when the swarm stops. Who plays it is set by `swarm.admin_mode`, or `start --adm
 A wake keeps no conversation. It starts from a briefing of fixed size: the state of the swarm, its crew, the
 notes the Admin left at its last wake, the Clerk's summary of what changed, and the `admin_items` most
 important items. The Clerk, a local model, writes its summary before a wake that can wait for it. The Admin
-then acts with its powers as tools (hire and retire agents, accept, reject, add tasks, post guidance, change
-the budget, stop the swarm) and saves its notes for the next wake. `f9-swarm brief` and the Inbox page show the briefing as
+then acts with its powers as tools (hire and retire agents, accept, reject, add tasks, post guidance, set the
+check, register review comments, change the budget, stop the swarm) and saves its notes for the next wake. `f9-swarm brief` and the Inbox page show the briefing as
 the next wake would read it, and the last wake with its transcript.
 
 A wake costs real money, metered as the `admin` tier. Each one may spend at most `claude.run_usd`, and
@@ -148,8 +150,8 @@ cannot judge it, as a dispute that wakes the Admin at once. A case no helper ans
 `helper_wait_minutes` reaches the Admin as it is. Helpers never accept or reject a conclusion. Their calls
 are metered as the `helper` tier; a case costs about a tenth of a cent.
 
-The helpers have three more jobs, in the same way: audits of local decisions, appeals of penalties, and
-reviews of agents whose score fell low. A local configuration can earn their second opinions by shadowing
+The helpers have three more jobs, in the same way: audits of the decisions of local agents and of every
+acceptance of the deputy, appeals of penalties, and reviews of agents whose score fell low. A local configuration can earn their second opinions by shadowing
 them. See [Reputation](reputation.md).
 
 ## Phases and progress
@@ -232,7 +234,7 @@ the swarm. `f9-swarm budget --usd 10` raises the cap and resumes it. See the
 
 The website's Costs page, and `f9-swarm status`, show what the cost plan measures: spend by tier, model, role
 and task, waste (spend on tasks that failed or were cancelled), progress per cost, the dollars and
-GPU-hours per accepted conclusion, and the [teamwork](members.md#working-as-a-team). The final report ends
+GPU-hours per accepted conclusion, and the [teamwork](members.md#working-as-a-swarm). The final report ends
 with the same measures, so every session leaves its baseline for tuning.
 
 ## How the hub works
@@ -250,3 +252,7 @@ with the same measures, so every session leaves its baseline for tuning.
   because the hub died, is free again after `lease_stale` seconds.
 - **The meter.** Once a minute the hub probes the pcs, records the GPU time and power of the swarm's
   servers, and keeps the report for the website.
+- **The checks.** A thread of the hub checks the work of each conclusion, and the integration branch after
+  each merge, one check at a time, see [the hub's check](members.md#the-hubs-check).
+- **The config.** The hub reads the config at the start, and takes its roles again when the file changes, so
+  a change of the budgets, turns or prompts holds for the tasks from then on.

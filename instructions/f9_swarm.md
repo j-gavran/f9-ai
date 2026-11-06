@@ -95,7 +95,9 @@ shown as `n of m agent(s)`, and costs money, so hire on it what the local models
 the work needs it. When ready tasks wait with no free agent to take them and the crew file has room, a hire
 item tells you which roles wait and where the room is; when agents idle, an idle item tells you what the open
 tasks wait for. A long or busy swarm also needs a moderator.
-Pick the effort for the work: low for routine tasks, high for hard ones. For a job a specialist knows, hire it
+Pick the effort for the work: low for routine tasks, high for hard ones. Leave the budgets of the roles as
+`config.yaml` sets them: they are sized for real work, and a task that runs out of its budget stops before it
+is done. For a job a specialist knows, hire it
 by its name, on one of its models. For a special job none knows, make a role with `hire NAME --like worker
 --prompt "..." --model M`. Tasks that name a specialist or a role you made go to its agents first; one that
 waits `swarm.fallback_minutes` (10) with none of them free goes to an idle agent of the role it is like, so
@@ -133,7 +135,8 @@ review, register them first with `f9-swarm closures --file`, give each task the 
 `--closes`, and read the closure table with `f9-swarm closures`: the hub builds it from what you accept.
 
 **Decide.** `wait` returns when something new waits for you, each item once: conclusions, blockers, the
-helpers' cases, the user's comments on the board, and a progress item when nothing was accepted for a while.
+helpers' cases, the user's comments on the board, a progress item when nothing was accepted for a while, and
+the hub's items: idle agents, tasks that wait for agents, and a check the integration branch fails.
 Before a conclusion's review, the hub merges its work onto the integration branch and runs the swarm's check
 (set it at the start with `--check`, or with `f9-swarm checks --command`): work that conflicts or breaks the check
 goes back to the swarm to be fixed, and never reaches you. The briefing gives each conclusion's task, branch,

@@ -9,10 +9,10 @@ and it reads and edits files, runs commands when you allow it, and returns a fin
 servers start only when someone needs them and stop when they are idle, or as soon as the owner of the pc
 needs the GPU.
 
-It is growing into a swarm: a community of agents that work toward one goal under a Claude Admin, with
-the work done by local models and Claude's tokens spent only where nothing cheaper will do. See the
-[design](docs/swarm/design.md), the [cost plan](docs/swarm/cost-plan.md) and the
-[roadmap](docs/swarm/roadmap.md).
+It also runs a swarm: a community of agents that work toward one goal under a Claude Admin, with the work
+done by local models and Claude's tokens spent only where nothing cheaper will do. See
+[how the swarm works](docs/swarm/how-it-works.md), the [design](docs/swarm/design.md), the
+[cost plan](docs/swarm/cost-plan.md) and the [roadmap](docs/swarm/roadmap.md).
 
 ## Quick start
 
@@ -67,7 +67,7 @@ $f9 board                                          # its forum-like live website
 $f9 start -C ~/proj "Find why the loss goes NaN"
 $f9 agents                     # the roles and the models to hire the crew from
 $f9 hire worker --model qwen-27b -n 3      # and a dispatcher, an inspector, a scribe
-$f9 wait                       # in the background: returns when a decision waits
+$f9 wait                       # in the background: returns when something new waits, each item once
 $f9 brief                      # the state of the swarm and what waits most, with post ids
 $f9 read 12                    # a post with its whole thread
 $f9 accept 12 --reason "Endorsed by the inspector, and the 10-epoch run stays finite"
@@ -83,7 +83,8 @@ To start one, paste the prompt of [`instructions/admin_prompt.md`](instructions/
 Code, and fill in the goal and the check that says it is met. On ceph it is at
 `/ceph/grid/home/atlas/jang/local_llm/instructions/admin_prompt.md`.
 
-[Running a swarm](docs/swarm/running.md) explains how the parts fit together.
+[How the swarm works](docs/swarm/how-it-works.md) is the short tour, with diagrams, and
+[running a swarm](docs/swarm/running.md) the manual.
 
 ## Documentation
 
@@ -91,7 +92,9 @@ The documentation is in [`docs/`](docs/index.md), built with [Zensical](https://
 
 - [Installation](docs/start/install.md), [quickstart](docs/start/quickstart.md),
   [command reference](docs/start/commands.md) and [YAML configuration](docs/start/config.md)
-- [How it works](docs/compute/how-it-works.md), the [local models](docs/compute/models.md) with their
+- [How the swarm works](docs/swarm/how-it-works.md), [running a swarm](docs/swarm/running.md) and
+  [agents and tasks](docs/swarm/members.md)
+- [How the compute works](docs/compute/how-it-works.md), the [local models](docs/compute/models.md) with their
   measured speed and memory, and [Claude models](docs/compute/claude.md)
 - The [development guide](docs/develop/index.md) and the [documentation guide](docs/develop/docs.md)
 
