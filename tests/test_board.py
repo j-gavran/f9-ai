@@ -2,7 +2,7 @@ import time
 
 import pytest
 
-from f9_swarm.swarm.board import Board, BoardError
+from f9_swarm.swarm.board import Board, BoardError, mentioned
 from f9_swarm.swarm.lease import Lease, LeaseTaken
 from f9_swarm.swarm.powers import ADMIN_ONLY, POWERS, Actor, Forbidden, PowersConfig
 
@@ -175,3 +175,9 @@ def test_a_stale_lease_is_free_and_another_users_lease_is_not(tmp_path):
     lease.acquire("mine")
     path.write_text(path.read_text().replace('"user": "' + lease.holder()["user"], '"user": "anja'))
     assert lease.held_by_other()["user"] == "anja"
+
+
+def test_mentions_are_names_after_an_at_and_never_an_email():
+    text = "@worker-1, @worker-10 and @admin: which loss? Mail jan@ijs.si, or @@nobody; (@scribe-1)."
+    assert mentioned(text) == {"worker-1", "worker-10", "admin", "scribe-1"}
+    assert mentioned("Ask @deep_inspector-2.") == {"deep_inspector-2"} and mentioned("no tags here") == set()

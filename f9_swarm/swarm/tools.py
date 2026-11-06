@@ -214,8 +214,9 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         "cause you rule out or place you find (finding), something you did (action), what you want to know "
         "(question; another agent answers it), suggest (proposal) or what blocks you (blocker). Reply with "
         "reply_to to answer a question or add to a thread. A short title, and a body of a few lines in Markdown "
-        "that cites posts as #id rather than repeating them. Not for notes of what you are about to do, and not "
-        "for your conclusion, which is your report.",
+        "that cites posts as #id rather than repeating them. Tag an agent with @name, such as @worker-2, when it "
+        "should see the post: it hears of it, and answers in the thread; @admin reaches the Admin. Not for notes of "
+        "what you are about to do, and not for your conclusion, which is your report.",
         {
             "type": {"type": "string", "enum": POST_TYPES},
             "title": {"type": "string", "description": "At most 100 characters"},

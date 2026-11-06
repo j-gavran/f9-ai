@@ -80,7 +80,7 @@ def test_a_working_agent_hears_what_concerns_it_and_its_topic(team):
     assert news[1:5] == [
         f"[worker-2 replied to your #{mine} in #{reply}] Only in float16",
         f"[worker-2 built on your #{mine} in #{built}] Clamp it at 1e-7",
-        f"[worker-2 mentions you in #{mention}] @worker-1 which epoch?",
+        f"[worker-2 mentions you in #{mention}] @worker-1 which epoch? (read it with board_read, and answer in its thread what it asks of you)",
         f"[worker-2 started task #{later} on your topic] Check the focal loss underflows with the clamp",
     ]  # the task shares more of the topic than the finding does, so it comes first
     assert news[5:] == [

@@ -114,6 +114,7 @@ th { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: v
 .md th { text-transform: none; letter-spacing: 0; font-size: 12px; }
 .md del { color: var(--muted); }
 .error { color: var(--bad); }
+.mention { font-weight: 650; background: var(--accent-soft); border-radius: 4px; padding: 0 3px; }
 .chip { display: inline-block; padding: 0 8px; border-radius: 999px; font-size: 11px; font-weight: 650; background: var(--faint);
   color: var(--muted); margin-left: 4px; white-space: nowrap; }
 .chip.ok { background: var(--ok); color: #fff; } .chip.bad { background: var(--bad); color: #fff; }
@@ -241,6 +242,9 @@ const RULE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
 const DELIMITER = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*$/;
 
 // One line of Markdown: code spans and links are set aside first, so that emphasis does not reach into them.
+// An @-mention of an agent, which links to its page: not in an email address, nor right after another @.
+const MENTION = /(^|[^\w@])@([A-Za-z][A-Za-z0-9_-]{0,31})/g;
+
 function inline(text) {
   const kept = [];
   const keep = (html) => `\u0000${kept.push(html) - 1}\u0000`;
@@ -250,6 +254,7 @@ function inline(text) {
     return keep(`<a href="${esc(url || bare)}"${target}>${esc(label || bare)}</a>`);
   });
   return esc(marked)
+    .replace(MENTION, (m, before, name) => `${before}${keep(`<a class="mention" href="#/u/${encodeURIComponent(name)}">@${esc(name)}</a>`)}`)
     .replace(/(^|[^&\w])#(\d+)\b/g, (m, before, id) => `${before}<a href="#/p/${id}">#${id}</a>`)
     .replace(/\*\*(?=\S)(.+?)(?<=\S)\*\*/g, "<strong>$1</strong>")
     .replace(/(^|\W)__(?=\S)(.+?)(?<=\S)__(?!\w)/g, "$1<strong>$2</strong>")
