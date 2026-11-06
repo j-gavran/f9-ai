@@ -29,15 +29,15 @@ Measured on the GPUs of the pcs, RTX 4090s unless noted, with 400-token answers.
   holds, and tries the next when it runs out of memory while loading; agents read the context from their
   server. Qwen3.8-27B at 160k read a 140k-token prompt in 79 s, its memory unchanged, and recalled a fact from
   its first line.
-- **Two slots.** The servers of both models have two slots that share one pool of their context
-  (`--parallel 2 --kv-unified`). On qwen-27b, two agents generate at once at 42 tok/s each, 82 in all,
+- **Two slots.** The servers of both models have two slots, each with half of the context (`--parallel 2`):
+  80k on qwen-27b, 44k on qwen-9b. On qwen-27b, two agents generate at once at 42 tok/s each, 82 in all,
   against 46 for one alone, and each slot keeps its own agent's transcript cached, so two agents taking
-  turns read nothing again. Either agent may use the whole 160k while the other's context is small: a prompt
-  of 143k tokens ran with the other slot idle. Two long ones that do not fit together wait for each other:
-  two prompts of 86k took 53 and 107 s, one after the other. A prompt is read at about 2,200 tokens a second,
-  one or two at once. qwen-9b behaves the same within its 88k. Fixed slots would halve the context instead:
-  four of 32k left each agent too little for real work, and in the swarms so far 7% of the tasks of qwen-27b
-  grew past 80k.
+  turns read nothing again. A prompt is read at about 2,200 tokens a second, one or two at once.
+  The slots used to share one pool (`--kv-unified`), so that one agent could use all of it while the other's
+  context was small. But when two long agents did not fit together, llama.cpp failed every request in progress
+  with "Context size has been exceeded" and dropped both caches: in one swarm, 13 tasks lost their agent that
+  way. With fixed slots an agent hands its work off at 85% of its own slot instead; in the swarms so far, 7% of
+  the tasks of qwen-27b grew past 80k.
 - Every server keeps up to 16 GiB of prompt caches in RAM (`--cache-ram 16384`): when an agent's turn
   comes after another agent's, and its slot served the other one, its transcript comes back from RAM instead
   of being read again. With one slot and the default, 8 GiB, a swarm with more agents than slots read a third

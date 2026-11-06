@@ -4,7 +4,7 @@ import time
 
 import pytest
 import yaml
-from test_crew import ROLES, STAFF, add_task, make_swarm
+from test_crew import ROLES, STAFF, add_task, end_processes, make_swarm
 from test_shared_work import work
 from test_teamwork import Direct
 
@@ -129,6 +129,7 @@ def test_a_task_stopped_at_its_budget_goes_on_without_a_blocker_for_the_admin(cr
     assert crew.board.get_task(task)["status"] == "open"
     assert [item for item in crew.board.inbox("admin") if item["kind"] == "blocker"] == []
     # A blocker the agent reports itself still comes to the Admin.
+    end_processes()
     crew.crew.schedule()
     agent = Actor(crew.board.get_task(task)["assignee"], "member")
     answer = crew.crew.report(agent, {**data, "stopped": False, "title": "No data"}, crew.post)

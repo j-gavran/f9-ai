@@ -53,6 +53,13 @@ class FakeProcess:
         return self.code
 
 
+def end_processes():
+    """End the fake processes of the tasks, as the process of a task ends after its report."""
+    for process in FakeProcess.started:
+        if process.code is None:
+            process.code = 0
+
+
 def make_swarm(config_file, tmp_path, monkeypatch, roles, roster, crew=None, **files):
     """Return a hub, not serving, with the agents of `roster` hired, by role: a model and how many, and the swarm
     running. The crew file is `crew`, by default every local model and Claude, and `files` may give the specialists
@@ -94,6 +101,38 @@ def staffed(config_file, tmp_path, monkeypatch):
 
 def add_task(hub, title, priority=2, role="worker"):
     return hub.add_task(Actor("admin", "admin"), {"title": title, "priority": priority, "role": role})
+
+
+def test_a_task_waits_for_the_process_of_its_last_attempt_to_end(swarm):
+    task = add_task(swarm, "Find the NaN")
+    swarm.crew.schedule()
+    agent = Actor(swarm.board.get_task(task)["assignee"], "member")
+    blocked = {"task": task, "outcome": "blocked", "title": "Half done", "body": "x is next.", "stopped": True}
+    swarm.crew.report(agent, blocked, swarm.post)
+    assert swarm.board.get_task(task)["status"] == "open"
+    swarm.crew.schedule()
+    assert swarm.board.get_task(task)["attempts"] == 1  # its process still removes the worktree the next one takes
+    end_processes()
+    swarm.crew.schedule()
+    assert (swarm.board.get_task(task)["status"], swarm.board.get_task(task)["attempts"]) == ("working", 2)
+
+
+def test_a_round_ends_when_its_agent_takes_work_and_tasks_leave_a_retired_agent(swarm):
+    board = swarm.board
+    rounds = [
+        board.add_task("hub", "Vote on and answer the new posts of others", "#1", role="worker", priority=3,
+                       kind="discuss", assignee=name)
+        for name in ("worker-1", "worker-2")
+    ]  # fmt: skip
+    work = board.add_task("admin", "Find the NaN", role="worker", priority=1)
+    swarm.crew.start(board.get_task(work), "worker-1", "m")
+    assert board.get_task(rounds[0])["status"] == "cancelled"  # a round is for an idle agent
+    assert board.get_task(rounds[1])["status"] == "assigned"
+    fix = board.add_task("admin", "Fix the loader", role="worker", assignee="worker-2")
+    swarm.retire(Actor("admin", "admin"), "worker-2", "Not needed")
+    swarm.crew.schedule()
+    assert board.get_task(rounds[1])["status"] == "cancelled"  # it would never run
+    assert (board.get_task(fix)["status"], board.get_task(fix)["assignee"]) == ("open", None)  # for another worker
 
 
 def test_tasks_go_to_idle_agents_by_priority_within_the_free_slots(swarm):

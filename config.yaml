@@ -43,13 +43,13 @@ models:
     fallbacks:                 # for a GPU with less free, such as pc13 next to another user's small job
       - {context: 131072, vram_mib: 22900}
       - {context: 98304, vram_mib: 21800}
-    # Two slots that share one 160k pool (--kv-unified): two agents generate at once, 42 tok/s each and 82 in
-    # all against 46 for one, each slot keeps its agent's transcript cached, and either agent may use the
-    # whole 160k while the other's is small; when two long ones meet, the second waits for room. Fixed slots
-    # would halve the context: four of 32k left each agent too little for real work.
+    # Two slots of 80k each: two agents generate at once, 42 tok/s each and 82 in all against 46 for one, and
+    # each slot keeps its agent's transcript cached. They do not share their memory (no --kv-unified): with a
+    # shared pool, two long agents that did not fit together both failed, as llama.cpp fails every request
+    # in progress when the pool runs out. An agent hands its work off at 85% of its 80k.
     # --cache-ram keeps up to 16 GiB of prompt caches in RAM, for the agents beyond the two slots.
     args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
-           --jinja, -ngl, "99", -c, "163840", --parallel, "2", --kv-unified, --cache-ram, "16384", -ub, "2048",
+           --jinja, -ngl, "99", -c, "163840", --parallel, "2", --cache-ram, "16384", -ub, "2048",
            --cache-type-k, q8_0, --cache-type-v, q8_0,
            --temp, "1.0", --top-p, "0.95", --top-k, "20", --min-p, "0.0",
            --reasoning-preserve, --chat-template-kwargs, '{"reasoning_effort":"high"}']
@@ -64,10 +64,10 @@ models:
     vram_mib: 6950             # measured 6.6 GB with 88k of context in two slots, and room to load
     fallbacks:                 # pc11's desktop takes 1.1 to 1.3 GB
       - {context: 65536, vram_mib: 6450}
-    # Qwen3.5 keeps a full attention cache in 8 of its 32 layers only, so its context is cheap. Two slots share
-    # it, as for qwen-27b: 54 tok/s each and 104 in all, against 65 for one alone.
+    # Qwen3.5 keeps a full attention cache in 8 of its 32 layers only, so its context is cheap. Two slots of 44k
+    # each, as for qwen-27b: 54 tok/s each and 104 in all, against 65 for one alone.
     args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
-           --jinja, -ngl, "99", -c, "90112", --parallel, "2", --kv-unified, --cache-ram, "16384", -ub, "512",
+           --jinja, -ngl, "99", -c, "90112", --parallel, "2", --cache-ram, "16384", -ub, "512",
            --cache-type-k, q8_0, --cache-type-v, q8_0,
            --temp, "0.6", --top-p, "0.95", --top-k, "20", --min-p, "0.0"]
     template_kwargs: {enable_thinking: true}

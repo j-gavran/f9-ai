@@ -180,11 +180,9 @@ def workplace(
     if task["kind"] in ("review", "opinion", "decide"):
         source = client.get(f"/api/posts/{task['post']}")["task"]
         work = client.get(f"/api/tasks/{source}") if source is not None else None
-        tree = tree_of(directory, work) if work is not None else None
-        if tree is not None and tree.is_dir():
-            return tree, None, spec, "", None  # the work of the conclusion, where it was done
         reviewed = branch_of(checkout, directory, work) if work is not None else None
         if reviewed is not None:
+            # A checkout of its own, never the worktree of the work: that one goes when the work's process ends.
             look = checkout_branch(checkout, directory, f"r{task['id']}", reviewed)
             return look, None, spec, "", look  # the work of the conclusion, from its branch
     shared = integration_tree(directory)

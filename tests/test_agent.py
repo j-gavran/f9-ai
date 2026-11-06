@@ -5,11 +5,14 @@ import httpx2
 import openai
 import pytest
 
+from f9_swarm.agents import agent as agent_module
 from f9_swarm.agents.agent import (
     ELIDED,
     FULL,
     NOTES,
     NOTES_TOKENS,
+    OVERFLOW_TRIES,
+    OVERFLOWED,
     OVERRUN,
     REFUSED,
     REPORT_NOW,
@@ -51,6 +54,19 @@ def too_long() -> openai.BadRequestError:
     """Return the error of a server whose context a request overflows, made with openai's own httpx."""
     response = httpx2.Response(400, request=httpx2.Request("POST", "http://127.0.0.1/v1/chat/completions"))
     return openai.BadRequestError("the request exceeds the available context size", response=response, body=None)
+
+
+def too_long_for_vllm() -> openai.BadRequestError:
+    """Return vLLM's error, as the CERN AI Gateway passes it on, of a request longer than the model's context."""
+    response = httpx2.Response(400, request=httpx2.Request("POST", "http://127.0.0.1/v1/chat/completions"))
+    message = "This model's maximum context length is 98304 tokens. However, you requested 99000 tokens."
+    return openai.BadRequestError(message, response=response, body=None)
+
+
+def exceeded(text: str = "Context size has been exceeded.") -> openai.APIError:
+    """Return llama.cpp's error, as it streams, of a server that ran out of memory for the requests in progress."""
+    request = httpx2.Request("POST", "http://127.0.0.1/v1/chat/completions")
+    return openai.APIError(text, request=request, body=None)
 
 
 def write_big(directory: Path, lines: int = 300) -> None:
@@ -242,14 +258,54 @@ def test_a_context_full_again_after_its_compactions_ends_the_run(tmp_path, store
     assert model.calls[-1] == (True, False, None)
 
 
-def test_a_context_too_full_for_notes_has_its_old_outputs_shortened(tmp_path, store):
+@pytest.mark.parametrize("error", [too_long, exceeded], ids=["at once", "while streaming"])
+def test_a_context_too_full_for_notes_has_its_old_outputs_shortened(tmp_path, store, error):
     write_big(tmp_path, lines=60)  # two reads fill the context
-    model = FakeModel([read_big("c1"), read_big("c2", prompt_tokens=3500), too_long(), Reply(content="Done.")])
+    model = FakeModel([read_big("c1"), read_big("c2", prompt_tokens=3500), error(), Reply(content="Done.")])
     run = new_run(tmp_path)
     final = Agent(run, model, Tools(tmp_path, "read"), store, AgentConfig(compact_at=0.5)).execute()
     assert (final, run.compactions) == ("Done.", 0)
     assert ELIDED in run.messages[3]["content"]  # the first read, older than the two latest messages
     assert ELIDED not in run.messages[5]["content"]
+
+
+@pytest.mark.parametrize(
+    "error", [too_long, exceeded, too_long_for_vllm], ids=["at once", "while streaming", "on the gateway"]
+)
+def test_a_request_that_does_not_fit_goes_again_with_old_outputs_shortened(tmp_path, store, monkeypatch, error):
+    waits: list[float] = []
+    monkeypatch.setattr(agent_module.time, "sleep", waits.append)
+    write_big(tmp_path, lines=60)
+    model = FakeModel([read_big("c1"), read_big("c2"), error(), Reply(content="Done.")])
+    run = new_run(tmp_path)
+    final = Agent(run, model, Tools(tmp_path, "read"), store, AgentConfig()).execute()
+    assert (final, run.status, waits) == ("Done.", "done", [])  # shortened, without a wait
+    assert ELIDED in run.messages[3]["content"] and ELIDED in model.sent[-1][3]["content"]
+
+
+def test_a_request_the_server_cannot_hold_waits_for_the_other_runs_and_goes_again(tmp_path, store, monkeypatch):
+    waits: list[float] = []
+    monkeypatch.setattr(agent_module.time, "sleep", waits.append)
+    model = FakeModel([exceeded(), exceeded(), Reply(content="Done.")])  # nothing old to shorten
+    run = new_run(tmp_path)
+    final = Agent(run, model, Tools(tmp_path, "read"), store, AgentConfig()).execute()
+    assert (final, run.status, waits) == ("Done.", "done", [20.0, 40.0])
+    model = FakeModel([exceeded("Compute error.")])
+    with pytest.raises(openai.APIError, match="Compute error"):  # any other error of the server is no overflow
+        Agent(new_run(tmp_path), model, Tools(tmp_path, "read"), store, AgentConfig()).execute()
+
+
+def test_a_run_its_server_cannot_hold_ends_with_its_report_and_never_crashes(tmp_path, store, monkeypatch):
+    monkeypatch.setattr(agent_module.time, "sleep", lambda seconds: None)
+    model = FakeModel([*[exceeded() for _ in range(OVERFLOW_TRIES)], Reply(content="Half done: x is next.")])
+    run = new_run(tmp_path)
+    final = Agent(run, model, Tools(tmp_path, "read"), store, AgentConfig()).execute()
+    assert (final, run.status) == ("Half done: x is next.", "full")
+    assert model.sent[-1][-1]["content"].endswith(REPORT_NOW)  # the run written out as text, which is shorter
+    model = FakeModel([exceeded() for _ in range(2 * OVERFLOW_TRIES)])
+    run = new_run(tmp_path)
+    final = Agent(run, model, Tools(tmp_path, "read"), store, AgentConfig()).execute()
+    assert (final, run.status) == (OVERFLOWED, "full")
 
 
 def test_the_model_is_told_to_wrap_up_five_turns_before_the_limit(tmp_path, store):
