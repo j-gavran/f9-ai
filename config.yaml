@@ -137,35 +137,6 @@ models:
     efforts: []              # its chat template only thinks or not
     effort: null
     template_kwargs: {enable_thinking: true}
-  cern-gpt-oss-20b:
-    backend: cern
-    family: gpt-oss
-    id: gpt-oss-20b
-    context: 24576           # small: its agents compact often
-    max_tokens: 8192
-    efforts: [low, medium, high]   # it always thinks
-    effort: medium
-    request: {reasoning_effort: "{effort}"}
-  cern-glm-5.3:
-    backend: cern
-    family: glm
-    id: GLM-5.3-FP8-VERTEX
-    key_file: cern-test-api.key   # a key of the cern-test team
-    context: 262144          # the gateway takes 1048570
-    max_tokens: 131072
-    efforts: [low, high, max]
-    effort: high
-    request: {reasoning_effort: "{effort}"}
-  cern-mimo-v2.6-flash:
-    backend: cern
-    family: mimo
-    id: MIMO-V2.6-FLASH-MOPD-VERTEX
-    key_file: cern-test-api.key
-    context: 262144          # the gateway takes 1048570
-    max_tokens: 131072
-    efforts: [none, high]
-    effort: high
-    request: {reasoning_effort: "{effort}"}
 
 # GPU hosts, tried in the order a model lists them when several are equally good. pc10 and pc11 have an
 # RTX 2060 SUPER (8 GB), pc12 to pc18 an RTX 4090 (24 GB).

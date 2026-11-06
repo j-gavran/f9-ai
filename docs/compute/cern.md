@@ -1,7 +1,7 @@
 # CERN AI Gateway
 
 The [CERN AI Gateway](https://ml.docs.cern.ch/aigw/gettingstarted/) serves models such as GLM-5.3, Qwen3.8 and
-gpt-oss through an OpenAI-compatible API at `https://aigw.cern.ch`. Agents run on them as on the local models:
+Gemma 4 through an OpenAI-compatible API at `https://aigw.cern.ch`. Agents run on them as on the local models:
 the same loop and tools, with each turn a request to the gateway instead of to a GPU pc. They are free with an
 API key of yours. From outside CERN's network the gateway answers only through CERN's eduVPN, which f9-swarm
 signs in to and tunnels through on its own, as your user and without root.
@@ -21,12 +21,8 @@ Paste the key when it asks; it is not shown. Never put the key on a command line
 `ps` and stay in your shell's history. The key goes to `~/.config/f9-swarm-private/cern-api.key`, in a folder
 only you can read (see [what is kept](#what-is-kept-and-where)). `$CERN_API_KEY`, when set, takes its place.
 
-A model of another team uses a key of that team, which it names with `key_file`. The shipped `cern-glm-5.3`
-and `cern-mimo-v2.6-flash` are the `cern-test` team's:
-
-```bash
-f9-swarm cern key --model cern-glm-5.3
-```
+A model of another team, such as `cern-test`, uses a key of that team: give its entry in the config
+`key_file: cern-test-api.key`, and store the key with `f9-swarm cern key --model NAME`.
 
 ### 2. eduVPN, every 12 hours
 
@@ -92,9 +88,6 @@ The shipped config has these:
 | `cern-glm-5.3-flash` | `glm-5.3-flash-int4` | 262144 of 917504 | high; none, low, max | the largest context |
 | `cern-qwen3.8-27b` | `qwen3.8-27b-fp16` | 98304 | medium; low, xhigh | the model of `qwen-27b`, at full precision |
 | `cern-gemma-4-12b` | `gemma-4-12b-it-qat-w4a16-ct` | 98304 | none: it thinks or not | |
-| `cern-gpt-oss-20b` | `gpt-oss-20b` | 24576 | medium; low, high | always thinks; its small context makes agents compact often |
-| `cern-glm-5.3` | `GLM-5.3-FP8-VERTEX` | 262144 of 1048570 | high; low, max | a key of the `cern-test` team |
-| `cern-mimo-v2.6-flash` | `MIMO-V2.6-FLASH-MOPD-VERTEX` | 262144 of 1048570 | high; none | a key of the `cern-test` team |
 
 An agent keeps to the context of the config, compacting its transcript before it fills: a request of nearly a
 million tokens would be slow. Effort `none` turns thinking off. The models of the gateway change: `f9-swarm cern

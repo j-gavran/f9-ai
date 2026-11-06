@@ -68,7 +68,7 @@ class CernModel:
 
     name: str
     family: str  # a review goes to a model of another family than the work's when one is free
-    id: str  # the gateway's name of the model, such as gpt-oss-20b
+    id: str  # the gateway's name of the model, such as glm-5.3-flash-int4
     context: int  # tokens of one request, its prompt and its output together
     max_tokens: int = 8192  # output tokens of one request at most
     # The efforts it takes, as the gateway names them, lowest first; "none" turns its thinking off. Empty: no levels.
