@@ -759,6 +759,10 @@ class Hub:
                 why = f"The roll-up #{rollup['id']} of subforum {name}, which builds on #{ref}, was {verdict}."
                 self.reputation.apply("team", "hub", cited["author"], why, sign=sign, post=rollup["id"])
         forums[name]["state"] = "closed" if verdict == "accepted" else "open"
+        if verdict == "accepted":
+            for task in self.board.tasks("review"):
+                if task["subforum"] == name:
+                    self.board.update_task(task["id"], status="done")  # its conclusion was decided with the roll-up
         if verdict == "rejected":
             forums[name]["asked"] = 1  # the plan below is its lead's one more
         self.board.set("subforums", json.dumps(forums))

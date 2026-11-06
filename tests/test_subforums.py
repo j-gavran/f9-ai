@@ -193,6 +193,7 @@ def test_a_conclusion_of_a_subforum_waits_for_its_roll_up_when_its_work_is_check
         roll_up(hub, "accepted", "It holds.")
         hub.crew.rechecked(conclusion)
         assert [task for task in hub.board.tasks() if task["kind"] == "decide"] == []  # rolled up: decided with it
+        assert hub.board.get_task(hub.board.get_post(conclusion)["task"])["status"] == "done"  # not left in review
     finally:
         hub.board.close()
 
