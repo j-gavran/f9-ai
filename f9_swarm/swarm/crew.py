@@ -421,9 +421,8 @@ class Crew:
             else:
                 effort = f"effort {efforts}, else {model.effort}" if model.effort else f"effort {efforts}"
             limit = f" of {offer.agents}" if offer.agents is not None else ""
-            note = f". {offer.note}" if offer.note else ""
             lines.append(
-                f"- {offer.model} ({where}; family {model.family}): {effort}; {self.hired(offer)}{limit} agent(s){note}"
+                f"- {offer.model} ({where}; family {model.family}): {effort}; {self.hired(offer)}{limit} agent(s)"
             )
         agents = self.agents()
         working = {}

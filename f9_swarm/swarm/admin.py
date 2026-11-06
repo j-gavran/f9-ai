@@ -56,7 +56,6 @@ every conclusion waits for you; without a scribe nothing is summarized and no re
 free model of the CERN AI Gateway when the crew offers one, and the workers on the local models: a review or a \
 plan that waits for a slot holds up everyone whose work waits for it. On a local model whose agents also review, \
 decide or plan, the hub keeps the last slot for those tasks.
-- Read the note of each model in the crew tool, where the user has one: what the model does well or badly.
 - Pick the effort for the work: low for quick and routine tasks, high for hard ones. Leave the budgets of the \
 roles as the config sets them: a task that runs out of its budget stops before it is done.
 - For a job a specialist of the crew tool knows, hire the specialist by its name, on one of its models. For a \

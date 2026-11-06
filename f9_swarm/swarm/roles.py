@@ -82,13 +82,11 @@ class CrewModel:
     model: str
     effort: str | None = None  # the effort of its agents; None: the Admin picks one, or the model's own
     agents: int | None = None  # None: no limit, as on a local model, whose GPU slots bound the work
-    note: str = ""  # what the Admin should know of the model, such as the work it does well or badly
 
     def __post_init__(self) -> None:
         self.model = str(self.model)
         self.effort = None if self.effort is None else str(self.effort)
         self.agents = None if self.agents is None else int(self.agents)
-        self.note = " ".join(str(self.note or "").split())
         if self.agents is not None and self.agents < 1:
             raise ValueError(f"The crew's {self.model} allows {self.agents} agents: at least 1, or no limit.")
 

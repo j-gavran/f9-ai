@@ -145,23 +145,6 @@ def test_a_swarm_keeps_its_own_commands_for_its_checks(config_file, tmp_path):
     board.close()
 
 
-def test_the_crew_file_may_say_what_a_model_does_well_or_badly(config_file, tmp_path, monkeypatch):
-    note = "Small context: summaries and docs only;  its fixes ran out of context."
-    crew = {"models": ["local", {"model": "small", "note": note}, "claude"]}
-    hub = make_swarm(config_file, tmp_path, monkeypatch, ROLES, {"worker": ("m", 1)}, crew=crew)
-    try:
-        assert [offer.note for offer in hub.config.crew.models] == [
-            "",
-            "Small context: summaries and docs only; its fixes ran out of context.",
-            "",
-        ]
-        assert (
-            "agent(s). Small context: summaries and docs only; its fixes ran out of context.\n" in hub.crew.describe()
-        )
-    finally:
-        hub.board.close()
-
-
 def test_tasks_go_to_idle_agents_by_priority_within_the_free_slots(swarm):
     low = add_task(swarm, "Low", priority=3)
     normal = add_task(swarm, "Normal")

@@ -102,8 +102,7 @@ tasks wait for. A long or busy swarm also needs a moderator.
 Put the agents that plan, review and decide on models whose slots the workers do not fill, such as Haiku, or a
 free model of the CERN AI Gateway when the crew file offers one, and the workers on the local models: a review or
 a plan that waits for a slot holds up everyone whose work waits for it. On a local model whose agents also review
-or plan, the hub keeps the last slot for those tasks. Read the note of each model in `agents`, where the user
-wrote one: what the model does well or badly.
+or plan, the hub keeps the last slot for those tasks.
 Pick the effort for the work: low for routine tasks, high for hard ones. Leave the budgets of the roles as
 `config.yaml` sets them: they are sized for real work, and a task that runs out of its budget stops before it
 is done. For a job a specialist knows, hire it
