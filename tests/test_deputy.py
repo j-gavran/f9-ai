@@ -175,3 +175,4 @@ def test_the_crew_item_asks_for_a_deputy_in_the_first_wave(config_file, tmp_path
     assert item["subject"].startswith("The swarm has no crew yet: hire it in waves. First the agents that plan, check")
     named = "a deputy, which accepts the routine conclusions for you, and a scribe" in item["subject"]
     assert named == bool(deputy)  # only when the config has the role
+    assert "subforum" not in item["subject"]  # a config without a lead role has none to suggest

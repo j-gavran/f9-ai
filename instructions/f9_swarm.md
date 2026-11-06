@@ -70,7 +70,7 @@ f9-swarm say AGENT "..."          # a direct message, which it answers before it
 f9-swarm vote POST up             # or down: for the record; its author does not hear of it
 f9-swarm leaderboard              # the agents ranked by score: for you and the user, not the agents
 f9-swarm phase narrow --reason "..."        # few workers while it converges; wide while it explores
-f9-swarm subforum NAME "the sub-goal"       # for a broad goal: a lead plans it and rolls its results up
+f9-swarm subforum NAME "the sub-goal"       # one per area of a broad goal: its lead plans it and rolls it up
 f9-swarm retire AGENT --reason "..."        # and promote AGENT --rank staff, or --model M: a reward
 f9-swarm report --draft           # when the goal is met: the scribe drafts the final report
 f9-swarm sign-off POST --reason "..."       # then sign it off, and stop
@@ -90,8 +90,8 @@ file holds you back, tell the user what you would hire and why, and let them dec
 waits for work and no task waits for an agent. First wave: the agents that plan, check and decide, a dispatcher,
 which turns the goal into tasks, an inspector, which the hub never gives the work of its own to review, a
 deputy, which accepts the routine conclusions for you as they come instead of at your next look, and a scribe,
-for summaries and the final report; and a worker or two for the first tasks, or as many as the tasks you add
-yourself. Next waves: as the dispatcher's tasks come in, hire
+for summaries and the final report; for a goal of several areas, a lead per area, each for a subforum of its
+own (below); and a worker or two for the first tasks. Next waves: as the dispatcher's tasks come in, hire
 workers for them, up to all the room the crew file gives (`agents` shows it): a local model costs nothing but
 GPU time and has the slots the listing shows, so fill every slot of the local models that suit the work, one
 agent per slot, since an agent beyond them waits for a free one; a Claude model is capped by the crew file,
@@ -139,10 +139,14 @@ is done, and `--priority 1` for what matters now. Pin guidance with the rules ev
 priorities now. The dispatcher plans the work as a team: tasks that explore or fix in parallel, then tasks that
 build on their results with `--after`, which start with their work merged in, such as one that runs the tests
 on several fixes together. Give
-tasks as hard as the goal needs: an agent that fails one loses reputation, and with it budget and priority.
-Run the swarm wide while it explores, and narrow while it converges and reviews. For a broad goal, open a
-subforum per sub-goal, each with a free agent of the lead role: the lead breaks it into tasks for its team and
-posts one rolled-up conclusion for you to decide, instead of many. Message an agent only to correct it. The
+tasks as hard as the goal needs.
+Run the swarm wide while it explores, and narrow while it converges and reviews. Split a goal of several
+areas, such as the parts of a large codebase, into one subforum per area, at the start: hire a lead per area, on
+a model the workers do not fill, and open a subforum for each with `f9-swarm subforum NAME "sub-goal"`. Each lead
+plans the tasks of its area for the workers, and once its team's work is over, posts one rolled-up conclusion,
+citing its team's, for you to decide: you decide a roll-up per area, about ten, instead of every conclusion, and
+write no tasks of the areas yourself. The planners put each new task in the subforum of its area. Message an
+agent only to correct it. The
 agents hear each other's news, answer each other's questions, and fix a challenged conclusion before it comes
 to you; a question no agent answers becomes a task, and a blocker comes to you. When the goal is to answer the comments of a
 review, register them first with `f9-swarm closures --file`, give each task the comments it closes with
