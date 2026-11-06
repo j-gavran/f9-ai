@@ -147,6 +147,23 @@ def test_a_review_reads_the_work_in_a_checkout_of_its_own(team, monkeypatch):
     assert (path / "calc.py").read_text() == "x = 2\n"
 
 
+def test_a_worktree_that_is_a_plain_directory_now_is_made_again_from_its_branch(team, monkeypatch):
+    hub = team
+    repo = Path(hub.board.get("workdir"))
+    task = hub.board.get_task(add_task(hub, "Make x two"))
+    path, branch = worktree(repo, hub.directory, task, "worker-1") or (None, None)
+    (path / "calc.py").write_text("x = 2\n")
+    commit(path, task, "worker-1")
+    git(repo, "worktree", "remove", "--force", str(path))
+    path.mkdir()
+    (path / ".scratch-marker").write_text("an agent made this in place of its worktree\n")  # as in a live run
+    again, known = worktree(repo, hub.directory, task, "worker-2") or (None, None)
+    assert (again, known) == (path, branch)
+    assert (
+        git(path, "rev-parse", "--show-toplevel").strip() == str(path) and (path / "calc.py").read_text() == "x = 2\n"
+    )
+
+
 def test_the_swarm_commits_and_merges_past_the_hooks_of_the_repository(team):
     hub = team
     repo = Path(hub.board.get("workdir"))

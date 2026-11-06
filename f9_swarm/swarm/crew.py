@@ -65,6 +65,7 @@ LONG_KINDS = ("report", "checkpoint")  # drafts that read the whole knowledge ba
 SHORT_KINDS = ("discuss", "reply")  # a round on the board, or answers to messages: a quarter of the budget
 MATERIAL_CHARS = 12000
 IDLE_BACKOFF = 4  # the wait for planning doubles this many times at most, while agents stay idle after it
+PLAN_GRACE = 60.0  # seconds agents are idle before their tasks are planned: the Admin's setup comes first
 SPLIT_AFTER = 3  # turns of a task, to read it first, before its agent hears that agents of its role are idle
 SPLIT_EVERY = 10  # turns between those reminders
 LOW_BUDGET = 0.8  # the share of its token budget at which an agent is told to wrap up
@@ -661,7 +662,7 @@ class Crew:
         again.
         """
         post = self.board.get_post(conclusion)
-        if post is None or post["verdict"] or not endorsed_post(self.board, post):
+        if post is None or post["verdict"] or not endorsed_post(self.board, post) or self.rolled_up(post):
             return
         why = self.not_routine(conclusion) if self.role_of_kind("decide") is not None else "the swarm has no deputy"
         if not why:
@@ -680,9 +681,34 @@ class Crew:
         found: dict[str, Any] = json.loads(self.board.get("subforums") or "{}")
         return found
 
+    def idle_leads(self) -> list[str]:
+        """Return the open subforums whose lead may plan more for idle agents now: the lead is active and has no
+        task of its own, and the team still works on the area. One whose work is over rolls it up first.
+        """
+        working = {
+            task["subforum"]
+            for task in self.board.tasks()
+            if task["kind"] in ("work", "revise") and task["status"] in ("open", "assigned", "working")
+        }
+        found = []
+        for name, forum in self.subforums().items():
+            lead = self.board.actor(forum["lead"])
+            if forum["state"] != "open" or name not in working or lead is None:
+                continue
+            if lead["status"] == "active" and lead["task"] is None:
+                found.append(name)
+        return found
+
     def open_subforums(self) -> list[str]:
         """Return the names of the subforums that are open."""
         return [name for name, forum in self.subforums().items() if forum["state"] == "open"]
+
+    def rolled_up(self, post: dict[str, Any]) -> bool:
+        """Return whether conclusion `post` is its subforum's lead's to roll up, or was rolled up already: the
+        roll-up decides it, not the deputy or the Admin on its own.
+        """
+        forum = self.subforums().get(post["subforum"]) if post["subforum"] else None
+        return forum is not None and (self.awaits_rollup(post["id"]) or post["id"] in forum.get("rolled", []))
 
     def awaits_rollup(self, post_id: int) -> bool:
         """Return whether conclusion `post_id` belongs to an open subforum, whose lead rolls it up."""
@@ -993,9 +1019,11 @@ class Crew:
         return lines
 
     def keep_busy(self) -> None:
-        """Keep the agents that do work busy. Those with nothing to take get tasks planned for them by the
-        dispatcher at once, again after `dispatch_minutes`, and then less and less often while the plans leave them
-        idle. Agents idle for `idle_minutes` raise an item for the Admin. The narrow phase runs few tasks on purpose.
+        """Keep the agents that do work busy. Those with nothing to take get tasks planned for them after
+        PLAN_GRACE, so that the Admin's hires, subforums and tasks come first; again after `dispatch_minutes`, and
+        then less and less often while the plans leave them idle. The leads of the open subforums plan them first,
+        each for its area, else the dispatcher; never while a lead plans, whose tasks are on their way. Agents idle
+        for `idle_minutes` raise an item for the Admin. The narrow phase runs few tasks on purpose.
         """
         idle = self.unoccupied()
         now = time.time()
@@ -1020,7 +1048,25 @@ class Crew:
         names = ", ".join(f"{actor['name']} ({actor['role']})" for actor in idle)
         plans = int(self.board.get("idle_plans") or 0)
         wait = self.settings.dispatch_minutes * 60 * 2 ** min(plans, IDLE_BACKOFF)
-        if not self.in_flight("dispatch") and now - float(self.board.get("last_dispatch", "0")) >= wait:
+        due = (
+            now - since >= PLAN_GRACE
+            and not self.in_flight("dispatch")
+            and not self.in_flight("lead")
+            and now - float(self.board.get("last_dispatch", "0")) >= wait
+        )
+        forums = self.idle_leads() if due else []
+        if forums:
+            for name in forums:
+                self.plan_subforum(
+                    name,
+                    f"These agents have nothing to do: {names}. Plan the next tasks of your sub-goal for them, where "
+                    "it needs more: a part that no task covers yet, a part split off a big task, or what a finding of "
+                    "your area calls for. When the work of your area only waits for reviews or results in progress, "
+                    "plan nothing, and say so.",
+                )
+            self.board.set("last_dispatch", str(now))
+            self.board.set("idle_plans", str(plans + 1))
+        elif due:
             planned = self.dispatch(
                 "Plan tasks for the idle agents",
                 f"These agents have nothing to do: {names}. Plan a small task for each, for its role, toward the "
@@ -1200,8 +1246,8 @@ class Crew:
         for task in self.board.tasks("open") + self.board.tasks("assigned"):
             if not self.ready(task):
                 continue  # it starts with the results of the tasks it waits for
-            if self.still_running(task["id"]):
-                continue  # its last attempt still ends, and cleans up its worktree, which the next one would use
+            if self.still_running(task):
+                continue  # a process still ends that removes the worktree this task would use
             role = self.role_for(task)
             if role is None:
                 continue
@@ -1268,12 +1314,19 @@ class Crew:
         else:
             self.board.update_task(task["id"], status="open", assignee=None)
 
-    def still_running(self, task_id: int) -> bool:
-        """Return whether the process of an earlier attempt at task `task_id` still runs, such as one that reported
-        its task blocked and now cleans up.
+    def still_running(self, task: dict[str, Any]) -> bool:
+        """Return whether a process still runs that removes, when it ends, the worktree `task` would use: that of
+        an earlier attempt at it, such as one that reported its task blocked and now cleans up, or for a fix, that
+        of the work it fixes, which reported and cleans up.
         """
-        process = self._processes.get(task_id)
-        return process is not None and process.poll() is None
+        holders = [task["id"]]
+        if task["kind"] == "revise" and task["parent"]:
+            holders.append(task["parent"])
+        for holder in holders:
+            process = self._processes.get(holder)
+            if process is not None and process.poll() is None:
+                return True
+        return False
 
     def ready(self, task: dict[str, Any]) -> bool:
         """Return whether the tasks `task` waits for are over: their results are in, or they failed."""

@@ -3,6 +3,7 @@ import time
 import pytest
 from test_crew import ROLES, STAFF, add_task, make_swarm
 
+from f9_swarm.swarm import crew as crew_module
 from f9_swarm.swarm.admin import briefing
 from f9_swarm.swarm.powers import Actor
 
@@ -237,6 +238,15 @@ def test_work_leaves_the_last_slot_of_a_local_model_to_the_reviews_of_its_agents
         assert len(hub.crew.schedule()) == 1  # without agents that review on m, work takes every slot
     finally:
         hub.board.close()
+
+
+def test_idle_agents_get_tasks_planned_only_after_a_grace_for_the_admins_setup(staffed, monkeypatch):
+    monkeypatch.setattr(crew_module, "PLAN_GRACE", 60.0)
+    staffed.crew.keep_busy()
+    assert plans(staffed) == []  # the Admin may still hire, open subforums and add tasks
+    staffed.board.set("idle_since", str(time.time() - 61))
+    staffed.crew.keep_busy()
+    assert len(plans(staffed)) == 1
 
 
 def test_planning_starts_over_only_after_the_agents_stayed_busy_for_a_while(staffed, monkeypatch):

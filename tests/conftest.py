@@ -61,6 +61,12 @@ def repository_untouched() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def plan_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Plan for idle agents without the grace a live swarm gives the Admin's setup: a test of the grace sets it."""
+    monkeypatch.setattr("f9_swarm.swarm.crew.PLAN_GRACE", 0.0)
+
+
+@pytest.fixture(autouse=True)
 def away_from_the_repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Run every test in its own directory: a swarm started in the current directory works on it, and makes
     branches in its git repository, which must never be the one the tests run from.

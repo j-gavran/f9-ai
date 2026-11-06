@@ -41,7 +41,10 @@ def make_forum(config_file, tmp_path, monkeypatch, roles=None):
 
 @pytest.fixture
 def forum(config_file, tmp_path, monkeypatch):
-    """Return a hub with two workers and a lead, and subforum "loss" open, its lead's planning task working."""
+    """Return a hub with two workers and a lead, and subforum "loss" open, its lead's planning task working. Its
+    idle agents get nothing planned, so that the roll-ups follow the work alone.
+    """
+    monkeypatch.setattr(crew_module, "PLAN_GRACE", 1e9)
     hub = make_forum(config_file, tmp_path, monkeypatch)
     yield hub
     hub.board.close()
@@ -119,14 +122,29 @@ def test_a_lead_sees_the_findings_of_its_own_area_that_no_task_takes_up(planned)
     digest = hub.crew.digest(LEAD, planning["id"])
     assert f"- #{mine} The focal term has no floor (by worker-1)" in digest
     assert f"- #{other} The loader drops a file (by worker-1)" not in digest  # another area's
-    assert "Put each task in the subforum of its area." in planned_detail(hub)
+    finish_planning(hub)
+    busy = hub.board.add_task("hub", "Answer your messages", role="lead", kind="reply", assignee="lead-1")
+    hub.board.update_task(busy, status="working")
+    hub.board.set_task("lead-1", busy)  # no lead is free to plan: the dispatcher plans, by area
+    hub.crew.keep_busy()
+    [plan] = [task for task in hub.board.tasks() if task["kind"] == "dispatch"]
+    assert plan["detail"].endswith("Put each task in the subforum of its area.")
 
 
-def planned_detail(hub):
-    """Return the detail of the dispatcher's plan for the idle agents, made now."""
+def test_the_leads_plan_for_idle_agents_before_the_dispatcher_and_it_waits_for_them(planned):
+    hub = planned
+    hub.crew.keep_busy()
+    assert [task for task in hub.board.tasks() if task["kind"] == "dispatch"] == []  # the lead plans: its tasks come
+    finish_planning(hub)
+    hub.add_task(ADMIN, {"title": "Find the epoch of the NaN", "role": "worker", "subforum": "loss"})
+    hub.crew.schedule()  # one worker takes it, and the other has nothing to do while the area still works
     hub.board.set("last_dispatch", "0")
     hub.crew.keep_busy()
-    return next(task["detail"] for task in hub.board.tasks() if task["kind"] == "dispatch")
+    assert [task for task in hub.board.tasks() if task["kind"] == "dispatch"] == []
+    [plan] = [task for task in lead_tasks(hub) if task["status"] in RUNNING]
+    assert (plan["title"], plan["assignee"]) == ("Plan subforum loss", "lead-1")
+    assert plan["detail"].startswith("These agents have nothing to do: worker-")
+    assert "Plan the next tasks of your sub-goal for them" in plan["detail"]
 
 
 def test_the_first_crew_item_suggests_a_subforum_per_area(config_file, tmp_path, monkeypatch):
@@ -142,6 +160,40 @@ def test_the_first_crew_item_suggests_a_subforum_per_area(config_file, tmp_path,
             "the area and posts one roll-up of it for you to decide, instead of each conclusion."
         )
         fresh.board.close()
+    finally:
+        hub.board.close()
+
+
+def test_a_lead_whose_area_has_no_work_in_progress_rolls_it_up_rather_than_plan_more(planned):
+    hub = planned
+    finish_planning(hub)
+    hub.crew.keep_busy()
+    assert [task for task in lead_tasks(hub) if task["status"] in RUNNING] == []  # its roll-up or re-plan comes
+
+
+def test_a_conclusion_of_a_subforum_waits_for_its_roll_up_when_its_work_is_checked_again(
+    config_file, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(crew_module, "PLAN_GRACE", 1e9)
+    deputy = {"deputy": {"kind": "decide", "rank": "staff"}, "reviewer": {"kind": "review"}}
+    hub = make_forum(config_file, tmp_path, monkeypatch, deputy)
+    try:
+        hub.crew.hire("admin", "deputy", "claude")
+        hub.crew.hire("admin", "reviewer", "claude")
+        finish_planning(hub)
+        conclusion = conclude(hub, "The focal term underflows")
+        hub.crew.schedule()
+        [review] = [task["id"] for task in hub.board.tasks() if task["kind"] == "review" and task["post"] == conclusion]
+        reviewer = Actor(hub.board.get_task(review)["assignee"], "member")
+        hub.crew.report(
+            reviewer, {"task": review, "outcome": "endorse", "title": "Holds", "body": "Read it."}, hub.post
+        )
+        hub.crew.rechecked(conclusion)  # as after a later check of its work
+        assert [task for task in hub.board.tasks() if task["kind"] == "decide"] == []  # its lead's roll-up decides it
+        roll_up(hub, "accepted", "It holds.")
+        hub.crew.rechecked(conclusion)
+        assert [task for task in hub.board.tasks() if task["kind"] == "decide"] == []  # rolled up: decided with it
+        assert hub.board.get_task(hub.board.get_post(conclusion)["task"])["status"] == "done"  # not left in review
     finally:
         hub.board.close()
 

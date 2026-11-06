@@ -67,7 +67,8 @@ like, whose digest says what the task was meant for. `f9-swarm retire AGENT` let
    slot. The hub counts the slots of each model's servers from its last probe, and the tasks already running
    on them. On a local model whose agents also review, decide, plan or summarize, the crew's work leaves the
    last slot to those tasks, which the rest of the work waits for. A task whose last attempt still ends, such
-   as one that reported it was blocked, starts again only once that attempt's process is gone. The agent never busy goes first, in the order of the crew, then the one idle the longest; its score
+   as one that reported it was blocked, starts again only once that attempt's process is gone, and a fix only
+   once the process of the work it fixes is gone: each would take a worktree that process removes. The agent never busy goes first, in the order of the crew, then the one idle the longest; its score
    plays no part. A review never goes to the agent
    whose work it reviews, nor a second opinion to its reviewers; it goes to an agent on a model of another
    family than the work's when one is free, and else to any other agent of its role, of the same model too.
@@ -135,11 +136,13 @@ keeps them in touch.
   their posts name, and never votes down what it could not check. A round gives way to work: when a task waits
   for an agent of its role, or for the model slot it holds, the hub cancels it.
 
-- **Nobody idles.** When agents that do work have nothing to take, the hub has the dispatcher plan tasks for
-  them at once, naming each, and again after `swarm.dispatch_minutes` (2), then less often while its plans leave
-  them idle; the pace starts over only once the agents stayed busy for `dispatch_minutes`. When no dispatcher is
-  free to plan, such as one whose model has no free slot, one of the idle agents plans instead, on a model that
-  costs nothing first. A planner plans only real work, sees the tasks that wait to start so as not to make them
+- **Nobody idles.** When agents that do work have nothing to take for a minute, a grace for the Admin's hires,
+  subforums and tasks, the hub has tasks planned for them, naming each, and again after
+  `swarm.dispatch_minutes` (2), then less often while the plans leave them idle; the pace starts over only once
+  the agents stayed busy for `dispatch_minutes`. The leads of the subforums whose areas are still at work plan
+  first, each for its area; else the dispatcher; and nobody while a lead plans, since its tasks are on their way.
+  When no dispatcher is free to plan, such as one whose model has no free slot, one of the idle agents plans
+  instead, on a model that costs nothing first. A planner plans only real work, sees the tasks that wait to start so as not to make them
   again, and the findings that no task names and no post cites yet, and plans nothing when only reviews and
   decisions are left. It tells the agents at work that agents of their role are idle, so that they split their tasks.
   Agents idle for `swarm.idle_minutes` (5) come to the Admin as an item, which says what the open tasks wait
