@@ -860,14 +860,21 @@ class Crew:
         idle. Agents idle for `idle_minutes` raise an item for the Admin. The narrow phase runs few tasks on purpose.
         """
         idle = self.unoccupied()
+        now = time.time()
         if not idle or self.board.get("phase") == "narrow":
             self.board.set("idle_since", "")
-            self.board.set("idle_plans", "0")
+            # Planning starts over from its first, quick round only once the agents stayed busy for a while: an
+            # agent that is idle between two tasks does not make the dispatcher plan again at once.
+            busy_since = float(self.board.get("busy_since") or 0)
+            if not busy_since:
+                self.board.set("busy_since", str(now))
+            elif now - busy_since >= self.settings.dispatch_minutes * 60:
+                self.board.set("idle_plans", "0")
             for item in self.board.inbox("admin"):
                 if item["kind"] == "idle":  # it is over: the agents have work again
                     self.board.resolve(item["id"], "The agents have work again.")
             return
-        now = time.time()
+        self.board.set("busy_since", "")
         since = float(self.board.get("idle_since") or 0)
         if not since:
             since = now
@@ -878,10 +885,11 @@ class Crew:
         if not self.in_flight("dispatch") and now - float(self.board.get("last_dispatch", "0")) >= wait:
             planned = self.dispatch(
                 "Plan tasks for the idle agents",
-                f"These agents have nothing to do: {names}. Plan at least one small task for each, for its role, "
-                "toward the goal: a part of the work that no task covers yet, a part split off a big task, or the "
-                "next step that builds on accepted work. Leave an agent without a task only when all the work left "
-                "for its role waits for results in progress, and say which.",
+                f"These agents have nothing to do: {names}. Plan a small task for each, for its role, toward the "
+                "goal, where there is such work: a part of the work that no task covers yet, a part split off a big "
+                "task, or the next step that builds on accepted work. Never a task that only reviews, checks or "
+                "reruns work that is done: the reviewers and the hub's check do that. When all the work left for "
+                "a role waits for reviews, decisions or results in progress, plan nothing for it, and say so.",
             )
             if planned is not None:
                 self.board.set("idle_plans", str(plans + 1))
@@ -1825,5 +1833,18 @@ class Crew:
                 "Tasks others are working on now: do not duplicate them, and message their agent when your work "
                 "touches theirs:\n" + "\n".join(others[:8])
             )
+        if task["kind"] in PLANNING_KINDS:
+            # A planner creates tasks: it must see those that wait to start, or it makes them again.
+            queued = []
+            for other in board.tasks("open") + board.tasks("assigned"):
+                if other["kind"] in ("discuss", "reply"):
+                    continue
+                after = f", after #{', #'.join(str(earlier) for earlier in other['after'])}" if other["after"] else ""
+                queued.append(f"- #{other['id']} {other['title']} ({other['role'] or 'any role'}{after})")
+            if queued:
+                sections.append(
+                    "Tasks that wait to start, for an agent or for the tasks they build on: never create them "
+                    "again.\n" + "\n".join(queued[:12])
+                )
         text = "\n\n".join(sections)
         return text if len(text) <= DIGEST_CHARS else text[: DIGEST_CHARS - 20] + "\n[digest cut short]"

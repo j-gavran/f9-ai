@@ -10,8 +10,10 @@ from test_teamwork import Direct
 from f9_swarm.agents.model import Reply, ToolCall
 from f9_swarm.agents.tools import ToolsConfig
 from f9_swarm.cli.swarm import show_diff
+from f9_swarm.compute import hosts
 from f9_swarm.config import load_config
 from f9_swarm.swarm import member
+from f9_swarm.swarm.branches import tree_of
 from f9_swarm.swarm.powers import Actor
 from f9_swarm.swarm.tools import SwarmTools
 
@@ -183,8 +185,16 @@ def test_a_long_last_reply_still_reports_with_its_changes(team, monkeypatch):
     assert len(conclusion["body"]) <= hub.settings.body_chars and "\n\nChanges: commit " in conclusion["body"]
 
 
-@pytest.mark.parametrize(("kind", "staff"), [("dispatch", "create_task"), ("work", "split_task"), ("moderate", "mute")])
-def test_an_agent_on_claude_may_call_every_tool_its_mcp_server_offers(config_file, tmp_path, monkeypatch, kind, staff):
+@pytest.mark.parametrize(
+    ("kind", "role_kind", "staff"),
+    [
+        ("dispatch", "dispatch", "create_task"), ("work", "work", "split_task"), ("moderate", "moderate", "mute"),
+        ("decide", "decide", "leaderboard"), ("reply", "moderate", "mute"), ("reply", "moderate", "leaderboard"),
+    ],
+)  # fmt: skip
+def test_an_agent_on_claude_may_call_every_tool_its_mcp_server_offers(
+    config_file, tmp_path, monkeypatch, kind, role_kind, staff
+):
     sessions = []
 
     class Session:
@@ -197,7 +207,7 @@ def test_an_agent_on_claude_may_call_every_tool_its_mcp_server_offers(config_fil
     monkeypatch.setattr(member, "ClaudeSession", Session)
     config = load_config(config_file())
     (tmp_path / "logs").mkdir()
-    task = {"id": 3, "kind": kind}
+    task = {"id": 3, "kind": kind, "role_kind": role_kind}  # as the hub gives it
     state = {"read_dirs": ["/ceph/data"]}
     client = SimpleNamespace(token="not-a-token", get=lambda path: state)  # noqa: S106  the session never starts
     member.claude_session(config, config.model("claude"), None, tmp_path, client, task, None, None, None, "Work.")
@@ -205,3 +215,22 @@ def test_an_agent_on_claude_may_call_every_tool_its_mcp_server_offers(config_fil
     assert sessions[0].mcp_tools == [f"mcp__swarm__{schema['function']['name']}" for schema in offered]
     assert f"mcp__swarm__{staff}" in sessions[0].mcp_tools
     assert sessions[0].read_dirs == ["/ceph/data"]  # the swarm's directories to read, from the hub
+
+
+def test_a_task_cancelled_while_its_server_loads_frees_its_agent_at_once(team, monkeypatch):
+    hub = team
+    task = add_task(hub, "Make x two")
+    hub.crew.schedule()
+    agent = hub.board.get_task(task)["assignee"]
+
+    def loading(config, model_name, effort, run, store, abort):
+        assert abort() is False  # still needed while the task works
+        hub.crew.cancel(task, "hub", "A review waits for its agent.")
+        assert abort() is True
+        raise hosts.Aborted("Stopped waiting for m on a: the run no longer needs it.")
+
+    monkeypatch.setattr(member, "connect", loading)
+    assert member.work(hub.config, hub.directory, Direct(hub, Actor(agent, "member")), task, "m") == 0
+    found = hub.board.get_task(task)
+    assert (found["status"], found["result"]) == ("cancelled", None)  # nothing reported
+    assert not tree_of(hub.directory, found).exists()  # its worktree is gone, as after any task

@@ -41,7 +41,7 @@ def placement(config_file, monkeypatch):
         time.sleep(0.02)  # long enough for picks to overlap if the lock did not serialize them
         return host_state(m=idle_with_two_slots(), small=idle_with_two_slots())
 
-    def ensure(server: Server, state: HostState | None = None) -> None:
+    def ensure(server: Server, state: HostState | None = None, abort=None) -> None:
         if server.host.name in failing:
             raise HostUnavailable(f"{server.host.name} is broken")
 
