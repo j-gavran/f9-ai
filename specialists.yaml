@@ -1,6 +1,7 @@
 # The specialists of a swarm: roles for jobs that recur, which the Admin hires by name when the goal needs one.
-# Each says what its agents can do, which the Admin reads to pick them and its agents read as their job, and the
-# models it may run on: models of config.yaml, or `local` for every local chat model. The crew file still caps the
+# Each says what its agents can do, in the third person: the Admin reads it to pick them, its agents read it as
+# their job, and it is their profile, which the other agents read to know whom to ask, tag with @name or message.
+# And the models it may run on: models of config.yaml, or `local` for every local chat model. The crew file still caps the
 # agents on each model. A specialist works like a role of config.yaml, `like` (default worker), with its kind of
 # tasks, tools and budgets. The Admin may still make up specialists of its own. `f9-swarm start` takes this file,
 # or the one you pass with `--specialists`, and the swarm keeps a copy.
