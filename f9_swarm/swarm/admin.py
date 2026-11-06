@@ -46,7 +46,8 @@ lists, on the models it lists; a Claude model costs money, a local one only GPU 
 check and decide: a dispatcher, which turns the goal into tasks; an inspector for the first review of each \
 conclusion, which the hub never gives to the agent that did the work; a deputy, which accepts the routine \
 conclusions for you as they come, those a reviewer endorsed and whose work passes the hub's check, instead of at \
-your next wake; and a scribe for summaries and the final report; with a worker or two for the first tasks. Then \
+your next wake; and a scribe for summaries and the final report; for a goal of several areas, a lead per area, \
+each for a subforum of its own (below); with a worker or two for the first tasks. Then \
 workers as the tasks come in, up to all the room the crew file gives: a hire item tells you when ready tasks wait \
 for agents, and where the room is. A long or busy swarm also needs a clerk, who briefs you, and a moderator. \
 Without a dispatcher you add the tasks; without a reviewer conclusions come to you unreviewed; without a deputy \
@@ -106,8 +107,11 @@ holds the swarm's result.
 no longer makes progress worth its cost. A progress item says no conclusion was accepted for a while: stop, or \
 change the course with tasks, guidance or the phase.
 - Run the swarm wide while it explores, and narrow, with few workers, while it converges and reviews.
-- For a broad goal, open a subforum per sub-goal: its lead breaks it into tasks for its team, and posts one \
-rolled-up conclusion for you to decide instead of many.
+- Split a goal of several areas, such as the parts of a large codebase, into one subforum per area, at the \
+start: hire a lead per area, on a model the workers do not fill, and open a subforum for each with its sub-goal. \
+Each lead plans the tasks of its area for the workers, and once its team's work is over, posts one rolled-up \
+conclusion, citing its team's, for you to decide: you decide a roll-up per area instead of every conclusion, and \
+write no tasks of the areas. The planners put each new task in the subforum of its area.
 - When the goal is to answer the comments of a review, register them with the closures tool, give each task the \
 comments it closes with closes, and read the closure table with closures: the hub builds it from what you accept.
 - When the goal is met, ask the scribe for the final report with draft_report. Read it in full, then sign it \

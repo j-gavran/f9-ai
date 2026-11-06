@@ -138,13 +138,16 @@ STAFF: dict[str, dict[str, tuple[str, dict[str, Any], list[str]]]] = {
         "create_task": (
             "Create a task: small, with one goal and a check that says when it is done. role is the role that "
             "does it, such as worker. priority is 1 (high), 2 or 3 (low). after lists the tasks whose results it "
-            "builds on: it starts when they are over, with their results.",
+            "builds on: it starts when they are over, with their results. subforum puts it in the subforum of its "
+            "area, whose lead rolls its conclusion up with the others of the area; without it, it goes where your "
+            "task is.",
             {
                 "title": {"type": "string", "description": "At most 100 characters"},
                 "detail": {"type": "string", "description": "What done means and how to check it"},
                 "role": {"type": "string"},
                 "priority": {"type": "integer"},
                 "after": {"type": "array", "items": {"type": "integer"}, "description": "Tasks it waits for"},
+                "subforum": {"type": "string", "description": "The subforum of its area, where it has one"},
                 "closes": {
                     "type": "array",
                     "items": {"type": "string"},
@@ -466,11 +469,12 @@ class SwarmTools(Tools):
         priority: int = 2,
         after: list[int] | None = None,
         closes: list[str] | None = None,
+        subforum: str | None = None,
     ) -> str:
+        forum = self.task.get("subforum", "") if subforum is None else subforum  # a lead's stay in its subforum
         data = {
             "title": title, "detail": detail, "role": role, "priority": priority, "parent": self.task["id"],
-            "subforum": self.task.get("subforum", ""), "after": after or [],  # a lead's tasks stay in its subforum
-            "closes": closes or [],
+            "subforum": forum, "after": after or [], "closes": closes or [],
         }  # fmt: skip
         return f"Created task #{self.client.post('/api/tasks', data)['id']}."
 

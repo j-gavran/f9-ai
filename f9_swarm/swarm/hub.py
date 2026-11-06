@@ -240,11 +240,18 @@ class Hub:
             # A deputy in the first wave accepts the routine conclusions as they come, not at the Admin's next wake.
             decides = [name for name, role in self.config.roles.items() if role.kind == "decide"]
             deputy = f", a {decides[0]}, which accepts the routine conclusions for you," if decides else ""
+            leads = [name for name, role in self.config.roles.items() if role.kind == "lead"]
+            areas = (
+                f" For a goal of several areas, also hire a {leads[0]} per area, and open a subforum for each: its "
+                "lead plans the area and posts one roll-up of it for you to decide, instead of each conclusion."
+                if leads
+                else ""
+            )
             subject = (
                 "The swarm has no crew yet: hire it in waves. First the agents that plan, check and decide, such as "
                 f"a dispatcher, an inspector{deputy} and a scribe, and a worker or two for the first tasks; then "
                 "workers as the tasks come, up to all the room the crew file gives. The hub tells you when tasks "
-                "wait for agents."
+                f"wait for agents.{areas}"
             )
             self.board.raise_item("admin", "crew", subject, stakes=3)
         return post_id

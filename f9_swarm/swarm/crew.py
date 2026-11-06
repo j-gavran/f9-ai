@@ -680,6 +680,10 @@ class Crew:
         found: dict[str, Any] = json.loads(self.board.get("subforums") or "{}")
         return found
 
+    def open_subforums(self) -> list[str]:
+        """Return the names of the subforums that are open."""
+        return [name for name, forum in self.subforums().items() if forum["state"] == "open"]
+
     def awaits_rollup(self, post_id: int) -> bool:
         """Return whether conclusion `post_id` belongs to an open subforum, whose lead rolls it up."""
         post = self.board.get_post(post_id)
@@ -970,9 +974,9 @@ class Crew:
             found.append(actor)
         return found
 
-    def loose_findings(self) -> list[str]:
+    def loose_findings(self, subforum: str | None = None) -> list[str]:
         """Return the findings on the board, newest first, as lines, that no task names in its title or detail and
-        no post cites: the work they may call for is not planned yet.
+        no post cites: the work they may call for is not planned yet. Those of `subforum` alone, when given.
         """
         named = " ".join(f"{task['title']} {task['detail']}" for task in self.board.tasks())
         posts = self.board.latest_posts(limit=LOOSE_SCAN)
@@ -980,6 +984,8 @@ class Crew:
         lines = []
         for post in posts:
             if post["type"] != "finding" or post["state"] != "visible" or post["id"] in cited:
+                continue
+            if subforum is not None and post["subforum"] != subforum:
                 continue
             if re.search(rf"#{post['id']}(?!\d)", named):
                 continue
@@ -1022,7 +1028,8 @@ class Crew:
                 "work that no task covers yet, a part split off a big task, or the next step that builds on accepted "
                 "work. Never a task that only reviews, checks or "
                 "reruns work that is done: the reviewers and the hub's check do that. When all the work left for "
-                "a role waits for reviews, decisions or results in progress, plan nothing for it, and say so.",
+                "a role waits for reviews, decisions or results in progress, plan nothing for it, and say so."
+                + (" Put each task in the subforum of its area." if self.open_subforums() else ""),
             )
             if planned is not None:
                 self.board.set("idle_plans", str(plans + 1))
@@ -2085,7 +2092,18 @@ class Crew:
                     "Tasks that wait to start, for an agent or for the tasks they build on: never create them "
                     "again.\n" + "\n".join(queued[:12])
                 )
-            loose = self.loose_findings()
+            forums = [
+                f"- {name} (lead {forum['lead']}): {' '.join(forum['goal'].split())[:ABOUT_CHARS]}"
+                for name, forum in self.subforums().items()
+                if forum["state"] == "open"
+            ]
+            if forums and task["kind"] == "dispatch":
+                sections.append(
+                    "The open subforums, one per area of the goal: put each task in the one of its area with "
+                    "subforum, so that its lead rolls its conclusion up with the others of the area.\n"
+                    + "\n".join(forums)
+                )
+            loose = self.loose_findings(task["subforum"] if task["kind"] == "lead" else None)
             if loose:
                 sections.append(
                     "Findings that no task names and no post cites yet: plan the work those that need some call for, "

@@ -1,27 +1,33 @@
+import json
 import subprocess
 from types import SimpleNamespace
 
 import pytest
 from test_long_runs import CREW, ROLES, FakeProcess
+from test_swarm_talk import number
+from test_teamwork import Direct
 
+from f9_swarm.agents.tools import ToolsConfig
 from f9_swarm.config import load_config
 from f9_swarm.swarm import crew as crew_module
 from f9_swarm.swarm import lifecycle
 from f9_swarm.swarm.board import BoardError
 from f9_swarm.swarm.hub import Hub
 from f9_swarm.swarm.powers import Actor
+from f9_swarm.swarm.tools import SwarmTools
 
 ADMIN = Actor("admin", "admin")
 RUNNING = ("open", "assigned", "working")
 LEAD = Actor("lead-1", "lead")
 
 
-@pytest.fixture
-def forum(config_file, tmp_path, monkeypatch):
-    """Return a hub with two workers and a lead, and subforum "loss" open, its lead's planning task working."""
+def make_forum(config_file, tmp_path, monkeypatch, roles=None):
+    """Return a hub with two workers and a lead, and the roles of `roles` besides, and subforum "loss" open, its
+    lead's planning task working.
+    """
     fake = SimpleNamespace(Popen=FakeProcess, TimeoutExpired=subprocess.TimeoutExpired, DEVNULL=subprocess.DEVNULL)
     monkeypatch.setattr(crew_module, "subprocess", fake)
-    roles = {**ROLES, "lead": {"kind": "lead", "rank": "lead"}}
+    roles = {**ROLES, "lead": {"kind": "lead", "rank": "lead"}, **(roles or {})}
     path = config_file(roles=roles, crew=CREW, swarm={"dir": str(tmp_path / "swarms")})
     config = load_config(path)
     hub = Hub(config, lifecycle.create(config.swarm, "Find the NaN", tmp_path, 5.0, 10.0), path)
@@ -30,6 +36,22 @@ def forum(config_file, tmp_path, monkeypatch):
     hub.crew.hire("admin", "lead", "claude")
     hub.open_subforum(ADMIN, "loss", "Find which term of the loss underflows")
     hub.crew.schedule()
+    return hub
+
+
+@pytest.fixture
+def forum(config_file, tmp_path, monkeypatch):
+    """Return a hub with two workers and a lead, and subforum "loss" open, its lead's planning task working."""
+    hub = make_forum(config_file, tmp_path, monkeypatch)
+    yield hub
+    hub.board.close()
+
+
+@pytest.fixture
+def planned(config_file, tmp_path, monkeypatch):
+    """Return the hub of `forum`, with a dispatcher besides."""
+    hub = make_forum(config_file, tmp_path, monkeypatch, {"dispatcher": {"kind": "dispatch", "rank": "staff"}})
+    hub.crew.hire("admin", "dispatcher", "claude")
     yield hub
     hub.board.close()
 
@@ -68,6 +90,60 @@ def roll_up(hub, verdict, reason):
     post = hub.crew.report(LEAD, data, hub.post)["post"]
     hub.decide(ADMIN, {"posts": [post], "verdict": verdict, "reason": reason})
     return rollup
+
+
+def test_planners_put_tasks_in_the_subforum_of_their_area(planned, tmp_path):
+    hub = planned
+    planning = next(task for task in lead_tasks(hub) if task["status"] == "working")
+    lead = SwarmTools(tmp_path, "read", ToolsConfig(), Direct(hub, LEAD), hub.board.get_task(planning["id"]))
+    created = lambda **arguments: hub.board.get_task(number(lead.call("create_task", json.dumps(arguments))))  # noqa: E731
+    task = {"title": "Check the focal term", "detail": "Its log has a floor.", "role": "worker"}
+    assert created(**task)["subforum"] == "loss"  # a lead's stay in its subforum
+    assert created(**task, subforum="")["subforum"] == ""  # unless it says otherwise
+    plan = hub.board.add_task("hub", "Plan tasks for the idle agents", role="dispatcher", kind="dispatch")
+    hub.crew.schedule()
+    dispatcher = Actor(hub.board.get_task(plan)["assignee"], "staff")
+    tools = SwarmTools(tmp_path, "read", ToolsConfig(), Direct(hub, dispatcher), hub.board.get_task(plan))
+    made = hub.board.get_task(number(tools.call("create_task", json.dumps({**task, "subforum": "loss"}))))
+    assert made["subforum"] == "loss"  # a planner of the whole swarm files it in the subforum of its area
+    digest = hub.crew.digest(dispatcher, plan)
+    assert "The open subforums, one per area of the goal: put each task in the one of its area" in digest
+    assert "- loss (lead lead-1): Find which term of the loss underflows" in digest
+
+
+def test_a_lead_sees_the_findings_of_its_own_area_that_no_task_takes_up(planned):
+    hub = planned
+    planning = next(task for task in lead_tasks(hub) if task["status"] == "working")
+    mine = hub.board.post("worker-1", "finding", "The focal term has no floor", "focal.py:3.", subforum="loss")
+    other = hub.board.post("worker-1", "finding", "The loader drops a file", "loader.py:9.")
+    digest = hub.crew.digest(LEAD, planning["id"])
+    assert f"- #{mine} The focal term has no floor (by worker-1)" in digest
+    assert f"- #{other} The loader drops a file (by worker-1)" not in digest  # another area's
+    assert "Put each task in the subforum of its area." in planned_detail(hub)
+
+
+def planned_detail(hub):
+    """Return the detail of the dispatcher's plan for the idle agents, made now."""
+    hub.board.set("last_dispatch", "0")
+    hub.crew.keep_busy()
+    return next(task["detail"] for task in hub.board.tasks() if task["kind"] == "dispatch")
+
+
+def test_the_first_crew_item_suggests_a_subforum_per_area(config_file, tmp_path, monkeypatch):
+    hub = make_forum(config_file, tmp_path, monkeypatch)
+    try:
+        fresh = Hub(
+            hub.config, lifecycle.create(hub.config.swarm, "Find every bug", tmp_path, 5.0, 10.0), hub.config_file
+        )
+        fresh.set_goal(ADMIN, "Find every bug of the four areas")
+        [item] = [item for item in fresh.board.inbox("admin") if item["kind"] == "crew"]
+        assert item["subject"].endswith(
+            "For a goal of several areas, also hire a lead per area, and open a subforum for each: its lead plans "
+            "the area and posts one roll-up of it for you to decide, instead of each conclusion."
+        )
+        fresh.board.close()
+    finally:
+        hub.board.close()
 
 
 def test_the_admin_files_tasks_under_an_open_subforum(forum):
