@@ -1,21 +1,18 @@
 # Local Models
 
-Three models are configured, and each pc serves one of them, so a model has its pc's whole GPU, and its
+Two models are configured, and each pc serves one of them, so a model has its pc's whole GPU, and its
 context is as long as the GPU holds. All are Apache 2.0, in 4-bit GGUF builds, served by the
 [portable llama.cpp build](llama.md) on ceph.
 
 | Name | Model | Build | Pcs | Role in the swarm |
 |---|---|---|---|---|
-| `qwen-27b` | Qwen3.8-27B | Unsloth UD-Q4_K_XL, 17.9 GB | pc12, pc13, pc14, pc16 | workers |
-| `nanbeige-33b` | Nanbeige4.3-33B | bartowski IQ4_XS, 18.6 GB | pc17, pc18 | reviewers, Inspector, staff |
+| `qwen-27b` | Qwen3.8-27B | Unsloth UD-Q4_K_XL, 17.9 GB | pc12, pc13, pc14, pc16, pc17, pc18 | workers, reviewers, staff |
 | `qwen-9b` | Qwen3.5-9B | Unsloth IQ4_XS, 5.2 GB | pc10, pc11 | scribe, quick tasks |
 
 pc10 and pc11 have an RTX 2060 SUPER with 8 GB; on pc11 the desktop takes about 1.2 GB of it.
 
-Nanbeige4.3-33B replaced Gemma 4 31B, which did poorly as an agent. Its IQ4_XS build is made with an
-importance matrix, close to Q4_K_M in quality and 2 GB smaller, which leaves more room for its context. Its
-model card's settings for agents are in its entry: temperature 1.0 and top-p 0.95, its thinking kept across
-turns (`preserve_thinking`) and XML tool calls (`tool_call_format: xml`).
+pc17 and pc18 served Nanbeige4.3-33B, and Gemma 4 31B before it; both did worse as agents than Qwen3.8-27B,
+which now serves on all six 24 GB pcs. A review goes to another agent than the author, of the same model too.
 
 ## Measured
 
@@ -23,35 +20,39 @@ Measured on the GPUs of the pcs, RTX 4090s unless noted, with 400-token answers.
 
 | Model | Context of an agent | GPU memory | Speed |
 |---|---|---|---|
-| `qwen-27b` | 160k | 23.8 GB | 46 tok/s, 32 at 140k of context |
-| `nanbeige-33b` | 54k | 23.9 GB | 28 tok/s at 48k of context |
-| `qwen-9b` (2060) | 88k | 6.5 GB | 66 tok/s |
+| `qwen-27b` | 160k, shared by two slots | 24.0 GB | 46 tok/s alone, 42 each and 82 in all with two at once; 32 at 140k of context |
+| `qwen-9b` (2060) | 88k, shared by two slots | 6.6 GB | 65 tok/s alone, 54 each and 104 in all with two at once |
 
 - Each context is the longest a clean GPU holds with room to load. A GPU with less free, such as pc13 next to
   another user's small job or pc11 with its desktop, gets one of the model's `fallbacks` instead: qwen-27b
-  128k or 96k, nanbeige-33b 48k or 40k, qwen-9b 64k. A server starts with the largest context the free memory
+  128k or 96k, qwen-9b 64k. A server starts with the largest context the free memory
   holds, and tries the next when it runs out of memory while loading; agents read the context from their
   server. Qwen3.8-27B at 160k read a 140k-token prompt in 79 s, its memory unchanged, and recalled a fact from
-  its first line; Nanbeige4.3-33B did the same with 48k in 27 s.
-- Every server has one slot (`--parallel 1`), so an agent gets the server's whole context, and a second
-  request waits for the first. With several slots a server ran more agents at once (Qwen 144 tok/s in all
-  with 4 slots of 32k), but each had too little context for real work.
+  its first line.
+- **Two slots.** The servers of both models have two slots that share one pool of their context
+  (`--parallel 2 --kv-unified`). On qwen-27b, two agents generate at once at 42 tok/s each, 82 in all,
+  against 46 for one alone, and each slot keeps its own agent's transcript cached, so two agents taking
+  turns read nothing again. Either agent may use the whole 160k while the other's context is small: a prompt
+  of 143k tokens ran with the other slot idle. Two long ones that do not fit together wait for each other:
+  two prompts of 86k took 53 and 107 s, one after the other. A prompt is read at about 2,200 tokens a second,
+  one or two at once. qwen-9b behaves the same within its 88k. Fixed slots would halve the context instead:
+  four of 32k left each agent too little for real work, and in the swarms so far 7% of the tasks of qwen-27b
+  grew past 80k.
 - Every server keeps up to 16 GiB of prompt caches in RAM (`--cache-ram 16384`): when an agent's turn
-  comes after another agent's on the one slot, its transcript comes back from RAM instead of being read again.
-  With the default, 8 GiB, a swarm with more agents than slots read a third of its prompts again.
+  comes after another agent's, and its slot served the other one, its transcript comes back from RAM instead
+  of being read again. With one slot and the default, 8 GiB, a swarm with more agents than slots read a third
+  of its prompts again.
 - Every chat model returns parsed tool calls and its reasoning.
 - Loading a model takes 6 to 40 s when the pc has the file in its page cache, and 3 to more than 5
   minutes when it reads it cold from ceph, longer on a busy pc.
 
 ## Why long contexts fit
 
-Most layers of the Qwen models do not keep a cache that grows with the context; all of Nanbeige's do.
+Most layers of the Qwen models do not keep a cache that grows with the context.
 
 - **Qwen3.8-27B** has full attention in only 16 of its 64 layers (`full_attention_interval = 4`), with 4
   key-value heads of 256 dimensions. At 8 bits that is about 35 KB per token of context, so 160k tokens
   cost 5.6 GB.
-- **Nanbeige4.3-33B** is a plain Llama: all its 52 layers attend to the whole context, with 8 key-value
-  heads of 128 dimensions, about 110 KB per token at 8 bits. Next to its 18.6 GB of weights, 54k fit.
 - **Qwen3.5-9B** has full attention in 8 of its 32 layers, with 4 key-value heads of 256 dimensions:
   about 17 KB per token at 8 bits, so 88k cost 1.5 GB.
 

@@ -85,8 +85,8 @@ file holds you back, tell the user what you would hire and why, and let them dec
 
 **Hire the crew, in waves.** The swarm starts without agents. Hire them as the work comes, so that no agent
 waits for work and no task waits for an agent. First wave: the agents that plan and check, a dispatcher,
-which turns the goal into tasks, an inspector, on a model of another family than the workers', since one
-family shares its blind spots, and a scribe, for summaries and the final report; and a worker or two for the
+which turns the goal into tasks, an inspector, which the hub never gives the work of its own to review, and a
+scribe, for summaries and the final report; and a worker or two for the
 first tasks, or as many as the tasks you add yourself. Next waves: as the dispatcher's tasks come in, hire
 workers for them, up to all the room the crew file gives (`agents` shows it): a local model costs nothing but
 GPU time and has the slots the listing shows, so fill every slot of the local models that suit the work, one
@@ -103,7 +103,7 @@ by its name, on one of its models. For a special job none knows, make a role wit
 waits `swarm.fallback_minutes` (10) with none of them free goes to an idle agent of the role it is like, so
 name a specialist only for what needs one. Agents get the skills of their role; give others with
 `hire ... --skill NAME`. Then keep the crew fitted to the work: hire more workers when tasks wait, a second
-inspector when reviews queue up, on a model of a family neither the work nor the other reviewers have, agents
+inspector when reviews queue up, agents
 on a stronger model when the first ones fail; retire agents you no longer need, or that do not earn their
 place, such as planners that make no tasks; promote those that do. Use every local slot: the local models
 cost nothing, and the qwens do good work, code, analysis, checks and writing alike, given a task that says
@@ -143,8 +143,8 @@ goes back to the swarm to be fixed, and never reaches you. The briefing gives ea
 changes, check and reviews, and marks it READY when a reviewer endorsed it and its work merges and passes the
 check against the integration branch as it is now. Accept a ready conclusion when nothing on the board
 contradicts it; you need not rerun the check. Hire a deputy (`f9-swarm hire deputy --model M`) to take
-the routine acceptances off you: the hub sends it the ready conclusions that a reviewer of another model family
-endorsed, it accepts them or passes them up, and the briefing lists what it accepted. Reject with what is wrong, and add a task to check what you cannot
+the routine acceptances off you: the hub sends it the ready conclusions that a reviewer endorsed, it accepts
+them or passes them up, and the briefing lists what it accepted. Reject with what is wrong, and add a task to check what you cannot
 tell. Every decision needs a reason, which the whole swarm reads, and it cancels the reviews still to come.
 Close the other items with a note, then wait again. The caps pause the swarm, and only the user decides to raise
 them, with `f9-swarm budget`.

@@ -26,7 +26,9 @@ ssh:
 # server command line is `binary` followed by `args`, with {model} (the file), {port} and {name} filled in.
 # `vram_mib` is the GPU memory its server needs free to start, so two small servers can share a GPU; 0 means the
 # server needs the GPU to itself. `fallbacks` are smaller contexts, each with the memory it needs: a server starts
-# with the largest the free memory holds, and its supervisor tries the next when it runs out of memory loading. `family` keeps models with the same blind spots from reviewing each other; each Claude model is a family of its own, so that sonnet reviews haiku.
+# with the largest the free memory holds, and its supervisor tries the next when it runs out of memory loading.
+# `family`: a review goes to an agent on a model of another family than the work's when one is free, else to any
+# agent but the author; each Claude model is a family of its own.
 # A Claude model runs as a headless Claude Code session; its prices, in dollars per million tokens, are for
 # the cost meter. Every model sets its `effort`, its reasoning effort, explicitly: null where it has none. The
 # effort the crew file fixes, or the Admin hires an agent at, wins over it, and `run --effort` over both.
@@ -35,59 +37,43 @@ models:
     family: qwen
     file: /ceph/grid/home/atlas/jang/local_llm/unsloth/Qwen3.8-27B-GGUF/Qwen3.8-27B-UD-Q4_K_XL.gguf
     port: 8080               # pc12 may serve it on 8080 from a server started by hand, with one slot
-    hosts: [pc12, pc13, pc14, pc16]
-    vram_mib: 24200            # measured 23.8 GB with 160k of context, and room to load: a clean 4090
+    hosts: [pc12, pc13, pc14, pc16, pc17, pc18]
+    vram_mib: 24200            # measured 24.0 GB with 160k of context in two slots, and room to load: a clean 4090
     fallbacks:                 # for a GPU with less free, such as pc13 next to another user's small job
       - {context: 131072, vram_mib: 22900}
       - {context: 98304, vram_mib: 21800}
-    # One slot: an agent gets the whole context. Four slots of 32k ran 38 tok/s each, 144 in all, but
-    # left each agent too little context for real work.
-    # --cache-ram keeps up to 16 GiB of prompt caches in RAM: when an agent's turn comes after another's on
-    # the one slot, its transcript comes back from RAM instead of being read again.
+    # Two slots that share one 160k pool (--kv-unified): two agents generate at once, 42 tok/s each and 82 in
+    # all against 46 for one, each slot keeps its agent's transcript cached, and either agent may use the
+    # whole 160k while the other's is small; when two long ones meet, the second waits for room. Fixed slots
+    # would halve the context: four of 32k left each agent too little for real work.
+    # --cache-ram keeps up to 16 GiB of prompt caches in RAM, for the agents beyond the two slots.
     args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
-           --jinja, -ngl, "99", -c, "163840", --parallel, "1", --cache-ram, "16384", -ub, "2048",
+           --jinja, -ngl, "99", -c, "163840", --parallel, "2", --kv-unified, --cache-ram, "16384", -ub, "2048",
            --cache-type-k, q8_0, --cache-type-v, q8_0,
            --temp, "1.0", --top-p, "0.95", --top-k, "20", --min-p, "0.0",
            --reasoning-preserve, --chat-template-kwargs, '{"reasoning_effort":"high"}']
     template_kwargs: {reasoning_effort: "{effort}"}
     effort: medium           # its reasoning effort, unless the agent or `run --effort` sets another: low,
                              # medium or high. medium is much faster than high for routine tasks
-  nanbeige-33b:
-    family: nanbeige
-    file: /ceph/grid/home/atlas/jang/local_llm/bartowski/Nanbeige_Nanbeige4.3-33B-GGUF/Nanbeige_Nanbeige4.3-33B-IQ4_XS.gguf
-    port: 8081
-    hosts: [pc17, pc18]
-    vram_mib: 24200            # measured 23.9 GB with 54k of context, and room to load: a clean 4090
-    fallbacks:
-      - {context: 49152, vram_mib: 23500}
-      - {context: 40960, vram_mib: 22600}
-    # A dense 33B: each of its 52 layers caches the whole context, about 110 KB per token at 8 bits, so the
-    # 4-bit IQ4_XS build, 18.6 GB, leaves the most room for it. The sampling and the template's settings for
-    # agents (thinking kept across turns, XML tool calls) are its model card's.
-    args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
-           --jinja, -ngl, "99", -c, "55296", --parallel, "1", --cache-ram, "16384", -ub, "512",
-           --cache-type-k, q8_0, --cache-type-v, q8_0,
-           --temp, "1.0", --top-p, "0.95"]
-    template_kwargs: {enable_thinking: true, preserve_thinking: true, tool_call_format: xml}
-    effort: null             # its chat template only thinks or not, and template_kwargs turns thinking on
   qwen-9b:
     family: qwen
     file: /ceph/grid/home/atlas/jang/local_llm/unsloth/Qwen3.5-9B-GGUF/Qwen3.5-9B-IQ4_XS.gguf
     port: 8083
     hosts: [pc10, pc11]
-    vram_mib: 6950             # measured 6.5 GB with 88k of context, and room to load
+    vram_mib: 6950             # measured 6.6 GB with 88k of context in two slots, and room to load
     fallbacks:                 # pc11's desktop takes 1.1 to 1.3 GB
       - {context: 65536, vram_mib: 6450}
-    # Qwen3.5 keeps a full attention cache in 8 of its 32 layers only, so its context is cheap.
+    # Qwen3.5 keeps a full attention cache in 8 of its 32 layers only, so its context is cheap. Two slots share
+    # it, as for qwen-27b: 54 tok/s each and 104 in all, against 65 for one alone.
     args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
-           --jinja, -ngl, "99", -c, "90112", --parallel, "1", --cache-ram, "16384", -ub, "512",
+           --jinja, -ngl, "99", -c, "90112", --parallel, "2", --kv-unified, --cache-ram, "16384", -ub, "512",
            --cache-type-k, q8_0, --cache-type-v, q8_0,
            --temp, "0.6", --top-p, "0.95", --top-k, "20", --min-p, "0.0"]
     template_kwargs: {enable_thinking: true}
     effort: null             # its chat template only thinks or not, and template_kwargs turns thinking on
   haiku:
     backend: claude
-    family: claude-haiku     # a model of its own, so the Claude models review each other
+    family: claude-haiku     # a model of its own
     id: claude-haiku-5-5
     effort: low              # its default effort when the agent sets none: low, medium, high, xhigh or max
     input_usd: 0.10          # for prompts up to 100K tokens, 0.50 beyond
@@ -95,7 +81,7 @@ models:
     cache_read_usd: 0.01
   sonnet:
     backend: claude
-    family: claude-sonnet    # a model of its own, so the Claude models review each other
+    family: claude-sonnet    # a model of its own
     id: claude-sonnet-5-5
     effort: medium
     input_usd: 2.0
@@ -103,7 +89,7 @@ models:
     cache_read_usd: 0.20
   opus:
     backend: claude
-    family: claude-opus      # a model of its own, so the Claude models review each other
+    family: claude-opus      # a model of its own
     id: claude-opus-5-5
     effort: medium
     input_usd: 4.0
@@ -111,7 +97,7 @@ models:
     cache_read_usd: 0.20
   fable:
     backend: claude
-    family: claude-fable     # a model of its own, so the Claude models review each other
+    family: claude-fable     # a model of its own
     id: claude-fable-5-1
     effort: high
     input_usd: 10.0
@@ -140,7 +126,7 @@ hosts:
 
 # The defaults of `f9-swarm run`, and the settings of every request of an agent to a local model.
 agent:
-  models: [qwen-27b, nanbeige-33b]   # tried without --model, the first with a free slot; Claude ones cost money
+  models: [qwen-27b]         # tried without --model, the first with a free slot; Claude ones cost money
   mode: read                 # none, read, write or full
   max_turns: 40              # model turns per run, the monitor shows progress against it
   max_tokens: 32768          # output tokens per model turn
@@ -238,8 +224,8 @@ swarm:
 #   prompt        what its agents are for, added to their instructions
 #
 # A task goes to the agent of its role idle the longest whose model can take it now: a local model with a free
-# slot, or a Claude model. A review never goes to a model of the family of the work it reviews, unless no agent
-# of its role has another family, as on Claude alone.
+# slot, or a Claude model. A review never goes to the agent whose work it reviews, and goes to a model of another
+# family than the work's when one of its role is free.
 roles:
   dispatcher:
     kind: dispatch
@@ -278,8 +264,8 @@ roles:
     task_tokens: 100000
     task_minutes: 10
     prompt: >-
-      You take the routine decisions off the Admin. The hub gives you only conclusions that a reviewer of
-      another model family endorsed, and whose work merges and passes the hub's check. Read the conclusion,
+      You take the routine decisions off the Admin. The hub gives you only conclusions that a reviewer, an
+      agent other than the author, endorsed, and whose work merges and passes the hub's check. Read the conclusion,
       its reviews, the check and its changes. Accept it when its claims hold against the files it cites, it
       brings no new number or result without the file it comes from, and nothing on the board contradicts it.
       Otherwise pass it to the Admin, with what needs its judgement. You never reject.

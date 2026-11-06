@@ -92,15 +92,17 @@ def test_the_hub_checks_again_when_the_deputy_accepts(team, monkeypatch):
     assert hub.board.get_post(conclusion)["verdict"] == ""
 
 
-def test_what_is_not_routine_goes_to_the_admin(config_file, tmp_path, monkeypatch):
-    # The only reviewer runs on the model family of the work: its endorsement is not enough for the deputy.
+def test_an_endorsement_of_another_agent_of_the_same_family_is_enough(config_file, tmp_path, monkeypatch):
+    # The only reviewer runs on the model family of the work: another agent, so its endorsement counts.
     roster = {"deputy": ("claude", 1), "reviewer": ("m", 1)}
     hub = make_team(config_file, tmp_path, monkeypatch, DEPUTY, roster)
-    conclusion = reviewed(hub, monkeypatch)
-    assert tasks_of(hub, "decide", conclusion) == []
-    [item] = [item for item in hub.board.inbox("admin") if item["post"] == conclusion]
-    assert item["subject"].startswith(f"reviewer-1 endorses #{conclusion}")
-    assert hub.crew.not_routine(conclusion) == "no reviewer of another model family than its author's endorsed it"
+    _, conclusion = change(hub, monkeypatch, "Make x two", "calc.py", "x = 2\ny = 1\n")
+    assert hub.checker.step()
+    assert hub.crew.not_routine(conclusion) == "no reviewer endorsed it"  # not reviewed yet
+    [review] = tasks_of(hub, "review", conclusion)
+    endorse(hub, review["id"])
+    assert hub.crew.not_routine(conclusion) == ""
+    assert len(tasks_of(hub, "decide", conclusion)) == 1
     hub.board.close()
 
 

@@ -164,7 +164,7 @@ def test_a_subforum_has_a_lead_whose_team_works_on_its_sub_goal_and_rolls_it_up(
     work = hub.add_task(lead, {"title": "Bisect the loss terms", "role": "worker", "subforum": "loss"})
     hub.crew.report(lead, {"task": planning, "outcome": "done", "body": f"Created #{work}."}, hub.post)
     hub.crew.schedule()
-    assert hub.board.get_task(work)["model"] == "m"  # not claude: a lead never leads its own family
+    assert hub.board.get_task(work)["status"] == "working"  # a worker of any model, the lead's family too
     worker = Actor(hub.board.get_task(work)["assignee"], "member")
     found = {"task": work, "outcome": "done", "title": "The focal term underflows", "body": "log(0) at epoch 3."}
     conclusion = hub.crew.report(worker, found, hub.post)["post"]

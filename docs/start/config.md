@@ -43,7 +43,7 @@ A local model runs in llama.cpp on the pcs it lists.
 | Key | Default | Meaning |
 |---|---|---|
 | `backend` | `local` | |
-| `family` | required | models of one family share blind spots, so the swarm never lets one review the other |
+| `family` | required | a review goes to an agent on a model of another family than the work's when one is free, else to any agent but the author |
 | `file` | required | the model file, as seen from the pcs |
 | `port` | required | the port of its server on each pc, bound to `127.0.0.1` |
 | `hosts` | required | the pcs that may serve it, best first |
@@ -51,23 +51,23 @@ A local model runs in llama.cpp on the pcs it lists.
 | `kind` | `chat` | `chat` or `embedding` |
 | `vram_mib` | `0` | the GPU memory its server needs free to start, loading included, so that two small servers can share a GPU. `0` means the server needs the GPU to itself |
 | `fallbacks` | `[]` | smaller contexts, each `{context, vram_mib}`, for a GPU with less free, such as one shared with a desktop or a small job: a server starts with the largest context the free memory holds, and its supervisor tries the next when it runs out of memory while loading. Needs `-c` in `args` |
-| `template_kwargs` | `{}` | sent to the chat template with every request, with `{effort}` filled in, such as `reasoning_effort` for Qwen3.8 or `enable_thinking` for Nanbeige |
-| `effort` | `null` | the model's reasoning effort, `low`, `medium` or `high`, for a template that reads one; the shipped config sets it for every model, `null` for those that have none, such as Nanbeige, whose template only switches thinking on or off |
+| `template_kwargs` | `{}` | sent to the chat template with every request, with `{effort}` filled in, such as `reasoning_effort` for Qwen3.8 or `enable_thinking` for Qwen3.5 |
+| `effort` | `null` | the model's reasoning effort, `low`, `medium` or `high`, for a template that reads one; the shipped config sets it for every model, `null` for those that have none, such as Qwen3.5, whose template only switches thinking on or off |
 
 Start each server with `--alias {name}`: a pc's server is used only when it serves the expected model,
 by its alias or by the name of its file.
 
 ```yaml
 models:
-  nanbeige-33b:
-    family: nanbeige
-    file: /ceph/grid/home/atlas/jang/local_llm/bartowski/Nanbeige_Nanbeige4.3-33B-GGUF/Nanbeige_Nanbeige4.3-33B-IQ4_XS.gguf
-    port: 8081
-    hosts: [pc17, pc18]
-    vram_mib: 24000
+  qwen-9b:
+    family: qwen
+    file: /ceph/grid/home/atlas/jang/local_llm/unsloth/Qwen3.5-9B-GGUF/Qwen3.5-9B-IQ4_XS.gguf
+    port: 8083
+    hosts: [pc10, pc11]
+    vram_mib: 6950
     args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
-           --jinja, -ngl, "99", -c, "55296", --parallel, "1"]
-    template_kwargs: {enable_thinking: true, preserve_thinking: true, tool_call_format: xml}
+           --jinja, -ngl, "99", -c, "90112"]
+    template_kwargs: {enable_thinking: true}
 ```
 
 ### Claude models
@@ -77,7 +77,7 @@ A Claude model runs as a headless Claude Code session, see [Claude models](../co
 | Key | Default | Meaning |
 |---|---|---|
 | `backend` | | `claude` |
-| `family` | required | one of its own, such as `claude-haiku`: Claude models of different sizes review each other |
+| `family` | required | one of its own, such as `claude-haiku`, so a review of Haiku's work prefers another Claude model |
 | `id` | required | the model id, such as `claude-haiku-5-5` |
 | `input_usd`, `output_usd`, `cache_read_usd` | `0` | prices in dollars per million tokens, for the cost meter |
 | `effort` | `null` | the model's default reasoning effort: `low`, `medium`, `high`, `xhigh` or `max` |
@@ -334,7 +334,7 @@ Each key is the skill's name.
 
 `local` stands for every local chat model of config.yaml, without a limit: they cost no money, and the slots
 of their servers bound the work. An entry of its own for a local model takes its place, such as
-`{model: nanbeige-33b, agents: 2}`. A model may come twice, each time at an effort of its own:
+`{model: qwen-9b, agents: 2}`. A model may come twice, each time at an effort of its own:
 `{model: haiku, effort: low, agents: 2}` and `{model: haiku, effort: high, agents: 1}`. On Claude alone
 (`start --claude-only`), the Admin hires on the Claude models only.
 

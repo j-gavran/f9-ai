@@ -409,11 +409,9 @@ class Crew:
                 count += 1
         return count
 
-    def free(self, model: str, avoid_family: str | None) -> bool:
-        """Return whether a task may start on `model` now: it is not of `avoid_family`, and has a free slot."""
+    def free(self, model: str) -> bool:
+        """Return whether a task may start on `model` now: a Claude model, or a local one with a free slot."""
         found = self.config.models[model]
-        if found.family == avoid_family:
-            return False  # models of one family do not review each other
         return isinstance(found, ClaudeModel) or self.running(model) < self.capacity(found)
 
     def idle(self, role: str) -> list[dict[str, Any]]:
@@ -424,26 +422,28 @@ class Crew:
                 found.append(actor)
         return found
 
-    def pick(self, role: str, avoid_family: str | None, busy: set[str]) -> tuple[str, str] | None:
-        """Return the agent of `role` idle the longest whose model can take a task now, and that model.
+    def pick(self, role: str, family: str | None, busy: set[str]) -> tuple[str, str] | None:
+        """Return the agent of `role` idle the longest whose model can take a task now, and that model; none of
+        `busy`, such as the agent whose work a review is about.
 
-        Every agent of the crew works, whatever its model: a local one needs a free slot, a Claude one none.
-        When no agent of the role has a model of another family, as on Claude alone, a review goes to the same
-        family rather than nowhere.
+        Every agent of the crew works, whatever its model: a local one needs a free slot, a Claude one none. A
+        task about the work of a model of `family`, such as a review, goes to an agent of another family when one
+        is free, since another model sees other mistakes, and else to any other agent of the role.
         """
-        avoid_family = self.avoided(role, avoid_family)
         last = self.board.busy_times()
 
         # A higher level first, as a reward. Then never busy, in the order of the crew, then idle the longest.
         def rank(actor: dict[str, Any]) -> tuple[int, float]:
             return -LEVELS.index(self.reputation.level(float(actor["score"]))), last.get(actor["name"], 0.0)
 
+        free = []
         for actor in sorted(self.idle(role), key=rank):
-            if actor["name"] in busy:
-                continue
-            if self.free(actor["model"], avoid_family):
+            if actor["name"] not in busy and self.free(actor["model"]):
+                free.append(actor)
+        for actor in free:
+            if family is None or self.family(actor["model"]) != family:
                 return str(actor["name"]), str(actor["model"])
-        return None
+        return (str(free[0]["name"]), str(free[0]["model"])) if free else None
 
     def fallback(self, task: dict[str, Any], role: str) -> str | None:
         """Return the role an open task for `role`, a specialist or a role the Admin made, falls back to: the role
@@ -460,24 +460,13 @@ class Crew:
             return None
         return like
 
-    def avoided(self, role: str, family: str | None) -> str | None:
-        """Return the model family that agents of `role` avoid for a task that avoids `family`: none when no agent
-        of the role has a model of another family.
-        """
-        families = set()
-        for actor in self.agents():
-            if actor["role"] == role:
-                families.add(self.config.models[actor["model"]].family)
-        return None if families <= {family} else family
-
-    def preempt(self, role: str, family: str | None, busy: set[str], ended: set[int]) -> None:
+    def preempt(self, role: str, busy: set[str], ended: set[int]) -> None:
         """End a round on the board that keeps a ready task of `role` waiting: the round of an agent of the role,
         or one on the model an idle agent of the role needs a slot of. Work and reviews come before rounds.
         """
-        avoid = self.avoided(role, family)
         wanted = set()  # the models of the idle agents of the role that may take the task
         for actor in self.idle(role):
-            if actor["name"] not in busy and self.config.models[actor["model"]].family != avoid:
+            if actor["name"] not in busy:
                 wanted.add(actor["model"])
         for task in self.board.tasks("working"):
             if task["kind"] != "discuss" or task["id"] in ended:
@@ -485,8 +474,7 @@ class Crew:
             agent = self.board.actor(task["assignee"])
             if agent is None:
                 continue
-            fits = self.config.models[agent["model"]].family != avoid and agent["name"] not in busy
-            if (agent["role"] == role and fits) or task["model"] in wanted:
+            if (agent["role"] == role and agent["name"] not in busy) or task["model"] in wanted:
                 self.cancel(task["id"], "hub", f"Round #{task['id']} ends: a task of the {role}s waits.")
                 ended.add(task["id"])
                 return
@@ -510,7 +498,7 @@ class Crew:
 
     def not_routine(self, conclusion: int) -> str:
         """Return why conclusion `conclusion` is not the deputy's to accept, or "" when it is: undisputed work of a
-        task, endorsed by a reviewer of another model family than its author's, and ready, its work merging and
+        task, endorsed by a reviewer, an agent other than its author, and ready, its work merging and
         passing the hub's check against the integration branch as it is now. The rest is the Admin's.
         """
         post = self.board.get_post(conclusion)
@@ -519,18 +507,16 @@ class Crew:
             return "it is no conclusion of a task's work"
         if post["verdict"]:
             return f"it is {post['verdict']}"
-        author = self.family(task["model"])
-        others = False
+        endorsed = False
         for reply in self.board.thread(post["thread"]):
             if reply["type"] != "review" or reply["parent"] != conclusion:
                 continue
             if reply["review"] in ("challenge", "flag"):
                 return f"{reply['author']} {reply['review']}s it in #{reply['id']}"
-            review = self.board.get_task(reply["task"]) if reply["task"] is not None else None
-            if reply["review"] == "endorse" and review is not None and self.family(review["model"]) != author:
-                others = True
-        if not others:
-            return "no reviewer of another model family than its author's endorsed it"
+            if reply["review"] == "endorse" and reply["author"] != post["author"]:
+                endorsed = True
+        if not endorsed:
+            return "no reviewer endorsed it"
         for item in self.board.inbox("admin"):
             if item["post"] == conclusion and item["stakes"] >= 3:
                 return f"an urgent item is about it: {item['subject']}"
@@ -558,14 +544,6 @@ class Crew:
         """Return the subforums of the swarm by name: their sub-goal, lead and state."""
         found: dict[str, Any] = json.loads(self.board.get("subforums") or "{}")
         return found
-
-    def family_of_lead(self, task: dict[str, Any]) -> str | None:
-        """Return the model family of the lead of the subforum of work task `task`, which its team avoids."""
-        forum = self.subforums().get(task["subforum"]) if task["kind"] == "work" and task["subforum"] else None
-        lead = self.board.actor(forum["lead"]) if forum else None
-        if lead is None or lead["model"] not in self.config.models:
-            return None
-        return self.config.models[lead["model"]].family
 
     def awaits_rollup(self, post_id: int) -> bool:
         """Return whether conclusion `post_id` belongs to an open subforum, whose lead rolls it up."""
@@ -847,7 +825,7 @@ class Crew:
             base = self.base(str(actor["role"]))
             if base is None or base.kind != "work" or actor["task"] is not None:
                 continue
-            if actor["status"] not in ("active", "probation") or not self.free(actor["model"], None):
+            if actor["status"] not in ("active", "probation") or not self.free(actor["model"]):
                 continue
             if ready.get(actor["role"], 0):
                 ready[actor["role"]] -= 1  # it takes one at the next round
@@ -910,7 +888,7 @@ class Crew:
                 continue
             waiting[role] = waiting.get(role, 0) + 1
         for role in list(waiting):
-            able = sum(1 for actor in self.idle(role) if self.free(actor["model"], None))
+            able = sum(1 for actor in self.idle(role) if self.free(actor["model"]))
             if waiting[role] <= able:
                 del waiting[role]
             else:
@@ -1021,7 +999,7 @@ class Crew:
                 and working >= self.settings.narrow_workers
             ):
                 continue  # the narrow phase runs few work tasks, while the swarm converges and reviews
-            family = self.family_of_author(task) or self.family_of_lead(task)
+            family = self.family_of_author(task)  # a review goes to another family when it can
             choice = None
             if task["status"] == "assigned":
                 actor = self.board.actor(task["assignee"])
@@ -1030,7 +1008,7 @@ class Crew:
                     and actor["status"] in ("active", "probation")
                     and actor["task"] is None
                     and actor["name"] not in busy
-                    and self.free(actor["model"], family)
+                    and self.free(actor["model"])
                 ):
                     choice = (str(actor["name"]), str(actor["model"]))
                 elif actor is not None and actor["task"] is not None and task["kind"] != "discuss":
@@ -1038,16 +1016,16 @@ class Crew:
                     if current is not None and current["kind"] == "discuss" and current["status"] == "working":
                         self.cancel(current["id"], "hub", f"Round #{current['id']} ends: task #{task['id']} waits.")
             else:
-                choice = self.pick(role, family, busy | self.asker(task))
+                choice = self.pick(role, family, busy | self.excluded(task))
                 like = self.fallback(task, role) if choice is None else None
                 if like is not None:
-                    choice = self.pick(like, family, busy | self.asker(task))
+                    choice = self.pick(like, family, busy | self.excluded(task))
                     if choice is not None:
                         minutes = (time.time() - task["updated"]) / 60
                         why = f"Task #{task['id']} waited {minutes:.0f} minutes for a {role}: {choice[0]}, a {like}, takes it."
                         self.board.log("fallback", "hub", choice[0], why)
                 if choice is None and task["kind"] != "discuss":
-                    self.preempt(role, family, busy | self.asker(task), ended)
+                    self.preempt(role, busy | self.excluded(task), ended)
             if choice is None:
                 continue
             agent, model = choice
@@ -1068,10 +1046,20 @@ class Crew:
                 return False
         return True
 
-    def asker(self, task: dict[str, Any]) -> set[str]:
-        """Return the agent that asked the question of answer task `task`, which does not answer it itself."""
-        question = self.board.get_post(task["post"]) if task["kind"] == "answer" and task["post"] else None
-        return {str(question["author"])} if question is not None else set()
+    def excluded(self, task: dict[str, Any]) -> set[str]:
+        """Return the agents that may not take `task`: the one that asked the question an answer is for, the one
+        whose conclusion a review, a second opinion or a decision is about, and for a second opinion, the
+        reviewers of that conclusion. Any other agent may, of whatever model.
+        """
+        post = self.board.get_post(task["post"]) if task["post"] else None
+        if post is None or task["kind"] not in ("answer", "review", "opinion", "decide"):
+            return set()
+        names = {str(post["author"])}
+        if task["kind"] == "opinion":
+            for reply in self.board.thread(post["thread"]):
+                if reply["type"] == "review" and reply["parent"] == post["id"]:
+                    names.add(str(reply["author"]))
+        return names
 
     def start(self, task: dict[str, Any], agent: str, model: str) -> None:
         """Start the process of `agent` on `task` with `model`."""

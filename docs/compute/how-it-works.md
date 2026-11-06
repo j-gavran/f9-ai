@@ -52,8 +52,8 @@ tools run here, on local files               binary and models read from /ceph
 ## The agent loop
 
 - Each model turn is one streamed chat request with the tools of the run's mode.
-- The context of a run is the context of one server slot, read from the server. Every server has one
-  slot, so a run gets the server's whole context.
+- The context of a run is the context of one server slot, read from the server. The slots of a server
+  share its context (`--kv-unified`), so a run may use all of it while the other slots' runs are small.
 - Past `compact_at` of it, the model writes handoff notes: what it did, the facts it still needs, the files
   it changed and what is left. The tool output behind them is dropped, and the run goes on from the notes,
   up to `max_compactions` times. A context full again after that ends the run with its report, as `full`.

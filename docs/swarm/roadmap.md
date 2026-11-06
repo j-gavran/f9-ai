@@ -30,7 +30,8 @@ Live swarms then showed where the Admin spent its time, and the swarm took that 
 
 - **One user at a time.** A swarm takes every GPU in its layout, so only one swarm runs at a time. While
   it runs, other people's runs are refused, and the GPUs go back to everyone when it pauses or stops.
-- **pc12 is a worker host too.** The swarm's Qwen workers run on pc12, pc13, pc14 and pc16.
+- **Every 24 GB pc serves Qwen3.8-27B.** pc12, pc13, pc14, pc16, pc17 and pc18 serve it, for the work, the
+  reviews and the staff; pc17 and pc18 served Nanbeige4.3-33B until then. pc10 and pc11 serve Qwen3.5-9B.
 - **Stateless agents and Admin.** Every task starts a fresh agent instance, and every Admin wake starts a
   fresh Claude session from a fixed-size briefing, so no cost grows with the age of the swarm.
 - **Haiku as single-shot calls.** The hub assembles each case for Haiku itself, so several cases share

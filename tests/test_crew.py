@@ -222,7 +222,7 @@ def finish(hub, task_id, outcome="done", **fields):
     return hub.crew.report(actor, data, hub.post)
 
 
-def test_a_conclusion_is_reviewed_by_another_model_family(swarm):
+def test_a_conclusion_is_reviewed_by_another_family_first_then_by_any_other_agent(swarm):
     task = add_task(swarm, "Find where the loss becomes NaN")
     swarm.crew.schedule()
     report = finish(swarm, task)
@@ -232,13 +232,34 @@ def test_a_conclusion_is_reviewed_by_another_model_family(swarm):
     review = [entry for entry in swarm.board.tasks() if entry["kind"] == "review"]
     assert [(entry["role"], entry["post"]) for entry in review] == [("reviewer", conclusion["id"])]
     assert swarm.crew.schedule() == [review[0]["id"]]
-    assert swarm.board.get_task(review[0]["id"])["model"] == "small"  # not m, the family of the author
-    # A second review must wait for small: m is free, but of the author's family.
+    assert swarm.board.get_task(review[0]["id"])["model"] == "small"  # another family than the author's, m
+    # small is busy: a second review goes to a reviewer of the author's family rather than wait.
     other = add_task(swarm, "Second finding")
     swarm.crew.schedule()
     finish(swarm, other, title="Second")
     swarm.crew.hire("admin", "reviewer", "m")
-    assert swarm.crew.schedule() == []
+    [second] = swarm.crew.schedule()
+    assert swarm.board.get_task(second)["assignee"] == "reviewer-2"
+    # With a reviewer of each family idle, the review of m's work goes to the other family, though the one of
+    # m is idle the longest, which would come first otherwise.
+    for task_id, agent in ((second, "reviewer-2"), (review[0]["id"], "reviewer-1")):
+        swarm.board.update_task(task_id, status="done")
+        swarm.board.set_task(agent, None)
+    assert swarm.crew.pick("reviewer", None, set()) == ("reviewer-2", "m")
+    assert swarm.crew.pick("reviewer", "f", set()) == ("reviewer-1", "small")
+    assert swarm.crew.pick("reviewer", "f", {"reviewer-1"}) == ("reviewer-2", "m")  # else one of the same family
+
+
+def test_no_agent_reviews_its_own_work(config_file, tmp_path, monkeypatch):
+    hub = make_swarm(config_file, tmp_path, monkeypatch, ROLES, {"reviewer": ("m", 2)})
+    author = Actor("reviewer-1", "member")
+    conclusion = hub.post(author, {"type": "conclusion", "title": "The loss is clamped"})
+    hub.crew.ask_review({"priority": 2}, conclusion)
+    with hub.board._write() as db:  # reviewer-1 is idle the longest: it would come first
+        db.execute("UPDATE actors SET created = 0 WHERE name = 'reviewer-1'")
+    [review] = hub.crew.schedule()
+    assert hub.board.get_task(review)["assignee"] == "reviewer-2"
+    hub.board.close()
 
 
 def test_reviews_endorse_challenge_or_flag(swarm):

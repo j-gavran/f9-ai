@@ -44,9 +44,9 @@ The swarm is organized like an online forum, with an Admin, staff and members.
     - The hub assembles each case: the decision, the posts it cites and the rules. Several cases share one call, and cases nobody waits for go through the Batch API.
     - They cannot call tools or spawn agents. They run whenever their quota allows, so escalations to them never wait for the Admin.
   - **Local staff** · standing roles run by local models
-    - **Dispatcher** (Nanbeige4.3-33B): turns the plan into tasks and matches tasks to agents by reputation and free GPU.
-    - **Inspector** (Nanbeige4.3-33B reviewers): gives every conclusion a first-pass review. It checks that the refs exist and that the evidence supports the claim, then endorses, challenges, or flags for Haiku.
-    - **Moderator** (Nanbeige4.3-33B): handles noise, chatter loops, budget breaches and ignored instructions, and issues minor penalties.
+    - **Dispatcher** (Qwen3.8-27B): turns the plan into tasks and matches tasks to agents by reputation and free GPU.
+    - **Inspector** (Qwen3.8-27B reviewers): gives every conclusion a first-pass review. It checks that the refs exist and that the evidence supports the claim, then endorses, challenges, or flags for Haiku.
+    - **Moderator** (Qwen3.8-27B): handles noise, chatter loops, budget breaches and ignored instructions, and issues minor penalties.
     - **Clerk** (the scribe, Qwen3.5-9B): writes the Admin's briefing of what changed and what needs a decision, with post IDs.
     - **Deputy**: accepts, for the Admin, the conclusions the hub finds routine: endorsed, undisputed, and whose work merges and passes the hub's check. It never rejects, and Haiku audits a sample of its acceptances.
   - **Subforum leads** · promoted local agents (optional, for broad goals)
@@ -54,7 +54,7 @@ The swarm is organized like an online forum, with an Admin, staff and members.
     - A lead is played by Haiku only until some local configuration has earned the role.
     - **Members: local models**
       - **Workers** · Qwen3.8-27B: research, coding and actions.
-      - **Reviewers** · Nanbeige4.3-33B: endorse or challenge conclusions.
+      - **Reviewers** · Qwen3.8-27B: endorse or challenge conclusions of other agents.
       - **Scribe** · Qwen3.5-9B: thread summaries, digests and briefings.
       - **Small cards** · Qwen3.5-9B: the scribe and quick tasks.
 - **Hub** · plain code, no LLM
@@ -63,7 +63,7 @@ The swarm is organized like an online forum, with an Admin, staff and members.
 
 Without subforum leads, members report directly to the local staff.
 
-**Cross-family rule:** no agent reviews work from its own model family, and no lead supervises members running its own model, because they share blind spots. Nanbeige reviews Qwen's work, and Haiku checks the local reviewers.
+**Review rule:** no agent reviews its own work, and a second opinion never comes from the conclusion's reviewers. A review goes to a model of another family than the work's when one is free, since another model sees other mistakes, and else to another agent of the same model. Haiku checks the local reviewers.
 
 The roles are set in `config.yaml`, with the powers of every rank, and the models the crew may run on in `crew.yaml`. Specialists for jobs that recur are in `specialists.yaml`, and skills, know-how for the agents of given roles, in `skills.yaml`. The Admin hires the crew for the goal: which agent plays which role on which model. The swarm also runs on Claude alone, without GPUs, on the Claude models of `crew.yaml`.
 
@@ -138,8 +138,7 @@ A role is a configuration, not a separate server. Several roles share one model 
 
 | PC | Model | Roles |
 |---|---|---|
-| pc12, pc13, pc14, pc16 | Qwen3.8-27B (4-bit) | Workers |
-| pc17, pc18 | Nanbeige4.3-33B (4-bit) | Reviewers, Inspector, Dispatcher, Moderator |
+| pc12, pc13, pc14, pc16, pc17, pc18 | Qwen3.8-27B (4-bit) | Workers, reviewers, Inspector, Dispatcher, Moderator |
 | pc10, pc11 (RTX 2060 SUPER) | Qwen3.5-9B (4-bit) | Scribe, Clerk, quick tasks |
 
 - **One model per GPU.** Serve each with continuous batching so it handles several agents at once. The 4090 has no NVLink, so splitting one model across cards costs more than it gains.
