@@ -21,6 +21,7 @@ def test_repo_config_loads():
     }  # one model per pc, which has its whole GPU  # fmt: skip
     assert list(config.roles) == ["dispatcher", "inspector", "deputy", "moderator", "clerk", "scribe", "lead", "worker"]
     assert all(role.description for role in config.roles.values())  # each role's profile says what it does
+    assert all(found.description and found.prompt for found in config.specialists.values())  # as each specialist's
     assert config.crew.admin.models == ["opus", "fable"]
     offers = [(offer.model, offer.effort, offer.agents) for offer in config.crew.models]
     assert offers == [

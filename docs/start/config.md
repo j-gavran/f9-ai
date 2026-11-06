@@ -276,10 +276,11 @@ Each entry of `models` is `local`, the name of a model, or:
 
 ## The specialists file
 
-Specialists are roles for jobs that recur, which the Admin hires by name when the goal needs one. Each says
-what its agents can do, in the third person: the Admin reads it to pick them, its agents read it as their job,
-and it is their [profile](../swarm/members.md#profiles), which the other agents read to know whom to ask, tag or
-message. And the models it may run on. The Admin still makes up roles of its own for jobs no specialist knows.
+Specialists are roles for jobs that recur, which the Admin hires by name when the goal needs one. Each has, as a
+role of the config does, a description and a prompt: the description says what its agents do, in the third
+person, for the Admin to pick them and as their [profile](../swarm/members.md#profiles), which the other agents
+read to know whom to ask, tag or message; the prompt tells its agents what they are for. And the models it may
+run on. The Admin still makes up roles of its own for jobs no specialist knows.
 
 ```yaml
 # specialists.yaml
@@ -287,6 +288,11 @@ physicist:
   description: >-
     Checks physics code and results: units and normalizations, cross sections and luminosity, kinematics,
     detector effects, and the statistics of fits and limits. Says what is wrong and why, with the numbers.
+  prompt: >-
+    You check physics code and results: units and normalizations, cross sections and luminosity, kinematics,
+    detector effects, and the statistics of fits and limits. Read the code and the numbers it produces, and
+    compare each with what the physics expects. Say what is wrong and why, with the numbers: the value, the file
+    and line it comes from, and what it should be.
   models: [opus, local]
 tester:
   description: >-
@@ -299,7 +305,8 @@ their role. It must differ from the roles of the config.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `description` | required | what its agents can do, in a sentence or two: the Admin's listing shows it, it goes into the agents' instructions, and it is their profile, which the other agents read |
+| `description` | required | what its agents do, in a sentence or two, in the third person: the Admin's listing shows it, and it is their profile, which the other agents read |
+| `prompt` | the description | what its agents are for, added to the prompt of the role it is like, in their instructions |
 | `models` | required | the models it may be hired on: models of `models`, or `local` for every local chat model. The crew file still caps the agents on each model, so the Admin hires a specialist on the models both allow |
 | `like` | `worker` | the role of the config whose kind of tasks, tools and budgets it has: `inspector`, say, for a specialist that reviews |
 

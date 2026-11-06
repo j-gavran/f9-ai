@@ -1,7 +1,9 @@
 # The specialists of a swarm: roles for jobs that recur, which the Admin hires by name when the goal needs one.
-# Each says what its agents can do, in the third person: the Admin reads it to pick them, its agents read it as
-# their job, and it is their profile, which the other agents read to know whom to ask, tag with @name or message.
-# And the models it may run on: models of config.yaml, or `local` for every local chat model. The crew file still caps the
+# Each has, as a role of config.yaml does, a description and a prompt. The description says what its agents do, in
+# the third person: the Admin reads it to pick them, and it is their profile, which the other agents read to know
+# whom to ask, tag with @name or message. The prompt tells its agents what they are for, added to the prompt of
+# the role they are like (default: the description). And the models it may run on: models of config.yaml, or
+# `local` for every local chat model. The crew file still caps the
 # agents on each model. A specialist works like a role of config.yaml, `like` (default worker), with its kind of
 # tasks, tools and budgets. The Admin may still make up specialists of its own. `f9-swarm start` takes this file,
 # or the one you pass with `--specialists`, and the swarm keeps a copy.
@@ -10,15 +12,27 @@ physicist:
   description: >-
     Checks physics code and results: units and normalizations, cross sections and luminosity, kinematics,
     detector effects, and the statistics of fits and limits. Says what is wrong and why, with the numbers.
+  prompt: >-
+    You check physics code and results: units and normalizations, cross sections and luminosity, kinematics,
+    detector effects, and the statistics of fits and limits. Read the code and the numbers it produces, and
+    compare each with what the physics expects. Say what is wrong and why, with the numbers: the value, the file
+    and line it comes from, and what it should be.
   models: [opus, local]
 
 ml-engineer:
   description: >-
     Builds and debugs machine learning code in PyTorch: data loading, models, losses, training loops, numerical
     stability, mixed precision and GPU memory.
+  prompt: >-
+    You build and debug machine learning code in PyTorch: data loading, models, losses, training loops, numerical
+    stability, mixed precision and GPU memory. Reproduce a problem with a small run before you change the code,
+    change one thing at a time, and show the run that confirms the fix.
   models: [local, opus]
 
 tester:
   description: >-
     Writes small tests that reproduce a bug before it is fixed, and tests the edge cases a change touches.
+  prompt: >-
+    You write small tests: one that reproduces a bug before it is fixed, and tests for the edge cases a change
+    touches. Each test checks one thing, and fails for the right reason before the fix; run it and show the output.
   models: [local]

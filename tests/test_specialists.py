@@ -20,7 +20,11 @@ from f9_swarm.swarm.roles import spec_of
 from f9_swarm.swarm.tools import SwarmTools
 
 SPECIALISTS = {
-    "numerics": {"description": "Knows floating point: traces where a loss turns NaN.", "models": ["claude"]},
+    "numerics": {
+        "description": "Knows floating point: traces where a loss turns NaN.",
+        "prompt": "You trace where a loss turns NaN, step by step through its floating point.",
+        "models": ["claude"],
+    },
     "auditor": {"description": "Audits the numbers of a conclusion.", "like": "reviewer", "models": ["small", "m"]},
 }
 SKILLS = {
@@ -47,10 +51,13 @@ def test_the_admin_hires_a_specialist_by_name_on_its_models(hub):
     assert hub.crew.hire("admin", "numerics", "claude") == ["numerics-1"]
     spec = hub.crew.spec_of("numerics-1")
     assert (spec.role, spec.kind, spec.mode) == ("numerics", "work", "read")  # like a worker, by default
-    assert spec.prompt.endswith("Knows floating point: traces where a loss turns NaN.")
+    assert spec.prompt.endswith("You trace where a loss turns NaN, step by step through its floating point.")
     assert hub.crew.made_roles() == {}  # a specialist is no role the Admin made
     assert hub.crew.hire("admin", "auditor", "small") == ["auditor-1"]
     assert hub.crew.spec_of("auditor-1").kind == "review"
+    assert hub.crew.spec_of("auditor-1").prompt.endswith(
+        "Audits the numbers of a conclusion."
+    )  # no prompt: the description
     special = add_task(hub, "Trace the NaN", role="numerics")
     general = add_task(hub, "General work")
     hub.crew.schedule()
