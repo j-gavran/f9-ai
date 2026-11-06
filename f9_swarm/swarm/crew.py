@@ -28,6 +28,7 @@ from f9_swarm.swarm.roles import NAME, RESERVED, CrewAgent, CrewModel, Role, slo
 LOOP_WARN = 3  # the same tool call this many times in a row earns a warning
 LOOP_STOP = 5  # and this many ends the task
 SUMMARY_EVERY = 3  # new posts in a thread before the scribe summarizes it again
+ABOUT_CHARS = 160  # of what a role does, in the list of the crew in a digest
 SUMMARY_MIN = 6  # posts a thread has before it gets a summary: a shorter one is quicker to read than to summarize
 DIGEST_CHARS = 8000  # about 2000 tokens
 WORD = re.compile(r"[A-Za-z0-9_]{4,}")
@@ -140,6 +141,39 @@ class Crew:
         for actor in self.board.actors():
             if actor["spec"] and actor["status"] != "retired":
                 found.append(actor)
+        return found
+
+    def about(self, actor: dict[str, Any]) -> str:
+        """Return what agent `actor` does, for its profile: the description of its role of the config, else the
+        first sentence of the role's prompt; for a specialist or a role the Admin made, the prompt it was hired
+        with, which is the specialist's description or the Admin's prompt.
+        """
+        role = str(actor["role"])
+        if role in self.config.roles:
+            found = self.config.roles[role]
+            if found.description:
+                return found.description
+            prompt = " ".join(found.prompt.split())
+            return prompt.split(". ")[0].rstrip(".") + "." if prompt else ""
+        return " ".join(str(actor["prompt"] or "").split())
+
+    def profiles(self, name: str | None = None) -> list[dict[str, Any]]:
+        """Return the profiles of the crew, or of agent `name`: its role, what it does, its model, its skills and the
+        task it works on now; never its score, which the agents do not see.
+        """
+        found = []
+        for actor in self.agents():
+            if name is not None and actor["name"] != name:
+                continue
+            task = self.board.get_task(int(actor["task"])) if actor["task"] else None
+            found.append(
+                {
+                    "name": actor["name"], "role": actor["role"], "rank": actor["rank"], "model": actor["model"],
+                    "effort": actor["effort"], "skills": actor["skills"], "status": actor["status"],
+                    "about": self.about(actor),
+                    "task": None if task is None else {"id": task["id"], "title": task["title"], "kind": task["kind"]},
+                }
+            )  # fmt: skip
         return found
 
     def made_roles(self) -> dict[str, tuple[str, str]]:
@@ -329,7 +363,8 @@ class Crew:
         if roles:
             lines.append("Roles you may hire, with the kind of tasks they take and their tools:")
             for role in self.config.roles.values():
-                about = f": {' '.join(role.prompt.split())}" if role.prompt else ""
+                said = role.description or " ".join(role.prompt.split())
+                about = f": {said}" if said else ""
                 lines.append(f"- {role.name} ({role.kind}, {role.mode} tools, {role.rank}){about}")
             for name, (like, prompt) in self.made_roles().items():
                 lines.append(f"- {name} (made like {like}): {' '.join(prompt.split())}")
@@ -1875,6 +1910,20 @@ class Crew:
             sections.append(
                 "Tasks others are working on now: do not duplicate them, and message their agent when your work "
                 "touches theirs:\n" + "\n".join(others[:8])
+            )
+        by_role: dict[str, list[str]] = {}  # who is who, by role, the agent's own included
+        abouts: dict[str, str] = {}
+        for agent in self.agents():
+            by_role.setdefault(str(agent["role"]), []).append(str(agent["name"]))
+            abouts.setdefault(str(agent["role"]), self.about(agent))
+        if by_role:
+            crew = []
+            for role, names in by_role.items():
+                said = abouts[role] if len(abouts[role]) <= ABOUT_CHARS else abouts[role][: ABOUT_CHARS - 3] + "..."
+                crew.append(f"- {role} ({', '.join(names)}): {said}")
+            sections.append(
+                "The crew, by role; read a profile with the profiles tool, and tag an agent with @name or message "
+                "it when it should know or can help:\n" + "\n".join(crew)
             )
         if task["kind"] in PLANNING_KINDS:
             # A planner creates tasks: it must see those that wait to start, or it makes them again.

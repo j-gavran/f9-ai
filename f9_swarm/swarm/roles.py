@@ -35,9 +35,11 @@ class Role:
     task_tokens: int = 300_000  # tokens a task may process or generate, cache hits excluded
     task_minutes: float = 30.0
     prompt: str = ""  # what its agents are for, added to their instructions
+    description: str = ""  # what its agents do, in a sentence or two, for the profiles the other agents read
 
     def __post_init__(self) -> None:
         self.name = str(self.name)
+        self.description = " ".join(str(self.description).split())
         self.kind = str(self.kind)
         self.rank = str(self.rank)
         self.mode = str(self.mode)

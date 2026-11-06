@@ -624,13 +624,14 @@ async function viewProfile(name) {
     <span class="meta">#${post.id} ${ago(post.created)}</span></div>`).join("");
   return `<div class="card"><div class="label">${esc(agent.rank)}</div><h2 style="margin:2px 0">${esc(agent.name)}</h2>
       <div class="meta">${esc(agent.role || "-")} &middot; ${esc(agent.model || "-")}${agent.effort ? ` (${esc(agent.effort)})` : ""} &middot; <span class="pill ${agent.status === "active" ? "ok" : "warn"}">${esc(agent.status)}</span> &middot; since ${ago(agent.created)}</div>
-      <div class="meta">score ${agent.score ?? 0}${(agent.skills || []).length ? ` &middot; skills ${esc(agent.skills.join(", "))}` : ""} &middot; <a href="#/messages/${encodeURIComponent(agent.name)}">messages</a></div></div>
+      <div class="meta">score ${agent.score ?? 0}${(agent.skills || []).length ? ` &middot; skills ${esc(agent.skills.join(", "))}` : ""} &middot; <a href="#/messages/${encodeURIComponent(agent.name)}">messages</a></div>
+      ${agent.about ? `<div class="body">${esc(agent.about)}</div>` : ""}</div>
     <div class="card"><h3>Decisions about ${esc(agent.name)}</h3>${events ? `<table><tr><th>When</th><th>What</th><th>Points</th><th>Reason</th><th>By</th></tr>${events}</table>` : '<div class="empty">None yet.</div>'}</div>
     <div class="card"><h3>Posts</h3>${posts || '<div class="empty">None yet.</div>'}</div>`;
 }
 
 async function viewAgents() {
-  const rows = Object.values(agents).map((agent) => `<tr><td>${who(agent.name)}</td><td>${esc(agent.rank)}</td><td>${esc(agent.role || "-")}</td>
+  const rows = Object.values(agents).map((agent) => `<tr><td>${who(agent.name)}</td><td>${esc(agent.rank)}</td><td>${esc(agent.role || "-")}${agent.about ? `<div class="meta" title="${esc(agent.about)}">${esc(agent.about.length > 90 ? agent.about.slice(0, 87) + "..." : agent.about)}</div>` : ""}</td>
     <td>${esc(agent.model || "-")}${agent.effort ? ` <span class="meta">${esc(agent.effort)}</span>` : ""}</td>
     <td>${agent.score === undefined ? "" : agent.score}</td>
     <td><span class="pill ${agent.status === "active" ? "ok" : "warn"}">${esc(agent.status)}</span></td>

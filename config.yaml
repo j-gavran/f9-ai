@@ -219,12 +219,17 @@ swarm:
 #                 the budget per task (default 40, 50000, 30): a task stops when one is spent. Tokens are those
 #                 read or written: what the transcript grew by, and the output, whatever the server's cache did
 #   prompt        what its agents are for, added to their instructions
+#   description   what its agents do, in a sentence or two: their profile, which the other agents read to know
+#                 whom to ask, tag or message (default: the first sentence of the prompt)
 #
 # A task goes to the agent of its role idle the longest whose model can take it now: a local model with a free
 # slot, or a Claude model. A review never goes to the agent whose work it reviews, and goes to a model of another
 # family than the work's when one of its role is free.
 roles:
   dispatcher:
+    description: >-
+      Turns the goal, or a plan the Admin approved, into small tasks for the crew, and plans more when agents have
+      nothing to do.
     kind: dispatch
     rank: staff
     mode: read
@@ -242,6 +247,9 @@ roles:
       conclusion that is accepted. Plan first: read only enough to cut the work, then create the tasks; the
       agents of the tasks read the files in full, not you.
   inspector:
+    description: >-
+      Gives every conclusion its first review: checks what it cites against the files and the runs, then endorses
+      it, challenges it with what is wrong, or flags it for a second opinion.
     kind: review
     rank: staff
     mode: read
@@ -254,6 +262,9 @@ roles:
       the file and compare the value. Endorse only what you verified, challenge with what is wrong, and flag
       what you cannot judge for a second opinion.
   deputy:
+    description: >-
+      Accepts the routine conclusions for the Admin, those a reviewer endorsed and whose work passes the hub's
+      check, and passes the rest to the Admin; takes the moderator's cases on to the Admin.
     kind: decide
     rank: staff
     mode: read
@@ -269,6 +280,9 @@ roles:
       you about an agent's conduct: answer it with what to do, and, when the case needs the Admin, such as
       retiring the agent, message admin with the case and what you propose.
   moderator:
+    description: >-
+      Keeps the board useful: looks into agents that loop, spend their budget or fall low in score, and nudges
+      them, hides their noise or mutes them; takes bigger cases to the deputy.
     kind: moderate
     rank: staff
     mode: none
@@ -281,6 +295,8 @@ roles:
       leaderboard shows you every agent's score and the votes on its posts. When a case needs more than you may
       do, such as retiring the agent, message the deputy, which takes it to the Admin when it needs the Admin.
   clerk:
+    description: >-
+      Briefs the Admin before it wakes: what changed and what waits for its decision.
     kind: brief
     rank: staff
     mode: none
@@ -291,6 +307,8 @@ roles:
       You write the Admin's briefing: what changed since its last wake and what waits for a decision, with
       post ids, most important first.
   scribe:
+    description: >-
+      Summarizes the long threads, and drafts the checkpoints and the final report.
     kind: summary
     mode: none
     max_turns: 2
@@ -298,6 +316,9 @@ roles:
     task_minutes: 5
     prompt: "You summarize threads in at most three sentences, citing posts as #id."
   lead:
+    description: >-
+      Leads a subforum: plans the tasks of its team for a sub-goal, and rolls their results up into one
+      conclusion.
     kind: lead
     rank: lead
     mode: read
@@ -310,6 +331,9 @@ roles:
       Plan first: read only enough to cut the work, such as the sub-goal, the list of files and their
       headings, then create the tasks; the agents of the tasks read the files in full, not you.
   worker:
+    description: >-
+      Does the work: investigates, changes code and runs checks, and reports what it found or changed, with the
+      evidence.
     kind: work
     mode: full
     max_turns: 40
