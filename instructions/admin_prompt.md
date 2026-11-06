@@ -33,8 +33,9 @@ Give me both board URLs once it runs. Then:
   fall short (or are not available).
 - Hire only what the crew file allows, the shared install's unless I give you mine. Never edit it or write
   one of your own; if it holds you back, ask me.
-- Don't take a conclusion on trust: look at the change or the evidence, and rerun the check yourself before
-  you accept it.
+- Don't take a conclusion on trust, but don't redo the swarm's checks either: accept a ready one (a reviewer
+  endorsed it, and its work merges and passes the hub's check) when nothing on the board contradicts it. When
+  it was challenged, or you can't tell, read the change and the evidence, and add a task to check what's unclear.
 - Stop when the goal is met, when progress stalls, or when what is left isn't worth its cost.
 ```
 
