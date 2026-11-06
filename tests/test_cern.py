@@ -160,8 +160,8 @@ def test_a_cern_model_and_the_cern_section_come_from_the_config(config_file, tmp
     assert config.cern.proxy == ""  # none, on CERN's network
     assert load_config(config_file()).cern == CernConfig()  # the defaults, without a cern section
     shipped = load_config(DEFAULT_PATH)
-    cern = [model for model in shipped.models.values() if isinstance(model, CernModel)]
-    assert len(cern) >= 4 and shipped.cern.proxy == "tunnel"
+    cern = [model.name for model in shipped.models.values() if isinstance(model, CernModel)]
+    assert cern == ["cern-glm-5.3-flash", "cern-qwen3.8-27b", "cern-gemma-4-12b"] and shipped.cern.proxy == "tunnel"
 
 
 @pytest.mark.parametrize(
