@@ -48,9 +48,6 @@ class SwarmConfig:
     admin_wait_minutes: float = 20.0  # an item waits this long, so that one wake handles several
     admin_wakes_per_hour: int = 4
     admin_items: int = 10  # inbox items in the Admin's briefing, most important first; the rest wait
-    helper_per_hour: int = 20  # cases the helpers answer at most in an hour; the rest wait, by stakes
-    helper_batch: int = 5  # cases in one call of the helpers
-    helper_wait_minutes: float = 30.0  # a case no helper answered within this long goes to the Admin as it is
     stall_hours: float = 2.0  # without a conclusion accepted for this long, the Admin decides: stop or continue
     narrow_workers: int = 1  # work tasks at once in the narrow phase, while the swarm converges and reviews
     checkpoint_hours: float = 4.0  # the scribe writes a checkpoint after this long
@@ -82,11 +79,10 @@ class SwarmConfig:
         self.admin_wait_minutes = float(self.admin_wait_minutes)
         self.admin_wakes_per_hour = int(self.admin_wakes_per_hour)
         self.admin_items = int(self.admin_items)
-        for name in ("helper_per_hour", "helper_batch", "narrow_workers"):
+        for name in ("narrow_workers",):
             setattr(self, name, int(getattr(self, name)))
             if getattr(self, name) < 1:
                 raise ValueError(f"swarm.{name} must be at least 1, got {getattr(self, name)}.")
-        self.helper_wait_minutes = float(self.helper_wait_minutes)
         self.checkpoint_hours = float(self.checkpoint_hours)
         self.checkpoint_posts = int(self.checkpoint_posts)
         if self.checkpoint_hours <= 0 or self.checkpoint_posts < 1:
@@ -108,8 +104,8 @@ class SwarmConfig:
                 "swarm.dispatch_minutes must be positive, and idle_minutes 0, which turns it off, or more."
             )
         self.stall_hours = float(self.stall_hours)
-        if self.helper_wait_minutes <= 0 or self.stall_hours <= 0:
-            raise ValueError("swarm.helper_wait_minutes and swarm.stall_hours must be positive.")
+        if self.stall_hours <= 0:
+            raise ValueError("swarm.stall_hours must be positive.")
         if self.admin_wait_minutes < 0 or self.admin_wakes_per_hour < 1 or self.admin_items < 1:
             raise ValueError(
                 "swarm.admin_wakes_per_hour and admin_items must be positive, admin_wait_minutes not negative."

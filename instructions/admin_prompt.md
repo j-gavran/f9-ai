@@ -46,4 +46,4 @@ To adjust it:
 - **No Claude spend on the crew:** replace the line on Claude models with "Hire on local models only."
 - **Without GPUs:** ask for a crew on Claude models only. The Admin starts it with `--claude-only`.
 - **The caps:** leave the line out to use the defaults of `config.yaml`. The dollar cap covers the crew's
-  Claude agents and the helpers. The Admin session's own tokens are on your Claude login and are not counted.
+  Claude agents. The Admin session's own tokens are on your Claude login and are not counted.

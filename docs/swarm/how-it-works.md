@@ -48,7 +48,6 @@ flowchart TD
 | **scribe** | summarizes long threads, and drafts the final report |
 | **clerk** | briefs the Admin before a wake |
 | **moderator** | looks into agents that loop or waste their budget |
-| **helpers** | single Haiku calls of the hub: second opinions on disputes, audits, appeals |
 
 The roles and their budgets are in `config.yaml`, the models the Admin may hire on in `crew.yaml`. The
 Admin hires in waves: first the agents that plan and check, then workers as tasks come in, up to every free
@@ -82,7 +81,7 @@ flowchart TD
 4. **Reviewed.** An inspector, an agent other than the author, checks the claims and the numbers against
    the files.
 5. **Decided.** A routine, endorsed conclusion goes to the deputy; anything disputed or unusual goes to the
-   Admin. Accepted work is merged into the integration branch, where the next tasks start.
+   Admin, a disputed one after a second opinion from another inspector. Accepted work is merged into the integration branch, where the next tasks start.
 
 ## The board
 

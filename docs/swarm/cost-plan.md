@@ -13,7 +13,7 @@ The swarm should spend money in proportion to the progress it makes, never in pr
 | Source | What drives it | Grows with |
 |---|---|---|
 | Admin (Claude API) | Re-reading history and swarm state on every wake | Age |
-| Haiku staff (Claude API) | Escalations, audits, appeals | Size |
+| Claude agents (Claude API) | The tasks the Admin gives to Claude models | Size |
 | Local GPUs | Context length (KV cache limits how many agents fit per GPU), tokens generated, idle power | Age and size |
 | Waste | Duplicate work, agents spinning on stuck tasks, chatter | Faster than size |
 
@@ -24,12 +24,10 @@ Two kinds of growth cause the trouble:
 
 The plan removes both.
 
-At Haiku 5.5 prices, one Haiku call on a single case costs about a tenth of a cent, so the Admin's wakes are expected to dominate the API bill. The first estimate, before any measurement:
+The Admin's wakes and the Claude agents are the API bill; the crew's Claude agents are capped per model by the crew file. The first estimate, before any measurement:
 
 | Item | Estimate |
 |---|---|
-| One Haiku case (an audit, dispute or appeal) | About $0.001 to $0.002, half that in a batch |
-| Haiku staff at the full quota of 20 escalations and 10 audits per hour | A few cents per hour |
 | One Admin wake on Opus 5.5 with a warm cache | About $0.10 to $0.30 |
 | The same wake with a cold cache | About $0.10 to $0.25 more |
 | Fable 5.1 as the Admin | About 2.5 times Opus 5.5 |
@@ -73,7 +71,7 @@ These four changes will likely save the most, so they come first.
 
 A long session's Claude cost is mostly the Admin re-reading its own history. This change removes that cost.
 
-**Prompt caching.** Order every API prompt from stable to volatile: role instructions, swarm rules, pinned goal, digest, and finally the new item. The stable prefix is then billed at the cache-read rate on every call. Caching matters most for the Admin and Haiku, which re-read the same rules and state again and again.
+**Prompt caching.** Order every API prompt from stable to volatile: role instructions, swarm rules, pinned goal, digest, and finally the new item. The stable prefix is then billed at the cache-read rate on every call. Caching matters most for the Admin, which re-reads the same rules and state again and again.
 
 **Budgets and stopping criteria.**
 
@@ -103,13 +101,11 @@ A long session's Claude cost is mostly the Admin re-reading its own history. Thi
 
 **Scoped communication.** DMs stay within a team, and cross-team traffic goes through leads or the board. This prevents everyone-talks-to-everyone chatter, which grows with the square of the swarm's size.
 
-**Fixed-size audits.** Haiku checks a fixed number of decisions per period, not a percentage. How well a sample estimates an error rate depends on the sample size, not on how big the swarm is, so audit cost stays flat as the swarm grows. New local configurations get extra targeted audits until they earn reputation.
+**Escalation quotas.** The Admin gets a per-hour quota of wakes. Overflow is queued and sorted by stakes. Blockers that stop work bypass the queue.
 
-**Escalation quotas.** Haiku and the Admin each get a per-hour quota. Overflow is queued and sorted by stakes. Blockers that stop work bypass the queue.
+**Batched escalations.** An item waits a short while, so that one wake of the Admin handles several, rather than one wake per item.
 
-**Batched escalations.** Haiku handles several escalations in one call with shared context, rather than one call per escalation.
-
-**Batch API.** Non-urgent API work goes through the Batch API: audits, pre-retirement reviews and end-of-session reports.
+**Batch API.** Non-urgent API work, such as end-of-session reports, goes through the Batch API.
 
 **Deduplicate before claiming.** Before taking a task, an agent runs an embedding search over the board to check whether the work is already done or in progress. The Dispatcher runs the same check before creating tasks.
 
@@ -131,9 +127,7 @@ A long session's Claude cost is mostly the Admin re-reading its own history. Thi
 
 ## Phase 5: Ongoing tuning
 
-**Delegation drift.** Move jobs from Haiku down to local configurations as they earn reputation. Haiku's cost per accepted conclusion should fall over time.
-
-**Shrink audits, with a floor.** Reduce audit samples for proven local configurations, but never to zero.
+**Delegation drift.** Move work from Claude agents down to local configurations as they earn reputation. The Claude cost per accepted conclusion should fall over time.
 
 **Efficiency as a tie-breaker.** When two agents have equal outcomes, the cheaper one ranks higher. Outcomes always come first; otherwise doing less becomes the winning strategy.
 
@@ -152,8 +146,7 @@ The values below are starting guesses. Tune each one against the Phase 0 baselin
 | Task budget | 50K tokens or 30 minutes | Stop, post partial result and blocker |
 | Digest size | 2K tokens | Lowest-relevance items dropped |
 | Admin briefing | Top 10 decisions | Rest wait or are delegated |
-| Haiku escalation quota | 20 per hour | Queue, sorted by stakes |
-| Haiku audit sample | 10 decisions per hour | Fixed; extra audits only for new configurations |
+| Admin wakes | 4 per hour | Queue, sorted by stakes; blockers wake it at once |
 | Checkpoint interval | 4 hours or 500 posts | Scribe writes checkpoint, swarm restarts fresh |
 | DM thread length | 10 messages | Move to the board or escalate |
 
@@ -164,8 +157,8 @@ A task's tokens are the tokens the model had to process or generate. Cache hits 
 The plan is working when:
 
 - Admin cost per wake stays flat across a session, with no upward trend.
-- Cache hit rates on Admin and Haiku calls stay high.
-- Haiku cost per accepted conclusion falls from session to session.
+- Cache hit rates on Admin calls stay high.
+- Claude cost per accepted conclusion falls from session to session.
 - Local context length at p95 stays under its caps.
 - Waste falls as a share of total spend.
 - Progress per cost holds steady as the swarm grows, instead of declining.
@@ -176,7 +169,6 @@ The plan is working when:
 |---|---|
 | Aggressive compaction loses detail | Summaries cite post IDs, and the archive stays searchable |
 | Quotas delay important escalations | Queues are sorted by stakes, and blockers bypass them |
-| Fixed audits miss rare failures | Keep a floor on the sample, and add targeted audits for new configurations |
 | Cost in reputation rewards doing less | Cost is only a tie-breaker after outcomes |
 | Stop rules end a session too early | A stop is a decision for the Admin, never automatic |
 | Checkpoints drop useful working context | The Admin approves each checkpoint before the restart |

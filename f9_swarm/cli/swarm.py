@@ -33,9 +33,7 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     start.add_argument("-C", "--workdir", help="the directory the swarm works on (default: the current directory)")
     start.add_argument("--budget-usd", type=float, help="the cap of the session's API spend (default: from the config)")
     start.add_argument("--gpu-hours", type=float, help="the cap of the session's GPU time (default: from the config)")
-    start.add_argument(
-        "--crew", help="the crew file: the models of the Admin, of the helpers and of the crew (default: the config's)"
-    )
+    start.add_argument("--crew", help="the crew file: the models of the Admin and of the crew (default: the config's)")
     start.add_argument(
         "--specialists", help="the specialists file: roles the Admin may hire by name (default: the config's)"
     )

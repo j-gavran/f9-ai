@@ -23,7 +23,7 @@ TOP_LEVEL_KEYS = {
     "server", "ssh", "models", "hosts", "agent", "tools", "claude", "monitor", "swarm", "powers", "reputation", "roles",
     "crew", "specialists", "skills", "state_dir",
 }  # fmt: skip
-CREW_KEYS = {"admin", "helper", "models"}
+CREW_KEYS = {"admin", "models"}
 DEFAULT_STATE_DIR = "~/.local/state/f9-swarm"  # per user, the config may be shared
 DEFAULT_SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "GSSAPIAuthentication=yes", "-o", "ConnectTimeout=10"]
 BACKENDS: dict[str, type[LocalModel] | type[ClaudeModel]] = {"local": LocalModel, "claude": ClaudeModel}
@@ -144,7 +144,7 @@ def check_effort(effort: str | None, names: list[str], models: dict[str, Model],
 
 
 def _desk(entry: Any, where: str, models: dict[str, Model]) -> DeskModels | None:
-    """Build the models of the Admin or of the helpers, which are Claude models."""
+    """Build the models of the Admin, which are Claude models."""
     if entry is None:
         return None
     desk = _build(DeskModels, _mapping(entry, where), where)
@@ -158,11 +158,13 @@ def _desk(entry: Any, where: str, models: dict[str, Model]) -> DeskModels | None
 
 
 def load_crew(path: Path, models: dict[str, Model]) -> CrewFile:
-    """Read and validate the crew file at `path`: the models of the Admin, of the helpers, and of the crew.
+    """Read and validate the crew file at `path`: the models of the Admin, and of the crew.
 
     `local` in its models stands for every local chat model of the config, unless an entry of its own names it.
     """
     data = _mapping(yaml.safe_load(path.read_text()), str(path))
+    if "helper" in data:
+        raise ValueError("helper: the swarm has no helpers any more; remove the entry.")
     unknown = sorted(set(data) - CREW_KEYS)
     if unknown:
         raise ValueError(f"Unknown key(s) {', '.join(unknown)} at the top.")
@@ -201,7 +203,6 @@ def load_crew(path: Path, models: dict[str, Model]) -> CrewFile:
                 crew_models.append(CrewModel(model.name))
     return CrewFile(
         admin=_desk(data.get("admin"), "admin", models),
-        helper=_desk(data.get("helper"), "helper", models),
         models=crew_models,
     )
 
@@ -314,7 +315,7 @@ def load_config(path: Path, files: dict[str, Path] | None = None) -> Config:
                 file = path.resolve().parent / file
         if file is not None:
             found[name] = file
-    crew = CrewFile(None, None, [])
+    crew = CrewFile(None, [])
     specialists: dict[str, Specialist] = {}
     skills: dict[str, Skill] = {}
     for name, file in found.items():  # in the order of SWARM_FILES: skills name specialists

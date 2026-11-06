@@ -45,7 +45,6 @@ from f9_swarm.swarm.branches import (
 from f9_swarm.swarm.checks import Checker, check_text, command_of, current_base, facts, work_of
 from f9_swarm.swarm.closures import labels_of, register, status, table
 from f9_swarm.swarm.crew import Crew
-from f9_swarm.swarm.helpers import HelperDesk
 from f9_swarm.swarm.lease import LeaseTaken
 from f9_swarm.swarm.lifecycle import files_of
 from f9_swarm.swarm.powers import Actor, Forbidden, PowersConfig
@@ -126,7 +125,6 @@ class Hub:
         self.config_file = config_file
         self._config_mtime = self._mtime()
         self.desk = AdminDesk(config, self.board, directory, self.crew)
-        self.helpers = HelperDesk(config, self.board, self.crew, directory)
         self.checker = Checker(config, self.board, directory, self.crew)
 
     # Callers.
@@ -354,8 +352,6 @@ class Hub:
                 self.close_comments(post, task, decider, closes, before)
             if task is not None and task["kind"] == "rollup":
                 self.close_subforum(task["subforum"], post, verdict, reason)
-            if verdict == "rejected":
-                self.crew.ladder.miss(post_id)
             if task is not None:
                 self.reputation.count(task, verdict)
                 if task["created_by"] not in ("hub", decider):  # the staff answer for their team's outcomes
@@ -605,22 +601,18 @@ class Hub:
         }
 
     def appeal(self, actor: Actor, event_id: int, reason: str) -> int:
-        """Appeal a penalty of `actor`: to the helpers first, then to the Admin; return the inbox item."""
+        """Appeal a penalty of `actor`, once, to the Admin; return the inbox item."""
         event = self.board.event(event_id)
         if event is None or event["subject"] != actor.name or event["delta"] >= 0:
             raise BoardError(f"Event {event_id} is no penalty of {actor.name}.")
         if not reason.strip():
             raise BoardError("An appeal needs a reason.")
-        earlier = []
-        for item in self.board.inbox() + self.board.inbox(resolved=True):
-            if item["kind"] == "appeal" and item["event"] == event_id:
-                earlier.append(item)
-        if any(item["resolved"] is None for item in earlier) or any(item["tier"] == "admin" for item in earlier):
+        items = self.board.inbox() + self.board.inbox(resolved=True)
+        if any(item["kind"] == "appeal" and item["event"] == event_id for item in items):
             raise BoardError(f"Event {event_id} was appealed already.")
-        tier = "admin" if earlier or self.config.crew.helper is None else "helper"
         subject = f"{actor.name} appeals event {event_id} ({event['kind']}, {event['delta']:g}): {reason}"
         return self.board.raise_item(
-            tier, "appeal", subject[:300], stakes=2, post=event["post"], agent=actor.name, event=event_id
+            "admin", "appeal", subject[:300], stakes=2, post=event["post"], agent=actor.name, event=event_id
         )
 
     def retire(self, actor: Actor, name: str, reason: str) -> None:
@@ -959,7 +951,6 @@ class Hub:
         self.crew.check_discussion()
         self.crew.check()
         self.crew.schedule()
-        self.helpers.tick()
         self.desk.tick()
         age_hours = (time.time() - float(self.board.get("created", str(time.time())))) / 3600
         if age_hours >= self.settings.max_hours:
@@ -982,7 +973,6 @@ class Hub:
         self.board.set("status", "stopped")
         self.crew.stop_all()
         self.desk.join(WAKE_TIMEOUT)  # their usage goes on the board before the board closes
-        self.helpers.join(WAKE_TIMEOUT)
         self.checker.stop(WAKE_TIMEOUT)
         if self.board.get("workdir"):
             remove_worktrees(Path(self.board.get("workdir")), self.directory)  # the work stays on its branches

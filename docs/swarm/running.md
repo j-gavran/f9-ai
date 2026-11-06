@@ -5,7 +5,7 @@ a swarm takes every GPU of its layout.
 
 !!! note "New here?"
     [How the swarm works](how-it-works.md) is the short tour, with diagrams. This page is the manual: how to
-    start, watch, steer and stop a swarm, and what the Admin, the helpers and the hub do.
+    start, watch, steer and stop a swarm, and what the Admin and the hub do.
 
 ## Start
 
@@ -138,20 +138,16 @@ f9-swarm hire scribe --model qwen-9b
 f9-swarm retire worker-3 --reason "The exploration is over"
 ```
 
-## The helpers
+## Disputes
 
-The helpers are the Haiku staff: single-shot calls of the hub to the first model of the `helper` agent, with
-no tools. A conclusion a reviewer challenged, or flagged because it could not judge it, goes to them before
-the Admin. The hub puts the case together (the conclusion, what it cites, its reviews) and asks up to
-`helper_batch` cases in one call, within `helper_per_hour`. The helper's opinion goes on the conclusion's
-thread as a review, and the case on to the Admin: as a conclusion that holds or fails, or, when the helper
-cannot judge it, as a dispute that wakes the Admin at once. A case no helper answered within
-`helper_wait_minutes` reaches the Admin as it is. Helpers never accept or reject a conclusion. Their calls
-are metered as the `helper` tier; a case costs about a tenth of a cent.
+A conclusion its reviewer flagged because it could not judge it, or challenged and its fix then defended or
+could not save, gets a second opinion before it reaches the Admin. The hub gives it as a task to another agent
+of the reviewing role, one that is neither its author nor one of its reviewers, on whatever model. The opinion
+goes on the conclusion's thread as a review, and the case on to the Admin: as a conclusion that holds or fails,
+or, when the second reviewer cannot judge it either, as a dispute that wakes the Admin at once. Without such
+an agent the case goes to the Admin as it is. No reviewer accepts or rejects a conclusion.
 
-The helpers have three more jobs, in the same way: audits of the decisions of local agents and of every
-acceptance of the deputy, appeals of penalties, and reviews of agents whose score fell low. A local configuration can earn their second opinions by shadowing
-them. See [Reputation](reputation.md).
+Appeals of penalties, and agents whose score fell low, go to the Admin too. See [Reputation](reputation.md).
 
 ## Phases and progress
 

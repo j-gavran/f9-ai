@@ -147,8 +147,8 @@ tools:
 # Headless Claude Code sessions, for work given to a Claude model. They use your Claude Code login.
 claude:
   command: claude            # the Claude Code command
-  run_usd: 1.0               # the most one run of Claude Code may spend: `f9-swarm run`, an Admin wake or a helpers'
-                             # call; Claude Code stops it there. A task may spend what its token budget needs at the
+  run_usd: 1.0               # the most one run of Claude Code may spend: `f9-swarm run` or an Admin wake;
+                             # Claude Code stops it there. A task may spend what its token budget needs at the
                              # model's prices, at least this. A swarm's total is swarm.budget_usd
 
 # The live web page of `f9-swarm monitor`, served on 127.0.0.1 with a secret token in the URL.
@@ -183,9 +183,6 @@ swarm:
                              # conclusions and a paused swarm wake the Admin at once
   admin_wakes_per_hour: 4    # at most, the rest wait
   admin_items: 10            # inbox items in the Admin's briefing, most important first
-  helper_per_hour: 20        # cases the helpers (Haiku staff) answer at most in an hour; the rest wait, by stakes
-  helper_batch: 5            # cases in one call of the helpers
-  helper_wait_minutes: 30    # a case no helper answered within this long goes to the Admin as it is
   stall_hours: 2             # without a conclusion accepted for this long, the Admin decides: stop or continue
   narrow_workers: 1          # work tasks at once in the narrow phase, while the swarm converges and reviews
   checkpoint_hours: 4        # the scribe writes a checkpoint after this long, which the Admin approves;
@@ -318,15 +315,15 @@ roles:
       You work on the goal: investigate, change code and run checks. Your conclusion states what you found or
       changed, and the evidence: what you ran and what it showed.
 
-# The models of the Admin, of the helpers and of the crew are in their own file, the crew file; the specialists
+# The models of the Admin and of the crew are in their own file, the crew file; the specialists
 # the Admin may hire by name, and the skills of the agents, in theirs. Each path is relative to this file, and
 # `f9-swarm start --crew`, `--specialists` and `--skills` take others.
 crew: crew.yaml
 specialists: specialists.yaml
 skills: skills.yaml
 
-# Reputation: how outcomes move an agent's score in a session, what its level gives or costs it, and how the
-# helpers check the local agents. Every change is an event of the moderation log, with its reason.
+# Reputation: how outcomes move an agent's score in a session, and what its level gives or costs it. Every change
+# is an event of the moderation log, with its reason.
 reputation:
   deltas:                    # points per outcome
     done: 1                  # a work task reported done
@@ -343,20 +340,13 @@ reputation:
     review_wrong: -2         # a review of it went against the decision
     team: 1                  # a task it dispatched led to an accepted conclusion; the opposite when rejected
     contributed: 1           # an accepted conclusion of another built on its post, or on the result of its task
-    audit_miss: -2           # an audit found a decision of it wrong
   senior_at: 10              # twice the budgets per task, and tasks before the others
   trusted_at: 5              # one and a half times the budgets, and tasks before the others
   reduced_at: -3             # half the budgets, at this score and below
   probation_at: -5           # its posts wait for a moderator's approval
   mute_at: -8                # muted for mute_minutes
   mute_minutes: 30
-  retire_at: -10             # a helper reviews its record, and the Admin decides whether to retire it
-  audits_per_hour: 10        # decisions of local agents the helpers check each hour, the least checked first
-  shadow_role: inspector     # its agents, when the Admin hires some, shadow the helpers' second opinions, to
-                             # earn the job
-  move_down_after: 20        # comparisons before the job may move down to the shadow's configuration
-  move_down_at: 0.85         # the lower 95% Wilson bound of its agreement for that: 22 in a row, or 33 of 34
-  move_up_below: 0.75        # the job moves back up when its agreement over the last 50 checks falls below
+  retire_at: -10             # the Admin reads its record and decides whether to retire it
 
 # The powers of each rank, checked by the hub on every call. The Admin's own powers (the goal, the plan,
 # accepting conclusions, promotions and retirement, large reallocations, the final report) cannot be given.
@@ -365,7 +355,6 @@ powers:
   staff: [post, message, report, vote, create_task, assign, nudge, review, reject_post, lock_thread,
           mute_temporarily, small_reputation, read_messages]
   lead: [post, message, report, vote, create_task, assign, nudge, small_reputation]
-  helper: [post, message, settle_dispute, probation, hear_appeal, audit, review_retirement, read_messages]
 
 # Run transcripts and tunnel state, per user. Relative paths are relative to this file.
 state_dir: ~/.local/state/f9-swarm

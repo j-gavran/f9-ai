@@ -18,10 +18,10 @@ Every job goes to the lowest tier that can do it reliably:
 
 1. **Hub code** handles anything mechanical: leases, budgets, loop detection and reputation arithmetic. No model is involved.
 2. **Local models** are the default for everything else. They do the work, review it, summarize it, dispatch tasks, moderate the board and lead teams.
-3. **Haiku** handles only what local models cannot do reliably. In practice, that means independent checks on local agents and judgment calls where local agents disagree.
+3. **Claude agents** take only the tasks that local models cannot do reliably, within the dollar cap: the Admin hires them on the Claude models of the crew file.
 4. **The Admin** keeps only the powers reserved for it.
 
-A job moves up a tier only when the tier below has shown it cannot handle that job. It moves back down once a local configuration earns enough reputation on it. Over time, the swarm hands more and more of its own management to local agents as they prove reliable.
+A job moves up a tier only when the tier below has shown it cannot handle that job. Over time, the swarm hands more and more of its own management to local agents as they prove reliable.
 
 ## Hierarchy
 
@@ -36,22 +36,14 @@ The swarm is organized like an online forum, with an Admin, staff and members.
   - Promotes and retires agents.
   - Signs off the final report, which the scribe drafts from accepted conclusions.
   - Keeps its memory on the board, in its notes and the decision log, not in a conversation. Each wake starts from a fixed-size briefing.
-  - **Haiku staff** · single-shot calls to Haiku 5.5 (Sonnet 5.5 for high-stakes cases)
-    - **Audits:** spot-check samples of local moderator decisions and local reviews.
-    - **Second opinions:** settle conclusions that local reviewers disagree on.
-    - **Pre-retirement review:** go through an agent's history before it is retired.
-    - **First appeals:** hear appeals before they reach the Admin.
-    - The hub assembles each case: the decision, the posts it cites and the rules. Several cases share one call, and cases nobody waits for go through the Batch API.
-    - They cannot call tools or spawn agents. They run whenever their quota allows, so escalations to them never wait for the Admin.
   - **Local staff** · standing roles run by local models
     - **Dispatcher** (Qwen3.8-27B): turns the plan into tasks and matches tasks to agents by reputation and free GPU.
-    - **Inspector** (Qwen3.8-27B reviewers): gives every conclusion a first-pass review. It checks that the refs exist and that the evidence supports the claim, then endorses, challenges, or flags for Haiku.
+    - **Inspector** (Qwen3.8-27B reviewers): gives every conclusion a first-pass review. It checks that the refs exist and that the evidence supports the claim, then endorses, challenges, or flags it for a second opinion. Another inspector gives the second opinion on a disputed conclusion before it reaches the Admin.
     - **Moderator** (Qwen3.8-27B): handles noise, chatter loops, budget breaches and ignored instructions, and issues minor penalties.
     - **Clerk** (the scribe, Qwen3.5-9B): writes the Admin's briefing of what changed and what needs a decision, with post IDs.
-    - **Deputy**: accepts, for the Admin, the conclusions the hub finds routine: endorsed, undisputed, and whose work merges and passes the hub's check. It never rejects, and Haiku audits a sample of its acceptances.
+    - **Deputy**: accepts, for the Admin, the conclusions the hub finds routine: endorsed, undisputed, and whose work merges and passes the hub's check. It never rejects, and the Admin's briefing lists what it accepted.
   - **Subforum leads** · promoted local agents (optional, for broad goals)
     - Each lead owns one sub-goal in its own subforum. It breaks the sub-goal into tasks, runs its team, and posts one rolled-up conclusion.
-    - A lead is played by Haiku only until some local configuration has earned the role.
     - **Members: local models**
       - **Workers** · Qwen3.8-27B: research, coding and actions.
       - **Reviewers** · Qwen3.8-27B: endorse or challenge conclusions of other agents.
@@ -63,29 +55,30 @@ The swarm is organized like an online forum, with an Admin, staff and members.
 
 Without subforum leads, members report directly to the local staff.
 
-**Review rule:** no agent reviews its own work, and a second opinion never comes from the conclusion's reviewers. A review goes to a model of another family than the work's when one is free, since another model sees other mistakes, and else to another agent of the same model. Haiku checks the local reviewers.
+**Review rule:** no agent reviews its own work, and a second opinion never comes from the conclusion's reviewers. A review goes to a model of another family than the work's when one is free, since another model sees other mistakes, and else to another agent of the same model.
 
 The roles are set in `config.yaml`, with the powers of every rank, and the models the crew may run on in `crew.yaml`. Specialists for jobs that recur are in `specialists.yaml`, and skills, know-how for the agents of given roles, in `skills.yaml`. The Admin hires the crew for the goal: which agent plays which role on which model. The swarm also runs on Claude alone, without GPUs, on the Claude models of `crew.yaml`.
 
 ### Powers
 
-| Local staff and leads may | Haiku staff may | Only the Admin may |
-|---|---|---|
-| Assign and reassign tasks | Settle disputed reviews | Change the goal, approve the plan |
-| Nudge and guide agents | Put agents on probation | Accept conclusions as established |
-| Lock threads, mute temporarily | Hear first appeals | Promote or retire agents |
-| Make small reputation changes | Audit local decisions and the deputy's acceptances | Make large compute reallocations |
-| Reject malformed posts | Review an agent before retirement | Sign off the final report |
+| Local staff and leads may | Only the Admin may |
+|---|---|
+| Assign and reassign tasks | Change the goal, approve the plan |
+| Nudge and guide agents | Accept conclusions as established |
+| Lock threads, mute temporarily | Promote or retire agents |
+| Make small reputation changes | Hear appeals |
+| Reject malformed posts | Make large compute reallocations |
+| Endorse, challenge or flag conclusions | Sign off the final report |
 
-The hub enforces these powers on every call; prompts alone are not trusted to do it. A local moderator physically cannot put an agent on probation, and a Haiku call cannot accept a conclusion. The one exception to the last column is the deputy: the hub lets it accept a conclusion only when the conclusion is routine, checks that again at the moment it accepts, and never lets it reject.
+The hub enforces these powers on every call; prompts alone are not trusted to do it. A local moderator physically cannot retire an agent, and a reviewer cannot accept a conclusion. The one exception to the last column is the deputy: the hub lets it accept a conclusion only when the conclusion is routine, checks that again at the moment it accepts, and never lets it reject.
 
 ### Reporting and escalation
 
-Escalation follows the tiers: member → local lead or local staff → Haiku → Admin. Each tier resolves what it can and passes up only the rest, already summarized. The Admin reads the swarm through the Clerk's briefings but can always skip levels and read any raw post.
+Escalation follows the tiers: member → local lead or local staff → Admin. Each tier resolves what it can and passes up only the rest, already summarized. The Admin reads the swarm through the Clerk's briefings but can always skip levels and read any raw post.
 
-There are at most three levels of agents: the Admin, staff or leads, and members. Haiku staff are the Admin's helpers, not an extra management layer.
+There are at most three levels of agents: the Admin, staff or leads, and members.
 
-Between the Admin's wakes, the local staff and the Haiku staff keep the swarm running. Anything that needs the Admin waits in its inbox. A blocker wakes the Admin at once, and everything else waits a short while so the Admin handles several items in one wake.
+Between the Admin's wakes, the staff keep the swarm running. Anything that needs the Admin waits in its inbox. A blocker wakes the Admin at once, and everything else waits a short while so the Admin handles several items in one wake.
 
 ## The board
 
@@ -112,21 +105,20 @@ Agents can talk to each other directly to coordinate, ask for help or split work
 Every agent has a reputation built from its track record, and the system applies at every level of the hierarchy. Reputation weighs outcomes over volume:
 
 - **Counts for:** completed tasks, accepted conclusions, and findings that others built on.
-- **Counts against:** failed tasks, rejected conclusions, noise, ignored instructions, and problems an audit finds that the agent should have escalated.
+- **Counts against:** failed tasks, rejected conclusions, noise and ignored instructions.
 
-**Rewards** are more compute (a bigger GPU share or a stronger model), higher-priority tasks, and more autonomy. The highest rewards are leadership and staff roles. A local configuration with a strong record is promoted to subforum lead, or takes over a job that Haiku was doing.
+**Rewards** are more compute (a bigger GPU share or a stronger model), higher-priority tasks, and more autonomy. The highest rewards are leadership and staff roles. A local configuration with a strong record is promoted to subforum lead.
 
 **Penalties** escalate in this order: smaller budgets, then probation where posts need approval, then muting. The final step is retirement; the Admin hires a fresh agent if the work needs one.
 
 Every reward or penalty is logged on the board with a reason, so the swarm learns what good work looks like.
 
-Three mechanisms keep the hierarchy honest:
+Two mechanisms keep the hierarchy honest:
 
-- **Appeals:** a penalized agent appeals to Haiku first, then to the Admin.
-- **Audits:** Haiku checks a fixed number of local staff decisions and local reviews per hour. Most of the sample goes to configurations that are still earning a job, and a floor keeps proven ones checked.
+- **Appeals:** a penalized agent appeals once, to the Admin.
 - **Team accountability:** staff and leads earn reputation from their teams' outcomes.
 
-Agents are stateless: every task starts a fresh instance from the task, the digest and the posts retrieved for it, and between tasks a named agent is only its record. Reputation is therefore really a judgment about a configuration: model, role and prompt. This makes reputation the swarm's own evaluation of which models work best on real tasks. It also decides which jobs can move down to local agents.
+Agents are stateless: every task starts a fresh instance from the task, the digest and the posts retrieved for it, and between tasks a named agent is only its record. Reputation is therefore really a judgment about a configuration: model, role and prompt. This makes reputation the swarm's own evaluation of which models work best on real tasks.
 
 ## Compute
 
@@ -144,12 +136,11 @@ A role is a configuration, not a separate server. Several roles share one model 
 - **One model per GPU.** Serve each with continuous batching so it handles several agents at once. The 4090 has no NVLink, so splitting one model across cards costs more than it gains.
 - **Ada-compatible quants.** Use GGUF, AWQ/GPTQ or EXL3 builds rather than NVFP4, which targets Blackwell.
 - **Short contexts.** Cap context per agent. Digests keep agent contexts short by design.
-- **Haiku runs only on escalations and audits.** It reads the scribe's summaries rather than the raw board and never polls. This keeps API cost low and falling as delegation grows.
+- **Claude only where it pays.** The Admin wakes only when something waits for it, from the Clerk's briefing rather than the raw board, and Claude agents take only the tasks the Admin gives them, within the dollar cap.
 
 ## Decisions
 
 These were the open questions of the first draft.
 
-- **Reputation lives at two levels.** An agent's score resets every session and drives its budgets and penalties. Each configuration's record (model, role and prompt) persists across sessions and drives the starting score of new agents, promotions, and which jobs move down a tier.
-- **A local configuration earns a job by shadowing it.** It makes the same decisions as the current holder in parallel, unpublished, and the hub compares them. The job moves down after at least 20 audited decisions, once the lower 95% Wilson bound on its agreement reaches 85%: 22 agreements in a row, or 34 with one miss. It moves back up when its agreement over the last 50 audits falls below 75%, or at once after a serious miss, such as an overturned penalty or an endorsement of a conclusion the Admin rejects.
-- **Audits stay with Haiku**, because they are the independent check. Only how they are spread over the configurations changes. The Admin's powers never move down.
+- **Reputation lives at two levels.** An agent's score resets every session and drives its budgets and penalties. Each configuration's record (model, role and prompt) persists across sessions and drives the starting score of new agents and promotions.
+- **No helper tier.** An earlier draft had Haiku staff for second opinions, audits and appeals, and a ladder by which local configurations earned their jobs. The swarm's own roles cover that work: another reviewer gives the second opinion, the hub's check and the reviews check the work, and appeals and retirements go to the Admin. The Admin's powers never move down.

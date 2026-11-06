@@ -1,7 +1,7 @@
 """The roles of a swarm, the models its crew may run on, and the agents the Admin hires.
 
 A role of the config says what its agents do, with which powers and budgets per task. The crew file says which
-models the Admin and the helpers run on, and which the Admin may hire agents on. The specialists file holds roles
+models the Admin runs on, and which the Admin may hire agents on. The specialists file holds roles
 for jobs that recur, each like a role of the config, and the skills file know-how for the agents of given roles.
 The Admin hires the crew for its goal: agents of a role or a specialist on a model, with skills. For a special job
 it makes a role of its own, like one of the config.
@@ -20,7 +20,7 @@ KINDS = ("work", "review", "summary", "dispatch", "moderate", "brief", "lead", "
 ROLE_RANKS = ("member", "staff", "lead")
 PARALLEL = re.compile(r"^(-np|--parallel)$")
 NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,31}$")  # @-mentionable on the board
-RESERVED = ("viewer", "hub", "all", "swarm", "admin", "helper")  # the hub's own actors
+RESERVED = ("viewer", "hub", "all", "swarm", "admin")  # the hub's own actors
 
 
 @dataclass
@@ -61,7 +61,7 @@ class Role:
 
 @dataclass
 class DeskModels:
-    """The Claude models of the Admin or of the helpers, cheapest first, and their effort."""
+    """The Claude models of the Admin, cheapest first, and their effort."""
 
     models: list[str]
     effort: str | None = None  # None: each model's own
@@ -91,10 +91,9 @@ class CrewModel:
 
 @dataclass
 class CrewFile:
-    """The crew file: who decides, who helps, and the models the Admin may hire agents on."""
+    """The crew file: who decides, and the models the Admin may hire agents on."""
 
     admin: DeskModels | None
-    helper: DeskModels | None
     models: list[CrewModel]
 
 

@@ -135,7 +135,7 @@ review, register them first with `f9-swarm closures --file`, give each task the 
 `--closes`, and read the closure table with `f9-swarm closures`: the hub builds it from what you accept.
 
 **Decide.** `wait` returns when something new waits for you, each item once: conclusions, blockers, the
-helpers' cases, the user's comments on the board, a progress item when nothing was accepted for a while, and
+second opinions on disputed conclusions, the user's comments on the board, a progress item when nothing was accepted for a while, and
 the hub's items: idle agents, tasks that wait for agents, and a check the integration branch fails.
 Before a conclusion's review, the hub merges its work onto the integration branch and runs the swarm's check
 (set it at the start with `--check`, or with `f9-swarm checks --command`): work that conflicts or breaks the check

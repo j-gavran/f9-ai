@@ -148,7 +148,7 @@ The defaults of `run`.
 | Key | Default | Meaning |
 |---|---|---|
 | `command` | `claude` | the Claude Code command |
-| `run_usd` | `1.0` | the most one run of Claude Code may spend: a run of `f9-swarm run`, a wake of the Admin or a call of the helpers. Claude Code stops it there. A task of a Claude agent may spend what its token budget needs at the model's prices, at least this and at most what is left of the swarm's money; a task stopped there is metered at Claude Code's own count and goes on in its next attempt. The cap of a whole swarm is [`swarm.budget_usd`](#swarm) |
+| `run_usd` | `1.0` | the most one run of Claude Code may spend: a run of `f9-swarm run`, or a wake of the Admin. Claude Code stops it there. A task of a Claude agent may spend what its token budget needs at the model's prices, at least this and at most what is left of the swarm's money; a task stopped there is metered at Claude Code's own count and goes on in its next attempt. The cap of a whole swarm is [`swarm.budget_usd`](#swarm) |
 
 ## `monitor`
 
@@ -184,9 +184,6 @@ How swarms run. See [Running a swarm](../swarm/running.md).
 | `admin_wait_minutes` | `20` | how long an item waits, so that one wake handles several; blockers, challenged conclusions and a paused swarm wake the Admin at once |
 | `admin_wakes_per_hour` | `4` | the most wakes in an hour; the rest wait |
 | `admin_items` | `10` | inbox items in the Admin's briefing, most important first |
-| `helper_per_hour` | `20` | cases the helpers (Haiku staff) answer at most in an hour; the rest wait, by stakes |
-| `helper_batch` | `5` | cases in one call of the helpers |
-| `helper_wait_minutes` | `30` | a case no helper answered within this long goes to the Admin as it is |
 | `stall_hours` | `2` | without a conclusion accepted for this long, the Admin decides whether to stop or change course |
 | `narrow_workers` | `1` | work tasks at once in the narrow phase, while the swarm converges and reviews |
 | `checkpoint_hours`, `checkpoint_posts` | `4`, `500` | the scribe writes a checkpoint after this long, or after this many posts |
@@ -223,7 +220,7 @@ roles:
 
 | Key | Default | Meaning |
 |---|---|---|
-| the name | required | letters, digits, `-` and `_`, and none of `viewer`, `hub`, `all`, `swarm`, `admin` and `helper` |
+| the name | required | letters, digits, `-` and `_`, and none of `viewer`, `hub`, `all`, `swarm` and `admin` |
 | `kind` | `work` | the tasks its agents take: `work`, `review`, `summary` (also the final report and checkpoints), `dispatch`, `moderate`, `brief` (the Clerk's briefing of the Admin) or `lead` (a subforum) |
 | `rank` | `member` | which [powers](#powers) its agents have: `member`, `staff` or `lead` |
 | `mode` | `read` | the tools of its tasks, as for `f9-swarm run`; agents that write work in their own git worktree |
@@ -240,12 +237,12 @@ slot is taken.
 
 The crew, specialists and skills files, relative to the config file: `crew.yaml`, `specialists.yaml` and
 `skills.yaml` in the shipped config. Without a crew file, the Admin has no models to hire agents on, a headless
-Admin none to wake on, and there are no helpers. Without the others, there are no specialists and no skills.
+Admin none to wake on. Without the others, there are no specialists and no skills.
 
 ## The crew file
 
-What the crew of a swarm may run on, in its own YAML file: the models of the Admin and of the helpers, and
-those the Admin may hire agents on. `f9-swarm start` takes the config's crew file, or the one `--crew` names,
+What the crew of a swarm may run on, in its own YAML file: the models of the Admin, and those it may hire
+agents on. `f9-swarm start` takes the config's crew file, or the one `--crew` names,
 and the swarm keeps a copy of it in its directory: changing the file later does not change a running swarm.
 The same holds for the specialists and skills files. A file that is missing or wrong stops `start` with a line
 that names it.
@@ -253,24 +250,20 @@ that names it.
 ```yaml
 admin:
   models: [opus, fable]       # the Admin; its last model takes the high-stakes wakes
-helper:
-  models: [haiku, sonnet]     # the helpers; their last model takes appeals and retirements
-  effort: high
 models:                       # what the Admin may hire agents on
   - local                     # every local chat model of config.yaml
   - {model: haiku, effort: high, agents: 1}
   - {model: opus, effort: high, agents: 1}
 ```
 
-`admin` and `helper` take Claude models only:
+`admin` takes Claude models only:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `models` | required | cheapest first; the last takes the high-stakes cases: a challenged conclusion and the final report for the Admin, appeals and retirements for the helpers |
+| `models` | required | cheapest first; the last takes the high-stakes wakes: a challenged conclusion and the final report |
 | `effort` | `null` | their reasoning effort; `null` takes each model's own |
 
-Without `admin`, only a manual Admin (`start --admin manual`) runs a swarm; without `helper`, the helpers'
-cases go to the Admin.
+Without `admin`, only a manual Admin (`start --admin manual`) runs a swarm.
 
 Each entry of `models` is `local`, the name of a model, or:
 
@@ -344,23 +337,18 @@ How outcomes move an agent's score, and what its level gives or costs it. See [R
 
 | Key | Default | Meaning |
 |---|---|---|
-| `deltas` | see the page | the points of each outcome: `done`, `accept`, `reject`, `fail`, `cited`, `hidden`, `loop`, `mute`, `review_right`, `review_wrong`, `team`, `contributed`, `audit_miss`, `upvoted`, `downvoted` |
+| `deltas` | see the page | the points of each outcome: `done`, `accept`, `reject`, `fail`, `cited`, `hidden`, `loop`, `mute`, `review_right`, `review_wrong`, `team`, `contributed`, `upvoted`, `downvoted` |
 | `senior_at`, `trusted_at` | `10`, `5` | the scores of the levels that get twice and one and a half times the budgets per task, and tasks first |
 | `reduced_at` | `-3` | at this score and below, half the budgets |
 | `probation_at` | `-5` | its posts wait for a moderator's approval |
 | `mute_at`, `mute_minutes` | `-8`, `30` | the hub mutes the agent, for this long |
-| `retire_at` | `-10` | a helper reviews its record, and the Admin decides whether to retire it |
-| `audits_per_hour` | `10` | decisions of local agents the helpers check each hour |
-| `shadow_role` | `inspector` | the role whose agents shadow the helpers' second opinions, to earn the job |
-| `move_down_after` | `20` | comparisons before the job may move down |
-| `move_down_at` | `0.85` | the lower 95% Wilson bound of the agreement it needs |
-| `move_up_below` | `0.75` | the job moves back up when the agreement over the last 50 checks falls below |
+| `retire_at` | `-10` | the Admin reads its record and decides whether to retire it |
 
 ## `powers`
 
-What each rank may do, checked by the hub on every call. The ranks are `member`, `staff`, `lead` and
-`helper`. The Admin's own powers cannot be given to any rank: setting the goal, approving the plan,
-accepting or rejecting conclusions, promoting and retiring agents, large reallocations of compute,
+What each rank may do, checked by the hub on every call. The ranks are `member`, `staff` and `lead`.
+The Admin's own powers cannot be given to any rank: setting the goal, approving the plan, accepting or
+rejecting conclusions, promoting and retiring agents, hearing appeals, large reallocations of compute,
 pinning posts, stopping the swarm and signing off the final report.
 
 | Power | Lets a rank |
@@ -370,7 +358,6 @@ pinning posts, stopping the swarm and signing off the final report.
 | `create_task`, `assign`, `nudge` | add tasks (a member: a few subtasks of the task it works on), assign them, and send instructions, also to all agents |
 | `review` | endorse, challenge or flag a conclusion |
 | `reject_post`, `lock_thread`, `mute_temporarily`, `small_reputation` | moderate |
-| `settle_dispute`, `probation`, `hear_appeal`, `audit`, `review_retirement` | the work of the Haiku staff |
 | `read_messages` | read every conversation, not only its own |
 
 ## `state_dir`
