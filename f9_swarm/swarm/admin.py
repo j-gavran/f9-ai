@@ -162,8 +162,13 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         ["title"],
     ),
     "message": (
-        "Send a direct message to an agent, or to all.",
-        {"to": {"type": "string"}, "text": {"type": "string"}},
+        "Send a direct message to an agent, or to all. An agent answers yours before it reports its task; to "
+        "answer one of an agent's, give its id as reply_to.",
+        {
+            "to": {"type": "string"},
+            "text": {"type": "string"},
+            "reply_to": {"type": "integer", "description": "The id of the message you answer"},
+        },
         ["to", "text"],
     ),
     "approve_plan": (
@@ -419,8 +424,8 @@ class AdminTools:
         data = {"type": "guidance", "title": title, "body": body, "pin": pin}
         return f"Posted #{self.client.post('/api/posts', data)['id']}."
 
-    def _message(self, to: str, text: str) -> str:
-        self.client.post("/api/messages", {"to": to, "body": text})
+    def _message(self, to: str, text: str, reply_to: int | None = None) -> str:
+        self.client.post("/api/messages", {"to": to, "body": text, "reply_to": reply_to})
         return f"Sent to {to}."
 
     def _approve_plan(self, post: int, reason: str = "") -> str:
@@ -578,6 +583,17 @@ def briefing(crew: Crew, items: int) -> str:
         for post in deputy[-NEW_POSTS:]:
             reason = " ".join(post["body"].split())[:150]  # on one line, as the other items
             lines.append(f"- #{post['parent']}: {post['title']} ({post['author']}, #{post['id']}: {reason})")
+    letters = []
+    for message in reversed(board.messages("admin", limit=50)):
+        if message["recipient"] == "admin" and message["created"] > float(board.get("admin_handled", "0")):
+            answers = f", answering your #{message['reply_to']}" if message["reply_to"] else ""
+            text = " ".join(message["body"].split())[:EXCERPT_CHARS]
+            letters.append(f"- #{message['id']} from {message['sender']}{answers}: {text}")
+    if letters:
+        lines.append(
+            f"\nMessages to you since your last wake ({len(letters)}, the latest {min(len(letters), NEW_POSTS)}):"
+        )
+        lines.extend(letters[-NEW_POSTS:])
     note = board.get("clerk_note")
     if note:
         lines.append(f"\nThe Clerk's briefing:\n{note}")

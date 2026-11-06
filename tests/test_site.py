@@ -110,16 +110,29 @@ def test_the_graph_shows_the_agents_and_their_work(tmp_path):
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
-def test_the_messages_are_grouped_into_conversations(tmp_path):
+def test_a_conversation_shows_as_a_chat(tmp_path):
+    message = {"recipient": "worker-2", "kind": "message", "reply_to": None, "answer": None, "created": 1}
     messages = [
-        {"sender": "a", "recipient": "b", "body": "hi", "created": 1},
-        {"sender": "c", "recipient": "all", "body": "to all", "created": 2},
-        {"sender": "b", "recipient": "a", "body": "yo", "created": 3},
+        {**message, "id": 1, "sender": "worker-1", "body": "Which <loss>?", "answer": 2},
+        {**message, "id": 2, "sender": "worker-2", "recipient": "worker-1", "body": "The focal one.", "reply_to": 1},
+        {**message, "id": 3, "sender": "worker-2", "recipient": "worker-1", "body": "Did it help?"},
+        {**message, "id": 4, "sender": "worker-1", "body": "Merge it first.", "kind": "instruction"},
+        {**message, "id": 5, "sender": "worker-1", "body": "I hid #9.", "kind": "notice"},
     ]
+    html = run_page(tmp_path, f"renderChat({json.dumps(messages)}, ['worker-1', 'worker-2'])")
+    parts = html.split('<div class="msg ')[1:]
+    sides = [part.split('"')[0] for part in parts]
+    assert sides == ["left message", "right message", "right message", "left instruction", "notice"]
+    assert "<p>Which &lt;loss&gt;?</p>" in parts[0] and "&#10003; answered in #2" in parts[0]
+    assert (
+        "&#8618; answers #1</a>: Which &lt;loss&gt;?" in parts[1] and "waits" not in parts[1]
+    )  # an answer waits for none
+    assert "waits for the answer of worker-1" in parts[2]
+    assert '<span class="chip">instruction</span>' in parts[3] and "waits" not in parts[3]
     found = run_page(
-        tmp_path, f"conversations({json.dumps(messages)}).map((g) => [g.key, g.messages.map((m) => m.body)])"
+        tmp_path, "[initials('worker-12'), initials('deep-inspector-2'), initials('admin'), hue('a') === hue('a')]"
     )
-    assert found == [["a & b", ["hi", "yo"]], ["all:c", ["to all"]]]  # the latest first, each in order
+    assert found == ["W12", "D2", "A", True]
 
 
 def test_the_top_bar_shows_the_work_and_the_side_the_logs():

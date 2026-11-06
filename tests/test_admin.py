@@ -73,6 +73,15 @@ def test_the_briefing_has_the_state_the_notes_and_what_waits_most(hub):
     assert "Your notes from your last wake:\nWait for the review of #12." in text
     assert "The Clerk's briefing:\nOnly the blocker matters." in text
     assert "p underflows" not in text  # the Clerk's briefing replaces the list of new posts
+    asked = hub.board.message("admin", "worker-1", "Which loss?")
+    answer = hub.message(WORKER, {"to": "admin", "body": "The focal loss.\nAt epoch 3."})
+    text = briefing(hub.crew, 10)
+    assert (
+        f"Messages to you since your last wake (1, the latest 1):\n- #{answer} from worker-1, answering your #{asked}: "
+        "The focal loss. At epoch 3."
+    ) in text
+    hub.board.set("admin_handled", str(time.time() + 1))
+    assert "Messages to you" not in briefing(hub.crew, 10)
     hub.board.set("clerk_note", "x" * 9000)
     text = briefing(hub.crew, 10)
     assert len(text) == BRIEFING_CHARS and text.endswith("\n[the briefing is cut]")

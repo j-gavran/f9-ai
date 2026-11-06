@@ -159,6 +159,7 @@ class Hub:
             "tasks": tasks,
             "agents": len(self.crew.agents()),
             "inbox": len(board.inbox("admin")),
+            "messages_waiting": len(board.waiting_messages()),
             "phase": board.get("phase") or "wide",
             "subforums": self.crew.subforums(),
             "claude_only": bool(board.get("claude_only")),
@@ -248,14 +249,33 @@ class Hub:
         return post_id
 
     def message(self, actor: Actor, data: dict[str, Any]) -> int:
-        """Send a direct message from `actor` and return its id."""
+        """Send a direct message from `actor` and return its id. A message to an agent waits for its answer, which
+        it sends before it reports, unless it answers one itself: one that names it with `reply_to`, or the next
+        message back to an agent whose messages wait for the sender's answer. Staff may send an instruction instead,
+        which needs no answer.
+        """
         self.powers.check(actor, "message")
         recipient = str(data.get("to", ""))
         if recipient != "all" and recipient != "admin" and self.board.actor(recipient) is None:
             raise BoardError(f"There is no agent called {recipient or 'nobody'}.")
-        if recipient == "all":
+        if recipient == actor.name:
+            raise BoardError("A message goes to another agent.")
+        kind = str(data.get("kind") or "message")
+        if kind not in ("message", "instruction"):
+            raise BoardError(f"A message is a message or an instruction, not {kind}.")
+        if recipient == "all" or kind == "instruction":
             self.powers.check(actor, "nudge")  # a message to everyone is an instruction
-        return self.board.message(actor.name, recipient, str(data.get("body", "")))
+        reply_to = None
+        if data.get("reply_to"):
+            reply_to = _int(data["reply_to"], "reply_to")
+            answered = self.board.get_message(reply_to)
+            if answered is None or answered["sender"] != recipient or answered["recipient"] != actor.name:
+                raise BoardError(f"Message #{reply_to} is no message of {recipient} to you.")
+        elif kind == "message":
+            waiting = [found for found in self.board.waiting_messages(actor.name) if found["sender"] == recipient]
+            if waiting:
+                reply_to = int(waiting[-1]["id"])  # its answer to the latest of them
+        return self.board.message(actor.name, recipient, str(data.get("body", "")), kind, reply_to)
 
     def add_task(self, actor: Actor, data: dict[str, Any]) -> int:
         """Add a task for `actor` and return its id."""
@@ -501,7 +521,7 @@ class Hub:
             raise NotFound(f"No post {post_id}.")
         if action == "reject":
             self.board.update_post(post_id, state="hidden")
-            self.board.message(actor.name, post["author"], f"I hid your post #{post_id}: {reason}")
+            self.board.message(actor.name, post["author"], f"I hid your post #{post_id}: {reason}", "notice")
         else:
             self.board.update_post(post["thread"], locked=1)
         if action == "reject":
@@ -1090,10 +1110,13 @@ def _route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str]
             return {"text": hub.crew.digest(actor, query.get("task"))}
         if parts == ["log"]:
             return board.events()
-        if parts == ["messages"]:
-            if actor.rank in READERS or hub.powers.allows(actor, "read_messages"):
-                return board.messages(query.get("with"))
-            return board.messages(actor.name)
+        if parts in (["messages"], ["conversations"]):
+            # Readers see every conversation; an agent its own, and, with `and`, the one with that agent.
+            reader = actor.rank in READERS or hub.powers.allows(actor, "read_messages")
+            name = query.get("with") if reader else actor.name
+            if parts == ["conversations"]:
+                return board.conversations(name)
+            return board.messages(name, limit=_int(query.get("limit", 200), "limit"), other=query.get("and"))
         if parts == ["inbox"]:
             if actor.rank not in READERS:
                 raise Forbidden("Only the Admin reads its inbox.")

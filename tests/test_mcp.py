@@ -76,6 +76,7 @@ def test_the_board_tools_are_served_over_mcp(tmp_path):
         "board_read",
         "post",
         "message",
+        "messages",
         "vote",
         "leaderboard",
         "appeal",

@@ -414,7 +414,8 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
             fields = {"outcome": outcome, "title": title, "body": body, "stopped": not finished}
         else:
             fields = {"outcome": "done", "title": TITLES[task["kind"]], "body": body}
-        tools.reported = client.post("/api/report", {**fields, "task": task_id})["post"]
+        # Made for it, the report goes in even while messages wait for its answer: they wait for its next task.
+        tools.reported = client.post("/api/report", {**fields, "task": task_id, "fallback": True})["post"]
     beat(run)  # a heartbeat comes before each turn, this one meters the last
     if temporary is not None:
         changes.latest()  # its work stays on its branch, where a retry, a fix or a review finds it

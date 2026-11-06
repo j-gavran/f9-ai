@@ -22,6 +22,9 @@ LONG = 8  # a final report or a checkpoint may be this many times as long as a p
 VERDICTS = ("", "accepted", "rejected", "contested", "revised")  # revised: a fix after a challenge replaced it
 REVIEWS = ("endorse", "challenge", "flag")
 TASK_STATES = ("open", "assigned", "working", "review", "done", "failed", "cancelled")
+MESSAGE_KINDS = ("message", "instruction", "notice")  # an instruction comes from staff; a notice says what was done
+# A message that waits for its answer: a message to one agent, not an answer itself, and not answered yet.
+WAITING = "kind = 'message' AND reply_to IS NULL AND answer IS NULL AND recipient NOT IN ('all', 'admin')"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -47,7 +50,7 @@ CREATE TRIGGER IF NOT EXISTS posts_ai AFTER INSERT ON posts BEGIN
 END;
 CREATE TABLE IF NOT EXISTS messages (
     id INTEGER PRIMARY KEY, sender TEXT NOT NULL, recipient TEXT NOT NULL, body TEXT NOT NULL,
-    created REAL NOT NULL, read REAL
+    created REAL NOT NULL, kind TEXT NOT NULL DEFAULT 'message', reply_to INTEGER, answer INTEGER
 );
 CREATE TABLE IF NOT EXISTS votes (
     post INTEGER NOT NULL, voter TEXT NOT NULL, value INTEGER NOT NULL, created REAL NOT NULL,
@@ -536,29 +539,81 @@ class Board:
             return self._all("SELECT * FROM posts ORDER BY id DESC LIMIT ?", limit)
         return self._all("SELECT * FROM posts WHERE type = ? ORDER BY id DESC LIMIT ?", kind, limit)
 
-    # Direct messages.
+    # Direct messages. A message (kind "message") to an agent waits for its answer, unless it answers one itself:
+    # the next message of its recipient back to its sender answers it. Instructions and notices wait for nothing.
 
-    def message(self, sender: str, recipient: str, body: str) -> int:
-        """Send a message and return its id."""
+    def message(
+        self, sender: str, recipient: str, body: str, kind: str = "message", reply_to: int | None = None
+    ) -> int:
+        """Send a message and return its id. A message answers those of `recipient` to `sender` that wait."""
         if not body.strip():
             raise BoardError("A message needs a text.")
         with self._write() as db:
             cursor = db.execute(
-                "INSERT INTO messages (sender, recipient, body, created) VALUES (?, ?, ?, ?)",
-                (sender, recipient, body.strip(), time.time()),
+                "INSERT INTO messages (sender, recipient, body, created, kind, reply_to) VALUES (?, ?, ?, ?, ?, ?)",
+                (sender, recipient, body.strip(), time.time(), kind, reply_to),
             )
-        return int(cursor.lastrowid or 0)
+            sent = int(cursor.lastrowid or 0)
+            if kind == "message":
+                db.execute(
+                    f"UPDATE messages SET answer = ? WHERE sender = ? AND recipient = ? AND id < ? AND {WAITING}",  # noqa: S608  fixed text
+                    (sent, recipient, sender, sent),
+                )
+        return sent
 
-    def messages(self, name: str | None = None, limit: int = 200) -> list[dict[str, Any]]:
-        """Return the latest messages, newest first: those of `name` only, or all."""
+    def get_message(self, message_id: int) -> dict[str, Any] | None:
+        """Return message `message_id`, or None."""
+        return self._one("SELECT * FROM messages WHERE id = ?", message_id)
+
+    def messages(self, name: str | None = None, limit: int = 200, other: str | None = None) -> list[dict[str, Any]]:
+        """Return the latest messages, newest first: all, those of `name` and to all, or, with `other`, those
+        between `name` and `other` (`all`: the messages of `name` to all).
+        """
         if name is None:
             return self._all("SELECT * FROM messages ORDER BY id DESC LIMIT ?", limit)
+        if other == "all":
+            return self._all(
+                "SELECT * FROM messages WHERE sender = ? AND recipient = 'all' ORDER BY id DESC LIMIT ?", name, limit
+            )
+        if other:
+            return self._all(
+                "SELECT * FROM messages WHERE (sender = ? AND recipient = ?) OR (sender = ? AND recipient = ?) "
+                "ORDER BY id DESC LIMIT ?",
+                name, other, other, name, limit,
+            )  # fmt: skip
         return self._all(
             "SELECT * FROM messages WHERE sender = ? OR recipient = ? OR recipient = 'all' ORDER BY id DESC LIMIT ?",
             name,
             name,
             limit,
         )
+
+    def waiting_messages(self, name: str | None = None) -> list[dict[str, Any]]:
+        """Return the messages that wait for an answer, oldest first: those to agent `name`, or all of them."""
+        if name is None:
+            return self._all(f"SELECT * FROM messages WHERE {WAITING} ORDER BY id")  # noqa: S608  fixed text
+        return self._all(f"SELECT * FROM messages WHERE recipient = ? AND {WAITING} ORDER BY id", name)  # noqa: S608
+
+    def conversations(self, name: str | None = None) -> list[dict[str, Any]]:
+        """Return the conversations, the latest first: each pair of correspondents, and each sender's messages to
+        all, with how many messages it has, how many of them wait for an answer, and its latest message; all, or
+        those of `name`.
+        """
+        rows = self._all(
+            "SELECT CASE WHEN recipient = 'all' THEN sender ELSE MIN(sender, recipient) END AS first, "  # noqa: S608
+            "CASE WHEN recipient = 'all' THEN 'all' ELSE MAX(sender, recipient) END AS second, "
+            f"COUNT(*) AS count, MAX(id) AS last, SUM({WAITING}) AS waiting "
+            "FROM messages GROUP BY first, second ORDER BY last DESC"
+        )
+        found = []
+        for row in rows:
+            if name is None or name in (row["first"], row["second"]):
+                latest = self.get_message(int(row["last"]))
+                found.append(
+                    {"people": [row["first"], row["second"]], "count": row["count"], "waiting": row["waiting"] or 0,
+                     "latest": latest}
+                )  # fmt: skip
+        return found
 
     # Tasks.
 
