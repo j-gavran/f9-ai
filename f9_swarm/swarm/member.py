@@ -11,6 +11,7 @@ import logging
 import os
 import socket
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -19,7 +20,7 @@ from f9_swarm.agents.agent import Agent, Directive, system_prompt
 from f9_swarm.agents.claude import ClaudeModel, ClaudeSession, SessionOptions
 from f9_swarm.agents.model import ModelClient
 from f9_swarm.agents.runs import Run, RunStore
-from f9_swarm.compute.hosts import LocalModel, choose_server
+from f9_swarm.compute.hosts import Aborted, LocalModel, choose_server
 from f9_swarm.config import Config, load_config
 from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm.board import LONG
@@ -282,8 +283,17 @@ def run_cap(config: Config, model: ClaudeModel, tokens: int, left: float) -> flo
     return round(max(min(cap, left), 0.01), 2) if left > 0 else cap
 
 
-def connect(config: Config, model_name: str, effort: str | None, run: Run, store: RunStore) -> ModelClient:
-    """Return a chat client of a server of `model_name` at `effort`, chosen and started for `run`."""
+def connect(
+    config: Config,
+    model_name: str,
+    effort: str | None,
+    run: Run,
+    store: RunStore,
+    abort: Callable[[], bool] | None = None,
+) -> ModelClient:
+    """Return a chat client of a server of `model_name` at `effort`, chosen and started for `run`; `abort` says
+    while a server loads whether the run still needs it.
+    """
     model = config.model(model_name)
     if not isinstance(model, LocalModel):
         raise RuntimeError(f"{model_name} is not a local model; Claude members are not supported yet.")
@@ -291,7 +301,7 @@ def connect(config: Config, model_name: str, effort: str | None, run: Run, store
     for host in config.make_hosts():
         if host.name not in config.swarm.skip_hosts:
             hosts.append(host)
-    server = choose_server(hosts, model, run, store)
+    server = choose_server(hosts, model, run, store, abort)
     agent = config.agent
     return ModelClient(server, agent.max_tokens, effort, agent.request_timeout)
 
@@ -325,8 +335,9 @@ def claude_session(
     config_file = directory / "logs" / f"mcp-t{task['id']}.json"
     config_file.write_text(json.dumps({"mcpServers": {"swarm": server}}))
     config_file.chmod(0o600)
-    # The tools its MCP server offers, the staff's for the kind of its task too, such as create_task.
-    names = board_tools(task["kind"])
+    # The tools its MCP server offers: the staff's for the kind of its task too, such as create_task, and those of
+    # the kind of its role, such as the leaderboard of a moderator.
+    names = board_tools(task["kind"], str(task.get("role_kind") or ""))
     read_dirs = [str(path) for path in client.get("/api/state").get("read_dirs", [])]  # also from an older hub
     options = SessionOptions(
         instructions=prompt,
@@ -369,7 +380,7 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
     model = config.model(model_name)
     effort = spec.effort or model.effort  # the agent's, else the model's own
     if isinstance(model, ClaudeModel):
-        tokens = int((budget or {}).get("tokens") or spec.task_tokens * agent["factor"])
+        tokens = int((budget or {}).get("tokens") or spec.task_tokens)
         state = client.get("/api/state")
         left = float(state.get("budget_usd") or 0) - float((state.get("spend") or {}).get("usd") or 0)
         claude = dataclasses.replace(
@@ -385,8 +396,16 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
             final = f"Stopped: {e}"
         changes.latest()  # what it changed after its report, or when it was stopped, stays on its branch too
     else:
-        chat = connect(config, model_name, effort, run, store)
-        final = Agent(run, chat, tools, store, settings, before_turn=beat).execute()
+        # A task cancelled while its server loads frees its agent at once, rather than when the server is up.
+        def cancelled() -> bool:
+            return bool(client.get(f"/api/tasks/{task_id}")["status"] != "working")
+
+        try:
+            chat = connect(config, model_name, effort, run, store, cancelled)
+            final = Agent(run, chat, tools, store, settings, before_turn=beat).execute()
+        except Aborted as e:  # nothing to report: it goes on to the cleanup below
+            logger.info(f"Task #{task_id} ended before its first turn: {e}")
+            final = ""
     # A Claude session reports through the MCP server of the board, and a cancelled task reports nothing.
     if tools.reported is None and client.get(f"/api/tasks/{task_id}")["status"] == "working":
         # The model ended without the report tool: its last reply is the report.

@@ -8,6 +8,7 @@ import shlex
 import subprocess
 import time
 from collections import Counter
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -41,6 +42,10 @@ VERDICTS = {
 
 class HostUnavailable(RuntimeError):
     """A host cannot serve the model right now."""
+
+
+class Aborted(RuntimeError):
+    """The run that waits for a server to load no longer needs it, such as one whose task was cancelled."""
 
 
 def _check_bool(value: object, name: str) -> bool:
@@ -603,8 +608,10 @@ class Server:
         log = shlex.quote(f"{self.host.remote_dir}/server-{self.model.port}.log")
         return self.host.ssh(f"tail -n {lines} {log}").strip()
 
-    def ensure(self, state: HostState | None = None) -> None:
-        """Make the server reachable through the tunnel, starting it when the GPU has room."""
+    def ensure(self, state: HostState | None = None, abort: Callable[[], bool] | None = None) -> None:
+        """Make the server reachable through the tunnel, starting it when the GPU has room. While it loads,
+        `abort` is asked now and then whether the run still needs it.
+        """
         host = self.host.name
         try:
             self.tunnel.open()
@@ -629,9 +636,9 @@ class Server:
                 )
             logger.info(f"Starting {self.name} on {host}")
             self.start()
-        self._wait_until_healthy()
+        self._wait_until_healthy(abort)
 
-    def _wait_until_healthy(self) -> None:
+    def _wait_until_healthy(self, abort: Callable[[], bool] | None = None) -> None:
         host = self.host.name
         timeout = self.host.settings.startup_timeout
         start = time.monotonic()
@@ -642,6 +649,8 @@ class Server:
                 logger.info(f"{self.name} on {host} is up after {time.monotonic() - start:.0f} s")
                 return
             if time.monotonic() > next_probe:
+                if abort is not None and abort():
+                    raise Aborted(f"Stopped waiting for {self.name} on {host}: the run no longer needs it.")
                 state = self.host.probe()
                 server = state.servers.get(self.name, ServerState())
                 if state.error is None and not server.healthy and not server.supervised:
@@ -696,13 +705,16 @@ def probe_all(hosts: list[Host]) -> list[HostState]:
         return list(pool.map(Host.probe, hosts))
 
 
-def choose_server(hosts: list[Host], model: LocalModel, run: Run, store: RunStore) -> Server:
+def choose_server(
+    hosts: list[Host], model: LocalModel, run: Run, store: RunStore, abort: Callable[[], bool] | None = None
+) -> Server:
     """Pick the best server of `model` for `run`, record it in the run, start it if needed, and return it.
 
     Your runs pick one at a time, under a lock, and count your runs already placed on a server as taking a
     slot there, so runs started together spread over the free slots. The lock covers the probe and the
     pick, not the server start, which can take minutes. A resumed run goes back to its previous host
-    unless that server is busy, so the server can reuse the prompt it has cached.
+    unless that server is busy, so the server can reuse the prompt it has cached. While a server loads, `abort`
+    is asked now and then whether the run still needs it.
     """
     preferred = run.host if run.model == model.name else None
     failed: set[str] = set()
@@ -736,7 +748,7 @@ def choose_server(hosts: list[Host], model: LocalModel, run: Run, store: RunStor
             store.save(run)  # from here on, the other runs count this one on its server
         server = host.servers[model.name]
         try:
-            server.ensure(state)
+            server.ensure(state, abort)
         except HostUnavailable as e:
             logger.warning(str(e))
             reasons.append(str(e))

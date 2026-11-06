@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from f9_swarm.compute import remote
+from f9_swarm.compute import hosts, remote
 from f9_swarm.compute.hosts import (
     BUSY,
     IDLE,
@@ -442,3 +442,23 @@ def test_the_context_follows_the_free_memory_and_the_start_rule_the_smallest(con
     config = load_config(config_file(server={"binary": "/opt/llama-server"}))
     host = config.make_hosts()[0]
     assert host.servers["m"].settings()["contexts"] == []  # no fallbacks: the args as they are
+
+
+def test_a_run_stops_waiting_for_a_loading_server_it_no_longer_needs(config_file, monkeypatch):
+    config = load_config(config_file())
+    server = config.make_hosts()[0].servers["m"]
+    monkeypatch.setattr(hosts, "PROBE_EVERY", 0.0)
+    monkeypatch.setattr(hosts.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(server.host.settings, "startup_timeout", 2.0)  # a wait that never asks fails fast
+    monkeypatch.setattr(server.tunnel, "healthy", lambda timeout=2: False)
+    starting = HostState(servers={"m": ServerState(supervised=True)}, gpus=[])
+    monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: starting)
+    asked = []
+
+    def abort():
+        asked.append(len(asked))
+        return len(asked) == 3
+
+    with pytest.raises(hosts.Aborted, match="the run no longer needs it"):
+        server._wait_until_healthy(abort)
+    assert len(asked) == 3  # asked at each probe, and the wait ended at the first yes

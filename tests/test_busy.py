@@ -36,7 +36,8 @@ def test_idle_agents_get_tasks_planned_while_others_work(staffed):
     idle = [f"worker-{n} (worker)" for n in (1, 2, 3) if f"worker-{n}" != busy]
     [plan] = plans(staffed)  # one task in flight does not keep the other two workers busy
     assert (plan["title"], plan["role"], plan["priority"]) == ("Plan tasks for the idle agents", "dispatcher", 1)
-    assert plan["detail"].startswith(f"These agents have nothing to do: {', '.join(idle)}. Plan at least one")
+    assert plan["detail"].startswith(f"These agents have nothing to do: {', '.join(idle)}. Plan a small task for each")
+    assert "Never a task that only reviews, checks or reruns work that is done" in plan["detail"]
     staffed.crew.schedule()
     assert len(plans(staffed)) == 1  # one plan at a time
 
@@ -70,7 +71,10 @@ def test_planning_backs_off_while_its_plans_leave_agents_idle(staffed):
     for title in ("More", "And more"):
         add_task(staffed, title)
     staffed.crew.schedule()
-    assert staffed.board.get("idle_plans") == "0"  # everyone busy: the next idle agent gets a plan at once
+    assert staffed.board.get("idle_plans") == "2"  # busy between two idle spells: planning keeps its pace
+    staffed.board.set("busy_since", str(time.time() - minutes * 60 - 1))
+    staffed.crew.keep_busy()
+    assert staffed.board.get("idle_plans") == "0"  # busy for a while: the next idle agent gets a plan at once
 
 
 def test_agents_idle_for_long_come_to_the_admin(staffed):
@@ -171,3 +175,38 @@ def test_no_hire_item_without_room_or_in_the_narrow_phase(config_file, tmp_path,
     hub.board.set("phase", "narrow")
     assert hub.crew.backlog() == {}  # the narrow phase holds work back on purpose
     hub.board.close()
+
+
+def test_a_planner_sees_the_tasks_that_wait_to_start(staffed):
+    fix = add_task(staffed, "Fix the loss")
+    later = staffed.add_task(
+        Actor("admin", "admin"), {"title": "Check all the fixes", "role": "worker", "after": [fix]}
+    )
+    staffed.crew.schedule()
+    [plan] = plans(staffed)
+    staffed.crew.schedule()
+    planner = Actor(staffed.board.get_task(plan["id"])["assignee"], "staff")
+    digest = staffed.crew.digest(planner, plan["id"])
+    assert "Tasks that wait to start, for an agent or for the tasks they build on: never create them again." in digest
+    assert f"- #{later} Check all the fixes (worker, after #{fix})" in digest
+    worker = staffed.board.get_task(fix)["assignee"]
+    assert "Tasks that wait to start" not in staffed.crew.digest(Actor(worker, "member"), fix)  # for planners
+
+
+def test_planning_starts_over_only_after_the_agents_stayed_busy_for_a_while(staffed, monkeypatch):
+    idle = []
+    monkeypatch.setattr(staffed.crew, "unoccupied", lambda: list(idle))
+    staffed.board.set("idle_plans", "3")
+    staffed.board.set("last_dispatch", str(time.time()))  # a plan was just made: none now
+    staffed.crew.keep_busy()
+    staffed.crew.keep_busy()
+    assert staffed.board.get("idle_plans") == "3"  # busy for a moment: planning keeps its pace
+    staffed.board.set("busy_since", str(time.time() - 3600))
+    idle.append({"name": "worker-1", "role": "worker"})
+    staffed.crew.keep_busy()  # idle again: that busy spell is over
+    idle.clear()
+    staffed.crew.keep_busy()
+    assert staffed.board.get("idle_plans") == "3"  # a new busy spell counts from its own start
+    staffed.board.set("busy_since", str(time.time() - staffed.settings.dispatch_minutes * 60 - 1))
+    staffed.crew.keep_busy()
+    assert staffed.board.get("idle_plans") == "0"
