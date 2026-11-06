@@ -333,22 +333,20 @@ of their servers bound the work. An entry of its own for a local model takes its
 
 ## `reputation`
 
-How outcomes move an agent's score, and what its level gives or costs it. See [Reputation](../swarm/reputation.md).
+How outcomes move an agent's score, which informs you, the moderator, the deputy and the Admin, and changes
+nothing for the agent by itself. See [Reputation](../swarm/reputation.md).
 
 | Key | Default | Meaning |
 |---|---|---|
 | `deltas` | see the page | the points of each outcome: `done`, `accept`, `reject`, `fail`, `cited`, `hidden`, `loop`, `mute`, `review_right`, `review_wrong`, `team`, `contributed`, `upvoted`, `downvoted` |
-| `senior_at`, `trusted_at` | `10`, `5` | the scores of the levels that get twice and one and a half times the budgets per task, and tasks first |
-| `reduced_at` | `-3` | at this score and below, half the budgets |
-| `probation_at` | `-5` | its posts wait for a moderator's approval |
-| `mute_at`, `mute_minutes` | `-8`, `30` | the hub mutes the agent, for this long |
-| `retire_at` | `-10` | the Admin reads its record and decides whether to retire it |
+| `flag_at` | `-5` | a score that falls to this goes to the moderator, as a task to look into the agent |
+| `flag_every` | `5` | and again each time it falls this much lower |
 
 ## `powers`
 
 What each rank may do, checked by the hub on every call. The ranks are `member`, `staff` and `lead`.
 The Admin's own powers cannot be given to any rank: setting the goal, approving the plan, accepting or
-rejecting conclusions, promoting and retiring agents, hearing appeals, large reallocations of compute,
+rejecting conclusions, promoting and retiring agents, overturning penalties, large reallocations of compute,
 pinning posts, stopping the swarm and signing off the final report.
 
 | Power | Lets a rank |

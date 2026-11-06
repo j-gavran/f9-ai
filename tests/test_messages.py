@@ -7,16 +7,16 @@ from f9_swarm.swarm.board import BoardError
 from f9_swarm.swarm.crew import message_line
 from f9_swarm.swarm.hub import _route
 from f9_swarm.swarm.powers import Actor, Forbidden
-from f9_swarm.swarm.tools import SwarmTools
+from f9_swarm.swarm.tools import SwarmTools, board_tools
 
 ADMIN = Actor("admin", "admin")
 
 
 @pytest.fixture
 def team(config_file, tmp_path, monkeypatch):
-    """Return a hub with three workers and a dispatcher."""
+    """Return a hub with three workers on Claude, which needs no slot, and a dispatcher."""
     hub = make_swarm(
-        config_file, tmp_path, monkeypatch, {**ROLES, **STAFF}, {"worker": ("m", 3), "dispatcher": ("m", 1)}
+        config_file, tmp_path, monkeypatch, {**ROLES, **STAFF}, {"worker": ("claude", 3), "dispatcher": ("m", 1)}
     )
     yield hub
     hub.board.close()
@@ -159,3 +159,46 @@ def test_the_conversations_count_their_messages_and_what_waits(team):
     between = _route(team, viewer, "GET", "/api/messages", {"with": agent.name, "and": other.name}, {})
     assert [message["body"] for message in between] == ["And the epoch?", "Which loss?"]
     assert _route(team, viewer, "GET", "/api/state", {}, {})["messages_waiting"] == 2
+
+
+def test_an_idle_agent_gets_a_task_to_answer_its_messages(team):
+    _, agent, other = at_work(team)  # the other worker is idle
+    asked = team.message(agent, {"to": other.name, "body": "Which loss did you check?"})
+    team.crew.check_replies()
+    team.crew.check_replies()  # one at a time
+    [task] = [task for task in team.board.tasks() if task["kind"] == "reply"]
+    assert (task["title"], task["assignee"], task["priority"]) == ("Answer your messages", other.name, 1)
+    assert task["detail"].endswith(f"- #{asked} from {agent.name}: Which loss did you check?")
+    busy = team.message(Actor("dispatcher-1", "staff"), {"to": agent.name, "body": "And you?"})
+    team.crew.check_replies()
+    assert [found["assignee"] for found in team.board.tasks() if found["kind"] == "reply"] == [other.name]
+    assert busy in [message["id"] for message in team.crew.unanswered(agent.name)]  # it answers in its own task
+    team.crew.schedule()
+    assert team.board.get_task(task["id"])["status"] == "working"
+    budget = team.crew.budget(other.name, "reply")
+    assert budget["tokens"] == team.crew.spec_of(other.name).task_tokens // 4  # a short task
+    with pytest.raises(BoardError, match="Answer the messages that wait for you first"):
+        finish(team, task["id"])
+    team.message(other, {"to": agent.name, "body": "The focal loss.", "reply_to": asked})
+    assert finish(team, task["id"]) == {"post": None, "status": "done"}
+
+
+def test_a_moderator_answers_with_its_tools_and_reads_the_leaderboard_as_the_deputy_does():
+    assert {"nudge", "mute", "reject_post", "leaderboard"} <= set(board_tools("reply", "moderate"))
+    assert "leaderboard" in board_tools("decide", "decide") and "mute" not in board_tools("reply", "decide")
+    worker = set(board_tools("reply", "work"))
+    assert "leaderboard" not in worker and "split_task" not in worker and "message" in worker
+
+
+def test_a_message_to_the_admin_waits_in_its_inbox_until_it_answers(team):
+    _, agent, other = at_work(team)
+    asked = team.message(agent, {"to": "admin", "body": "Shall I also check\nthe data loader?"})
+    [item] = team.board.inbox("admin")
+    assert (item["kind"], item["agent"], item["stakes"]) == ("message", agent.name, 2)
+    assert item["subject"] == f"#{asked} from {agent.name}: Shall I also check the data loader?"
+    team.message(ADMIN, {"to": other.name, "body": "Take the scheduler next."})
+    assert len(team.board.inbox("admin")) == 1  # a message to another agent answers nothing
+    answer = team.message(ADMIN, {"to": agent.name, "body": "Yes.", "reply_to": asked})
+    assert team.board.inbox("admin") == []
+    [resolved] = [item for item in team.board.inbox("admin", resolved=True) if item["kind"] == "message"]
+    assert resolved["resolution"] == f"answered in message #{answer}"

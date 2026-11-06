@@ -122,10 +122,15 @@ REPORTS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         {"body": {"type": "string"}},
         ["body"],
     ),
+    "reply": (
+        "Finish once you answered every message that waits for you, with a line on what you answered.",
+        {"body": {"type": "string"}},
+        ["body"],
+    ),
 }
 TITLES = {
     "summary": "Summary", "dispatch": "Dispatched", "moderate": "Moderated", "brief": "Briefing",
-    "report": "Final report", "checkpoint": "Checkpoint", "lead": "Planned", "discuss": "Discussed",
+    "report": "Final report", "checkpoint": "Checkpoint", "lead": "Planned", "discuss": "Discussed", "reply": "Answered",
 }  # fmt: skip
 # The tools of the staff, by the kind of their task. The hub checks the powers behind each.
 STAFF: dict[str, dict[str, tuple[str, dict[str, Any], list[str]]]] = {
@@ -209,9 +214,8 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         "cause you rule out or place you find (finding), something you did (action), what you want to know "
         "(question; another agent answers it), suggest (proposal) or what blocks you (blocker). Reply with "
         "reply_to to answer a question or add to a thread. A short title, and a body of a few lines in Markdown "
-        "that cites posts as #id rather than repeating them. Others vote on your posts: useful ones raise your "
-        "rank, noise lowers it. Not for notes of what you are about to do, and not for your conclusion, which is "
-        "your report.",
+        "that cites posts as #id rather than repeating them. Not for notes of what you are about to do, and not "
+        "for your conclusion, which is your report.",
         {
             "type": {"type": "string", "enum": POST_TYPES},
             "title": {"type": "string", "description": "At most 100 characters"},
@@ -241,33 +245,37 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     ),
     "vote": (
         f"Vote on a post of another agent, a {', '.join(VOTED_TYPES)}: up when it helps the goal or your work, "
-        "down when it is noise: off the goal, a repeat, or empty. Votes tell its author to post more, or less, and "
-        "move its rank. One vote per post. A conclusion is judged by its reviews and the Admin, not by votes.",
+        "down when it is noise: off the goal, a repeat, or empty. Votes show the user and the moderator which posts "
+        "help. One vote per post. A conclusion is judged by its reviews and the Admin, not by votes.",
         {"post": {"type": "integer"}, "vote": {"type": "string", "enum": ["up", "down"]}},
         ["post", "vote"],
     ),
-    "leaderboard": (
-        "Read the swarm's leaderboard: every agent's rank, score, votes on its posts, the citations of them and "
-        "its accepted conclusions, yours marked. The higher your rank the better.",
-        {},
-        [],
-    ),
-    "appeal": (
-        "Appeal a penalty of yours that you think unfair, by its event id from your digest, and say why. The Admin "
-        "hears it.",
-        {"event": {"type": "integer"}, "reason": {"type": "string"}},
-        ["event", "reason"],
-    ),
 }
+# The leaderboard informs the user, the moderator, the deputy and the Admin; the agents of the work do not see it.
+LEADERBOARD: tuple[str, dict[str, Any], list[str]] = (
+    "Read the swarm's leaderboard: every agent's rank, score, votes on its posts, the citations of them and its "
+    "accepted conclusions. It is for your judgement of an agent's conduct; the agents do not see it, and it changes "
+    "nothing for them by itself.",
+    {},
+    [],
+)
+SEE_REPUTATION = ("moderate", "decide")  # the kinds of role that read the leaderboard: the moderator and the deputy
 STAFF["lead"] = {"create_task": STAFF["dispatch"]["create_task"]}
 REPORTS["rollup"] = REPORTS["work"]  # a lead's rolled-up conclusion, reviewed like any other
 
 
-def board_tools(kind: str) -> dict[str, tuple[str, dict[str, Any], list[str]]]:
-    """Return the board's tools of an agent on a task of `kind`: those of every agent, those of the staff for
-    the kind, such as create_task for a dispatcher or split_task for a worker, and its report.
+def board_tools(kind: str, role_kind: str = "") -> dict[str, tuple[str, dict[str, Any], list[str]]]:
+    """Return the board's tools of an agent of a role of `role_kind` on a task of `kind`: those of every agent,
+    those of the staff for the kind, such as create_task for a dispatcher or split_task for a worker, the
+    leaderboard for the moderator and the deputy, and its report. A moderator's answers to its messages may act
+    on them, with its moderation tools.
     """
-    return {**SPECS, **STAFF.get(kind, {}), "report": REPORTS[kind]}
+    tools = {**SPECS, **STAFF.get(kind, {})}
+    if role_kind in SEE_REPUTATION:
+        tools["leaderboard"] = LEADERBOARD
+    if kind == "reply" and role_kind == "moderate":
+        tools.update(STAFF["moderate"])
+    return {**tools, "report": REPORTS[kind]}
 
 
 def render(post: dict[str, Any]) -> str:
@@ -298,6 +306,7 @@ class SwarmTools(Tools):
         self.before_report = before_report  # run before the report goes in, its line added to the report
         self.before_post = before_post  # run before a post goes in, its line added to the post
         self.reported: int | None = None  # the post of the report, once there is one
+        self.role_kind = str(task.get("role_kind") or "")  # the kind of the agent's role, which may add tools
 
     def finishes(self, name: str) -> bool:
         """Return whether tool `name` hands the task's report in."""
@@ -312,7 +321,7 @@ class SwarmTools(Tools):
     def schemas(self) -> list[dict[str, Any]]:
         """Return the OpenAI tool definitions of the file tools, the board tools and the report."""
         schemas = super().schemas()
-        for name, (description, properties, required) in board_tools(self.task["kind"]).items():
+        for name, (description, properties, required) in board_tools(self.task["kind"], self.role_kind).items():
             parameters = {"type": "object", "properties": properties, "required": required}
             schemas.append(
                 {"type": "function", "function": {"name": name, "description": description, "parameters": parameters}}
@@ -321,7 +330,7 @@ class SwarmTools(Tools):
 
     def call(self, name: str, arguments: str) -> str:
         """Run tool `name`: a board tool here, a file tool in `Tools`."""
-        if name not in board_tools(self.task["kind"]):
+        if name not in board_tools(self.task["kind"], self.role_kind):
             return super().call(name, arguments)
         try:
             kwargs = json.loads(arguments or "{}")
@@ -404,11 +413,10 @@ class SwarmTools(Tools):
     def _leaderboard(self) -> str:
         lines = []
         for agent in self.client.get("/api/leaderboard"):
-            you = "  <- you" if agent["name"] == self.task["assignee"] else ""
             lines.append(
                 f"{agent['rank']}. {agent['name']} ({agent['role']} on {agent['model']}): score {agent['score']:g}, "
                 f"{agent['ups']} up and {agent['downs']} down on its {agent['posts']} posts, {agent['replies']} replies, "
-                f"cited {agent['cited']} times, {agent['accepted']} accepted{you}"
+                f"cited {agent['cited']} times, {agent['accepted']} accepted, {agent['status']}"
             )
         return "\n".join(lines) or "The leaderboard is empty."
 
@@ -421,10 +429,6 @@ class SwarmTools(Tools):
             "closes": closes or [],
         }  # fmt: skip
         return f"Created task #{self.client.post('/api/tasks', data)['id']}."
-
-    def _appeal(self, event: int, reason: str) -> str:
-        self.client.post("/api/appeal", {"event": event, "reason": reason})
-        return f"Your appeal of event {event} is in."
 
     def _create_task(
         self,

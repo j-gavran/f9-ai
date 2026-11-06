@@ -1,4 +1,3 @@
-import json
 import subprocess
 from types import SimpleNamespace
 
@@ -8,15 +7,15 @@ from f9_swarm.config import load_config
 from f9_swarm.swarm import crew as crew_module
 from f9_swarm.swarm import lifecycle
 from f9_swarm.swarm.board import BoardError
-from f9_swarm.swarm.hub import Hub, _route
+from f9_swarm.swarm.hub import Hub, NotFound, _route
 from f9_swarm.swarm.powers import Actor, Forbidden
-from f9_swarm.swarm.records import Records, config_key
 
 ROLES = {
     "worker": {"mode": "read", "task_tokens": 1000, "task_minutes": 10},
     "reviewer": {"kind": "review", "mode": "read"},
     "dispatcher": {"kind": "dispatch", "rank": "staff"},
     "moderator": {"kind": "moderate", "rank": "staff", "mode": "none"},
+    "deputy": {"kind": "decide", "rank": "staff", "mode": "read"},
 }
 ADMIN = Actor("admin", "admin")
 
@@ -93,8 +92,7 @@ def test_outcomes_move_the_scores_of_the_author_its_reviewer_and_its_dispatcher(
     assert (score(hub, "reviewer-1"), score(hub, "dispatcher-1")) == (-1, 0)  # an endorsement of a wrong claim costs
     kinds = [event["kind"] for event in hub.board.events("reviewer-1")]
     assert kinds[:2] == ["review_wrong", "review_right"]
-    record = hub.records.config(config_key(hub.crew.spec_of(worker), "m"))
-    assert (record["tasks"], record["done"], record["accepted"], record["rejected"]) == (2, 2, 1, 1)
+    assert not (hub.config.state_dir / "records.json").exists()  # nothing lasts beyond the session
 
 
 def test_building_on_a_finding_counts_once_per_agent(hub):
@@ -105,68 +103,67 @@ def test_building_on_a_finding_counts_once_per_agent(hub):
     assert score(hub, "worker-1") == 1
 
 
-def test_noise_and_mutes_cost_and_the_levels_set_budgets_and_order(hub):
+def test_scores_inform_and_change_nothing_for_the_agents(hub):
     noise = hub.post(Actor("worker-1", "member"), {"type": "finding", "title": "Still running"})
     hub.moderate_post(Actor("moderator-1", "staff"), noise, "reject", "A progress note")
     hub.mute(Actor("moderator-1", "staff"), "worker-1", 5, "Loops")
     assert score(hub, "worker-1") == -3
-    standing = hub.reputation.standing("worker-1")
-    assert (standing["level"], standing["factor"]) == ("reduced", 0.5)
-    assert hub.crew.budget("worker-1") == {"tokens": 500, "minutes": 5.0}
-    hub.board.reward("record", "hub", "worker-2", "Starts high.", 6.0)
-    assert hub.crew.budget("worker-2") == {"tokens": 1500, "minutes": 15.0}
+    hub.board.reward("accept", "admin", "worker-2", "Good work.", 12.0)
+    for name in ("worker-1", "worker-2"):
+        assert hub.crew.budget(name) == {"tokens": 1000, "minutes": 10.0}  # the role's, whatever the score
     hub.board.set_status("worker-1", "active", until=None)
-    hub.board.reward("record", "hub", "worker-1", "Back.", 3.0)
-    assert hub.crew.pick("worker", None, set()) == ("worker-2", "m")  # the trusted one first
+    assert hub.crew.pick("worker", None, set()) == ("worker-1", "m")  # in the order of the crew, not by score
+    found = hub.post(Actor("worker-2", "member"), {"type": "finding", "title": "log(0) at epoch 3"})
+    hub.vote(Actor("worker-1", "member"), found, "up")
+    assert score(hub, "worker-2") == 13  # a vote is a whole point
+    assert hub.crew.hire("admin", "worker", "m") == ["worker-3"]
+    assert score(hub, "worker-3") == 0  # every agent starts from nothing
 
 
-def test_the_thresholds_put_an_agent_on_probation_mute_it_and_ask_whether_to_retire_it(hub):
+def test_a_score_that_falls_low_goes_to_the_moderator_who_takes_it_on(hub):
     for number in range(2):
-        hub.reputation.apply("reject", "admin", "worker-1", f"Wrong {number}")
-    assert hub.board.actor("worker-1")["status"] == "probation"  # -6
-    held = hub.post(Actor("worker-1", "member"), {"type": "finding", "title": "Held"})
-    assert hub.board.get_post(held)["state"] == "pending"
-    hub.reputation.apply("mute", "moderator-1", "worker-1", "Loops")
-    assert hub.board.actor("worker-1")["status"] == "muted"  # -8
-    hub.reputation.apply("reject", "admin", "worker-1", "Wrong again")
-    items = hub.board.inbox()
-    assert [(item["tier"], item["kind"], item["agent"]) for item in items] == [("admin", "retire", "worker-1")]
-    hub.reputation.apply("loop", "hub", "worker-1", "Again")
-    assert len(hub.board.inbox()) == 1  # one review at a time
-    hub.board.set_status("worker-1", "probation")
-    hub.board.reward("record", "hub", "worker-1", "Appeal granted.", 20.0)
-    hub.reputation.enforce("worker-1")
-    assert hub.board.actor("worker-1")["status"] == "active"
+        hub.reputation.apply("reject", "admin", "worker-1", f"Wrong {number}")  # -6
+    assert hub.board.actor("worker-1")["status"] == "active"  # no probation, no mute
+    shown = hub.post(Actor("worker-1", "member"), {"type": "finding", "title": "Shown"})
+    assert hub.board.get_post(shown)["state"] == "visible"
+    assert hub.board.inbox() == []  # nothing for the Admin by itself
+    [task] = [task for task in hub.board.tasks() if task["kind"] == "moderate"]
+    assert (task["title"], task["role"]) == ("Look into worker-1: its score fell to -6", "moderator")
+    assert task["detail"].startswith(
+        "Agent worker-1's score fell to -6. Its latest points:\n- reject (-3) by admin: Wrong 1"
+    )
+    assert "the leaderboard tool shows every agent's score" in task["detail"]
+    assert task["detail"].endswith("such as retiring the agent, message admin with what you saw and what you propose.")
+    hub.reputation.apply("loop", "hub", "worker-1", "Again")  # -7: the same step
+    hub.reputation.apply("reject", "admin", "worker-1", "Wrong 2")  # -10: the next step, but one task at a time
+    assert len([task for task in hub.board.tasks() if task["kind"] == "moderate"]) == 1
+    hub.crew.cancel(task["id"], "hub", "Handled.")
+    hub.crew.hire("admin", "deputy", "m")
+    hub.reputation.apply("loop", "hub", "worker-1", "Again")  # -11: still the step of -10, flagged already
+    assert len([task for task in hub.board.tasks() if task["kind"] == "moderate"]) == 1
+    hub.board.reward("accept", "admin", "worker-1", "Better.", 12.0)  # +1: above the line again
+    hub.reputation.watch("worker-1")
+    hub.reputation.apply("reject", "admin", "worker-1", "Wrong 3")  # -2
+    hub.reputation.apply("reject", "admin", "worker-1", "Wrong 4")  # -5: flagged again
+    flagged = [task for task in hub.board.tasks() if task["kind"] == "moderate" and task["status"] == "open"]
+    assert [task["title"] for task in flagged] == ["Look into worker-1: its score fell to -5"]
+    assert flagged[0]["detail"].endswith(
+        "message deputy-1, the deputy, with what you saw and what you propose; it takes the case to the Admin when "
+        "it needs the Admin."
+    )
 
 
-def test_an_agent_appeals_a_penalty_once_to_the_admin_who_may_overturn_it(hub):
+def test_the_admin_overturns_a_penalty_and_agents_appeal_no_more(hub):
     hub.reputation.apply("reject", "admin", "worker-1", "Wrong")
     [event] = [event for event in hub.board.events("worker-1") if event["kind"] == "reject"]
-    worker = Actor("worker-1", "member")
-    with pytest.raises(BoardError, match="is no penalty of worker-2"):
-        hub.appeal(Actor("worker-2", "member"), event["id"], "Not mine")
-    item = hub.appeal(worker, event["id"], "The run shows it")
-    [found] = hub.board.inbox("admin")
-    assert (found["id"], found["kind"], found["agent"], found["event"]) == (item, "appeal", "worker-1", event["id"])
-    with pytest.raises(BoardError, match="appealed already"):
-        hub.appeal(worker, event["id"], "Again")
     with pytest.raises(Forbidden):
         _route(hub, Actor("moderator-1", "staff"), "POST", "/api/overturn", {}, {"event": event["id"]})
     _route(hub, ADMIN, "POST", "/api/overturn", {}, {"event": event["id"], "reason": "The run shows it"})
     assert score(hub, "worker-1") == 0  # its points back
-
-
-def test_records_last_across_sessions_and_give_a_starting_score(hub, tmp_path):
-    spec = hub.crew.spec_of("worker-1")
-    key = config_key(spec, "m")
-    for _ in range(5):
-        hub.records.count(key, "accepted")
-    again = Records(hub.records.path)
-    assert again.config(key)["accepted"] == 5 and again.start_score(key) == 2.0
-    hub.reputation.records = again
-    assert hub.crew.hire("admin", "worker", "m") == ["worker-3"]
-    assert score(hub, "worker-3") == 2.0  # its configuration earned it
-    assert json.loads(hub.records.path.read_text())["configs"][key]["accepted"] == 5
+    with pytest.raises(BoardError, match="was overturned already"):
+        _route(hub, ADMIN, "POST", "/api/overturn", {}, {"event": event["id"], "reason": "Again"})
+    with pytest.raises(NotFound, match="No POST /api/appeal"):
+        _route(hub, Actor("worker-1", "member"), "POST", "/api/appeal", {}, {"event": event["id"], "reason": "x"})
 
 
 def test_a_dead_task_counts_as_a_failure_once_it_fails_for_good(hub):

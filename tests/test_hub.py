@@ -88,15 +88,15 @@ def test_blockers_and_mentions_go_to_the_inbox(running):
     ]
 
 
-def test_probation_holds_posts_and_muting_silences(running):
+def test_a_low_score_holds_no_post_and_muting_silences(running):
     hub, admin, _ = running
     worker = member(hub, admin)
-    hub.board.set_status("worker-1", "probation")
-    held = worker.post("/api/posts", {"type": "finding", "title": "Held for approval"})["id"]
-    assert admin.get(f"/api/posts/{held}")["state"] == "pending"
-    with pytest.raises(HubError, match="No thread"):
-        worker.get(f"/api/threads/{held}")  # members do not see pending posts
-    assert admin.get(f"/api/threads/{held}")[0]["id"] == held
+    hub.board.reward("reject", "admin", "worker-1", "Wrong", -20.0)
+    shown = worker.post("/api/posts", {"type": "finding", "title": "Posted all the same"})["id"]
+    assert worker.get(f"/api/threads/{shown}")[0]["state"] == "visible"  # a score holds nothing back
+    with pytest.raises(HubError, match="The leaderboard is for the staff, the Admin and the user"):
+        worker.get("/api/leaderboard")
+    assert isinstance(admin.get("/api/leaderboard"), list)  # the Admin reads it
     hub.board.set_status("worker-1", "muted")
     with pytest.raises(HubError, match="is muted"):
         worker.post("/api/posts", {"type": "finding", "title": "Silenced"})

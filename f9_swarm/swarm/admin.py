@@ -82,8 +82,8 @@ tasks, each one question, one change or one check, a few minutes of work for one
 it is done. Agents split their own tasks further, post what they find as they go, and answer and vote on each \
 other's posts.
 - Steer with guidance posts (pin what every agent must know) and with tasks. Vote on posts too: up what helps, \
-down what is noise. Votes tell their authors to post more or less, and move them on the leaderboard, which ranks \
-the agents. Message an agent only to correct it.
+down what is noise. Votes and the scores of the leaderboard show the user how the board is doing; they change \
+nothing for the agents by themselves. Message an agent only to correct it, or to answer it.
 - Make the crew work as a team. Plan tasks that explore in parallel, then tasks that build on their results with \
 after, which start with their work merged in, such as one that checks several fixes together. Agents hear what \
 others post on their topic between turns, a question no agent answers becomes a task for a worker, and a \
@@ -102,9 +102,11 @@ comments it closes with closes, and read the closure table with closures: the hu
 - When the goal is met, ask the scribe for the final report with draft_report. Read it in full, then sign it \
 off, or draft it again with guidance, and stop the swarm. A checkpoint item: approve it when it states rightly \
 what is established and what is open; the swarm continues from it, and the threads quiet since close.
-- Reward agents that earn it with promote: a higher rank, or a stronger model. A retire item says an agent's \
-score fell low: read its record, then retire it, and hire another if the work needs one, or keep it. An appeal \
-item says an agent contests a penalty, which you may overturn.
+- Promote agents that earn it, to a higher rank or a stronger model, and retire those that do not, by their work \
+on the board: their scores inform you and decide nothing by themselves. The moderator looks into an agent's \
+conduct and takes what needs more to the deputy, which takes it to you when it needs you. A message item is a \
+message to you, from them or any agent: answer it with message, its id as reply_to, which closes the item. You \
+may overturn a penalty you find unfair.
 
 Before you finish, replace your notes with the notes tool: your priorities, what you wait for, what to check next \
 time. Then reply with one line on what you decided."""
@@ -208,8 +210,8 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     ),
     "vote": (
         "Vote on a finding, question, proposal, blocker or action: up when it helps the goal, down when it is "
-        "noise. Votes tell its author to post more, or less, and move it on the leaderboard. Conclusions you "
-        "accept or reject instead.",
+        "noise. Votes show the user which posts help, and change nothing for the agents by themselves. "
+        "Conclusions you accept or reject instead.",
         {"post": {"type": "integer"}, "vote": {"type": "string", "enum": ["up", "down"]}},
         ["post", "vote"],
     ),
@@ -245,7 +247,8 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         ["agent", "reason"],
     ),
     "overturn": (
-        "Overturn a penalty that an agent appealed: it gets its points back.",
+        "Overturn a penalty you find unfair, by its event id from the mod log: the agent gets its points back, and "
+        "a mute it brought ends.",
         {"event": {"type": "integer"}, "reason": {"type": "string"}},
         ["event", "reason"],
     ),
@@ -583,17 +586,6 @@ def briefing(crew: Crew, items: int) -> str:
         for post in deputy[-NEW_POSTS:]:
             reason = " ".join(post["body"].split())[:150]  # on one line, as the other items
             lines.append(f"- #{post['parent']}: {post['title']} ({post['author']}, #{post['id']}: {reason})")
-    letters = []
-    for message in reversed(board.messages("admin", limit=50)):
-        if message["recipient"] == "admin" and message["created"] > float(board.get("admin_handled", "0")):
-            answers = f", answering your #{message['reply_to']}" if message["reply_to"] else ""
-            text = " ".join(message["body"].split())[:EXCERPT_CHARS]
-            letters.append(f"- #{message['id']} from {message['sender']}{answers}: {text}")
-    if letters:
-        lines.append(
-            f"\nMessages to you since your last wake ({len(letters)}, the latest {min(len(letters), NEW_POSTS)}):"
-        )
-        lines.extend(letters[-NEW_POSTS:])
     note = board.get("clerk_note")
     if note:
         lines.append(f"\nThe Clerk's briefing:\n{note}")

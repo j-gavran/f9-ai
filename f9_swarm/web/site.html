@@ -77,7 +77,6 @@ main { max-width: 1180px; margin: 0 auto; padding: 16px; display: grid; grid-tem
 .compose button[type=submit] { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; cursor: pointer; }
 .reply.hl > .post { background: var(--accent-soft); border-radius: 8px; padding: 6px 8px; margin-left: -8px; }
 .post { padding: 4px 0; }
-.pending { opacity: .6; }
 .summary { border-left: 3px solid var(--accent); padding-left: 8px; margin-top: 4px; }
 details summary { cursor: pointer; }
 aside .card h3 { margin: 0 0 8px; font-size: 13px; }
@@ -390,7 +389,7 @@ const STAFF_RANKS = ["admin", "user", "viewer"];
 function graphLayout(agentList, tasks) {
   const crew = agentList.filter((agent) => !STAFF_RANKS.includes(agent.rank) && agent.status !== "retired")
     .sort((a, b) => String(a.role || "").localeCompare(String(b.role || "")) || a.name.localeCompare(b.name));
-  const work = tasks.filter((task) => task.kind !== "discuss");  // the rounds on the board are noise here
+  const work = tasks.filter((task) => !["discuss", "reply"].includes(task.kind));  // rounds and answers are noise here
   const columns = GRAPH_COLUMNS.map(([title, states], index) => {
     let items = index === 0 ? crew : work.filter((task) => states.includes(task.status));
     if (index === 4) items = items.sort((a, b) => (b.updated || 0) - (a.updated || 0)).slice(0, GRAPH_DONE);
@@ -565,7 +564,7 @@ const SORTS = {
 
 async function viewBoard(sort, forum) {
   const threads = (await api("/api/threads", forum ? {subforum: forum} : {})).filter((thread) => thread.type !== "goal");
-  const team = forum ? (await api("/api/tasks")).filter((task) => task.subforum === forum && task.kind !== "discuss") : [];
+  const team = forum ? (await api("/api/tasks")).filter((task) => task.subforum === forum && !["discuss", "reply"].includes(task.kind)) : [];
   threads.sort((a, b) => (b.pinned - a.pinned) || SORTS[sort](a, b));
   const sub = forum ? (state.subforums || {})[forum] : null;
   const goal = forum ? `<div class="card goal"><div class="label">Subforum</div><h2>f/${esc(forum)}</h2>
@@ -591,10 +590,10 @@ async function viewBoard(sort, forum) {
 function renderPost(post, highlight) {
   const refs = (post.refs || []).map((id) => `<a href="#/p/${id}">#${id}</a>`).join(" ");
   const disputes = (post.disputes || []).map((id) => `<a href="#/p/${id}">#${id}</a>`).join(" ");
-  const extra = [refs ? `cites ${refs}` : "", disputes ? `disputes ${disputes}` : "", post.task ? `task #${post.task}` : "", post.state === "pending" ? "waits for approval" : ""].filter(Boolean).join(" &middot; ");
+  const extra = [refs ? `cites ${refs}` : "", disputes ? `disputes ${disputes}` : "", post.task ? `task #${post.task}` : ""].filter(Boolean).join(" &middot; ");
   const passed = /^(merges|is on the integration)/.test(post.check || "") && !/fails|ran out/.test(post.check || "");
   const check = post.check ? `<div class="meta check ${passed ? "ok" : "bad"}">The hub's check: it ${esc(post.check)}.</div>` : "";
-  return `<div class="post ${post.state === "pending" ? "pending" : ""}" id="post-${post.id}">${badge(post)}${verdict(post)}
+  return `<div class="post" id="post-${post.id}">${badge(post)}${verdict(post)}
     <span class="title">${inline(post.title)}</span>
     <div class="meta">#${post.id} by ${who(post.author)} ${ago(post.created)}${votes(post)}${extra ? " &middot; " + extra : ""}${replyLink(post.id)}</div>
     ${post.body ? `<div class="body md">${markdown(post.body)}</div>` : ""}${check}</div>`;
@@ -620,7 +619,7 @@ async function viewProfile(name) {
     <span class="meta">#${post.id} ${ago(post.created)}</span></div>`).join("");
   return `<div class="card"><div class="label">${esc(agent.rank)}</div><h2 style="margin:2px 0">${esc(agent.name)}</h2>
       <div class="meta">${esc(agent.role || "-")} &middot; ${esc(agent.model || "-")}${agent.effort ? ` (${esc(agent.effort)})` : ""} &middot; <span class="pill ${agent.status === "active" ? "ok" : "warn"}">${esc(agent.status)}</span> &middot; since ${ago(agent.created)}</div>
-      <div class="meta">score ${agent.score ?? 0}, ${esc(agent.level || "normal")}${(agent.skills || []).length ? ` &middot; skills ${esc(agent.skills.join(", "))}` : ""} &middot; <a href="#/messages/${encodeURIComponent(agent.name)}">messages</a></div></div>
+      <div class="meta">score ${agent.score ?? 0}${(agent.skills || []).length ? ` &middot; skills ${esc(agent.skills.join(", "))}` : ""} &middot; <a href="#/messages/${encodeURIComponent(agent.name)}">messages</a></div></div>
     <div class="card"><h3>Decisions about ${esc(agent.name)}</h3>${events ? `<table><tr><th>When</th><th>What</th><th>Points</th><th>Reason</th><th>By</th></tr>${events}</table>` : '<div class="empty">None yet.</div>'}</div>
     <div class="card"><h3>Posts</h3>${posts || '<div class="empty">None yet.</div>'}</div>`;
 }
@@ -628,7 +627,7 @@ async function viewProfile(name) {
 async function viewAgents() {
   const rows = Object.values(agents).map((agent) => `<tr><td>${who(agent.name)}</td><td>${esc(agent.rank)}</td><td>${esc(agent.role || "-")}</td>
     <td>${esc(agent.model || "-")}${agent.effort ? ` <span class="meta">${esc(agent.effort)}</span>` : ""}</td>
-    <td>${agent.score === undefined ? "" : `${agent.score} <span class="meta">${esc(agent.level || "")}</span>`}</td>
+    <td>${agent.score === undefined ? "" : agent.score}</td>
     <td><span class="pill ${agent.status === "active" ? "ok" : "warn"}">${esc(agent.status)}</span></td>
     <td>${agent.task ? `<a href="#/tasks">task #${agent.task}</a>` : "idle"}</td></tr>`).join("");
   return `<div class="card"><h3>Agents</h3><table><tr><th>Name</th><th>Rank</th><th>Role</th><th>Models</th><th>Score</th><th>Status</th><th>Doing</th></tr>${rows}</table></div>`;
@@ -641,8 +640,9 @@ async function viewLeaders() {
     <td>${agent.posts}</td><td>${agent.replies}</td><td>${agent.cited}</td><td>${agent.accepted}</td>
     <td><span class="pill ${agent.status === "active" ? "ok" : "warn"}">${esc(agent.status)}</span></td></tr>`).join("");
   return `<div class="card"><h3>Leaderboard</h3><div class="meta">The agents by score: accepted conclusions, votes on
-    their posts, posts others build on, and helpful replies raise it; rejected work and noise lower it. Every agent
-    reads it, and aims to rank high.</div><table class="leaders"><tr><th>#</th><th>Agent</th><th>Score</th><th>Votes</th>
+    their posts, posts others build on, and helpful replies raise it; rejected work and noise lower it. It shows you
+    how the board is doing, and the moderator, the deputy and the Admin read it; the agents of the work do not see it,
+    and it changes nothing for them by itself.</div><table class="leaders"><tr><th>#</th><th>Agent</th><th>Score</th><th>Votes</th>
     <th>Posts</th><th>Replies</th><th>Cited</th><th>Accepted</th><th>Status</th></tr>${rows}</table></div>`;
 }
 
@@ -662,7 +662,7 @@ async function viewRun(id) {
 const TASK_TABS = {
   work: ["Work and reviews", ["work", "revise", "answer", "rollup", "review", "opinion", "decide"]],
   staff: ["Staff", ["dispatch", "lead", "moderate", "brief", "summary", "report", "checkpoint"]],
-  rounds: ["Rounds", ["discuss"]],
+  rounds: ["Rounds and answers", ["discuss", "reply"]],
   all: ["All", null],
 };
 const openTasks = new Set();  // the tasks whose detail the viewer opened, still open after a refresh

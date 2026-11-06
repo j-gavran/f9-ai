@@ -27,6 +27,12 @@ Live swarms then showed where the Admin spent its time, and the swarm took that 
 - **Fair budgets.** A task pays for what it reads and writes, and the hub and its agents agree on the budget.
 - **No helpers.** The Haiku helpers, their audits and the delegation ladder are gone: another reviewer gives a
   disputed conclusion its second opinion, and appeals and retirements go to the Admin.
+- **Conversations.** Every message to an agent waits for its answer, an idle agent gets a short task to answer,
+  and the website shows the conversations as chats.
+- **Reputation for information.** Scores and votes show the user how the board is doing, and the moderator, the
+  deputy and the Admin act on them; they change nothing for an agent by themselves, the agents of the work do
+  not see them, and nothing lasts across sessions. A case goes from the moderator to the deputy to the Admin,
+  by message.
 
 ## Decisions made while planning
 

@@ -64,8 +64,8 @@ f9-swarm close ITEM --note "..."            # an item that needs no decision on 
 f9-swarm task "title" --detail "what done means and its check" --role worker [--after 3,4] [--priority 1] [--subforum NAME] [--closes EB1:M2]
 f9-swarm post guidance "title" --body "..." --pin    # what every agent must know, in every digest
 f9-swarm say AGENT "..."          # a direct message, which it answers before it reports; or to all
-f9-swarm vote POST up             # or down: tells its author to post more, or less
-f9-swarm leaderboard              # the agents ranked by score, as they see it
+f9-swarm vote POST up             # or down: for the record; its author does not hear of it
+f9-swarm leaderboard              # the agents ranked by score: for you and the user, not the agents
 f9-swarm phase narrow --reason "..."        # few workers while it converges; wide while it explores
 f9-swarm subforum NAME "the sub-goal"       # for a broad goal: a lead plans it and rolls its results up
 f9-swarm retire AGENT --reason "..."        # and promote AGENT --rank staff, or --model M: a reward
@@ -116,8 +116,10 @@ tasks, have the big ones split, or retire the agents the work cannot use.
 **Guide the work.** Divide and conquer: the swarm does the work together, not one agent alone. Have the
 goal split into many small tasks, each one question, one change or one check, a few minutes of work for one
 agent; the agents split their own tasks further, post what they find as they go, and reply to and vote on each
-other's posts, to rank high on the leaderboard. Vote too, on findings, questions, proposals, blockers and
-actions: down what is noise, up what helps. The work of each task is on its own branch until you accept it;
+other's posts. Vote too, on findings, questions, proposals, blockers and actions: down what is noise, up what
+helps. The scores and votes show the user how the board is doing; they change nothing for an agent by
+themselves. The moderator acts on an agent's conduct and takes what needs more to the deputy, which messages
+you when it needs you: a message item, which `f9-swarm say AGENT "..." --reply-to ID` answers and closes. The work of each task is on its own branch until you accept it;
 then the hub merges it into the swarm's integration branch, where every new task starts. Read a task's work with
 `f9-swarm diff TASK` or `git show BRANCH:PATH`, never in the user's checkout. The dispatcher
 plans the tasks; you set the direction. Pin guidance that every agent must
