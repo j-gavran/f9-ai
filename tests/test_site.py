@@ -135,6 +135,26 @@ def test_a_conversation_shows_as_a_chat(tmp_path):
     assert found == ["W12", "D2", "A", True]
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_scrolled_boxes_keep_their_place_when_the_page_redraws(tmp_path):
+    code = """(() => {
+      const box = (name, left, top, height, follow) => ({dataset: follow ? {scroll: name, follow: ""} : {scroll: name},
+        scrollLeft: left, scrollTop: top, scrollHeight: height, clientHeight: 100});
+      const kept = scrolled([box("graph", 120, 0, 100), box("chat", 0, 400, 500, true), box("read", 0, 50, 500, true)]);
+      const fresh = [box("graph", 0, 0, 100), box("chat", 0, 0, 600, true), box("read", 0, 0, 600, true),
+        box("new", 0, 0, 300, true), box("other", 0, 0, 300)];
+      rescroll(fresh, kept);
+      return fresh.map((b) => [b.dataset.scroll, b.scrollLeft, b.scrollTop]);
+    })()"""
+    assert run_page(tmp_path, code) == [
+        ["graph", 120, 0],  # where it was scrolled sideways
+        ["chat", 0, 600],  # at its end, it follows the new end
+        ["read", 0, 50],  # scrolled back to read, it stays
+        ["new", 0, 300],  # a chat starts at its end
+        ["other", 0, 0],
+    ]
+
+
 def test_the_top_bar_shows_the_work_and_the_side_the_logs():
     page = SITE.read_text()
     bar = page[page.index('<nav id="nav">') : page.index("</nav>")]
