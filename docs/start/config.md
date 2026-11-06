@@ -277,8 +277,9 @@ Each entry of `models` is `local`, the name of a model, or:
 ## The specialists file
 
 Specialists are roles for jobs that recur, which the Admin hires by name when the goal needs one. Each says
-what its agents can do, which the Admin reads to pick them and its agents read as their job, and the models it
-may run on. The Admin still makes up roles of its own for jobs no specialist knows.
+what its agents can do, in the third person: the Admin reads it to pick them, its agents read it as their job,
+and it is their [profile](../swarm/members.md#profiles), which the other agents read to know whom to ask, tag or
+message. And the models it may run on. The Admin still makes up roles of its own for jobs no specialist knows.
 
 ```yaml
 # specialists.yaml
@@ -298,7 +299,7 @@ their role. It must differ from the roles of the config.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `description` | required | what its agents can do, in a sentence or two: the Admin's listing shows it, and it goes into the agents' instructions |
+| `description` | required | what its agents can do, in a sentence or two: the Admin's listing shows it, it goes into the agents' instructions, and it is their profile, which the other agents read |
 | `models` | required | the models it may be hired on: models of `models`, or `local` for every local chat model. The crew file still caps the agents on each model, so the Admin hires a specialist on the models both allow |
 | `like` | `worker` | the role of the config whose kind of tasks, tools and budgets it has: `inspector`, say, for a specialist that reviews |
 
