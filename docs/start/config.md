@@ -323,16 +323,6 @@ Each entry of `models` is `local`, the name of a model, or:
 | `model` | required | a model of `models` in config.yaml, not an embedding one |
 | `effort` | `null` | the effort of every agent on it; `null` lets the Admin pick one, else the model's own |
 | `agents` | `null` | the most agents on it at once; `null` for no limit |
-| `note` | `""` | what the Admin should know of the model, such as the work it does well or badly; the Admin reads it with the model, in its list of the models it may hire on |
-
-A local model listed on its own replaces it in `local`, so a note can go with it too:
-
-```yaml
-models:
-  - local
-  - {model: qwen-9b, note: "Small context, 44k: summaries and docs; its fixes ran out of context."}
-  - {model: cern-glm-5.3-flash, agents: 3, note: "Free, and the most reliable reviewer so far."}
-```
 
 ## The specialists file
 
