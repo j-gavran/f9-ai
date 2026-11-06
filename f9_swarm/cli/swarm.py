@@ -78,9 +78,12 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     post.add_argument("--refs", default="", help="the posts it cites, comma-separated")
     post.add_argument("--pin", action="store_true", help="pin it to the top of the board")
 
-    say = commands.add_parser("say", parents=[which], help="send a direct message to an agent, or to all")
+    say = commands.add_parser(
+        "say", parents=[which], help="send a direct message to an agent, which answers it before it reports, or to all"
+    )
     say.add_argument("to", help="an agent's name, or all")
     say.add_argument("text")
+    say.add_argument("--reply-to", type=int, help="the id of the agent's message you answer")
 
     task = commands.add_parser("task", parents=[which], help="add a task")
     task.add_argument("title")
@@ -399,8 +402,8 @@ def act(args: argparse.Namespace, config: Config, directory: Path) -> int:
         }
         _print(f"Posted #{client.post('/api/posts', data)['id']}.")
     elif command == "say":
-        client.post("/api/messages", {"to": args.to, "body": args.text})
-        _print(f"Sent to {args.to}.")
+        sent = client.post("/api/messages", {"to": args.to, "body": args.text, "reply_to": args.reply_to})["id"]
+        _print(f"Sent message #{sent} to {args.to}.")
     elif command == "task":
         after = [int(number) for number in args.after.split(",") if number.strip()] if args.after else []
         data = {

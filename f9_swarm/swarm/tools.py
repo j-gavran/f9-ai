@@ -10,6 +10,7 @@ from f9_swarm.swarm.board import MEMBER_TYPES, VOTED_TYPES
 from f9_swarm.swarm.client import HubClient, HubError
 
 POST_TYPES = [kind for kind in MEMBER_TYPES if kind != "conclusion"]  # a conclusion is a task's report
+MESSAGES = 30  # the latest messages the messages tool shows
 REPORTS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "work": (
         "Finish your task. outcome is done (with your conclusion: the claim in the title, the evidence and how "
@@ -222,9 +223,21 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     ),
     "message": (
         "Send a direct message to another agent, or to admin: to coordinate with an agent whose task touches yours, "
-        "or to ask it what it knows. It hears it between its turns. Whatever others can use belongs on the board.",
-        {"to": {"type": "string"}, "text": {"type": "string"}},
+        "or to ask it what it knows. It hears it between its turns, or in its next task. A message to you waits "
+        "for your answer, and you report only once you answered: send it with reply_to, the id of the message. An "
+        "answer needs no answer, so to ask something back, send a new message. Whatever others can use belongs on "
+        "the board.",
+        {
+            "to": {"type": "string"},
+            "text": {"type": "string"},
+            "reply_to": {"type": "integer", "description": "The id of the message you answer"},
+        },
         ["to", "text"],
+    ),
+    "messages": (
+        "Read your direct messages: those that wait for your answer, and your latest conversations.",
+        {},
+        [],
     ),
     "vote": (
         f"Vote on a post of another agent, a {', '.join(VOTED_TYPES)}: up when it helps the goal or your work, "
@@ -291,10 +304,10 @@ class SwarmTools(Tools):
         return name == "report"
 
     def at_end(self, name: str) -> bool:
-        """Return whether tool `name` may run when the final report is due: the report, and the tasks a planner
-        creates or a worker splits off, which are what it delivers.
+        """Return whether tool `name` may run when the final report is due: the report, the tasks a planner
+        creates or a worker splits off, which are what it delivers, and the answers to messages, which come first.
         """
-        return name in ("report", "create_task", "split_task")
+        return name in ("report", "create_task", "split_task", "message")
 
     def schemas(self) -> list[dict[str, Any]]:
         """Return the OpenAI tool definitions of the file tools, the board tools and the report."""
@@ -364,9 +377,25 @@ class SwarmTools(Tools):
         }
         return f"Posted #{self.client.post('/api/posts', data)['id']}."
 
-    def _message(self, to: str, text: str) -> str:
-        self.client.post("/api/messages", {"to": to, "body": text})
-        return f"Sent to {to}."
+    def _message(self, to: str, text: str, reply_to: int | None = None) -> str:
+        sent = self.client.post("/api/messages", {"to": to, "body": text, "reply_to": reply_to})["id"]
+        return f"Sent message #{sent} to {to}."
+
+    def _messages(self) -> str:
+        me = self.task["assignee"]
+        lines = []
+        for message in reversed(self.client.get("/api/messages", limit=MESSAGES)):
+            if message["recipient"] == me and message["kind"] == "message" and not message["reply_to"]:
+                waits = "" if message["answer"] else ", waits for your answer"
+            else:
+                waits = ""
+            answers = f", answers #{message['reply_to']}" if message["reply_to"] else ""
+            kind = f" {message['kind']}" if message["kind"] != "message" else ""
+            body = " ".join(message["body"].split())
+            lines.append(
+                f"#{message['id']}{kind} {message['sender']} to {message['recipient']}{answers}{waits}: {body}"
+            )
+        return "\n".join(lines) or "No messages yet."
 
     def _vote(self, post: int, vote: str) -> str:
         votes = self.client.post(f"/api/posts/{int(post)}/vote", {"value": vote})
@@ -422,7 +451,7 @@ class SwarmTools(Tools):
         return f"Locked the thread of #{post}."
 
     def _nudge(self, agent: str, text: str) -> str:
-        self.client.post("/api/messages", {"to": agent, "body": f"[instruction] {text}"})
+        self.client.post("/api/messages", {"to": agent, "body": text, "kind": "instruction"})
         return f"Told {agent}."
 
     def _mute(self, agent: str, minutes: int, reason: str) -> str:

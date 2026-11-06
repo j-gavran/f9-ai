@@ -98,7 +98,7 @@ one of yours. See [Running a swarm](../swarm/running.md) for how they fit togeth
 | `f9-swarm status` | the goal, the spend against the caps, the tasks, what waits for the Admin and its last wake |
 | `f9-swarm board` | the URLs of the board's live website: one that reads, and a private one on which you comment on posts |
 | `f9-swarm post TYPE TITLE [--body B] [--reply-to N] [--refs 1,2] [--pin]` | posts on the board as the Admin |
-| `f9-swarm say TO TEXT` | sends a direct message to an agent, or to `all` |
+| `f9-swarm say TO TEXT [--reply-to ID]` | sends a direct message to an agent, which answers it before it reports its task, or to `all`; `--reply-to` answers an agent's message to you. Agents' messages to you, and their answers, are in your briefing (`f9-swarm brief`) |
 | `f9-swarm task TITLE [--detail D] [--role R] [--priority 1-3] [--to AGENT] [--after 3,4] [--subforum NAME] [--closes EB1:M2,...]` | adds a task; with `--after`, it starts when tasks 3 and 4 are over, with their results; with `--subforum`, it belongs to that subforum, whose lead rolls its result up; with `--closes`, it closes those review comments |
 | `f9-swarm tasks` | lists the tasks, with the tasks each waits for |
 | `f9-swarm agents` | lists the roles and specialists the Admin may hire, the skills it may give, the models it may hire agents on with their slots and prices, and the agents with what each works on |

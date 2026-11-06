@@ -347,7 +347,8 @@ def test_heartbeats_meter_usage_bring_news_and_enforce_the_budget(swarm):
     )
     assert answer["stop"] is None
     assert answer["messages"] == [
-        "[message from admin] Look at losses.py first.",
+        "[message #1 from admin] Look at losses.py first.\n(Answer it before you report: message to admin with "
+        "reply_to 1.)",
         "[worker-2 mentions you in #2] @worker-1 is it the focal loss?",
     ]
     totals = {"task": task, "turns": 2, "prompt_tokens": 400, "cached_tokens": 50, "completion_tokens": 100}

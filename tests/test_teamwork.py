@@ -73,7 +73,10 @@ def test_a_working_agent_hears_what_concerns_it_and_its_topic(team):
     later = add_task(team, "Check the focal loss underflows with the clamp")
     team.crew.schedule()
     news = beat(team, "worker-1", task)
-    assert news[0] == "[message from worker-2] I take the scheduler"
+    assert news[0] == (
+        "[message #1 from worker-2] I take the scheduler\n(Answer it before you report: message to worker-2 with "
+        "reply_to 1.)"
+    )
     assert news[1:5] == [
         f"[worker-2 replied to your #{mine} in #{reply}] Only in float16",
         f"[worker-2 built on your #{mine} in #{built}] Clamp it at 1e-7",

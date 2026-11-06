@@ -137,10 +137,12 @@ def test_a_second_opinion_without_a_verdict_flags_the_conclusion(team, monkeypat
     )
     hub.crew.schedule()
     agent = hub.board.get_task(task)["assignee"]
+    asked = hub.board.message("worker-1", agent, "Which file did you read?")
     monkeypatch.setattr(member, "connect", lambda *args: Script(Reply(content="I cannot tell.", prompt_tokens=10)))
     assert member.work(hub.config, hub.directory, Direct(hub, Actor(agent, "member")), task, "small") == 0
     review = hub.board.get_post(hub.board.get_task(task)["result"])
-    assert (review["review"], review["title"]) == ("flag", "No verdict: I cannot tell.")
+    assert (review["review"], review["title"]) == ("flag", "No verdict: I cannot tell.")  # made for it all the same
+    assert [message["id"] for message in hub.crew.unanswered(agent)] == [asked]  # for its next task
 
 
 def test_the_digest_lists_the_work_that_waits_for_a_decision(team):

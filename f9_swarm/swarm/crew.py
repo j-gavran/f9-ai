@@ -67,6 +67,30 @@ LOW_BUDGET = 0.8  # the share of its token budget at which an agent is told to w
 PLANNING_KINDS = ("dispatch", "lead")  # tasks that are done by creating tasks
 PLAN_AFTER = 4  # turns of a planning task without a task created, before the hub tells its agent to plan
 PLAN_EVERY = 3  # turns between those reminders
+ANSWER_EVERY = 5  # turns between the reminders of the messages that wait for an agent's answer
+
+
+def message_line(message: dict[str, Any]) -> str:
+    """Return how an agent hears `message`: who sent it, and how to answer it when it waits for an answer."""
+    sender, body = message["sender"], message["body"]
+    if message["recipient"] == "all":
+        return f"[message from {sender} to all] {body}"
+    if message["kind"] != "message":
+        return f"[{message['kind']} from {sender}] {body}"
+    if message["reply_to"]:
+        return f"[{sender} answers your message #{message['reply_to']} in #{message['id']}] {body}"
+    return (
+        f"[message #{message['id']} from {sender}] {body}\n(Answer it before you report: message to {sender} with "
+        f"reply_to {message['id']}.)"
+    )
+
+
+def waiting_lines(waiting: list[dict[str, Any]]) -> list[str]:
+    """Return a line for each of the messages `waiting` for an agent's answer."""
+    lines = []
+    for message in waiting:
+        lines.append(f"- #{message['id']} from {message['sender']}: {' '.join(message['body'].split())[:200]}")
+    return lines
 
 
 def topic(text: str) -> set[str]:
@@ -1198,6 +1222,12 @@ class Crew:
             return {"messages": [], "stop": "Your report is in: your task is over.", "cancelled": True}
         news = self.news(actor.name, task)
         turns = int(data.get("turns") or 0)
+        waiting = self.unanswered(actor.name)
+        if waiting and turns and turns % ANSWER_EVERY == 0:
+            news.append(
+                f"[hub] {len(waiting)} message(s) wait for your answer, which you send before you report, with "
+                "message and reply_to:\n" + "\n".join(waiting_lines(waiting))
+            )
         if task["kind"] in TALKING_KINDS and self.settings.post_every:
             silent = self.silent_turns(actor.name, task, turns)
             backing_off = self.board.vote_balance(actor.name, time.time() - VOTE_HOURS * 3600) < 0
@@ -1294,8 +1324,7 @@ class Crew:
         messages, posts = self.board.unseen(name)
         lines = self.standing_news(name)
         for message in messages:
-            to = " (to all)" if message["recipient"] == "all" else ""
-            lines.append(f"[message from {message['sender']}{to}] {message['body']}")
+            lines.append(message_line(message))
         mine = set()
         for own in self.board.posts_by(name, limit=200):
             mine.add(own["id"])
@@ -1370,6 +1399,17 @@ class Crew:
                     self.board.set(key, str(agent["rank"]))
         return lines
 
+    def unanswered(self, name: str) -> list[dict[str, Any]]:
+        """Return the messages that wait for the answer of agent `name`, oldest first: those of the Admin and of
+        agents of the crew that are not retired.
+        """
+        waiting = []
+        for message in self.board.waiting_messages(name):
+            sender = self.board.actor(message["sender"])
+            if sender is not None and sender["status"] != "retired":
+                waiting.append(message)
+        return waiting
+
     def silent_turns(self, name: str, task: dict[str, Any], turns: int) -> int:
         """Return how many of its `turns` agent `name` worked on `task` since its last post, or since it started."""
         posted = 0
@@ -1442,6 +1482,14 @@ class Crew:
         if outcome not in OUTCOMES[task["kind"]]:
             raise BoardError(
                 f"A {task['kind']} task reports {', '.join(OUTCOMES[task['kind']])}, not {outcome or 'nothing'}."
+            )
+        # An agent answers the messages that wait for it before it reports; a report made for it, when its run
+        # ended without one, goes in as it is, and the messages wait for its next task.
+        waiting = self.unanswered(actor.name)
+        if waiting and not data.get("fallback"):
+            raise BoardError(
+                "Answer the messages that wait for you first, each with message, to its sender, and reply_to its "
+                "id; then report.\n" + "\n".join(waiting_lines(waiting))
             )
         title = str(data.get("title", "")).strip() or "Report"
         body = str(data.get("body", ""))
@@ -1648,6 +1696,12 @@ class Crew:
             sections.append(
                 "Your task closes these review comments: say in your report how, with the change or the evidence.\n"
                 + "\n".join(closes)
+            )
+        waiting = self.unanswered(actor.name)
+        if waiting:
+            sections.append(
+                "Messages that wait for your answer: answer each with message, to its sender, with reply_to its "
+                "id, before you report.\n" + "\n".join(waiting_lines(waiting))
             )
         checkpoint = board.get_post(int(board.get("checkpoint_post") or 0))
         if checkpoint is not None:
