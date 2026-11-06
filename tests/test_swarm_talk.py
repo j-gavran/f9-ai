@@ -1,6 +1,7 @@
 import json
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 from test_crew import ROLES, add_task, make_swarm
@@ -158,6 +159,7 @@ def test_an_idle_agent_gets_a_round_on_the_new_posts_of_others(crew):
     for task in again:
         if task["assignee"] == "worker-3":
             assert f"#{question} " in task["detail"] and f"#{finding} " not in task["detail"]  # it voted on it
+    assert "A post that only confirms another is noise: your vote up says it holds." in again[0]["detail"]
     crew.settings.discuss_minutes = 0
     crew.board.set("discussed:worker-3", "1")
     crew.post(W1, {"type": "finding", "title": "Another finding"})
@@ -305,3 +307,22 @@ def test_a_round_on_the_board_gives_way_when_it_holds_the_slot_a_task_needs(conf
         assert (hub.board.get_task(task)["status"], hub.board.get_task(task)["assignee"]) == ("working", "worker-1")
     finally:
         hub.board.close()
+
+
+def test_what_a_round_posts_starts_no_round(crew):
+    task = crew.board.add_task("hub", "Vote on and answer the new posts of others", role="worker", kind="discuss")
+    crew.post(W1, {"type": "finding", "title": "Confirmed #3: the fix holds", "task": task})  # posted in a round
+    crew.crew.check_discussion()
+    assert [found["id"] for found in crew.board.tasks() if found["kind"] == "discuss"] == [task]  # no new round
+    finding = crew.post(W2, {"type": "finding", "title": "The loss is NaN at epoch 3"})  # posted by work
+    crew.crew.check_discussion()
+    rounds = [found for found in crew.board.tasks() if found["kind"] == "discuss" and found["id"] != task]
+    assert rounds and all(
+        f"#{finding} " in found["detail"] and "Confirmed #3" not in found["detail"] for found in rounds
+    )
+
+
+def test_a_round_or_an_answer_gets_a_few_turns():
+    spec = SimpleNamespace(max_turns=40)
+    assert [member.max_turns({"kind": kind}, spec) for kind in ("discuss", "reply", "work")] == [8, 8, 40]
+    assert member.max_turns({"kind": "discuss"}, SimpleNamespace(max_turns=5)) == 5  # never more than the role's

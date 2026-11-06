@@ -31,6 +31,7 @@ from f9_swarm.swarm.lifecycle import files_of, scratch_of
 from f9_swarm.swarm.roles import CrewAgent, Skill, spec_of
 from f9_swarm.swarm.tools import TITLES, SwarmTools, board_tools, render
 
+ROUND_TURNS = 8  # the most turns of a round on the board, or of the answers to messages: they do little
 FINISHING = """Finish with the report tool (on Claude Code: mcp__swarm__report), then reply with one line and no \
 tool call. A report that is not true costs you: never claim you ran, tested or checked something you did not."""
 
@@ -349,6 +350,15 @@ def claude_session(
     return ClaudeSession(config.claude, model, effort, options, before_turn=beat).execute(run, store)
 
 
+def max_turns(task: dict[str, Any], spec: CrewAgent) -> int:
+    """Return the most turns of `task` for an agent of `spec`: a round on the board, or the answers to messages,
+    reads a few posts and writes a few lines, so it gets at most ROUND_TURNS.
+    """
+    if task["kind"] in ("discuss", "reply"):
+        return min(spec.max_turns, ROUND_TURNS)
+    return spec.max_turns
+
+
 def work(config: Config, directory: Path, client: HubClient, task_id: int, model_name: str) -> int:
     """Do task `task_id` as the agent of `client`, and make sure it ends with a report."""
     agent = client.get("/api/me")
@@ -375,7 +385,7 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
     tools = SwarmTools(
         workdir, spec.mode, config.tools, client, task, before_report=committed, before_post=changes.for_post
     )
-    settings = dataclasses.replace(config.agent, max_turns=spec.max_turns, mode=spec.mode)
+    settings = dataclasses.replace(config.agent, max_turns=max_turns(task, spec), mode=spec.mode)
     beat = heartbeat(client, task, model_name)
     model = config.model(model_name)
     effort = spec.effort or model.effort  # the agent's, else the model's own
