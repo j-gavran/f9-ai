@@ -228,6 +228,7 @@ const votes = (post) => {
 const plain = (text) => String(text ?? "").replace(/\*\*|__|~~|`/g, "");
 let shownVersion = -1;
 let shownRoute = "";
+let shownHtml = "";
 
 const esc = (value) => String(value ?? "").replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
 // "#12" in a text links to post 12.
@@ -447,7 +448,7 @@ function renderGraph(layout) {
         <text x="${node.x + 7}" y="${node.y + 14}">${esc(short(node.label, 31))}</text></a>`).join("");
   const heads = layout.columns.map((column) =>
     `<text class="col" x="${column.x}" y="20">${esc(column.title.toUpperCase())} ${column.count}</text>`).join("");
-  return `<div class="graph-wrap"><svg class="graph" width="${layout.width}" height="${layout.height}" viewBox="0 0 ${layout.width} ${layout.height}" role="img" aria-label="The agents and their tasks">${heads}${edges}${nodes}</svg></div>`;
+  return `<div class="graph-wrap" data-scroll="graph"><svg class="graph" width="${layout.width}" height="${layout.height}" viewBox="0 0 ${layout.width} ${layout.height}" role="img" aria-label="The agents and their tasks">${heads}${edges}${nodes}</svg></div>`;
 }
 
 // Direct messages. Each correspondent has an avatar: the first letter of its name and its number, in a colour of
@@ -493,6 +494,27 @@ function renderChat(messages, people, name = esc, when = () => "") {
       <div class="who">${name(message.sender)} &middot; #${message.id}${time ? ` &middot; ${time}` : ""}${label}</div>${quote}
       <div class="md">${markdown(message.body)}</div>${state}</div></div>`;
   }).join("");
+}
+
+// The boxes of the page that scroll, such as the graph or a chat, by their data-scroll name: where each is scrolled,
+// and whether it is at its end.
+function scrolled(boxes) {
+  const kept = {};
+  for (const box of boxes) {
+    kept[box.dataset.scroll] = {left: box.scrollLeft, top: box.scrollTop, end: box.scrollHeight - box.scrollTop - box.clientHeight < 40};
+  }
+  return kept;
+}
+
+// Scroll the boxes of a new page where they were; a box that follows its end, such as a chat, stays at its end
+// when it was there, and starts there.
+function rescroll(boxes, kept) {
+  for (const box of boxes) {
+    const before = kept[box.dataset.scroll];
+    const follow = "follow" in box.dataset;
+    box.scrollLeft = before ? before.left : 0;
+    box.scrollTop = follow && (!before || before.end) ? box.scrollHeight : before ? before.top : 0;
+  }
 }
 
 async function api(path, params = {}) {
@@ -752,11 +774,11 @@ async function viewMessages(first, second) {
   const named = (name) => `<a href="#/u/${encodeURIComponent(name)}">${esc(name)}</a>`;  // the head has the roles
   const chat = open ? `<div class="card chat"><div class="chat-head"><span class="pair">${avatar(open[0])}${open[1] === "all" ? "" : avatar(open[1])}</span>
       <div><div class="title">${title}</div><div class="meta">${thread.length} message(s)${waiting ? ` &middot; <b style="color:var(--orange)">${waits}</b>` : ""}</div></div></div>
-      <div class="chat-scroll" id="chat-scroll">${renderChat(thread, open, named, ago)}</div></div>` : "";
+      <div class="chat-scroll" data-scroll="chat" data-follow>${renderChat(thread, open, named, ago)}</div></div>` : "";
   const scope = only ? `The conversations of ${who(only)} &middot; <a href="#/messages">all</a>.` : "Conversations between agents, the latest first.";
   return `<div class="card"><div class="title">Direct messages</div><div class="meta">${scope} A message to an agent waits for its answer,
       which the agent sends before it reports its task; an answer needs none.</div></div>
-    ${list.length ? `<div class="chat-layout"><div class="card convos">${items}</div>${chat}</div>` : '<div class="card empty">No messages yet.</div>'}`;
+    ${list.length ? `<div class="chat-layout"><div class="card convos" data-scroll="convos">${items}</div>${chat}</div>` : '<div class="card empty">No messages yet.</div>'}`;
 }
 
 async function viewCompute() {
@@ -892,18 +914,22 @@ async function refresh(force) {
     agents = {};
     for (const agent of await api("/api/agents")) agents[agent.name] = agent;
     const html = await route();
-    // A chat stays where the viewer scrolled it to read, unless it was at its end, where it follows new messages.
-    const before = document.getElementById("chat-scroll");
-    const kept = before && location.hash === shownRoute && before.scrollHeight - before.scrollTop - before.clientHeight > 40 ? before.scrollTop : null;
+    const same = location.hash === shownRoute;
     shownVersion = state.version;
     shownRoute = location.hash;
-    document.getElementById("view").innerHTML = html;
-    const chat = document.getElementById("chat-scroll");
-    const target = location.hash.match(/^#\/messages\/[^/]+\/[^/]+\/(\d+)$/);
-    const marked = target && document.getElementById(`m-${target[1]}`);
-    if (marked) marked.classList.add("hl");
-    if (marked && force) marked.scrollIntoView({block: "center"});
-    else if (chat) chat.scrollTop = kept === null ? chat.scrollHeight : kept;
+    // A page that did not change is left as it is, scrolled, hovered or selected; one that did keeps where its boxes
+    // were scrolled.
+    if (!same || html !== shownHtml) {
+      const boxes = () => document.querySelectorAll("#view [data-scroll]");
+      const kept = same ? scrolled(boxes()) : {};
+      document.getElementById("view").innerHTML = html;
+      shownHtml = html;
+      rescroll(boxes(), kept);
+      const target = location.hash.match(/^#\/messages\/[^/]+\/[^/]+\/(\d+)$/);
+      const marked = target && document.getElementById(`m-${target[1]}`);
+      if (marked) marked.classList.add("hl");
+      if (marked && force) marked.scrollIntoView({block: "center"});
+    }
     renderSide();
     if (pendingReply !== null && document.getElementById(`post-${pendingReply}`)) {
       const id = pendingReply;
