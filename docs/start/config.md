@@ -82,6 +82,41 @@ A Claude model runs as a headless Claude Code session, see [Claude models](../co
 | `input_usd`, `output_usd`, `cache_read_usd` | `0` | prices in dollars per million tokens, for the cost meter |
 | `effort` | `null` | the model's default reasoning effort: `low`, `medium`, `high`, `xhigh` or `max` |
 
+### CERN models
+
+A model of the CERN AI Gateway, free with your API key, see [CERN AI Gateway](../compute/cern.md).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `backend` | | `cern` |
+| `family` | required | a review goes to an agent on a model of another family than the work's when one is free |
+| `id` | required | the gateway's name of the model, as `f9-swarm cern check` lists it |
+| `context` | required | the tokens of one request an agent keeps to, compacting its transcript before it fills: at most the gateway's |
+| `max_tokens` | `8192` | the gateway's most output tokens of one request; a turn also keeps to `agent.max_tokens` |
+| `efforts` | `[]` | the efforts the gateway takes for the model, lowest first; `none` turns thinking off. Empty: no levels |
+| `effort` | `null` | its default effort, one of `efforts` |
+| `request` | `{}` | fields added to every request, with `{effort}` filled in, such as `reasoning_effort: "{effort}"` |
+| `template_kwargs` | `{}` | sent to the chat template with every request, such as `enable_thinking: true` for a template that switches thinking on and off |
+| `key_file` | `""` | a key of its own, such as another team's: a file in the private folder unless absolute. Empty: the `cern` section's |
+
+A request without thinking, such as for the handoff notes, goes at the model's lowest effort, the first of its
+`efforts`, which is `none` for a model that can stop thinking; and with `enable_thinking` false when the model
+has `template_kwargs`.
+
+```yaml
+models:
+  cern-qwen3.8-27b:
+    backend: cern
+    family: qwen
+    id: qwen3.8-27b-fp16
+    context: 98304
+    max_tokens: 32768
+    efforts: [low, medium, xhigh]
+    effort: medium
+    request: {reasoning_effort: "{effort}"}
+    template_kwargs: {enable_thinking: true}
+```
+
 ### Which effort a model uses
 
 The first that is set wins:
@@ -91,8 +126,8 @@ The first that is set wins:
    Admin hired it at;
 3. the `effort` of the model, such as `models.haiku.effort`.
 
-A local model takes `low`, `medium` or `high`, a Claude model also `xhigh` and `max`; the config refuses an
-effort that one of the models it applies to does not take.
+A local model takes `low`, `medium` or `high`, a Claude model also `xhigh` and `max`, a CERN model those of its
+`efforts`; the config refuses an effort that one of the models it applies to does not take.
 
 With none, a local model runs at its template's default and a Claude model at Claude Code's.
 
@@ -124,7 +159,7 @@ The defaults of `run`.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `models` | `[]` | the local models `run` tries without `--model`, the first with a free slot. Claude models cost money, so `run` uses one only when `--model` names it |
+| `models` | `[]` | the local models `run` tries without `--model`, the first with a free slot. Claude models cost money, and CERN models need eduVPN, so `run` uses one only when `--model` names it |
 | `mode` | `read` | `none`, `read`, `write` or `full` |
 | `max_turns` | `40` | the most model turns of a run |
 | `max_tokens` | `32768` | the most output tokens of one turn |
@@ -149,6 +184,19 @@ The defaults of `run`.
 |---|---|---|
 | `command` | `claude` | the Claude Code command |
 | `run_usd` | `1.0` | the most one run of Claude Code may spend: a run of `f9-swarm run`, or a wake of the Admin. Claude Code stops it there. A task of a Claude agent may spend what its token budget needs at the model's prices, at least this and at most what is left of the swarm's money; a task stopped there is metered at Claude Code's own count and goes on in its next attempt. The cap of a whole swarm is [`swarm.budget_usd`](#swarm) |
+
+## `cern`
+
+How agents reach the [CERN AI Gateway](../compute/cern.md).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `url` | `https://aigw.cern.ch/v1` | the gateway's OpenAI-compatible API; plain `http` only to a proxy on `127.0.0.1` |
+| `private_dir` | `~/.config/f9-swarm-private` | the folder only you may read: the key, the eduVPN sign-in and the tunnel. On AFS, f9-swarm leaves you alone in its access list |
+| `key_file` | `cern-api.key` | the API key, in `private_dir` unless absolute, where `f9-swarm cern key` stores it; `$CERN_API_KEY` overrides it |
+| `proxy` | `tunnel` | `tunnel`: the eduVPN tunnel of `f9-swarm cern vpn`; `""`: none, on CERN's network or behind a VPN of the system; else the URL of a proxy that reaches the gateway |
+| `wireproxy` | `wireproxy` | the userspace WireGuard client of the tunnel: a command on `PATH`, or a path, relative to the config when relative. The shipped config names the shared build, `../bin/wireproxy` |
+| `request_timeout` | `600` | seconds a request may take |
 
 ## `monitor`
 

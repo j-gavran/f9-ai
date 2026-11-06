@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from f9_swarm.agents.claude import ClaudeModel
+from f9_swarm.cern.gateway import CernModel, ready
 from f9_swarm.config import Config
 from f9_swarm.swarm import lifecycle
 from f9_swarm.swarm.board import teamwork_text
@@ -272,6 +273,14 @@ def start(args: argparse.Namespace, config: Config, config_file: Path) -> int:
         raise HubError(
             "The crew file offers no Claude model to hire agents on, so the swarm cannot run on Claude alone."
         )
+    blocked: dict[str, list[str]] = {}  # why CERN models cannot be used yet, and which
+    for offer in config.crew.models:
+        model = config.models[offer.model]
+        why = ready(config.cern, model) if isinstance(model, CernModel) and not args.claude_only else None
+        if why is not None and offer.model not in blocked.get(why, []):
+            blocked.setdefault(why, []).append(offer.model)
+    for why, names in blocked.items():
+        _print(f"Agents on {', '.join(names)} wait until this is fixed: {why}")
     # A Claude Code session that starts a swarm is its Admin; Claude Code marks the commands it runs.
     admin = args.admin or ("manual" if os.environ.get("CLAUDECODE") == "1" else config.swarm.admin_mode)
     directory = lifecycle.create(

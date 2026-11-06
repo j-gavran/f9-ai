@@ -30,7 +30,8 @@ ssh:
 # `family`: a review goes to an agent on a model of another family than the work's when one is free, else to any
 # agent but the author; each Claude model is a family of its own.
 # A Claude model runs as a headless Claude Code session; its prices, in dollars per million tokens, are for
-# the cost meter. Every model sets its `effort`, its reasoning effort, explicitly: null where it has none. The
+# the cost meter. A model of the CERN AI Gateway (backend: cern) is free with your API key, see the cern section.
+# Every model sets its `effort`, its reasoning effort, explicitly: null where it has none. The
 # effort the crew file fixes, or the Admin hires an agent at, wins over it, and `run --effort` over both.
 models:
   qwen-27b:
@@ -103,6 +104,68 @@ models:
     input_usd: 10.0
     output_usd: 50.0
     cache_read_usd: 0.25
+  # The models of the CERN AI Gateway. `id` is the gateway's name of the model; `context` the tokens of one
+  # request an agent keeps to, compacting its transcript before, at most the gateway's; `max_tokens` the
+  # gateway's most output of one request. `efforts` are those the gateway takes, lowest first, where none turns
+  # thinking off; `request` and `template_kwargs` go with every request, with {effort} filled in. A model with
+  # `key_file` uses a key of its own, of another team, in the private folder.
+  cern-glm-5.3-flash:
+    backend: cern
+    family: glm
+    id: glm-5.3-flash-int4
+    context: 262144          # the gateway takes 917504, which would make each request of a long task slow
+    max_tokens: 131072
+    efforts: [none, low, high, max]
+    effort: high
+    request: {reasoning_effort: "{effort}"}
+  cern-qwen3.8-27b:
+    backend: cern
+    family: qwen             # the model of qwen-27b, at full precision
+    id: qwen3.8-27b-fp16
+    context: 98304
+    max_tokens: 32768
+    efforts: [low, medium, xhigh]
+    effort: medium
+    request: {reasoning_effort: "{effort}"}
+    template_kwargs: {enable_thinking: true}
+  cern-gemma-4-12b:
+    backend: cern
+    family: gemma
+    id: gemma-4-12b-it-qat-w4a16-ct
+    context: 98304
+    max_tokens: 32768
+    efforts: []              # its chat template only thinks or not
+    effort: null
+    template_kwargs: {enable_thinking: true}
+  cern-gpt-oss-20b:
+    backend: cern
+    family: gpt-oss
+    id: gpt-oss-20b
+    context: 24576           # small: its agents compact often
+    max_tokens: 8192
+    efforts: [low, medium, high]   # it always thinks
+    effort: medium
+    request: {reasoning_effort: "{effort}"}
+  cern-glm-5.3:
+    backend: cern
+    family: glm
+    id: GLM-5.3-FP8-VERTEX
+    key_file: cern-test-api.key   # a key of the cern-test team
+    context: 262144          # the gateway takes 1048570
+    max_tokens: 131072
+    efforts: [low, high, max]
+    effort: high
+    request: {reasoning_effort: "{effort}"}
+  cern-mimo-v2.6-flash:
+    backend: cern
+    family: mimo
+    id: MIMO-V2.6-FLASH-MOPD-VERTEX
+    key_file: cern-test-api.key
+    context: 262144          # the gateway takes 1048570
+    max_tokens: 131072
+    efforts: [none, high]
+    effort: high
+    request: {reasoning_effort: "{effort}"}
 
 # GPU hosts, tried in the order a model lists them when several are equally good. pc10 and pc11 have an
 # RTX 2060 SUPER (8 GB), pc12 to pc18 an RTX 4090 (24 GB).
@@ -150,6 +213,19 @@ claude:
   run_usd: 1.0               # the most one run of Claude Code may spend: `f9-swarm run` or an Admin wake;
                              # Claude Code stops it there. A task may spend what its token budget needs at the
                              # model's prices, at least this. A swarm's total is swarm.budget_usd
+
+# The CERN AI Gateway, https://aigw.cern.ch: the models CERN serves, free with an API key of yours, which agents
+# run on as they do on local models; name them in the crew file to hire agents on them. Outside CERN's network
+# the gateway answers only through eduVPN: `f9-swarm cern vpn login` signs you in, for 12 hours, and starts a
+# tunnel of your own on this machine. `f9-swarm cern check` checks it all. See docs/compute/cern.md.
+cern:
+  url: https://aigw.cern.ch/v1
+  private_dir: ~/.config/f9-swarm-private   # yours alone, by its AFS access list: the key, the sign-in and
+                                            # the tunnel
+  key_file: cern-api.key     # in private_dir, where `f9-swarm cern key` stores it; $CERN_API_KEY overrides it
+  proxy: tunnel              # tunnel: the eduVPN tunnel; "": none, on CERN's network; else the URL of a proxy
+  wireproxy: ../bin/wireproxy   # the userspace WireGuard client of the tunnel, github.com/windtf/wireproxy
+  request_timeout: 600       # seconds a request may take
 
 # The live web page of `f9-swarm monitor`, served on 127.0.0.1 with a secret token in the URL.
 monitor:

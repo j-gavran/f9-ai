@@ -11,7 +11,7 @@ from typing import Any
 
 import openai
 
-from f9_swarm.agents.model import ModelClient, Reply
+from f9_swarm.agents.model import ChatModel, Reply
 from f9_swarm.agents.runs import Run, RunStore
 from f9_swarm.agents.tools import MODE_DESCRIPTIONS, MODE_TOOLS, Tools
 from f9_swarm.log import logger
@@ -204,7 +204,7 @@ class Agent:
     def __init__(
         self,
         run: Run,
-        model: ModelClient,
+        model: ChatModel,
         tools: Tools,
         store: RunStore,
         config: AgentConfig,

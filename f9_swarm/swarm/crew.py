@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from f9_swarm.agents.claude import ClaudeModel
+from f9_swarm.cern.gateway import CernModel, ready
 from f9_swarm.compute.hosts import LocalModel
 from f9_swarm.config import Config, check_effort
 from f9_swarm.swarm.board import Board, BoardError, mentioned
@@ -395,12 +396,16 @@ class Crew:
             if isinstance(model, ClaudeModel):
                 where = f"Claude, ${model.input_usd:g} and ${model.output_usd:g} per million tokens in and out"
                 efforts = "low to max"
+            elif isinstance(model, CernModel):
+                why = ready(self.config.cern, model)
+                where = "CERN AI Gateway, free" + (f", unusable now: {why}" if why else "")
+                efforts = ", ".join(model.efforts)
             else:
                 where = f"local, {self.capacity(model)} slot(s) now"
                 efforts = "low, medium or high"
             if offer.effort:
                 effort = f"effort {offer.effort}"
-            elif model.effort is None and not isinstance(model, ClaudeModel):
+            elif not efforts or (model.effort is None and isinstance(model, LocalModel)):
                 effort = "no effort levels"
             else:
                 effort = f"effort {efforts}, else {model.effort}" if model.effort else f"effort {efforts}"
@@ -468,8 +473,12 @@ class Crew:
         return count
 
     def free(self, model: str) -> bool:
-        """Return whether a task may start on `model` now: a Claude model, or a local one with a free slot."""
+        """Return whether a task may start on `model` now: a Claude model, a CERN one with its key and the way to
+        the gateway, or a local one with a free slot.
+        """
         found = self.config.models[model]
+        if isinstance(found, CernModel):
+            return ready(self.config.cern, found) is None
         return isinstance(found, ClaudeModel) or self.running(model) < self.capacity(found)
 
     def idle(self, role: str) -> list[dict[str, Any]]:
@@ -968,15 +977,19 @@ class Crew:
 
     def room(self) -> list[str]:
         """Return where the crew file has room for more agents that would work at once: the local models with
-        slots no agent fills, and the Claude models under their cap.
+        slots no agent fills, and the Claude models, and the CERN ones that can be used now, under their cap.
         """
         found = []
         counted: set[str] = set()
         for offer in self.offers():
             model = self.config.models[offer.model]
-            if isinstance(model, ClaudeModel):
+            if isinstance(model, CernModel) and ready(self.config.cern, model) is not None:
+                continue
+            if isinstance(model, ClaudeModel | CernModel):
                 if offer.agents is None:
-                    found.append(f"{offer.model} (no cap; it costs money)")
+                    found.append(
+                        f"{offer.model} (no cap{'; it costs money' if isinstance(model, ClaudeModel) else ''})"
+                    )
                 elif self.hired(offer) < offer.agents:
                     found.append(f"{offer.model} {offer.agents - self.hired(offer)} more agent(s)")
                 continue
@@ -1360,7 +1373,8 @@ class Crew:
         last = self._last.get((task["id"], attempt), (0, 0, 0, 0.0))
         if counts == last:
             return
-        tier = "claude" if isinstance(self.config.models.get(model_name), ClaudeModel) else "local"
+        model = self.config.models.get(model_name)
+        tier = "claude" if isinstance(model, ClaudeModel) else "cern" if isinstance(model, CernModel) else "local"
         self.board.record_usage(
             actor.name, model_name, tier, input_tokens=counts[0] - last[0], cached_tokens=counts[1] - last[1],
             output_tokens=counts[2] - last[2], usd=counts[3] - last[3], role=self.spec_of(actor.name).role,

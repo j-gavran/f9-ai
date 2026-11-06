@@ -31,6 +31,7 @@ nav = [
     { "Local Models" = "compute/models.md" },
     { "Building llama.cpp" = "compute/llama.md" },
     { "Claude Models" = "compute/claude.md" },
+    { "CERN AI Gateway" = "compute/cern.md" },
   ] },
   { Development = [
     { "Development Guide" = "develop/index.md" },
@@ -48,6 +49,11 @@ nav = [
       { Hosts = "api/compute/hosts.md" },
       { Remote = "api/compute/remote.md" },
       { Tunnel = "api/compute/tunnel.md" },
+    ] },
+    { CERN = [
+      { Gateway = "api/cern/gateway.md" },
+      { VPN = "api/cern/vpn.md" },
+      { CLI = "api/cern/cli.md" },
     ] },
     { Swarm = [
       { Hub = "api/swarm/hub.md" },

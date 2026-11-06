@@ -17,6 +17,8 @@ You need:
   get one with `kinit`.
 - **Python 3.14 at `/usr/bin/python3.14`.** All F9 pcs have it.
 - **Claude Code**, only to run tasks on Claude models: the `claude` command on your `PATH`, logged in.
+- **An API key of the CERN AI Gateway**, only to run tasks on its models, which also need a CERN account for
+  eduVPN: see [CERN AI Gateway](../compute/cern.md).
 
 Your run transcripts and tunnel state go to `~/.local/state/f9-swarm`.
 

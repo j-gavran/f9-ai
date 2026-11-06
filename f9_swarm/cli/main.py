@@ -16,12 +16,14 @@ import yaml
 
 from f9_swarm.agents.agent import Agent, AgentConfig, system_prompt
 from f9_swarm.agents.claude import ClaudeModel, ClaudeSession
-from f9_swarm.agents.model import ModelClient
+from f9_swarm.agents.model import ChatModel, ModelClient
 from f9_swarm.agents.runs import Run, RunStore
 from f9_swarm.agents.tools import MODE_TOOLS, Tools
+from f9_swarm.cern import cli as cern_commands
+from f9_swarm.cern.gateway import CernClient, CernModel
 from f9_swarm.cli import swarm as commands
 from f9_swarm.compute.hosts import Host, HostUnavailable, LocalModel, Server, choose_server, host_report, probe_all
-from f9_swarm.config import Config, config_path, load_config
+from f9_swarm.config import Config, Model, check_effort, config_path, load_config
 from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm import lifecycle
 from f9_swarm.swarm.client import HubError
@@ -35,6 +37,7 @@ EPILOG = """examples:
   f9-swarm run -m none "Explain the difference between X and Y"
   f9-swarm run --resume 20261104-1102 "Now also add type hints"
   f9-swarm run --model haiku "Review the diff of this branch"  run on a Claude model instead
+  f9-swarm run --model cern-glm-5.3-flash "Explain fit.py"     or on the CERN AI Gateway, see `f9-swarm cern`
   f9-swarm runs                                                your recent runs
   f9-swarm hosts                                               which GPU hosts are up, free or busy
   f9-swarm check                                               full report: GPU use, who uses it, who is logged in
@@ -67,7 +70,7 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("-q", "--quiet", action="store_true", help="print only warnings and errors to stderr")
     parser = argparse.ArgumentParser(
         prog="f9-swarm",
-        description="Run locally served models as tool-using agents on the F9 GPU pcs.",
+        description="Run tool-using agents on models served on the F9 GPU pcs, on Claude, or on the CERN AI Gateway.",
         epilog=EPILOG,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -85,7 +88,8 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--max-tokens", type=int, help="max output tokens per turn")
     run.add_argument(
         "--effort",
-        help="reasoning effort: low, medium or high, and on Claude also xhigh or max (default: the model's)",
+        help="reasoning effort: low, medium or high, on Claude also xhigh or max, on a CERN model those of its "
+        "config (default: the model's)",
     )
     run.add_argument("--allow-outside", action="store_true", help="allow edits outside the working directory")
     run.add_argument("--no-guard", action="store_true", help="disable the bash command guard")
@@ -103,6 +107,7 @@ def build_parser() -> argparse.ArgumentParser:
     server.add_argument("host", help="a host name from the config")
     server.add_argument("--model", help="only the server of this model (default: every model of the host)")
     commands.add_commands(subcommands, common)
+    cern_commands.add_commands(subcommands, common)
     return parser
 
 
@@ -209,10 +214,10 @@ def _interrupt(signum: int, frame: FrameType | None) -> None:
     raise KeyboardInterrupt
 
 
-def run_models(args: argparse.Namespace, config: Config, resumed: Run | None) -> list[LocalModel | ClaudeModel]:
+def run_models(args: argparse.Namespace, config: Config, resumed: Run | None) -> list[Model]:
     """Return the models to try for a run: the one asked for, the one a resumed run used, or `agent.models`.
 
-    Claude models cost money: a run uses one only when it is named with --model.
+    Claude models cost money, and CERN models need eduVPN: a run uses one only when it is named with --model.
     """
     if args.model:
         return [config.model(args.model)]
@@ -220,7 +225,7 @@ def run_models(args: argparse.Namespace, config: Config, resumed: Run | None) ->
         return [config.model(resumed.model)]
     if not config.agent.models:
         raise ValueError("agent.models of the config is empty: name a model with --model.")
-    models: list[LocalModel | ClaudeModel] = []
+    models: list[Model] = []
     for name in config.agent.models:
         models.append(config.model(name))
     return models
@@ -228,7 +233,7 @@ def run_models(args: argparse.Namespace, config: Config, resumed: Run | None) ->
 
 def execute(
     run: Run,
-    models: list[LocalModel | ClaudeModel],
+    models: list[Model],
     hosts: list[Host],
     store: RunStore,
     config: Config,
@@ -243,25 +248,30 @@ def execute(
         store.save(run)
         logger.info(f"run {run.id}  model={first.name}  mode={run.mode}  workdir={run.workdir}")
         return ClaudeSession(config.claude, first, args.effort or first.effort).execute(run, store)
-    reasons = []
-    server = None
-    for candidate in models:
-        if not isinstance(candidate, LocalModel):
-            continue
-        try:
-            server = choose_server(hosts, candidate, run, store)
-            break
-        except HostUnavailable as e:
-            logger.info(f"{candidate.name}: {e}")
-            reasons.append(str(e))
-    if server is None:
-        raise HostUnavailable(" ".join(reasons))
-    model = server.model
-    effort = args.effort or model.effort
-    client = ModelClient(server, settings.max_tokens, effort, settings.request_timeout)
+    client: ChatModel
+    if isinstance(first, CernModel):
+        run.host = "cern"
+        run.model = first.name
+        client = CernClient(config.cern, first, settings.max_tokens, args.effort or first.effort)
+    else:
+        reasons = []
+        server = None
+        for candidate in models:
+            if not isinstance(candidate, LocalModel):
+                continue
+            try:
+                server = choose_server(hosts, candidate, run, store)
+                break
+            except HostUnavailable as e:
+                logger.info(f"{candidate.name}: {e}")
+                reasons.append(str(e))
+        if server is None:
+            raise HostUnavailable(" ".join(reasons))
+        effort = args.effort or server.model.effort
+        client = ModelClient(server, settings.max_tokens, effort, settings.request_timeout)
     tools_config = dataclasses.replace(config.tools, guard=False) if args.no_guard else config.tools
     tools = Tools(Path(run.workdir), run.mode, tools_config, args.allow_outside)
-    logger.info(f"run {run.id}  host={run.host}  model={model.name}  mode={run.mode}  workdir={run.workdir}")
+    logger.info(f"run {run.id}  host={run.host}  model={run.model}  mode={run.mode}  workdir={run.workdir}")
     return Agent(run, client, tools, store, settings).execute()
 
 
@@ -276,6 +286,7 @@ def cmd_run(args: argparse.Namespace, config: Config, parser: argparse.ArgumentP
     try:
         run = prepare_run(args, task, store, settings.mode)
         models = run_models(args, config, run if args.resume else None)
+        check_effort(args.effort, [model.name for model in models], config.models, "run")
         if isinstance(models[0], ClaudeModel) and args.resume:
             raise ValueError("A run on a Claude model cannot be resumed, start a new one.")
         lease = config.swarm.make_lease()
@@ -382,6 +393,8 @@ def main(argv: list[str] | None = None) -> int:
         except (HubError, LeaseTaken) as e:
             logger.error(str(e))
             return 1
+    if args.command == "cern":
+        return cern_commands.main(args, config)
     if args.command == "run":
         return cmd_run(args, config, parser)
     if args.command == "server":

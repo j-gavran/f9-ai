@@ -63,4 +63,6 @@ its owner at once.
 - Another model: `f9-swarm run --model qwen-9b "..."`. The models are listed in the
   [configuration](config.md#models).
 - A Claude model: `f9-swarm run --model haiku "..."`, see [Claude models](../compute/claude.md).
+- A model of the CERN AI Gateway: `f9-swarm run --model cern-glm-5.3-flash "..."`, once it is
+  [set up](../compute/cern.md).
 - Every command and option: the [command reference](commands.md).

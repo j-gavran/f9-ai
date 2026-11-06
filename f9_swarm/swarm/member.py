@@ -18,8 +18,9 @@ from typing import Any
 
 from f9_swarm.agents.agent import Agent, Directive, system_prompt
 from f9_swarm.agents.claude import ClaudeModel, ClaudeSession, SessionOptions
-from f9_swarm.agents.model import ModelClient
+from f9_swarm.agents.model import ChatModel, ModelClient
 from f9_swarm.agents.runs import Run, RunStore
+from f9_swarm.cern.gateway import CernClient, CernModel, GatewayError
 from f9_swarm.compute.hosts import Aborted, LocalModel, choose_server
 from f9_swarm.config import Config, load_config
 from f9_swarm.log import logger, setup_logging
@@ -292,13 +293,17 @@ def connect(
     run: Run,
     store: RunStore,
     abort: Callable[[], bool] | None = None,
-) -> ModelClient:
-    """Return a chat client of a server of `model_name` at `effort`, chosen and started for `run`; `abort` says
-    while a server loads whether the run still needs it.
+) -> ChatModel:
+    """Return a chat client of `model_name` at `effort`: of the CERN AI Gateway, or of a server chosen and started
+    for `run`; `abort` says while a server loads whether the run still needs it.
     """
     model = config.model(model_name)
+    if isinstance(model, CernModel):
+        run.host = "cern"
+        run.model = model.name
+        return CernClient(config.cern, model, config.agent.max_tokens, effort)
     if not isinstance(model, LocalModel):
-        raise RuntimeError(f"{model_name} is not a local model; Claude members are not supported yet.")
+        raise RuntimeError(f"{model_name} runs as a Claude Code session, which has no chat client.")
     hosts = []
     for host in config.make_hosts():
         if host.name not in config.swarm.skip_hosts:
@@ -417,6 +422,10 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
         except Aborted as e:  # nothing to report: it goes on to the cleanup below
             logger.info(f"Task #{task_id} ended before its first turn: {e}")
             final = ""
+        except GatewayError as e:  # no key, no tunnel, or no answer: the task goes on or fails, as a stopped one
+            logger.warning(f"The CERN AI Gateway cannot be used: {e}")
+            run.status = "error"
+            final = f"Stopped: {e}"
     # A Claude session reports through the MCP server of the board, and a cancelled task reports nothing.
     if tools.reported is None and client.get(f"/api/tasks/{task_id}")["status"] == "working":
         # The model ended without the report tool: its last reply is the report.

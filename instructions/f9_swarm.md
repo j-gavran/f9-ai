@@ -16,8 +16,9 @@ their password.
 
 `f9-swarm run` gives one task to one model and returns its report. A local model runs on the F9 GPU pcs: it is
 free and the code never leaves the F9 network, but it is slower and weaker than you. A Claude model, named with
-`--model`, needs no GPU but costs money. What to hand over is your call, easy or hard: a task that fails costs
-only time, and you check every result anyway.
+`--model`, needs no GPU but costs money. A model of the CERN AI Gateway, such as `cern-glm-5.3-flash`, is free
+and needs no GPU, but the code goes to CERN, and it needs the user's API key and eduVPN. What to hand over is
+your call, easy or hard: a task that fails costs only time, and you check every result anyway.
 
 ```bash
 f9-swarm hosts                                        # the pcs, their models, and which are free
@@ -167,4 +168,7 @@ the user the branch, what changed, what is left and what it cost.
 - **`No host can serve <model>`, or `The GPUs are taken by <user>'s swarm`.** Wait, try another `--model`,
   or do the task yourself.
 - **`ssh to ... failed: Permission denied`.** The Kerberos ticket expired: ask the user to run `kinit`.
+- **`No CERN API key`, `The eduVPN tunnel to CERN does not run`, or `The eduVPN session is over`.** Ask the user
+  to run `f9-swarm cern key`, or `f9-swarm cern vpn login`, in their own terminal: the key must not pass through
+  you, and the sign-in needs their browser. In a swarm, the crew listing shows such a model as unusable now.
 - **Writes to `~/.local/state/f9-swarm` fail.** The AFS token expired: `kinit`, or `aklog`, renews it.
