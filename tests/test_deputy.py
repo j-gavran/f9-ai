@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 from test_checks import endorse, tasks_of
+from test_crew import ROLES, make_swarm
 from test_integration import ADMIN, change, make_team
 from test_shared_work import git, work
 from test_teamwork import Direct
@@ -133,3 +134,12 @@ def test_a_decision_of_the_admin_cancels_the_deputys_task(team, monkeypatch):
     decide(hub, mine["id"], "accept")
     assert hub.board.get_task(mine["id"])["status"] == "done"
     assert not any(f"Task #{mine['id']} is over" in event["reason"] for event in hub.board.events())
+
+
+@pytest.mark.parametrize("deputy", [{"deputy": {"kind": "decide", "rank": "staff", "mode": "read"}}, {}])
+def test_the_crew_item_asks_for_a_deputy_in_the_first_wave(config_file, tmp_path, monkeypatch, deputy):
+    hub = make_swarm(config_file, tmp_path, monkeypatch, {**ROLES, **deputy}, {})
+    [item] = [item for item in hub.board.inbox("admin") if item["kind"] == "crew"]
+    assert item["subject"].startswith("The swarm has no crew yet: hire it in waves. First the agents that plan, check")
+    named = "a deputy, which accepts the routine conclusions for you, and a scribe" in item["subject"]
+    assert named == bool(deputy)  # only when the config has the role

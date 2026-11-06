@@ -28,8 +28,8 @@ Give me both board URLs once it runs. Then:
   background so you act each time it returns.
 - Divide and conquer: have the goal split into many small tasks that the agents do in parallel, posting,
   replying and voting on the board as they go.
-- Hire in waves: first the agents that plan and check, then workers as the tasks come in, up to all the room
-  the crew file gives, so that no agent idles and no task waits. Use Claude models only where the local ones
+- Hire in waves: first the agents that plan, check and decide, with a deputy for the routine acceptances, then
+  workers as the tasks come in, up to all the room the crew file gives, so that no agent idles and no task waits. Use Claude models only where the local ones
   fall short (or are not available).
 - Hire only what the crew file allows, the shared install's unless I give you mine. Never edit it or write
   one of your own; if it holds you back, ask me.

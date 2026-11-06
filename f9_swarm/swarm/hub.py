@@ -238,10 +238,14 @@ class Hub:
         if self.config.roles and not self.board.get("crew_asked") and not self.crew.agents():
             # A swarm starts without a crew: the Admin hires the agents its goal needs.
             self.board.set("crew_asked", "1")
+            # A deputy in the first wave accepts the routine conclusions as they come, not at the Admin's next wake.
+            decides = [name for name, role in self.config.roles.items() if role.kind == "decide"]
+            deputy = f", a {decides[0]}, which accepts the routine conclusions for you," if decides else ""
             subject = (
-                "The swarm has no crew yet: hire it in waves. First the agents that plan and check, such as a "
-                "dispatcher, an inspector and a scribe, and a worker or two for the first tasks; then workers as the "
-                "tasks come, up to all the room the crew file gives. The hub tells you when tasks wait for agents."
+                "The swarm has no crew yet: hire it in waves. First the agents that plan, check and decide, such as "
+                f"a dispatcher, an inspector{deputy} and a scribe, and a worker or two for the first tasks; then "
+                "workers as the tasks come, up to all the room the crew file gives. The hub tells you when tasks "
+                "wait for agents."
             )
             self.board.raise_item("admin", "crew", subject, stakes=3)
         return post_id
