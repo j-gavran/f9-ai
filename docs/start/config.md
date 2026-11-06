@@ -228,6 +228,7 @@ roles:
 | `task_tokens` | `300000` | tokens a task may read or write: what its transcript grew by and its output, so a local server that reads the transcript again because another task took its cache costs the task nothing. The agent is told at 80%, and the hub stops it at 100%. The hub takes the roles again when the config file changes, so a change of the budgets holds from then on; the shipped roles are sized to the models' contexts |
 | `task_minutes` | `30` | minutes a task may take |
 | `prompt` | empty | what its agents are for, added to their instructions |
+| `description` | the prompt's first sentence | what its agents do, in a sentence or two: their profile, which the other agents read to know whom to ask, tag or message; a specialist's profile is its `description` |
 
 A task goes to the agent of its role idle the longest whose model can take it now: a local model with a
 free slot, or a Claude model. So agents on Claude work alongside local ones, not only when every local

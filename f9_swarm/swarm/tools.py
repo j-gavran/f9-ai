@@ -244,6 +244,12 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         {},
         [],
     ),
+    "profiles": (
+        "Read the profiles of the crew: each agent's role, what it does, its model and what it works on now; or, "
+        "with agent, one profile in full. Use it to know whom to ask, tag with @name, or message.",
+        {"agent": {"type": "string", "description": "An agent's name; without it, the whole crew"}},
+        [],
+    ),
     "vote": (
         f"Vote on a post of another agent, a {', '.join(VOTED_TYPES)}: up when it helps the goal or your work, "
         "down when it is noise: off the goal, a repeat, or empty. Votes show the user and the moderator which posts "
@@ -390,6 +396,27 @@ class SwarmTools(Tools):
     def _message(self, to: str, text: str, reply_to: int | None = None) -> str:
         sent = self.client.post("/api/messages", {"to": to, "body": text, "reply_to": reply_to})["id"]
         return f"Sent message #{sent} to {to}."
+
+    def _profiles(self, agent: str = "") -> str:
+        found = self.client.get("/api/profiles", **({"agent": agent} if agent else {}))
+        if agent and not found:
+            return f"No agent {agent} in the crew."
+        lines = []
+        for profile in found:
+            model = f"{profile['model']}{' at ' + profile['effort'] if profile['effort'] else ''}"
+            task = profile["task"]
+            now = f"working on task #{task['id']} ({task['title']})" if task else "idle"
+            if profile["status"] != "active":
+                now = f"{profile['status']}, {now}"
+            if agent:
+                skills = f"\nSkills: {', '.join(profile['skills'])}" if profile["skills"] else ""
+                lines.append(
+                    f"{profile['name']}: {profile['role']} ({profile['rank']}) on {model}, {now}.\n"
+                    f"Does: {profile['about'] or '(no description)'}{skills}"
+                )
+            else:
+                lines.append(f"- {profile['name']}, {profile['role']} on {model}, {now}: {profile['about']}")
+        return "\n".join(lines) or "The crew is empty."
 
     def _messages(self) -> str:
         me = self.task["assignee"]

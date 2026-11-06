@@ -1076,12 +1076,15 @@ def _route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str]
         if parts == ["search"]:
             return board.search(query.get("q", ""))
         if parts == ["agents"]:
-            return board.actors()
+            return [{**found, "about": hub.crew.about(found) if found["spec"] else ""} for found in board.actors()]
         if len(parts) == 2 and parts[0] == "agents":
             found = board.actor(parts[1])
             if found is None:
                 raise NotFound(f"No agent {parts[1]}.")
-            return {**found, "posts": board.posts_by(parts[1]), "events": board.events(parts[1])}
+            said = hub.crew.about(found) if found["spec"] else ""
+            return {**found, "about": said, "posts": board.posts_by(parts[1]), "events": board.events(parts[1])}
+        if parts == ["profiles"]:
+            return hub.crew.profiles(query.get("agent") or None)
         if parts == ["tasks"]:
             return board.tasks(query.get("status"))
         if len(parts) == 2 and parts[0] == "tasks":

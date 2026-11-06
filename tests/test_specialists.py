@@ -7,6 +7,7 @@ import yaml
 from test_crew import ROLES, add_task, make_swarm
 from test_teamwork import ADMIN, Direct
 
+from f9_swarm.agents.tools import ToolsConfig
 from f9_swarm.cli import main as cli
 from f9_swarm.compute import hosts
 from f9_swarm.compute.hosts import HostState
@@ -16,6 +17,7 @@ from f9_swarm.swarm.admin import AdminTools
 from f9_swarm.swarm.board import BoardError
 from f9_swarm.swarm.powers import Actor
 from f9_swarm.swarm.roles import spec_of
+from f9_swarm.swarm.tools import SwarmTools
 
 SPECIALISTS = {
     "numerics": {"description": "Knows floating point: traces where a loss turns NaN.", "models": ["claude"]},
@@ -157,3 +159,47 @@ def test_a_task_for_a_busy_specialist_falls_back_to_its_role(config_file, tmp_pa
         in digest
     )
     hub.board.close()
+
+
+def test_every_agent_has_a_profile_the_others_read(config_file, tmp_path, monkeypatch):
+    roles = {
+        **ROLES,
+        "worker": {"mode": "read", "description": "Does the work, with the evidence."},
+        "reviewer": {"kind": "review", "prompt": "You review conclusions. You check every number."},
+    }
+    hub = make_swarm(
+        config_file, tmp_path, monkeypatch, roles, {"worker": ("m", 1), "reviewer": ("small", 1)},
+        specialists=SPECIALISTS, skills=SKILLS,
+    )  # fmt: skip
+    hub.crew.hire("admin", "numerics", "claude")
+    hub.crew.hire("admin", "tracer", "m", like="worker", prompt="Traces where the loss turns NaN.")
+    abouts = {profile["name"]: profile["about"] for profile in hub.crew.profiles()}
+    assert abouts == {
+        "worker-1": "Does the work, with the evidence.",  # its role's description
+        "reviewer-1": "You review conclusions.",  # without one, the first sentence of its prompt
+        "numerics-1": "Knows floating point: traces where a loss turns NaN.",  # the specialist's
+        "tracer-1": "Traces where the loss turns NaN.",  # the prompt of a role the Admin made
+    }
+    task = add_task(hub, "Find the NaN")
+    hub.crew.schedule()
+    agent = Actor(hub.board.get_task(task)["assignee"], "member")
+    tools = SwarmTools(hub.directory, "none", ToolsConfig(), Direct(hub, agent), hub.board.get_task(task))
+    crew = tools.call("profiles", "{}")
+    assert (
+        f"- {agent.name}, worker on m, working on task #{task} (Find the NaN): Does the work, with the evidence."
+        in crew
+    )
+    assert "- numerics-1, numerics on claude, idle: Knows floating point" in crew and "score" not in crew
+    one = tools.call("profiles", '{"agent": "numerics-1"}')
+    assert one == (
+        "numerics-1: numerics (member) on claude, idle.\nDoes: Knows floating point: traces where a loss turns NaN.\n"
+        "Skills: kahan"
+    )
+    assert tools.call("profiles", '{"agent": "nobody"}') == "No agent nobody in the crew."
+    digest = hub.crew.digest(agent, task)
+    assert "The crew, by role; read a profile with the profiles tool, and tag an agent with @name" in digest
+    assert "- numerics (numerics-1): Knows floating point: traces where a loss turns NaN." in digest
+    assert "- reviewer (reviewer-1): You review conclusions." in digest
+    assert (
+        "- worker (work, read tools, member): Does the work, with the evidence." in hub.crew.describe()
+    )  # for the Admin
