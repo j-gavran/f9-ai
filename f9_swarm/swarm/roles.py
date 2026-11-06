@@ -104,13 +104,17 @@ class Specialist:
     """A specialist of the specialists file: a role for a job that recurs, which the Admin hires by its name."""
 
     name: str
-    description: str  # what its agents can do: the Admin reads it to pick them, and they read it as their job
+    description: (
+        str  # what its agents do, in the third person: the Admin reads it to pick them, and it is their profile
+    )
     models: list[str]  # the models it may be hired on; `local` stands for every local chat model of the config
     like: str = "worker"  # the role of the config whose kind, tools and budgets it has
+    prompt: str = ""  # what its agents are for, added to their instructions; by default its description
 
     def __post_init__(self) -> None:
         self.name = str(self.name)
         self.description = " ".join(str(self.description).split())
+        self.prompt = str(self.prompt).strip()
         self.like = str(self.like)
         if not NAME.match(self.name) or self.name in RESERVED:
             raise ValueError(

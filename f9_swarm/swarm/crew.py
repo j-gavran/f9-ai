@@ -144,11 +144,12 @@ class Crew:
         return found
 
     def about(self, actor: dict[str, Any]) -> str:
-        """Return what agent `actor` does, for its profile: the description of its role of the config, else the
-        first sentence of the role's prompt; for a specialist or a role the Admin made, the prompt it was hired
-        with, which is the specialist's description or the Admin's prompt.
+        """Return what agent `actor` does, for its profile: the description of its specialist or of its role of the
+        config, else the first sentence of the role's prompt; for a role the Admin made, the prompt the Admin gave it.
         """
         role = str(actor["role"])
+        if role in self.config.specialists:
+            return self.config.specialists[role].description
         if role in self.config.roles:
             found = self.config.roles[role]
             if found.description:
@@ -278,7 +279,7 @@ class Crew:
             if role in self.config.roles:
                 spec, own = role, ""
             elif specialist is not None:
-                spec, own = specialist.like, specialist.description
+                spec, own = specialist.like, specialist.prompt or specialist.description
             else:
                 spec, own = made[role]
             if like not in ("", spec) or prompt not in ("", own):
