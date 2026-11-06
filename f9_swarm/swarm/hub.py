@@ -8,7 +8,6 @@ its owner can read, the viewer's is in the website's URL, and agents get theirs 
 import json
 import logging
 import os
-import re
 import shutil
 import signal
 import sys
@@ -32,6 +31,7 @@ from f9_swarm.swarm.board import (
     VOTED_TYPES,
     Board,
     BoardError,
+    mentioned,
     teamwork_text,
 )
 from f9_swarm.swarm.branches import (
@@ -63,7 +63,6 @@ TYPES_OF_RANK = {
 READERS = ("admin", "viewer", "user")  # who reads the whole board: the Admin's inbox, every message
 EVENT_OF_VERDICT = {"accepted": "accept", "rejected": "reject"}
 PHASES = ("wide", "narrow")
-MENTION = re.compile(r"(?<![\w@])@admin\b")
 WAKE_TIMEOUT = 120.0  # seconds a stopping hub waits for the Admin's wake to end
 EXCERPT = 400  # characters of a message to the Admin in the item of its inbox
 
@@ -221,7 +220,7 @@ class Hub:
         elif kind == "conclusion" and actor.rank != "admin" and data.get("task") is None:
             # The conclusion of a task reaches the Admin with its review, see `Crew.report`.
             self.board.raise_item("admin", "conclusion", f"{actor.name}: {title}", stakes=2, post=post_id)
-        elif MENTION.search(f"{title} {body}") and actor.rank != "admin":
+        elif "admin" in mentioned(f"{title} {body}") and actor.rank != "admin":
             self.board.raise_item("admin", "mention", f"{actor.name}: {title}", stakes=2, post=post_id)
         return post_id
 

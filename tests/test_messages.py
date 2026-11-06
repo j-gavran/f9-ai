@@ -168,7 +168,7 @@ def test_an_idle_agent_gets_a_task_to_answer_its_messages(team):
     team.crew.check_replies()  # one at a time
     [task] = [task for task in team.board.tasks() if task["kind"] == "reply"]
     assert (task["title"], task["assignee"], task["priority"]) == ("Answer your messages", other.name, 1)
-    assert task["detail"].endswith(f"- #{asked} from {agent.name}: Which loss did you check?")
+    assert f"- #{asked} from {agent.name}: Which loss did you check?\n\nThen report" in task["detail"]
     busy = team.message(Actor("dispatcher-1", "staff"), {"to": agent.name, "body": "And you?"})
     team.crew.check_replies()
     assert [found["assignee"] for found in team.board.tasks() if found["kind"] == "reply"] == [other.name]
@@ -202,3 +202,32 @@ def test_a_message_to_the_admin_waits_in_its_inbox_until_it_answers(team):
     assert team.board.inbox("admin") == []
     [resolved] = [item for item in team.board.inbox("admin", resolved=True) if item["kind"] == "message"]
     assert resolved["resolution"] == f"answered in message #{answer}"
+
+
+def test_an_agent_hears_its_exact_name_and_answers_the_posts_that_tag_it(team):
+    task, agent, other = at_work(team)  # agent works, other is idle
+    third = next(name for name in ("worker-1", "worker-2", "worker-3") if name not in (agent.name, other.name))
+    tag = team.post(
+        Actor(third, "member"), {"type": "question", "title": f"@{agent.name} which loss? and @{other.name}"}
+    )
+    near = team.post(Actor(third, "member"), {"type": "finding", "title": f"Not for @{agent.name}0, a name it starts"})
+    news = team.crew.heartbeat(agent, {"task": task, "turns": 1})["messages"]
+    assert news[0].startswith(f"[{third} mentions you in #{tag}] @{agent.name} which loss?")
+    assert not any(f"#{near}]" in line for line in news if "mentions you" in line)  # only its exact name
+    team.crew.check_replies()
+    [reply] = [found for found in team.board.tasks() if found["kind"] == "reply"]
+    assert (reply["assignee"], reply["title"]) == (other.name, "Answer the posts that mention you")
+    assert f"- #{tag} [question] @{agent.name} which loss? and @{other.name} (by {third})" in reply["detail"]
+    assert "A mention that asks nothing of you needs no reply." in reply["detail"]
+    team.board.update_task(reply["id"], status="done")
+    team.crew.check_replies()
+    assert len([found for found in team.board.tasks() if found["kind"] == "reply"]) == 1  # each mention once
+    team.post(Actor(third, "member"), {"type": "finding", "title": f"@{other.name}: the loss is focal"})
+    team.board.message(third, other.name, "And the epoch?")
+    team.crew.check_replies()
+    newest = max((found for found in team.board.tasks() if found["kind"] == "reply"), key=lambda found: found["id"])
+    assert newest["title"] == "Answer your messages and the posts that mention you"
+    team.crew.schedule()
+    team.crew.report(agent, {"task": task, "outcome": "done", "title": "Done", "body": "Checked."}, team.post)
+    team.crew.check_replies()  # the mention it heard at work gets no task of its own
+    assert not [found for found in team.board.tasks() if found["kind"] == "reply" and found["assignee"] == agent.name]

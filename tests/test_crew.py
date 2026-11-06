@@ -349,7 +349,7 @@ def test_heartbeats_meter_usage_bring_news_and_enforce_the_budget(swarm):
     assert answer["messages"] == [
         "[message #1 from admin] Look at losses.py first.\n(Answer it before you report: message to admin with "
         "reply_to 1.)",
-        "[worker-2 mentions you in #2] @worker-1 is it the focal loss?",
+        "[worker-2 mentions you in #2] @worker-1 is it the focal loss? (read it with board_read, and answer in its thread what it asks of you)",
     ]
     totals = {"task": task, "turns": 2, "prompt_tokens": 400, "cached_tokens": 50, "completion_tokens": 100}
     assert swarm.crew.heartbeat(worker, totals)["messages"] == []  # heartbeats carry running totals

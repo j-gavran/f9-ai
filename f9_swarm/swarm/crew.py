@@ -17,7 +17,7 @@ from typing import Any
 from f9_swarm.agents.claude import ClaudeModel
 from f9_swarm.compute.hosts import LocalModel
 from f9_swarm.config import Config, check_effort
-from f9_swarm.swarm.board import Board, BoardError
+from f9_swarm.swarm.board import Board, BoardError, mentioned
 from f9_swarm.swarm.checks import facts, hold
 from f9_swarm.swarm.closures import table
 from f9_swarm.swarm.lifecycle import scratch_of
@@ -1372,10 +1372,15 @@ class Crew:
         words = topic(f"{task['title']} {task['detail']}") - topic(self.board.get("goal") or "")
         about = self.board.get_post(task["post"]) if task["post"] else None
         related: list[tuple[int, float, str]] = []  # how close, how recent, the line
+        heard = before = int(self.board.get(f"mentions_heard:{name}") or 0)
         for post in posts:
             cited = sorted(set(post["refs"]) & mine)
-            if f"@{name}" in f"{post['title']} {post['body']}":
-                lines.append(f"[{post['author']} mentions you in #{post['id']}] {post['title']}")
+            if name in mentioned(f"{post['title']} {post['body']}"):
+                lines.append(
+                    f"[{post['author']} mentions you in #{post['id']}] {post['title']} (read it with board_read, and "
+                    "answer in its thread what it asks of you)"
+                )
+                heard = max(heard, int(post["id"]))
             elif post["parent"] in mine:
                 lines.append(f"[{post['author']} replied to your #{post['parent']} in #{post['id']}] {post['title']}")
             elif cited:
@@ -1405,6 +1410,8 @@ class Crew:
         related.sort(key=lambda item: (-item[0], -item[1]))  # the closest, then the newest
         for _, _, line in related[:NEWS_RELATED]:
             lines.append(line)
+        if heard > before:
+            self.board.set(f"mentions_heard:{name}", str(heard))  # heard here: no task to answer them later
         return lines
 
     def unanswered(self, name: str) -> list[dict[str, Any]]:
@@ -1432,8 +1439,9 @@ class Crew:
         return turns - int(since)
 
     def check_replies(self) -> None:
-        """Give an idle agent whose messages wait for its answer a task to answer them, so that a conversation
-        goes on while the agent has no other task. One at a time per agent.
+        """Give an idle agent a task to answer what waits for it: the messages to it, which it must answer, and the
+        posts that mention it with @ since it last heard of them. So a conversation goes on while the agent has no
+        other task. One at a time per agent.
         """
         if self.board.get("status") != "running":
             return
@@ -1441,21 +1449,43 @@ class Crew:
         for task in self.board.tasks():
             if task["kind"] == "reply" and task["status"] in ("open", "assigned", "working"):
                 replying.add(task["assignee"])
+        tags: list[tuple[dict[str, Any], set[str]]] = []  # the latest visible posts, with whom each mentions
+        for post in self.board.latest_posts(limit=200):
+            if post["state"] == "visible":
+                names = mentioned(f"{post['title']} {post['body']}")
+                if names:
+                    tags.append((post, names))
         for actor in self.agents():
             name = actor["name"]
             if actor["task"] or actor["status"] != "active" or name in replying:
                 continue
             waiting = self.unanswered(name)
-            if not waiting:
+            heard = int(self.board.get(f"mentions_heard:{name}") or 0)
+            tagged = sorted(
+                (post for post, names in tags if name in names and post["author"] != name and post["id"] > heard),
+                key=lambda post: post["id"],
+            )
+            if not waiting and not tagged:
                 continue
-            detail = (
-                "Messages wait for your answer. Answer each with message, to its sender, with reply_to its id: what "
-                "you know, from the board and the files, or that you do not know. Then report in a line what you "
-                "answered.\n" + "\n".join(waiting_lines(waiting))
-            )
-            self.board.add_task(
-                "hub", "Answer your messages", detail, role=str(actor["role"]), priority=1, kind="reply", assignee=name
-            )
+            parts = []
+            if waiting:
+                parts.append(
+                    "Messages wait for your answer. Answer each with message, to its sender, with reply_to its id: "
+                    "what you know, from the board and the files, or that you do not know.\n"
+                    + "\n".join(waiting_lines(waiting))
+                )
+            if tagged:
+                lines = [f"- #{post['id']} [{post['type']}] {post['title']} (by {post['author']})" for post in tagged]
+                parts.append(
+                    "Posts that mention you: read each with board_read, and answer in its thread, with reply_to, "
+                    "what it asks of you. A mention that asks nothing of you needs no reply.\n" + "\n".join(lines)
+                )
+                self.board.set(f"mentions_heard:{name}", str(tagged[-1]["id"]))
+            title = "Answer your messages" if not tagged else "Answer the posts that mention you"
+            if waiting and tagged:
+                title = "Answer your messages and the posts that mention you"
+            detail = "\n\n".join(parts) + "\n\nThen report in a line what you answered."
+            self.board.add_task("hub", title, detail, role=str(actor["role"]), priority=1, kind="reply", assignee=name)
 
     def check_discussion(self) -> None:
         """Give an idle agent of the work or the reviews a round on the board, at most every `discuss_minutes`:

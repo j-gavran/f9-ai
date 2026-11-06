@@ -4,6 +4,7 @@ Only the hub writes to it, from the threads of its web server, so every call tak
 """
 
 import json
+import re
 import secrets
 import sqlite3
 import threading
@@ -22,6 +23,9 @@ LONG = 8  # a final report or a checkpoint may be this many times as long as a p
 VERDICTS = ("", "accepted", "rejected", "contested", "revised")  # revised: a fix after a challenge replaced it
 REVIEWS = ("endorse", "challenge", "flag")
 TASK_STATES = ("open", "assigned", "working", "review", "done", "failed", "cancelled")
+# An @-mention: the name of an agent, or admin, after an @ that no word or @ comes right before, so that an email
+# address is none.
+MENTION = re.compile(r"(?<![\w@])@([A-Za-z][A-Za-z0-9_-]{0,31})")
 MESSAGE_KINDS = ("message", "instruction", "notice")  # an instruction comes from staff; a notice says what was done
 # A message that waits for its answer: a message to one agent, not an answer itself, and not answered yet.
 WAITING = "kind = 'message' AND reply_to IS NULL AND answer IS NULL AND recipient NOT IN ('all', 'admin')"
@@ -131,6 +135,11 @@ def _row(row: sqlite3.Row | None) -> dict[str, Any] | None:
         if isinstance(data.get(key), str):  # JSON lists; `calls` is also the count of calls in the meters
             data[key] = json.loads(data[key])
     return data
+
+
+def mentioned(text: str) -> set[str]:
+    """Return the names that `text` mentions with @, such as worker-2 in "@worker-2, which loss?"."""
+    return {name.rstrip("-_") for name in MENTION.findall(text)}
 
 
 def _rows(rows: list[sqlite3.Row]) -> list[dict[str, Any]]:

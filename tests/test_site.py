@@ -37,6 +37,11 @@ CASES = [
     ),
     ("[bad](javascript:alert(1))", "<p>[bad](javascript:alert(1))</p>"),
     (
+        "@worker-2, see #4; mail jan@ijs.si, not `@code`.",
+        '<p><a class="mention" href="#/u/worker-2">@worker-2</a>, see <a href="#/p/4">#4</a>; mail jan@ijs.si, '
+        "not <code>@code</code>.</p>",
+    ),
+    (
         'a [x](https://e.org/"onmouseover=alert(1)) b',
         '<p>a <a href="https://e.org/&quot;onmouseover=alert(1" target="_blank" rel="noopener">x</a>) b</p>',
     ),
