@@ -65,9 +65,10 @@ like, whose digest says what the task was meant for. `f9-swarm retire AGENT` let
 1. **Assignment.** Each round of the hub, every few seconds, the open tasks go, highest priority first, to
    idle agents of their role whose model can take one now: a Claude model, or a local model with a free
    slot. The hub counts the slots of each model's servers from its last probe, and the tasks already running
-   on them. Agents of a higher level go first, then the one idle the longest. A review never goes to a model
-   of the family of the work it reviews, unless the role has no other family, as with one model only. Each
-   Claude model is a family of its own, so Sonnet reviews Haiku.
+   on them. Agents of a higher level go first, then the one idle the longest. A review never goes to the agent
+   whose work it reviews, nor a second opinion to its reviewers; it goes to an agent on a model of another
+   family than the work's when one is free, and else to any other agent of its role, of the same model too.
+   Each Claude model is a family of its own.
 2. **The process.** The hub starts one process for the task, with the agent's token in its environment. It
    reads the task and its digest, picks a server of its model, and runs the agent loop with the file tools
    of the agent's mode and the board's tools.
@@ -184,7 +185,7 @@ The deputy takes the routine acceptances off the Admin. When a reviewer endorses
 to the deputy instead of the Admin, if the swarm has one and the conclusion is routine:
 
 - it is the work of a task, not a roll-up, and nobody challenged or flagged it;
-- a reviewer of another model family than its author's endorsed it;
+- a reviewer, an agent other than its author, endorsed it;
 - its work is ready: it merges and passes [the hub's check](#the-hubs-check) against the integration branch
   as it is now, or it has no work to merge;
 - no urgent item, such as a comment of the user, is about it.

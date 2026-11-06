@@ -17,13 +17,13 @@ def test_repo_config_loads():
         served[host.name] = list(host.servers)
     assert served == {
         "pc10": ["qwen-9b"], "pc11": ["qwen-9b"], "pc12": ["qwen-27b"], "pc13": ["qwen-27b"], "pc14": ["qwen-27b"],
-        "pc16": ["qwen-27b"], "pc17": ["nanbeige-33b"], "pc18": ["nanbeige-33b"],
+        "pc16": ["qwen-27b"], "pc17": ["qwen-27b"], "pc18": ["qwen-27b"],
     }  # one model per pc, which has its whole GPU  # fmt: skip
     assert list(config.roles) == ["dispatcher", "inspector", "deputy", "moderator", "clerk", "scribe", "lead", "worker"]
     assert (config.crew.admin.models, config.crew.helper.models) == (["opus", "fable"], ["haiku", "sonnet"])
     offers = [(offer.model, offer.effort, offer.agents) for offer in config.crew.models]
     assert offers == [
-        ("qwen-27b", None, None), ("nanbeige-33b", None, None), ("qwen-9b", None, None),
+        ("qwen-27b", None, None), ("qwen-9b", None, None),
         ("haiku", "high", 1), ("opus", "high", 1),
     ]  # every local chat model, and one Haiku and one Opus agent  # fmt: skip
     model = config.model(config.agent.models[0])
@@ -35,7 +35,7 @@ def test_repo_config_loads():
     assert config.state_dir == Path("~/.local/state/f9-swarm").expanduser()
     raw = yaml.safe_load(DEFAULT_PATH.read_text())
     assert [name for name, entry in raw["models"].items() if "effort" not in entry] == []  # set for each model
-    assert (config.models["qwen-27b"].effort, config.models["nanbeige-33b"].effort) == ("medium", None)
+    assert (config.models["qwen-27b"].effort, config.models["qwen-9b"].effort) == ("medium", None)
     qwen = next(host for host in config.make_hosts() if host.name == "pc13").servers["qwen-27b"]
     assert qwen.settings()["contexts"] == [[163840, 24200], (131072, 22900), (98304, 21800)]  # for the supervisor
 

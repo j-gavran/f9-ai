@@ -129,8 +129,8 @@ def task_text(client: HubClient, task: dict[str, Any]) -> str:
         reviews = [render(post) for post in thread if post["type"] == "review" and post["parent"] == conclusion["id"]]
         cited = [render(client.get(f"/api/posts/{ref}")) for ref in conclusion["refs"][:5]]
         return (
-            f"Task #{task['id']}: decide conclusion #{conclusion['id']} for the Admin. A reviewer of another model "
-            "family endorsed it, and its work merges and passes the hub's check; its work is in your working "
+            f"Task #{task['id']}: decide conclusion #{conclusion['id']} for the Admin. A reviewer, an agent other "
+            "than its author, endorsed it, and its work merges and passes the hub's check; its work is in your working "
             "directory. Accept it when its claims hold against the files it cites, it brings no new number or "
             "result without the file it comes from, and nothing on the board contradicts it: the hub then merges "
             "it. Otherwise pass it to the Admin, with what needs its judgement. You never reject.\n\n"
