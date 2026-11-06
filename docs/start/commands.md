@@ -25,12 +25,12 @@ echo "task" | f9-swarm run [options] -
 | `-f`, `--task-file FILE` | read the task from a file, joined with `TASK` when both are given |
 | `-m`, `--mode MODE` | what the agent may do: `none`, `read`, `write` or `full` (default from the config) |
 | `-C`, `--workdir DIR` | the working directory of the tools (default: the current directory) |
-| `--model NAME` | the model, a name from the config (default: the first of `agent.models` with a free slot) |
+| `--model NAME` | the model, a name from the config, such as a Claude model or one of the CERN AI Gateway (default: the first of `agent.models` with a free slot) |
 | `--host NAME` | run on this pc only |
 | `--resume RUN` | continue a run, given by id, id prefix or path, with its full history |
 | `--max-turns N` | the most model turns of the run (default 40) |
 | `--max-tokens N` | the most output tokens of one turn |
-| `--effort LEVEL` | the reasoning effort: `low`, `medium` or `high`, on Claude also `xhigh` or `max` (default: the model's own) |
+| `--effort LEVEL` | the reasoning effort: `low`, `medium` or `high`, on Claude also `xhigh` or `max`, on a CERN model those of its `efforts` (default: the model's own) |
 | `--allow-outside` | allow edits outside the working directory |
 | `--no-guard` | turn off the guard that blocks destructive bash commands |
 | `--json` | print a JSON object with `id`, `status`, `host`, `model`, `files_changed`, `cost_usd` and `final` |
@@ -84,6 +84,21 @@ f9-swarm server stop pc18
 
 `start` prints the local URL of each server, through its ssh tunnel. `stop` stops only servers you
 started. A server started by hand, such as one on pc12, is never stopped.
+
+## `f9-swarm cern`
+
+The models of the [CERN AI Gateway](../compute/cern.md): your API key, the eduVPN tunnel that reaches the
+gateway from outside CERN, and a check of both. `--config` goes before the action: `f9-swarm cern --config
+PATH check`.
+
+| Command | What it does |
+|---|---|
+| `f9-swarm cern key [--model M]` | stores your API key, read from stdin or typed unseen, in the private folder; `--model` stores the key of a model with a `key_file` of its own |
+| `f9-swarm cern check [--chat M]` | prints the eduVPN session and the tunnel, and the models each key may use, by the gateway's name and the config's; `--chat` also asks model `M` for one short reply. Exit code 1 when a key or a model fails |
+| `f9-swarm cern vpn login` | signs in to CERN's eduVPN in a browser, for 12 hours, and starts the tunnel on this machine. It prints the link, and the ssh command that forwards the browser's answer from your laptop |
+| `f9-swarm cern vpn up` | starts the tunnel on this machine, for the session of the last sign-in |
+| `f9-swarm cern vpn down` | stops the tunnel of this machine |
+| `f9-swarm cern vpn status` | when the session ends, whether the tunnel runs, and whether the gateway answers; exit code 1 when it does not |
 
 ## Swarm commands
 

@@ -1,0 +1,178 @@
+# CERN AI Gateway
+
+The [CERN AI Gateway](https://ml.docs.cern.ch/aigw/gettingstarted/) serves models such as GLM-5.3, Qwen3.8 and
+gpt-oss through an OpenAI-compatible API at `https://aigw.cern.ch`. Agents run on them as on the local models:
+the same loop and tools, with each turn a request to the gateway instead of to a GPU pc. They are free with an
+API key of yours. From outside CERN's network the gateway answers only through CERN's eduVPN, which f9-swarm
+signs in to and tunnels through on its own, as your user and without root.
+
+## Set up, once
+
+### 1. An API key
+
+Make a key at [aigw.cern.ch/ui/?page=api-keys](https://aigw.cern.ch/ui/?page=api-keys), after the CERN
+sign-in: in your team, such as `sandbox`, with access to all of the team's models. Copy it, then store it:
+
+```bash
+f9-swarm cern key
+```
+
+Paste the key when it asks; it is not shown. Never put the key on a command line: it would show in everyone's
+`ps` and stay in your shell's history. The key goes to `~/.config/f9-swarm-private/cern-api.key`, in a folder
+only you can read (see [what is kept](#what-is-kept-and-where)). `$CERN_API_KEY`, when set, takes its place.
+
+A model of another team uses a key of that team, which it names with `key_file`. The shipped `cern-glm-5.3`
+and `cern-mimo-v2.6-flash` are the `cern-test` team's:
+
+```bash
+f9-swarm cern key --model cern-glm-5.3
+```
+
+### 2. eduVPN, every 12 hours
+
+```bash
+f9-swarm cern vpn login
+```
+
+It prints a link. Open it in a browser, sign in with your CERN account, and approve *eduVPN for Linux*: the
+page that follows says you are done, and the command starts the tunnel on this machine.
+
+The browser's answer goes to a port of the machine that runs the command. On a GPU pc, with the browser on
+your laptop, forward that port first: the command prints the line to run on the laptop, such as
+
+```bash
+ssh -N -L 46317:127.0.0.1:46317 -L 46318:127.0.0.1:46318 f9pc18.ijs.si
+```
+
+Leave it running, and open the short link it prints, `http://127.0.0.1:46318/`, on the laptop: it leads to the
+long one, which a terminal may break when you copy it. The sign-in waits ten minutes.
+
+A session of CERN's eduVPN lasts 12 hours. Then the tunnel no longer gets through: agents on the gateway's
+models wait in a swarm, and a run fails. Sign in again with `f9-swarm cern vpn login`, which restarts the
+tunnel.
+
+### 3. Check
+
+```bash
+f9-swarm cern check
+f9-swarm cern check --chat cern-glm-5.3-flash
+```
+
+It prints when the session ends, whether the tunnel runs and the gateway answers, and the models each key
+may use, by the gateway's name and the config's. `--chat` also asks a model for one short reply, with its
+tokens and how long it took.
+
+## Use the models
+
+Name one with `--model`:
+
+```bash
+f9-swarm run --model cern-glm-5.3-flash -C ~/proj "Explain what fit.py does"
+```
+
+In a swarm, add them to the crew file, with a cap on the agents of each, as the gateway's capacity is shared:
+
+```yaml
+models:
+  - local
+  - {model: cern-glm-5.3-flash, agents: 4}
+  - {model: cern-qwen3.8-27b, agents: 2}
+  - {model: haiku, effort: high, agents: 1}
+```
+
+The Admin reads them as *CERN AI Gateway, free*, with the efforts each takes. Without the key or the tunnel it
+reads *unusable now*, with the reason, and their agents take no task until it is fixed; `f9-swarm start` says
+so too. The tunnel must run on the machine of the swarm, where its agents run. A swarm on Claude alone
+(`start --claude-only`) does not hire on them.
+
+The shipped config has these:
+
+| Name | Model of the gateway | Context | Efforts, default first | Notes |
+|---|---|---|---|---|
+| `cern-glm-5.3-flash` | `glm-5.3-flash-int4` | 262144 of 917504 | high; none, low, max | the largest context |
+| `cern-qwen3.8-27b` | `qwen3.8-27b-fp16` | 98304 | medium; low, xhigh | the model of `qwen-27b`, at full precision |
+| `cern-gemma-4-12b` | `gemma-4-12b-it-qat-w4a16-ct` | 98304 | none: it thinks or not | |
+| `cern-gpt-oss-20b` | `gpt-oss-20b` | 24576 | medium; low, high | always thinks; its small context makes agents compact often |
+| `cern-glm-5.3` | `GLM-5.3-FP8-VERTEX` | 262144 of 1048570 | high; low, max | a key of the `cern-test` team |
+| `cern-mimo-v2.6-flash` | `MIMO-V2.6-FLASH-MOPD-VERTEX` | 262144 of 1048570 | high; none | a key of the `cern-test` team |
+
+An agent keeps to the context of the config, compacting its transcript before it fills: a request of nearly a
+million tokens would be slow. Effort `none` turns thinking off. The models of the gateway change: `f9-swarm cern
+check` lists those of your key. Add one like this, see [the keys](../start/config.md#cern-models):
+
+```yaml
+models:
+  cern-new:
+    backend: cern
+    family: new                  # a review goes to another family when one is free
+    id: new-model-id             # as `f9-swarm cern check` lists it
+    context: 131072
+    max_tokens: 32768
+    efforts: [low, high]
+    effort: high
+    request: {reasoning_effort: "{effort}"}
+```
+
+## How the tunnel works
+
+`f9-swarm cern vpn login` signs in to CERN's eduVPN server, `https://eduvpn.cern.ch/`, with eduVPN's own
+library, as the eduVPN client for Linux does, and keeps the WireGuard configuration the server hands out.
+CERN's configuration routes CERN's networks alone, the gateway among them.
+
+`f9-swarm cern vpn up`, which `login` runs, starts [wireproxy](https://github.com/windtf/wireproxy) on that
+configuration: WireGuard in userspace, without root or a network interface, offered as an HTTP proxy on
+`127.0.0.1` behind a random password, so that other users of the pc cannot use your tunnel. Only f9-swarm's
+requests to the gateway go through it; everything else of the pc goes on as before.
+
+| Command | What it does |
+|---|---|
+| `f9-swarm cern vpn login` | signs in, in a browser, and starts the tunnel or restarts it on the new configuration |
+| `f9-swarm cern vpn up` | starts the tunnel, after a reboot for example; it runs until `down` or the pc stops |
+| `f9-swarm cern vpn down` | stops it |
+| `f9-swarm cern vpn status` | when the session ends, whether the tunnel runs, and whether the gateway answers |
+
+Each machine runs its own tunnel. Two on one sign-in would share one WireGuard key and knock each other out,
+so `up` refuses while another machine runs one: stop that one with `f9-swarm cern vpn down` there, or sign in
+again here, which gives this machine a key of its own.
+
+The shared build of wireproxy is `/ceph/grid/home/atlas/jang/local_llm/bin/wireproxy`, which `cern.wireproxy`
+names. To build it elsewhere, with Go:
+
+```bash
+GOBIN=$HOME/bin go install github.com/windtf/wireproxy/cmd/wireproxy@v1.1.3
+```
+
+On CERN's network, or behind a VPN of the system, the gateway needs no tunnel: set `cern.proxy: ""`. Any other
+proxy that reaches it goes in `cern.proxy` as a URL.
+
+## What is kept, and where
+
+In the private folder, `~/.config/f9-swarm-private` unless `cern.private_dir` says otherwise:
+
+| File | What it holds |
+|---|---|
+| `cern-api.key` | your API key, and the keys of other teams under their own names |
+| `eduvpn/` | eduVPN's state, with the tokens of the sign-in |
+| `eduvpn-wireguard.conf` | the WireGuard configuration, with its private key |
+| `eduvpn-session.json` | when the session ends |
+| `tunnel-HOST.json` | the tunnel of machine `HOST`: its process, port and proxy password |
+| `wireproxy-HOST.conf`, `wireproxy-HOST.log` | its configuration and its log |
+| `eduvpn.log` | the log of eduVPN's library during the sign-ins |
+
+They are secrets. The folder has mode 700 and its files 600, which on AFS protects nothing: any user of the
+cell may read a file whose folder lets `system:authuser` in, as your home's `.config` does. So on AFS f9-swarm
+also drops every other user and group from the folder's access list, keeping you and
+`system:administrators`, and stops when it cannot.
+
+## When something fails
+
+| Message | What to do |
+|---|---|
+| No CERN API key in ... | `f9-swarm cern key`, or `--model M` for a model with a key of its own |
+| The gateway refuses the key | the key expired or was deleted: make a new one, and store it |
+| The eduVPN tunnel to CERN does not run on this machine | `f9-swarm cern vpn up`, or `login` when the session is over |
+| The eduVPN session is over | `f9-swarm cern vpn login` |
+| The CERN AI Gateway does not answer | `f9-swarm cern vpn status`: the session may have ended |
+| wireproxy stopped at once | read `wireproxy-HOST.log` in the private folder |
+| The sign-in page says `missing "redirect_uri"` | the long link was cut when copied: open the short one |
+| A tunnel of this sign-in runs on ... | stop it there, or sign in again here |

@@ -25,6 +25,7 @@ $f9 run -C ~/proj "What does src/io.py do?"        # read-only by default
 $f9 run -m full -C ~/proj "Fix the failing test in tests/test_io.py and run pytest"
 $f9 run --model qwen-9b "Summarise README.md"     # another model from config.yaml
 $f9 run --model haiku -C ~/proj "Review the diff"  # a Claude model, as a Claude Code session
+$f9 run --model cern-glm-5.3-flash "Explain fit.py" # a model of the CERN AI Gateway, over eduVPN
 $f9 runs                                           # your recent runs
 $f9 monitor                                        # a live web page of the pcs and your runs
 $f9 start -C ~/proj "Find why the loss goes NaN"   # a swarm with a goal, one at a time for the group
@@ -95,7 +96,8 @@ The documentation is in [`docs/`](docs/index.md), built with [Zensical](https://
 - [How the swarm works](docs/swarm/how-it-works.md), [running a swarm](docs/swarm/running.md) and
   [agents and tasks](docs/swarm/members.md)
 - [How the compute works](docs/compute/how-it-works.md), the [local models](docs/compute/models.md) with their
-  measured speed and memory, and [Claude models](docs/compute/claude.md)
+  measured speed and memory, [Claude models](docs/compute/claude.md) and the
+  [CERN AI Gateway](docs/compute/cern.md)
 - The [development guide](docs/develop/index.md) and the [documentation guide](docs/develop/docs.md)
 
 ## Development

@@ -2,7 +2,7 @@
 
 import time
 from dataclasses import dataclass, field
-from typing import Any, cast
+from typing import Any, Protocol, cast
 
 import httpx
 import openai
@@ -55,6 +55,22 @@ class Reply:
     cached_tokens: int = 0  # the part of the prompt the server had cached
     completion_tokens: int = 0
     tokens_per_second: float | None = None
+
+
+class ChatModel(Protocol):
+    """What an agent chats with: a model server of the GPU pcs, or a model of the CERN AI Gateway."""
+
+    n_ctx: int  # tokens of one request, its prompt and its output together
+
+    def chat(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        think: bool = True,
+        max_tokens: int | None = None,
+    ) -> Reply:
+        """Send `messages` and return the assembled reply."""
+        ...
 
 
 class ModelClient:
@@ -110,54 +126,70 @@ class ModelClient:
         kwargs = dict(self.template_kwargs)
         if not think:
             kwargs["enable_thinking"] = False  # the switch of the chat templates that can think; others ignore it
-        # Messages carry `reasoning_content`, which the OpenAI types do not know about.
-        chunks = self._client.chat.completions.create(
-            model=self.model,
-            messages=cast("list[ChatCompletionMessageParam]", messages),
-            tools=cast("list[ChatCompletionToolParam]", tools) if tools else openai.omit,
-            max_tokens=max_tokens or self.max_tokens,
-            extra_body={"chat_template_kwargs": kwargs} if kwargs else None,
-            stream=True,
-            stream_options={"include_usage": True},
-        )
-        reply = Reply()
-        content = []
-        reasoning = []
-        calls: dict[int, ToolCall] = {}
-        for chunk in chunks:
-            if chunk.usage is not None:
-                reply.prompt_tokens = chunk.usage.prompt_tokens
-                reply.completion_tokens = chunk.usage.completion_tokens
-                details = chunk.usage.prompt_tokens_details
-                if details is not None and details.cached_tokens is not None:
-                    reply.cached_tokens = details.cached_tokens
-            timings = (chunk.model_extra or {}).get("timings")  # llama.cpp only
-            if timings:
-                reply.tokens_per_second = timings.get("predicted_per_second")
-                if timings.get("cache_n") is not None:
-                    reply.cached_tokens = int(timings["cache_n"])
-            if not chunk.choices:
-                continue
-            choice = chunk.choices[0]
-            thought = (choice.delta.model_extra or {}).get("reasoning_content")
-            if thought:
-                reasoning.append(thought)
-                stream(thought)
-            if choice.delta.content:
-                content.append(choice.delta.content)
-                stream(choice.delta.content)
-            for part in choice.delta.tool_calls or []:
-                call = calls.setdefault(part.index, ToolCall(id=""))
-                if part.id:
-                    call.id = part.id
-                if part.function is not None:
-                    call.name += part.function.name or ""
-                    call.arguments += part.function.arguments or ""
-            if choice.finish_reason:
-                reply.finish_reason = choice.finish_reason
-        stream("\n")
-        reply.content = "".join(content)
-        reply.reasoning = "".join(reasoning)
-        for index in sorted(calls):
-            reply.tool_calls.append(calls[index])
-        return reply
+        extra = {"chat_template_kwargs": kwargs} if kwargs else None
+        return stream_reply(self._client, self.model, messages, tools, max_tokens or self.max_tokens, extra)
+
+
+def stream_reply(
+    client: openai.OpenAI,
+    model: str,
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]],
+    max_tokens: int,
+    extra_body: dict[str, Any] | None,
+) -> Reply:
+    """Ask `model` of the OpenAI-compatible `client` for its next turn, streamed, and return it assembled, with
+    `extra_body` added to the request, such as the kwargs of a chat template.
+    """
+    # Messages carry `reasoning_content`, which the OpenAI types do not know about.
+    chunks = client.chat.completions.create(
+        model=model,
+        messages=cast("list[ChatCompletionMessageParam]", messages),
+        tools=cast("list[ChatCompletionToolParam]", tools) if tools else openai.omit,
+        max_tokens=max_tokens,
+        extra_body=extra_body,
+        stream=True,
+        stream_options={"include_usage": True},
+    )
+    reply = Reply()
+    content = []
+    reasoning = []
+    calls: dict[int, ToolCall] = {}
+    for chunk in chunks:
+        if chunk.usage is not None:
+            reply.prompt_tokens = chunk.usage.prompt_tokens
+            reply.completion_tokens = chunk.usage.completion_tokens
+            details = chunk.usage.prompt_tokens_details
+            if details is not None and details.cached_tokens is not None:
+                reply.cached_tokens = details.cached_tokens
+        timings = (chunk.model_extra or {}).get("timings")  # llama.cpp only
+        if timings:
+            reply.tokens_per_second = timings.get("predicted_per_second")
+            if timings.get("cache_n") is not None:
+                reply.cached_tokens = int(timings["cache_n"])
+        if not chunk.choices:
+            continue
+        choice = chunk.choices[0]
+        extra = choice.delta.model_extra or {}
+        thought = extra.get("reasoning_content") or extra.get("reasoning")  # llama.cpp's, or newer vLLM's
+        if thought:
+            reasoning.append(thought)
+            stream(thought)
+        if choice.delta.content:
+            content.append(choice.delta.content)
+            stream(choice.delta.content)
+        for part in choice.delta.tool_calls or []:
+            call = calls.setdefault(part.index, ToolCall(id=""))
+            if part.id:
+                call.id = part.id
+            if part.function is not None:
+                call.name += part.function.name or ""
+                call.arguments += part.function.arguments or ""
+        if choice.finish_reason:
+            reply.finish_reason = choice.finish_reason
+    stream("\n")
+    reply.content = "".join(content)
+    reply.reasoning = "".join(reasoning)
+    for index in sorted(calls):
+        reply.tool_calls.append(calls[index])
+    return reply

@@ -129,10 +129,20 @@ wheels = [
 ]
 
 [[package]]
+name = "eduvpn-common"
+version = "5.0.4"
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/8b/78/b4133529e995f1df6f347701488dc54663014bd9fa7e2d0ad77161534d2a/eduvpn_common-5.0.4-py3-none-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl", hash = "sha256:8a7d8543c3f7c327870d87777bd1df349d4b3f21b015340da579bf87beb5caae", size = 8729819, upload-time = "2026-11-03T18:54:43.848Z" },
+    { url = "https://files.pythonhosted.org/packages/ea/3d/6c2af426228d75fb0d36045b63daee54ea407b7bcfe9ec21984ede171aa2/eduvpn_common-5.0.4-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:6627c2de0e31e0c72c75da69467cbb2278051f55384a16c7846207fadabd3987", size = 7995116, upload-time = "2026-11-03T18:52:35.317Z" },
+]
+
+[[package]]
 name = "f9-swarm"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "eduvpn-common" },
     { name = "httpx" },
     { name = "openai" },
     { name = "pyyaml" },
@@ -153,6 +163,7 @@ docs = [
 
 [package.metadata]
 requires-dist = [
+    { name = "eduvpn-common", specifier = ">=5" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "openai", specifier = ">=1.50" },
     { name = "pyyaml", specifier = ">=6.0" },

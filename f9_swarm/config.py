@@ -11,6 +11,7 @@ import yaml
 from f9_swarm.agents.agent import AgentConfig
 from f9_swarm.agents.claude import EFFORTS, ClaudeConfig, ClaudeModel
 from f9_swarm.agents.tools import ToolsConfig
+from f9_swarm.cern.gateway import CernConfig, CernModel
 from f9_swarm.compute.hosts import LOCAL_EFFORTS, Host, HostConfig, LocalModel, ServerConfig
 from f9_swarm.swarm.lifecycle import SWARM_FILES, SwarmConfig
 from f9_swarm.swarm.powers import PowersConfig
@@ -20,15 +21,17 @@ from f9_swarm.web.monitor import MonitorConfig
 
 DEFAULT_PATH = Path(__file__).resolve().parents[1] / "config.yaml"
 TOP_LEVEL_KEYS = {
-    "server", "ssh", "models", "hosts", "agent", "tools", "claude", "monitor", "swarm", "powers", "reputation", "roles",
-    "crew", "specialists", "skills", "state_dir",
+    "server", "ssh", "models", "hosts", "agent", "tools", "claude", "cern", "monitor", "swarm", "powers", "reputation",
+    "roles", "crew", "specialists", "skills", "state_dir",
 }  # fmt: skip
 CREW_KEYS = {"admin", "models"}
 DEFAULT_STATE_DIR = "~/.local/state/f9-swarm"  # per user, the config may be shared
 DEFAULT_SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "GSSAPIAuthentication=yes", "-o", "ConnectTimeout=10"]
-BACKENDS: dict[str, type[LocalModel] | type[ClaudeModel]] = {"local": LocalModel, "claude": ClaudeModel}
+BACKENDS: dict[str, type[LocalModel] | type[ClaudeModel] | type[CernModel]] = {
+    "local": LocalModel, "claude": ClaudeModel, "cern": CernModel,
+}  # fmt: skip
 
-Model = LocalModel | ClaudeModel
+Model = LocalModel | ClaudeModel | CernModel
 
 
 @dataclass
@@ -41,6 +44,7 @@ class Config:
     agent: AgentConfig
     tools: ToolsConfig
     claude: ClaudeConfig
+    cern: CernConfig
     monitor: MonitorConfig
     swarm: SwarmConfig
     powers: PowersConfig
@@ -134,13 +138,22 @@ def _models(data: dict[str, Any], hosts: list[HostConfig]) -> dict[str, Model]:
 
 
 def check_effort(effort: str | None, names: list[str], models: dict[str, Model], where: str) -> None:
-    """Raise unless every model of `names` takes `effort`: Claude ones any of `EFFORTS`, local ones fewer."""
+    """Raise unless every model of `names` takes `effort`: Claude ones any of `EFFORTS`, local ones fewer, and
+    CERN ones those of their config.
+    """
     if effort is None:
         return
     for name in names:
-        allowed = EFFORTS if isinstance(models[name], ClaudeModel) else LOCAL_EFFORTS
+        model = models[name]
+        if isinstance(model, ClaudeModel):
+            allowed: tuple[str, ...] | list[str] = EFFORTS
+        elif isinstance(model, CernModel):
+            allowed = model.efforts
+        else:
+            allowed = LOCAL_EFFORTS
         if effort not in allowed:
-            raise ValueError(f"{where}.effort '{effort}' does not suit {name}, which takes {', '.join(allowed)}.")
+            takes = ", ".join(allowed) or "no effort levels"
+            raise ValueError(f"{where}.effort '{effort}' does not suit {name}, which takes {takes}.")
 
 
 def _desk(entry: Any, where: str, models: dict[str, Model]) -> DeskModels | None:
@@ -331,6 +344,10 @@ def load_config(path: Path, files: dict[str, Path] | None = None) -> Config:
         except (ValueError, yaml.YAMLError) as e:
             raise ValueError(f"In the {name} file {file}: {e}") from e
     agent = _build(AgentConfig, _mapping(data.get("agent"), "agent"), "agent")
+    cern = _build(CernConfig, _mapping(data.get("cern"), "cern"), "cern")
+    if "/" in cern.wireproxy:  # a path, which may be relative to the config, as the swarm files are
+        wireproxy = Path(cern.wireproxy).expanduser()
+        cern.wireproxy = str(wireproxy if wireproxy.is_absolute() else path.resolve().parent / wireproxy)
     for name in agent.models:
         model = models.get(name)
         if not isinstance(model, LocalModel) or model.kind != "chat":
@@ -342,6 +359,7 @@ def load_config(path: Path, files: dict[str, Path] | None = None) -> Config:
         agent=agent,
         tools=_build(ToolsConfig, _mapping(data.get("tools"), "tools"), "tools"),
         claude=_build(ClaudeConfig, _mapping(data.get("claude"), "claude"), "claude"),
+        cern=cern,
         monitor=_build(MonitorConfig, _mapping(data.get("monitor"), "monitor"), "monitor"),
         swarm=swarm,
         powers=_build(PowersConfig, _mapping(data.get("powers"), "powers"), "powers"),
