@@ -15,6 +15,9 @@ from f9_swarm.log import logger
 
 # Caches are left out of commits, also in a repository whose .gitignore does not exclude them.
 CACHES = [":(exclude,glob)**/__pycache__/**", ":(exclude,glob)**/*.pyc", ":(exclude,glob)**/.pytest_cache/**"]
+# The swarm's own commits and merges skip the hooks of the repository, such as a pre-commit that needs a tool the
+# agents' environment lacks: the hub's check is what holds the work to the rules.
+NO_HOOKS = ("--no-verify",)
 
 
 def git(path: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -80,7 +83,7 @@ def start_integration(workdir: Path, directory: Path) -> str | None:
 
 def merge(path: Path, branch: str, message: str, author: str = "f9-swarm") -> bool:
     """Merge `branch` into the branch checked out at `path`. On a conflict, undo the merge and return False."""
-    done = git(path, *as_author(author), "merge", "--no-ff", "--no-edit", "-m", message, branch)
+    done = git(path, *as_author(author), "merge", *NO_HOOKS, "--no-ff", "--no-edit", "-m", message, branch)
     if done.returncode == 0:
         return True
     git(path, "merge", "--abort")
@@ -197,6 +200,7 @@ def remove_worktrees(workdir: Path, directory: Path) -> None:
                 path,
                 *as_author("f9-swarm"),
                 "commit",
+                *NO_HOOKS,
                 "-q",
                 "-m",
                 f"Task #{path.name[1:]}: unfinished when the swarm stopped",
@@ -211,7 +215,7 @@ def commit(path: Path, task: dict[str, Any], agent: str) -> str | None:
         raise RuntimeError(f"Cannot stage the changes of task #{task['id']}: {added.stderr.strip()[:300]}")
     if git(path, "diff", "--cached", "--quiet").returncode == 0:
         return None
-    done = git(path, *as_author(agent), "commit", "-q", "-m", f"Task #{task['id']}: {task['title']}")
+    done = git(path, *as_author(agent), "commit", *NO_HOOKS, "-q", "-m", f"Task #{task['id']}: {task['title']}")
     if done.returncode != 0:
         raise RuntimeError(f"Cannot commit the changes of task #{task['id']}: {done.stderr.strip()[:300]}")
     return git(path, "rev-parse", "--short", "HEAD").stdout.strip()

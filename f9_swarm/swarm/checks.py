@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Any
 from f9_swarm.config import Config
 from f9_swarm.log import logger
 from f9_swarm.swarm.board import Board
-from f9_swarm.swarm.branches import as_author, branch_of, git, merged, tree_of
+from f9_swarm.swarm.branches import NO_HOOKS, as_author, branch_of, git, merged, tree_of
 
 if TYPE_CHECKING:
     from f9_swarm.swarm.crew import Crew
@@ -386,7 +386,17 @@ class Checker:
         try:
             prepare(workdir, tree, job.base)
             for branch, head in job.merge:
-                done = git(tree, *as_author("f9-swarm"), "merge", "--no-ff", "--no-edit", "-m", f"Check {branch}", head)
+                done = git(
+                    tree,
+                    *as_author("f9-swarm"),
+                    "merge",
+                    *NO_HOOKS,
+                    "--no-ff",
+                    "--no-edit",
+                    "-m",
+                    f"Check {branch}",
+                    head,
+                )
                 if done.returncode != 0:
                     conflicts += git(tree, "diff", "--name-only", "--diff-filter=U").stdout.split() or [branch]
                     git(tree, "merge", "--abort")

@@ -24,6 +24,8 @@ WRAP_UP = 5  # turns left when the model is told to wrap up
 CHARS_PER_TOKEN = 3  # a cautious guess at the tokens of the messages since the last turn
 NOTES_TOKENS = 4096  # the output budget of handoff notes
 PLAIN_OUTPUT_CHARS = 1500  # of each tool output, when a run is written out as plain text
+OVERFLOW_TRIES = 4  # requests that the context of the model's server could not hold, before the run ends
+OVERFLOW_WAIT = 20.0  # seconds before such a request goes again, longer each time
 ELIDED = "[... older tool output elided to save context, re-run the tool if you need it again]"
 
 CUT_OFF = "Your reply was cut off by the output token limit. Continue, and be more concise."
@@ -39,6 +41,10 @@ STOP_REPORT = "Do not call any more tools. Give your final report now, including
 REFUSED = "Error: no more tool calls. Give your final report now, as plain text, including what is unfinished."
 WORK = "What you did so far, written out as text:"
 REPORT_NOW = "Give your final report now, as plain text, including what is unfinished. You cannot call tools anymore."
+OVERFLOWED = (
+    "Stopped: the model's server could not hold the requests of this run anymore, even shortened, so it ends "
+    "without a final report."
+)
 NOTES = """Your context is full, so the output of your tool calls so far is about to be discarded. Write handoff \
 notes for yourself: you will go on with only these notes, the task and your instructions, and no other memory of \
 what you read or did.
@@ -64,6 +70,17 @@ REPORT = """When you are done, reply WITHOUT calling any tool. That reply is you
 - assumptions and open issues
 Be factual: never claim you ran, tested or checked something you did not."""
 DELEGATED = "You are a coding agent working as a sub-agent for Claude, another AI assistant, which delegated the task below to you. Work autonomously, you cannot ask questions. If something is ambiguous, make a reasonable choice and state it in your report."
+
+
+class ContextOverflow(RuntimeError):
+    """The model's server could not hold a request of the run, even shortened and after waiting."""
+
+
+def overflowed(error: openai.APIError) -> bool:
+    """Return whether `error` says that a request did not fit the context of the model's server: llama.cpp's,
+    before or while it streams, or vLLM's.
+    """
+    return "context" in str(error).lower()
 
 
 @dataclass
@@ -228,65 +245,69 @@ class Agent:
         think = True
         # A resumed run gets max_turns more turns, counted from where it is.
         self.run.max_turns = self.run.turns + self.max_turns
-        for left in range(self.max_turns, 0, -1):
-            directive = self.before_turn(self.run) if self.before_turn is not None else Directive()
-            # Before the swarm's messages, which then follow the notes.
-            full = self._size() > self.budget and not self._hand_off(left)
-            if directive.messages:
-                self._tell("\n\n".join(directive.messages))
-            if directive.stop is not None and directive.cancelled:
-                logger.info(f"Stopping without a report: {directive.stop}")
-                self._tell(directive.stop)
-                self.run.status = "cancelled"
-                break
-            if directive.stop is not None:
-                logger.info(f"Stopping: {directive.stop}")
-                self._tell(f"{directive.stop} {STOP_REPORT}")
-                self._conclude()
-                self.run.status = "stopped"
-                break
-            if full:
-                logger.info("The context is full after its compactions, asking for a final report")
-                self._tell(FULL)
-                self._conclude()
-                self.run.status = "full"
-                break
-            if left == WRAP_UP and self.max_turns > WRAP_UP:
-                self._tell(WRAP_UP_NOTE.format(left=left))
-            reply = self._ask(self.tools.schemas(), think)
-            think = True
-            if reply.tool_calls:
-                if self._run_tools(reply):
-                    self._close()
+        try:
+            for left in range(self.max_turns, 0, -1):
+                directive = self.before_turn(self.run) if self.before_turn is not None else Directive()
+                # Before the swarm's messages, which then follow the notes.
+                full = self._size() > self.budget and not self._hand_off(left)
+                if directive.messages:
+                    self._tell("\n\n".join(directive.messages))
+                if directive.stop is not None and directive.cancelled:
+                    logger.info(f"Stopping without a report: {directive.stop}")
+                    self._tell(directive.stop)
+                    self.run.status = "cancelled"
+                    break
+                if directive.stop is not None:
+                    logger.info(f"Stopping: {directive.stop}")
+                    self._tell(f"{directive.stop} {STOP_REPORT}")
+                    self._conclude()
+                    self.run.status = "stopped"
+                    break
+                if full:
+                    logger.info("The context is full after its compactions, asking for a final report")
+                    self._tell(FULL)
+                    self._conclude()
+                    self.run.status = "full"
+                    break
+                if left == WRAP_UP and self.max_turns > WRAP_UP:
+                    self._tell(WRAP_UP_NOTE.format(left=left))
+                reply = self._ask(self.tools.schemas(), think)
+                think = True
+                if reply.tool_calls:
+                    if self._run_tools(reply):
+                        self._close()
+                        self.run.status = "done"
+                        break
+                    continue
+                cut_off = reply.finish_reason == "length"
+                if cut_off and not reply.content.strip():
+                    # The reasoning took the whole output budget: drop it, and go on without thinking for a turn.
+                    self.run.messages[-1].pop("reasoning_content", None)
+                    overruns += 1
+                    if overruns < MAX_OVERRUNS:
+                        logger.info(f"Cut off in its reasoning ({overruns}/{MAX_OVERRUNS}), going on without thinking")
+                        self._tell(OVERRUN)
+                        think = False
+                        continue
+                    logger.info("Cut off in its reasoning too often, asking for a final report")
+                    self._tell(STOP_REPORT)
+                    self._conclude()
                     self.run.status = "done"
                     break
-                continue
-            cut_off = reply.finish_reason == "length"
-            if cut_off and not reply.content.strip():
-                # The reasoning took the whole output budget: drop it, and go on without thinking for a turn.
-                self.run.messages[-1].pop("reasoning_content", None)
-                overruns += 1
-                if overruns < MAX_OVERRUNS:
-                    logger.info(f"Cut off in its reasoning ({overruns}/{MAX_OVERRUNS}), going on without thinking")
-                    self._tell(OVERRUN)
-                    think = False
+                if nudges < MAX_NUDGES and (cut_off or not reply.content.strip()):
+                    nudges += 1
+                    self._tell(CUT_OFF if cut_off else ASK_REPORT)
                     continue
-                logger.info("Cut off in its reasoning too often, asking for a final report")
-                self._tell(STOP_REPORT)
-                self._conclude()
                 self.run.status = "done"
                 break
-            if nudges < MAX_NUDGES and (cut_off or not reply.content.strip()):
-                nudges += 1
-                self._tell(CUT_OFF if cut_off else ASK_REPORT)
-                continue
-            self.run.status = "done"
-            break
-        else:
-            logger.info(f"Turn limit ({self.max_turns}) reached, asking for a final report")
-            self._tell(TURN_LIMIT)
-            self._conclude()
-            self.run.status = "max_turns"
+            else:
+                logger.info(f"Turn limit ({self.max_turns}) reached, asking for a final report")
+                self._tell(TURN_LIMIT)
+                self._conclude()
+                self.run.status = "max_turns"
+        except ContextOverflow as e:
+            logger.info(f"{e}; asking for a final report")
+            self._overflowed()
         final = str(self.run.messages[-1]["content"])
         self.run.final = final
         self.run.elapsed_s = round(self.run.elapsed_s + time.monotonic() - start, 1)
@@ -319,8 +340,8 @@ class Agent:
         request = {"role": "user", "content": NOTES}
         try:
             reply = self.model.chat([*self.run.messages, request], [], think=False, max_tokens=NOTES_TOKENS)
-        except openai.BadRequestError as e:
-            if "context" not in str(e).lower():
+        except openai.APIError as e:
+            if not overflowed(e):
                 raise
             logger.info("Too full to write notes, shortened the old tool outputs instead")
             elide(self.run.messages, keep_recent=2)
@@ -360,6 +381,40 @@ class Agent:
         text = f"{self.run.messages[1]['content']}\n\n{WORK}\n\n{plain(self.run.messages[2:])}\n\n{REPORT_NOW}"
         return self._ask([], think=False, sent=[self.run.messages[0], {"role": "user", "content": text}])
 
+    def _chat(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], think: bool, own: bool) -> Reply:
+        """Return the model's reply to `messages`. A request that the context of its server cannot hold goes again:
+        with the old tool outputs shortened, when the messages are the run's own (`own`) and have some, since
+        several large outputs in one turn can overflow it before the notes are due; else after a wait, since on a
+        server whose slots share their memory, other runs may be what fills it. After OVERFLOW_TRIES, it raises
+        ContextOverflow.
+        """
+        attempt = 0
+        while True:
+            attempt += 1
+            try:
+                return self.model.chat(messages, tools, think=think)
+            except openai.APIError as e:
+                if not overflowed(e):
+                    raise
+                if attempt >= OVERFLOW_TRIES:
+                    raise ContextOverflow(f"The model's server could not hold the request: {e}") from e
+                if own and elide(self.run.messages, keep_recent=2):
+                    logger.info("Context overflow, shortened the old tool outputs and retrying")
+                    continue
+                logger.info(f"Context overflow, retrying in {OVERFLOW_WAIT * attempt:.0f} s")
+                time.sleep(OVERFLOW_WAIT * attempt)
+
+    def _overflowed(self) -> None:
+        """End a run that its model's server cannot hold anymore: ask for the final report from the run written out
+        as text, which is shorter, and else end it with a note in its place.
+        """
+        self.run.status = "full"
+        text = f"{self.run.messages[1]['content']}\n\n{WORK}\n\n{plain(self.run.messages[2:])}\n\n{REPORT_NOW}"
+        try:
+            self._ask([], think=False, sent=[self.run.messages[0], {"role": "user", "content": text}])
+        except ContextOverflow:
+            self.run.messages.append({"role": "assistant", "content": OVERFLOWED})
+
     def _close(self) -> Reply:
         """The report is in, which ends the task: ask for one closing reply, without tools, and no more."""
         logger.info("The report is in, asking for the closing reply")
@@ -371,14 +426,7 @@ class Agent:
         """
         self.run.turns += 1
         start = time.monotonic()
-        try:
-            reply = self.model.chat(self.run.messages if sent is None else sent, tools, think=think)
-        except openai.BadRequestError as e:
-            # Several large tool outputs in one turn can overflow the window before the notes are due.
-            if sent is not None or "context" not in str(e).lower() or elide(self.run.messages, keep_recent=2) == 0:
-                raise
-            logger.info("Context overflow, shortened the old tool outputs and retrying")
-            reply = self.model.chat(self.run.messages, tools, think=think)
+        reply = self._chat(self.run.messages if sent is None else sent, tools, think, own=sent is None)
         message: dict[str, Any] = {"role": "assistant", "content": reply.content}
         if reply.reasoning:
             message["reasoning_content"] = reply.reasoning  # chat templates may keep reasoning across turns

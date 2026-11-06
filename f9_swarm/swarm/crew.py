@@ -1104,6 +1104,8 @@ class Crew:
         for task in self.board.tasks("open") + self.board.tasks("assigned"):
             if not self.ready(task):
                 continue  # it starts with the results of the tasks it waits for
+            if self.still_running(task["id"]):
+                continue  # its last attempt still ends, and cleans up its worktree, which the next one would use
             role = self.role_for(task)
             if role is None:
                 continue
@@ -1117,6 +1119,9 @@ class Crew:
             choice = None
             if task["status"] == "assigned":
                 actor = self.board.actor(task["assignee"])
+                if actor is None or actor["status"] == "retired":
+                    self.reassign(task)
+                    continue
                 if (
                     actor is not None
                     and actor["status"] == "active"
@@ -1152,6 +1157,22 @@ class Crew:
         self.ask_to_hire()  # and for the tasks left with no agent to take them
         return started
 
+    def reassign(self, task: dict[str, Any]) -> None:
+        """Take `task` from the agent it was given to, which left the crew: a round on the board, or the answers
+        to its messages, end with it; other work goes back to its role.
+        """
+        if task["kind"] in SHORT_KINDS:
+            self.cancel(task["id"], "hub", f"Task #{task['id']} ends: {task['assignee']} left the crew.")
+        else:
+            self.board.update_task(task["id"], status="open", assignee=None)
+
+    def still_running(self, task_id: int) -> bool:
+        """Return whether the process of an earlier attempt at task `task_id` still runs, such as one that reported
+        its task blocked and now cleans up.
+        """
+        process = self._processes.get(task_id)
+        return process is not None and process.poll() is None
+
     def ready(self, task: dict[str, Any]) -> bool:
         """Return whether the tasks `task` waits for are over: their results are in, or they failed."""
         for earlier in task["after"]:
@@ -1183,6 +1204,9 @@ class Crew:
             attempts=task["attempts"] + 1, turns=0, tokens=0, usd=0.0, calls=[], warned=0,
         )  # fmt: skip
         self.board.set_task(agent, task["id"])
+        for other in self.board.tasks("assigned"):
+            if other["assignee"] == agent and other["kind"] == "discuss":  # a round is for an idle agent
+                self.cancel(other["id"], "hub", f"Round #{other['id']} ends: {agent} took task #{task['id']}.")
         log = (self.directory / "logs" / f"t{task['id']}-{agent}.log").open("ab")
         command = [
             sys.executable,

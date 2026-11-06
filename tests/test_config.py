@@ -33,6 +33,8 @@ def test_repo_config_loads():
     command = model.command(config.hosts[0].server.binary)
     assert command[:3] == [config.hosts[0].server.binary, "--model", model.file]
     assert '{"reasoning_effort":"high"}' in command  # JSON braces survive the placeholder filling
+    for local in config.local_models():  # slots of their own: a shared pool fails every request when it runs out
+        assert "--kv-unified" not in local.args and "--parallel" in local.args
     assert isinstance(config.model("haiku"), ClaudeModel)
     assert config.state_dir == Path("~/.local/state/f9-swarm").expanduser()
     raw = yaml.safe_load(DEFAULT_PATH.read_text())

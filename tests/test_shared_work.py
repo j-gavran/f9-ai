@@ -4,7 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from test_crew import ROLES, add_task, make_swarm
+from test_crew import ROLES, add_task, end_processes, make_swarm
 from test_teamwork import Direct
 
 from f9_swarm.agents.model import Reply, ToolCall
@@ -13,7 +13,7 @@ from f9_swarm.cli.swarm import show_diff
 from f9_swarm.compute import hosts
 from f9_swarm.config import load_config
 from f9_swarm.swarm import member
-from f9_swarm.swarm.branches import tree_of
+from f9_swarm.swarm.branches import branch_of, commit, merge, tree_of, worktree
 from f9_swarm.swarm.powers import Actor
 from f9_swarm.swarm.tools import SwarmTools
 
@@ -62,6 +62,7 @@ def work(hub, monkeypatch, task, *replies):
     agent = hub.board.get_task(task)["assignee"]
     monkeypatch.setattr(member, "connect", lambda *args: Script(*replies))
     assert member.work(hub.config, hub.directory, Direct(hub, Actor(agent, "member")), task, "m") == 0
+    end_processes()  # the member ends after its work
     return agent
 
 
@@ -116,8 +117,50 @@ def test_unfinished_work_opens_again_and_the_next_attempt_goes_on_from_it(team, 
     # On its last attempt, unfinished work fails.
     hub.board.update_task(task, status="open", assignee=None)
     hub.board.set_task(second, None)
+    end_processes()  # the second attempt's, given up above
     work(hub, monkeypatch, task, *looking, Reply(content="Still not done.", prompt_tokens=10))
     assert hub.board.get_task(task)["status"] == "failed"
+
+
+def test_a_review_reads_the_work_in_a_checkout_of_its_own(team, monkeypatch):
+    hub = team
+    repo = Path(hub.board.get("workdir"))
+    task = add_task(hub, "Make x two")
+    report = call("report", outcome="done", title="x is two", body="calc.py sets x = 2.")
+    agent = work(hub, monkeypatch, task, call("write_file", path="calc.py", content="x = 2\n"), report)
+    conclusion = hub.board.get_task(task)["result"]
+    tree, _ = worktree(repo, hub.directory, hub.board.get_task(task), agent) or (None, None)
+    assert tree == tree_of(hub.directory, hub.board.get_task(task)) and tree.is_dir()  # as while its process ends
+    hub.crew.schedule()
+    reviews = [found for found in hub.board.tasks() if found["kind"] == "review" and found["post"] == conclusion]
+    review = (
+        reviews[0]
+        if reviews
+        else hub.board.get_task(
+            hub.board.add_task("hub", f"Review #{conclusion}", role="reviewer", kind="review", post=conclusion)
+        )
+    )
+    spec = hub.crew.spec_of("reviewer-1")
+    client = Direct(hub, Actor("reviewer-1", "member"))
+    path, _, _, _, temporary = member.workplace(client, hub.directory, review, "reviewer-1", spec)
+    assert path == temporary == hub.directory / "worktrees" / f"r{review['id']}"  # never the work's worktree
+    assert (path / "calc.py").read_text() == "x = 2\n"
+
+
+def test_the_swarm_commits_and_merges_past_the_hooks_of_the_repository(team):
+    hub = team
+    repo = Path(hub.board.get("workdir"))
+    for hook in ("pre-commit", "pre-merge-commit", "commit-msg"):
+        script = repo / ".git" / "hooks" / hook
+        script.write_text("#!/bin/sh\necho 'pre-commit not found' >&2\nexit 1\n")
+        script.chmod(0o755)
+    task = hub.board.get_task(add_task(hub, "Make x two"))
+    path, branch = worktree(repo, hub.directory, task, "worker-1") or (None, None)
+    (path / "calc.py").write_text("x = 2\n")
+    assert commit(path, task, "worker-1") is not None  # the hub's check holds the work to the rules instead
+    git(repo, "checkout", "-q", "-b", "other")
+    assert branch == branch_of(repo, hub.directory, task) and merge(repo, branch, "Take x = 2")
+    assert (repo / "calc.py").read_text() == "x = 2\n"
 
 
 def test_the_report_goes_in_when_the_turns_run_out(team, monkeypatch):
@@ -168,10 +211,13 @@ def test_the_closing_beat_after_a_report_that_opened_the_task_again_leaves_the_n
     hub.crew.heartbeat(first, beat)
     blocked = {"task": task, "outcome": "blocked", "title": "Half done", "body": "x is next."}
     hub.crew.report(first, blocked, hub.post)
+    hub.crew.schedule()
+    assert hub.board.get_task(task)["attempts"] == 1  # the first attempt's process still ends: nothing starts yet
+    answer = hub.crew.heartbeat(first, {**beat, "turns": 4, "prompt_tokens": 150})  # its closing beat
+    assert answer == {"messages": [], "stop": None, "cancelled": False}
+    end_processes()
     hub.crew.schedule()  # the next attempt starts, maybe with the same agent
     assert hub.board.get_task(task)["attempts"] == 2
-    answer = hub.crew.heartbeat(first, {**beat, "turns": 4, "prompt_tokens": 150})
-    assert answer == {"messages": [], "stop": None, "cancelled": False}
     assert hub.board.get_task(task)["turns"] == 0  # the next attempt's
     assert hub.board.spend()["by_tier"][0]["input_tokens"] == 150  # each token once
 
