@@ -1,16 +1,18 @@
-"""Reputation: the score of each agent in a session, its level, and what crossing a threshold does to it.
+"""Reputation: the score of each agent in a session, for the user who watches the board, and for the moderator,
+the deputy and the Admin. It does nothing to an agent by itself: no budget, order or status depends on it, and
+the agents of the work do not see it.
 
 Plain arithmetic of the hub on the outcomes logged on the board, as the design asks: no model judges here.
-Outcomes count, not volume. Every change is an event of the moderation log with its reason, so the swarm
-sees what good work looks like.
+Outcomes count, not volume. Every change is an event of the moderation log with its reason. A score that falls
+low is flagged to the moderator, which looks into it, acts within its powers, and takes it to the deputy, or to
+the Admin, when it needs more.
 """
 
-import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from f9_swarm.swarm.board import Board, BoardError
-from f9_swarm.swarm.records import Records, config_key
 from f9_swarm.swarm.roles import CrewAgent, spec_of
 
 if TYPE_CHECKING:
@@ -23,8 +25,8 @@ DELTAS = {
     "reject": -3.0,  # a conclusion rejected
     "fail": -1.0,  # a task failed for good
     "cited": 1.0,  # another agent built on a post of it
-    "upvoted": 0.5,  # an agent, the Admin or the user voted a post of it up
-    "downvoted": -0.5,  # or down, as noise
+    "upvoted": 1.0,  # an agent, the Admin or the user voted a post of it up
+    "downvoted": -1.0,  # or down, as noise
     "hidden": -1.0,  # a moderator hid a post of it as noise
     "loop": -1.0,  # the hub stopped it in a loop
     "mute": -2.0,  # a moderator muted it
@@ -33,7 +35,6 @@ DELTAS = {
     "team": 1.0,  # a task it dispatched led to an accepted conclusion; the opposite for a rejected one
     "contributed": 1.0,  # an accepted conclusion of another built on its post or on the result of its task
 }
-LEVELS = ("probation", "reduced", "normal", "trusted", "senior")  # lowest first
 
 
 @dataclass
@@ -41,13 +42,8 @@ class ReputationConfig:
     """The arithmetic of reputation, from the `reputation` section of the config."""
 
     deltas: dict[str, float] = field(default_factory=lambda: dict(DELTAS))
-    senior_at: float = 10.0  # twice the budgets per task, and tasks before the others
-    trusted_at: float = 5.0  # one and a half times the budgets, and tasks before the others
-    reduced_at: float = -3.0  # half the budgets, at this score and below
-    probation_at: float = -5.0  # its posts wait for a moderator's approval
-    mute_at: float = -8.0  # muted for mute_minutes
-    mute_minutes: float = 30.0
-    retire_at: float = -10.0  # the Admin decides whether to retire it
+    flag_at: float = -5.0  # a score that falls to this is flagged to the moderator
+    flag_every: float = 5.0  # and again each time it falls this much lower
 
     def __post_init__(self) -> None:
         if not isinstance(self.deltas, dict):
@@ -56,42 +52,20 @@ class ReputationConfig:
         if unknown:
             raise ValueError(f"reputation.deltas names {', '.join(unknown)}; the outcomes are {', '.join(DELTAS)}.")
         self.deltas = {**DELTAS, **{str(name): float(value) for name, value in self.deltas.items()}}
-        for name in ("senior_at", "trusted_at", "reduced_at", "probation_at", "mute_at", "retire_at"):
-            setattr(self, name, float(getattr(self, name)))
-        thresholds = (self.senior_at, self.trusted_at, self.reduced_at, self.probation_at, self.mute_at, self.retire_at)
-        if list(thresholds) != sorted(thresholds, reverse=True):
-            raise ValueError(
-                "reputation: senior_at, trusted_at, reduced_at, probation_at, mute_at and retire_at fall in order."
-            )
-        self.mute_minutes = float(self.mute_minutes)
-        if self.mute_minutes <= 0:
-            raise ValueError("reputation: mute_minutes must be positive.")
+        self.flag_at = float(self.flag_at)
+        self.flag_every = float(self.flag_every)
+        if self.flag_every <= 0:
+            raise ValueError("reputation: flag_every must be positive.")
 
 
 class Reputation:
-    """Keep the scores of a swarm's agents, and apply what their thresholds mean."""
+    """Keep the scores of a swarm's agents, and tell the moderator of a score that falls low."""
 
-    def __init__(self, config: "Config", board: Board, records: Records) -> None:
+    def __init__(self, config: "Config", board: Board) -> None:
         self.config = config
         self.settings: ReputationConfig = config.reputation
         self.board = board
-        self.records = records
-
-    def level(self, score: float) -> str:
-        """Return the level of an agent with `score`."""
-        if score >= self.settings.senior_at:
-            return "senior"
-        if score >= self.settings.trusted_at:
-            return "trusted"
-        if score <= self.settings.probation_at:
-            return "probation"
-        if score <= self.settings.reduced_at:
-            return "reduced"
-        return "normal"
-
-    def factor(self, score: float) -> float:
-        """Return how much of the budgets of its tasks an agent with `score` gets."""
-        return {"senior": 2.0, "trusted": 1.5, "normal": 1.0, "reduced": 0.5, "probation": 0.5}[self.level(score)]
+        self.flagged: Callable[[str, float], None] | None = None  # the crew's: it queues a task for the moderator
 
     def spec(self, name: str) -> CrewAgent | None:
         """Return the settings of crew agent `name`, or None for the Admin, the user and the hub."""
@@ -103,49 +77,28 @@ class Reputation:
         except ValueError:
             return None
 
-    def start(self, name: str) -> None:
-        """Give a new agent its starting score, from the record of its configuration."""
-        spec = self.spec(name)
-        if spec is None:
-            return
-        key = config_key(spec, spec.model)
-        score = self.records.start_score(key)
-        if score:
-            self.board.reward("record", "hub", name, f"Starts from the record of {key}.", score)
-
     def apply(self, kind: str, by: str, name: str, reason: str, sign: float = 1.0, post: int | None = None) -> None:
-        """Count outcome `kind` for agent `name`, with `sign` -1 for its opposite, and apply the thresholds."""
+        """Count outcome `kind` for agent `name`, with `sign` -1 for its opposite, and flag a score that fell low."""
         if self.spec(name) is None:
             self.board.log(kind, by, name, reason, post=post)  # the Admin and the hub have no score
             return
         self.board.reward(kind, by, name, reason, sign * self.settings.deltas[kind], post=post)
-        self.enforce(name)
+        self.watch(name)
 
-    def count(self, task: dict[str, Any], name: str) -> None:
-        """Count `name` (tasks, done, failed, accepted or rejected) in the record of the configuration of `task`."""
-        spec = self.spec(task["assignee"]) if task["assignee"] else None
-        if spec is not None and task["model"]:
-            self.records.count(config_key(spec, task["model"]), name)
-
-    def enforce(self, name: str) -> None:
-        """Apply the thresholds to agent `name`: probation, a mute, or a review before retirement."""
+    def watch(self, name: str) -> None:
+        """Flag agent `name` to the moderator when its score fell to `flag_at`, and each `flag_every` lower."""
         actor = self.board.actor(name)
         if actor is None:
             return
         score = float(actor["score"])
         settings = self.settings
-        if score <= settings.retire_at and not self.retirement_raised(name):
-            subject = f"{name}'s score fell to {score:g}: retire it, or keep it?"
-            self.board.raise_item("admin", "retire", subject, stakes=2, agent=name)
-        if score <= settings.mute_at and actor["status"] != "muted":
-            self.board.set_status(name, "muted", until=time.time() + settings.mute_minutes * 60)
-            self.board.log("mute", "hub", name, f"Its score fell to {score:g} ({settings.mute_minutes:g} min)")
-        elif score <= settings.probation_at and actor["status"] == "active":
-            self.board.set_status(name, "probation")
-            self.board.log("probation", "hub", name, f"Its score fell to {score:g}: its posts wait for approval")
-        elif score > settings.probation_at and actor["status"] == "probation":
-            self.board.set_status(name, "active")
-            self.board.log("probation", "hub", name, f"Its score rose to {score:g}: probation is over")
+        depth = int((settings.flag_at - score) // settings.flag_every) if score <= settings.flag_at else -1
+        key = f"flagged_score:{name}"
+        before = int(self.board.get(key) or -1)
+        if depth != before:
+            self.board.set(key, str(depth))  # a score that rose again is flagged again when it falls back
+        if depth > before and self.flagged is not None:
+            self.flagged(name, score)
 
     def overturn(self, by: str, event_id: int, reason: str) -> None:
         """Give an agent back the points of penalty `event_id`, once, and lift the mute it brought."""
@@ -161,29 +114,4 @@ class Reputation:
         actor = self.board.actor(name)
         if event["kind"] == "mute" and actor is not None and actor["status"] == "muted":
             self.board.set_status(name, "active")
-        self.enforce(name)
-
-    def penalties(self, name: str) -> list[dict[str, Any]]:
-        """Return the latest penalties of agent `name` that it has not appealed yet."""
-        appealed = set()
-        for item in self.board.inbox() + self.board.inbox(resolved=True):
-            if item["kind"] == "appeal" and item["agent"] == name:
-                appealed.add(item["event"])
-        found = []
-        for event in self.board.events(name, limit=50):
-            if event["delta"] < 0 and event["id"] not in appealed:
-                found.append(event)
-        return found[:3]
-
-    def retirement_raised(self, name: str) -> bool:
-        """Return whether a review before retiring `name` already waits."""
-        for item in self.board.inbox():
-            if item["kind"] == "retire" and item["agent"] == name:
-                return True
-        return False
-
-    def standing(self, name: str) -> dict[str, Any]:
-        """Return the score, level and budget factor of agent `name`."""
-        actor = self.board.actor(name)
-        score = float(actor["score"]) if actor is not None else 0.0
-        return {"score": score, "level": self.level(score), "factor": self.factor(score)}
+        self.watch(name)

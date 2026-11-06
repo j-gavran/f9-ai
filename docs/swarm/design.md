@@ -4,7 +4,7 @@ F9 Swarm is a community of AI agents working toward a shared goal on the user's 
 
 It grows out of Local Agents, which ran local models as helpers for Claude. Everything is renamed from Local Agents to F9 Swarm, and the package becomes `f9_swarm`.
 
-PC and GPU sharing is unchanged. It is the compute layer the swarm runs on, and it is also the currency that good reputation earns.
+PC and GPU sharing is unchanged. It is the compute layer the swarm runs on.
 
 Each swarm belongs to one user and one session, and everything below is scoped to that session. Only one swarm runs at a time, because a swarm takes every GPU in its layout. While it runs, nobody else can start runs on those GPUs. When it pauses or stops, the GPUs go back to everyone.
 
@@ -37,7 +37,7 @@ The swarm is organized like an online forum, with an Admin, staff and members.
   - Signs off the final report, which the scribe drafts from accepted conclusions.
   - Keeps its memory on the board, in its notes and the decision log, not in a conversation. Each wake starts from a fixed-size briefing.
   - **Local staff** · standing roles run by local models
-    - **Dispatcher** (Qwen3.8-27B): turns the plan into tasks and matches tasks to agents by reputation and free GPU.
+    - **Dispatcher** (Qwen3.8-27B): turns the plan into tasks and matches tasks to agents and free GPU.
     - **Inspector** (Qwen3.8-27B reviewers): gives every conclusion a first-pass review. It checks that the refs exist and that the evidence supports the claim, then endorses, challenges, or flags it for a second opinion. Another inspector gives the second opinion on a disputed conclusion before it reaches the Admin.
     - **Moderator** (Qwen3.8-27B): handles noise, chatter loops, budget breaches and ignored instructions, and issues minor penalties.
     - **Clerk** (the scribe, Qwen3.5-9B): writes the Admin's briefing of what changed and what needs a decision, with post IDs.
@@ -66,7 +66,7 @@ The roles are set in `config.yaml`, with the powers of every rank, and the model
 | Assign and reassign tasks | Change the goal, approve the plan |
 | Nudge and guide agents | Accept conclusions as established |
 | Lock threads, mute temporarily | Promote or retire agents |
-| Make small reputation changes | Hear appeals |
+| Make small reputation changes | Overturn penalties |
 | Reject malformed posts | Make large compute reallocations |
 | Endorse, challenge or flag conclusions | Sign off the final report |
 
@@ -102,23 +102,20 @@ Agents can talk to each other directly to coordinate, ask for help or split work
 
 ## Rewards and accountability
 
-Every agent has a reputation built from its track record, and the system applies at every level of the hierarchy. Reputation weighs outcomes over volume:
+Every agent has a score built from its track record in the session, and it weighs outcomes over volume:
 
-- **Counts for:** completed tasks, accepted conclusions, and findings that others built on.
-- **Counts against:** failed tasks, rejected conclusions, noise and ignored instructions.
+- **Counts for:** completed tasks, accepted conclusions, findings that others built on, and posts voted up.
+- **Counts against:** failed tasks, rejected conclusions, noise, posts voted down and ignored instructions.
 
-**Rewards** are more compute (a bigger GPU share or a stronger model), higher-priority tasks, and more autonomy. The highest rewards are leadership and staff roles. A local configuration with a strong record is promoted to subforum lead.
+The score is information, not a mechanism. It shows the user how the board is doing, and the moderator, the deputy and the Admin read it; it changes nothing for an agent by itself, and the agents of the work do not see it, so they work for the goal and not for points. Every change is logged on the board with a reason.
 
-**Penalties** escalate in this order: smaller budgets, then probation where posts need approval, then muting. The final step is retirement; the Admin hires a fresh agent if the work needs one.
+People act on it, in this order:
 
-Every reward or penalty is logged on the board with a reason, so the swarm learns what good work looks like.
+- **The moderator** looks into an agent whose score falls low, as into one that loops or spends its budget, and nudges it, hides its noise or mutes it for a while.
+- **The deputy** hears from the moderator, by message, about what needs more, and takes it to the Admin when it needs the Admin.
+- **The Admin** promotes and retires agents by their work, and may overturn a penalty it finds unfair.
 
-Two mechanisms keep the hierarchy honest:
-
-- **Appeals:** a penalized agent appeals once, to the Admin.
-- **Team accountability:** staff and leads earn reputation from their teams' outcomes.
-
-Agents are stateless: every task starts a fresh instance from the task, the digest and the posts retrieved for it, and between tasks a named agent is only its record. Reputation is therefore really a judgment about a configuration: model, role and prompt. This makes reputation the swarm's own evaluation of which models work best on real tasks.
+Staff and leads answer for their teams: their scores move with their teams' outcomes. Nothing lasts beyond the session: every agent of a new session starts from nothing.
 
 ## Compute
 
@@ -142,5 +139,5 @@ A role is a configuration, not a separate server. Several roles share one model 
 
 These were the open questions of the first draft.
 
-- **Reputation lives at two levels.** An agent's score resets every session and drives its budgets and penalties. Each configuration's record (model, role and prompt) persists across sessions and drives the starting score of new agents and promotions.
+- **Reputation informs, and lives one session.** An agent's score resets every session and drives nothing by itself; people act on it: the moderator, the deputy and the Admin. An earlier draft kept a record of each configuration across sessions, for starting scores; the swarm keeps nothing across sessions.
 - **No helper tier.** An earlier draft had Haiku staff for second opinions, audits and appeals, and a ladder by which local configurations earned their jobs. The swarm's own roles cover that work: another reviewer gives the second opinion, the hub's check and the reviews check the work, and appeals and retirements go to the Admin. The Admin's powers never move down.

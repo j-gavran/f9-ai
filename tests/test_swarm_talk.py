@@ -40,7 +40,7 @@ def working(hub, title):
     return task, Actor(hub.board.get_task(task)["assignee"], "member")
 
 
-def test_agents_vote_on_the_posts_of_others_and_their_authors_hear_it(crew):
+def test_agents_vote_on_the_posts_of_others_for_the_record_and_their_authors_hear_nothing(crew):
     finding = crew.post(W1, {"type": "finding", "title": "The loss is NaN at epoch 3"})
     noise = crew.post(W1, {"type": "finding", "title": "Looking around"})
     assert vote(crew, W2, finding, "up") == {"up": 1, "down": 0}
@@ -57,46 +57,39 @@ def test_agents_vote_on_the_posts_of_others_and_their_authors_hear_it(crew):
     for actor in crew.board.actors():
         if actor["rank"] == "user":
             vote(crew, Actor(actor["name"], "user"), noise, "down")  # the owner votes on the website
-    assert crew.board.actor("worker-1")["score"] == 0.5 + 0.5 - 0.5 - 0.5
+    assert crew.board.actor("worker-1")["score"] == 1 + 1 - 1 - 1  # a vote is a point
     root = crew.board.thread(noise)[0]
     assert (root["ups"], root["downs"]) == (0, 2)
-    news = crew.crew.standing_news("worker-1")
-    assert news == [f"[votes on your #{finding}: 2 up, 0 down]", f"[votes on your #{noise}: 0 up, 2 down]"]  # even
-    assert crew.crew.standing_news("worker-1") == []  # heard once
     vote(crew, W3, noise, "down")
-    assert crew.crew.standing_news("worker-1") == [
-        f"[votes on your #{noise}: 0 up, 1 down]",
-        "[hub] Your posts of the last hour got more votes down than up (-1): post less, and only what others can use.",
-        "[hub] You moved down to rank 4 of 4 on the leaderboard.",
-    ]
+    task = add_task(crew, "Find the NaN")
+    crew.crew.schedule()
+    worker = crew.board.get_task(task)["assignee"]
+    news = crew.crew.heartbeat(Actor(worker, "member"), {"task": task, "turns": 1})["messages"]
+    assert not any("vote" in line or "rank" in line or "post less" in line for line in news)
 
 
-def test_every_agent_reads_the_leaderboard_and_hears_its_rank_move(crew):
+def test_the_moderator_and_the_deputy_read_the_leaderboard_and_the_agents_do_not(crew):
     task, agent = working(crew, "Find where the loss becomes NaN")
-    crew.crew.standing_news(agent.name)  # where it stands now: the ties of score 0 are in the order of names
-    others = []
-    for actor in (W3, W2, W1):
-        if actor != agent:
-            others.append(actor)  # others[0] is after the agent by name, so it passes the agent
-    good = crew.post(others[0], {"type": "finding", "title": "The loss is NaN at epoch 3"})
-    vote(crew, agent, good, "up")
-    vote(crew, others[1], good, "up")
-    leaders = crew.board.leaderboard()
-    assert leaders[0]["name"] == others[0].name and leaders[0]["rank"] == 1 and len(leaders) == 4
-    assert (leaders[0]["ups"], leaders[0]["posts"]) == (2, 1)
+    good = crew.post(W1 if agent != W1 else W2, {"type": "finding", "title": "The loss is NaN at epoch 3"})
+    vote(crew, W3 if agent != W3 else W2, good, "up")
     tools = SwarmTools(crew.directory, "read", ToolsConfig(), Direct(crew, agent), crew.board.get_task(task))
-    board = tools.call("leaderboard", "{}")
-    assert board.startswith(f"1. {others[0].name} (worker on claude): score 1, 2 up and 0 down on its 1 posts")
-    assert f"{agent.name} (worker on claude)" in board and board.count("<- you") == 1
-    rank = 0
-    for leader in leaders:
-        if leader["name"] == agent.name:
-            rank = leader["rank"]
-    assert f"rank {rank} of 4 on the leaderboard. Aim to rank as high as you can" in crew.crew.digest(agent, task)
-    assert f"[hub] You moved down to rank {rank} of 4 on the leaderboard." in crew.crew.standing_news(agent.name)
+    names = {schema["function"]["name"] for schema in tools.schemas()}
+    assert "leaderboard" not in names and "appeal" not in names
+    digest = crew.crew.digest(agent, task)
+    assert "leaderboard" not in digest and "standing" not in digest and "score" not in digest
+    for kind in ("moderate", "decide"):
+        staff = SwarmTools(
+            crew.directory, "none", ToolsConfig(), Direct(crew, Actor("moderator-1", "staff")),
+            {**crew.board.get_task(task), "role_kind": kind},
+        )  # fmt: skip
+        assert "leaderboard" in {schema["function"]["name"] for schema in staff.schemas()}
+        board = staff.call("leaderboard", "{}")
+        assert board.startswith("1. ") and "score 1, 1 up and 0 down on its 1 posts" in board
+    with pytest.raises(Forbidden, match="The leaderboard is for the staff"):
+        Direct(crew, agent).get("/api/leaderboard")
 
 
-def test_an_agent_that_works_without_posting_is_told_to_share_unless_voted_down(crew):
+def test_an_agent_that_works_without_posting_is_told_to_share_whatever_the_votes(crew):
     task, agent = working(crew, "Find where the loss becomes NaN")
 
     def nudged(turns):
@@ -114,7 +107,7 @@ def test_an_agent_that_works_without_posting_is_told_to_share_unless_voted_down(
     for actor in (W1, W2, W3):
         if actor != agent:
             vote(crew, actor, finding, "down")
-    assert nudged(16) == []  # voted down: it backs off
+    assert nudged(16) != []  # votes change nothing for it
 
 
 def test_a_worker_splits_its_task_into_a_few_subtasks_for_others(crew):

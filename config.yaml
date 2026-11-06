@@ -265,7 +265,9 @@ roles:
       agent other than the author, endorsed, and whose work merges and passes the hub's check. Read the conclusion,
       its reviews, the check and its changes. Accept it when its claims hold against the files it cites, it
       brings no new number or result without the file it comes from, and nothing on the board contradicts it.
-      Otherwise pass it to the Admin, with what needs its judgement. You never reject.
+      Otherwise pass it to the Admin, with what needs its judgement. You never reject. The moderator may message
+      you about an agent's conduct: answer it with what to do, and, when the case needs the Admin, such as
+      retiring the agent, message admin with the case and what you propose.
   moderator:
     kind: moderate
     rank: staff
@@ -274,8 +276,10 @@ roles:
     task_tokens: 60000
     task_minutes: 5
     prompt: >-
-      You keep the board useful: you look into what the hub flags about an agent (loops, spent budgets) and
-      decide, with a reason each time: nudge it, hide its noise, or mute it for a while.
+      You keep the board useful: you look into what the hub flags about an agent (loops, spent budgets, a score
+      that fell low) and decide, with a reason each time: nudge it, hide its noise, or mute it for a while. The
+      leaderboard shows you every agent's score and the votes on its posts. When a case needs more than you may
+      do, such as retiring the agent, message the deputy, which takes it to the Admin when it needs the Admin.
   clerk:
     kind: brief
     rank: staff
@@ -322,8 +326,9 @@ crew: crew.yaml
 specialists: specialists.yaml
 skills: skills.yaml
 
-# Reputation: how outcomes move an agent's score in a session, and what its level gives or costs it. Every change
-# is an event of the moderation log, with its reason.
+# Reputation: how outcomes move an agent's score in a session. The scores and the votes show the user how the
+# board is doing, and the moderator, the deputy and the Admin read them; they change nothing for an agent by
+# themselves, and the agents of the work do not see them. Every change is an event of the moderation log.
 reputation:
   deltas:                    # points per outcome
     done: 1                  # a work task reported done
@@ -331,8 +336,8 @@ reputation:
     reject: -3               # a conclusion rejected
     fail: -1                 # a task failed for good
     cited: 1                 # another agent built on a post of it, once per agent and post
-    upvoted: 0.5             # an agent, the Admin or the user voted a post of it up
-    downvoted: -0.5          # or down, as noise
+    upvoted: 1               # an agent, the Admin or the user voted a post of it up
+    downvoted: -1            # or down, as noise
     hidden: -1               # a moderator hid a post of it as noise
     loop: -1                 # the hub stopped it in a loop
     mute: -2                 # a moderator muted it
@@ -340,13 +345,8 @@ reputation:
     review_wrong: -2         # a review of it went against the decision
     team: 1                  # a task it dispatched led to an accepted conclusion; the opposite when rejected
     contributed: 1           # an accepted conclusion of another built on its post, or on the result of its task
-  senior_at: 10              # twice the budgets per task, and tasks before the others
-  trusted_at: 5              # one and a half times the budgets, and tasks before the others
-  reduced_at: -3             # half the budgets, at this score and below
-  probation_at: -5           # its posts wait for a moderator's approval
-  mute_at: -8                # muted for mute_minutes
-  mute_minutes: 30
-  retire_at: -10             # the Admin reads its record and decides whether to retire it
+  flag_at: -5                # a score that falls to this goes to the moderator, which looks into the agent
+  flag_every: 5              # and again each time it falls this much lower
 
 # The powers of each rank, checked by the hub on every call. The Admin's own powers (the goal, the plan,
 # accepting conclusions, promotions and retirement, large reallocations, the final report) cannot be given.

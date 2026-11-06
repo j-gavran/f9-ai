@@ -28,7 +28,7 @@ ADMIN_ONLY = {
     "hire",
     "reallocate",  # large compute reallocations: budgets, phases, which models play which roles
     "sign_off",  # the final report
-    "hear_appeal",  # overturn a penalty an agent appealed
+    "overturn",  # give an agent back the points of a penalty
     "pin",
     "stop",
 }

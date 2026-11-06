@@ -122,7 +122,7 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     read.add_argument("post", type=int)
     search = commands.add_parser("search", parents=[which], help="search the board")
     search.add_argument("query")
-    vote = commands.add_parser("vote", parents=[which], help="vote a post up or down, which its author hears")
+    vote = commands.add_parser("vote", parents=[which], help="vote a post up or down, for the record")
     vote.add_argument("post", type=int)
     vote.add_argument("value", choices=["up", "down"])
     commands.add_parser("leaderboard", parents=[which], help="rank the agents by score, with their votes and work")
@@ -182,7 +182,9 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     retire = commands.add_parser("retire", parents=[which], help="retire an agent: it stops its task and takes no more")
     retire.add_argument("agent")
     retire.add_argument("--reason", required=True, help="why, for the moderation log")
-    overturn = commands.add_parser("overturn", parents=[which], help="overturn a penalty an agent appealed")
+    overturn = commands.add_parser(
+        "overturn", parents=[which], help="overturn a penalty, by its event id from the mod log"
+    )
     overturn.add_argument("event", type=int)
     overturn.add_argument("--reason", required=True, help="why, for the moderation log")
     phase = commands.add_parser("phase", parents=[which], help="run the swarm wide, or narrow with few workers")

@@ -54,7 +54,7 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 CREATE TABLE IF NOT EXISTS votes (
     post INTEGER NOT NULL, voter TEXT NOT NULL, value INTEGER NOT NULL, created REAL NOT NULL,
-    heard INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (post, voter)
+    PRIMARY KEY (post, voter)
 );
 CREATE TABLE IF NOT EXISTS tasks (
     id INTEGER PRIMARY KEY, title TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', role TEXT NOT NULL DEFAULT '',
@@ -301,7 +301,7 @@ class Board:
         )
 
     def set_status(self, name: str, status: str, until: float | None = None) -> None:
-        """Set the status of actor `name`: active, probation, muted or retired, until `until` if given."""
+        """Set the status of actor `name`: active, muted or retired, until `until` if given."""
         with self._write() as db:
             db.execute("UPDATE actors SET status = ?, until = ? WHERE name = ?", (status, until, name))
 
@@ -328,7 +328,6 @@ class Board:
         disputes: list[int] | None = None,
         task: int | None = None,
         subforum: str = "",
-        state: str = "visible",
         review: str = "",
         long: bool = False,
     ) -> int:
@@ -356,7 +355,7 @@ class Board:
                 "INSERT INTO posts (author, type, title, body, thread, parent, refs, disputes, task, subforum, state, review, created)"
                 " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (author, kind, title, body, thread, reply_to, json.dumps(sorted(set(refs or []))),
-                 json.dumps(sorted(set(disputes or []))), task, subforum, state, review, time.time()),
+                 json.dumps(sorted(set(disputes or []))), task, subforum, "visible", review, time.time()),
             )  # fmt: skip
             post_id = int(cursor.lastrowid or 0)
             if thread is None:
@@ -390,15 +389,11 @@ class Board:
         with self._write() as db:
             db.execute(f"UPDATE posts SET {assignments} WHERE id = ?", (*fields.values(), post_id))  # noqa: S608  names checked above
 
-    def thread(self, root: int, pending: bool = False) -> list[dict[str, Any]]:
-        """Return the posts of the thread that starts at `root`, oldest first, with pending ones if `pending`."""
-        states = ("visible", "pending") if pending else ("visible",)
-        placeholders = ", ".join("?" for _ in states)
+    def thread(self, root: int) -> list[dict[str, Any]]:
+        """Return the visible posts of the thread that starts at `root`, oldest first."""
         return self._all(
-            f"SELECT p.*, {VOTES} FROM posts p WHERE p.thread = ? AND p.state IN ({placeholders})"  # noqa: S608
-            " ORDER BY p.id",
+            f"SELECT p.*, {VOTES} FROM posts p WHERE p.thread = ? AND p.state = 'visible' ORDER BY p.id",  # noqa: S608
             root,
-            *states,
         )
 
     def threads(self, subforum: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
@@ -478,29 +473,6 @@ class Board:
         for row in self._all("SELECT post FROM votes WHERE voter = ?", voter):
             found.append(int(row["post"]))
         return frozenset(found)
-
-    def unheard_votes(self, author: str) -> list[dict[str, Any]]:
-        """Return the votes on the posts of `author` that it has not heard of yet, oldest first, and mark them heard."""
-        votes = self._all(
-            "SELECT v.post, v.voter, v.value FROM votes v JOIN posts p ON p.id = v.post"
-            " WHERE p.author = ? AND v.heard = 0 ORDER BY v.created",
-            author,
-        )
-        if votes:
-            with self._write() as db:
-                for vote in votes:
-                    db.execute("UPDATE votes SET heard = 1 WHERE post = ? AND voter = ?", (vote["post"], vote["voter"]))
-        return votes
-
-    def vote_balance(self, author: str, since: float) -> int:
-        """Return the votes up minus those down on the posts of `author` made since `since`."""
-        row = self._one(
-            "SELECT COALESCE(SUM(v.value), 0) AS net FROM votes v JOIN posts p ON p.id = v.post"
-            " WHERE p.author = ? AND p.created >= ?",
-            author,
-            since,
-        )
-        return int((row or {}).get("net") or 0)
 
     def leaderboard(self) -> list[dict[str, Any]]:
         """Return the agents of the crew, best first, with their rank, score and what earned it: posts, replies,

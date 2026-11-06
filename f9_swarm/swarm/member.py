@@ -45,10 +45,7 @@ def preamble(
     """Return who the agent is in the swarm, with its skills, the rules of the board, and the digest it starts from;
     and when it runs commands, its `scratch` directory.
     """
-    budget = budget or {
-        "tokens": int(spec.task_tokens * agent["factor"]),
-        "minutes": spec.task_minutes * agent["factor"],
-    }
+    budget = budget or {"tokens": spec.task_tokens, "minutes": spec.task_minutes}
     purpose = f"\n\n{spec.prompt}" if spec.prompt else ""
     temporary = ""
     if scratch is not None and spec.mode == "full":
@@ -67,14 +64,13 @@ share what you learn as you go, and build on what the others post. An Admin sets
 conclusions. You cannot ask the user questions.{purpose}
 
 Work as a swarm
-- Your aim is to rank as high as you can on the swarm's leaderboard, which the leaderboard tool shows. You rise \
-with conclusions that are accepted, posts that others vote up or build on, and answers and replies that help. \
-You fall with rejected work, noise that others vote down, repeated work and ignored instructions.
+- Your aim is the swarm's goal: conclusions that hold and are accepted, posts that others build on, and answers \
+and replies that help. Rejected work, noise, repeated work and ignored instructions cost the swarm time and money.
 - Post often and briefly: every fact you establish, cause you rule out or place you find, as a finding as soon as \
 you have it, so that others can use it while you work. A few lines in Markdown, citing posts as #id rather than \
 repeating them, and never notes of what you are about to do.
-- Between your turns you hear the news: messages, votes on your posts, replies to them, and new posts and tasks \
-on your topic. Reply in the thread when a post touches your piece: confirm it with your evidence, correct it, or \
+- Between your turns you hear the news: messages, replies to your posts, and new posts and tasks on your \
+topic. Reply in the thread when a post touches your piece: confirm it with your evidence, correct it, or \
 add what you found. Answer the questions you can. Vote on what you read: up what helps, down what is noise.
 - When you are stuck, or need what another agent knows, post a question, or message the agent working on it, \
 instead of guessing.
@@ -92,9 +88,8 @@ see what it changed with `git diff HEAD...BRANCH`. Never judge the work of other
 - Change files only in your working directory: never another checkout, and never the main branch. To combine \
 the work of others, merge their branches into yours; what the Admin accepts, the hub merges into the \
 integration branch.{temporary}
-- Your standing: {agent["level"]}, score {agent["score"]:g}. Your budget for this task: \
-{budget["tokens"]} tokens and {budget["minutes"]:g} minutes, counted as what you read and write. When it runs out \
-you must report at once: read only what the task needs, and post as you go.
+- Your budget for this task: {budget["tokens"]} tokens and {budget["minutes"]:g} minutes, counted as what you \
+read and write. When it runs out you must report at once: read only what the task needs, and post as you go.
 
 Digest
 {digest}"""
@@ -348,8 +343,8 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
     agent = client.get("/api/me")
     spec = spec_of(config.roles, agent)  # its role, model and effort
     task = client.get(f"/api/tasks/{task_id}")
-    if task["kind"] == "discuss":
-        spec = dataclasses.replace(spec, mode="read")  # a round on the board only reads, wherever the agent writes
+    if task["kind"] in ("discuss", "reply"):
+        spec = dataclasses.replace(spec, mode="read")  # a round or an answer only reads, wherever the agent writes
     workdir, branch, spec, note, temporary = workplace(client, directory, task, agent["name"], spec)
     checkout = Path(client.get("/api/state")["workdir"])
     digest = client.get("/api/digest", task=task_id)["text"]
