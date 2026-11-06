@@ -11,16 +11,11 @@ POWERS = {
     "create_task",  # members split off a few subtasks of their own task
     "assign",  # assign and reassign tasks
     "nudge",  # send an instruction that the agent must acknowledge
-    "review",  # endorse, challenge or flag a conclusion for Haiku
+    "review",  # endorse, challenge or flag a conclusion
     "reject_post",  # hide a malformed post
     "lock_thread",
     "mute_temporarily",
     "small_reputation",  # change an agent's reputation by at most one point
-    "settle_dispute",
-    "probation",
-    "hear_appeal",
-    "audit",
-    "review_retirement",
     "read_messages",  # read every conversation, not only one's own
 }
 # Powers no config can give away: the Admin's alone, as the design says.
@@ -33,10 +28,11 @@ ADMIN_ONLY = {
     "hire",
     "reallocate",  # large compute reallocations: budgets, phases, which models play which roles
     "sign_off",  # the final report
+    "hear_appeal",  # overturn a penalty an agent appealed
     "pin",
     "stop",
 }
-RANKS = ("member", "staff", "lead", "helper")  # the Admin, the viewer and the user are fixed ranks
+RANKS = ("member", "staff", "lead")  # the Admin, the viewer and the user are fixed ranks
 USER_POWERS = {"post", "message", "vote"}  # the swarm's owner on the website: comments, messages and votes
 DEFAULT_POWERS = {
     "member": ["post", "message", "report", "vote", "create_task"],
@@ -45,9 +41,6 @@ DEFAULT_POWERS = {
         "lock_thread", "mute_temporarily", "small_reputation", "read_messages",
     ],
     "lead": ["post", "message", "report", "vote", "create_task", "assign", "nudge", "small_reputation"],
-    "helper": [
-        "post", "message", "settle_dispute", "probation", "hear_appeal", "audit", "review_retirement", "read_messages",
-    ],
 }  # fmt: skip
 
 
@@ -57,7 +50,7 @@ class Forbidden(Exception):
 
 @dataclass
 class Actor:
-    """Whoever calls the hub: the Admin, the viewer of the website, an agent or a helper."""
+    """Whoever calls the hub: the Admin, the viewer of the website, the user, or an agent."""
 
     name: str
     rank: str  # admin, viewer, or one of RANKS
@@ -70,7 +63,6 @@ class PowersConfig:
     member: list[str] = field(default_factory=lambda: list(DEFAULT_POWERS["member"]))
     staff: list[str] = field(default_factory=lambda: list(DEFAULT_POWERS["staff"]))
     lead: list[str] = field(default_factory=lambda: list(DEFAULT_POWERS["lead"]))
-    helper: list[str] = field(default_factory=lambda: list(DEFAULT_POWERS["helper"]))
 
     def __post_init__(self) -> None:
         for rank in RANKS:

@@ -103,9 +103,8 @@ comments it closes with closes, and read the closure table with closures: the hu
 off, or draft it again with guidance, and stop the swarm. A checkpoint item: approve it when it states rightly \
 what is established and what is open; the swarm continues from it, and the threads quiet since close.
 - Reward agents that earn it with promote: a higher rank, or a stronger model. A retire item says an agent's \
-score fell low, with a helper's view of its record: retire it, and hire another if the work needs one, or keep \
-it. An audit item says a helper found a local decision wrong; an appeal item that an agent contests a penalty, \
-which you may overturn.
+score fell low: read its record, then retire it, and hire another if the work needs one, or keep it. An appeal \
+item says an agent contests a penalty, which you may overturn.
 
 Before you finish, replace your notes with the notes tool: your priorities, what you wait for, what to check next \
 time. Then reply with one line on what you decided."""
@@ -575,7 +574,7 @@ def briefing(crew: Crew, items: int) -> str:
         lines.insert(4, comments)
     deputy = [post for post in new_posts(board, float(board.get("admin_handled", "0"))) if post["type"] == "decision"]
     if deputy:
-        lines.append("\nAccepted for you since your last wake, by the deputy; the helpers audit a sample:")
+        lines.append("\nAccepted for you since your last wake, by the deputy; check a few of them:")
         for post in deputy[-NEW_POSTS:]:
             reason = " ".join(post["body"].split())[:150]  # on one line, as the other items
             lines.append(f"- #{post['parent']}: {post['title']} ({post['author']}, #{post['id']}: {reason})")

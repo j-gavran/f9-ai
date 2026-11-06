@@ -240,8 +240,8 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         [],
     ),
     "appeal": (
-        "Appeal a penalty of yours that you think unfair, by its event id from your digest, and say why. A helper "
-        "hears it, then the Admin.",
+        "Appeal a penalty of yours that you think unfair, by its event id from your digest, and say why. The Admin "
+        "hears it.",
         {"event": {"type": "integer"}, "reason": {"type": "string"}},
         ["event", "reason"],
     ),

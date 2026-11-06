@@ -32,7 +32,6 @@ DELTAS = {
     "review_wrong": -2.0,  # a review of it went against the decision
     "team": 1.0,  # a task it dispatched led to an accepted conclusion; the opposite for a rejected one
     "contributed": 1.0,  # an accepted conclusion of another built on its post or on the result of its task
-    "audit_miss": -2.0,  # an audit found a decision of it wrong
 }
 LEVELS = ("probation", "reduced", "normal", "trusted", "senior")  # lowest first
 
@@ -48,12 +47,7 @@ class ReputationConfig:
     probation_at: float = -5.0  # its posts wait for a moderator's approval
     mute_at: float = -8.0  # muted for mute_minutes
     mute_minutes: float = 30.0
-    retire_at: float = -10.0  # a helper reviews its history and the Admin decides whether to retire it
-    audits_per_hour: int = 10  # decisions of local agents the helpers check each hour
-    move_down_after: int = 20  # checks of a job's shadow before the job may move down to it
-    move_down_at: float = 0.85  # the lower 95% Wilson bound of its agreement for that
-    move_up_below: float = 0.75  # the job moves back up when its agreement over the last 50 checks falls below
-    shadow_role: str = "inspector"  # the role whose agents shadow the helpers' second opinions, to earn the job
+    retire_at: float = -10.0  # the Admin decides whether to retire it
 
     def __post_init__(self) -> None:
         if not isinstance(self.deltas, dict):
@@ -70,15 +64,8 @@ class ReputationConfig:
                 "reputation: senior_at, trusted_at, reduced_at, probation_at, mute_at and retire_at fall in order."
             )
         self.mute_minutes = float(self.mute_minutes)
-        self.audits_per_hour = int(self.audits_per_hour)
-        self.move_down_after = int(self.move_down_after)
-        self.move_down_at = float(self.move_down_at)
-        self.move_up_below = float(self.move_up_below)
-        self.shadow_role = str(self.shadow_role or "")
-        if self.mute_minutes <= 0 or self.audits_per_hour < 0 or self.move_down_after < 1:
-            raise ValueError(
-                "reputation: mute_minutes and move_down_after must be positive, audits_per_hour not negative."
-            )
+        if self.mute_minutes <= 0:
+            raise ValueError("reputation: mute_minutes must be positive.")
 
 
 class Reputation:
@@ -107,7 +94,7 @@ class Reputation:
         return {"senior": 2.0, "trusted": 1.5, "normal": 1.0, "reduced": 0.5, "probation": 0.5}[self.level(score)]
 
     def spec(self, name: str) -> CrewAgent | None:
-        """Return the settings of crew agent `name`, or None for the Admin, the helpers, the user and the hub."""
+        """Return the settings of crew agent `name`, or None for the Admin, the user and the hub."""
         actor = self.board.actor(name)
         if actor is None or not actor["spec"]:
             return None
@@ -129,7 +116,7 @@ class Reputation:
     def apply(self, kind: str, by: str, name: str, reason: str, sign: float = 1.0, post: int | None = None) -> None:
         """Count outcome `kind` for agent `name`, with `sign` -1 for its opposite, and apply the thresholds."""
         if self.spec(name) is None:
-            self.board.log(kind, by, name, reason, post=post)  # the Admin, the helpers and the hub have no score
+            self.board.log(kind, by, name, reason, post=post)  # the Admin and the hub have no score
             return
         self.board.reward(kind, by, name, reason, sign * self.settings.deltas[kind], post=post)
         self.enforce(name)
@@ -148,9 +135,8 @@ class Reputation:
         score = float(actor["score"])
         settings = self.settings
         if score <= settings.retire_at and not self.retirement_raised(name):
-            tier = "helper" if self.config.crew.helper is not None else "admin"
             subject = f"{name}'s score fell to {score:g}: retire it, or keep it?"
-            self.board.raise_item(tier, "retire", subject, stakes=2, agent=name)
+            self.board.raise_item("admin", "retire", subject, stakes=2, agent=name)
         if score <= settings.mute_at and actor["status"] != "muted":
             self.board.set_status(name, "muted", until=time.time() + settings.mute_minutes * 60)
             self.board.log("mute", "hub", name, f"Its score fell to {score:g} ({settings.mute_minutes:g} min)")

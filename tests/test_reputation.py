@@ -7,9 +7,10 @@ import pytest
 from f9_swarm.config import load_config
 from f9_swarm.swarm import crew as crew_module
 from f9_swarm.swarm import lifecycle
-from f9_swarm.swarm.hub import Hub
-from f9_swarm.swarm.powers import Actor
-from f9_swarm.swarm.records import Records, config_key, wilson_lower
+from f9_swarm.swarm.board import BoardError
+from f9_swarm.swarm.hub import Hub, _route
+from f9_swarm.swarm.powers import Actor, Forbidden
+from f9_swarm.swarm.records import Records, config_key
 
 ROLES = {
     "worker": {"mode": "read", "task_tokens": 1000, "task_minutes": 10},
@@ -127,7 +128,7 @@ def test_the_thresholds_put_an_agent_on_probation_mute_it_and_ask_whether_to_ret
     assert hub.board.get_post(held)["state"] == "pending"
     hub.reputation.apply("mute", "moderator-1", "worker-1", "Loops")
     assert hub.board.actor("worker-1")["status"] == "muted"  # -8
-    hub.reputation.apply("audit_miss", "helper", "worker-1", "Endorsed a wrong claim")
+    hub.reputation.apply("reject", "admin", "worker-1", "Wrong again")
     items = hub.board.inbox()
     assert [(item["tier"], item["kind"], item["agent"]) for item in items] == [("admin", "retire", "worker-1")]
     hub.reputation.apply("loop", "hub", "worker-1", "Again")
@@ -136,6 +137,23 @@ def test_the_thresholds_put_an_agent_on_probation_mute_it_and_ask_whether_to_ret
     hub.board.reward("record", "hub", "worker-1", "Appeal granted.", 20.0)
     hub.reputation.enforce("worker-1")
     assert hub.board.actor("worker-1")["status"] == "active"
+
+
+def test_an_agent_appeals_a_penalty_once_to_the_admin_who_may_overturn_it(hub):
+    hub.reputation.apply("reject", "admin", "worker-1", "Wrong")
+    [event] = [event for event in hub.board.events("worker-1") if event["kind"] == "reject"]
+    worker = Actor("worker-1", "member")
+    with pytest.raises(BoardError, match="is no penalty of worker-2"):
+        hub.appeal(Actor("worker-2", "member"), event["id"], "Not mine")
+    item = hub.appeal(worker, event["id"], "The run shows it")
+    [found] = hub.board.inbox("admin")
+    assert (found["id"], found["kind"], found["agent"], found["event"]) == (item, "appeal", "worker-1", event["id"])
+    with pytest.raises(BoardError, match="appealed already"):
+        hub.appeal(worker, event["id"], "Again")
+    with pytest.raises(Forbidden):
+        _route(hub, Actor("moderator-1", "staff"), "POST", "/api/overturn", {}, {"event": event["id"]})
+    _route(hub, ADMIN, "POST", "/api/overturn", {}, {"event": event["id"], "reason": "The run shows it"})
+    assert score(hub, "worker-1") == 0  # its points back
 
 
 def test_records_last_across_sessions_and_give_a_starting_score(hub, tmp_path):
@@ -149,12 +167,6 @@ def test_records_last_across_sessions_and_give_a_starting_score(hub, tmp_path):
     assert hub.crew.hire("admin", "worker", "m") == ["worker-3"]
     assert score(hub, "worker-3") == 2.0  # its configuration earned it
     assert json.loads(hub.records.path.read_text())["configs"][key]["accepted"] == 5
-
-
-def test_the_wilson_bound_needs_enough_agreement():
-    assert wilson_lower(0, 0) == 0.0
-    assert wilson_lower(22, 22) >= 0.85 > wilson_lower(21, 21)
-    assert wilson_lower(33, 34) >= 0.85 > wilson_lower(32, 34)
 
 
 def test_a_dead_task_counts_as_a_failure_once_it_fails_for_good(hub):

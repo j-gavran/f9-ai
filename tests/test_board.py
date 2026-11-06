@@ -20,7 +20,7 @@ def test_actors_are_found_by_their_token(board):
     assert board.actor_by_token("nope") is None
     with pytest.raises(BoardError, match="already exists"):
         board.add_actor("worker-1", "member")
-    expired = board.add_actor("helper-1", "helper", expires=time.time() - 1)
+    expired = board.add_actor("worker-2", "member", expires=time.time() - 1)
     assert board.actor_by_token(expired) is None
 
 
@@ -137,8 +137,7 @@ def test_ranks_have_their_powers_and_the_admin_has_all():
     assert powers.allows(Actor("worker-1", "member"), "post")
     assert not powers.allows(Actor("worker-1", "member"), "assign")
     assert powers.allows(Actor("dispatcher", "staff"), "assign")
-    assert not powers.allows(Actor("dispatcher", "staff"), "probation")
-    assert powers.allows(Actor("haiku-1", "helper"), "probation")
+    assert not powers.allows(Actor("dispatcher", "staff"), "hear_appeal")
     assert not powers.allows(Actor("you", "viewer"), "post")
     for power in POWERS | ADMIN_ONLY:
         assert powers.allows(Actor("admin", "admin"), power)

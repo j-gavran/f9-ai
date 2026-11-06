@@ -20,7 +20,7 @@ def test_repo_config_loads():
         "pc16": ["qwen-27b"], "pc17": ["qwen-27b"], "pc18": ["qwen-27b"],
     }  # one model per pc, which has its whole GPU  # fmt: skip
     assert list(config.roles) == ["dispatcher", "inspector", "deputy", "moderator", "clerk", "scribe", "lead", "worker"]
-    assert (config.crew.admin.models, config.crew.helper.models) == (["opus", "fable"], ["haiku", "sonnet"])
+    assert config.crew.admin.models == ["opus", "fable"]
     offers = [(offer.model, offer.effort, offer.agents) for offer in config.crew.models]
     assert offers == [
         ("qwen-27b", None, None), ("qwen-9b", None, None),
@@ -81,7 +81,7 @@ def test_the_crew_file_offers_every_local_model_unless_an_entry_names_it(config_
     config = load_config(config_file(crew=crew))
     offers = [(offer.model, offer.effort, offer.agents) for offer in config.crew.models]
     assert offers == [("small", None, None), ("m", None, 2), ("claude", "low", None), ("claude", "high", None)]
-    assert (config.crew.admin, config.crew.helper) == (None, None)
+    assert config.crew.admin is None
 
 
 def test_the_specialists_and_the_skills_files_say_whom_the_admin_may_hire_and_what_agents_know(config_file):
@@ -147,8 +147,9 @@ def test_other_swarm_files_replace_those_of_the_config_and_a_bad_one_names_itsel
             "names small, an embedding model, which no agent runs on",
         ),
         ({"crew": {"admin": {"models": ["m"]}}}, "admin runs on Claude models only, and m is not one"),
-        ({"crew": {"helper": {"models": []}}}, "models must be a non-empty list"),
-        ({"crew": {"helper": {"models": ["claude"], "effort": "huge"}}}, "helper.effort 'huge' does not suit claude"),
+        ({"crew": {"admin": {"models": []}}}, "models must be a non-empty list"),
+        ({"crew": {"admin": {"models": ["claude"], "effort": "huge"}}}, "admin.effort 'huge' does not suit claude"),
+        ({"crew": {"helper": {"models": ["claude"]}}}, "helper: the swarm has no helpers any more"),
         (
             {"roles": {"worker": {}}, "specialists": {"worker": {"description": "x", "models": ["m"]}}},
             "Specialist worker has the name of a role of the config",

@@ -10,7 +10,6 @@ from f9_swarm.config import load_config
 from f9_swarm.swarm import member
 from f9_swarm.swarm.admin import briefing
 from f9_swarm.swarm.board import BoardError
-from f9_swarm.swarm.cases import audit
 from f9_swarm.swarm.powers import Actor
 
 DEPUTY = {"deputy": {"kind": "decide", "rank": "staff", "mode": "read"}}
@@ -62,15 +61,9 @@ def test_the_deputy_accepts_a_routine_conclusion_for_the_admin(team, monkeypatch
     integration = hub.board.get("integration")
     assert git(hub.board.get("workdir"), "show", f"{integration}:calc.py") == "x = 2\ny = 1\n"  # merged, as ever
     text = briefing(hub.crew, 10)
-    assert "Accepted for you since your last wake, by the deputy; the helpers audit a sample:" in text
+    assert "Accepted for you since your last wake, by the deputy; check a few of them:" in text
     line = f"- #{conclusion}: Accepted: Make x two (deputy-1, #{decision['id']}: calc.py sets x = 2. - Checked with "
     assert f"{line}`git show`.)\n" in text  # on one line
-    # The helpers audit its acceptances, though it runs on Claude.
-    [candidate] = [found for found in hub.helpers.audit_candidates() if found["job"] == "accept"]
-    assert (candidate["decider"], candidate["about"]) == ("deputy-1", conclusion)
-    case = audit(hub.board, 1, candidate)
-    assert case.startswith(f"Case 1 (an acceptance): deputy-1, the deputy, accepted conclusion #{conclusion}")
-    assert "A review of it: #" in case
 
 
 def test_the_hub_checks_again_when_the_deputy_accepts(team, monkeypatch):

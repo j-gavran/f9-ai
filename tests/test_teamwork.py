@@ -213,7 +213,29 @@ def test_a_defended_or_hopeless_conclusion_goes_on_up_with_its_answer(team, outc
     assert (reply["title"], reply["parent"]) == (f"{said.format(conclusion)}: The run is in the log", conclusion)
     assert team.board.get_task(fix)["status"] == status
     item = team.board.inbox("admin")[0]
-    assert (item["kind"], item["post"]) == ("contested", conclusion)  # without helpers, to the Admin
+    assert (item["kind"], item["post"]) == ("contested", conclusion)  # no other reviewer: to the Admin
+
+
+def test_another_reviewer_gives_a_disputed_conclusion_a_second_opinion_for_the_admin(team):
+    team.crew.hire("admin", "reviewer", "claude")
+    task = add_task(team, "Find the NaN")
+    team.crew.schedule()
+    conclusion = finish(team, task, title="Clamp p")["post"]
+    finish(team, working(team, "review"), "challenge", title="No run shows it")
+    finish(team, working(team, "revise"), "holds", title="The run is in the log")
+    assert team.board.inbox("admin") == []  # not yet: a second opinion first
+    opinion = working(team, "opinion")
+    found = team.board.get_task(opinion)
+    assert (found["title"], found["post"], found["assignee"]) == (
+        f"Second opinion on #{conclusion}",
+        conclusion,
+        "reviewer-2",
+    )
+    review = team.board.get_post(finish(team, opinion, "endorse", title="The log shows the run")["post"])
+    assert (review["type"], review["review"], review["parent"]) == ("review", "endorse", conclusion)
+    [item] = team.board.inbox("admin")
+    assert (item["kind"], item["post"]) == ("conclusion", conclusion)
+    assert item["subject"].startswith(f"reviewer-2, a second opinion: #{conclusion} holds: The log shows the run")
 
 
 def test_an_accepted_conclusion_credits_those_it_built_on(team):

@@ -1,4 +1,4 @@
-# The models of a swarm: who decides, who helps, and what the Admin may hire the crew on. The Admin hires the
+# The models of a swarm: who decides, and what the Admin may hire the crew on. The Admin hires the
 # crew for the goal, agents of the roles of config.yaml on these models, and hires more, or retires some, as the
 # work changes. `f9-swarm start` takes this file, or the one you pass with `--crew`, and the swarm keeps a copy.
 
@@ -7,11 +7,6 @@
 admin:
   models: [opus, fable]
   effort: null                # each model's own: medium on Opus, high on Fable
-
-# The helpers (Haiku staff): single-shot calls of the hub for second opinions, see swarm.helper_*.
-helper:
-  models: [haiku, sonnet]
-  effort: high                # a dispute deserves some thought, and a case costs a tenth of a cent
 
 # What the Admin may hire agents on. `local` is every local chat model of config.yaml: they cost no money, and
 # their servers' slots bound the work, so the Admin hires as many agents on them as it likes. A Claude model

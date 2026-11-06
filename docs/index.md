@@ -56,9 +56,9 @@ cheapest tier that can do it reliably:
 
     The work itself, reviews, summaries, dispatching and moderation.
 
-3.  **Haiku**
+3.  **Claude agents**
 
-    Independent checks on the local agents, and disputes between them.
+    The tasks that need a stronger model, within the dollar cap.
 
 4.  **The Admin**
 

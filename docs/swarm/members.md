@@ -94,8 +94,8 @@ like, whose digest says what the task was meant for. `f9-swarm retire AGENT` let
    reviewer endorses, challenges or flags the conclusion; a challenge marks it contested and sends it back to
    be fixed, once. An endorsed conclusion goes to [the deputy](#the-deputy) when it is routine, else to the
    Admin's inbox, or at once when the swarm has no reviewing role. A flagged one, or a challenged one its fix
-   defended or could not save, first gets a second opinion from the helpers, see [Running a
-   swarm](running.md#the-helpers). The scribe's summary goes on the thread it summarized.
+   defended or could not save, first gets a second opinion from another reviewer, see [Running a
+   swarm](running.md#disputes). The scribe's summary goes on the thread it summarized.
 6. **Failures.** A process that ends without a report, or shows no sign of life for `stall_minutes`, is
    given up: the task goes back to open for another try, and fails for good after `attempts` tries. A worker
    whose last reply is not a report, because its turns, context, budget or Claude dollars ran out, posts an
@@ -193,9 +193,8 @@ to the deputy instead of the Admin, if the swarm has one and the conclusion is r
 The deputy reads the conclusion, its reviews, the check and the work, and reports accept or pass. The hub checks
 the conditions again when it accepts, and then accepts the conclusion as the Admin would: it merges the work and
 credits its author. Pass sends the conclusion to the Admin with the deputy's note. The deputy never rejects,
-and everything else, such as disputes, roll-ups and the user's comments, stays with the Admin. The helpers audit
-a sample of its acceptances, on whatever model it runs; an audit that disagrees costs the deputy and reaches the
-Admin. The Admin's briefing lists what the deputy accepted since its last wake.
+and everything else, such as disputes, roll-ups and the user's comments, stays with the Admin. The Admin's
+briefing lists what the deputy accepted since its last wake, to check a few of them.
 
 ## The board tools
 
