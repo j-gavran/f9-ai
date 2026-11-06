@@ -62,8 +62,20 @@ class SwarmConfig:
     backlog_minutes: float = 3.0  # ready tasks no agent can take for this long, with room to hire: an item; 0: off
     check: str = ""  # the shell command that checks work merged onto the integration branch, such as its tests
     check_minutes: float = 10.0  # a check that runs longer fails
+    # A command that runs the test files {tests}: with it, the hub runs the tests a piece of work changes on the code
+    # before the work, and work whose tests pass there goes back, since no test of it fails without it.
+    check_before: str = ""
+    test_files: str = r"(^|/)test_[^/]*\.py$"  # the changed files that are tests, for check_before
 
     def __post_init__(self) -> None:
+        self.check_before = str(self.check_before or "").strip()
+        self.test_files = str(self.test_files)
+        if self.check_before and "{tests}" not in self.check_before:
+            raise ValueError("swarm.check_before must name the test files to run as {tests}.")
+        try:
+            re.compile(self.test_files)
+        except re.error as e:
+            raise ValueError(f"swarm.test_files is not a regular expression: {e}.") from e
         if not isinstance(self.skip_hosts, list):
             raise ValueError(f"swarm.skip_hosts must be a list, got {self.skip_hosts!r}.")
         if not isinstance(self.read_dirs, list):
@@ -154,11 +166,13 @@ def create(
     claude_only: bool = False,
     read_dirs: list[Path] | None = None,
     check: str | None = None,
+    check_before: str | None = None,
 ) -> Path:
     """Make the directory and the board of a new swarm, with the Admin's and the viewer's tokens, and return it.
 
     A copy of each of `files`, its crew, specialists and skills files, goes into the directory: the swarm keeps them
-    while the files change. `check` is its check command, when it has its own.
+    while the files change. `check` is its check command, and `check_before` its command that runs the tests of a
+    piece of work on the code before it, when it has its own.
     """
     admin_mode = admin_mode or settings.admin_mode
     if admin_mode not in ADMIN_MODES:
@@ -182,6 +196,8 @@ def create(
             board.set(key, value)
         if check is not None:
             board.set("check", check.strip())
+        if check_before is not None:
+            board.set("check_before", check_before.strip())
         for name, rank in (("admin", "admin"), ("viewer", "viewer")):
             token_file = directory / f"{name}.token"
             token_file.write_text(board.add_actor(name, rank))

@@ -116,7 +116,10 @@ def test_a_task_waits_for_the_tasks_it_builds_on_and_starts_with_their_results(t
     digest = team.crew.digest(Actor(team.board.get_task(merge)["assignee"], "member"), merge)
     assert "Your task builds on the results of these tasks; read them with board_read:" in digest
     assert f"- task #{fix} review: #" in digest and "[conclusion] Clamped p in the focal loss (by worker-1)" in digest
-    assert f"- task #{check} failed: #" in digest and f"Could not finish #{check}: The scheduler is constant" in digest
+    assert (
+        f"- task #{check} failed: #" in digest
+        and f"Could not finish task #{check}: The scheduler is constant" in digest
+    )
     assert team.board.teamwork()["building_on_others"] == 0  # not until it reports
     finish(team, merge, title="Merged the fix")
     assert team.board.teamwork()["building_on_others"] == 1

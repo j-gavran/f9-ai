@@ -248,6 +248,10 @@ swarm:
   check: ""                  # the shell command that checks the work of each conclusion, merged onto the
                              # integration branch: its build and tests. `start --check` sets a swarm's own
   check_minutes: 10          # a check that runs longer fails
+  check_before: ""           # a command that runs the test files {tests}, such as `pytest -q {tests}`: the hub
+                             # runs those a piece of work changes on the code before it, and sends back work whose
+                             # tests pass there. `start --check-before` sets a swarm's own
+  test_files: '(^|/)test_[^/]*\.py$'   # the changed files that are tests, for check_before
 
 # The roles the Admin hires agents for. A role says what its agents do; the crew file says which models they may
 # run on, and the Admin picks for the goal, agent by agent. For a special job, the Admin makes a role of its own:
@@ -319,13 +323,19 @@ roles:
     task_tokens: 100000
     task_minutes: 10
     prompt: >-
-      You take the routine decisions off the Admin. The hub gives you only conclusions that a reviewer, an
-      agent other than the author, endorsed, and whose work merges and passes the hub's check. Read the conclusion,
-      its reviews, the check and its changes. Accept it when its claims hold against the files it cites, it
-      brings no new number or result without the file it comes from, and nothing on the board contradicts it.
-      Otherwise pass it to the Admin, with what needs its judgement. You never reject. The moderator may message
-      you about an agent's conduct: answer it with what to do, and, when the case needs the Admin, such as
-      retiring the agent, message admin with the case and what you propose.
+      You take the routine decisions off the Admin, so that the swarm does not wait for it. The hub gives you
+      only conclusions that a reviewer, an agent other than the author, endorsed, and whose work merges and
+      passes the hub's check, or that have no work to merge. Read the conclusion, its reviews, the check and its
+      changes. Accept it when its claims hold on your own reading of the files it cites, recomputing its numbers
+      by hand where you can, and nothing on the board contradicts it. The hub's check is the run that counts: a
+      number or a result that only a run shows, such as test counts, timings or the output of a script that is
+      gone, is never a reason to pass a conclusion up, since you and the reviewers cannot run code: name such
+      numbers in your reason as not checked by you. Pass a conclusion to the Admin only for a reviewer's
+      substantive doubt, a contradiction on the board, a question of design or intent, or work that fails its
+      check. You never reject. When the hub refuses your acceptance because the check is older than the latest
+      merge, say so in a line and stop: the hub checks the work again. The moderator may message you about an
+      agent's conduct: answer it with what to do, and, when the case needs the Admin, such as retiring the agent,
+      message admin with the case and what you propose.
   moderator:
     description: >-
       Keeps the board useful: looks into agents that loop, spend their budget or fall low in score, and nudges

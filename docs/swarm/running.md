@@ -117,7 +117,10 @@ Pinning the goal raises a crew item, which wakes the Admin at once: its briefing
 config, and the models of the crew file with their free slots, prices and limits, and the Admin hires. It
 hires in waves, so that no agent waits for work and no task for an agent: first the agents that plan, check
 and decide, a dispatcher, an inspector, a deputy and a scribe, with a worker or two for the first tasks; then
-workers as the dispatcher's tasks come in, up to all the room the crew file gives. The deputy accepts the
+workers as the dispatcher's tasks come in, up to all the room the crew file gives. The agents that plan, review
+and decide go on models whose slots the workers do not fill, such as Haiku or a free model of the CERN AI
+Gateway: a review or a plan that waits for a slot holds up everyone whose work waits for it. The swarm plans its
+own work; the Admin steers it with guidance, and adds a task only for what the swarm missed. The deputy accepts the
 routine conclusions as they come, so they do not wait for the Admin's next wake, up to `admin_wait_minutes`.
 A long or busy swarm also needs a clerk and a moderator. The hub keeps the crew fitted to the work:
 

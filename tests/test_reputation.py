@@ -112,7 +112,7 @@ def test_scores_inform_and_change_nothing_for_the_agents(hub):
     for name in ("worker-1", "worker-2"):
         assert hub.crew.budget(name) == {"tokens": 1000, "minutes": 10.0}  # the role's, whatever the score
     hub.board.set_status("worker-1", "active", until=None)
-    assert hub.crew.pick("worker", None, set()) == ("worker-1", "m")  # in the order of the crew, not by score
+    assert hub.crew.pick("worker", None, set(), "work") == ("worker-1", "m")  # in the order of the crew, not by score
     found = hub.post(Actor("worker-2", "member"), {"type": "finding", "title": "log(0) at epoch 3"})
     hub.vote(Actor("worker-1", "member"), found, "up")
     assert score(hub, "worker-2") == 13  # a vote is a whole point

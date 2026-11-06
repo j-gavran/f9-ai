@@ -13,7 +13,7 @@ from f9_swarm.compute.hosts import HostState
 from f9_swarm.config import load_config
 from f9_swarm.swarm import branches, lifecycle, member
 from f9_swarm.swarm import crew as crew_module
-from f9_swarm.swarm.board import BoardError
+from f9_swarm.swarm.board import Board, BoardError
 from f9_swarm.swarm.client import HubClient
 from f9_swarm.swarm.hub import Hub
 from f9_swarm.swarm.powers import Actor, Forbidden
@@ -133,6 +133,33 @@ def test_a_round_ends_when_its_agent_takes_work_and_tasks_leave_a_retired_agent(
     swarm.crew.schedule()
     assert board.get_task(rounds[1])["status"] == "cancelled"  # it would never run
     assert (board.get_task(fix)["status"], board.get_task(fix)["assignee"]) == ("open", None)  # for another worker
+
+
+def test_a_swarm_keeps_its_own_commands_for_its_checks(config_file, tmp_path):
+    config = load_config(config_file(swarm={"dir": str(tmp_path / "swarms"), "check_before": "pytest -q {tests}"}))
+    directory = lifecycle.create(
+        config.swarm, "Find the NaN", tmp_path, 5.0, 10.0, check="make", check_before="t {tests}"
+    )
+    board = Board(directory / "swarm.db", 200, 3000, 6000)
+    assert (board.get("check"), board.get("check_before")) == ("make", "t {tests}")  # over the config's
+    board.close()
+
+
+def test_the_crew_file_may_say_what_a_model_does_well_or_badly(config_file, tmp_path, monkeypatch):
+    note = "Small context: summaries and docs only;  its fixes ran out of context."
+    crew = {"models": ["local", {"model": "small", "note": note}, "claude"]}
+    hub = make_swarm(config_file, tmp_path, monkeypatch, ROLES, {"worker": ("m", 1)}, crew=crew)
+    try:
+        assert [offer.note for offer in hub.config.crew.models] == [
+            "",
+            "Small context: summaries and docs only; its fixes ran out of context.",
+            "",
+        ]
+        assert (
+            "agent(s). Small context: summaries and docs only; its fixes ran out of context.\n" in hub.crew.describe()
+        )
+    finally:
+        hub.board.close()
 
 
 def test_tasks_go_to_idle_agents_by_priority_within_the_free_slots(swarm):
@@ -284,9 +311,12 @@ def test_a_conclusion_is_reviewed_by_another_family_first_then_by_any_other_agen
     for task_id, agent in ((second, "reviewer-2"), (review[0]["id"], "reviewer-1")):
         swarm.board.update_task(task_id, status="done")
         swarm.board.set_task(agent, None)
-    assert swarm.crew.pick("reviewer", None, set()) == ("reviewer-2", "m")
-    assert swarm.crew.pick("reviewer", "f", set()) == ("reviewer-1", "small")
-    assert swarm.crew.pick("reviewer", "f", {"reviewer-1"}) == ("reviewer-2", "m")  # else one of the same family
+    assert swarm.crew.pick("reviewer", None, set(), "review") == ("reviewer-2", "m")
+    assert swarm.crew.pick("reviewer", "f", set(), "review") == ("reviewer-1", "small")
+    assert swarm.crew.pick("reviewer", "f", {"reviewer-1"}, "review") == (
+        "reviewer-2",
+        "m",
+    )  # else one of the same family
 
 
 def test_no_agent_reviews_its_own_work(config_file, tmp_path, monkeypatch):
@@ -360,7 +390,7 @@ def test_failed_and_blocked_tasks(swarm):
     blocked = add_task(swarm, "Needs data")
     swarm.crew.schedule()
     assert finish(swarm, failing, "failed", title="No luck")["status"] == "failed"
-    assert swarm.board.get_post(swarm.board.get_task(failing)["result"])["title"].startswith("Could not finish #")
+    assert swarm.board.get_post(swarm.board.get_task(failing)["result"])["title"].startswith("Could not finish task #")
     assert finish(swarm, blocked, "blocked", title="The data is on a dead disk")["status"] == "open"
     task = swarm.board.get_task(blocked)
     assert (task["status"], task["assignee"]) == ("open", None)

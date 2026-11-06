@@ -42,7 +42,7 @@ from f9_swarm.swarm.branches import (
     remove_worktrees,
     start_integration,
 )
-from f9_swarm.swarm.checks import Checker, check_text, command_of, current_base, facts, work_of
+from f9_swarm.swarm.checks import Checker, before_of, check_text, command_of, current_base, facts, work_of
 from f9_swarm.swarm.closures import labels_of, register, status, table
 from f9_swarm.swarm.crew import Crew
 from f9_swarm.swarm.lease import LeaseTaken
@@ -597,13 +597,26 @@ class Hub:
             self.board.log("comments", actor.name, "swarm", f"Registered {len(found)} review comment(s).")
         return status(self.board)
 
-    def set_check(self, actor: Actor, command: str) -> None:
-        """Set the swarm's check command, which the hub runs on the work of each conclusion; empty for none."""
+    def set_check(self, actor: Actor, command: str | None, before: str | None = None) -> None:
+        """Set the swarm's check command, which the hub runs on the work of each conclusion, and its command that
+        runs the tests of a piece of work on the code before it, `{tests}` in it; empty for none, None to keep.
+        """
         if actor.rank != "admin":
             raise Forbidden("Only the Admin sets the swarm's check.")
-        self.board.set("check", command.strip())
-        what = f"The check is now `{command.strip()}`." if command.strip() else "The swarm has no check now."
-        self.board.log("check", actor.name, "swarm", what)
+        if before is not None and before.strip() and "{tests}" not in before:
+            raise BoardError("The command that runs the tests before the work names them as {tests}.")
+        if command is not None:
+            self.board.set("check", command.strip())
+            what = f"The check is now `{command.strip()}`." if command.strip() else "The swarm has no check now."
+            self.board.log("check", actor.name, "swarm", what)
+        if before is not None:
+            self.board.set("check_before", before.strip())
+            what = (
+                f"The tests a piece of work changes now run before it with `{before.strip()}`."
+                if before.strip()
+                else "The tests of a piece of work no longer run before it."
+            )
+            self.board.log("check", actor.name, "swarm", what)
 
     def checks(self) -> dict[str, Any]:
         """Return the check command, the latest check of the integration branch, and what is known of the work of
@@ -618,8 +631,8 @@ class Hub:
             conclusions.append({"post": post["id"], "title": post["title"], "author": post["author"],
                                 "check": found["check"], "ready": found["ready"],
                                 "text": check_text(self.board, post, base)})  # fmt: skip
-        return {"command": command, "base": base, "integration": latest[0] if latest else None,
-                "conclusions": conclusions}  # fmt: skip
+        return {"command": command, "before": before_of(self.board, self.config), "base": base,
+                "integration": latest[0] if latest else None, "conclusions": conclusions}  # fmt: skip
 
     def admin(self) -> dict[str, Any]:
         """Return who plays the Admin, whether it is awake, its last wake and the briefing it would get now."""
@@ -1229,7 +1242,9 @@ def _route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str]
             hub.set_notes(actor, str(data.get("text", "")))
             return {"saved": True}
         if parts == ["checks"]:
-            hub.set_check(actor, str(data.get("command", "")))
+            command = data.get("command")
+            before = data.get("before")
+            hub.set_check(actor, None if command is None else str(command), None if before is None else str(before))
             return hub.checks()
         if parts == ["closures"]:
             return {"comments": hub.add_comments(actor, data), "table": table(board)}

@@ -64,6 +64,11 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
         help="a shell command that checks the work of each conclusion, merged onto the integration branch, such as "
         "its build and tests; the hub runs it before the conclusion goes to review (default: swarm.check)",
     )
+    start.add_argument(
+        "--check-before",
+        help="a shell command that runs the test files {tests}: the hub runs those a piece of work changes on the "
+        "code before the work, and sends back work whose tests pass there (default: swarm.check_before)",
+    )
 
     stop = commands.add_parser("stop", parents=[which], help="stop the swarm, its servers, and archive its board")
     stop.add_argument("--reason", default="stopped by the Admin", help="why, for the moderation log")
@@ -133,6 +138,12 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     )
     checks.add_argument(
         "--command", dest="check_command", help="set the swarm's check command; an empty one turns the check off"
+    )
+    checks.add_argument(
+        "--before",
+        dest="check_before",
+        help="set the command that runs the test files {tests} of a piece of work on the code before it; an empty "
+        "one turns it off",
     )
     commands.add_parser("brief", parents=[which], help="show the Admin's briefing, as its next wake would read it")
     close = commands.add_parser("close", parents=[which], help="close an item of the Admin's inbox")
@@ -285,7 +296,7 @@ def start(args: argparse.Namespace, config: Config, config_file: Path) -> int:
     admin = args.admin or ("manual" if os.environ.get("CLAUDECODE") == "1" else config.swarm.admin_mode)
     directory = lifecycle.create(
         config.swarm, args.goal, workdir, budget_usd, gpu_hours, config.files, admin, args.claude_only, read_dirs,
-        args.check,
+        args.check, args.check_before,
     )  # fmt: skip
     lifecycle.start_hub(directory, config_file)
     lifecycle.set_current(config.swarm, directory)
@@ -425,9 +436,9 @@ def act(args: argparse.Namespace, config: Config, directory: Path) -> int:
     elif command == "tasks":
         for task in client.get("/api/tasks"):
             assignee = task["assignee"] or "-"
-            waits = f" (after {', '.join(f'#{earlier}' for earlier in task['after'])})" if task["after"] else ""
+            waits = f" (after task {', '.join(f'#{earlier}' for earlier in task['after'])})" if task["after"] else ""
             _print(
-                f"#{task['id']:<4} p{task['priority']} {task['status']:<9} {assignee:<12} {task['role'] or '-':<10} {task['title']}{waits}"
+                f"task #{task['id']:<4} p{task['priority']} {task['status']:<9} {assignee:<12} {task['role'] or '-':<10} {task['title']}{waits}"
             )
     elif command == "agents":
         _print(client.get("/api/crew")["text"])
@@ -477,8 +488,9 @@ def act(args: argparse.Namespace, config: Config, directory: Path) -> int:
             found = client.get("/api/closures")
         _print(found["table"] or "No review comments yet: register them with --file or --add.")
     elif command == "checks":
-        if args.check_command is not None:
-            found = client.post("/api/checks", {"command": args.check_command})
+        if args.check_command is not None or args.check_before is not None:
+            data = {"command": args.check_command, "before": args.check_before}
+            found = client.post("/api/checks", {key: value for key, value in data.items() if value is not None})
         else:
             found = client.get("/api/checks")
         _print_checks(found)

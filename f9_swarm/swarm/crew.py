@@ -19,6 +19,7 @@ from f9_swarm.cern.gateway import CernModel, ready
 from f9_swarm.compute.hosts import LocalModel
 from f9_swarm.config import Config, check_effort
 from f9_swarm.swarm.board import Board, BoardError, mentioned
+from f9_swarm.swarm.checks import endorsed as endorsed_post
 from f9_swarm.swarm.checks import facts, hold
 from f9_swarm.swarm.closures import table
 from f9_swarm.swarm.lifecycle import scratch_of
@@ -68,8 +69,17 @@ SPLIT_AFTER = 3  # turns of a task, to read it first, before its agent hears tha
 SPLIT_EVERY = 10  # turns between those reminders
 LOW_BUDGET = 0.8  # the share of its token budget at which an agent is told to wrap up
 PLANNING_KINDS = ("dispatch", "lead")  # tasks that are done by creating tasks
+# Why an endorsed conclusion waits, rather than go to the Admin: its work was checked against an older integration
+# branch, or is being checked; the hub checks it again, and gives it to the deputy once it passes.
+CHECK_BEHIND = "its check is older than the latest merges into the integration branch, and runs again"
+BEHIND_WORDS = ("checking", "merges", "passes its check")  # what facts() says of work whose check is not current
+# The crew's own work, and its rounds on the board: on a local model whose agents also review, decide, plan or
+# summarize, they leave its last slot to those tasks, which the rest of the work waits for.
+WORK_KINDS = ("work", "revise", "answer", "discuss", "reply")
 PLAN_AFTER = 4  # turns of a planning task without a task created, before the hub tells its agent to plan
 PLAN_EVERY = 3  # turns between those reminders
+LOOSE_SCAN = 300  # the latest posts in which a planner looks for findings no task takes up
+LOOSE_FINDINGS = 10  # of those, in its digest
 ANSWER_EVERY = 5  # turns between the reminders of the messages that wait for an agent's answer
 
 
@@ -410,8 +420,9 @@ class Crew:
             else:
                 effort = f"effort {efforts}, else {model.effort}" if model.effort else f"effort {efforts}"
             limit = f" of {offer.agents}" if offer.agents is not None else ""
+            note = f". {offer.note}" if offer.note else ""
             lines.append(
-                f"- {offer.model} ({where}; family {model.family}): {effort}; {self.hired(offer)}{limit} agent(s)"
+                f"- {offer.model} ({where}; family {model.family}): {effort}; {self.hired(offer)}{limit} agent(s){note}"
             )
         agents = self.agents()
         working = {}
@@ -423,7 +434,9 @@ class Crew:
             found = working.get(actor["task"])
             doing = "idle"
             if found is not None:
-                doing = f"working on #{found['id']}, turn {found['turns']}, {found['tokens']} tokens: {found['title']}"
+                doing = (
+                    f"working on task #{found['id']}, turn {found['turns']}, {found['tokens']} tokens: {found['title']}"
+                )
             status = f", {actor['status']}" if actor["status"] != "active" else ""
             skills = f"; skills {', '.join(actor['skills'])}" if actor["skills"] else ""
             lines.append(
@@ -472,14 +485,28 @@ class Crew:
                 count += 1
         return count
 
-    def free(self, model: str) -> bool:
-        """Return whether a task may start on `model` now: a Claude model, a CERN one with its key and the way to
-        the gateway, or a local one with a free slot.
+    def free(self, model: str, kind: str) -> bool:
+        """Return whether a task of `kind` may start on `model` now: a Claude model, a CERN one with its key and the
+        way to the gateway, or a local one with a free slot. The crew's work leaves the last slot of a local model
+        to the reviews, decisions, plans and summaries, when agents on it take those: they unblock the rest.
         """
         found = self.config.models[model]
         if isinstance(found, CernModel):
             return ready(self.config.cern, found) is None
-        return isinstance(found, ClaudeModel) or self.running(model) < self.capacity(found)
+        if isinstance(found, ClaudeModel):
+            return True
+        slots = self.capacity(found)
+        if kind in WORK_KINDS and slots > 1 and self.hosts_staff(model):
+            slots -= 1
+        return self.running(model) < slots
+
+    def hosts_staff(self, model: str) -> bool:
+        """Return whether agents on `model` review, decide, plan or summarize: of a role whose kind is not work."""
+        for actor in self.agents():
+            base = self.base(str(actor["role"]))
+            if actor["model"] == model and actor["status"] == "active" and base is not None and base.kind != "work":
+                return True
+        return False
 
     def idle(self, role: str) -> list[dict[str, Any]]:
         """Return the idle agents of `role` that may work, in the order of the crew."""
@@ -489,9 +516,9 @@ class Crew:
                 found.append(actor)
         return found
 
-    def pick(self, role: str, family: str | None, busy: set[str]) -> tuple[str, str] | None:
-        """Return the agent of `role` idle the longest whose model can take a task now, and that model; none of
-        `busy`, such as the agent whose work a review is about.
+    def pick(self, role: str, family: str | None, busy: set[str], kind: str) -> tuple[str, str] | None:
+        """Return the agent of `role` idle the longest whose model can take a task of `kind` now, and that model;
+        none of `busy`, such as the agent whose work a review is about.
 
         Every agent of the crew works, whatever its model: a local one needs a free slot, a Claude one none. A
         task about the work of a model of `family`, such as a review, goes to an agent of another family when one
@@ -505,12 +532,26 @@ class Crew:
 
         free = []
         for actor in sorted(self.idle(role), key=rank):
-            if actor["name"] not in busy and self.free(actor["model"]):
+            if actor["name"] not in busy and self.free(actor["model"], kind):
                 free.append(actor)
         for actor in free:
             if family is None or self.family(actor["model"]) != family:
                 return str(actor["name"]), str(actor["model"])
         return (str(free[0]["name"]), str(free[0]["model"])) if free else None
+
+    def planner(self, busy: set[str]) -> tuple[str, str] | None:
+        """Return an agent that does work, idle with nothing to take, and its model, to plan the work of the idle
+        agents itself when no dispatcher is free: one on a model that costs nothing first, then idle the longest.
+        """
+        last = self.board.busy_times()
+        found = [actor for actor in self.unoccupied() if actor["name"] not in busy]
+        if not found:
+            return None
+        best = min(
+            found,
+            key=lambda actor: (isinstance(self.config.models[actor["model"]], ClaudeModel), last.get(actor["name"], 0)),
+        )
+        return str(best["name"]), str(best["model"])
 
     def fallback(self, task: dict[str, Any], role: str) -> str | None:
         """Return the role an open task for `role`, a specialist or a role the Admin made, falls back to: the role
@@ -589,21 +630,48 @@ class Crew:
                 return f"an urgent item is about it: {item['subject']}"
         known = facts(self.board, self.directory, post)
         if not known["ready"]:
-            return f"its work is not ready: it {known['check']}"
+            return CHECK_BEHIND if known["check"] in BEHIND_WORDS else f"its work is not ready: it {known['check']}"
         return ""
 
     def endorsed(self, conclusion: int, subject: str) -> None:
         """Send endorsed conclusion `conclusion` on: to the deputy when it is routine and the swarm has one, else
-        to the Admin, with `subject`.
+        to the Admin, with `subject`. One whose check is behind the integration branch waits for its next check,
+        which sends it on.
         """
         deputy = self.role_of_kind("decide")
-        if deputy is not None and not self.not_routine(conclusion):
-            if not any(task["post"] == conclusion for task in self.in_flight("decide")):
-                post = self.board.get_post(conclusion)
-                title = f"Decide #{conclusion}: {post['title'] if post else ''}"[: self.settings.title_chars]
-                self.board.add_task("hub", title, role=deputy, priority=2, kind="decide", post=conclusion)
+        why = self.not_routine(conclusion) if deputy is not None else "the swarm has no deputy"
+        if not why:
+            self.queue_decision(conclusion)
             return
-        self.board.raise_item("admin", "conclusion", subject, stakes=2, post=conclusion)
+        if why != CHECK_BEHIND:
+            self.board.raise_item("admin", "conclusion", subject, stakes=2, post=conclusion)
+
+    def queue_decision(self, conclusion: int) -> None:
+        """Give routine conclusion `conclusion` to the deputy, unless it has it already."""
+        deputy = self.role_of_kind("decide")
+        if deputy is None or any(task["post"] == conclusion for task in self.in_flight("decide")):
+            return
+        post = self.board.get_post(conclusion)
+        title = f"Decide #{conclusion}: {post['title'] if post else ''}"[: self.settings.title_chars]
+        self.board.add_task("hub", title, role=deputy, priority=2, kind="decide", post=conclusion)
+
+    def rechecked(self, conclusion: int) -> None:
+        """Send an endorsed conclusion on after a later check of its work: to the deputy when it is routine now, or
+        to the Admin when its work now conflicts or fails the check. Its next check decides one that is behind
+        again.
+        """
+        post = self.board.get_post(conclusion)
+        if post is None or post["verdict"] or not endorsed_post(self.board, post):
+            return
+        why = self.not_routine(conclusion) if self.role_of_kind("decide") is not None else "the swarm has no deputy"
+        if not why:
+            self.queue_decision(conclusion)
+            return
+        if why == CHECK_BEHIND or not why.startswith("its work is not ready"):
+            return  # behind again; or challenged, which the Admin hears of anyway
+        if not any(item["post"] == conclusion and item["kind"] == "conclusion" for item in self.board.inbox("admin")):
+            subject = f"{post['author']}: {post['title']}; {why}"[: self.settings.title_chars * 2]
+            self.board.raise_item("admin", "conclusion", subject, stakes=2, post=conclusion)
 
     # Subforums: a sub-goal each, led by a lead agent that rolls its team's conclusions up into one.
 
@@ -797,7 +865,9 @@ class Crew:
         return found
 
     def dispatch(self, title: str, detail: str = "", post: int | None = None) -> int | None:
-        """Queue a task for the dispatcher, when the swarm has one, and return it."""
+        """Queue a planning task, when the swarm has a dispatcher, and return it. When none of its dispatchers can
+        take it, an idle agent with nothing to take plans instead.
+        """
         role = self.role_of_kind("dispatch")
         if role is None:
             return None
@@ -841,7 +911,7 @@ class Crew:
         open_tasks = []
         for task in board.tasks():
             if task["kind"] == "work" and task["status"] in ("open", "assigned", "working", "review"):
-                open_tasks.append(f"- #{task['id']} {task['status']}: {task['title']}")
+                open_tasks.append(f"- task #{task['id']} {task['status']}: {task['title']}")
         if kind == "report":
             title = "Draft the final report"
             ask = (
@@ -892,13 +962,29 @@ class Crew:
             base = self.base(str(actor["role"]))
             if base is None or base.kind != "work" or actor["task"] is not None:
                 continue
-            if actor["status"] != "active" or not self.free(actor["model"]):
+            if actor["status"] != "active" or not self.free(actor["model"], "work"):
                 continue
             if ready.get(actor["role"], 0):
                 ready[actor["role"]] -= 1  # it takes one at the next round
                 continue
             found.append(actor)
         return found
+
+    def loose_findings(self) -> list[str]:
+        """Return the findings on the board, newest first, as lines, that no task names in its title or detail and
+        no post cites: the work they may call for is not planned yet.
+        """
+        named = " ".join(f"{task['title']} {task['detail']}" for task in self.board.tasks())
+        posts = self.board.latest_posts(limit=LOOSE_SCAN)
+        cited = {ref for post in posts for ref in post["refs"]}
+        lines = []
+        for post in posts:
+            if post["type"] != "finding" or post["state"] != "visible" or post["id"] in cited:
+                continue
+            if re.search(rf"#{post['id']}(?!\d)", named):
+                continue
+            lines.append(f"- #{post['id']} {post['title']} (by {post['author']})")
+        return lines
 
     def keep_busy(self) -> None:
         """Keep the agents that do work busy. Those with nothing to take get tasks planned for them by the
@@ -932,8 +1018,9 @@ class Crew:
             planned = self.dispatch(
                 "Plan tasks for the idle agents",
                 f"These agents have nothing to do: {names}. Plan a small task for each, for its role, toward the "
-                "goal, where there is such work: a part of the work that no task covers yet, a part split off a big "
-                "task, or the next step that builds on accepted work. Never a task that only reviews, checks or "
+                "goal, where there is such work: what a finding that no task takes up yet calls for, a part of the "
+                "work that no task covers yet, a part split off a big task, or the next step that builds on accepted "
+                "work. Never a task that only reviews, checks or "
                 "reruns work that is done: the reviewers and the hub's check do that. When all the work left for "
                 "a role waits for reviews, decisions or results in progress, plan nothing for it, and say so.",
             )
@@ -968,7 +1055,9 @@ class Crew:
                 continue
             waiting[role] = waiting.get(role, 0) + 1
         for role in list(waiting):
-            able = sum(1 for actor in self.idle(role) if self.free(actor["model"]))
+            base = self.base(role)
+            kind = base.kind if base is not None else "work"
+            able = sum(1 for actor in self.idle(role) if self.free(actor["model"], kind))
             if waiting[role] <= able:
                 del waiting[role]
             else:
@@ -1127,7 +1216,7 @@ class Crew:
                     and actor["status"] == "active"
                     and actor["task"] is None
                     and actor["name"] not in busy
-                    and self.free(actor["model"])
+                    and self.free(actor["model"], task["kind"])
                 ):
                     choice = (str(actor["name"]), str(actor["model"]))
                 elif actor is not None and actor["task"] is not None and task["kind"] != "discuss":
@@ -1135,13 +1224,19 @@ class Crew:
                     if current is not None and current["kind"] == "discuss" and current["status"] == "working":
                         self.cancel(current["id"], "hub", f"Round #{current['id']} ends: task #{task['id']} waits.")
             else:
-                choice = self.pick(role, family, busy | self.excluded(task))
+                choice = self.pick(role, family, busy | self.excluded(task), task["kind"])
                 like = self.fallback(task, role) if choice is None else None
                 if like is not None:
-                    choice = self.pick(like, family, busy | self.excluded(task))
+                    choice = self.pick(like, family, busy | self.excluded(task), task["kind"])
                     if choice is not None:
                         minutes = (time.time() - task["updated"]) / 60
                         why = f"Task #{task['id']} waited {minutes:.0f} minutes for a {role}: {choice[0]}, a {like}, takes it."
+                        self.board.log("fallback", "hub", choice[0], why)
+                if choice is None and task["kind"] == "dispatch":
+                    # The idle agents plan their own next tasks rather than wait for a busy dispatcher.
+                    choice = self.planner(busy)
+                    if choice is not None:
+                        why = f"Task #{task['id']} found no free dispatcher: {choice[0]} plans the work instead."
                         self.board.log("fallback", "hub", choice[0], why)
                 if choice is None and task["kind"] != "discuss":
                     self.preempt(role, busy | self.excluded(task), ended)
@@ -1650,7 +1745,7 @@ class Crew:
                 )
             kind = {"done": "conclusion", "failed": "finding", "blocked": "blocker"}[outcome]
             if outcome == "failed":
-                title = f"Could not finish #{task['id']}: {title}"[: self.settings.title_chars]
+                title = f"Could not finish task #{task['id']}: {title}"[: self.settings.title_chars]
             elif outcome == "blocked" and data.get("stopped"):
                 # Stopped at its budget or its turns, it goes on in its next attempt: nothing for the Admin.
                 kind = "finding"
@@ -1745,11 +1840,22 @@ class Crew:
             target = int(task["post"])
             if outcome == "accept":
                 why = self.not_routine(target) if settle is not None else "only the Admin decides here"
+                if why == CHECK_BEHIND:
+                    raise BoardError(
+                        f"#{target} is not yours to accept yet: {why}. The hub gives it back to you once its work "
+                        "passes; report pass now, saying only that it waits for its check."
+                    )
                 if why:
                     raise BoardError(
                         f"#{target} is not yours to accept: {why}. Report pass, with what the Admin should look at."
                     )
                 post_id = settle(actor.name, [target], "accepted", body.strip() or title)[0]
+            elif self.not_routine(target) == CHECK_BEHIND:
+                # It comes back to the deputy after its next check: neither a flag on it, nor an item for the Admin.
+                post_id = self.board.post(
+                    actor.name, "action", f"#{target} waits for its check"[: self.settings.title_chars], body,
+                    task=task["id"],
+                )  # fmt: skip
             else:
                 post_id = self.board.post(
                     actor.name, "review", title, body, reply_to=target, review="flag", task=task["id"]
@@ -1944,7 +2050,7 @@ class Crew:
         others = []
         for other in board.tasks("working"):
             if other["id"] != task["id"]:
-                others.append(f"- #{other['id']} {other['title']} ({other['assignee']})")
+                others.append(f"- task #{other['id']} {other['title']} ({other['assignee']})")
         if others:
             sections.append(
                 "Tasks others are working on now: do not duplicate them, and message their agent when your work "
@@ -1970,12 +2076,20 @@ class Crew:
             for other in board.tasks("open") + board.tasks("assigned"):
                 if other["kind"] in ("discuss", "reply"):
                     continue
-                after = f", after #{', #'.join(str(earlier) for earlier in other['after'])}" if other["after"] else ""
-                queued.append(f"- #{other['id']} {other['title']} ({other['role'] or 'any role'}{after})")
+                after = (
+                    f", after task #{', #'.join(str(earlier) for earlier in other['after'])}" if other["after"] else ""
+                )
+                queued.append(f"- task #{other['id']} {other['title']} ({other['role'] or 'any role'}{after})")
             if queued:
                 sections.append(
                     "Tasks that wait to start, for an agent or for the tasks they build on: never create them "
                     "again.\n" + "\n".join(queued[:12])
+                )
+            loose = self.loose_findings()
+            if loose:
+                sections.append(
+                    "Findings that no task names and no post cites yet: plan the work those that need some call for, "
+                    "such as the fix of a bug they show.\n" + "\n".join(loose[:LOOSE_FINDINGS])
                 )
         text = "\n\n".join(sections)
         return text if len(text) <= DIGEST_CHARS else text[: DIGEST_CHARS - 20] + "\n[digest cut short]"
