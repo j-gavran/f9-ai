@@ -188,9 +188,55 @@ def test_a_planner_sees_the_tasks_that_wait_to_start(staffed):
     planner = Actor(staffed.board.get_task(plan["id"])["assignee"], "staff")
     digest = staffed.crew.digest(planner, plan["id"])
     assert "Tasks that wait to start, for an agent or for the tasks they build on: never create them again." in digest
-    assert f"- #{later} Check all the fixes (worker, after #{fix})" in digest
+    assert f"- task #{later} Check all the fixes (worker, after task #{fix})" in digest
     worker = staffed.board.get_task(fix)["assignee"]
     assert "Tasks that wait to start" not in staffed.crew.digest(Actor(worker, "member"), fix)  # for planners
+
+
+def test_an_idle_agent_plans_when_no_dispatcher_is_free_and_sees_the_findings_no_task_takes_up(
+    config_file, tmp_path, monkeypatch
+):
+    roster = {"worker": ("claude", 1), "dispatcher": ("small", 1), "reviewer": ("small", 1)}
+    hub = make_swarm(config_file, tmp_path, monkeypatch, {**ROLES, **STAFF}, roster)
+    try:
+        hub.crew.hire("admin", "worker", "m")  # worker-2, on a model that costs nothing
+        conclusion = hub.board.post("worker-1", "conclusion", "x is two", "calc.py sets it.")
+        review = hub.board.add_task("hub", f"Review #{conclusion}", role="reviewer", kind="review", post=conclusion)
+        finding = hub.board.post("worker-1", "finding", "The scaler divides by zero", "With one event, scale.py:12.")
+        question = hub.board.post("worker-1", "question", "Which scaler runs?", "In the loader.")  # no finding
+        assert hub.crew.schedule() == [review]  # the one slot of small: the dispatcher cannot plan now
+        [plan] = plans(hub)
+        assert hub.crew.schedule() == [plan["id"]]
+        assert hub.board.get_task(plan["id"])["assignee"] == "worker-2"  # free, rather than on Claude
+        [event] = [event for event in hub.board.events() if event["kind"] == "fallback"]
+        assert event["reason"] == f"Task #{plan['id']} found no free dispatcher: worker-2 plans the work instead."
+        digest = hub.crew.digest(Actor("worker-2", "member"), plan["id"])
+        assert "Findings that no task names and no post cites yet" in digest
+        assert f"- #{finding} The scaler divides by zero (by worker-1)" in digest
+        assert f"- #{question} Which scaler runs? (by worker-1)" not in digest
+        assert f"- task #{review} Review #{conclusion} (reviewer-1)" in digest  # a task, written as one
+        hub.add_task(ADMIN, {"title": f"Fix the division of #{finding}", "role": "worker"})
+        digest = hub.crew.digest(Actor("worker-2", "member"), plan["id"])
+        assert f"- #{finding} The scaler divides by zero (by worker-1)" not in digest  # a task takes it up
+    finally:
+        hub.board.close()
+
+
+def test_work_leaves_the_last_slot_of_a_local_model_to_the_reviews_of_its_agents(config_file, tmp_path, monkeypatch):
+    hub = make_swarm(config_file, tmp_path, monkeypatch, ROLES, {"worker": ("m", 2), "reviewer": ("m", 1)})
+    try:
+        first = add_task(hub, "Fix the loader")
+        add_task(hub, "Fix the scaler")
+        assert hub.crew.schedule() == [first]  # two slots on m, and a reviewer on it: the work takes one
+        conclusion = hub.board.post("worker-1", "conclusion", "x is two", "calc.py sets it.")
+        review = hub.board.add_task("hub", f"Review #{conclusion}", role="reviewer", kind="review", post=conclusion)
+        assert hub.crew.schedule() == [review]  # the last, for the review
+        assert hub.crew.backlog() == {"worker": 1}
+        hub.retire(ADMIN, "reviewer-1", "Not needed")
+        hub.board.update_task(review, status="done")
+        assert len(hub.crew.schedule()) == 1  # without agents that review on m, work takes every slot
+    finally:
+        hub.board.close()
 
 
 def test_planning_starts_over_only_after_the_agents_stayed_busy_for_a_while(staffed, monkeypatch):

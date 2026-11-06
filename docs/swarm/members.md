@@ -65,7 +65,9 @@ like, whose digest says what the task was meant for. `f9-swarm retire AGENT` let
 1. **Assignment.** Each round of the hub, every few seconds, the open tasks go, highest priority first, to
    idle agents of their role whose model can take one now: a Claude model, or a local model with a free
    slot. The hub counts the slots of each model's servers from its last probe, and the tasks already running
-   on them. The agent never busy goes first, in the order of the crew, then the one idle the longest; its score
+   on them. On a local model whose agents also review, decide, plan or summarize, the crew's work leaves the
+   last slot to those tasks, which the rest of the work waits for. A task whose last attempt still ends, such
+   as one that reported it was blocked, starts again only once that attempt's process is gone. The agent never busy goes first, in the order of the crew, then the one idle the longest; its score
    plays no part. A review never goes to the agent
    whose work it reviews, nor a second opinion to its reviewers; it goes to an agent on a model of another
    family than the work's when one is free, and else to any other agent of its role, of the same model too.
@@ -135,9 +137,11 @@ keeps them in touch.
 
 - **Nobody idles.** When agents that do work have nothing to take, the hub has the dispatcher plan tasks for
   them at once, naming each, and again after `swarm.dispatch_minutes` (2), then less often while its plans leave
-  them idle; the pace starts over only once the agents stayed busy for `dispatch_minutes`. The dispatcher plans
-  only real work, sees the tasks that wait to start so as not to make them again, and plans nothing when only
-  reviews and decisions are left. It tells the agents at work that agents of their role are idle, so that they split their tasks.
+  them idle; the pace starts over only once the agents stayed busy for `dispatch_minutes`. When no dispatcher is
+  free to plan, such as one whose model has no free slot, one of the idle agents plans instead, on a model that
+  costs nothing first. A planner plans only real work, sees the tasks that wait to start so as not to make them
+  again, and the findings that no task names and no post cites yet, and plans nothing when only reviews and
+  decisions are left. It tells the agents at work that agents of their role are idle, so that they split their tasks.
   Agents idle for `swarm.idle_minutes` (5) come to the Admin as an item, which says what the open tasks wait
   for; ready tasks that no agent can take for `swarm.backlog_minutes` (3), while the crew file has room, come
   to it as a hire item. An agent never waits inside its task for others: it does another part, or reports what
@@ -194,6 +198,11 @@ to the deputy instead of the Admin, if the swarm has one and the conclusion is r
 - its work is ready: it merges and passes [the hub's check](#the-hubs-check) against the integration branch
   as it is now, or it has no work to merge;
 - no urgent item, such as a comment of the user, is about it.
+
+A conclusion whose check is older than the latest merges into the integration branch, or is still running,
+waits: the hub checks its work again, and then sends it to the deputy, or to the Admin when its work now
+conflicts or fails. When the deputy accepts one whose check fell behind meanwhile, the hub refuses, and the
+deputy's pass then says only that it waits: it comes back to the deputy after its next check.
 
 The deputy reads the conclusion, its reviews, the check and the work, and reports accept or pass. The hub checks
 the conditions again when it accepts, and then accepts the conclusion as the Admin would: it merges the work and
@@ -297,6 +306,14 @@ such as earlier builds, so that a build only redoes what changed.
   end of the check's output.
 - The rest goes on to its review, and its reviewer reads what the check found. A fix goes back once: a fix that
   fails again goes on to its review, and to the Admin, with what failed.
+- With `swarm.check_before`, or `start --check-before`, a fix proves itself: before the check, the hub runs the
+  test files that the work adds or changes on the code before the work, in a worktree of its own,
+  `worktrees/check-before`. When they pass there, none of them fails without the work, and the work goes back
+  as a fix task, to change a test so that it fails without the fix. Work that changes no test, or nothing but
+  tests, has nothing to prove. Untracked files, such as links to test data, are not in that worktree: the
+  command sets them up.
+- The swarm's own commits and merges skip the hooks of the repository, such as a pre-commit that needs tools
+  the agents' environment lacks: the check is what holds the work to the rules.
 
 The hub checks the integration branch itself first, and again after each merge into it. A merge that breaks the
 check becomes a task of the swarm, of high priority: find the merge that broke it, and fix it. A check that the

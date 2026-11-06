@@ -141,6 +141,8 @@ def test_other_swarm_files_replace_those_of_the_config_and_a_bad_one_names_itsel
         ({"crew": {"models": ["nope"]}}, r"models\[0\] names nope, which is not in models"),
         ({"crew": {"models": [{"model": "m", "seats": 2}]}}, r"Unknown key\(s\) seats in models\[0\]"),
         ({"crew": {"models": [{"model": "m", "agents": 0}]}}, "allows 0 agents"),
+        ({"swarm": {"check_before": "pytest -q"}}, r"swarm.check_before must name the test files to run as \{tests\}"),
+        ({"swarm": {"test_files": "test_(.py"}}, "swarm.test_files is not a regular expression"),
         ({"crew": {"models": [{"model": "m", "effort": "max"}]}}, r"models\[0\].effort 'max' does not suit m"),
         (
             {"crew": {"models": ["claude", {"model": "claude", "effort": "low"}]}},

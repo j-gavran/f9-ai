@@ -67,23 +67,55 @@ def test_the_deputy_accepts_a_routine_conclusion_for_the_admin(team, monkeypatch
     assert f"{line}`git show`.)\n" in text  # on one line
 
 
-def test_the_hub_checks_again_when_the_deputy_accepts(team, monkeypatch):
+def test_a_conclusion_whose_check_is_behind_comes_back_to_the_deputy_after_its_next_check(team, monkeypatch):
     hub = team
     conclusion = reviewed(hub, monkeypatch)
     [task] = tasks_of(hub, "decide", conclusion)
     # The integration branch moves on before the deputy decides: the check of the work is old.
     _, other = change(hub, monkeypatch, "Add z", "z.py", "z = 1\n")
     hub.decide(ADMIN, {"posts": [other], "verdict": "accepted", "reason": "Checked."})
-    with pytest.raises(BoardError, match=f"#{conclusion} is not yours to accept: its work is not ready"):
+    with pytest.raises(BoardError, match=f"#{conclusion} is not yours to accept yet: its check is older"):
         decide(hub, task["id"], "accept")
     with pytest.raises(BoardError, match="reports accept, pass, not reject"):
         decide(hub, task["id"], "reject")  # the deputy never rejects
-    answer = decide(hub, task["id"], "pass", "The check is old", "z.py was merged since.")
-    flag = hub.board.get_post(answer["post"])
-    assert (flag["type"], flag["review"], flag["parent"]) == ("review", "flag", conclusion)
-    [item] = [item for item in hub.board.inbox("admin") if item["post"] == conclusion]
-    assert item["subject"] == f"deputy-1 passes #{conclusion} to you: The check is old"
-    assert hub.board.get_post(conclusion)["verdict"] == ""
+    answer = decide(hub, task["id"], "pass", "Waits for its check", "z.py was merged since.")
+    note = hub.board.get_post(answer["post"])
+    assert (note["type"], note["title"]) == ("action", f"#{conclusion} waits for its check")  # no flag on it
+    assert [item for item in hub.board.inbox("admin") if item["post"] == conclusion] == []  # nor an item
+    while hub.checker.step():
+        pass  # the hub checks it again, against the integration branch with z.py
+    [again] = [found for found in tasks_of(hub, "decide", conclusion) if found["id"] != task["id"]]
+    decide(hub, again["id"], "accept")
+    assert hub.board.get_post(conclusion)["verdict"] == "accepted"
+
+
+def test_an_endorsed_conclusion_whose_check_is_behind_waits_for_it_rather_than_go_to_the_admin(team, monkeypatch):
+    hub = team
+    _, conclusion = change(hub, monkeypatch, "Make x two", "calc.py", "x = 2\ny = 1\n")
+    assert hub.checker.step()  # its work merges: on to its review
+    [review] = tasks_of(hub, "review", conclusion)
+    _, other = change(hub, monkeypatch, "Add z", "z.py", "z = 1\n")
+    hub.decide(ADMIN, {"posts": [other], "verdict": "accepted", "reason": "Checked."})  # its check is behind now
+    endorse(hub, review["id"])
+    assert tasks_of(hub, "decide", conclusion) == []
+    assert [item for item in hub.board.inbox("admin") if item["post"] == conclusion] == []
+    while hub.checker.step():
+        pass
+    assert len(tasks_of(hub, "decide", conclusion)) == 1  # current again: the deputy's
+    # Work that the integration branch broke since comes to the Admin instead.
+    _, broken = change(hub, monkeypatch, "Make y two", "calc.py", "x = 1\ny = 2\n")
+    while hub.checker.step():
+        pass
+    [review] = tasks_of(hub, "review", broken)
+    _, rival = change(hub, monkeypatch, "Make y three", "calc.py", "x = 1\ny = 3\n")
+    while hub.checker.step():
+        pass
+    hub.decide(ADMIN, {"posts": [rival], "verdict": "accepted", "reason": "Checked."})
+    endorse(hub, review["id"])
+    while hub.checker.step():
+        pass
+    [item] = [item for item in hub.board.inbox("admin") if item["post"] == broken]
+    assert "its work is not ready: it conflicts" in item["subject"]
 
 
 def test_an_endorsement_of_another_agent_of_the_same_family_is_enough(config_file, tmp_path, monkeypatch):

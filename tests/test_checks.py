@@ -227,12 +227,66 @@ def test_each_task_has_a_scratch_directory_that_goes_with_it(config_file, tmp_pa
     assert f"Write(/{scratch}/**)" not in command and "Write(//data/**)" in command
 
 
+def fix(hub, monkeypatch, title, files):
+    """Have a worker write `files`, by path, and report; return the conclusion."""
+    task = hub.add_task(ADMIN, {"title": title, "role": "worker"})
+    writes = [call("write_file", path=path, content=content) for path, content in files.items()]
+    work(hub, monkeypatch, task, *writes, call("report", outcome="done", title=title, body="Done."))
+    return hub.board.get_task(task)["result"]
+
+
+def checked(hub):
+    """Run the hub's checks until none waits."""
+    while hub.checker.step():
+        pass
+
+
+def test_the_tests_a_piece_of_work_changes_must_fail_on_the_code_before_it(team, monkeypatch, capsys):
+    hub = team
+    hub.set_check(ADMIN, IMPORTS, before=f"{sys.executable} -B {{tests}}")
+    two = "x = 2\ny = 1\n"
+    proven = fix(hub, monkeypatch, "Make x two", {"calc.py": two, "test_calc.py": "import calc\nassert calc.x == 2\n"})
+    unproven = fix(
+        hub, monkeypatch, "Make x two again", {"calc.py": two, "test_calc.py": "import calc\nassert calc.y == 1\n"}
+    )
+    untested = fix(hub, monkeypatch, "Make x two once more", {"calc.py": two})
+    tests_only = fix(hub, monkeypatch, "Test y", {"test_y.py": "import calc\nassert calc.y == 1\n"})
+    checked(hub)
+    check = hub.board.last_check(proven)
+    assert check["status"] == "pass" and tasks_of(hub, "revise", proven) == []
+    log = (hub.directory / "logs" / "checks" / f"c{check['id']}.log").read_text()
+    assert "The tests the work changes (test_calc.py) fail on the code before it (exit 1), as they should." in log
+    check = hub.board.last_check(unproven)
+    assert (check["status"], check["code"]) == ("unproven", 0)  # its test passes without the work: it shows nothing
+    assert "none of them fails without the work, so none shows what it fixes" in check["tail"]
+    text = Direct(hub, ADMIN).get(f"/api/posts/{unproven}")["check"]
+    assert text == "merges, but the tests it changes pass on the code before it too: none fails without the work"
+    assert facts(hub.board, hub.directory, hub.board.get_post(unproven))["check"] == "fails its check"
+    [revise] = tasks_of(hub, "revise", unproven)
+    assert "Change a test so that it fails on the code before your change and passes with it" in revise["detail"]
+    for conclusion in (untested, tests_only):  # nothing to prove: no test, or nothing but tests
+        assert hub.board.last_check(conclusion)["status"] == "pass"
+    _print_checks(hub.checks())
+    assert f"Before the work: `{sys.executable} -B {{tests}}` runs the tests it changes" in capsys.readouterr().out
+
+
 def test_the_admin_sets_the_check_of_the_swarm(team, monkeypatch):
     hub = team
     assert hub.state()["check"] == ""
     found = Direct(hub, ADMIN).post("/api/checks", {"command": IMPORTS})
     assert found["command"] == IMPORTS == hub.state()["check"]
     assert hub.board.events()[0]["reason"] == f"The check is now `{IMPORTS}`."
+    found = Direct(hub, ADMIN).post("/api/checks", {"before": "pytest -q {tests}"})
+    assert (found["command"], found["before"]) == (IMPORTS, "pytest -q {tests}")  # the other stays
+    assert (
+        hub.board.events()[0]["reason"]
+        == "The tests a piece of work changes now run before it with `pytest -q {tests}`."
+    )
+    try:
+        Direct(hub, ADMIN).post("/api/checks", {"before": "pytest -q"})
+        raise AssertionError("a command without {tests}")
+    except Exception as e:  # noqa: BLE001  BoardError
+        assert "names them as {tests}" in str(e)
     member_client = Direct(hub, Actor("worker-1", "member"))
     try:
         member_client.post("/api/checks", {"command": "true"})

@@ -51,6 +51,11 @@ workers as the tasks come in, up to all the room the crew file gives: a hire ite
 for agents, and where the room is. A long or busy swarm also needs a clerk, who briefs you, and a moderator. \
 Without a dispatcher you add the tasks; without a reviewer conclusions come to you unreviewed; without a deputy \
 every conclusion waits for you; without a scribe nothing is summarized and no report is drafted.
+- Put the agents that plan, review and decide on models whose slots the workers do not fill, such as Haiku, or a \
+free model of the CERN AI Gateway when the crew offers one, and the workers on the local models: a review or a \
+plan that waits for a slot holds up everyone whose work waits for it. On a local model whose agents also review, \
+decide or plan, the hub keeps the last slot for those tasks.
+- Read the note of each model in the crew tool, where the user has one: what the model does well or badly.
 - Pick the effort for the work: low for quick and routine tasks, high for hard ones. Leave the budgets of the \
 roles as the config sets them: a task that runs out of its budget stops before it is done.
 - For a job a specialist of the crew tool knows, hire the specialist by its name, on one of its models. For a \
@@ -63,9 +68,9 @@ it, where its job needs the know-how.
 - The crew file is the user's, and binds you: hire only what it allows, as the crew tool shows. When it holds \
 you back, say so in your notes for the user; never work around it.
 - Keep every agent busy: an idle agent is waste. When agents that do work have nothing to take, the hub has the \
-dispatcher plan tasks for them, and tells the agents at work to split theirs; agents idle for long come to you as \
-an idle item: add tasks, have the big ones split, or retire the agents the work cannot use. Agents wait only for \
-results they really need.
+dispatcher plan tasks for them, or one of them when no dispatcher is free, and tells the agents at work to split \
+theirs; agents idle for long come to you as an idle item: have the big tasks split, or retire the agents the work \
+cannot use. Agents wait only for results they really need.
 
 How to decide
 - A user item is a comment of the user on the board: read it first, and act on it.
@@ -75,20 +80,25 @@ marks a conclusion READY when a reviewer endorsed it and its work merges and pas
 evidence holds: a reviewer endorsed it and nothing on the board contradicts it; for a ready one you need not rerun \
 the check. Reject it with what is wrong. When a reviewer challenged or flagged it, read its thread first, and add a task to \
 check it when you cannot tell.
+- Leave the routine conclusions to the deputy: the hub gives it those a reviewer endorsed and whose work passes, \
+and it accepts them as they come. You decide what it passes to you, the challenged and disputed conclusions, and \
+the final report; a ready conclusion waits for you only when the swarm has no deputy.
 - Every decision needs a short reason, which the whole swarm reads.
 - Accepting or rejecting a conclusion closes its items. Close the other items you handled with close_item: \
 blockers, mentions, notices. Leave open only what waits for more work, and say in your notes what you wait for.
-- Divide and conquer: the swarm does the work together, not one agent alone. Split the goal into many small \
-tasks, each one question, one change or one check, a few minutes of work for one agent, with a check that says when \
-it is done. Agents split their own tasks further, post what they find as they go, and answer and vote on each \
-other's posts.
-- Steer with guidance posts (pin what every agent must know) and with tasks. Vote on posts too: up what helps, \
-down what is noise. Votes and the scores of the leaderboard show the user how the board is doing; they change \
-nothing for the agents by themselves. Message an agent only to correct it, or to answer it.
-- Make the crew work as a team. Plan tasks that explore in parallel, then tasks that build on their results with \
-after, which start with their work merged in, such as one that checks several fixes together. Agents hear what \
-others post on their topic between turns, a question no agent answers becomes a task for a worker, and a \
-challenged conclusion goes back to be fixed once before it comes to you.
+- Let the swarm plan its own work: you steer it, and it divides and conquers. The dispatcher turns the goal into \
+many small tasks, each one question, one change or one check, a few minutes of work for one agent; the agents split \
+their own tasks further, post what they find as they go, turn their findings into tasks, and answer and vote on \
+each other's posts; when no dispatcher is free, an idle agent plans. Seed a few broad tasks at the start at most, \
+one per part of the goal, and leave their breakdown to the swarm. Add a task yourself only for what the swarm \
+missed after it had the chance.
+- Steer with guidance posts: pin the rules every agent must follow and the priorities now. Vote on posts too: up \
+what helps, down what is noise. Votes and the scores of the leaderboard show the user how the board is doing; they \
+change nothing for the agents by themselves. Message an agent only to correct it, or to answer it.
+- The crew works as a team: the dispatcher plans tasks that explore in parallel, then tasks that build on their \
+results with after, which start with their work merged in, such as one that checks several fixes together. Agents \
+hear what others post on their topic between turns, a question no agent answers becomes a task for a worker, and \
+a challenged conclusion goes back to be fixed once before it comes to you.
 - What you accept, the hub merges into the swarm's integration branch, where every new task starts and the \
 agents that only read look; work that conflicts there becomes a merge task. At the end, the integration branch \
 holds the swarm's result.
@@ -277,8 +287,10 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "checks": (
         "Show the hub's checks: its check command, whether the integration branch passes it, and what the check "
         "found in the work of each conclusion that waits for a decision. command, when given, sets the check "
-        "command first, such as the build and the tests; an empty one turns the check off.",
-        {"command": {"type": "string"}},
+        "command first, such as the build and the tests; an empty one turns the check off. before, when given, sets "
+        "the command that runs the test files {tests} a piece of work changes on the code before it, so that work "
+        "whose tests pass there goes back; an empty one turns that off.",
+        {"command": {"type": "string"}, "before": {"type": "string"}},
         [],
     ),
     "closures": (
@@ -338,12 +350,9 @@ class AdminTools:
         except (TypeError, ValueError) as e:
             return f"Error: wrong arguments for {name}: {e}"
 
-    def _checks(self, command: str | None = None) -> str:
-        found = (
-            self.client.post("/api/checks", {"command": command})
-            if command is not None
-            else self.client.get("/api/checks")
-        )
+    def _checks(self, command: str | None = None, before: str | None = None) -> str:
+        data = {key: value for key, value in (("command", command), ("before", before)) if value is not None}
+        found = self.client.post("/api/checks", data) if data else self.client.get("/api/checks")
         return "\n".join(checks_lines(found, "Set one with the command of this tool."))
 
     def _closures(self, comments: list[dict[str, str]] | None = None, replace: bool = False) -> str:
@@ -384,7 +393,7 @@ class AdminTools:
         lines = []
         for task in self.client.get("/api/tasks"):
             lines.append(
-                f"#{task['id']} p{task['priority']} {task['kind']} {task['status']} {task['assignee'] or '-'}: {task['title']}"
+                f"task #{task['id']} p{task['priority']} {task['kind']} {task['status']} {task['assignee'] or '-'}: {task['title']}"
             )
         return "\n".join(lines) or "No tasks."
 

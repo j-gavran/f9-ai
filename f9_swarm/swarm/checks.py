@@ -13,6 +13,7 @@ Plain code, no model: one check at a time, in a thread of the hub.
 import contextlib
 import os
 import re
+import shlex
 import signal
 import subprocess
 import threading
@@ -35,6 +36,7 @@ IDLE_SECONDS = 10.0  # between looks for work to check, when there was none
 WARNING = re.compile(r"warning", re.IGNORECASE)
 TREE = re.compile(r"t\d+")
 PASSED = ("pass", "merges", "merged")  # the work merges, and passes the check when the swarm has one
+NO_FAILURE = (0, 5)  # exit codes of tests that did not fail: all passed, or pytest found none
 FIX_TITLE = "Make the integration branch pass its check again"
 
 
@@ -57,6 +59,18 @@ def check_tree(directory: Path) -> Path:
 def command_of(board: Board, config: Config) -> str:
     """Return the check command of the swarm: its own, else that of the config; empty for none."""
     return board.get("check", config.swarm.check)
+
+
+def before_of(board: Board, config: Config) -> str:
+    """Return the command of the swarm that runs the test files {tests} on the code before a piece of work: its own,
+    else that of the config; empty for none.
+    """
+    return board.get("check_before", config.swarm.check_before)
+
+
+def before_tree(directory: Path) -> Path:
+    """Return the worktree in which the hub runs the tests of a piece of work on the code before it."""
+    return directory / "worktrees" / "check-before"
 
 
 def current_base(board: Board) -> str | None:
@@ -156,6 +170,8 @@ def describe(check: dict[str, Any], baseline: dict[str, Any] | None, base: str |
         text = f"merges, but fails the check (exit {check['code']}) in {took}: {last_line(check['tail'])}"
         if baseline is not None and baseline["status"] != "pass":
             text += "; the integration branch fails it too"
+    elif status == "unproven":
+        text = "merges, but the tests it changes pass on the code before it too: none fails without the work"
     elif status == "timeout":
         text = "merges, but its check ran out of time"
     else:
@@ -259,6 +275,8 @@ def checks_lines(found: dict[str, Any], how_to_set: str) -> list[str]:
         if found["command"]
         else f"Check: none; the hub test-merges the work only. {how_to_set}"
     ]
+    if found.get("before"):
+        lines.append(f"Before the work: `{found['before']}` runs the tests it changes, which must fail there")
     latest = found["integration"]
     if latest is not None:
         warnings = f", {latest['warnings']} warnings" if latest["warnings"] is not None else ""
@@ -402,12 +420,17 @@ class Checker:
                     git(tree, "merge", "--abort")
             stat = git(tree, "diff", "--shortstat", job.base, "HEAD").stdout.strip()
             files = git(tree, "diff", "--name-only", job.base, "HEAD").stdout.split()
+            proof = self.prove(workdir, tree, job) if job.post is not None and not conflicts else None
             if conflicts:
                 status = "conflict"
+            elif proof is not None and proof[0] == "unproven":
+                status, code, output = proof
             elif not job.command:
                 status = "merges"
             else:
                 status, code, output = self.execute(tree, job.command)
+            if proof is not None and proof[0] != "unproven":
+                output = f"{proof[2]}\n{output}"
         except (OSError, RuntimeError) as e:
             status, output = "error", str(e)
         if self._stopping.is_set():
@@ -432,7 +455,45 @@ class Checker:
             self.after_baseline(job, check, status, code, tail)
         elif held:
             self.after_first(job, status, code, conflicts, tail)
+        else:
+            self.crew.rechecked(job.post["id"])  # an endorsed conclusion that waited for this check goes on
         return check
+
+    def prove(self, workdir: Path, tree: Path, job: Job) -> tuple[str, int | None, str] | None:
+        """Run the test files that the work merged in `tree` adds or changes on the code before it, with the swarm's
+        command for that, and return how it went: proven when they fail there, unproven when they pass, so that no
+        test of the work fails without it. None when there is nothing to prove: no such command, or work that
+        changes no test, or nothing but tests.
+        """
+        command = before_of(self.board, self.config)
+        if not command:
+            return None
+        pattern = re.compile(self.settings.test_files)
+        changed = git(tree, "diff", "--name-only", "--diff-filter=AMR", job.base, "HEAD").stdout.split()
+        tests = [name for name in changed if pattern.search(name)]
+        if not tests or len(tests) == len(changed):
+            return None
+        head = git(tree, "rev-parse", "HEAD").stdout.strip()
+        before = before_tree(self.directory)
+        prepare(workdir, before, job.base)
+        taken = git(before, "checkout", head, "--", *tests)
+        if taken.returncode != 0:
+            raise RuntimeError(f"Cannot take the tests of the work: {taken.stderr.strip()[:300]}")
+        status, code, output = self.execute(before, command.replace("{tests}", " ".join(map(shlex.quote, tests))))
+        listed = ", ".join(tests)
+        if status == "timeout":
+            return "timeout", None, f"The tests of the work ({listed}) ran out of time on the code before it.\n{output}"
+        if code in NO_FAILURE:
+            why = (
+                f"The tests the work changes ({listed}) pass on the code before it (exit {code}): none of them fails "
+                "without the work, so none shows what it fixes."
+            )
+            return "unproven", code, f"{output}\n{why}"
+        return (
+            "proven",
+            code,
+            f"The tests the work changes ({listed}) fail on the code before it (exit {code}), as they should.",
+        )
 
     def execute(self, tree: Path, command: str) -> tuple[str, int | None, str]:
         """Run `command` in `tree`, and return how it ended: pass, fail or timeout, its exit code and its output."""
@@ -476,7 +537,17 @@ class Checker:
                 f"check `{job.command}` fails (exit {code}), while the integration branch alone passes it. The end of "
                 f"its output:\n{output}\n\nFind the cause in your work, fix it, and run the check yourself."
             )
-        summary = "it conflicts with the accepted work" if status == "conflict" else "it fails the check"
+        elif status == "unproven":
+            why = (
+                f"The hub's check: the tests that the work of conclusion #{post['id']} adds or changes pass on the code "
+                f"before the work as well, so none of them fails without it, and none shows what it fixes:\n"
+                f"{last_line(tail)}\n\nChange a test so that it fails on the code before your change and passes "
+                "with it, and run it both ways yourself."
+            )
+        summary = {
+            "conflict": "it conflicts with the accepted work",
+            "unproven": "no test of it fails without it",
+        }.get(status, "it fails the check")
         if why and self.crew.revise(post["id"], why, summary):
             return
         self.crew.forward(task, post["id"])

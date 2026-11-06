@@ -617,14 +617,14 @@ def cern_hub(config_file, tmp_path, monkeypatch):
 
 def test_agents_on_the_gateway_work_only_while_it_can_be_used(cern_hub, tmp_path):
     crew = cern_hub.crew
-    assert not crew.free("glm")
+    assert not crew.free("glm", "work")
     assert "- glm (CERN AI Gateway, free, unusable now: No CERN API key in" in crew.describe()
     assert not any(found.startswith("glm") for found in crew.room())
     task = add_task(cern_hub, "Find the NaN")
     crew.schedule()
     assert cern_hub.board.get_task(task)["status"] == "open"  # it waits for the key
     store_key(tmp_path)
-    assert crew.free("glm")
+    assert crew.free("glm", "work")
     assert (
         "- glm (CERN AI Gateway, free; family glm): effort none, low, high, else high; 2 of 3 agent(s)"
         in crew.describe()
