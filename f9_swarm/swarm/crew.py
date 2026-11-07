@@ -1818,6 +1818,7 @@ class Crew:
                     "refs": refs,
                     "task": task["id"],
                     "subforum": task["subforum"],
+                    "topics": data.get("topics"),
                 },
             )
             status = {"done": "review", "failed": "failed", "blocked": "open"}[outcome]

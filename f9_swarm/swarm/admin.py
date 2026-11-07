@@ -269,7 +269,15 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "open_subforum": (
         "Open a subforum for a sub-goal of a broad goal: a lead breaks it into tasks for its team, and rolls their "
         "conclusions up into one for you.",
-        {"name": {"type": "string", "description": "Short: letters, digits, - and _"}, "goal": {"type": "string"}},
+        {
+            "name": {"type": "string", "description": "Short: letters, digits, - and _"},
+            "goal": {"type": "string"},
+            "topics": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "1 to 3 short topics of its area, such as datasets or data-loading",
+            },
+        },
         ["name", "goal"],
     ),
     "draft_report": (
@@ -507,8 +515,8 @@ class AdminTools:
         self.client.post("/api/overturn", {"event": event, "reason": reason})
         return f"Overturned event {event}."
 
-    def _open_subforum(self, name: str, goal: str) -> str:
-        task = self.client.post("/api/subforums", {"name": name, "goal": goal})["task"]
+    def _open_subforum(self, name: str, goal: str, topics: list[str] | None = None) -> str:
+        task = self.client.post("/api/subforums", {"name": name, "goal": goal, "topics": topics or []})["task"]
         return f"Opened f/{name}; its lead plans it in task #{task}."
 
     def _draft_report(self, guidance: str = "") -> str:

@@ -73,6 +73,7 @@ def test_the_board_tools_are_served_over_mcp(tmp_path):
     assert answers[0]["result"]["protocolVersion"] == "2025-03-26"
     assert {tool["name"] for tool in answers[1]["result"]["tools"]} == {
         "board_search",
+        "board_topics",
         "board_read",
         "post",
         "message",

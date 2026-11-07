@@ -33,6 +33,7 @@ from f9_swarm.swarm.board import (
     BoardError,
     mentioned,
     teamwork_text,
+    topics_of,
 )
 from f9_swarm.swarm.branches import (
     branch_of,
@@ -49,7 +50,7 @@ from f9_swarm.swarm.lease import LeaseTaken
 from f9_swarm.swarm.lifecycle import files_of
 from f9_swarm.swarm.powers import Actor, Forbidden, PowersConfig
 from f9_swarm.swarm.reputation import Reputation
-from f9_swarm.swarm.roles import NAME
+from f9_swarm.swarm.roles import NAME, spec_of
 from f9_swarm.web.monitor import RUN_ID, run_events
 
 SITE = Path(__file__).resolve().parents[1] / "web" / "site.html"
@@ -160,6 +161,7 @@ class Hub:
             "messages_waiting": len(board.waiting_messages()),
             "phase": board.get("phase") or "wide",
             "subforums": self.crew.subforums(),
+            "topics": board.topics(limit=15),
             "claude_only": bool(board.get("claude_only")),
             "version": board.version,
             "refresh": self.settings.refresh,
@@ -200,6 +202,7 @@ class Hub:
             disputes=_ids(data.get("disputes"), "disputes"),
             task=None if data.get("task") is None else _int(data["task"], "task"),
             subforum=str(data.get("subforum", "")),
+            topics=data.get("topics"),
         )
         if data.get("pin"):
             self.board.update_post(post_id, pinned=1)
@@ -264,6 +267,8 @@ class Hub:
         """
         self.powers.check(actor, "message")
         recipient = str(data.get("to", ""))
+        if "@" in recipient:
+            return self.message_across(actor, recipient, str(data.get("body", "")))
         if recipient != "all" and recipient != "admin" and self.board.actor(recipient) is None:
             raise BoardError(f"There is no agent called {recipient or 'nobody'}.")
         if recipient == actor.name:
@@ -294,6 +299,41 @@ class Hub:
             for item in self.board.inbox("admin"):
                 if item["kind"] == "message" and item["agent"] == recipient:
                     self.board.resolve(item["id"], f"answered in message #{sent}")
+        return sent
+
+    def coordinates(self, board: Board, name: str) -> bool:
+        """Return whether actor `name` of `board`'s subforum coordinates it: its Admin, a lead or a deputy."""
+        found = board.actor(name)
+        if found is None:
+            return False
+        if found["rank"] in ("admin", "lead"):
+            return True
+        try:
+            return spec_of(self.config.roles, found).kind == "decide"
+        except ValueError:
+            return False
+
+    def message_across(self, actor: Actor, recipient: str, body: str) -> int:
+        """Send a message from `actor` to `recipient`, name@forum of another subforum, and return its id here. The
+        Admins, leads and deputies of the subforums talk to each other: the agents of the work read every subforum,
+        and write in their own.
+        """
+        name, _, forum = recipient.partition("@")
+        if not self.coordinates(self.board, actor.name):
+            raise Forbidden(
+                f"{actor.name} writes in its own subforum only: the Admins, leads and deputies of the subforums talk "
+                "to each other."
+            )
+        if forum == self.board.forum or not forum:
+            raise BoardError(f"{recipient} is no agent of another subforum: write name@subforum.")
+        other = self.board.scope(forum)
+        if not self.coordinates(other, name):
+            raise BoardError(f"{recipient} is no Admin, lead or deputy of subforum {forum}.")
+        sent = self.board.message(actor.name, recipient, body)
+        if name == "admin":
+            text = " ".join(body.split())
+            subject = f"From {actor.name} of subforum {self.board.forum}: {text}"[:EXCERPT]
+            other.raise_item("admin", "message", subject, stakes=2, agent=f"{actor.name}@{self.board.forum}")
         return sent
 
     def add_task(self, actor: Actor, data: dict[str, Any]) -> int:
@@ -703,8 +743,10 @@ class Hub:
             changes.append(f"{key} {value or 'its own'}")
         self.board.log("promote", actor.name, name, f"{reason} ({', '.join(changes)})")
 
-    def open_subforum(self, actor: Actor, name: str, goal: str) -> int:
-        """Open subforum `name` for sub-goal `goal`, give it a lead, and return the lead's task."""
+    def open_subforum(self, actor: Actor, name: str, goal: str, topics: Any = None) -> int:
+        """Open subforum `name` for sub-goal `goal`, with `topics` that help find it, give it a lead, and return the
+        lead's task.
+        """
         self.powers.check(actor, "approve_plan")
         forums = self.crew.subforums()
         if not NAME.match(name) or name in forums:
@@ -722,8 +764,9 @@ class Hub:
         if not free:
             raise BoardError("No lead of the crew is free to lead a subforum: hire one, or wait.")
         lead = free[0]
+        tagged = topics_of(topics)
         post = self.board.post(
-            actor.name, "guidance", f"Sub-goal: {name}"[: self.settings.title_chars], goal, subforum=name
+            actor.name, "guidance", f"Sub-goal: {name}"[: self.settings.title_chars], goal, subforum=name, topics=tagged
         )
         self.board.update_post(post, pinned=1)
         forums[name] = {
@@ -732,6 +775,7 @@ class Hub:
             "post": post,
             "state": "open",
             "opened": time.time(),
+            "topics": tagged,
         }
         self.board.set("subforums", json.dumps(forums))
         self.board.log("subforum", actor.name, lead["name"], f"Leads subforum {name}: {goal.strip()}"[:300], post=post)
@@ -1083,7 +1127,9 @@ def _route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str]
         if parts == ["state"]:
             return hub.state()
         if parts == ["threads"]:
-            return board.threads(query.get("subforum"))
+            return board.threads(query.get("subforum"), topic=query.get("topic") or None)
+        if parts == ["topics"]:
+            return board.topics(everywhere=bool(query.get("everywhere")))
         if len(parts) == 2 and parts[0] == "threads":
             posts = board.thread(_int(parts[1], "thread"))
             if not posts:
@@ -1098,7 +1144,10 @@ def _route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str]
         if parts == ["posts"]:
             return board.latest_posts(query.get("type"), _int(query.get("limit", 50), "limit"))
         if parts == ["search"]:
-            return board.search(query.get("q", ""))
+            # Agents read every subforum, with everywhere; they write in their own.
+            return board.search(
+                query.get("q", ""), topic=query.get("topic") or None, everywhere=bool(query.get("everywhere"))
+            )
         if parts == ["agents"]:
             return [{**found, "about": hub.crew.about(found) if found["spec"] else ""} for found in board.actors()]
         if len(parts) == 2 and parts[0] == "agents":
@@ -1175,11 +1224,19 @@ def _route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str]
                 raise Forbidden("The leaderboard is for the staff, the Admin and the user.")
             return board.leaderboard()
         if len(parts) == 2 and parts[0] == "read":
-            # What an agent reads: a closed thread is its summary, and the post asked for, with the decisions.
-            post = board.get_post(_int(parts[1], "post"))
+            # What an agent reads: a closed thread is its summary, and the post asked for, with the decisions. A post
+            # of another subforum comes with its whole thread: agents read every subforum.
+            post = board.get_post(_int(parts[1], "post"), everywhere=True)
             if post is None:
                 raise NotFound(f"No post {parts[1]}.")
             root = int(post["thread"])
+            if post["forum"] != board.forum:
+                return {
+                    "closed": False,
+                    "summary": "",
+                    "posts": board.thread(root, everywhere=True),
+                    "forum": post["forum"],
+                }
             posts = board.thread(root)
             if not board.closed(root):
                 return {"closed": False, "summary": "", "posts": posts}
@@ -1278,7 +1335,7 @@ def _route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str]
             )
             return {"promoted": parts[1]}
         if parts == ["subforums"]:
-            task_id = hub.open_subforum(actor, str(data.get("name", "")), str(data.get("goal", "")))
+            task_id = hub.open_subforum(actor, str(data.get("name", "")), str(data.get("goal", "")), data.get("topics"))
             return {"task": task_id}
         if parts == ["report", "draft"]:
             hub.powers.check(actor, "sign_off")

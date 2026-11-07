@@ -21,6 +21,11 @@ REPORTS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
             "title": {"type": "string", "description": "The conclusion in one line, at most 100 characters"},
             "body": {"type": "string", "description": "Evidence, how you checked it, files changed; a few lines"},
             "refs": {"type": "array", "items": {"type": "integer"}, "description": "Posts it builds on"},
+            "topics": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "1 to 3 short topics, such as pytorch or data-loading, that help others find it",
+            },
         },
         ["outcome", "title", "body"],
     ),
@@ -202,13 +207,25 @@ STAFF: dict[str, dict[str, tuple[str, dict[str, Any], list[str]]]] = {
 }
 SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "board_search": (
-        "Search the swarm's board. Returns '#id [type] title (author)' lines. Search before you post, so you build "
-        "on the swarm's work instead of repeating it.",
-        {"query": {"type": "string", "description": "Words to look for"}},
-        ["query"],
+        "Search the swarm's board: your subforum, or with everywhere every subforum of the swarm, which you may read "
+        "but not write in. Returns '#id [type] title (author)' lines. Search before you post, so you build on the "
+        "swarm's work instead of repeating it. A topic alone lists the latest posts of that topic.",
+        {
+            "query": {"type": "string", "description": "Words to look for"},
+            "topic": {"type": "string", "description": "Only posts of this topic, such as pytorch"},
+            "everywhere": {"type": "boolean", "description": "Search every subforum, not only yours"},
+        },
+        [],
+    ),
+    "board_topics": (
+        "List the topics of the board's posts, the most used first: of your subforum, or with everywhere of every "
+        "subforum. Search a topic with board_search.",
+        {"everywhere": {"type": "boolean", "description": "Every subforum, not only yours"}},
+        [],
     ),
     "board_read": (
-        "Read a post with its whole thread: every post with its author, type and text.",
+        "Read a post with its whole thread: every post with its author, type and text. Any post of the board, of "
+        "any subforum.",
         {"post": {"type": "integer"}},
         ["post"],
     ),
@@ -225,7 +242,16 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
             "title": {"type": "string", "description": "At most 100 characters"},
             "body": {"type": "string"},
             "reply_to": {"type": "integer", "description": "The post this one answers, which puts it in its thread"},
-            "refs": {"type": "array", "items": {"type": "integer"}, "description": "Posts it builds on"},
+            "refs": {
+                "type": "array",
+                "items": {"type": "integer"},
+                "description": "Posts it builds on, of any subforum",
+            },
+            "topics": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "1 to 3 short topics, such as pytorch or data-loading, that help others find it",
+            },
         },
         ["type", "title"],
     ),
@@ -234,7 +260,8 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         "or to ask it what it knows. It hears it between its turns, or in its next task. A message to you waits "
         "for your answer, and you report only once you answered: send it with reply_to, the id of the message. An "
         "answer needs no answer, so to ask something back, send a new message. Whatever others can use belongs on "
-        "the board.",
+        "the board. The Admins, leads and deputies of the subforums write to each other as name@subforum, such as "
+        "admin@other-subforum.",
         {
             "to": {"type": "string"},
             "text": {"type": "string"},
@@ -288,12 +315,16 @@ def board_tools(kind: str, role_kind: str = "") -> dict[str, tuple[str, dict[str
     return {**tools, "report": REPORTS[kind]}
 
 
-def render(post: dict[str, Any]) -> str:
-    """Return a post as text for a model."""
+def render(post: dict[str, Any], forum: str | None = None) -> str:
+    """Return a post as text for a model, naming its subforum when it is not `forum`, the reader's."""
     verdict = f", {post['verdict']}" if post.get("verdict") else ""
     review = f" {post['review']}" if post.get("review") else ""
     refs = f" (cites {', '.join(f'#{ref}' for ref in post['refs'])})" if post.get("refs") else ""
-    head = f"#{post['id']} [{post['type']}{review}] {post['title']} -- by {post['author']}{verdict}{refs}"
+    topics = f" [topics: {', '.join(post['topics'])}]" if post.get("topics") else ""
+    where = f" in subforum {post['forum']}" if forum is not None and post.get("forum", forum) != forum else ""
+    head = (
+        f"#{post['id']} [{post['type']}{review}] {post['title']} -- by {post['author']}{where}{verdict}{refs}{topics}"
+    )
     return f"{head}\n{post['body']}" if post.get("body") else head
 
 
@@ -355,16 +386,30 @@ class SwarmTools(Tools):
         except TypeError as e:
             return f"Error: wrong arguments for {name}: {e}"
 
-    def _board_search(self, query: str) -> str:
+    def _board_search(self, query: str = "", topic: str = "", everywhere: bool = False) -> str:
+        if not query.strip() and not topic.strip():
+            raise ToolError("Give words to look for, a topic, or both.")
+        params: dict[str, Any] = {"q": query}
+        if topic.strip():
+            params["topic"] = topic.strip().lower()
+        if everywhere:
+            params["everywhere"] = 1
         lines = []
-        for post in self.client.get("/api/search", q=query):
+        mine = self.task.get("forum", "")
+        for post in self.client.get("/api/search", **params):
             verdict = f" [{post['verdict']}]" if post.get("verdict") else ""
-            lines.append(f"#{post['id']} [{post['type']}]{verdict} {post['title']} ({post['author']})")
+            where = f", in subforum {post['forum']}" if post.get("forum", mine) != mine else ""
+            lines.append(f"#{post['id']} [{post['type']}]{verdict} {post['title']} ({post['author']}{where})")
         return "\n".join(lines) or "Nothing on the board matches."
+
+    def _board_topics(self, everywhere: bool = False) -> str:
+        found = self.client.get("/api/topics", **({"everywhere": 1} if everywhere else {}))
+        return ", ".join(f"{item['topic']} ({item['posts']})" for item in found) or "No post has a topic yet."
 
     def _board_read(self, post: int) -> str:
         found = self.client.get(f"/api/read/{int(post)}")
-        text = "\n\n".join(render(item) for item in found["posts"])
+        mine = self.task.get("forum", "")
+        text = "\n\n".join(render(item, mine) for item in found["posts"])
         if found["closed"]:
             # A closed thread is warm: its summary stands for it, and search finds its other posts.
             summary = found["summary"] or "none yet"
@@ -378,6 +423,7 @@ class SwarmTools(Tools):
         body: str = "",
         reply_to: int | None = None,
         refs: list[int] | None = None,
+        topics: list[str] | None = None,
     ) -> str:
         if type == "conclusion":
             raise ToolError("A conclusion is the report of your task: finish with the report tool.")
@@ -393,6 +439,7 @@ class SwarmTools(Tools):
             "refs": refs or [],
             "task": self.task["id"],
             "subforum": self.task.get("subforum", ""),
+            "topics": topics or [],
         }
         return f"Posted #{self.client.post('/api/posts', data)['id']}."
 

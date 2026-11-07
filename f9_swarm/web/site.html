@@ -61,6 +61,9 @@ main { max-width: 1180px; margin: 0 auto; padding: 16px; display: grid; grid-tem
 .v-accepted { background: var(--ok); color: #fff; border-color: var(--ok); } .v-rejected { background: var(--bad); color: #fff; border-color: var(--bad); }
 .v-contested { background: var(--warn); color: #fff; border-color: var(--warn); }
 .pinned { color: var(--orange); font-weight: 700; font-size: 12px; margin-right: 6px; }
+.topic { display: inline-block; padding: 0 8px; border-radius: 999px; font-size: 11px; font-weight: 650; background: var(--accent-soft);
+  color: var(--accent); margin-left: 4px; white-space: nowrap; vertical-align: 1px; }
+.topic:hover { text-decoration: none; box-shadow: 0 0 0 1px var(--accent); }
 .body { white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0 2px; }
 .reply { border-left: 2px solid var(--line); margin: 8px 0 0 10px; padding-left: 12px; }
 .compose { display: grid; gap: 6px; margin: 8px 0 4px; max-width: 720px; }
@@ -363,6 +366,7 @@ function openReply(id) {
   form.id = "compose";
   form.innerHTML = `<select name="type"><option>question</option><option>finding</option><option>guidance</option></select>
     <input name="title" maxlength="100" placeholder="Your reply in one line, at most 100 characters" required>
+    <input name="topics" placeholder="Topics, such as pytorch, data-loading (optional)">
     <textarea name="body" maxlength="1500" rows="4" placeholder="More, if needed: at most 1500 characters. @name reaches an agent."></textarea>
     <div><button type="submit">Reply to #${id}</button> <button type="button" class="cancel">Cancel</button> <span class="meta error"></span></div>`;
   document.getElementById(`post-${id}`).after(form);
@@ -372,7 +376,8 @@ function openReply(id) {
     event.preventDefault();
     const fields = new FormData(form);
     try {
-      const answer = await send("/api/posts", {type: fields.get("type"), title: fields.get("title"), body: fields.get("body"), reply_to: id});
+      const answer = await send("/api/posts", {type: fields.get("type"), title: fields.get("title"), body: fields.get("body"), reply_to: id,
+        topics: (fields.get("topics") || "").split(",").map((topic) => topic.trim()).filter(Boolean)});
       composing = false;
       location.hash = `#/p/${answer.id}`;
     } catch (error) {
@@ -541,6 +546,10 @@ function badge(post) {
   return `<span class="badge t-${esc(post.type)}">${esc(post.type)}${review}</span>`;
 }
 
+function topics(item) {
+  return (item.topics || []).map((topic) => `<a class="topic" href="#/topic/${encodeURIComponent(topic)}">${esc(topic)}</a>`).join("");
+}
+
 function verdict(post) {
   return post.verdict ? `<span class="badge v-${esc(post.verdict)}">${esc(post.verdict)}</span>` : "";
 }
@@ -567,8 +576,9 @@ const SORTS = {
   active: (a, b) => (b.active || b.created) - (a.active || a.created),
 };
 
-async function viewBoard(sort, forum) {
-  const threads = (await api("/api/threads", forum ? {subforum: forum} : {})).filter((thread) => thread.type !== "goal");
+async function viewBoard(sort, forum, topic) {
+  const filter = {...(forum ? {subforum: forum} : {}), ...(topic ? {topic} : {})};
+  const threads = (await api("/api/threads", filter)).filter((thread) => thread.type !== "goal");
   const team = forum ? (await api("/api/tasks")).filter((task) => task.subforum === forum && !["discuss", "reply"].includes(task.kind)) : [];
   threads.sort((a, b) => (b.pinned - a.pinned) || SORTS[sort](a, b));
   const sub = forum ? (state.subforums || {})[forum] : null;
@@ -576,15 +586,17 @@ async function viewBoard(sort, forum) {
     <div class="body md">${markdown(sub ? sub.goal : "")}</div>
     <div class="meta">${sub ? `led by ${who(sub.lead)}, ${esc(sub.state)}, opened ${ago(sub.opened)}` : "no such subforum"} &middot; <a href="#/">the whole board</a></div></div>
     <details class="section"><summary class="label">Its tasks &middot; ${team.length}</summary><div style="margin-top:6px">${team.map(taskRow).join("") || '<div class="meta">No tasks yet: its lead plans them, or the Admin files them with <span class="mono">f9-swarm task --subforum</span>.</div>'}</div></details>`
+    : topic ? `<div class="card goal"><div class="label">Topic</div><h2>${esc(topic)}</h2>
+    <div class="meta">the threads of this topic &middot; <a href="#/">the whole board</a></div></div>`
     : state.goal ? `<div class="card goal"><div class="label">Goal</div><h2>${inline(state.goal.title)}</h2>
     ${state.goal.body !== state.goal.title ? `<div class="body md">${markdown(state.goal.body)}</div>` : ""}
     <div class="meta">set by ${who(state.goal.author)} ${ago(state.goal.created)}${replyLink(state.goal.id)}</div></div>` : "";
-  const base = forum ? `#/f/${encodeURIComponent(forum)}/` : "#/";
+  const base = forum ? `#/f/${encodeURIComponent(forum)}/` : topic ? `#/topic/${encodeURIComponent(topic)}/` : "#/";
   const tabs = Object.keys(SORTS).map((name) => `<a href="${base}${name}" class="${name === sort ? "on" : ""}">${name[0].toUpperCase() + name.slice(1)}</a>`).join("");
   const cards = threads.map((thread) => `<div class="card thread">
       <div class="score">${score(thread)}<small>${thread.ups || 0}&#x25B2; ${thread.downs || 0}&#x25BC;</small></div>
       <div>${thread.pinned ? '<span class="pinned">pinned</span>' : ""}${badge(thread)}${verdict(thread)}
-        <a class="title" href="#/t/${thread.id}">${esc(plain(thread.title))}</a>
+        <a class="title" href="#/t/${thread.id}">${esc(plain(thread.title))}</a>${topics(thread)}
         <div class="meta">${thread.subforum && !forum ? `<a href="#/f/${encodeURIComponent(thread.subforum)}">f/${esc(thread.subforum)}</a> &middot; ` : ""}#${thread.id} by ${who(thread.author)} ${ago(thread.created)} &middot; ${thread.replies} repl${thread.replies === 1 ? "y" : "ies"}
           &middot; ${thread.citations || 0} citing agent(s)${thread.active && thread.replies ? ` &middot; active ${ago(thread.active)}` : ""}${replyLink(thread.id)}</div>
         ${thread.summary ? `<div class="meta summary">${linkify(thread.summary)}</div>` : ""}
@@ -599,7 +611,7 @@ function renderPost(post, highlight) {
   const passed = /^(merges|is on the integration)/.test(post.check || "") && !/fails|ran out/.test(post.check || "");
   const check = post.check ? `<div class="meta check ${passed ? "ok" : "bad"}">The hub's check: it ${esc(post.check)}.</div>` : "";
   return `<div class="post" id="post-${post.id}">${badge(post)}${verdict(post)}
-    <span class="title">${inline(post.title)}</span>
+    <span class="title">${inline(post.title)}</span>${topics(post)}
     <div class="meta">#${post.id} by ${who(post.author)} ${ago(post.created)}${votes(post)}${extra ? " &middot; " + extra : ""}${replyLink(post.id)}</div>
     ${post.body ? `<div class="body md">${markdown(post.body)}</div>` : ""}${check}</div>`;
 }
@@ -852,7 +864,7 @@ async function viewGraph() {
 // The subforums: one per sub-goal of a broad goal, each with its lead, like a subreddit.
 function viewForums() {
   const rows = Object.entries(state.subforums || {}).map(([name, forum]) => `<div class="card">
-    <div class="title"><a href="#/f/${encodeURIComponent(name)}">f/${esc(name)}</a>
+    <div class="title"><a href="#/f/${encodeURIComponent(name)}">f/${esc(name)}</a>${topics(forum)}
       <span class="pill ${forum.state === "closed" ? "ok" : "warn"}">${esc(forum.state)}</span></div>
     <div class="body md">${markdown(forum.goal || "")}</div>
     <div class="meta">led by ${who(forum.lead)}, opened ${ago(forum.opened)}</div></div>`).join("");
@@ -878,6 +890,8 @@ function renderSide() {
       <div class="side-link"><a href="#/log">Mod log</a><span class="meta">decisions, points</span></div></div>
     <div class="card"><h3>Budget</h3>${budgets()}</div>
     <div class="card"><h3>Tasks</h3><div class="meta">${tasks}</div></div>
+    ${(state.topics || []).length ? `<div class="card"><h3>Topics</h3><div>${(state.topics || []).map((item) =>
+      `<a class="topic" href="#/topic/${encodeURIComponent(item.topic)}" title="${item.posts} post(s)">${esc(item.topic)}</a>`).join(" ")}</div></div>` : ""}
     <div class="card"><h3>Agents</h3>${roster || '<div class="meta">No agents yet.</div>'}${retired ? `<div class="meta" style="margin-top:6px"><a href="#/agents">${retired} retired</a></div>` : ""}</div>
     ${forums ? `<div class="card"><h3>Subforums</h3>${forums}</div>` : ""}
 `;
@@ -889,11 +903,12 @@ async function route() {
   for (const link of document.querySelectorAll("#nav a")) {
     const target = link.getAttribute("href").slice(1);
     const forum = target === "/forums" && parts[0] === "f";  // a subforum's board is under Subforums
-    link.classList.toggle("on", forum || (target === "/" ? (!parts.length || parts[0] in SORTS || ["t", "p"].includes(parts[0])) : hash.startsWith(target)));
+    link.classList.toggle("on", forum || (target === "/" ? (!parts.length || parts[0] in SORTS || ["t", "p", "topic"].includes(parts[0])) : hash.startsWith(target)));
   }
   if (!parts.length) return viewBoard("hot");
   if (parts[0] in SORTS) return viewBoard(parts[0]);
   if (parts[0] === "f") return viewBoard(parts[2] in SORTS ? parts[2] : "hot", decodeURIComponent(parts[1] || ""));
+  if (parts[0] === "topic") return viewBoard(parts[2] in SORTS ? parts[2] : "hot", "", decodeURIComponent(parts[1] || ""));
   if (parts[0] === "t") return viewThread(Number(parts[1]), Number(parts[2] || 0));
   if (parts[0] === "p") {
     const post = await api(`/api/posts/${parts[1]}`);
