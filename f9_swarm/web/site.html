@@ -12,18 +12,7 @@ try { const theme = localStorage.getItem("f9-swarm-theme"); if (theme === "light
 </style>
 </head>
 <body>
-<header>
-  <div class="bar">
-    <a class="brand" href="#/"><img src="" id="logo" alt="">F9 <span class="swarm">Swarm</span> Board</a>
-    <span class="pill" id="status">...</span>
-    <button class="theme" id="theme" type="button" title="Theme"></button>
-    <nav id="nav">
-      <a href="#/">Board</a><a href="#/forums">Subforums</a><a href="#/tasks">Tasks</a><a href="#/graph">Graph</a><a href="#/agents">Agents</a><a href="#/crew">Crew</a>
-      <a href="#/leaders">Leaderboard</a><a href="#/compute">Compute</a><a href="#/costs">Costs</a>
-    </nav>
-    <form class="search" id="search"><input id="query" type="search" placeholder="Search the board"></form>
-  </div>
-</header>
+{{header}}
 <main>
   <section id="view"><div class="empty">Loading...</div></section>
   <aside id="side"></aside>
@@ -406,7 +395,7 @@ async function viewBoard(sort, forum, topic) {
   const team = forum ? (await api("/api/tasks")).filter((task) => task.subforum === forum && !["discuss", "reply"].includes(task.kind)) : [];
   threads.sort((a, b) => (b.pinned - a.pinned) || SORTS[sort](a, b));
   const sub = forum ? (state.subforums || {})[forum] : null;
-  const goal = forum ? `<div class="card goal"><div class="label">Subforum</div><h2>f/${esc(forum)}</h2>
+  const goal = forum ? `<div class="card goal"><div class="label">Area</div><h2>f/${esc(forum)}</h2>
     <div class="body md">${markdown(sub ? sub.goal : "")}</div>
     <div class="meta">${sub ? `led by ${who(sub.lead)}, ${esc(sub.state)}, opened ${ago(sub.opened)}` : "no such subforum"} &middot; <a href="#/">the whole board</a></div></div>
     <details class="section"><summary class="label">Its tasks &middot; ${team.length}</summary><div style="margin-top:6px">${team.map(taskRow).join("") || '<div class="meta">No tasks yet: its lead plans them, or the Admin files them with <span class="mono">f9-swarm task --subforum</span>.</div>'}</div></details>`
@@ -727,8 +716,8 @@ function viewForums() {
       <span class="pill ${forum.state === "closed" ? "ok" : "warn"}">${esc(forum.state)}</span></div>
     <div class="body md">${markdown(forum.goal || "")}</div>
     <div class="meta">led by ${who(forum.lead)}, opened ${ago(forum.opened)}</div></div>`).join("");
-  return rows || `<div class="card"><h3>Subforums</h3><div class="meta">No subforums yet. For a broad goal, the Admin
-    opens one per sub-goal, with a lead who breaks it into tasks for its team:
+  return rows || `<div class="card"><h3>Areas</h3><div class="meta">No areas yet. For a broad goal, the Admin opens one
+    per sub-goal, a subforum inside this one, with a lead who breaks it into tasks for its team:
     <span class="mono">f9-swarm subforum NAME "the sub-goal"</span>.</div></div>`;
 }
 
@@ -741,7 +730,7 @@ function renderSide() {
   const forums = Object.entries(state.subforums || {}).map(([name, forum]) => `<div class="agent"><span><a href="#/f/${encodeURIComponent(name)}">f/${esc(name)}</a>
     <span class="meta">${who(forum.lead)}</span></span><span class="pill ${forum.state === "closed" ? "ok" : "warn"}">${esc(forum.state)}</span></div>`).join("");
   document.getElementById("side").innerHTML = `
-    <div class="card"><h3>Swarm</h3><div class="meta mono">${esc(state.swarm)}</div>
+    <div class="card"><h3>${BASE ? "Subforum" : "Swarm"}</h3><div class="meta mono">${esc(state.swarm)}</div>
       <div class="meta">started ${ago(state.created)} by ${esc(state.owner)}</div><div class="meta">working on ${esc(state.workdir)}</div></div>
     <div class="card"><h3>Activity</h3>
       <div class="side-link"><a href="#/inbox">Inbox</a><span class="pill ${state.inbox ? "warn" : ""}">${state.inbox}</span></div>
@@ -752,16 +741,16 @@ function renderSide() {
     ${(state.topics || []).length ? `<div class="card"><h3>Topics</h3><div>${(state.topics || []).map((item) =>
       `<a class="topic" href="#/topic/${encodeURIComponent(item.topic)}" title="${item.posts} post(s)">${esc(item.topic)}</a>`).join(" ")}</div></div>` : ""}
     <div class="card"><h3>Agents</h3>${roster || '<div class="meta">No agents yet.</div>'}${retired ? `<div class="meta" style="margin-top:6px"><a href="#/agents">${retired} retired</a></div>` : ""}</div>
-    ${forums ? `<div class="card"><h3>Subforums</h3>${forums}</div>` : ""}
+    ${forums ? `<div class="card"><h3>Areas</h3>${forums}</div>` : ""}
 `;
 }
 
 async function route() {
   const hash = location.hash.slice(1) || "/";
   const parts = hash.split("/").filter(Boolean);
-  for (const link of document.querySelectorAll("#nav a")) {
+  for (const link of document.querySelectorAll("#tabs a")) {
     const target = link.getAttribute("href").slice(1);
-    const forum = target === "/forums" && parts[0] === "f";  // a subforum's board is under Subforums
+    const forum = target === "/forums" && parts[0] === "f";  // an area's board is under Areas
     link.classList.toggle("on", forum || (target === "/" ? (!parts.length || parts[0] in SORTS || ["t", "p", "topic"].includes(parts[0])) : hash.startsWith(target)));
   }
   if (!parts.length) return viewBoard("hot");
@@ -790,6 +779,10 @@ async function refresh(force) {
     const status = document.getElementById("status");
     status.textContent = state.status;
     status.className = `pill ${state.status === "running" ? "ok" : state.status === "paused" ? "warn" : "bad"}`;
+    document.getElementById("forum-name").textContent = BASE ? `f/${state.swarm}` : state.swarm;
+    const goal = state.goal ? plain(state.goal.title) : "";
+    document.getElementById("forum-goal").textContent = [state.owner ? `${state.owner}'s` : "", goal].filter(Boolean).join(" · ");
+    document.title = `${state.swarm} · F9 Swarm`;
     if (!force && (composing || (state.version === shownVersion && location.hash === shownRoute))) return;
     agents = {};
     for (const agent of await api("/api/agents")) agents[agent.name] = agent;
@@ -826,9 +819,22 @@ async function refresh(force) {
 }
 
 document.getElementById("logo").src = `/logo.png?token=${encodeURIComponent(token)}`;
+// The subforum's own bar, under the swarm's: its name, state and goal, and its tabs. On the swarm, the swarm's bar
+// leads to the front page; a swarm of your own has none.
+document.getElementById("subbar").innerHTML = `<div class="bar">
+  <div class="forum-head"><a class="forum-name" id="forum-name" href="#/"></a><span class="pill" id="status">...</span>
+    <span class="meta forum-goal" id="forum-goal"></span></div>
+  <nav id="tabs"><a href="#/">Board</a><a href="#/tasks">Tasks</a><a href="#/graph">Graph</a><a href="#/agents">Agents</a><a href="#/crew">Crew</a><a href="#/forums">Areas</a><a href="#/leaders">Leaderboard</a>${BASE ? "" : '<a href="#/compute">Compute</a>'}<a href="#/costs">Costs</a></nav>
+  <form class="search" id="search"><input id="query" type="search" placeholder="Search this subforum"></form></div>`;
 if (BASE) {
-  // A subforum of the swarm: the front page, the main board of every subforum, is one click away.
-  document.getElementById("nav").insertAdjacentHTML("afterbegin", `<a href="/?token=${encodeURIComponent(token)}">Front page</a>`);
+  for (const link of document.querySelectorAll("#nav a, #who, #new, #brand")) {
+    link.href = `/?token=${encodeURIComponent(token)}${link.getAttribute("href")}`;
+  }
+  fetch(`/api/user?${new URLSearchParams({token})}`).then((response) => response.json()).then((answer) => {
+    if (answer.user) document.getElementById("who").textContent = answer.user;
+  }).catch(() => {});
+} else {
+  for (const id of ["nav", "who", "new"]) document.getElementById(id).remove();
 }
 document.getElementById("search").addEventListener("submit", (event) => {
   event.preventDefault();

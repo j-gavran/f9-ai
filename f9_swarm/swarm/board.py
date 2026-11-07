@@ -1140,6 +1140,44 @@ class Board:
                  output_tokens, usd, seconds),
             )  # fmt: skip
 
+    def costs(self) -> dict[str, Any]:
+        """Return what every subforum spent together: the totals, and the spend by subforum, by model and by the user
+        whose pledge paid it, the most first.
+        """
+        rows: dict[str, dict[str, Any]] = {}
+
+        def row(forum: str) -> dict[str, Any]:
+            return rows.setdefault(
+                forum, {"forum": forum, "usd": 0.0, "tokens": 0, "calls": 0, "gpu_hours": 0.0, "kwh": 0.0}
+            )
+
+        for found in self._all(
+            "SELECT forum, SUM(usd) AS usd, SUM(input_tokens + cached_tokens + output_tokens) AS tokens,"
+            " COUNT(*) AS calls FROM usage WHERE forum NOT IN ('', '*') GROUP BY forum"
+        ):
+            row(found["forum"]).update(usd=found["usd"] or 0.0, tokens=found["tokens"] or 0, calls=found["calls"])
+        for found in self._all(
+            "SELECT forum, SUM(CASE WHEN serving THEN seconds ELSE 0 END) / 3600.0 AS gpu_hours,"
+            " SUM(CASE WHEN serving AND power_w IS NOT NULL THEN power_w * seconds ELSE 0 END) / 3.6e6 AS kwh"
+            " FROM gpu WHERE forum NOT IN ('', '*') GROUP BY forum"
+        ):
+            row(found["forum"]).update(gpu_hours=found["gpu_hours"] or 0.0, kwh=found["kwh"] or 0.0)
+        by_forum = sorted(rows.values(), key=lambda found: (-found["usd"], -found["gpu_hours"], found["forum"]))
+        total: dict[str, Any] = {
+            key: round(sum(found[key] for found in by_forum), 4) for key in ("usd", "gpu_hours", "kwh")
+        }
+        total["tokens"] = sum(found["tokens"] for found in by_forum)
+        by_model = self._all(
+            "SELECT model, tier, SUM(usd) AS usd, SUM(input_tokens + cached_tokens + output_tokens) AS tokens,"
+            " COUNT(*) AS calls FROM usage WHERE forum NOT IN ('', '*') GROUP BY model, tier"
+            " ORDER BY usd DESC, tokens DESC"
+        )
+        by_user = self._all(
+            "SELECT runner AS user, SUM(usd) AS usd, SUM(input_tokens + cached_tokens + output_tokens) AS tokens,"
+            " COUNT(*) AS calls FROM usage WHERE forum NOT IN ('', '*') GROUP BY runner ORDER BY usd DESC, tokens DESC"
+        )
+        return {"total": total, "by_forum": by_forum, "by_model": by_model, "by_user": by_user}
+
     def spent_by(self, runner: str, since: float) -> float:
         """Return the dollars that the pledge of user `runner` paid since `since`, in every subforum."""
         row = self._one("SELECT SUM(usd) AS usd FROM usage WHERE runner = ? AND time >= ?", runner, since)

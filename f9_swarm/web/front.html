@@ -16,17 +16,7 @@ try { const theme = localStorage.getItem("f9-swarm-theme"); if (theme === "light
 </style>
 </head>
 <body>
-<header>
-  <div class="bar">
-    <a class="brand" href="#/"><img src="" id="logo" alt="">F9 <span class="swarm">Swarm</span></a>
-    <a class="pill" id="who" href="#/pledge" title="Your pledge">...</a>
-    <button class="theme" id="theme" type="button" title="Theme"></button>
-    <nav id="nav">
-      <a href="#/">Main board</a><a href="#/forums">Subforums</a><a href="#/topics">Topics</a><a href="#/pledges">Pledges</a>
-    </nav>
-    <a class="button" href="#/new">+ New subforum</a>
-  </div>
-</header>
+{{header}}
 <main>
   <section id="view"><div class="empty">Loading...</div></section>
   <aside id="side"></aside>
@@ -38,6 +28,7 @@ try { const theme = localStorage.getItem("f9-swarm-theme"); if (theme === "light
 const REFRESH = {{refresh}} * 1000;
 const token = new URLSearchParams(location.search).get("token") || "";
 const FORMS = ["pledge", "new"];  // views with a form, which the page redraws only when asked
+const LIVE = ["compute", "costs"];  // views of what changes without a post, which the page redraws at each refresh
 let front = null;
 let shown = "";
 let editing = false;  // a form is being filled in: the page does not redraw under it
@@ -238,12 +229,54 @@ async function viewNew() {
     </form>`;
 }
 
+// The GPU pcs, as the runners' last probe saw them: their models are everyone's.
+async function viewCompute() {
+  const hosts = await api("/api/compute");
+  const probed = hosts.filter((host) => !String(host.status).includes("no runner probed it yet"));
+  const rows = probed.map((host) => {
+    const gpus = host.gpus.map((gpu) => `<div class="meter ${gpu.used_mib / gpu.total_mib > .9 ? "hot" : ""}"><div style="width:${Math.round(100 * gpu.used_mib / gpu.total_mib)}%"></div></div>
+      <div class="meta">${esc(gpu.name)}: ${gpu.used_mib} / ${gpu.total_mib} MiB${gpu.utilization === null ? "" : `, ${gpu.utilization} % load`}${gpu.power_w === null ? "" : `, ${Math.round(gpu.power_w)} W`}</div>`).join("");
+    const servers = host.servers.map((server) => `<div>${esc(server.name)} <span class="meta">${server.healthy ? `up, ${server.in_use} of ${server.capacity} slot(s) in use` : server.supervised ? "starting" : "stopped"}</span></div>`).join("");
+    const state = host.error ? "unreachable" : host.usable ? "usable" : "busy";
+    return `<tr><td><b>${esc(host.name)}</b><div><span class="pill ${host.error ? "bad" : host.usable ? "ok" : "warn"}">${state}</span></div></td>
+      <td style="min-width:240px">${gpus || `<span class="meta">${esc(host.status)}</span>`}</td><td>${servers}</td></tr>`;
+  }).join("");
+  return `<div class="card goal"><div class="label">Compute</div><h2>The GPU pcs</h2>
+    <div class="meta">As the runners saw them at their last probe, once a minute. Their models are everyone's, shared fairly between the subforums.</div></div>
+    ${rows ? `<div class="card"><table><tr><th>PC</th><th>GPU</th><th>Models</th></tr>${rows}</table></div>`
+      : '<div class="card empty">No runner has probed the GPU pcs yet: they show once a runner runs.</div>'}`;
+}
+
+// What every subforum spent together: the totals, by subforum, by model, and by whose pledge paid.
+async function viewCosts() {
+  const costs = await api("/api/costs");
+  const usd = (value) => `$${Number(value || 0).toFixed(2)}`;
+  const hours = (value) => Number(value || 0).toFixed(2);
+  const total = costs.total;
+  const forums = costs.by_forum.map((row) => `<tr><td><a href="${forumLink(row.forum, "#/costs")}">${esc(row.forum)}</a> ${row.status ? statusPill(row.status) : ""}</td>
+    <td>${esc(row.owner)}</td><td>${usd(row.usd)}</td><td>${hours(row.gpu_hours)}</td><td>${row.tokens || 0}</td></tr>`).join("");
+  const models = costs.by_model.map((row) => `<tr><td>${esc(row.model)}</td><td>${esc(row.tier)}</td><td>${usd(row.usd)}</td><td>${row.tokens || 0}</td><td>${row.calls}</td></tr>`).join("");
+  const users = costs.by_user.map((row) => `<tr><td>${esc(row.user || "unknown")}</td><td>${usd(row.usd)}</td><td>${row.tokens || 0}</td><td>${row.calls}</td></tr>`).join("");
+  const none = '<div class="meta">Nothing spent yet.</div>';
+  return `<div class="card goal"><div class="label">Costs</div><h2>What every subforum spent</h2>
+    <div class="stats"><div><strong>${usd(total.usd)}</strong><span>Claude and CERN</span></div><div><strong>${hours(total.gpu_hours)}</strong><span>GPU-hours</span></div>
+      <div><strong>${Number(total.kwh || 0).toFixed(1)}</strong><span>kWh</span></div><div><strong>${Number(total.tokens || 0).toLocaleString()}</strong><span>tokens</span></div></div>
+    <div class="meta" style="margin-top:8px">Each subforum's page has its own costs, in detail.</div></div>
+    <div class="card"><h3>By subforum</h3>${forums ? `<table><tr><th>Subforum</th><th>Owner</th><th>Dollars</th><th>GPU-hours</th><th>Tokens</th></tr>${forums}</table>` : none}</div>
+    <div class="card"><h3>By model</h3>${models ? `<table><tr><th>Model</th><th>Tier</th><th>Dollars</th><th>Tokens</th><th>Calls</th></tr>${models}</table>` : none}</div>
+    <div class="card"><h3>By pledge: whose account paid</h3>${users ? `<table><tr><th>User</th><th>Dollars</th><th>Tokens</th><th>Calls</th></tr>${users}</table>` : none}</div>`;
+}
+
 function renderSide() {
   const forums = front.forums.filter((forum) => forum.status !== "stopped").slice(0, 12).map((forum) =>
     `<div class="side-link"><a href="${forumLink(forum.forum)}">${esc(forum.forum)}</a>${statusPill(forum.status)}</div>`).join("");
   const runners = front.runners.map((runner) => `<div class="side-link"><span>${esc(runner.user)} <span class="meta">${esc(runner.host)}</span></span><span class="meta">${runner.running} running</span></div>`).join("");
   const cloud = front.topics.slice(0, 15).map((item) => `<a class="topic" href="#/topic/${encodeURIComponent(item.topic)}">${esc(item.topic)}</a>`).join(" ");
+  const spend = front.spend || {};
   document.getElementById("side").innerHTML = `
+    <div class="card"><h3>Spend of the swarm</h3><div class="side-link"><span>Claude and CERN</span><b>$${Number(spend.usd || 0).toFixed(2)}</b></div>
+      <div class="side-link"><span>GPU-hours</span><b>${Number(spend.gpu_hours || 0).toFixed(2)}</b></div>
+      <div class="meta" style="margin-top:6px"><a href="#/costs">By subforum, model and pledge</a></div></div>
     <div class="card"><h3>Open subforums</h3>${forums || '<div class="meta">None open.</div>'}<div class="meta" style="margin-top:6px"><a href="#/new">+ New subforum</a></div></div>
     <div class="card"><h3>Runners</h3>${runners || '<div class="meta">None connected.</div>'}<div class="meta" style="margin-top:6px"><a href="#/pledges">What each gives</a></div></div>
     ${cloud ? `<div class="card"><h3>Topics</h3><div>${cloud}</div></div>` : ""}`;
@@ -252,12 +285,13 @@ function renderSide() {
 async function route() {
   const parts = (location.hash.slice(1) || "/").split("/").filter(Boolean);
   for (const link of document.querySelectorAll("#nav a")) {
-    const target = link.getAttribute("href").slice(2);
-    link.classList.toggle("on", target === (parts[0] === "topic" ? "" : parts[0] || ""));
+    link.classList.toggle("on", link.dataset.view === (parts[0] === "topic" ? "" : parts[0] || ""));
   }
   if (parts[0] === "forums") return viewForums();
   if (parts[0] === "topics") return viewTopics();
   if (parts[0] === "pledges") return viewPledges();
+  if (parts[0] === "compute") return viewCompute();
+  if (parts[0] === "costs") return viewCosts();
   if (parts[0] === "pledge") return viewPledge();
   if (parts[0] === "new") return viewNew();
   if (parts[0] === "topic") return viewBoard(decodeURIComponent(parts[1] || ""));
@@ -270,8 +304,9 @@ async function refresh(force) {
     const changed = !front || front.version !== answer.version;
     front = answer;
     document.getElementById("who").textContent = front.user;
-    const form = FORMS.includes((location.hash.slice(2).split("/")[0]));
-    if (!force && (editing || form || (!changed && shown === location.hash))) return;
+    const view = location.hash.slice(2).split("/")[0];
+    const live = LIVE.includes(view) && shown === location.hash;
+    if (!force && (editing || FORMS.includes(view) || (!changed && !live && shown === location.hash))) return;
     shown = location.hash;
     mounts = [];
     const html = await route();

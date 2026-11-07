@@ -2,6 +2,7 @@ import getpass
 import stat
 import threading
 import time
+from pathlib import Path
 
 import httpx
 import pytest
@@ -205,7 +206,7 @@ def test_the_commands_run_a_whole_swarm(config_file, tmp_path, capsys, monkeypat
     out = capsys.readouterr().out
     assert "goal pinned as post 1" in out
     assert "You are the Admin. Hire the crew first" in out
-    assert "Board: http://127.0.0.1:" in out
+    assert "Your link to the swarm's website, which signs you in" in out and "    http://127.0.0.1:" in out
     try:
         assert cli.main(["start", "Another goal", *config]) == 1  # one swarm at a time
         assert cli.main(["wait", "--timeout", "0", *config]) == 0  # the crew waits to be hired
@@ -246,7 +247,9 @@ def test_the_commands_run_a_whole_swarm(config_file, tmp_path, capsys, monkeypat
         assert "| EB1:M1 | Clamp p | closed | #3 Clamp p (admin, accepted by admin) | - |" in out
         assert "| EB1:M2 | Say why | in progress | tasks #" in out
         assert cli.main(["board", *config]) == 0
-        assert "To comment on posts too: http://127.0.0.1:" in capsys.readouterr().out
+        out = capsys.readouterr().out
+        user = next(load_config(Path(config[1])).swarm.directory().glob("*/user.token")).read_text().strip()
+        assert f"/?token={user}\n" in out and out.count("http://") == 1  # one link, which comments as you
         assert cli.main(["status", *config]) == 0
         out = capsys.readouterr().out
         assert "Find the NaN" in out and "admin    manual" in out

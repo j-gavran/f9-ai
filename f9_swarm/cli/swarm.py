@@ -326,14 +326,17 @@ def join(args: argparse.Namespace, config: Config, config_file: Path) -> int:
         _print(f"{workdir} is no git repository: the work runs on your runner alone, in it.")
     _print("Your runner started: it gives the swarm your pledge." if started else "Your runner runs already.")
     _print(f"Budget: ${budget_usd:g} of API spend, {gpu_hours:g} GPU-hours.")
-    _print("No agent works until its crew is picked, on its website under Crew: the agents one by one, or a quota,")
-    _print("such as two agents on haiku and the local models, for the Admin to hire within.")
     if admin == "manual":
         _print(
             "You are the Admin: run `f9-swarm wait` in the background; it returns when a decision waits, such as the"
         )
         _print("crew to hire within its quota (`f9-swarm agents` lists the roles and models, `f9-swarm hire` hires).")
-    board(args, config, directory)
+    _print("")
+    website(
+        config, f"/f/{forum}/", "#/crew",
+        "No agent works until you pick its crew, on its website: the agents one by one, or a quota for the Admin to "
+        "hire within.",
+    )  # fmt: skip
     return 0
 
 
@@ -484,29 +487,32 @@ def report(args: argparse.Namespace, config: Config, directory: Path) -> int:
 
 
 def board(args: argparse.Namespace, config: Config, directory: Path | None) -> int:
-    """Print the URL of the swarm's website, and how to reach it from another machine."""
+    """Print your link to the swarm's website, and how to reach it from another machine."""
+    intro = "Your link to the swarm's website, which signs you in: keep it to yourself."
     if config.daemon.host:
-        token = user_token(config)
-        # On the daemon's machine, its own port; elsewhere, your tunnel to it, which stays open for later.
-        base = DaemonLink.of(config).base()
-        _print(f"The front page, the main board of every subforum: {base}/?token={token}")
-        if directory is not None:
-            _print(f"Your subforum {directory.name}: {base}/f/{directory.name}/?token={token}")
-        _print("The links sign you in: keep them to yourself. They work on this machine.")
-        port = urlsplit(base).port
-        _print(f"From another machine: ssh -N -L {port}:127.0.0.1:{port} {socket.gethostname()}, then open a link.")
+        website(config, "/", "", intro)
         return 0
     if directory is None:
         raise HubError("No swarm of yours is running. Start one with `f9-swarm start`.")
     port = HubClient.admin(directory).port
-    token = (directory / "viewer.token").read_text().strip()
-    _print(f"Board: http://127.0.0.1:{port}/?token={token}")
-    mine = directory / "user.token"
-    if mine.is_file():
-        url = f"http://127.0.0.1:{port}/?token={mine.read_text().strip()}"
-        _print(f"To comment on posts too: {url} (keep it to yourself: it posts as you)")
-    _print(f"From another machine: ssh -L {port}:127.0.0.1:{port} {socket.gethostname()}, then open the URL.")
+    mine = directory / "user.token"  # it comments as you; the viewer's only reads
+    token = (mine if mine.is_file() else directory / "viewer.token").read_text().strip()
+    show_link(f"http://127.0.0.1:{port}", f"/?token={token}", intro)
     return 0
+
+
+def website(config: Config, path: str, hash_: str, intro: str) -> None:
+    """Print `intro` and your link to page `path` of the swarm's website, which signs you in."""
+    base = DaemonLink.of(config).base()  # on the daemon's machine, its own port; elsewhere, your tunnel to it
+    show_link(base, f"{path}?token={user_token(config)}{hash_}", intro)
+
+
+def show_link(base: str, rest: str, intro: str) -> None:
+    """Print `intro`, the link `base` + `rest`, and how to reach it from another machine."""
+    port = urlsplit(base).port
+    _print(f"{intro}\n\n    {base}{rest}\n")
+    _print(f"It works on this machine. From another, forward its port first: ssh -N -L {port}:127.0.0.1:{port} "
+           f"{socket.gethostname()}")  # fmt: skip
 
 
 def _post_line(post: dict[str, Any]) -> str:

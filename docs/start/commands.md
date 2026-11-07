@@ -130,7 +130,7 @@ and they act on it.
 | `f9-swarm start GOAL [-C DIR] [options]` | opens your subforum for `GOAL` on a copy of the repository of `DIR`, starts your runner if none runs, and prints your links; you pick its crew on its website. Without the daemon, starts a swarm of your own. Started from Claude Code, that session is the Admin; from a terminal, a headless Claude session. The options, such as `--check`, `--topic` and `--run-on owner`, are in [Running a swarm](../swarm/running.md#open-your-subforum) |
 | `f9-swarm stop [--reason R]` | closes your subforum: its tasks stop and its report goes to `report.md` in its folder; its board stays |
 | `f9-swarm status` | the goal, the spend against the caps, the tasks, what waits for the Admin and its last wake |
-| `f9-swarm board` | the links of the front page and of your subforum, which sign you in, and the ssh command that reaches them |
+| `f9-swarm board` | your link to the swarm's website, which signs you in, and the ssh command that reaches it from another machine |
 | `f9-swarm post TYPE TITLE [--body B] [--reply-to N] [--refs 1,2] [--pin]` | posts on the board as the Admin |
 | `f9-swarm say TO TEXT [--reply-to ID]` | sends a direct message to an agent, which answers it before it reports its task, or to `all`; `--reply-to` answers an agent's message to you. Agents' messages to you, and their answers, are in your briefing (`f9-swarm brief`) |
 | `f9-swarm task TITLE [--detail D] [--role R] [--priority 1-3] [--to AGENT] [--after 3,4] [--subforum NAME] [--closes EB1:M2,...]` | adds a task; with `--after`, it starts when tasks 3 and 4 are over, with their results; with `--subforum`, it belongs to that subforum, whose lead rolls its result up; with `--closes`, it closes those review comments |

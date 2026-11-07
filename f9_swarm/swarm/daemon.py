@@ -33,7 +33,7 @@ from urllib.parse import parse_qs, urlsplit
 import yaml
 
 from f9_swarm.agents.claude import ClaudeModel
-from f9_swarm.compute.hosts import LocalModel
+from f9_swarm.compute.hosts import LocalModel, host_report
 from f9_swarm.config import Config, config_path, load_config
 from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm import forums as folders
@@ -80,6 +80,7 @@ class Swarm:
         self.board = Board(self.directory / "board.db", limits.title_chars, limits.body_chars, limits.admin_body_chars)
         (self.directory / "board.db").chmod(0o600)
         self.pool = Pool(config.models, self.board, self.settings.poll_seconds)
+        self.hosts = [host for host in config.make_hosts() if host.name not in config.swarm.skip_hosts]
         self.hubs: dict[str, Hub] = {}  # the open subforums
         self._views: dict[str, Hub] = {}  # the hubs that show a closed subforum on the website, and run nothing
         self._lock = threading.RLock()
@@ -268,10 +269,24 @@ class Swarm:
             front = {
                 "forums": self.forums_of(), "posts": posts, "topics": self.board.topics(30, everywhere=True),
                 "runners": self.pool.listing(), "pledges": self.board.pledges(), "supply": self.pool.supply(),
+                "spend": self.board.costs()["total"],
                 "version": version, "refresh": self.config.swarm.refresh,
             }  # fmt: skip
             self._front = cached = (time.time(), version, front)
         return {**cached[2], "user": user}
+
+    def compute(self) -> list[dict[str, Any]]:
+        """Return the GPU pcs, as the runners saw them at their latest probe, for the front page."""
+        return host_report(self.hosts, self.pool.states(self.hosts))
+
+    def costs(self) -> dict[str, Any]:
+        """Return what every subforum spent together, for the front page, with the owner and state of each."""
+        found = self.board.costs()
+        known = {forum["forum"]: forum for forum in self.forums_of()}
+        for row in found["by_forum"]:
+            forum = known.get(row["forum"], {})
+            row.update(owner=forum.get("owner") or "", status=forum.get("status") or "")
+        return found
 
     # The pledges.
 
@@ -478,6 +493,17 @@ class DaemonHandler(BaseHTTPRequestHandler):
             if parts == ["api", "pledge"]:
                 user = swarm.user(token)
                 self._json(200, swarm.set_pledge(user, data) if method == "POST" else swarm.pledge(user))
+                return
+            if parts == ["api", "user"]:
+                self._json(200, {"user": swarm.user(token)})
+                return
+            if parts == ["api", "compute"]:
+                swarm.user(token)
+                self._json(200, swarm.compute())
+                return
+            if parts == ["api", "costs"]:
+                swarm.user(token)
+                self._json(200, swarm.costs())
                 return
             if parts == ["api", "new"]:
                 self._json(200, swarm.options(swarm.user(token)))

@@ -258,6 +258,15 @@ def test_the_front_page_is_the_main_board_of_every_subforum(swarm, runner, tmp_p
     assert "io" in {item["topic"] for item in front["topics"]}
     page = httpx.get(f"{url}/")
     assert page.status_code == 200 and "{{style}}" not in page.text and "/api/front" in page.text
+    assert "{{header}}" not in page.text and 'id="subbar"' in page.text and 'data-view="compute"' in page.text
+    inside = httpx.get(f"{url}/f/{first}/").text  # a subforum has the same bar, and its own under it
+    assert 'data-view="compute"' in inside and '<nav id="tabs">' in inside and "Areas</a>" in inside
+    assert httpx.get(f"{url}/api/user", params={"token": runner.token}).json() == {"user": ME}
+    hosts = httpx.get(f"{url}/api/compute", params={"token": runner.token}).json()
+    assert [host["name"] for host in hosts] == ["a", "b"] and all(
+        "no runner probed it yet" in host["status"] for host in hosts
+    )
+    assert httpx.get(f"{url}/api/compute", params={"token": "nope"}).status_code == 403
 
 
 def test_a_closed_subforum_keeps_its_board(swarm, runner, tmp_path):
@@ -292,11 +301,15 @@ def test_the_commands_open_a_subforum_act_in_it_and_close_it(swarm, tmp_path, ca
     forum = forums.current(config)
     assert forum is not None and forum.startswith(f"{ME}-find-the-nan-")
     assert f"Subforum {forum} opened on the swarm" in out and "Your runner started" in out
-    assert f"/f/{forum}/?token=" in out and "The front page, the main board of every subforum" in out
-    assert "No agent works until its crew is picked, on its website under Crew" in out
+    assert "No agent works until you pick its crew, on its website" in out
+    assert f"/f/{forum}/?token=" in out and out.count("http://") == 1 and "#/crew\n" in out  # one link: its crew
     assert (daemon.forums / forum / "repo" / ".git").is_dir()
     assert not daemon.hubs[forum].crew.offers()  # no crew until its owner picks one, whatever the config's file
     assert daemon.board.scope(forum).get("owner") == ME
+    assert cli.main(["board", *options]) == 0
+    out = capsys.readouterr().out
+    assert out.count("http://") == 1 and "/?token=" in out and "/f/" not in out  # the front page alone
+    assert "From another, forward its port first: ssh -N -L" in out
     assert cli.main(["post", "guidance", "Start with the loss", *options]) == 0
     assert cli.main(["status", *options]) == 0
     assert f"swarm    {forum}, running" in capsys.readouterr().out
@@ -594,3 +607,41 @@ def test_a_subforum_opens_from_the_website_its_folder_made_by_your_runner(swarm,
     assert idle.results["j1"][0] == "fail" and not half.exists() and not idle.making  # nor does one half made
     theirs = httpx.post(f"{url}/api/forums", params={"token": daemon.board.user_token("bob")}, json=data, timeout=60)
     assert "Your runner does not run" in theirs.json()["error"]
+
+
+def test_the_front_page_has_the_costs_of_every_subforum(swarm, tmp_path):
+    daemon, config, url = swarm
+    token = sign_in(daemon)
+    mine = join(daemon, config, token, repository(tmp_path / "a"), goal="Find the NaN")
+    theirs = join(
+        daemon, config, daemon.board.user_token("bob"), repository(tmp_path / "b"), goal="Speed up the loader"
+    )
+    daemon.board.scope(mine).record_usage("worker-1", "claude", "claude", input_tokens=1000, usd=1.5, runner=ME)
+    daemon.board.scope(theirs).record_usage("worker-1", "claude", "claude", output_tokens=500, usd=0.5, runner="bob")
+    daemon.board.scope(theirs).record_usage("worker-2", "m", "local", output_tokens=200, runner=ME)
+    daemon.board.scope(theirs).record_gpu("m", 7200, True, None, 100.0)
+    costs = httpx.get(f"{url}/api/costs", params={"token": token}).json()
+    assert costs["total"] == {"usd": 2.0, "gpu_hours": 2.0, "kwh": 0.2, "tokens": 1700}
+    assert [(row["forum"], row["owner"], row["usd"]) for row in costs["by_forum"]] == [
+        (mine, ME, 1.5),
+        (theirs, "bob", 0.5),
+    ]
+    assert costs["by_forum"][1]["gpu_hours"] == 2.0 and costs["by_forum"][0]["status"] == "running"
+    assert [(row["model"], row["usd"]) for row in costs["by_model"]] == [("claude", 2.0), ("m", 0.0)]
+    assert [(row["user"], row["usd"]) for row in costs["by_user"]] == [(ME, 1.5), ("bob", 0.5)]
+    daemon._front = None
+    assert httpx.get(f"{url}/api/front", params={"token": token}).json()["spend"] == costs["total"]
+    assert httpx.get(f"{url}/api/costs", params={"token": "nope"}).status_code == 403
+
+
+def test_a_subforum_is_named_after_the_first_words_of_its_goal():
+    def name(goal):
+        return forums.forum_id("jang", goal).rsplit("-", 1)[0]
+
+    assert (
+        name("Fix add in calc.py so that it adds") == "jang-fix-add-in-calc-py"
+    )  # cut at a word, no filler at the end
+    assert name("Find why the loss turns NaN after epoch 3") == "jang-find-why-the-loss-turns"
+    assert name("Supercalifragilisticexpialidocious fix") == "jang-supercalifragilisticexpi"
+    assert name("!!!") == "jang-goal"
+    assert all(daemon_module.FORUM.fullmatch(forums.forum_id("jang", goal)) for goal in ("Fix the NaN", "x", "Ä ö"))
