@@ -16,7 +16,7 @@ def test_repo_config_loads():
     served = {}
     for host in config.make_hosts():
         served[host.name] = list(host.servers)
-    big = ["qwen-27b", "gemma-31b", "gemma-26b", "nanbeige-33b"]  # one at a time, each takes most of a 24 GB GPU
+    big = ["qwen-27b", "gemma-31b", "gemma-26b", "nanbeige-33b", "glm-4.7-flash", "nemotron-74b"]  # one at a time
     assert served == {
         "pc10": ["qwen-9b"], "pc11": ["qwen-9b"], "pc12": big, "pc13": big, "pc14": big, "pc16": big, "pc17": big,
         "pc18": big,

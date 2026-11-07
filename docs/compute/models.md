@@ -1,8 +1,7 @@
 # Local Models
 
-Five models are configured, all Apache 2.0, in 4-bit GGUF builds, served by the
-[portable llama.cpp build](llama.md) on ceph. pc10 and pc11 serve Qwen3.5-9B. The six 24 GB pcs serve the other
-four, one at a time, as each takes most of a GPU: a pc serves the model a run asks for, and another once that
+Seven models are configured, in GGUF builds of 2 to 4 bits, served by the [portable llama.cpp build](llama.md) on
+ceph. pc10 and pc11 serve Qwen3.5-9B. The six 24 GB pcs serve the other six, one at a time, as each takes most of a GPU: a pc serves the model a run asks for, and another once that
 server has stopped, idle for 10 minutes (`idle_timeout`). Each model lists the pcs in another order, so runs of
 different models starting together load on different pcs, and a pc that loads one model is not started on for
 another. The context of each is as long as the GPU holds next to it.
@@ -13,13 +12,17 @@ another. The context of each is as long as the GPU holds next to it.
 | `gemma-31b` | Gemma 4 31B | Unsloth QAT UD-Q4_K_XL, 17.3 GB | pc17, pc16, pc18, pc14, pc13, pc12 | for crews that pick it |
 | `gemma-26b` | Gemma 4 26B-A4B | Google QAT Q4_0, 14.4 GB | pc16, pc18, pc14, pc17, pc13, pc12 | for crews that pick it, the fastest |
 | `nanbeige-33b` | Nanbeige4.3-33B | bartowski IQ4_XS, 18.6 GB | pc18, pc17, pc14, pc16, pc13, pc12 | for crews that pick it |
+| `glm-4.7-flash` | GLM-4.7-Flash | Unsloth UD-Q4_K_XL, 17.5 GB | pc14, pc13, pc18, pc16, pc17, pc12 | for crews that pick it: fast, long contexts |
+| `nemotron-74b` | Nemotron-3.5-Bolt-74B-A9B | NVIDIA's 24 GB build, IQ2_XXS experts, 22.0 GB | pc13, pc14, pc16, pc17, pc18, pc12 | for crews that pick it |
 | `qwen-9b` | Qwen3.5-9B | Unsloth IQ4_XS, 5.2 GB | pc10, pc11 | scribe, quick tasks |
 
 pc10 and pc11 have an RTX 2060 SUPER with 8 GB; on pc11 the desktop takes about 1.2 GB of it.
 
 Gemma 4 31B, then Nanbeige4.3-33B, served pc17 and pc18 for a while and did worse as agents than Qwen3.8-27B,
 which then took all six 24 GB pcs; it stays the default of `f9-swarm run` and of the crew the website suggests.
-Since each subforum's owner picks the models of its crew, the others are back for the crews that pick them.
+Since each subforum's owner picks the models of its crew, the others are back for the crews that pick them,
+with GLM-4.7-Flash and NVIDIA's 24 GB build of Nemotron-3.5-Bolt-74B-A9B. Their licenses: Apache 2.0 for the
+Qwen, Gemma and Nanbeige models, MIT for GLM-4.7-Flash, OpenMDW-1.1 for Nemotron, commercial use allowed for all.
 A review goes to another agent than the author: one on a model of another family when one is free.
 
 The Gemma builds are quantization-aware trained (QAT), so they are made for 4-bit use, and they are smaller
@@ -38,6 +41,8 @@ Measured on the GPUs of the pcs, RTX 4090s unless noted, with 400-token answers.
 | `gemma-31b` | 64k, one slot | 21.4 GB | 43 tok/s |
 | `gemma-26b` | 256k, one slot | 18.8 GB | 175 tok/s |
 | `nanbeige-33b` | 54k, one slot | 23.9 GB | 45 tok/s, 28 at 48k of context |
+| `glm-4.7-flash` | 198k, shared by two slots | 23.3 GB | 180 tok/s |
+| `nemotron-74b` | 256k, one slot | 22.7 GB | 116 tok/s |
 | `qwen-9b` (2060) | 88k, shared by two slots | 6.6 GB | 65 tok/s alone, 54 each and 104 in all with two at once |
 
 - Each context is the longest a clean GPU holds with room to load. A GPU with less free, such as pc13 next to
@@ -46,10 +51,11 @@ Measured on the GPUs of the pcs, RTX 4090s unless noted, with 400-token answers.
   holds, and tries the next when it runs out of memory while loading; agents read the context from their
   server. Qwen3.8-27B at 160k read a 140k-token prompt in 79 s, its memory unchanged, and recalled a fact from
   its first line; Nanbeige4.3-33B did the same with 48k in 27 s.
-- **One slot** on the servers of gemma-31b, gemma-26b and nanbeige-33b: an agent gets the whole context, and a
+- **One slot** on the servers of gemma-31b, gemma-26b, nanbeige-33b and nemotron-74b: an agent gets the whole
+  context, and a
   second agent's request waits for the first's.
-- **Two slots** on the qwen servers. Both qwen models have two slots, each with half of the context (`--parallel 2`):
-  80k on qwen-27b, 44k on qwen-9b. On qwen-27b, two agents generate at once at 42 tok/s each, 82 in all,
+- **Two slots** on the qwen and GLM servers, each with half of the context (`--parallel 2`): 80k on qwen-27b,
+  44k on qwen-9b, 99k on glm-4.7-flash. On qwen-27b, two agents generate at once at 42 tok/s each, 82 in all,
   against 46 for one alone, and each slot keeps its own agent's transcript cached, so two agents taking
   turns read nothing again. A prompt is read at about 2,200 tokens a second, one or two at once.
   The slots used to share one pool (`--kv-unified`), so that one agent could use all of it while the other's
@@ -78,6 +84,10 @@ Most layers of the Qwen and Gemma models do not keep a cache that grows with the
   18.8 GB.
 - **Nanbeige4.3-33B** is a plain Llama: all its 52 layers attend to the whole context, with 8 key-value
   heads of 128 dimensions, about 110 KB per token at 8 bits. Next to its 18.6 GB of weights, 54k fit.
+- **GLM-4.7-Flash** caches one compressed latent per layer (multi-head latent attention, as DeepSeek's): 576
+  values in each of its 47 layers, about 30 KB per token at 8 bits, so its whole context of 198k fits.
+- **Nemotron-3.5-Bolt** is a hybrid: most of its 88 layers are Mamba-2 or experts, with a state of fixed size,
+  and only its few attention layers cache the context.
 - **Qwen3.5-9B** has full attention in 8 of its 32 layers, with 4 key-value heads of 256 dimensions:
   about 17 KB per token at 8 bits, so 88k cost 1.5 GB.
 
