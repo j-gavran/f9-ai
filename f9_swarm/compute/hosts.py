@@ -22,6 +22,7 @@ from f9_swarm.log import logger
 REMOTE_SCRIPT = Path(remote.__file__).read_bytes()  # sent to the hosts over ssh
 SSH_TIMEOUT = 30.0  # seconds for one ssh command
 PROBE_EVERY = 15.0  # seconds between checks that a starting server is still alive
+YIELD_IDLE = 120.0  # seconds idle before a server stops on another model's only pc, when its own model has others
 KINDS = ("chat", "embedding")
 
 # Ranks of a host for one model, best first.
@@ -610,7 +611,7 @@ class Server:
             "port": self.model.port,
             "command": self.model.command(config.binary),
             "env": config.env,
-            "idle_timeout": config.idle_timeout,
+            "idle_timeout": min(config.idle_timeout, YIELD_IDLE) if self.yields() else config.idle_timeout,
             "poll_interval": config.poll_interval,
             "yield_to_others": config.yield_to_others,
             "others_max_mib": config.others_max_mib,
@@ -620,6 +621,14 @@ class Server:
             else [],
             "paths": [self.model.binary or config.binary, self.model.file],
         }
+
+    def yields(self) -> bool:
+        """Return whether the server holds another model's only pc, such as Maya's pc12, while its own model may run
+        on other pcs: it gives the pc up soon when idle, or that model would wait as long as it is used now and then.
+        """
+        return len(self.model.hosts) > 1 and any(
+            other.hosts == [self.host.name] for other in self.host.models if other.name != self.model.name
+        )
 
     @property
     def root(self) -> str:
