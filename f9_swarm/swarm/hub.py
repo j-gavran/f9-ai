@@ -1216,7 +1216,7 @@ class Hub:
             self.board.record_gpu(host.name, seconds, serving, utilization, power)
 
     def meter_tasks(self, seconds: float) -> None:
-        """Record the GPU time of the subforum's tasks on local models, since the servers are everyone's: a task
+        """Record the GPU time of the subforum's tasks on local models, since every subforum shares the servers: a task
         that holds one of a server's slots for `seconds` takes that share of its GPU.
         """
         for task in self.board.tasks("working"):

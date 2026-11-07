@@ -380,7 +380,7 @@ def test_a_pledge_names_claude_and_cern_models_of_the_config(config_file):
     assert check_pledge(models, {"claude": "5"}, "2") == ({"claude": 5}, 2.0)
     assert check_pledge(models, {"claude": 0}, None) == ({}, 0.0)  # none of it: the GPU pcs alone
     for pledge, daily, why in (
-        ({"m": 1}, 0, "everyone's"), ({"nope": 1}, 0, "not a model"), ({"claude": MAX_PLEDGE + 1}, 0, "0 to 20"),
+        ({"m": 1}, 0, "F9 pledges"), ({"nope": 1}, 0, "not a model"), ({"claude": MAX_PLEDGE + 1}, 0, "0 to 20"),
         ({"claude": -1}, 0, "0 to 20"), ({"claude": True}, 0, "number of agents"), ({"claude": 5}, -1, "for none"),
         ({"claude": 5}, "lots", "number of dollars"), ([], 0, "maps each model"),
         ({"claude": 4}, 0, "at least 5 agents at once in all, not 4"),
@@ -407,13 +407,14 @@ def test_a_runner_gives_the_pledge_its_user_sets_and_a_change_counts_at_once(swa
     assert few.status_code == 400 and "at least 5 agents at once in all" in few.json()["error"]
     assert daemon.board.pledge_of(ME)["daily_usd"] == 3.0
     refused = httpx.post(f"{url}/api/pledge", params={"token": runner.token}, json={"models": {"m": 2}})
-    assert refused.status_code == 400 and "everyone's" in refused.json()["error"]
+    assert refused.status_code == 400 and "F9 pledges" in refused.json()["error"]
     assert daemon.board.pledge_of(ME)["models"] == {"claude": 6}
     assert httpx.get(f"{url}/api/pledge", params={"token": "nope"}).status_code == 403
     daemon.board.set_pledge("bob", {"claude": 4}, 0.0)
     supply = httpx.get(f"{url}/api/front", params={"token": runner.token}).json()["supply"]
     assert supply["claude"] == {"backend": "claude", "agents": 10, "users": ["bob", ME], "online": 6}
-    assert supply["m"]["everyone"] and "small" in supply
+    assert supply["m"]["users"] == ["F9"] and supply["m"]["hosts"] == ["a", "b"] and "small" in supply
+    assert supply["m"]["agents"] == 2  # one slot on each of its two pcs
 
 
 def test_login_asks_what_you_pledge_and_starts_your_runner(swarm, capsys, monkeypatch):
@@ -530,9 +531,9 @@ def test_a_subforum_has_no_crew_until_its_owner_picks_one_on_its_website(swarm, 
     assert shown["settings"] is None and shown["editable"] and shown["offers"] == [] and shown["admin"] is None
     assert shown["suggested"]["models"] == ["local", {"model": "claude", "agents": 2}]
     assert [model["name"] for model in shown["models"]] == ["m", "small", "claude"]
-    assert (
-        shown["models"][2]["efforts"] == ["low", "medium", "high", "xhigh", "max"] and shown["supply"]["m"]["everyone"]
-    )
+    assert shown["models"][2]["efforts"] == ["low", "medium", "high", "xhigh", "max"] and shown["supply"]["m"][
+        "users"
+    ] == ["F9"]
     assert [role["name"] for role in shown["roles"]] == ["worker", "reviewer", "scribe"]
     assert httpx.get(f"{url}/f/{forum}/api/state", params={"token": token}).json()["crew_set"] is False
     assert not [item for item in hub.board.inbox("admin") if item["kind"] == "crew"]  # nothing to hire within yet

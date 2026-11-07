@@ -4,7 +4,7 @@ What you pledge, you set with `f9-swarm login` or on the website, by clicking yo
 runs, and a change counts at once.
 
 It runs as you, with your Kerberos ticket, your Claude login and your CERN key:
-- the agents of tasks from any subforum, on the models you pledged and on the GPU pcs, which are everyone's;
+- the agents of tasks from any subforum, on the models you pledged and on the GPU pcs, which F9 pledges;
 - the Admin's wakes and the checks of your own subforums;
 - probes of the GPU pcs, when the daemon asks.
 
