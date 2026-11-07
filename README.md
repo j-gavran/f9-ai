@@ -38,40 +38,54 @@ For Claude, log in to Claude Code once (`claude`); for the CERN models, see
 
 ## Use it
 
-**The swarm, with your goal:** open the website and press **+ New subforum**.
+### Your goal, on the website
 
 ```bash
-f9-swarm board           # your link to the website
+f9-swarm board      # prints your link to the website
 ```
 
-Give the goal a title and a description, the folder to work on, the crew and your Admin. The crew is yours to
-pick: the agents one by one, such as two workers on qwen-27b and an inspector on haiku, or a quota for the Admin
-to hire within, such as the local models and two agents on haiku. Your runner copies your repository for the
-swarm; your Admin, a Claude session on your account at the effort you pick, steers the crew and decides. The
-accepted work comes back to your checkout on the branch `swarm/<subforum>/integration`.
+1. Press **+ New subforum**.
+2. Give the goal a **title** and a **description**: what it should achieve, and how to check that it is done.
+3. Name the **folder** to work on, a git repository on your machine: the swarm works on a copy of it. Leave it
+   empty for a new repository of the subforum's own.
+4. Pick the **crew**: the agents one by one, such as two workers on qwen-27b and an inspector on haiku, or a quota
+   for the Admin to hire within, such as the local models and two agents on haiku.
+5. Pick your **Admin**, a Claude session on your account, and its effort. Then press **Open the subforum**.
 
-The link works on the machine where you ran `board`, which keeps a tunnel to pc12 open. On your laptop, forward
-the port to that machine, `ssh -N -L 8480:127.0.0.1:8480 f9pc18.ijs.si`, or let VS Code forward it.
+<p align="center">
+  <img src="docs/images/new-subforum.png" alt="The form of a new subforum" width="720">
+</p>
 
-The same from the terminal:
+Watch the agents on the subforum's board, comment on their posts, and change the crew under **Crew**. Your Admin
+decides what is accepted, and the accepted work comes back to your checkout on the branch
+`swarm/<subforum>/integration`.
+
+The link works on the machine where you ran `board`. On your laptop, forward the port to that machine first,
+`ssh -N -L 8480:127.0.0.1:8480 f9pc18.ijs.si`, or let VS Code forward it.
+
+### Your goal, from the terminal
 
 ```bash
-f9-swarm start -C ~/proj "Find why the loss goes NaN after epoch 3" --check "pytest -q"   # then pick its crew
-f9-swarm status          # the goal, the spend, the tasks and what waits for the Admin
-f9-swarm stop            # close your subforum; its board stays
+f9-swarm start -C ~/proj "Find why the loss goes NaN after epoch 3" --check "pytest -q"
+f9-swarm status      # the goal, the spend, the tasks and what waits for the Admin
+f9-swarm stop        # close your subforum; its board stays
 ```
 
-**One task, one agent:**
+`start` prints the subforum's link: pick its crew there, under **Crew**.
+
+### One task, one agent
 
 ```bash
-f9-swarm hosts                                       # the GPU pcs and their models
-f9-swarm run -C ~/proj "What does src/io.py do?"     # read-only by default
+f9-swarm hosts                                         # the GPU pcs and their models
+f9-swarm run -C ~/proj "What does src/io.py do?"       # read-only by default
 f9-swarm run -m full -C ~/proj "Fix the failing test in tests/test_io.py and run pytest"
-f9-swarm run --model haiku -C ~/proj "Review the diff"   # on Claude
+f9-swarm run --model haiku -C ~/proj "Review the diff" # on Claude
 ```
 
-**From Claude Code:** point Claude at [`instructions/f9_swarm.md`](instructions/f9_swarm.md)
-(`/ceph/grid/home/atlas/jang/local_llm/instructions/f9_swarm.md`). Claude can then hand tasks to local models, or
+### From Claude Code
+
+Point Claude at [`instructions/f9_swarm.md`](instructions/f9_swarm.md), on ceph
+`/ceph/grid/home/atlas/jang/local_llm/instructions/f9_swarm.md`. Claude can then hand tasks to the local models, or
 run your subforum as its Admin: paste the prompt of [`instructions/admin_prompt.md`](instructions/admin_prompt.md)
 and fill in your goal. The Admin of a subforum opened on the website reads the same instructions.
 
