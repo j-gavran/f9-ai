@@ -237,7 +237,7 @@ How the swarm runs: its settings hold for every subforum. See [Running a swarm](
 | `stall_minutes` | `20` | a task without a sign of life for this long has failed |
 | `attempts` | `2` | tries of a task before it fails for good |
 | `admin_mode` | `headless` | who is the Admin of a swarm started from a terminal: `headless`, a fresh Claude session the hub wakes when the inbox needs it, or `manual`, you. A Claude Code session that starts a swarm is its Admin. `start --admin` overrides both |
-| `admin_wait_minutes` | `20` | how long an item waits, so that one wake handles several; blockers, challenged conclusions and a paused swarm wake the Admin at once |
+| `admin_wait_minutes` | `20` | how long an item waits, so that one wake handles several; blockers, challenged conclusions, a paused swarm, the work done and the final report wake the Admin at once |
 | `admin_wakes_per_hour` | `4` | the most wakes in an hour; the rest wait |
 | `admin_items` | `10` | inbox items in the Admin's briefing, most important first |
 | `stall_hours` | `2` | without a conclusion accepted for this long, the Admin decides whether to stop or change course |

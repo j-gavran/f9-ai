@@ -74,8 +74,10 @@ def test_the_scribe_drafts_the_final_report_and_the_admin_signs_it_off(hub):
     report = finish(hub, "report", body)
     assert (hub.board.get_post(report)["type"], hub.board.get_post(report)["body"]) == ("report", body)
     item = hub.board.inbox("admin")[0]
-    assert (item["kind"], item["post"]) == ("report", report)
-    assert AdminDesk(hub.config, hub.board, hub.directory, hub.crew).model([item]).name == "claude"  # its last model
+    assert (item["kind"], item["post"], item["stakes"]) == ("report", report, 3)
+    desk = AdminDesk(hub.config, hub.board, hub.directory, hub.crew)
+    assert desk.model([item]).name == "claude"  # its last model
+    assert desk.due([item])  # at once: the swarm only idles until it is signed off
     with pytest.raises(Forbidden, match="may not sign off"):
         hub.sign_off(WORKER, report, "Mine")
     with pytest.raises(BoardError, match="is no final report"):

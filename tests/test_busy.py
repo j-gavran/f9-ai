@@ -78,6 +78,31 @@ def test_planning_backs_off_while_its_plans_leave_agents_idle(staffed):
     assert staffed.board.get("idle_plans") == "0"  # busy for a while: the next idle agent gets a plan at once
 
 
+def test_rounds_on_the_board_do_not_start_planning_over(staffed):
+    board = staffed.board
+    board.set("idle_plans", "3")
+    board.set("last_dispatch", str(time.time()))  # a plan was just made: none now
+    model = board.actor("worker-1")["model"]
+    for name in ("worker-1", "worker-2", "worker-3"):
+        task = board.add_task("hub", "Vote on and answer the new posts of others", "#1", role="worker", priority=3,
+                              kind="discuss", assignee=name)  # fmt: skip
+        staffed.crew.start(board.get_task(task), name, model)
+    plan = board.add_task("hub", "Plan tasks for the idle agents", role="dispatcher", priority=1, kind="dispatch")
+    staffed.crew.start(board.get_task(plan), "dispatcher-1", board.actor("dispatcher-1")["model"])
+    assert staffed.crew.unoccupied() == [] and not staffed.crew.at_work()  # a plan is not their work either
+    board.set("busy_since", str(time.time() - 3600))
+    staffed.crew.keep_busy()
+    assert board.get("idle_plans") == "3"  # rounds are no work the plans gave them: planning keeps backing off
+    work = board.add_task("admin", "Find the NaN", role="worker", priority=1)
+    staffed.crew.start(board.get_task(work), "worker-1", model)  # its round gives way
+    assert staffed.crew.at_work()
+    staffed.crew.keep_busy()
+    assert board.get("idle_plans") == "3"  # at work from now on
+    board.set("busy_since", str(time.time() - staffed.settings.dispatch_minutes * 60 - 1))
+    staffed.crew.keep_busy()
+    assert board.get("idle_plans") == "0"
+
+
 def test_agents_idle_for_long_come_to_the_admin(staffed):
     staffed.crew.schedule()
     assert [item for item in staffed.board.inbox("admin") if item["kind"] == "idle"] == []
@@ -262,6 +287,7 @@ def test_idle_agents_get_tasks_planned_only_after_a_grace_for_the_admins_setup(s
 def test_planning_starts_over_only_after_the_agents_stayed_busy_for_a_while(staffed, monkeypatch):
     idle = []
     monkeypatch.setattr(staffed.crew, "unoccupied", lambda: list(idle))
+    monkeypatch.setattr(staffed.crew, "at_work", lambda: True)  # with tasks the plans gave them
     staffed.board.set("idle_plans", "3")
     staffed.board.set("last_dispatch", str(time.time()))  # a plan was just made: none now
     staffed.crew.keep_busy()
