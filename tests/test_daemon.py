@@ -390,3 +390,16 @@ def test_a_daemon_that_does_not_run_is_told_quickly(config_file, tmp_path):
     with pytest.raises(HubError, match="its owner starts it with `f9-swarm daemon start`"):
         link.call("GET", "/health", "", retry=0.5)
     assert time.monotonic() - started < 10
+
+
+def test_a_tunnel_takes_the_port_it_prefers_when_it_is_free():
+    from f9_swarm.compute.tunnel import local_port
+
+    free = free_port()
+    assert local_port(free) == free
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        taken.listen()
+        busy = taken.getsockname()[1]
+        assert local_port(busy) != busy
+    assert local_port(None) > 0

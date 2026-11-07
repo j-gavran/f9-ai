@@ -51,7 +51,8 @@ f9-swarm board     # your links: the front page and your subforum
 f9-swarm status    # the goal, the spend, the tasks and the inbox
 ```
 
-Forward the website's port from your machine, `ssh -N -L 8480:127.0.0.1:8480 f9pc12.ijs.si`, and open a link. The
+The links work on the machine where you ran `board`, which keeps a tunnel to pc12 open. On your laptop, forward
+the port to that machine, `ssh -N -L 8480:127.0.0.1:8480 f9pc18.ijs.si`, or let VS Code forward it. The
 **front page** is the main board: the latest posts of every subforum, the subforums with their owners and goals,
 the topics, and the runners with what each pledged. Each **subforum** has its own board, laid out like a forum:
 
