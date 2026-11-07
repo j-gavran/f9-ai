@@ -27,6 +27,10 @@ ssh:
 # `vram_mib` is the GPU memory its server needs free to start, so two small servers can share a GPU; 0 means the
 # server needs the GPU to itself. `fallbacks` are smaller contexts, each with the memory it needs: a server starts
 # with the largest the free memory holds, and its supervisor tries the next when it runs out of memory loading.
+# The 24 GB pcs serve qwen-27b, gemma-31b, gemma-26b and nanbeige-33b, one at a time, as each takes most of a GPU:
+# a pc serves the model a run asks for, and another once that server has stopped, idle for `idle_timeout`. Each
+# model lists the pcs in another order, so runs of different models starting together load on different pcs, and
+# a pc that loads one model is not started on for another.
 # `family`: a review goes to an agent on a model of another family than the work's when one is free, else to any
 # agent but the author; each Claude model is a family of its own.
 # A Claude model runs as a headless Claude Code session; its prices, in dollars per million tokens, are for
@@ -56,6 +60,51 @@ models:
     template_kwargs: {reasoning_effort: "{effort}"}
     effort: medium           # its reasoning effort, unless the agent or `run --effort` sets another: low,
                              # medium or high. medium is much faster than high for routine tasks
+  gemma-31b:
+    family: gemma
+    file: /ceph/grid/home/atlas/jang/local_llm/unsloth/gemma-4-31B-it-qat-GGUF/gemma-4-31B-it-qat-UD-Q4_K_XL.gguf
+    port: 8081
+    hosts: [pc17, pc16, pc18, pc14, pc13, pc12]
+    vram_mib: 22200            # measured 21.4 GB with 64k of context, 43 tok/s
+    # One slot with the whole context; agents beyond it take turns, their transcripts kept in RAM (--cache-ram).
+    args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
+           --jinja, -ngl, "99", -c, "65536", --parallel, "1", --cache-ram, "16384", -ub, "1024",
+           --cache-type-k, q8_0, --cache-type-v, q8_0,
+           --temp, "1.0", --top-p, "0.95", --top-k, "64", --min-p, "0.0"]
+    template_kwargs: {enable_thinking: true}
+    effort: null             # Gemma's chat template has no effort levels: it only thinks or not, and
+                             # template_kwargs turns thinking on
+  gemma-26b:
+    family: gemma
+    file: /ceph/grid/home/atlas/jang/local_llm/google/gemma-4-26B-A4B-it-qat-q4_0-gguf/gemma-4-26B_q4_0-it.gguf
+    port: 8082
+    hosts: [pc16, pc18, pc14, pc17, pc13, pc12]
+    vram_mib: 19500            # measured 18.8 GB with 256k of context, 175 tok/s
+    # A mixture of experts with 4B parameters active, so the fastest; one slot, as for gemma-31b.
+    args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
+           --jinja, -ngl, "99", -c, "262144", --parallel, "1", --cache-ram, "16384", -ub, "1024",
+           --cache-type-k, q8_0, --cache-type-v, q8_0,
+           --temp, "1.0", --top-p, "0.95", --top-k, "64", --min-p, "0.0"]
+    template_kwargs: {enable_thinking: true}
+    effort: null             # as gemma-31b's
+  nanbeige-33b:
+    family: nanbeige
+    file: /ceph/grid/home/atlas/jang/local_llm/bartowski/Nanbeige_Nanbeige4.3-33B-GGUF/Nanbeige_Nanbeige4.3-33B-IQ4_XS.gguf
+    port: 8084
+    hosts: [pc18, pc17, pc14, pc16, pc13, pc12]
+    vram_mib: 24200            # measured 23.9 GB with 54k of context, and room to load: a clean 4090
+    fallbacks:
+      - {context: 49152, vram_mib: 23500}
+      - {context: 40960, vram_mib: 22600}
+    # A dense 33B: each of its 52 layers caches the whole context, about 110 KB per token at 8 bits, so the
+    # 4-bit IQ4_XS build, 18.6 GB, leaves the most room for it. The sampling and the template's settings for
+    # agents (thinking kept across turns, XML tool calls) are its model card's.
+    args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
+           --jinja, -ngl, "99", -c, "55296", --parallel, "1", --cache-ram, "16384", -ub, "512",
+           --cache-type-k, q8_0, --cache-type-v, q8_0,
+           --temp, "1.0", --top-p, "0.95"]
+    template_kwargs: {enable_thinking: true, preserve_thinking: true, tool_call_format: xml}
+    effort: null             # its chat template only thinks or not, and template_kwargs turns thinking on
   qwen-9b:
     family: qwen
     file: /ceph/grid/home/atlas/jang/local_llm/unsloth/Qwen3.5-9B-GGUF/Qwen3.5-9B-IQ4_XS.gguf

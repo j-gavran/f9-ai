@@ -16,10 +16,16 @@ def test_repo_config_loads():
     served = {}
     for host in config.make_hosts():
         served[host.name] = list(host.servers)
+    big = ["qwen-27b", "gemma-31b", "gemma-26b", "nanbeige-33b"]  # one at a time, each takes most of a 24 GB GPU
     assert served == {
-        "pc10": ["qwen-9b"], "pc11": ["qwen-9b"], "pc12": ["qwen-27b"], "pc13": ["qwen-27b"], "pc14": ["qwen-27b"],
-        "pc16": ["qwen-27b"], "pc17": ["qwen-27b"], "pc18": ["qwen-27b"],
-    }  # one model per pc, which has its whole GPU  # fmt: skip
+        "pc10": ["qwen-9b"], "pc11": ["qwen-9b"], "pc12": big, "pc13": big, "pc14": big, "pc16": big, "pc17": big,
+        "pc18": big,
+    }  # fmt: skip
+    for host in config.make_hosts():  # a port of its own for each server of a pc
+        ports = [server.model.port for server in host.servers.values()]
+        assert len(ports) == len(set(ports)), host.name
+    firsts = [config.models[name].hosts[0] for name in big]
+    assert len(set(firsts)) == len(firsts)  # runs of different models starting together load on different pcs
     assert list(config.roles) == ["dispatcher", "inspector", "deputy", "moderator", "clerk", "scribe", "lead", "worker"]
     assert all(role.description for role in config.roles.values())  # each role's profile says what it does
     assert all(found.description and found.prompt for found in config.specialists.values())  # as each specialist's

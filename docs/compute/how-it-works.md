@@ -37,12 +37,15 @@ tools run here, on local files               binary and models read from /ceph
 ## Servers and GPUs
 
 - **One server per model and pc.** Every model has its own port, so all users share one server per
-  model and pc. A pc can serve several models, side by side when its GPU has room for them; the shipped
-  config gives each pc one model, with its whole GPU.
+  model and pc. A pc can serve several models, side by side when its GPU has room for them. In the shipped
+  config, the 24 GB pcs each have four models that take most of the GPU, so a pc serves one at a time, and
+  another once that server has stopped; pc10 and pc11 have one.
 - **Room on the GPU.** Every model declares the GPU memory its server takes (`vram_mib`). A server starts
   only when the GPU has that much free, and the jobs of other users on it take at most `others_max_mib`
   (500 MiB) together, such as an idle notebook that holds a little memory. A model with `fallbacks` also
   starts on a GPU with less free, with a smaller context. A model with `vram_mib: 0` needs the GPU to itself.
+  No server starts on a GPU where a server of another model of yours still loads, or where a run of yours is
+  about to start one: the memory it will take is not all in use yet.
 - **Stopping.** A supervisor stops its server after `idle_timeout` seconds without a connected client, or
   when the jobs of others on the GPU grow past `others_max_mib` while the server is idle. Any process of
   the configured llama-server binary is one of the swarm's servers, whoever started it, so the servers on

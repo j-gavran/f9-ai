@@ -8,7 +8,7 @@ import shlex
 import subprocess
 import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -387,11 +387,22 @@ class HostState:
             return self.gpu_used_mib <= max_used_mib
         return self.gpu_total_mib - self.gpu_used_mib >= model.least_vram_mib  # at a smaller context, if need be
 
-    def rank(self, model: LocalModel, max_used_mib: int, reserved: int = 0) -> int | None:
+    def loading(self, model: LocalModel, coming: Collection[str] = ()) -> str | None:
+        """Return the other model whose server loads on this GPU, or is about to: one your f9-swarm started that does
+        not answer yet, or one of `coming`, the models runs of yours were placed on here. Its memory is not all
+        taken yet, so the free memory does not tell whether `model` fits next to it. None when there is none.
+        """
+        for name, server in self.servers.items():
+            if name != model.name and not server.healthy and (server.supervised or name in coming):
+                return name
+        return None
+
+    def rank(self, model: LocalModel, max_used_mib: int, reserved: int = 0, coming: Collection[str] = ()) -> int | None:
         """Return how good the host is for a new run of `model`, lower is better, or None when it cannot serve.
 
         `reserved` counts your runs already placed on this server. They hold a slot even between two turns,
-        when they have no connection open.
+        when they have no connection open. `coming` are the models of your runs placed on the host's other
+        servers: one that does not answer yet loads first.
         """
         server = self.servers.get(model.name)
         if self.error is not None or server is None:
@@ -407,7 +418,7 @@ class HostState:
             return BUSY  # one of your runs is starting a server here, whose slots are not known yet
         if server.supervised:
             return STARTING
-        if server.missing or not self.can_start(model, max_used_mib):
+        if server.missing or self.loading(model, coming) or not self.can_start(model, max_used_mib):
             return None
         return STARTABLE
 
@@ -732,10 +743,12 @@ def choose_server(
             for index, (host, state) in enumerate(zip(remaining, probe_all(remaining), strict=True)):
                 max_used = host.settings.max_gpu_used_mib
                 reserved = placed.get((host.name, model.name), 0)
+                coming = {name for (where, name), count in placed.items() if where == host.name and count}
                 logger.debug(f"{host.name}: {state.describe(max_used)}, {reserved} of your runs on {model.name}")
-                rank = state.rank(model, max_used, reserved)
+                rank = state.rank(model, max_used, reserved, coming)
                 if rank is None:
-                    reasons.append(f"{host.name}: {state.describe(max_used)}")
+                    loading = state.loading(model, coming)
+                    reasons.append(f"{host.name}: {f'{loading} loads there' if loading else state.describe(max_used)}")
                     continue
                 if host.name == preferred and rank < BUSY:
                     rank = -1
