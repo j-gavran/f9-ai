@@ -239,7 +239,8 @@ class Hub:
         """Pin `text` as the goal of the swarm and return the post."""
         self.powers.check(actor, "goal")
         old = self.board.get("goal_post")
-        post_id = self.board.post(actor.name, "goal", text[: self.settings.title_chars], body=text)
+        topics = json.loads(self.board.get("topics") or "[]")  # a subforum's, which find its goal
+        post_id = self.board.post(actor.name, "goal", text[: self.settings.title_chars], body=text, topics=topics)
         self.board.update_post(post_id, pinned=1)
         if old:
             self.board.update_post(int(old), pinned=0)

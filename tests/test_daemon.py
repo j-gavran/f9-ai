@@ -117,7 +117,9 @@ def runner(swarm):
 
 
 def test_a_user_signs_in_by_the_login_socket(swarm):
-    daemon, _, _ = swarm
+    daemon, config, url = swarm
+    health = DaemonLink(config.daemon, [], config.state_dir, base=url).call("GET", "/health", "")  # no token: no header
+    assert health["ok"] and health["forums"] == 0
     first = json.loads(ask(daemon.directory / "login.sock"))
     assert first["user"] == ME
     assert json.loads(ask(daemon.directory / "login.sock"))["token"] == first["token"]
@@ -136,7 +138,8 @@ def test_a_user_joins_with_a_subforum_whose_admin_is_theirs(swarm, tmp_path):
     assert shared.stdout.strip() == "group"  # every runner's user writes in the copy
     assert (repo / ".git" / "objects").stat().st_mode & 0o2070 == 0o2070
     assert json.loads(board.get("topics")) == ["pytorch"]
-    assert board.get_post(int(board.get("goal_post")))["body"] == "Find the NaN"
+    goal = board.get_post(int(board.get("goal_post")))
+    assert goal["body"] == "Find the NaN" and goal["topics"] == ["pytorch"]
     assert {actor["name"] for actor in board.actors()} == {"admin", ME}
     assert forum in daemon.hubs
     # The owner acts as its Admin through the daemon, and as its user on the website.

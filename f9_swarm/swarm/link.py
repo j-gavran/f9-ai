@@ -119,7 +119,7 @@ class DaemonLink:
         """Send a request to the daemon and return its response, waiting up to `retry` seconds for a daemon that
         restarts or a tunnel that broke.
         """
-        headers = {"Authorization": f"Bearer {token}", **(headers or {})}
+        headers = {**({"Authorization": f"Bearer {token}"} if token else {}), **(headers or {})}
         return self._send(method, path, headers, timeout, retry, json=data)
 
     def forward(self, method: str, path: str, headers: dict[str, str], body: bytes | None) -> httpx.Response:
