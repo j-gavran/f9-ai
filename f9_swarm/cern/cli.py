@@ -105,8 +105,7 @@ def status(settings: CernConfig) -> int:
     elif float(session["ends"]) <= time.time():
         _print(f"session  over since {_when(float(session['ends']))}: sign in again with `f9-swarm cern vpn login`")
     else:
-        left = int(float(session["ends"]) - time.time()) // 60
-        _print(f"session  ends {_when(float(session['ends']))}, in {left // 60} h {left % 60} min")
+        _print(f"session  ends {_when(float(session['ends']))}")
     state = vpn.tunnel(settings)
     if state is None:
         _print(f"tunnel   not running on {_host()}: `f9-swarm cern vpn up`")
