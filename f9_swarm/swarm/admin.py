@@ -784,7 +784,7 @@ class AdminDesk:
             why = f"The Admin cannot wake on {model.name} now: {e}"
             if self.board.get("wake_blocked") != why:
                 self.board.set("wake_blocked", why)
-                self.board.log("wake", "hub", "swarm", why)
+                self.board.log("wake-failed", "hub", "swarm", why)  # no wake: the cap of an hour counts none
             return
         self.board.set("wake_blocked", "")
         self._wake = (stamp, started)
