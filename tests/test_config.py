@@ -1,3 +1,5 @@
+import os
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -18,14 +20,19 @@ def test_repo_config_loads():
         served[host.name] = list(host.servers)
     big = ["qwen-27b", "gemma-31b", "gemma-26b", "nanbeige-33b", "glm-4.7-flash", "nemotron-74b"]  # one at a time
     assert served == {
-        "pc10": ["qwen-9b"], "pc11": ["qwen-9b"], "pc12": big, "pc13": big, "pc14": big, "pc16": big, "pc17": big,
-        "pc18": big,
+        "pc10": ["qwen-9b"], "pc11": ["qwen-9b"], "pc12": [*big, "glm-5.3-flash-maya-xs"], "pc13": big, "pc14": big,
+        "pc16": big, "pc17": big, "pc18": big,
     }  # fmt: skip
     for host in config.make_hosts():  # a port of its own for each server of a pc
         ports = [server.model.port for server in host.servers.values()]
         assert len(ports) == len(set(ports)), host.name
-    firsts = [config.models[name].hosts[0] for name in big]
-    assert len(set(firsts)) == len(firsts)  # runs of different models starting together load on different pcs
+    firsts = Counter(config.models[name].hosts[0] for name in [*big, "glm-5.3-flash-maya-xs"])
+    assert max(firsts.values()) <= 2  # runs of different models starting together load on different pcs, mostly
+    maya = config.models["glm-5.3-flash-maya-xs"]
+    assert isinstance(maya, LocalModel) and maya.binary and maya.gpu_process and maya.ram_mib
+    assert maya.hosts == ["pc12"] and maya.file.startswith("/data0/")  # its weights are on pc12's own disk
+    launcher = Path(__file__).resolve().parents[1] / "f9_swarm/compute/maya-serve.sh"
+    assert maya.binary.endswith("/f9_swarm/compute/maya-serve.sh") and os.access(launcher, os.X_OK)
     assert list(config.roles) == ["dispatcher", "inspector", "deputy", "moderator", "clerk", "scribe", "lead", "worker"]
     assert all(role.description for role in config.roles.values())  # each role's profile says what it does
     assert all(found.description and found.prompt for found in config.specialists.values())  # as each specialist's
@@ -37,7 +44,7 @@ def test_repo_config_loads():
     assert command[:3] == [config.hosts[0].server.binary, "--model", model.file]
     assert '{"reasoning_effort":"high"}' in command  # JSON braces survive the placeholder filling
     for local in config.local_models():  # slots of their own: a shared pool fails every request when it runs out
-        assert "--kv-unified" not in local.args and "--parallel" in local.args
+        assert local.binary or ("--kv-unified" not in local.args and "--parallel" in local.args)  # llama.cpp's
     assert isinstance(config.model("haiku"), ClaudeModel)
     assert config.state_dir == Path("~/.local/state/f9-swarm").expanduser()
     raw = yaml.safe_load(DEFAULT_PATH.read_text())

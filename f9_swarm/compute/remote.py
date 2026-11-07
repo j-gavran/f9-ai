@@ -77,13 +77,13 @@ def parse_gpus(text: str) -> list[dict[str, Any]]:
     return gpus
 
 
-def parse_processes(text: str, binary: str) -> list[dict[str, Any]]:
+def parse_processes(text: str, programs: list[str]) -> list[dict[str, Any]]:
     """Parse `nvidia-smi --query-compute-apps=pid,used_memory,process_name` CSV output.
 
-    A process that runs `binary` is a model server of the swarm, whoever started it, so the servers on
+    A process that runs one of `programs` is a model server of the swarm, whoever started it, so the servers on
     one GPU do not take each other for someone else's job.
     """
-    ours = os.path.realpath(binary)
+    ours = {os.path.realpath(program) for program in programs}
     processes = []
     for line in text.splitlines():
         if not line.strip():
@@ -96,7 +96,7 @@ def parse_processes(text: str, binary: str) -> list[dict[str, Any]]:
                 "used_mib": used_mib,
                 "name": name,
                 "user": _owner(int(pid)),
-                "swarm": os.path.realpath(name) == ours,
+                "swarm": os.path.realpath(name) in ours,
             }
         )
     return processes
@@ -116,7 +116,18 @@ def _owner(pid: int) -> str:
         return "?"
 
 
-def gpu_state(binary: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str | None]:
+def available_ram_mib() -> int | None:
+    """Return the RAM available on this host for new programs, in MiB, from /proc/meminfo; None when it cannot tell."""
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) // 1024
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
+def gpu_state(programs: list[str]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str | None]:
     """Return the GPUs, the compute processes on them, and an error message if nvidia-smi failed."""
     queries = [
         "--query-gpu=index,name,memory.used,memory.total,utilization.gpu,power.draw",
@@ -135,7 +146,7 @@ def gpu_state(binary: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]], 
         except (OSError, subprocess.SubprocessError) as e:
             return [], [], f"nvidia-smi failed: {e}"
         outputs.append(result.stdout)
-    return parse_gpus(outputs[0]), parse_processes(outputs[1], binary), None
+    return parse_gpus(outputs[0]), parse_processes(outputs[1], programs), None
 
 
 def logged_in_users() -> list[str]:
@@ -286,7 +297,7 @@ def probe_server(settings: dict[str, Any], server: dict[str, Any], tables: str) 
 def probe(settings: dict[str, Any]) -> dict[str, Any]:
     """Return the state of this host and of its model servers."""
     tables = _tcp_tables()  # read before the health checks open connections of their own
-    gpus, processes, gpu_error = gpu_state(settings["binary"])
+    gpus, processes, gpu_error = gpu_state(settings["programs"])
     servers = {}
     for server in settings["servers"]:
         servers[server["name"]] = probe_server(settings, server, tables)
@@ -296,6 +307,7 @@ def probe(settings: dict[str, Any]) -> dict[str, Any]:
         "processes": processes,
         "gpu_error": gpu_error,
         "logged_in": logged_in_users(),
+        "ram_available_mib": available_ram_mib(),
         "servers": servers,
     }
 
@@ -353,7 +365,7 @@ def _watch(process: subprocess.Popen[bytes], settings: dict[str, Any], server: d
         if idle > float(server["idle_timeout"]):
             return f"idle for {idle:.0f} s"
         if server["yield_to_others"]:
-            others = crowding(gpu_state(settings["binary"])[1], process.pid, int(server["others_max_mib"]))
+            others = crowding(gpu_state(settings["programs"])[1], process.pid, int(server["others_max_mib"]))
             if others:
                 return f"yielding the GPU to {', '.join(others)}"
 
@@ -393,7 +405,7 @@ def supervise(settings: dict[str, Any]) -> int:
     env = {**os.environ, **server["env"]}
     contexts = [(int(context), int(vram)) for context, vram in server.get("contexts") or []]
     if contexts:
-        gpus = gpu_state(settings["binary"])[0]
+        gpus = gpu_state(settings["programs"])[0]
         free = gpus[0]["total_mib"] - gpus[0]["used_mib"] if gpus else 0
         # The largest context the free GPU memory holds; the smallest when none fits, for a try.
         fitting = [entry for entry in contexts if entry[1] <= free] or contexts[-1:]

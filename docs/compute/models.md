@@ -1,7 +1,8 @@
 # Local Models
 
-Seven models are configured, in GGUF builds of 2 to 4 bits, served by the [portable llama.cpp build](llama.md) on
-ceph. pc10 and pc11 serve Qwen3.5-9B. The six 24 GB pcs serve the other six, one at a time, as each takes most of a GPU: a pc serves the model a run asks for, and another once that
+Eight models are configured, in GGUF builds of 1.6 to 4 bits, served by the [portable llama.cpp build](llama.md)
+on ceph, and GLM-5.3-Flash by [Project Maya](maya.md) on pc12. pc10 and pc11 serve Qwen3.5-9B. The six 24 GB pcs serve
+six others, one at a time, as each takes most of a GPU: a pc serves the model a run asks for, and another once that
 server has stopped, idle for 10 minutes (`idle_timeout`). Each model lists the pcs in another order, so runs of
 different models starting together load on different pcs, and a pc that loads one model is not started on for
 another. The context of each is as long as the GPU holds next to it.
@@ -14,6 +15,7 @@ another. The context of each is as long as the GPU holds next to it.
 | `nanbeige-33b` | Nanbeige4.3-33B | bartowski IQ4_XS, 18.6 GB | pc18, pc17, pc14, pc16, pc13, pc12 | for crews that pick it |
 | `glm-4.7-flash` | GLM-4.7-Flash | Unsloth UD-Q4_K_XL, 17.5 GB | pc14, pc13, pc18, pc16, pc17, pc12 | for crews that pick it: fast, long contexts |
 | `nemotron-74b` | Nemotron-3.5-Bolt-74B-A9B | NVIDIA's 24 GB build, IQ2_XXS experts, 22.0 GB | pc13, pc14, pc16, pc17, pc18, pc12 | for crews that pick it |
+| `glm-5.3-flash-maya-xs` | GLM-5.3-Flash, 321B with 18B active | Maya-XS, 73.4 GB, in [Project Maya](maya.md) on the GPU and the RAM | pc12 | for crews that pick it: the largest |
 | `qwen-9b` | Qwen3.5-9B | Unsloth IQ4_XS, 5.2 GB | pc10, pc11 | scribe, quick tasks |
 
 pc10 and pc11 have an RTX 2060 SUPER with 8 GB; on pc11 the desktop takes about 1.2 GB of it.
@@ -43,6 +45,7 @@ Measured on the GPUs of the pcs, RTX 4090s unless noted, with 400-token answers.
 | `nanbeige-33b` | 54k, one slot | 23.9 GB | 45 tok/s, 28 at 48k of context |
 | `glm-4.7-flash` | 198k, shared by two slots | 23.3 GB | 180 tok/s |
 | `nemotron-74b` | 256k, one slot | 22.7 GB | 116 tok/s |
+| `glm-5.3-flash-maya-xs` | 128k, one slot | 23.7 GB, and 45.7 GB of RAM | 34 tok/s |
 | `qwen-9b` (2060) | 88k, shared by two slots | 6.6 GB | 65 tok/s alone, 54 each and 104 in all with two at once |
 
 - Each context is the longest a clean GPU holds with room to load. A GPU with less free, such as pc13 next to

@@ -111,6 +111,11 @@ class LocalModel:
     # Smaller contexts, each with the GPU memory it takes, for a GPU with less free than vram_mib, such as one
     # shared with a desktop or a small job: [{context: 131072, vram_mib: 22900}, ...].
     fallbacks: list[Any] = field(default_factory=list)
+    # A server of its own kind, such as Project Maya's: the program that starts it, instead of the server section's
+    # binary, and the program its server then runs on the GPU, when that is another one.
+    binary: str | None = None
+    gpu_process: str | None = None
+    ram_mib: int = 0  # RAM the pc must have available for its server to start, 0 for no check
 
     def __post_init__(self) -> None:
         if not isinstance(self.args, list) or not isinstance(self.hosts, list):
@@ -127,6 +132,11 @@ class LocalModel:
         self.args = [str(arg) for arg in self.args]
         self.kind = str(self.kind)
         self.vram_mib = int(self.vram_mib)
+        self.binary = None if self.binary is None else str(self.binary)
+        self.gpu_process = None if self.gpu_process is None else str(self.gpu_process)
+        self.ram_mib = int(self.ram_mib)
+        if self.ram_mib < 0:
+            raise ValueError(f"models.{self.name}.ram_mib must not be negative.")
         if not self.family:
             raise ValueError(f"models.{self.name}.family must be set.")
         if not 0 < self.port < 65536:
@@ -175,8 +185,10 @@ class LocalModel:
         return kwargs
 
     def command(self, binary: str) -> list[str]:
-        """Return the server command line, with `{model}`, `{port}` and `{name}` filled in."""
-        command = [binary]
+        """Return the server command line: its own binary, else `binary`, with `{model}`, `{port}` and `{name}` filled
+        in.
+        """
+        command = [self.binary or binary]
         for arg in self.args:
             # str.replace, not str.format: arguments may contain JSON braces.
             arg = arg.replace("{model}", self.file).replace("{port}", str(self.port))
@@ -319,6 +331,7 @@ class HostState:
     gpu_error: str | None = None
     error: str | None = None  # the probe itself failed
     others_max_mib: int = 0  # GPU memory the jobs of others may take, all together, and a server still start
+    ram_available_mib: int | None = None  # RAM available for new programs, None when the probe could not tell
 
     @classmethod
     def from_probe(cls, data: dict[str, Any], others_max_mib: int = 0) -> Self:
@@ -341,6 +354,7 @@ class HostState:
             logged_in=data["logged_in"],
             gpu_error=data["gpu_error"],
             others_max_mib=others_max_mib,
+            ram_available_mib=data["ram_available_mib"],
         )
 
     @property
@@ -383,6 +397,8 @@ class HostState:
         """Return whether the GPU has room for a server of `model`, and the jobs of others leave it to us."""
         if self.gpu_error is not None or self.crowded:
             return False
+        if model.ram_mib and (self.ram_available_mib or 0) < model.ram_mib:
+            return False  # a server that holds the pc's RAM too, such as Maya's, leaves a pc others use alone
         if model.vram_mib == 0:
             return self.gpu_used_mib <= max_used_mib
         return self.gpu_total_mib - self.gpu_used_mib >= model.least_vram_mib  # at a smaller context, if need be
@@ -421,6 +437,15 @@ class HostState:
         if server.missing or self.loading(model, coming) or not self.can_start(model, max_used_mib):
             return None
         return STARTABLE
+
+    def why_not(self, model: LocalModel, max_used_mib: int, coming: Collection[str] = ()) -> str:
+        """Return why the host cannot take a new run of `model`, in a few words."""
+        loading = self.loading(model, coming)
+        if loading:
+            return f"{loading} loads there"
+        if model.ram_mib and self.error is None and (self.ram_available_mib or 0) < model.ram_mib:
+            return f"{(self.ram_available_mib or 0) / 1000:.0f} GB of RAM available, {model.name} needs {model.ram_mib / 1000:.0f} GB"
+        return self.describe(max_used_mib)
 
     def _memory(self) -> str:
         return f"{self.gpu_used_mib}/{self.gpu_total_mib} MiB used"
@@ -532,7 +557,11 @@ class Host:
         settings = []
         for server in servers:
             settings.append(server.settings())
-        return remote.encode({"remote_dir": self.remote_dir, "binary": self.settings.binary, "servers": settings})
+        # The programs of the swarm's servers, whoever started them: their processes on a GPU are no one else's job.
+        programs = [self.settings.binary]
+        for model in self.models:
+            programs.extend(program for program in (model.binary, model.gpu_process) if program)
+        return remote.encode({"remote_dir": self.remote_dir, "programs": programs, "servers": settings})
 
     def ssh(self, command: str, stdin: bytes = b"") -> str:
         """Run `command` on the host and return its output."""
@@ -589,7 +618,7 @@ class Server:
             "contexts": [[self.model.context, self.model.vram_mib], *self.model.fallbacks]
             if self.model.fallbacks
             else [],
-            "paths": [config.binary, self.model.file],
+            "paths": [self.model.binary or config.binary, self.model.file],
         }
 
     @property
@@ -701,6 +730,7 @@ def host_report(hosts: list[Host], states: list[HostState]) -> list[dict[str, An
             "gpus": [dataclasses.asdict(gpu) for gpu in state.gpus],
             "processes": [dataclasses.asdict(process) for process in state.processes],
             "logged_in": state.logged_in,
+            "ram_available_mib": state.ram_available_mib,
             "gpu_error": state.gpu_error,
             "error": state.error,
         }
@@ -747,8 +777,7 @@ def choose_server(
                 logger.debug(f"{host.name}: {state.describe(max_used)}, {reserved} of your runs on {model.name}")
                 rank = state.rank(model, max_used, reserved, coming)
                 if rank is None:
-                    loading = state.loading(model, coming)
-                    reasons.append(f"{host.name}: {f'{loading} loads there' if loading else state.describe(max_used)}")
+                    reasons.append(f"{host.name}: {state.why_not(model, max_used, coming)}")
                     continue
                 if host.name == preferred and rank < BUSY:
                     rank = -1

@@ -58,13 +58,13 @@ def test_parse_nvidia_smi():
         "power_w": 301.5,
     }
     assert (gpus[1]["name"], gpus[1]["utilization"], gpus[1]["power_w"]) == ("Tesla, X", None, None)
-    processes = remote.parse_processes(f"4242, 22468, {BINARY}\n4343, [N/A], python, train.py\n", BINARY)
+    processes = remote.parse_processes(f"4242, 22468, {BINARY}\n4343, [N/A], python, train.py\n", [BINARY])
     assert (processes[0]["pid"], processes[0]["used_mib"], processes[0]["swarm"]) == (4242, 22468, True)
     assert (processes[1]["used_mib"], processes[1]["name"], processes[1]["swarm"]) == (0, "python, train.py", False)
 
 
 def test_another_llama_server_build_is_someone_elses_job():
-    processes = remote.parse_processes("4242, 22468, /home/anja/llama.cpp/llama-server\n", BINARY)
+    processes = remote.parse_processes("4242, 22468, /home/anja/llama.cpp/llama-server\n", [BINARY])
     assert processes[0]["swarm"] is False
 
 
@@ -164,6 +164,24 @@ def test_a_gpu_that_loads_one_model_is_not_started_on_for_another():
     assert up.rank(SMALL, 1000) == IDLE
 
 
+def test_a_server_of_its_own_kind_starts_its_program_and_needs_the_pcs_ram():
+    maya = LocalModel(
+        name="maya", family="glm", file="/ceph/maya.gguf", port=8090, hosts=["a"], args=["{port}"], vram_mib=0,
+        binary="/ceph/maya-serve.sh", gpu_process="/ceph/maya/build/maya", ram_mib=48000,
+    )  # fmt: skip
+    assert maya.command("/opt/llama-server") == ["/ceph/maya-serve.sh", "8090"]  # its launcher, not llama.cpp
+    roomy = state(servers={"maya": ServerState()}, ram_available_mib=56000)
+    assert roomy.rank(maya, 1000) == STARTABLE
+    busy = state(servers={"maya": ServerState()}, ram_available_mib=30000)  # someone's job holds the RAM
+    assert busy.rank(maya, 1000) is None and busy.why_not(maya, 1000) == "30 GB of RAM available, maya needs 48 GB"
+    assert state(servers={"maya": ServerState()}).rank(maya, 1000) is None  # a probe that cannot tell starts nothing
+    assert state(ram_available_mib=10).rank(MODEL, 1000) == STARTABLE  # a model that sets no ram_mib takes no look
+    engine = remote.parse_processes("4242, 23000, /ceph/maya/build/maya\n", [BINARY, "/ceph/maya/build/maya"])
+    assert engine[0]["swarm"] is True  # its engine on the GPU is a server of the swarm, not someone else's job
+    with pytest.raises(ValueError, match="ram_mib must not be negative"):
+        LocalModel(name="x", family="f", file="/x", port=1, hosts=[], args=[], ram_mib=-1)
+
+
 def test_a_port_serving_another_model_is_not_usable():
     other = state(servers={"m": ServerState(healthy=True, model="other-model")})
     assert other.rank(MODEL, 1000) is None
@@ -200,7 +218,7 @@ def fake_settings(tmp_path: Path, port: int, delay: str = "0", idle_timeout: flo
         "others_max_mib": 500,
         "paths": paths or [],
     }
-    return {"remote_dir": str(tmp_path / "remote"), "binary": BINARY, "servers": [server]}
+    return {"remote_dir": str(tmp_path / "remote"), "programs": [BINARY], "servers": [server]}
 
 
 def test_supervisor_stops_the_server_after_it_is_idle(tmp_path):
@@ -407,7 +425,7 @@ def test_chat_template_kwargs_fill_in_the_effort():
 def test_the_limit_on_the_jobs_of_others_reaches_the_probe_and_the_supervisor(config_file, monkeypatch):
     config = load_config(config_file(server={"binary": "/opt/llama-server", "others_max_mib": 300}))
     host = config.make_hosts()[0]
-    probed = {"servers": {}, "gpus": [], "processes": [], "logged_in": [], "gpu_error": None}
+    probed = {"servers": {}, "gpus": [], "processes": [], "logged_in": [], "gpu_error": None, "ram_available_mib": 0}
     monkeypatch.setattr(Host, "remote", lambda self, command, servers: json.dumps(probed))
     assert host.probe().others_max_mib == 300  # what the start of a server goes by
     assert host.servers["m"].settings()["others_max_mib"] == 300  # what its supervisor goes by
