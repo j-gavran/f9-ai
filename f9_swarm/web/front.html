@@ -348,6 +348,7 @@ async function refresh(force) {
     const changed = !front || front.version !== answer.version;
     front = answer;
     document.getElementById("who").textContent = front.user;
+    Notice.cern(front.cern);
     const view = location.hash.slice(2).split("/")[0];
     const live = LIVE.includes(view) && shown === location.hash;
     if (!force && (editing || FORMS.includes(view) || (!changed && !live && shown === location.hash))) return;

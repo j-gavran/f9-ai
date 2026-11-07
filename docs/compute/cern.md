@@ -43,9 +43,15 @@ ssh -N -L 46317:127.0.0.1:46317 -L 46318:127.0.0.1:46318 f9pc18.ijs.si
 
 The log of eduVPN's library goes to `eduvpn.log` in the private folder, not to the terminal.
 
-A session of CERN's eduVPN lasts 12 hours. Then the tunnel no longer gets through: a run fails, and your runner
-stops taking tasks on the gateway's models. Sign in again with `f9-swarm cern vpn login`, which restarts the
-tunnel.
+A session of CERN's eduVPN lasts 12 hours, by CERN's setting: then a sign-in in the browser is needed again. The
+tunnel no longer gets through, a run fails, and your runner stops taking tasks on the gateway's models. To keep
+them going:
+
+- **Renew it early,** when it suits you: `f9-swarm cern vpn login` starts a new session of 12 hours at any time,
+  and moves the tunnel to it at once. `f9-swarm cern vpn status` says how long the session has left.
+- **The website warns you.** While you pledge a CERN model, a notice under its bar says when your session ends,
+  in its last hour, and that it is over once it is, with the command to renew it.
+- **One click.** When your browser is still signed in at CERN, the sign-in only asks you to approve eduVPN.
 
 To give the swarm a model of the gateway, pledge it: `f9-swarm login` asks, and the website changes it, by
 clicking your name, see [your pledge](../start/install.md#4-your-pledge). Your runner gives it only while your

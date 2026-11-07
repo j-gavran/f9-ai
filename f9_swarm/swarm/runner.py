@@ -34,6 +34,7 @@ from typing import Any
 
 from f9_swarm.agents.claude import ClaudeModel
 from f9_swarm.agents.sandbox import HIDE_VARIABLE, SANDBOX_VARIABLE
+from f9_swarm.cern import vpn
 from f9_swarm.cern.gateway import CernModel, ready
 from f9_swarm.compute.hosts import probe_all
 from f9_swarm.config import Config, config_path, load_config
@@ -77,6 +78,14 @@ def readiness(config: Config) -> dict[str, str | None]:
     kerberos = subprocess.run(["klist", "-s"], capture_output=True, check=False).returncode == 0
     found[LOCAL] = None if kerberos else "no Kerberos ticket to reach the GPU pcs: run kinit"
     return found
+
+
+def cern_session_ends(config: Config) -> float | None:
+    """Return when the eduVPN session to CERN of your last sign-in ends, None before the first: the website warns you
+    before it does.
+    """
+    found = vpn.session(config.cern)
+    return None if found is None else float(found["ends"])
 
 
 class Proxy(ThreadingHTTPServer):
@@ -159,7 +168,10 @@ class Runner:
     def hello(self) -> None:
         """Sign the runner in with the daemon, which gives the swarm your pledge."""
         answer = self.link.call(
-            "POST", "/runner/hello", self.token, {"host": self.host, "ready": readiness(self.config)}
+            "POST",
+            "/runner/hello",
+            self.token,
+            {"host": self.host, "ready": readiness(self.config), "cern_ends": cern_session_ends(self.config)},
         )
         self.runner = str(answer["runner"])
         self.forums = Path(str(answer.get("forums") or self.forums))
@@ -195,6 +207,7 @@ class Runner:
                 report["probe"], report["hosts"] = self.probed
         if time.time() - self._ready_at > READY_SECONDS:
             report["ready"] = readiness(self.config)
+            report["cern_ends"] = cern_session_ends(self.config)
             self._ready_at = time.time()
         return report
 

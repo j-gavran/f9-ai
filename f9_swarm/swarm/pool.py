@@ -123,6 +123,7 @@ class Runner:
     pledge: dict[str, int]  # agents at once, by model
     daily_usd: float  # 0 for no cap
     ready: dict[str, str | None]  # by model, or LOCAL: why it cannot be used now, None when it can
+    cern_ends: float | None  # when the eduVPN session to CERN of its user ends, None before their first sign-in
     token: str = field(default_factory=lambda: secrets.token_urlsafe(24))
     seen: float = field(default_factory=time.time)
     started: float = field(default_factory=time.time)
@@ -148,13 +149,13 @@ class Pool:
 
     # The runners.
 
-    def hello(self, user: str, host: str, ready: dict[str, str | None]) -> Runner:
+    def hello(self, user: str, host: str, ready: dict[str, str | None], cern_ends: float | None) -> Runner:
         """Register a runner of `user`, which gives the swarm their pledge, and return it. One runner per user: an
         earlier one is told to stop, and the processes it ran are over.
         """
         pledge = self.board.pledge_of(user)
         models = {name: int(count) for name, count in pledge["models"].items() if name in self.models}
-        runner = Runner(user, host, models, float(pledge["daily_usd"]), ready)
+        runner = Runner(user, host, models, float(pledge["daily_usd"]), ready, cern_ends)
         with self._changed:
             for old in list(self.runners.values()):
                 if old.user == user:
@@ -239,6 +240,7 @@ class Pool:
                 self.probe = (time.time(), list(report["probe"]), list(report.get("hosts") or []))
             if "ready" in report:
                 runner.ready = dict(report["ready"])
+                runner.cern_ends = report["cern_ends"]
             self._changed.notify_all()
             while not runner.jobs and not runner.stop and time.monotonic() < deadline:
                 self._changed.wait(max(0.0, deadline - time.monotonic()))
@@ -294,7 +296,8 @@ class Pool:
                 running = [p.key for p in self.processes.values() if p.runner == runner.token and p.code is None]
                 found.append({
                     "user": runner.user, "host": runner.host, "pledge": runner.pledge, "daily_usd": runner.daily_usd,
-                    "ready": runner.ready, "running": len(running), "since": runner.started,
+                    "ready": runner.ready, "cern_ends": runner.cern_ends, "running": len(running),
+                    "since": runner.started,
                 })  # fmt: skip
             return found
 

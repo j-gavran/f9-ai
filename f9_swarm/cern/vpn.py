@@ -206,7 +206,8 @@ def login_help(port: int, short: int) -> str:
     return (
         f"Sign in to CERN's eduVPN in your browser within {LOGIN_SECONDS // 60} minutes:\n\n"
         f"    http://127.0.0.1:{short}/\n\n"
-        "Approve eduVPN for Linux; the page after it says when you are done. From another machine, forward the "
+        "Approve eduVPN for Linux, a click when your browser is still signed in at CERN; the page after it says "
+        "when you are done. From another machine, forward the "
         "ports first, and keep it running:\n\n"
         f"    ssh -N -L {port}:127.0.0.1:{port} -L {short}:127.0.0.1:{short} {socket.getfqdn()}\n"
     )
