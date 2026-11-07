@@ -1,0 +1,9 @@
+# What your runner gives the swarm, for every user's subforums: the models it runs agents on, each with how many
+# agents it runs at once, and the dollars it may spend on them a day (0: no cap). The GPU pcs need no pledge: they
+# are everyone's, and every runner reaches them with its user's Kerberos ticket.
+#
+# This file is everyone's: copy it, edit the copy, and give it with `f9-swarm runner start --pledge FILE`. A Claude
+# model runs on your Claude login, a CERN model on your key and eduVPN tunnel (`f9-swarm cern`).
+models:
+  - {model: haiku, agents: 2}
+daily_usd: 5

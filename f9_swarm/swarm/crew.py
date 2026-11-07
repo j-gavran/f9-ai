@@ -495,14 +495,19 @@ class Crew:
         to the reviews, decisions, plans and summaries, when agents on it take those: they unblock the rest.
         """
         found = self.config.models[model]
+        room = None
+        if isinstance(found, LocalModel):
+            room = self.capacity(found)
+            if kind in WORK_KINDS and room > 1 and self.hosts_staff(model):
+                room -= 1
+        verdict = self.executor.admits(model, room)  # the daemon's pool, shared fairly with the other subforums
+        if verdict is not None:
+            return verdict
         if isinstance(found, CernModel):
             return ready(self.config.cern, found) is None
         if isinstance(found, ClaudeModel):
             return True
-        slots = self.capacity(found)
-        if kind in WORK_KINDS and slots > 1 and self.hosts_staff(model):
-            slots -= 1
-        return self.running(model) < slots
+        return self.running(model) < (room or 0)
 
     def hosts_staff(self, model: str) -> bool:
         """Return whether agents on `model` review, decide, plan or summarize: of a role whose kind is not work."""
@@ -1368,7 +1373,12 @@ class Crew:
         # The token goes in the environment, not on the command line, which other users can read. What the agent
         # runs keeps its temporary files in the scratch directory of the task, which goes when the task ends.
         env = {"F9_SWARM_TOKEN": self.board.token(agent), "TMPDIR": str(scratch)}
-        self.executor.start(task_key(task["id"]), "f9_swarm.swarm.member", args, env, log, model=model)
+        try:
+            self.executor.start(task_key(task["id"]), "f9_swarm.swarm.member", args, env, log, model=model)
+        except RuntimeError as e:  # no runner takes it after all: it waits for the next round
+            self.board.set_task(agent, None)
+            self.board.update_task(task["id"], status="open", assignee=None, attempts=task["attempts"])
+            self.board.log("retry", "hub", agent, f"Task #{task['id']} waits: {e}")
 
     # Life signs.
 
@@ -1547,7 +1557,7 @@ class Crew:
         self.board.record_usage(
             actor.name, model_name, tier, input_tokens=counts[0] - last[0], cached_tokens=counts[1] - last[1],
             output_tokens=counts[2] - last[2], usd=counts[3] - last[3], role=self.spec_of(actor.name).role,
-            task=task["id"],
+            task=task["id"], runner=self.executor.where(task_key(task["id"])),
         )  # fmt: skip
         self._last[(task["id"], attempt)] = counts
 

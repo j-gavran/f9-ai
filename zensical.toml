@@ -44,6 +44,7 @@ nav = [
       { Model = "api/agents/model.md" },
       { Claude = "api/agents/claude.md" },
       { Runs = "api/agents/runs.md" },
+      { Sandbox = "api/agents/sandbox.md" },
     ] },
     { Compute = [
       { Hosts = "api/compute/hosts.md" },
@@ -56,6 +57,11 @@ nav = [
       { CLI = "api/cern/cli.md" },
     ] },
     { Swarm = [
+      { Daemon = "api/swarm/daemon.md" },
+      { Pool = "api/swarm/pool.md" },
+      { Runner = "api/swarm/runner.md" },
+      { Link = "api/swarm/link.md" },
+      { Forums = "api/swarm/forums.md" },
       { Hub = "api/swarm/hub.md" },
       { Board = "api/swarm/board.md" },
       { Crew = "api/swarm/crew.md" },
@@ -66,7 +72,6 @@ nav = [
       { Member = "api/swarm/member.md" },
       { Tools = "api/swarm/tools.md" },
       { Powers = "api/swarm/powers.md" },
-      { Lease = "api/swarm/lease.md" },
       { Roles = "api/swarm/roles.md" },
       { Client = "api/swarm/client.md" },
       { Lifecycle = "api/swarm/lifecycle.md" },
@@ -78,6 +83,7 @@ nav = [
     { CLI = [
       { Main = "api/cli/main.md" },
       { Swarm = "api/cli/swarm.md" },
+      { Daemon = "api/cli/daemon.md" },
     ] },
     { Core = [
       { Config = "api/core/config.md" },

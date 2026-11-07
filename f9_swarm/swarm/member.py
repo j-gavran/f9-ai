@@ -20,6 +20,7 @@ from f9_swarm.agents.agent import Agent, Directive, system_prompt
 from f9_swarm.agents.claude import ClaudeModel, ClaudeSession, SessionOptions
 from f9_swarm.agents.model import ChatModel, ModelClient
 from f9_swarm.agents.runs import Run, RunStore
+from f9_swarm.agents.sandbox import sandbox_dirs, write_settings
 from f9_swarm.cern.gateway import CernClient, CernModel, GatewayError
 from f9_swarm.compute.hosts import Aborted, LocalModel, choose_server
 from f9_swarm.config import Config, load_config
@@ -27,7 +28,7 @@ from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm.board import LONG
 from f9_swarm.swarm.branches import ahead, base_of, branch_of, commit, drop, integration_tree, merge, tree_of, worktree
 from f9_swarm.swarm.branches import checkout as checkout_branch
-from f9_swarm.swarm.client import HubClient
+from f9_swarm.swarm.client import HubClient, api_client, api_env
 from f9_swarm.swarm.lifecycle import files_of, scratch_of
 from f9_swarm.swarm.roles import CrewAgent, Skill, spec_of
 from f9_swarm.swarm.tools import TITLES, SwarmTools, board_tools, render
@@ -334,22 +335,29 @@ def claude_session(
     server = {
         "command": sys.executable,
         "args": ["-m", "f9_swarm.swarm.mcp", str(directory), str(task["id"]), *kept],
-        "env": {"F9_SWARM_TOKEN": client.token},
+        "env": {"F9_SWARM_TOKEN": client.token, **api_env()},
     }
     # In a file only its owner reads: on the command line, the token would show in everyone's `ps`.
     config_file = directory / "logs" / f"mcp-t{task['id']}.json"
+    config_file.unlink(missing_ok=True)  # an earlier attempt's, of the user whose runner ran it
     config_file.write_text(json.dumps({"mcpServers": {"swarm": server}}))
     config_file.chmod(0o600)
     # The tools its MCP server offers: the staff's for the kind of its task too, such as create_task, and those of
     # the kind of its role, such as the leaderboard of a moderator.
     names = board_tools(task["kind"], str(task.get("role_kind") or ""))
     read_dirs = [str(path) for path in client.get("/api/state").get("read_dirs", [])]  # also from an older hub
+    writable = sandbox_dirs()  # a task of another user's subforum: confined, on the runner of the user it runs as
+    settings = None
+    if writable is not None:
+        writable = [*writable, *([str(scratch)] if scratch is not None else [])]
+        settings = write_settings(directory / "logs" / f"settings-t{task['id']}.json", Path(run.workdir), writable)
     options = SessionOptions(
         instructions=prompt,
         mcp_config=config_file,
         mcp_tools=[f"mcp__swarm__{name}" for name in names],
         read_dirs=read_dirs,
         write_dirs=[str(scratch)] if scratch is not None and scratch.is_dir() else [],
+        settings=settings,
     )
     return ClaudeSession(config.claude, model, effort, options, before_turn=beat).execute(run, store)
 
@@ -461,8 +469,7 @@ def main(argv: list[str]) -> int:
     setup_logging(logging.INFO)
     directory, task_id, model_name, config_file = Path(argv[0]), int(argv[1]), argv[2], Path(argv[3])
     config = load_config(config_file, files_of(directory))  # the crew, specialists and skills of this swarm
-    port = int(json.loads((directory / "hub.json").read_text())["port"])
-    client = HubClient(port, os.environ["F9_SWARM_TOKEN"])
+    client = api_client(directory, os.environ["F9_SWARM_TOKEN"])
     return work(config, directory, client, task_id, model_name)
 
 

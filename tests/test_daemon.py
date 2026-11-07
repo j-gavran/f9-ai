@@ -1,0 +1,389 @@
+"""One swarm for every user: the daemon holds the board and a hub per subforum, the runners run the work."""
+
+import getpass
+import json
+import shutil
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+import httpx
+import pytest
+from test_crew import ROLES, FakeProcess
+
+from f9_swarm.cli import main as cli
+from f9_swarm.compute import hosts
+from f9_swarm.compute.hosts import HostState
+from f9_swarm.config import load_config
+from f9_swarm.swarm import daemon as daemon_module
+from f9_swarm.swarm import executor as executor_module
+from f9_swarm.swarm import forums
+from f9_swarm.swarm.client import HubClient, HubError
+from f9_swarm.swarm.daemon import Swarm
+from f9_swarm.swarm.link import AS_HEADER, FORUM_HEADER, DaemonConfig, DaemonLink, ask
+from f9_swarm.swarm.pool import GONE, Pool
+from f9_swarm.swarm.powers import Actor
+from f9_swarm.swarm.runner import Pledge, Runner, load_pledge
+
+ME = getpass.getuser()
+
+
+def free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def wait_for(check, seconds=10.0):
+    """Wait until `check()` is true, and fail after `seconds`."""
+    deadline = time.monotonic() + seconds
+    while not check():
+        if time.monotonic() > deadline:
+            raise AssertionError("timed out")
+        time.sleep(0.05)
+
+
+def repository(path: Path) -> Path:
+    """Make a git repository with one commit in `path`."""
+    path.mkdir(parents=True)
+    git = ["git", "-C", str(path), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run(["git", "init", "-q", str(path)], check=True)
+    (path / "calc.py").write_text("x = 1\n")
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "Start"], check=True)
+    return path
+
+
+@pytest.fixture
+def swarm(config_file, tmp_path, monkeypatch, fake_claude):
+    """Return a running daemon, its config and the URL of its API, with the probes of the hosts failing."""
+    monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: HostState(error="no ssh in tests"))
+    monkeypatch.setattr(daemon_module, "prepare_shared", lambda: None)
+    monkeypatch.setattr(executor_module, "popen", FakeProcess)
+    FakeProcess.started = []
+    home = Path(tempfile.mkdtemp(prefix="f9d", dir="/tmp"))  # short: a socket's path has at most 107 characters
+    (tmp_path / "forums").mkdir()
+    port = free_port()
+    command, _ = fake_claude
+    path = config_file(
+        roles=ROLES,
+        claude={"command": str(command)},
+        swarm={"dir": str(tmp_path / "swarms"), "refresh": 0.1, "admin_mode": "manual"},
+        cern={"private_dir": str(tmp_path / "private")},
+        daemon={"host": socket.gethostname(), "dir": str(home), "port": port, "forums": str(tmp_path / "forums"),
+                "poll_seconds": 1},
+    )  # fmt: skip
+    config = load_config(path)
+    daemon = Swarm(config, path)
+    thread = threading.Thread(target=daemon.run, daemon=True)
+    thread.start()
+    wait_for(lambda: (home / "daemon.json").exists())
+    yield daemon, config, f"http://127.0.0.1:{port}"
+    daemon.stop()
+    thread.join(timeout=10)
+    shutil.rmtree(home, ignore_errors=True)
+
+
+def sign_in(daemon: Swarm) -> str:
+    """Return the token of the user running the tests, from the login socket."""
+    return json.loads(ask(daemon.directory / "login.sock"))["token"]
+
+
+def join(daemon: Swarm, config, token: str, workdir: Path, goal: str = "Find the NaN", **settings) -> str:
+    """Open a subforum for `goal` with the user of `token`, its folder made as `f9-swarm start` makes it."""
+    forum = forums.forum_id(str(daemon.board.user_of(token)), goal)
+    forums.make_folder(daemon.forums / forum, workdir, config.files)
+    link = DaemonLink(config.daemon, [], config.state_dir, base=f"http://127.0.0.1:{config.daemon.port}")
+    link.call("POST", "/join", token, {"forum": forum, "goal": goal, "source": str(workdir), **settings})
+    return forum
+
+
+@pytest.fixture
+def runner(swarm):
+    """Return a runner of the user running the tests, with Claude pledged for two agents, running in a thread."""
+    daemon, config, url = swarm
+    token = sign_in(daemon)
+    link = DaemonLink(config.daemon, [], config.state_dir, base=url)
+    running = Runner(config, Pledge({"claude": 2}, 0.0), link, token)
+    thread = threading.Thread(target=running.run, daemon=True)
+    thread.start()
+    wait_for(lambda: daemon.pool.runners)
+    yield running
+    running.stop()
+    thread.join(timeout=10)
+
+
+def test_a_user_signs_in_by_the_login_socket(swarm):
+    daemon, _, _ = swarm
+    first = json.loads(ask(daemon.directory / "login.sock"))
+    assert first["user"] == ME
+    assert json.loads(ask(daemon.directory / "login.sock"))["token"] == first["token"]
+    assert daemon.board.user_of(first["token"]) == ME
+
+
+def test_a_user_joins_with_a_subforum_whose_admin_is_theirs(swarm, tmp_path):
+    daemon, config, url = swarm
+    token = sign_in(daemon)
+    forum = join(daemon, config, token, repository(tmp_path / "proj"), topics=["PyTorch"])
+    board = daemon.board.scope(forum)
+    assert board.get("owner") == ME and board.get("status") == "running" and board.get("run_on") == "any"
+    assert board.get("workdir") == str(daemon.forums / forum / "repo") and board.get("source") == str(tmp_path / "proj")
+    repo = daemon.forums / forum / "repo"
+    shared = subprocess.run(["git", "-C", str(repo), "config", "core.sharedRepository"], capture_output=True, text=True)
+    assert shared.stdout.strip() == "group"  # every runner's user writes in the copy
+    assert (repo / ".git" / "objects").stat().st_mode & 0o2070 == 0o2070
+    assert json.loads(board.get("topics")) == ["pytorch"]
+    assert board.get_post(int(board.get("goal_post")))["body"] == "Find the NaN"
+    assert {actor["name"] for actor in board.actors()} == {"admin", ME}
+    assert forum in daemon.hubs
+    # The owner acts as its Admin through the daemon, and as its user on the website.
+    admin = HubClient(0, token, base=url, headers={FORUM_HEADER: forum, AS_HEADER: "admin"})
+    assert admin.get("/api/me")["rank"] == "admin"
+    assert admin.post("/api/posts", {"type": "guidance", "title": "Start with the loss"})["id"]
+    assert httpx.get(f"{url}/f/{forum}/api/me", params={"token": token}).json()["rank"] == "user"
+    with pytest.raises(HubError, match="exists already"):
+        DaemonLink(config.daemon, [], config.state_dir, base=url).call(
+            "POST", "/join", token, {"forum": forum, "goal": "Again"}
+        )
+
+
+def test_others_read_a_subforum_and_its_owner_alone_writes_and_acts_in_it(swarm, tmp_path):
+    daemon, config, url = swarm
+    mine = sign_in(daemon)
+    theirs = daemon.board.user_token("bob")
+    forum = join(daemon, config, theirs, repository(tmp_path / "proj"))
+    reader = httpx.get(f"{url}/f/{forum}/api/state", params={"token": mine})
+    assert reader.status_code == 200 and reader.json()["owner"] == "bob"
+    refused = httpx.post(f"{url}/f/{forum}/api/posts", params={"token": mine}, json={"type": "question", "title": "Hi"})
+    assert refused.status_code == 403
+    allowed = httpx.post(
+        f"{url}/f/{forum}/api/posts", params={"token": theirs}, json={"type": "question", "title": "Hi"}
+    )
+    assert allowed.status_code == 200
+    stranger = HubClient(0, mine, base=url, headers={FORUM_HEADER: forum, AS_HEADER: "admin"})
+    with pytest.raises(HubError, match="not yours"):
+        stranger.get("/api/state")
+    page = httpx.get(f"{url}/f/{forum}/")
+    assert page.status_code == 200 and f'const BASE = "/f/{forum}";' in page.text and "{{style}}" not in page.text
+    assert httpx.get(f"{url}/api/front", params={"token": "nope"}).status_code == 403
+
+
+def test_a_runner_runs_the_tasks_of_a_subforum_on_its_pledge(swarm, runner, tmp_path):
+    daemon, config, _ = swarm
+    forum = join(daemon, config, runner.token, repository(tmp_path / "proj"))
+    hub = daemon.hubs[forum]
+    hub.crew.hire("admin", "worker", "claude")
+    task = hub.add_task(Actor("admin", "admin"), {"title": "Find the NaN", "role": "worker"})
+    wait_for(lambda: FakeProcess.started)
+    process = FakeProcess.started[-1]
+    assert process.command[-4:] == [str(daemon.forums / forum), str(task), "claude", str(daemon.config_file)]
+    assert process.env["F9_SWARM_API"] == runner.api and "F9_SWARM_SANDBOX" not in process.env
+    assert process.env["TMPDIR"].startswith(f"/tmp/f9-swarm-{ME}/scratch/")
+    assert hub.board.get_task(task)["status"] == "working"
+    assert daemon.pool.where(forum, f"t{task}") == ME
+    # The agent reaches the API through the runner.
+    worker = HubClient(0, process.env["F9_SWARM_TOKEN"], base=runner.api)
+    assert worker.get("/api/me")["name"] == hub.board.get_task(task)["assignee"]
+    process.code = 1  # it dies before it reports
+    wait_for(lambda: hub.board.get_task(task)["status"] == "open" or hub.board.get_task(task)["attempts"] == 2)
+
+
+def test_the_tasks_of_another_users_subforum_run_sandboxed(swarm, runner, tmp_path):
+    daemon, config, _ = swarm
+    forum = join(daemon, config, daemon.board.user_token("bob"), repository(tmp_path / "proj"))
+    hub = daemon.hubs[forum]
+    hub.crew.hire("admin", "worker", "claude")
+    hub.add_task(Actor("admin", "admin"), {"title": "Find the NaN", "role": "worker"})
+    wait_for(lambda: FakeProcess.started)
+    assert FakeProcess.started[-1].env["F9_SWARM_SANDBOX"] == str(daemon.forums / forum)
+
+
+def test_a_subforum_that_runs_on_its_owners_runner_waits_for_it(swarm, runner, tmp_path):
+    daemon, config, _ = swarm
+    forum = join(daemon, config, daemon.board.user_token("bob"), repository(tmp_path / "proj"), run_on="owner")
+    hub = daemon.hubs[forum]
+    hub.crew.hire("admin", "worker", "claude")
+    task = hub.add_task(Actor("admin", "admin"), {"title": "Find the NaN", "role": "worker"})
+    time.sleep(0.5)
+    assert FakeProcess.started == [] and hub.board.get_task(task)["status"] == "open"
+    assert [event for event in hub.board.events() if event["kind"] == "retry"] == []  # the pool refused, no start
+    assert not hub.crew.executor.can_run()  # bob runs no runner: his checks wait too
+
+
+def test_checks_run_on_the_owners_runner(swarm, runner, tmp_path):
+    daemon, config, _ = swarm
+    forum = join(daemon, config, runner.token, repository(tmp_path / "proj"))
+    executor = daemon.hubs[forum].crew.executor
+    assert executor.can_run()
+    status, code, output = executor.run("echo checked; exit 3", tmp_path, 30)
+    assert (status, code, output) == ("fail", 3, "checked\n")
+
+
+def test_the_front_page_is_the_main_board_of_every_subforum(swarm, runner, tmp_path):
+    daemon, config, url = swarm
+    first = join(daemon, config, runner.token, repository(tmp_path / "a"), goal="Find the NaN", topics=["nan"])
+    second = join(
+        daemon, config, daemon.board.user_token("bob"), repository(tmp_path / "b"), goal="Speed up the loader"
+    )
+    daemon.hubs[second].post(Actor("admin", "admin"), {"type": "guidance", "title": "Profile first", "topics": ["io"]})
+    front = httpx.get(f"{url}/api/front", params={"token": runner.token}).json()
+    assert front["user"] == ME
+    assert {forum["forum"] for forum in front["forums"]} == {first, second}
+    assert {(post["forum"], post["title"]) for post in front["posts"]} >= {(second, "Profile first")}
+    assert {forum["owner"] for forum in front["forums"]} == {ME, "bob"}
+    assert front["runners"][0]["user"] == ME and front["runners"][0]["pledge"] == {"claude": 2}
+    assert "io" in {item["topic"] for item in front["topics"]}
+    page = httpx.get(f"{url}/")
+    assert page.status_code == 200 and "{{style}}" not in page.text and "/api/front" in page.text
+
+
+def test_a_closed_subforum_keeps_its_board(swarm, runner, tmp_path):
+    daemon, config, url = swarm
+    forum = join(daemon, config, runner.token, repository(tmp_path / "proj"))
+    admin = HubClient(0, runner.token, base=url, headers={FORUM_HEADER: forum, AS_HEADER: "admin"})
+    admin.post("/api/stop", {"reason": "done"})
+    wait_for(lambda: (daemon.forums / forum / "report.md").is_file())
+    assert forum not in daemon.hubs and admin.get("/api/state")["status"] == "stopped"
+    assert httpx.get(f"{url}/f/{forum}/api/threads", params={"token": runner.token}).status_code == 200
+
+
+def test_the_daemon_takes_up_the_subforums_it_ran(swarm, tmp_path):
+    daemon, config, _ = swarm
+    forum = join(daemon, config, sign_in(daemon), repository(tmp_path / "proj"))
+    again = Swarm(config, daemon.config_file)
+    again.load()
+    assert forum in again.hubs
+
+
+def test_the_commands_open_a_subforum_act_in_it_and_close_it(swarm, tmp_path, capsys, monkeypatch):
+    daemon, config, _ = swarm
+    monkeypatch.setattr("f9_swarm.cli.swarm.start_runner", lambda config, config_file: True)
+    project = repository(tmp_path / "proj")
+    options = ["--config", str(daemon.config_file)]
+    assert cli.main(["login", *options]) == 0
+    assert f"Signed in to the swarm as {ME}" in capsys.readouterr().out
+    assert cli.main(["start", "Find the NaN", "-C", str(project), "--topic", "nan", *options]) == 0
+    out = capsys.readouterr().out
+    forum = forums.current(config)
+    assert forum is not None and forum.startswith(f"{ME}-find-the-nan-")
+    assert f"Subforum {forum} opened on the swarm" in out and "Your runner started" in out
+    assert f"/f/{forum}/?token=" in out and "The front page, the main board of every subforum" in out
+    assert (daemon.forums / forum / "repo" / ".git").is_dir() and (daemon.forums / forum / "crew.yaml").is_file()
+    assert daemon.board.scope(forum).get("owner") == ME
+    assert cli.main(["post", "guidance", "Start with the loss", *options]) == 0
+    assert cli.main(["status", *options]) == 0
+    assert f"swarm    {forum}, running" in capsys.readouterr().out
+    assert cli.main(["stop", "--reason", "done", *options]) == 0
+    assert f"Subforum {forum} stopped" in capsys.readouterr().out
+    assert cli.main(["report", *options]) == 0
+    assert "Find the NaN" in capsys.readouterr().out
+
+
+def test_the_pool_shares_a_model_fairly_between_subforums(tmp_path):
+    board = Board_(tmp_path)
+    config_models = {"claude": object()}
+    pool = Pool(config_models, board)
+    pool.hello(ME, "pc", {"claude": 2}, 0.0, {})
+    assert pool.admits("a", ME, "claude", None)
+    pool.start("a", ME, "t1", "m", [], {}, tmp_path / "log", "claude", False)
+    pool.start("a", ME, "t2", "m", [], {}, tmp_path / "log", "claude", False)
+    assert not pool.admits("b", "bob", "claude", None)  # the pledge is taken: b waits
+    pool.processes["a/t1"].code = 0
+    assert not pool.admits("a", ME, "claude", None)  # b waits with fewer: its turn first
+    assert pool.admits("b", "bob", "claude", None)
+    with pytest.raises(RuntimeError, match="runs already"):
+        pool.start("a", ME, "t2", "m", [], {}, tmp_path / "log", "claude", False)
+
+
+def test_a_pledge_stops_at_its_dollars_of_the_day(tmp_path):
+    board = Board_(tmp_path)
+    pool = Pool({"claude": object()}, board)
+    pool.hello(ME, "pc", {"claude": 2}, 1.0, {})
+    assert pool.admits("a", ME, "claude", None)
+    board.scope("a").record_usage("worker-1", "claude", "claude", usd=1.5, runner=ME)
+    pool._spent.clear()
+    assert not pool.admits("a", ME, "claude", None)
+    assert board.spent_by(ME, 0) == 1.5 and board.spent_by("bob", 0) == 0
+
+
+def test_a_runner_that_goes_silent_takes_its_processes_with_it(tmp_path):
+    pool = Pool({"claude": object()}, Board_(tmp_path))
+    runner = pool.hello(ME, "pc", {"claude": 1}, 0.0, {})
+    pool.start("a", ME, "t1", "m", [], {}, tmp_path / "log", "claude", False)
+    answer = pool.poll(runner.token, {"running": []}, 0)
+    assert [job["kind"] for job in answer["jobs"]] == ["start"]
+    runner.seen -= 1000
+    pool.upkeep()
+    assert pool.code("a", "t1") == GONE and not pool.runners
+    assert pool.poll(runner.token, {}, 0) is None  # it says hello again
+
+
+def test_a_second_runner_of_a_user_takes_over_and_the_first_stops(tmp_path):
+    pool = Pool({"claude": object()}, Board_(tmp_path))
+    first = pool.hello(ME, "pc17", {"claude": 1}, 0.0, {})
+    pool.hello(ME, "pc18", {"claude": 1}, 0.0, {})
+    assert pool.poll(first.token, {}, 0) is None
+    assert [runner.host for runner in pool.runners.values()] == ["pc18"]
+
+
+def test_a_process_the_runner_runs_and_the_pool_does_not_know_is_killed(tmp_path):
+    pool = Pool({"claude": object()}, Board_(tmp_path))
+    runner = pool.hello(ME, "pc", {"claude": 1}, 0.0, {})
+    answer = pool.poll(runner.token, {"running": ["a/t9"]}, 0)
+    assert answer["jobs"] == [{"kind": "kill", "key": "a/t9"}]
+
+
+def test_a_pledge_names_models_of_the_config(config_file, tmp_path):
+    config = load_config(config_file())
+    file = tmp_path / "pledge.yaml"
+    file.write_text("models:\n  - {model: claude, agents: 3}\ndaily_usd: 2\n")
+    assert load_pledge(file, config) == Pledge({"claude": 3}, 2.0)
+    assert load_pledge(None, config) == Pledge({}, 0.0)
+    file.write_text("models: [m]\n")
+    with pytest.raises(ValueError, match="everyone's"):
+        load_pledge(file, config)
+    file.write_text("models: [nope]\n")
+    with pytest.raises(ValueError, match="not a model"):
+        load_pledge(file, config)
+
+
+def Board_(tmp_path):
+    from f9_swarm.swarm.board import Board
+
+    return Board(tmp_path / "board.db")
+
+
+def test_the_board_is_backed_up_once_a_day_and_the_latest_copies_kept(swarm, tmp_path, monkeypatch):
+    daemon, _, _ = swarm
+    monkeypatch.setattr(daemon.settings, "backups", str(tmp_path / "backups"))
+    monkeypatch.setattr(daemon.settings, "keep_backups", 2)
+    daemon.board.user_token("bob")
+    daemon._backed_up = 0.0
+    first = daemon.back_up()
+    assert first is not None and first.stat().st_mode & 0o777 == 0o600
+    assert (tmp_path / "backups").stat().st_mode & 0o777 == 0o700
+    assert daemon.back_up() is None  # once a day
+    for stamp in ("20200101-000000", "20200102-000000"):
+        (tmp_path / "backups" / f"board-{stamp}.db").write_text("old")
+    daemon._backed_up = 0.0
+    time.sleep(1.1)  # a new name
+    daemon.back_up()
+    assert len(list((tmp_path / "backups").glob("board-*.db"))) == 2
+    import sqlite3
+
+    copy = sqlite3.connect(next(iter(sorted((tmp_path / "backups").glob("board-*.db"))[-1:])))
+    assert copy.execute("SELECT name FROM users").fetchall() == [("bob",)]
+    copy.close()
+
+
+def test_a_daemon_that_does_not_run_is_told_quickly(config_file, tmp_path):
+    config = load_config(config_file())
+    settings = DaemonConfig(socket.gethostname(), str(tmp_path), free_port(), str(tmp_path))
+    link = DaemonLink(settings, [], config.state_dir)
+    started = time.monotonic()
+    with pytest.raises(HubError, match="its owner starts it with `f9-swarm daemon start`"):
+        link.call("GET", "/health", "", retry=0.5)
+    assert time.monotonic() - started < 10

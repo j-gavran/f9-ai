@@ -21,13 +21,12 @@ from f9_swarm.agents.runs import Run, RunStore
 from f9_swarm.agents.tools import MODE_TOOLS, Tools
 from f9_swarm.cern import cli as cern_commands
 from f9_swarm.cern.gateway import CernClient, CernModel
+from f9_swarm.cli import daemon as daemon_commands
 from f9_swarm.cli import swarm as commands
 from f9_swarm.compute.hosts import Host, HostUnavailable, LocalModel, Server, choose_server, host_report, probe_all
 from f9_swarm.config import Config, Model, check_effort, config_path, load_config
 from f9_swarm.log import logger, setup_logging
-from f9_swarm.swarm import lifecycle
 from f9_swarm.swarm.client import HubError
-from f9_swarm.swarm.lease import LeaseTaken, describe
 from f9_swarm.web.monitor import Monitor
 
 EPILOG = """examples:
@@ -108,6 +107,7 @@ def build_parser() -> argparse.ArgumentParser:
     server.add_argument("--model", help="only the server of this model (default: every model of the host)")
     commands.add_commands(subcommands, common)
     cern_commands.add_commands(subcommands, common)
+    daemon_commands.add_commands(subcommands, common)
     return parser
 
 
@@ -289,10 +289,6 @@ def cmd_run(args: argparse.Namespace, config: Config, parser: argparse.ArgumentP
         check_effort(args.effort, [model.name for model in models], config.models, "run")
         if isinstance(models[0], ClaudeModel) and args.resume:
             raise ValueError("A run on a Claude model cannot be resumed, start a new one.")
-        lease = config.swarm.make_lease()
-        holder = lease.held_by_other() if lease is not None else None
-        if holder is not None and isinstance(models[0], LocalModel):
-            raise ValueError(f"The GPUs are taken by {describe(holder)}. Try later, or use a Claude model.")
         run.client = socket.gethostname()  # with the pid, lets the monitor spot a run whose process died
         run.pid = os.getpid()
         candidates = [find_host(hosts, args.host)] if args.host else hosts
@@ -378,8 +374,10 @@ def main(argv: list[str] | None = None) -> int:
         try:
             if args.command == "start":
                 return commands.start(args, config, path.resolve())
-            if args.command == "report" and args.swarm is None and lifecycle.current(config.swarm) is None:
+            if args.command == "report" and args.swarm is None and not commands.has_current(config):
                 return commands.last_report(config)
+            if args.command == "board" and args.swarm is None and not commands.has_current(config):
+                return commands.board(args, config, None)
             directory = commands.find_swarm(config, args.swarm)
             if args.command == "stop":
                 return commands.stop(args, config, directory)
@@ -390,11 +388,13 @@ def main(argv: list[str] | None = None) -> int:
             if args.command == "report":
                 return commands.report(args, config, directory)
             return commands.act(args, config, directory)
-        except (HubError, LeaseTaken) as e:
+        except HubError as e:
             logger.error(str(e))
             return 1
     if args.command == "cern":
         return cern_commands.main(args, config)
+    if args.command in ("login", "daemon", "runner"):
+        return daemon_commands.main(args, config, path.resolve())
     if args.command == "run":
         return cmd_run(args, config, parser)
     if args.command == "server":

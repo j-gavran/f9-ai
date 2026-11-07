@@ -96,7 +96,7 @@ def test_agents_have_the_skills_of_their_role_and_those_the_admin_gives(hub):
 
 def test_start_takes_the_crew_specialists_and_skills_files_by_path(config_file, tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: HostState(error="no ssh in tests"))
-    swarm = {"dir": str(tmp_path / "swarms"), "lease": str(tmp_path / "swarm.lease"), "refresh": 0.2}
+    swarm = {"dir": str(tmp_path / "swarms"), "refresh": 0.2}
     path = config_file(roles={"worker": {}}, swarm=swarm)
     config = ["--config", str(path)]
     mine = tmp_path / "mine"

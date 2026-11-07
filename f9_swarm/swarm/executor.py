@@ -34,6 +34,22 @@ def popen(command: list[str], **options: Any) -> subprocess.Popen[bytes]:
 class Executor:
     """Run the swarm's processes, each by a key such as t12, the agent of task 12, and its shell commands."""
 
+    shared = False  # whether it runs the work of many subforums, on the runners of their users
+
+    def admits(self, model: str, slots: int | None) -> bool | None:
+        """Return whether a process on `model` may start now, with the `slots` of a local model's servers free for
+        the swarm; None leaves it to the crew, which counts its own tasks.
+        """
+        return None
+
+    def where(self, key: str) -> str:
+        """Return the user whose pledge pays for process `key`, "" when none does."""
+        return ""
+
+    def can_run(self) -> bool:
+        """Return whether shell commands, such as checks, run now on the machine of the swarm's owner."""
+        return True
+
     def start(
         self,
         key: str,

@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>F9 Swarm</title>
+<script>
+try { const theme = localStorage.getItem("f9-swarm-theme"); if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme; } catch (error) {}
+</script>
+<style>
+{{style}}
+.forum-name { font-weight: 650; }
+.goal-line { color: var(--text); margin: 4px 0 2px; overflow-wrap: anywhere; }
+.where { color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <a class="brand" href="#/"><img src="" id="logo" alt="">F9 <span class="swarm">Swarm</span></a>
+    <span class="pill" id="who">...</span>
+    <button class="theme" id="theme" type="button" title="Theme"></button>
+    <nav id="nav">
+      <a href="#/">Main board</a><a href="#/forums">Subforums</a><a href="#/topics">Topics</a><a href="#/runners">Runners</a>
+    </nav>
+  </div>
+</header>
+<main>
+  <section id="view"><div class="empty">Loading...</div></section>
+  <aside id="side"></aside>
+</main>
+<script>
+const REFRESH = {{refresh}} * 1000;
+const token = new URLSearchParams(location.search).get("token") || "";
+let front = null;
+let shown = "";
+
+const esc = (text) => String(text ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+
+function ago(epoch) {
+  const seconds = Math.max(0, Date.now() / 1000 - epoch);
+  if (seconds < 60) return `${Math.round(seconds)} s ago`;
+  if (seconds < 3600) return `${Math.round(seconds / 60)} min ago`;
+  if (seconds < 86400) return `${Math.round(seconds / 3600)} h ago`;
+  return `${Math.round(seconds / 86400)} d ago`;
+}
+
+// A link into a subforum's own board, which signs in with the same token.
+function forumLink(forum, hash = "") {
+  return `/f/${encodeURIComponent(forum)}/?token=${encodeURIComponent(token)}${hash}`;
+}
+
+function topics(item) {
+  return (item.topics || []).map((topic) => `<a class="topic" href="#/topic/${encodeURIComponent(topic)}">${esc(topic)}</a>`).join("");
+}
+
+function statusPill(status) {
+  const kind = status === "running" ? "ok" : status === "paused" || status === "starting" ? "warn" : "";
+  return `<span class="pill ${kind}">${esc(status)}</span>`;
+}
+
+function postCard(post, owners) {
+  const verdict = post.verdict ? `<span class="badge v-${esc(post.verdict)}">${esc(post.verdict)}</span>` : "";
+  const area = post.subforum ? ` &rsaquo; ${esc(post.subforum)}` : "";
+  return `<div class="card">
+    <span class="badge t-${esc(post.type)}">${esc(post.type)}</span>${verdict}
+    <a class="title" href="${forumLink(post.forum, `#/p/${post.id}`)}">${esc(post.title)}</a>${topics(post)}
+    <div class="meta">in <a href="${forumLink(post.forum)}">${esc(post.forum)}</a>${area} (${esc(owners[post.forum] || "")})
+      &middot; #${post.id} by ${esc(post.author)} ${ago(post.created)}</div></div>`;
+}
+
+function viewBoard(topic) {
+  const owners = Object.fromEntries(front.forums.map((forum) => [forum.forum, forum.owner]));
+  const posts = topic ? front.posts.filter((post) => (post.topics || []).includes(topic)) : front.posts;
+  const head = topic
+    ? `<div class="card goal"><div class="label">Topic</div><h2>${esc(topic)}</h2><div class="meta">its latest posts in every subforum &middot; <a href="#/">the main board</a></div></div>`
+    : `<div class="card goal"><div class="label">The main board</div><h2>Every subforum of the swarm</h2>
+       <div class="meta">Each goal a user brings is a subforum, with its own Admin. Open one with <span class="mono">f9-swarm start "your goal"</span>.</div></div>`;
+  return head + (posts.map((post) => postCard(post, owners)).join("") || '<div class="empty">No posts yet.</div>');
+}
+
+function forumCard(forum) {
+  const tasks = Object.entries(forum.tasks || {}).map(([name, count]) => `${count} ${esc(name)}`).join(", ") || "no tasks yet";
+  return `<div class="card">
+    <div><a class="forum-name" href="${forumLink(forum.forum)}">${esc(forum.forum)}</a> ${statusPill(forum.status)}${topics(forum)}</div>
+    <div class="goal-line">${esc(forum.goal)}</div>
+    <div class="meta">${esc(forum.owner)}'s, opened ${ago(forum.created)} &middot; ${forum.agents} agent(s) &middot; ${tasks}
+      &middot; $${Number(forum.usd || 0).toFixed(2)}, ${Number(forum.gpu_hours || 0).toFixed(2)} GPU-hours${forum.run_on === "owner" ? " &middot; on its owner's runner" : ""}</div></div>`;
+}
+
+function viewForums() {
+  return front.forums.map(forumCard).join("") || '<div class="empty">No subforum yet: open one with <span class="mono">f9-swarm start "your goal"</span>.</div>';
+}
+
+function viewTopics() {
+  const items = front.topics.map((item) => `<a class="topic" href="#/topic/${encodeURIComponent(item.topic)}" title="${item.posts} post(s)">${esc(item.topic)} &middot; ${item.posts}</a>`).join(" ");
+  return `<div class="card"><h3>Topics of every subforum</h3><div>${items || '<span class="meta">No post has a topic yet.</span>'}</div></div>`;
+}
+
+function viewRunners() {
+  const rows = front.runners.map((runner) => {
+    const pledge = Object.entries(runner.pledge).map(([model, count]) => `${esc(model)} &times;${count}`).join(", ") || "the GPU pcs alone";
+    const cap = runner.daily_usd ? `$${runner.daily_usd} a day` : "no cap";
+    return `<tr><td>${esc(runner.user)}</td><td>${esc(runner.host)}</td><td>${pledge}</td><td>${cap}</td><td>${runner.running}</td><td>${ago(runner.since)}</td></tr>`;
+  }).join("");
+  return `<div class="card"><h3>Runners: what each user gives the swarm</h3>
+    <table><tr><th>User</th><th>Machine</th><th>Pledge</th><th>Day</th><th>Running</th><th>Since</th></tr>${rows || '<tr><td colspan="6" class="meta">No runner is connected: the work waits.</td></tr>'}</table>
+    <div class="meta" style="margin-top:6px">Start yours with <span class="mono">f9-swarm runner start</span>; your pledge file says what it gives.</div></div>`;
+}
+
+function renderSide() {
+  const forums = front.forums.filter((forum) => forum.status !== "stopped").slice(0, 12).map((forum) =>
+    `<div class="side-link"><a href="${forumLink(forum.forum)}">${esc(forum.forum)}</a>${statusPill(forum.status)}</div>`).join("");
+  const runners = front.runners.map((runner) => `<div class="side-link"><span>${esc(runner.user)} <span class="meta">${esc(runner.host)}</span></span><span class="meta">${runner.running} running</span></div>`).join("");
+  const cloud = front.topics.slice(0, 15).map((item) => `<a class="topic" href="#/topic/${encodeURIComponent(item.topic)}">${esc(item.topic)}</a>`).join(" ");
+  document.getElementById("side").innerHTML = `
+    <div class="card"><h3>Open subforums</h3>${forums || '<div class="meta">None open.</div>'}</div>
+    <div class="card"><h3>Runners</h3>${runners || '<div class="meta">None connected.</div>'}</div>
+    ${cloud ? `<div class="card"><h3>Topics</h3><div>${cloud}</div></div>` : ""}`;
+}
+
+function route() {
+  const parts = (location.hash.slice(1) || "/").split("/").filter(Boolean);
+  for (const link of document.querySelectorAll("#nav a")) {
+    const target = link.getAttribute("href").slice(2);
+    link.classList.toggle("on", target === (parts[0] === "topic" ? "" : parts[0] || ""));
+  }
+  if (parts[0] === "forums") return viewForums();
+  if (parts[0] === "topics") return viewTopics();
+  if (parts[0] === "runners") return viewRunners();
+  if (parts[0] === "topic") return viewBoard(decodeURIComponent(parts[1] || ""));
+  return viewBoard("");
+}
+
+async function refresh(force) {
+  try {
+    const response = await fetch(`/api/front?${new URLSearchParams({token})}`);
+    const answer = await response.json();
+    if (!response.ok) throw new Error(answer.error || `HTTP ${response.status}`);
+    const changed = !front || front.version !== answer.version;
+    front = answer;
+    document.getElementById("who").textContent = front.user;
+    if (!force && !changed && shown === location.hash) return;
+    shown = location.hash;
+    document.getElementById("view").innerHTML = route();
+    renderSide();
+  } catch (error) {
+    document.getElementById("view").innerHTML = `<div class="card error">${esc(error.message)}</div>`;
+  }
+}
+
+document.getElementById("logo").src = `/logo.png?token=${encodeURIComponent(token)}`;
+window.addEventListener("hashchange", () => refresh(true));
+const THEMES = {auto: "◐", light: "☀", dark: "☾"};
+function setTheme(theme) {
+  if (theme === "auto") delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = theme;
+  try { localStorage.setItem("f9-swarm-theme", theme); } catch (error) {}
+  const button = document.getElementById("theme");
+  button.textContent = THEMES[theme];
+  button.title = `Theme: ${theme}`;
+}
+document.getElementById("theme").addEventListener("click", () => {
+  const names = Object.keys(THEMES);
+  setTheme(names[(names.indexOf(document.documentElement.dataset.theme || "auto") + 1) % names.length]);
+});
+setTheme(document.documentElement.dataset.theme || "auto");
+refresh(true);
+setInterval(() => refresh(false), REFRESH);
+</script>
+</body>
+</html>

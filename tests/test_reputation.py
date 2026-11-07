@@ -4,7 +4,7 @@ from f9_swarm.config import load_config
 from f9_swarm.swarm import executor as executor_module
 from f9_swarm.swarm import lifecycle
 from f9_swarm.swarm.board import BoardError
-from f9_swarm.swarm.hub import Hub, NotFound, _route
+from f9_swarm.swarm.hub import Hub, NotFound, route
 from f9_swarm.swarm.powers import Actor, Forbidden
 
 ROLES = {
@@ -153,13 +153,13 @@ def test_the_admin_overturns_a_penalty_and_agents_appeal_no_more(hub):
     hub.reputation.apply("reject", "admin", "worker-1", "Wrong")
     [event] = [event for event in hub.board.events("worker-1") if event["kind"] == "reject"]
     with pytest.raises(Forbidden):
-        _route(hub, Actor("moderator-1", "staff"), "POST", "/api/overturn", {}, {"event": event["id"]})
-    _route(hub, ADMIN, "POST", "/api/overturn", {}, {"event": event["id"], "reason": "The run shows it"})
+        route(hub, Actor("moderator-1", "staff"), "POST", "/api/overturn", {}, {"event": event["id"]})
+    route(hub, ADMIN, "POST", "/api/overturn", {}, {"event": event["id"], "reason": "The run shows it"})
     assert score(hub, "worker-1") == 0  # its points back
     with pytest.raises(BoardError, match="was overturned already"):
-        _route(hub, ADMIN, "POST", "/api/overturn", {}, {"event": event["id"], "reason": "Again"})
+        route(hub, ADMIN, "POST", "/api/overturn", {}, {"event": event["id"], "reason": "Again"})
     with pytest.raises(NotFound, match="No POST /api/appeal"):
-        _route(hub, Actor("worker-1", "member"), "POST", "/api/appeal", {}, {"event": event["id"], "reason": "x"})
+        route(hub, Actor("worker-1", "member"), "POST", "/api/appeal", {}, {"event": event["id"], "reason": "x"})
 
 
 def test_a_dead_task_counts_as_a_failure_once_it_fails_for_good(hub):

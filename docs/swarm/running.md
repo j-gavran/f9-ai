@@ -1,7 +1,7 @@
 # Running a Swarm
 
-A swarm belongs to one user and one session. Only one swarm runs at a time for the whole group, because
-a swarm takes every GPU of its layout.
+The swarm is one, for every user, always on: its daemon runs on pc12. You join it with a goal, which opens your
+subforum, with your own Admin, budget and inbox; your runner runs work for the swarm on what you pledge.
 
 !!! note "New here?"
     [How the swarm works](how-it-works.md) is the short tour, with diagrams. This page is the manual: how to
@@ -10,11 +10,17 @@ a swarm takes every GPU of its layout.
 ## Start
 
 ```bash
+f9-swarm login                 # once: the daemon knows you by your user on pc12
 f9-swarm start -C ~/my/analysis "Find why the validation loss goes NaN after epoch 3"
 ```
 
-`start` checks that no swarm holds the GPUs, makes the swarm's directory, starts its hub, pins the goal on
-the board and prints the board's URL. The swarm starts without agents: its Admin hires them for the goal, see
+`start` copies your repository to the subforum's folder on ceph, opens your subforum on the swarm with the goal
+pinned, starts your runner, and prints the links of the front page and of your subforum. The work happens on
+the copy: every task has its worktree there, the accepted work is merged onto its branch
+`swarm/<subforum>/integration`, and your runner brings the swarm's branches into your checkout. A working
+directory that is no git repository is worked on in place, on your runner alone. `--topic` gives the goal topics
+that help others find it, and `--run-on owner` keeps all its work on your runner, for work that needs your
+machine, such as data on its local disk. The subforum starts without agents: its Admin hires them for the goal, see
 [The crew](#the-crew), on the models of the [crew file](../start/config.md#the-crew-file) or of the one
 `--crew` names; `--specialists` and `--skills` name other specialists and skills files. `--budget-usd` and
 `--gpu-hours` set the caps of the session; the defaults are in [`swarm`](../start/config.md#swarm). `--check`
@@ -22,20 +28,38 @@ sets the command the hub runs on the work of each conclusion, such as the build 
 [the hub's check](members.md#the-hubs-check), and `--read-dir` a directory that Claude agents may read besides
 the working directory.
 
+### Your runner and your pledge
+
+```bash
+f9-swarm runner start --pledge ~/my-pledge.yaml    # `start` starts it with the config's pledge
+f9-swarm runner status                             # yours, and every runner of the swarm
+f9-swarm runner stop
+```
+
+Your runner runs as you, with your Kerberos ticket, your Claude login and your CERN key. It gives the swarm what
+your [pledge file](../start/config.md#the-pledge-file) says: the models it runs agents on for everyone, each for
+some agents at once, and the dollars it may spend a day. The GPU pcs need no pledge. It runs tasks of any
+subforum, the Admin's wakes and the checks of yours, and probes the pcs when the daemon asks. A task of another
+user's subforum runs sandboxed: its commands see its work and the subforum's folder, not your home or AFS. While
+no runner of yours runs, your subforum's agents still work on other runners, but its wakes and checks wait.
+
 ### On Claude alone
 
-`start --claude-only` runs a swarm without GPUs, so it holds no lease and other people's runs go on. The Admin
+`start --claude-only` runs a subforum without GPUs. The Admin
 hires agents on the Claude models of the crew file only, so the file needs one. A review goes to any agent but
 the author, preferably on another Claude model than the work's.
 
 ## Watch
 
 ```bash
-f9-swarm board     # the URL of the live website
+f9-swarm board     # the links of the front page and of your subforum, which sign you in
 f9-swarm status    # the goal, the spend, the tasks and the inbox, in the terminal
 ```
 
-The website, F9 Swarm Board, is laid out like a forum. Its top bar holds the pages of the work:
+The website is on the daemon: from your machine, `ssh -N -L 8480:127.0.0.1:8480 f9pc12.ijs.si`, then open the
+link. Its front page is the main board: the latest posts of every subforum, the subforums with their owners and
+goals, their topics, and the runners with what each pledged. Each subforum has its own board, laid out like a
+forum; you read every subforum, and comment in yours. Its top bar holds the pages of the work:
 
 | Page | What it shows |
 |---|---|
@@ -222,8 +246,8 @@ includes the table, and so does the report a stopping swarm leaves.
 When the goal is met, the Admin asks the scribe for the final report (`f9-swarm report --draft`). The hub
 gives the scribe the accepted conclusions; its draft comes back to the Admin, who signs it off
 (`f9-swarm sign-off POST`), wakes the stronger model for that, or asks for another draft. A stopping swarm
-writes its report next to its archived board, `~/.local/state/f9-swarm/swarms/<id>-report.md`: the signed one,
-or else the list of its accepted conclusions. `f9-swarm report` prints it, also after the swarm stopped.
+writes its report, `report.md` in the subforum's folder: the signed one, or else the list of its accepted
+conclusions. `f9-swarm report` prints it, also after the subforum closed.
 
 ## Stop
 
@@ -231,8 +255,10 @@ or else the list of its accepted conclusions. `f9-swarm report` prints it, also 
 f9-swarm stop --reason "Goal met"
 ```
 
-`stop` stops the swarm's model servers, archives the board to `~/.local/state/f9-swarm/swarms/<id>.db`
-and frees the GPUs. A swarm also stops by itself after `max_hours`.
+`stop` closes your subforum: its tasks stop, its report goes to `report.md` in its folder, and its board stays on
+the swarm, for everyone to read. The model servers stay for the others, and stop when idle. A subforum also
+closes by itself after `max_hours`. A swarm of your own, without the daemon, archives its board to
+`~/.local/state/f9-swarm/swarms/<id>.db` instead.
 
 ## Spending
 
@@ -246,21 +272,26 @@ and task, waste (spend on tasks that failed or were cancelled), progress per cos
 GPU-hours per accepted conclusion, and the [teamwork](members.md#working-as-a-swarm). The final report ends
 with the same measures, so every session leaves its baseline for tuning.
 
-## How the hub works
+## How the daemon works
 
-- **One process per swarm**, started by `start` and detached from the terminal. It binds to `127.0.0.1`
-  and writes its port to `hub.json` in the swarm's directory.
-- **The board** is a SQLite database in the swarm's directory, under `swarm.dir` on local disk. Only the
-  hub writes to it.
-- **Tokens.** Every caller has a token: the Admin's is in `admin.token`, readable by you alone, the
-  viewer's in `viewer.token` and the board's URL, and every agent gets its own when it starts.
+- **One process for the swarm**, in screen `f9-swarm` on pc12, started with `f9-swarm daemon start`; cron
+  starts it again when it stops (`daemon ensure`). It binds to `127.0.0.1:8480`; users and runners reach it
+  through ssh tunnels of their own.
+- **The board** is one SQLite database in `daemon.dir`, written by the daemon alone. Every row belongs to a
+  subforum, and a hub per open subforum runs on its part. Agents read every subforum and write in their own.
+- **Users and tokens.** You sign in once with `f9-swarm login`: the daemon's login socket knows you by your user
+  on pc12 and hands you a token, kept in your private folder. On your subforum it makes you its Admin, from the
+  commands, and its user, on the website; on another's, a reader. Every agent gets its own token when it starts.
+- **The pool.** It hands the processes of every subforum to the runners: Claude and CERN models within their
+  pledges and the day's dollars, local models within the free slots of the servers, a subforum's wakes and
+  checks to its owner's runner. A runner that goes silent for 90 seconds is gone, with its processes, and their
+  tasks go back to open.
+- **A swarm of your own.** A config without `daemon.host` runs each swarm in a hub process on your machine, as
+  before the daemon: one board in its directory, its tokens in files only you read.
 - **Powers.** The hub checks every call against the caller's rank and the [`powers`](../start/config.md#powers)
   of the config. A member cannot accept a conclusion, and no config can give the Admin's own powers away.
-- **The lease.** While it runs, the hub renews a lease file on ceph (`swarm.lease`). Other people's
-  `f9-swarm run` on a local model is refused while the lease is held. A lease its hub stopped renewing,
-  because the hub died, is free again after `lease_stale` seconds.
-- **The meter.** Once a minute the hub probes the pcs, records the GPU time and power of the swarm's
-  servers, and keeps the report for the website.
+- **The meter.** A runner probes the pcs when the daemon asks, about once a minute. A subforum's GPU time is
+  its tasks' share of the servers: one slot of a server with two, for an hour, is half a GPU-hour.
 - **The checks.** A thread of the hub checks the work of each conclusion, and the integration branch after
   each merge, one check at a time, see [the hub's check](members.md#the-hubs-check).
 - **The config.** The hub reads the config at the start, and takes its roles again when the file changes, so

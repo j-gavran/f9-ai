@@ -3,7 +3,6 @@ import time
 import pytest
 
 from f9_swarm.swarm.board import Board, BoardError, mentioned
-from f9_swarm.swarm.lease import Lease, LeaseTaken
 from f9_swarm.swarm.powers import ADMIN_ONLY, POWERS, Actor, Forbidden, PowersConfig
 
 
@@ -150,31 +149,6 @@ def test_the_config_cannot_give_away_the_admins_powers():
         PowersConfig(staff=["post", "accept"])
     with pytest.raises(ValueError, match="not a power"):
         PowersConfig(member=["fly"])
-
-
-def test_one_swarm_holds_the_lease_until_it_goes_stale(tmp_path):
-    lease = Lease(tmp_path / "state" / "swarm.lease", stale_after=60)
-    assert lease.holder() is None
-    lease.acquire("swarm-a")
-    assert lease.holder()["swarm"] == "swarm-a"
-    assert lease.held_by_other() is None  # held, but by you
-    with pytest.raises(LeaseTaken, match="Only one swarm runs at a time"):
-        lease.acquire("swarm-b")
-    lease.renew("swarm-a")
-    lease.release("swarm-b")  # not the holder, nothing happens
-    assert lease.holder() is not None
-    lease.release("swarm-a")
-    assert lease.holder() is None
-
-
-def test_a_stale_lease_is_free_and_another_users_lease_is_not(tmp_path):
-    path = tmp_path / "swarm.lease"
-    path.write_text('{"user": "anja", "host": "f9pc11", "pid": 1, "swarm": "theirs", "started": 0, "renewed": 0}')
-    lease = Lease(path, stale_after=60)
-    assert lease.holder() is None  # renewed long ago
-    lease.acquire("mine")
-    path.write_text(path.read_text().replace('"user": "' + lease.holder()["user"], '"user": "anja'))
-    assert lease.held_by_other()["user"] == "anja"
 
 
 def test_mentions_are_names_after_an_at_and_never_an_email():

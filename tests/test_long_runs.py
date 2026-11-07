@@ -8,7 +8,7 @@ from f9_swarm.swarm import executor as executor_module
 from f9_swarm.swarm import lifecycle
 from f9_swarm.swarm.admin import AdminDesk
 from f9_swarm.swarm.board import BoardError
-from f9_swarm.swarm.hub import Hub, _route
+from f9_swarm.swarm.hub import Hub, route
 from f9_swarm.swarm.powers import Actor, Forbidden
 
 ROLES = {"worker": {"mode": "read"}, "scribe": {"kind": "summary", "mode": "none"}}
@@ -109,11 +109,11 @@ def test_an_agent_reads_a_closed_thread_through_its_summary(hub):
     reply = hub.post(Actor("worker-2", "member"), {"type": "finding", "title": "Seen at epoch 3", "reply_to": hub.good})
     hub.board.update_post(hub.good, summary="The clamp holds; accepted.")
     hub.board.add_actor("reader", "member", role="worker")
-    found = _route(hub, Actor("reader", "member"), "GET", f"/api/read/{reply}", {}, {})
+    found = route(hub, Actor("reader", "member"), "GET", f"/api/read/{reply}", {}, {})
     assert found["closed"] and found["summary"] == "The clamp holds; accepted."
     assert [post["type"] for post in found["posts"]] == ["conclusion", "decision", "finding"]
     question = hub.post(WORKER, {"type": "question", "title": "Open"})
-    assert _route(hub, Actor("reader", "member"), "GET", f"/api/read/{question}", {}, {})["closed"] is False
+    assert route(hub, Actor("reader", "member"), "GET", f"/api/read/{question}", {}, {})["closed"] is False
 
 
 def test_a_checkpoint_comes_after_enough_posts_and_starts_a_new_epoch(hub):

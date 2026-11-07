@@ -13,6 +13,7 @@ The swarm is built in phases. Each phase is one merge request, and each is measu
 | 6. Accountability | Reputation, levels, audits, appeals, configuration records and the delegation ladder | done |
 | 7. Long runs | Subforums and leads, board tiers, the knowledge base, checkpoints and the final report | done |
 | 8. Tuning | A reference session as the baseline, then routing by difficulty, cached test results and the guardrail values, each measured against it | the dashboard is built; the tuning needs real sessions |
+| 9. One swarm for all users | One board, scoped by subforum, with topics, read everywhere and written in your own; the hub's work through an executor; the daemon on pc12, always on, with a hub per subforum; the users' runners and their pledges; the pool's fair shares in place of the lease; the sandbox of another user's task | done |
 
 ## Since the phases
 

@@ -94,8 +94,9 @@ CREATE TABLE IF NOT EXISTS inbox (
     stakes INTEGER NOT NULL DEFAULT 1, post INTEGER, created REAL NOT NULL, resolved REAL, resolution TEXT,
     agent TEXT, event INTEGER
 );
+CREATE TABLE IF NOT EXISTS users (name TEXT PRIMARY KEY, token TEXT UNIQUE NOT NULL, created REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS usage (
-    id INTEGER PRIMARY KEY, forum TEXT NOT NULL DEFAULT '', time REAL NOT NULL, actor TEXT NOT NULL, role TEXT NOT NULL DEFAULT '',
+    id INTEGER PRIMARY KEY, forum TEXT NOT NULL DEFAULT '', runner TEXT NOT NULL DEFAULT '', time REAL NOT NULL, actor TEXT NOT NULL, role TEXT NOT NULL DEFAULT '',
     task INTEGER, model TEXT NOT NULL, tier TEXT NOT NULL, input_tokens INTEGER NOT NULL DEFAULT 0,
     cached_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0,
     usd REAL NOT NULL DEFAULT 0, seconds REAL NOT NULL DEFAULT 0
@@ -251,6 +252,19 @@ class Board:
     def _one(self, query: str, *args: Any) -> dict[str, Any] | None:
         with self._lock:
             return _row(self._db.execute(query, args).fetchone())
+
+    def backup(self, path: Path) -> None:
+        """Copy the whole database to `path`, consistently, while it is in use, readable by its owner alone: it
+        holds every token.
+        """
+        path.unlink(missing_ok=True)
+        target = sqlite3.connect(path)
+        try:
+            with self._lock:
+                self._db.backup(target)
+        finally:
+            target.close()
+        path.chmod(0o600)
 
     def close(self) -> None:
         """Close the database, for every subforum."""
@@ -739,9 +753,12 @@ class Board:
         return sent
 
     def forums(self) -> list[str]:
-        """Return the names of every subforum with a row of settings, in the order they came."""
+        """Return the names of every named subforum with a row of settings, in the order they came: not the board's
+        own rows, "" and EVERYWHERE.
+        """
         rows = self._all(
-            "SELECT forum, MIN(rowid) AS first FROM meta WHERE forum != ? GROUP BY forum ORDER BY first", EVERYWHERE
+            "SELECT forum, MIN(rowid) AS first FROM meta WHERE forum NOT IN ('', ?) GROUP BY forum ORDER BY first",
+            EVERYWHERE,
         )
         return [str(row["forum"]) for row in rows]
 
@@ -1109,15 +1126,48 @@ class Board:
         seconds: float = 0.0,
         role: str = "",
         task: int | None = None,
+        runner: str = "",
     ) -> None:
-        """Record what one call or session used."""
+        """Record what one call or session used, on the pledge of user `runner` whose runner ran it, if any."""
         with self._write() as db:
             db.execute(
-                "INSERT INTO usage (forum, time, actor, role, task, model, tier, input_tokens, cached_tokens,"
-                " output_tokens, usd, seconds) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (self.forum, time.time(), actor, role, task, model, tier, input_tokens, cached_tokens, output_tokens,
-                 usd, seconds),
+                "INSERT INTO usage (forum, runner, time, actor, role, task, model, tier, input_tokens, cached_tokens,"
+                " output_tokens, usd, seconds) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (self.forum, runner, time.time(), actor, role, task, model, tier, input_tokens, cached_tokens,
+                 output_tokens, usd, seconds),
             )  # fmt: skip
+
+    def spent_by(self, runner: str, since: float) -> float:
+        """Return the dollars that the pledge of user `runner` paid since `since`, in every subforum."""
+        row = self._one("SELECT SUM(usd) AS usd FROM usage WHERE runner = ? AND time >= ?", runner, since)
+        return float((row or {}).get("usd") or 0.0)
+
+    # The users of the swarm, who sign in once by their user on the daemon's machine; and the actors of every
+    # subforum, by token.
+
+    def user_token(self, name: str) -> str:
+        """Return the token of user `name`, made at their first sign-in."""
+        row = self._one("SELECT token FROM users WHERE name = ?", name)
+        if row is not None:
+            return str(row["token"])
+        token = secrets.token_urlsafe(24)
+        with self._write() as db:
+            db.execute("INSERT INTO users (name, token, created) VALUES (?, ?, ?)", (name, token, time.time()))
+        return token
+
+    def user_of(self, token: str) -> str | None:
+        """Return the user whose token is `token`, or None."""
+        row = self._one("SELECT name FROM users WHERE token = ?", token) if token else None
+        return None if row is None else str(row["name"])
+
+    def find_actor(self, token: str) -> tuple[str, dict[str, Any]] | None:
+        """Return the subforum and the actor whose token is `token`, in any subforum, unless the token expired."""
+        actor = self._one(
+            "SELECT forum, name, rank, role, model, status, expires FROM actors WHERE token = ?", token
+        ) if token else None  # fmt: skip
+        if actor is None or (actor["expires"] is not None and actor["expires"] < time.time()):
+            return None
+        return str(actor.pop("forum")), actor
 
     def record_gpu(
         self, host: str, seconds: float, serving: bool, utilization: int | None, power_w: float | None

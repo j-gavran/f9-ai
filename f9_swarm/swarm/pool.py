@@ -1,0 +1,464 @@
+"""The pool of the swarm's daemon: the runners of the users, what each pledged, and the work handed to them.
+
+Every user who runs a runner pledges what their account brings: Claude on their login and the CERN models on their
+key and tunnel, each for a number of agents at once, with a cap of dollars a day. The GPU pcs are everyone's: any
+runner reaches them, and a local model is free while its servers have a free slot. The pool hands the processes
+of every subforum to the runners, as fairly as it can: a subforum takes a slot that another subforum waits for
+only while it holds fewer of that model than the other does.
+"""
+
+import dataclasses
+import datetime as dt
+import secrets
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from f9_swarm.compute.hosts import GpuInfo, GpuProcess, Host, HostState, LocalModel, ServerState, SlotState
+from f9_swarm.swarm.board import Board
+from f9_swarm.swarm.executor import Executor
+
+SILENT_SECONDS = 90.0  # a runner that has not polled for this long is gone, and the processes it ran with it
+DEMAND_SECONDS = 30.0  # a subforum refused a model this recently waits for it
+SPEND_SECONDS = 30.0  # how long the dollars a pledge paid today are reused
+GONE = -1  # the exit code of a process whose runner left
+LOCAL = "local"  # the readiness of the GPU pcs, for a runner: Kerberos to reach them
+UNLIMITED = 1_000_000
+
+
+def state_to_json(state: HostState) -> dict[str, Any]:
+    """Return a probe as JSON, for the daemon."""
+    return dataclasses.asdict(state)
+
+
+def state_from_json(data: dict[str, Any]) -> HostState:
+    """Return the probe that `state_to_json` gave."""
+    servers = {}
+    for name, server in data["servers"].items():
+        slots = None if server["slots"] is None else [SlotState(**slot) for slot in server["slots"]]
+        servers[name] = ServerState(**{**server, "slots": slots})
+    return HostState(
+        servers=servers, gpus=[GpuInfo(**gpu) for gpu in data["gpus"]],
+        processes=[GpuProcess(**process) for process in data["processes"]], logged_in=list(data["logged_in"]),
+        gpu_error=data["gpu_error"], error=data["error"], others_max_mib=int(data["others_max_mib"]),
+    )  # fmt: skip
+
+
+@dataclass
+class Process:
+    """A process the pool handed to a runner."""
+
+    forum: str
+    key: str
+    model: str
+    runner: str  # the token of its runner
+    user: str  # whose runner, whose pledge pays
+    code: int | None = None  # its exit code, once over
+    delivered: bool = False  # its runner fetched the job that starts it
+
+
+@dataclass
+class Job:
+    """A shell command for a runner, and its result once there."""
+
+    id: str
+    forum: str
+    runner: str
+    done: threading.Event = field(default_factory=threading.Event)
+    result: tuple[str, int | None, str] | None = None
+
+
+@dataclass
+class Runner:
+    """A runner of a user, and what it pledged."""
+
+    user: str
+    host: str
+    pledge: dict[str, int]  # agents at once, by model
+    daily_usd: float  # 0 for no cap
+    ready: dict[str, str | None]  # by model, or LOCAL: why it cannot be used now, None when it can
+    token: str = field(default_factory=lambda: secrets.token_urlsafe(24))
+    seen: float = field(default_factory=time.time)
+    started: float = field(default_factory=time.time)
+    jobs: list[dict[str, Any]] = field(default_factory=list)  # waiting for its next poll
+    stop: bool = False  # it was replaced, and stops
+
+
+class Pool:
+    """The runners of the users, the processes and commands handed to them, and the latest probe of the hosts."""
+
+    def __init__(self, models: dict[str, Any], board: Board, poll_seconds: float = 20.0) -> None:
+        self.models = models
+        self.board = board
+        self.poll_seconds = poll_seconds
+        self._lock = threading.Lock()
+        self._changed = threading.Condition(self._lock)
+        self.runners: dict[str, Runner] = {}  # by token
+        self.processes: dict[str, Process] = {}  # by forum/key
+        self.jobs: dict[str, Job] = {}  # shell commands waiting for their result, by id
+        self.demand: dict[tuple[str, str], float] = {}  # (forum, model): when it was last refused
+        self.probe: tuple[float, list[dict[str, Any]], list[str]] = (0.0, [], [])  # when, states, host names
+        self._spent: dict[str, tuple[float, float]] = {}  # user: (when, dollars today)
+
+    # The runners.
+
+    def hello(
+        self, user: str, host: str, pledge: dict[str, int], daily_usd: float, ready: dict[str, str | None]
+    ) -> Runner:
+        """Register a runner of `user` and return it. One runner per user: an earlier one is told to stop, and the
+        processes it ran are over.
+        """
+        unknown = sorted(name for name in pledge if name not in self.models)
+        if unknown:
+            raise ValueError(f"The pledge names {', '.join(unknown)}, which the swarm's config does not know.")
+        runner = Runner(user, host, {name: int(count) for name, count in pledge.items()}, float(daily_usd), ready)
+        with self._changed:
+            for old in list(self.runners.values()):
+                if old.user == user:
+                    self._drop(old, replaced=True)
+            self.runners[runner.token] = runner
+            self._changed.notify_all()
+        return runner
+
+    def runner(self, token: str) -> Runner | None:
+        """Return the runner whose token is `token`."""
+        with self._lock:
+            return self.runners.get(token)
+
+    def poll(self, token: str, report: dict[str, Any], wait: float) -> dict[str, Any] | None:
+        """Take in what runner `token` reports: the processes it runs, those that ended, the results of its commands
+        and a probe of the hosts; and return its jobs, waiting up to `wait` seconds for one. None for an unknown
+        runner, which says hello again.
+        """
+        deadline = time.monotonic() + wait
+        with self._changed:
+            runner = self.runners.get(token)
+            if runner is None:
+                return None
+            runner.seen = time.time()
+            for key, code in (report.get("exits") or {}).items():
+                process = self.processes.get(key)
+                if process is not None and process.runner == token and process.code is None:
+                    process.code = int(code)
+            running = set(report.get("running") or [])
+            for key, process in self.processes.items():
+                # A process it started, and neither runs nor reported over, died with an earlier run of the runner.
+                if process.runner == token and process.delivered and process.code is None and key not in running:
+                    process.code = GONE
+            for key in running:
+                known = self.processes.get(key)
+                if known is None or known.runner != token or known.code is not None:
+                    runner.jobs.append({"kind": "kill", "key": key})  # a process the pool does not know of
+            for job_id, result in (report.get("results") or {}).items():
+                job = self.jobs.pop(job_id, None)
+                if job is not None:
+                    job.result = (str(result[0]), None if result[1] is None else int(result[1]), str(result[2]))
+                    job.done.set()
+            if report.get("probe") is not None:
+                self.probe = (time.time(), list(report["probe"]), list(report.get("hosts") or []))
+            if "ready" in report:
+                runner.ready = dict(report["ready"])
+            self._changed.notify_all()
+            while not runner.jobs and not runner.stop and time.monotonic() < deadline:
+                self._changed.wait(max(0.0, deadline - time.monotonic()))
+                if self.runners.get(token) is not runner:
+                    break
+            jobs, runner.jobs = runner.jobs, []
+            for entry in jobs:
+                started = self.processes.get(entry["key"]) if entry["kind"] == "start" else None
+                if started is not None:
+                    started.delivered = True
+            stale = time.time() - self.probe[0] > 60
+            return {"jobs": jobs, "probe": stale, "stop": runner.stop}
+
+    def bye(self, token: str) -> None:
+        """Forget runner `token`, which stops: the processes it ran are over."""
+        with self._changed:
+            runner = self.runners.get(token)
+            if runner is not None:
+                self._drop(runner)
+            self._changed.notify_all()
+
+    def upkeep(self) -> None:
+        """Forget the runners that went silent, with the processes they ran, and the old demand."""
+        now = time.time()
+        with self._changed:
+            for runner in list(self.runners.values()):
+                if now - runner.seen > SILENT_SECONDS:
+                    self._drop(runner)
+            for wanted, when in list(self.demand.items()):
+                if now - when > DEMAND_SECONDS:
+                    del self.demand[wanted]
+            self._changed.notify_all()
+
+    def _drop(self, runner: Runner, replaced: bool = False) -> None:
+        """Forget `runner`, under the lock: its processes are over, and its commands without a result."""
+        if replaced:
+            runner.stop = True
+        self.runners.pop(runner.token, None)
+        for process in self.processes.values():
+            if process.runner == runner.token and process.code is None:
+                process.code = GONE
+        for job_id, job in list(self.jobs.items()):
+            if job.runner == runner.token:
+                job.result = ("timeout", None, f"The runner of {runner.user} left while it ran the command.")
+                job.done.set()
+                del self.jobs[job_id]
+
+    def listing(self) -> list[dict[str, Any]]:
+        """Return the runners, for the website: whose, where, what they pledged and run."""
+        with self._lock:
+            found = []
+            for runner in self.runners.values():
+                running = [p.key for p in self.processes.values() if p.runner == runner.token and p.code is None]
+                found.append({
+                    "user": runner.user, "host": runner.host, "pledge": runner.pledge, "daily_usd": runner.daily_usd,
+                    "ready": runner.ready, "running": len(running), "since": runner.started,
+                })  # fmt: skip
+            return found
+
+    # What a subforum may start, and where.
+
+    def spent_today(self, user: str) -> float:
+        """Return the dollars the pledge of `user` paid since midnight, reused for SPEND_SECONDS."""
+        now = time.time()
+        when, dollars = self._spent.get(user, (0.0, 0.0))
+        if now - when > SPEND_SECONDS:
+            midnight = dt.datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+            dollars = self.board.spent_by(user, midnight)
+            self._spent[user] = (now, dollars)
+        return dollars
+
+    def _takes(self, runner: Runner, model: str) -> int:
+        """Return how many more processes on `model` `runner` takes now, under the lock: for a local model any, while
+        it reaches the GPU pcs, since their servers' slots limit it; else what is left of its pledge for the model,
+        while the model is ready there and the day's dollars last.
+        """
+        if isinstance(self.models[model], LocalModel):
+            return 0 if runner.ready.get(LOCAL) else UNLIMITED
+        if runner.pledge.get(model, 0) <= 0 or runner.ready.get(model) is not None:
+            return 0
+        if runner.daily_usd > 0 and self.spent_today(runner.user) >= runner.daily_usd:
+            return 0
+        busy = sum(
+            1 for p in self.processes.values() if p.runner == runner.token and p.model == model and p.code is None
+        )
+        return max(0, runner.pledge.get(model, 0) - busy)
+
+    def _running(self, model: str, forum: str | None = None) -> int:
+        """Return how many processes on `model` run, of subforum `forum` if given, under the lock."""
+        count = 0
+        for process in self.processes.values():
+            if process.model == model and process.code is None and (forum is None or process.forum == forum):
+                count += 1
+        return count
+
+    def admits(self, forum: str, owner: str, model: str, slots: int | None, owner_only: bool = False) -> bool:
+        """Return whether subforum `forum`, of `owner`, may start a process on `model` now: a runner takes it, the
+        servers of a local model have one of their `slots` free, and no other subforum waits for the model with
+        fewer of its processes on it. A refusal counts as the subforum waiting for the model.
+        """
+        with self._lock:
+            found = self.models.get(model)
+            if found is None:
+                return False
+            takes = sum(
+                self._takes(runner, model) for runner in self.runners.values() if not owner_only or runner.user == owner
+            )
+            room = takes > 0
+            if isinstance(found, LocalModel):
+                room = room and self._running(model) < (slots or 0)
+            if room:
+                mine = self._running(model, forum)
+                for (other, wanted), when in self.demand.items():
+                    if wanted == model and other != forum and time.time() - when < DEMAND_SECONDS:
+                        if self._running(model, other) < mine:
+                            room = False  # it waits with fewer: its turn first
+                            break
+            if room:
+                self.demand.pop((forum, model), None)
+            else:
+                self.demand[(forum, model)] = time.time()
+            return room
+
+    def start(
+        self, forum: str, owner: str, key: str, module: str, args: list[str], env: dict[str, str], log: Path,
+        model: str, owner_only: bool,
+    ) -> str:  # fmt: skip
+        """Hand process `key` of subforum `forum` to a runner, the owner's first, else the one with the most room;
+        return the runner's user.
+        """
+        name = f"{forum}/{key}"
+        with self._changed:
+            known = self.processes.get(name)
+            if known is not None and known.code is None:
+                raise RuntimeError(f"Process {name} runs already.")
+            found = self.models.get(model)
+            candidates = []
+            for runner in self.runners.values():
+                if owner_only and runner.user != owner:
+                    continue
+                room = self._takes(runner, model) if found is not None else (1 if runner.user == owner else 0)
+                if room > 0:
+                    candidates.append((runner.user != owner, -room, runner.started, runner))
+            if not candidates:
+                raise RuntimeError(f"No runner can take a process on {model or 'its model'} for {forum} now.")
+            runner = min(candidates, key=lambda item: item[:3])[3]
+            self.processes[name] = Process(forum, key, model, runner.token, runner.user)
+            runner.jobs.append({
+                "kind": "start", "key": name, "forum": forum, "owner": owner, "module": module, "args": args,
+                "env": env, "log": str(log), "model": model,
+            })  # fmt: skip
+            self._changed.notify_all()
+            return runner.user
+
+    def code(self, forum: str, key: str) -> int | None:
+        """Return the exit code of process `key` of `forum`, None while it runs; KeyError if the pool has none."""
+        with self._lock:
+            return self.processes[f"{forum}/{key}"].code
+
+    def keys(self, forum: str) -> list[str]:
+        """Return the keys of the processes of `forum` that the pool keeps."""
+        with self._lock:
+            return [process.key for process in self.processes.values() if process.forum == forum]
+
+    def signal(self, forum: str, key: str, kind: str) -> None:
+        """Tell the runner of process `key` of `forum` to kill or terminate it."""
+        with self._changed:
+            process = self.processes.get(f"{forum}/{key}")
+            runner = self.runners.get(process.runner) if process is not None else None
+            if runner is not None and process is not None and process.code is None:
+                runner.jobs.append({"kind": kind, "key": f"{forum}/{key}"})
+                self._changed.notify_all()
+
+    def wait(self, forum: str, key: str, timeout: float) -> int | None:
+        """Wait at most `timeout` seconds for process `key` of `forum` to end, and return its exit code."""
+        deadline = time.monotonic() + timeout
+        with self._changed:
+            while True:
+                process = self.processes.get(f"{forum}/{key}")
+                if process is None or process.code is not None:
+                    return None if process is None else process.code
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    return None
+                self._changed.wait(left)
+
+    def forget(self, forum: str, key: str) -> None:
+        """Forget process `key` of `forum`."""
+        with self._lock:
+            self.processes.pop(f"{forum}/{key}", None)
+
+    def where(self, forum: str, key: str) -> str:
+        """Return the user whose runner runs process `key` of `forum`, or ""."""
+        with self._lock:
+            process = self.processes.get(f"{forum}/{key}")
+            return process.user if process is not None else ""
+
+    def owner_runs(self, owner: str) -> bool:
+        """Return whether a runner of `owner` is connected."""
+        with self._lock:
+            return any(runner.user == owner for runner in self.runners.values())
+
+    def run(self, forum: str, owner: str, command: str, cwd: Path, timeout: float) -> tuple[str, int | None, str]:
+        """Run shell `command` in `cwd` on the runner of `owner`, and return how it ended."""
+        job = Job(secrets.token_hex(8), forum, "")
+        with self._changed:
+            runner = next((runner for runner in self.runners.values() if runner.user == owner), None)
+            if runner is None:
+                return "timeout", None, f"No runner of {owner} runs: the check waits for it."
+            job.runner = runner.token
+            self.jobs[job.id] = job
+            runner.jobs.append({"kind": "run", "id": job.id, "command": command, "cwd": str(cwd), "timeout": timeout})
+            self._changed.notify_all()
+        if not job.done.wait(timeout + 2 * self.poll_seconds + 30):
+            with self._lock:
+                self.jobs.pop(job.id, None)
+            return "timeout", None, "The runner gave no result in time."
+        return job.result or ("timeout", None, "No result.")
+
+    def stop_runs(self, forum: str) -> None:
+        """Tell the runners to kill the shell commands they run for `forum`."""
+        with self._changed:
+            for job in list(self.jobs.values()):
+                runner = self.runners.get(job.runner)
+                if job.forum == forum and runner is not None:
+                    runner.jobs.append({"kind": "stop_runs"})
+            self._changed.notify_all()
+
+    def states(self, hosts: list[Host]) -> list[HostState]:
+        """Return the latest probe of each of `hosts`, by a runner; an error for a host no runner probed."""
+        with self._lock:
+            _, states, names = self.probe
+        found = dict(zip(names, states, strict=False))
+        result = []
+        for host in hosts:
+            data = found.get(host.name)
+            if data is None:
+                result.append(HostState(error="no runner probed it yet"))
+            else:
+                result.append(state_from_json(data))
+        return result
+
+
+class PoolExecutor(Executor):
+    """Run the work of subforum `forum`, of `owner`, on the runners of the pool: anywhere, or on the owner's runner
+    alone for what needs the owner's account, such as the Admin's wake, or for every process when the subforum's
+    `run_on` setting says owner.
+    """
+
+    shared = True
+
+    def __init__(self, pool: Pool, forum: str, owner: str, board: Board) -> None:
+        self.pool = pool
+        self.forum = forum
+        self.owner = owner
+        self.board = board
+
+    def owner_only(self, owner: bool = False) -> bool:
+        """Return whether a process must run on the owner's runner."""
+        return owner or self.board.get("run_on") == "owner"
+
+    def start(
+        self, key: str, module: str, args: list[str], env: dict[str, str], log: Path, model: str = "",
+        owner: bool = False,
+    ) -> None:  # fmt: skip
+        self.pool.start(self.forum, self.owner, key, module, args, env, log, model, self.owner_only(owner))
+
+    def poll(self, key: str) -> int | None:
+        return self.pool.code(self.forum, key)
+
+    def keys(self) -> list[str]:
+        return self.pool.keys(self.forum)
+
+    def kill(self, key: str) -> None:
+        self.pool.signal(self.forum, key, "kill")
+
+    def terminate(self, key: str) -> None:
+        self.pool.signal(self.forum, key, "terminate")
+
+    def wait(self, key: str, timeout: float) -> int | None:
+        return self.pool.wait(self.forum, key, timeout)
+
+    def forget(self, key: str) -> None:
+        self.pool.forget(self.forum, key)
+
+    def run(self, command: str, cwd: Path, timeout: float) -> tuple[str, int | None, str]:
+        return self.pool.run(self.forum, self.owner, command, cwd, timeout)
+
+    def stop_runs(self) -> None:
+        self.pool.stop_runs(self.forum)
+
+    def probe(self, hosts: list[Host]) -> list[HostState]:
+        return self.pool.states(hosts)
+
+    def admits(self, model: str, slots: int | None) -> bool | None:
+        return self.pool.admits(self.forum, self.owner, model, slots, self.owner_only())
+
+    def where(self, key: str) -> str:
+        return self.pool.where(self.forum, key)
+
+    def can_run(self) -> bool:
+        return self.pool.owner_runs(self.owner)

@@ -784,7 +784,7 @@ def test_run_on_a_model_of_the_gateway(config_file, tmp_path, fake_gateway, caps
 
 def test_start_says_which_agents_on_the_gateway_would_wait(config_file, tmp_path, monkeypatch, capsys):
     monkeypatch.delenv(gateway.KEY_ENV, raising=False)
-    swarm = {"dir": str(tmp_path / "swarms"), "lease": str(tmp_path / "swarm.lease")}
+    swarm = {"dir": str(tmp_path / "swarms")}
     path = config_file(
         roles={"worker": {}}, swarm=swarm,
         crew={"models": ["local", {"model": "glm", "effort": "low"}, {"model": "glm", "effort": "high"}]},

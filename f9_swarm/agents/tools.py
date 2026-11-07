@@ -14,6 +14,8 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from f9_swarm.agents.sandbox import bubblewrap, sandbox_dirs
+
 MAX_READ_LINES = 5000
 COMMAND_TIMEOUT = 60  # seconds for a git or find_module call
 GIT_COMMANDS = {
@@ -592,9 +594,15 @@ class Tools:
             "NO_COLOR": "1",
             "PYTHONDONTWRITEBYTECODE": "1",
         }
+        argv = ["bash", "-c", command]
+        writable = sandbox_dirs()
+        if writable is not None:
+            # A task of another user's subforum: its commands see its work, not the home of the user it runs as.
+            scratch = os.environ.get("TMPDIR")
+            argv = bubblewrap(argv, [str(self.workdir), *writable, *([scratch] if scratch else [])])
         # A new session lets a timeout kill the whole process group, not only bash.
         process = subprocess.Popen(
-            ["bash", "-c", command],
+            argv,
             cwd=self.workdir,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
