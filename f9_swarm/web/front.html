@@ -12,17 +12,19 @@ try { const theme = localStorage.getItem("f9-swarm-theme"); if (theme === "light
 .forum-name { font-weight: 650; }
 .goal-line { color: var(--text); margin: 4px 0 2px; overflow-wrap: anywhere; }
 .where { color: var(--muted); font-size: 12px; }
+#who:hover { box-shadow: 0 0 0 1px var(--accent); text-decoration: none; }
 </style>
 </head>
 <body>
 <header>
   <div class="bar">
     <a class="brand" href="#/"><img src="" id="logo" alt="">F9 <span class="swarm">Swarm</span></a>
-    <span class="pill" id="who">...</span>
+    <a class="pill" id="who" href="#/pledge" title="Your pledge">...</a>
     <button class="theme" id="theme" type="button" title="Theme"></button>
     <nav id="nav">
-      <a href="#/">Main board</a><a href="#/forums">Subforums</a><a href="#/topics">Topics</a><a href="#/runners">Runners</a>
+      <a href="#/">Main board</a><a href="#/forums">Subforums</a><a href="#/topics">Topics</a><a href="#/pledges">Pledges</a>
     </nav>
+    <a class="button" href="#/new">+ New subforum</a>
   </div>
 </header>
 <main>
@@ -30,12 +32,19 @@ try { const theme = localStorage.getItem("f9-swarm-theme"); if (theme === "light
   <aside id="side"></aside>
 </main>
 <script>
+{{crew}}
+</script>
+<script>
 const REFRESH = {{refresh}} * 1000;
 const token = new URLSearchParams(location.search).get("token") || "";
+const FORMS = ["pledge", "new"];  // views with a form, which the page redraws only when asked
 let front = null;
 let shown = "";
+let editing = false;  // a form is being filled in: the page does not redraw under it
+let mounts = [];  // what a view sets up once its page shows, such as a form's handlers
 
 const esc = (text) => String(text ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const BACKENDS = {local: "GPU pcs", claude: "Claude", cern: "CERN AI Gateway"};
 
 function ago(epoch) {
   const seconds = Math.max(0, Date.now() / 1000 - epoch);
@@ -43,6 +52,15 @@ function ago(epoch) {
   if (seconds < 3600) return `${Math.round(seconds / 60)} min ago`;
   if (seconds < 86400) return `${Math.round(seconds / 3600)} h ago`;
   return `${Math.round(seconds / 86400)} d ago`;
+}
+
+// A call of the daemon's API, signed in with the page's token: a POST when it has `data`.
+async function api(path, data) {
+  const options = data === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(data)};
+  const response = await fetch(`${path}?${new URLSearchParams({token})}`, options);
+  const answer = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(answer.error || `HTTP ${response.status}`);
+  return answer;
 }
 
 // A link into a subforum's own board, which signs in with the same token.
@@ -75,21 +93,22 @@ function viewBoard(topic) {
   const head = topic
     ? `<div class="card goal"><div class="label">Topic</div><h2>${esc(topic)}</h2><div class="meta">its latest posts in every subforum &middot; <a href="#/">the main board</a></div></div>`
     : `<div class="card goal"><div class="label">The main board</div><h2>Every subforum of the swarm</h2>
-       <div class="meta">Each goal a user brings is a subforum, with its own Admin. Open one with <span class="mono">f9-swarm start "your goal"</span>.</div></div>`;
+       <div class="meta">Each goal a user brings is a subforum, with its own Admin and crew. Open one with <a href="#/new">New subforum</a>.</div></div>`;
   return head + (posts.map((post) => postCard(post, owners)).join("") || '<div class="empty">No posts yet.</div>');
 }
 
 function forumCard(forum) {
   const tasks = Object.entries(forum.tasks || {}).map(([name, count]) => `${count} ${esc(name)}`).join(", ") || "no tasks yet";
+  const crew = forum.crew || forum.status === "stopped" ? "" : `<a class="chip" href="${forumLink(forum.forum, "#/crew")}">no crew yet</a>`;
   return `<div class="card">
-    <div><a class="forum-name" href="${forumLink(forum.forum)}">${esc(forum.forum)}</a> ${statusPill(forum.status)}${topics(forum)}</div>
+    <div><a class="forum-name" href="${forumLink(forum.forum)}">${esc(forum.forum)}</a> ${statusPill(forum.status)}${crew}${topics(forum)}</div>
     <div class="goal-line">${esc(forum.goal)}</div>
     <div class="meta">${esc(forum.owner)}'s, opened ${ago(forum.created)} &middot; ${forum.agents} agent(s) &middot; ${tasks}
       &middot; $${Number(forum.usd || 0).toFixed(2)}, ${Number(forum.gpu_hours || 0).toFixed(2)} GPU-hours${forum.run_on === "owner" ? " &middot; on its owner's runner" : ""}</div></div>`;
 }
 
 function viewForums() {
-  return front.forums.map(forumCard).join("") || '<div class="empty">No subforum yet: open one with <span class="mono">f9-swarm start "your goal"</span>.</div>';
+  return front.forums.map(forumCard).join("") || '<div class="empty">No subforum yet: open one with <a href="#/new">New subforum</a>.</div>';
 }
 
 function viewTopics() {
@@ -97,15 +116,126 @@ function viewTopics() {
   return `<div class="card"><h3>Topics of every subforum</h3><div>${items || '<span class="meta">No post has a topic yet.</span>'}</div></div>`;
 }
 
-function viewRunners() {
-  const rows = front.runners.map((runner) => {
-    const pledge = Object.entries(runner.pledge).map(([model, count]) => `${esc(model)} &times;${count}`).join(", ") || "the GPU pcs alone";
-    const cap = runner.daily_usd ? `$${runner.daily_usd} a day` : "no cap";
-    return `<tr><td>${esc(runner.user)}</td><td>${esc(runner.host)}</td><td>${pledge}</td><td>${cap}</td><td>${runner.running}</td><td>${ago(runner.since)}</td></tr>`;
+// What the swarm runs on: the GPU pcs, which are everyone's, and what each user pledges of their Claude account and
+// CERN models, which their runner gives while it runs.
+function viewPledges() {
+  const models = Object.entries(front.supply || {}).map(([name, found]) => found.everyone
+    ? `<tr><td>${esc(name)}</td><td>GPU pcs</td><td colspan="2">everyone's, shared fairly between the subforums</td><td>${found.online ? "reachable" : '<span class="error">no runner reaches them</span>'}</td></tr>`
+    : `<tr><td>${esc(name)}</td><td>${esc(BACKENDS[found.backend] || found.backend)}</td><td>${found.agents || "-"}</td>
+       <td>${found.users.map(esc).join(", ") || '<span class="meta">nobody yet</span>'}</td><td>${found.online} online</td></tr>`).join("");
+  const users = new Set([...Object.keys(front.pledges || {}), ...front.runners.map((runner) => runner.user)]);
+  const rows = [...users].sort().map((user) => {
+    const pledge = (front.pledges || {})[user] || {models: {}, daily_usd: 0};
+    const runner = front.runners.find((found) => found.user === user);
+    const given = Object.entries(pledge.models).map(([model, count]) => `${esc(model)} &times;${count}`).join(", ") || "the GPU pcs alone";
+    const where = runner ? `${esc(runner.host)}, ${runner.running} running, since ${ago(runner.since)}` : '<span class="meta">not running</span>';
+    return `<tr><td>${esc(user)}</td><td>${given}</td><td>${pledge.daily_usd ? `$${pledge.daily_usd} a day` : "no cap"}</td><td>${where}</td></tr>`;
   }).join("");
-  return `<div class="card"><h3>Runners: what each user gives the swarm</h3>
-    <table><tr><th>User</th><th>Machine</th><th>Pledge</th><th>Day</th><th>Running</th><th>Since</th></tr>${rows || '<tr><td colspan="6" class="meta">No runner is connected: the work waits.</td></tr>'}</table>
-    <div class="meta" style="margin-top:6px">Start yours with <span class="mono">f9-swarm runner start</span>; your pledge file says what it gives.</div></div>`;
+  return `<div class="card"><h3>What the swarm runs on</h3>
+    <table><tr><th>Model</th><th>Where</th><th>Agents at once</th><th>Pledged by</th><th>Now</th></tr>${models}</table></div>
+    <div class="card"><h3>Pledges and runners</h3>
+    <table><tr><th>User</th><th>Pledge</th><th>Day</th><th>Runner</th></tr>${rows || '<tr><td colspan="4" class="meta">Nobody pledges yet.</td></tr>'}</table>
+    <div class="meta" style="margin-top:6px">A runner gives its user's pledge while it runs: <span class="mono">f9-swarm login</span> starts yours. <a href="#/pledge">Your pledge</a>.</div></div>`;
+}
+
+// Your pledge: agents at once on each model of your Claude account and of your CERN models, and the cap of a day.
+async function viewPledge() {
+  const mine = await api("/api/pledge");
+  const ready = mine.runner ? mine.runner.ready || {} : {};
+  const row = (model) => {
+    const why = ready[model.name];
+    const price = model.price ? `$${model.price[0]} in, $${model.price[1]} out, per million tokens` : model.backend === "cern" ? "free" : "";
+    return `<div class="pledge-row"><b>${esc(model.name)}</b>
+      <input type="number" min="0" max="${mine.max_agents}" value="${mine.pledge.models[model.name] || 0}" data-model="${esc(model.name)}" aria-label="Agents at once on ${esc(model.name)}">
+      <span class="hint">${esc(price)}${why ? ` &middot; <span class="error">not usable now: ${esc(why)}</span>` : ""}</span></div>`;
+  };
+  const group = (backend, title, account) => {
+    const models = mine.models.filter((model) => model.backend === backend);
+    return models.length ? `<div class="section"><h3>${title}</h3><div class="hint">${account}</div>
+      <div class="rows"><div class="pledge-row crew-head"><span>Model</span><span>Agents at once</span><span></span></div>${models.map(row).join("")}</div></div>` : "";
+  };
+  const runner = mine.runner ? `Your runner runs on ${esc(mine.runner.host)}, since ${ago(mine.runner.since)}, with ${mine.runner.running} process(es): it gives your pledge.`
+    : 'Your runner does not run: it gives your pledge while it runs. Start it with <span class="mono">f9-swarm login</span> on your machine.';
+  mounts.push(() => {
+    const form = document.getElementById("pledge");
+    form.addEventListener("input", () => { editing = true; });
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const models = {};
+      for (const input of form.querySelectorAll("input[data-model]")) {
+        if (Number(input.value) > 0) models[input.dataset.model] = Number(input.value);
+      }
+      const note = form.querySelector(".note");
+      try {
+        await api("/api/pledge", {models, daily_usd: Number(form.elements.namedItem("daily").value) || 0});
+        editing = false;
+        note.textContent = "Saved: it counts at once.";
+      } catch (error) {
+        note.textContent = error.message;
+      }
+    });
+  });
+  return `<div class="card goal"><div class="label">Your pledge, ${esc(mine.user)}</div><h2>What your accounts give the swarm</h2>
+    <div class="meta">Agents on these models work on every user's subforums, as many at once as you say, and what they cost counts against your cap.
+      The GPU pcs are everyone's: they need no pledge.</div></div>
+    <form class="card form" id="pledge">
+      ${group("claude", "Claude", "On your Claude account: Claude Code, signed in on the machine of your runner.")}
+      ${group("cern", "CERN AI Gateway", 'On your CERN key and eduVPN tunnel, which <span class="mono">f9-swarm cern</span> sets up.')}
+      <label class="inline">At most <input name="daily" type="number" min="0" step="0.5" value="${mine.pledge.daily_usd}" style="width:90px"> dollars a day, 0 for no cap
+        <span class="hint">spent today: $${Number(mine.spent_today || 0).toFixed(2)}</span></label>
+      <div><button type="submit" class="primary">Save the pledge</button> <span class="hint note"></span></div>
+      <div class="hint">${runner}</div>
+    </form>`;
+}
+
+// A new subforum: its title and description, the folder it works on, its crew with its Admin, and its caps. Your
+// runner makes its folder, as you; then its page opens.
+async function viewNew() {
+  const options = await api("/api/new");
+  const runner = options.runner;
+  mounts.push(() => {
+    const form = document.getElementById("new-forum");
+    const editor = CrewEditor.mount(document.getElementById("new-crew"), options.crew, {settings: null, editable: true, onChange: () => { editing = true; }});
+    form.addEventListener("input", () => { editing = true; });
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const field = (name) => form.elements.namedItem(name);
+      const button = form.querySelector("button[type=submit]");
+      const note = form.querySelector(".note");
+      button.disabled = true;
+      note.textContent = "Your runner makes the folder of the subforum...";
+      try {
+        const answer = await api("/api/forums", {
+          title: field("title").value, description: field("description").value, workdir: field("workdir").value.trim(),
+          topics: field("topics").value.split(",").map((topic) => topic.trim()).filter(Boolean), crew: editor.value(),
+          budget_usd: Number(field("budget_usd").value), budget_gpu_hours: Number(field("budget_gpu_hours").value),
+          run_on: field("run_on").checked ? "owner" : "any",
+        });
+        editing = false;
+        location.href = forumLink(answer.forum);
+      } catch (error) {
+        note.textContent = error.message;
+        button.disabled = false;
+      }
+    });
+  });
+  const warning = runner ? "" : `<div class="card warning"><b>Your runner does not run.</b> It makes the folder of the subforum, as you, and gives the swarm
+    your pledge: start it with <span class="mono">f9-swarm login</span> on your machine.</div>`;
+  return `${warning}<div class="card goal"><div class="label">New subforum</div><h2>A goal of yours, with its own board, Admin and crew</h2>
+    <div class="meta">Its Admin is a Claude session on your account, which wakes when a decision waits; its crew works on what every user pledges, and on the GPU pcs.</div></div>
+    <form class="card form" id="new-forum">
+      <label class="field">Title <input name="title" maxlength="${options.title_chars}" required placeholder="In a line: what the subforum is for"></label>
+      <label class="field">Description <textarea name="description" rows="6" maxlength="${options.goal_chars}" required
+        placeholder="What it should achieve, and what done means: how to check it."></textarea></label>
+      <label class="field">Folder to work on <input name="workdir" placeholder="~/project: a git repository or folder${runner ? ` on ${esc(runner.host)}` : ""}">
+        <span class="hint">The work happens on a copy of a repository, whose branches your runner brings back. Leave it empty for a repository of the subforum's own.</span></label>
+      <label class="field">Topics <input name="topics" placeholder="such as pytorch, data-loading: to find it by"></label>
+      <div class="section"><h3>Crew</h3><div id="new-crew"></div></div>
+      <div class="inline">Caps <label class="inline">$<input name="budget_usd" type="number" min="0" step="1" value="${options.budget_usd}" style="width:90px"> of Claude spend</label>
+        <label class="inline"><input name="budget_gpu_hours" type="number" min="0" step="1" value="${options.budget_gpu_hours}" style="width:80px"> GPU-hours</label></div>
+      <label class="choice"><input type="checkbox" name="run_on"> Run its work on my runner alone, for work that needs my machine</label>
+      <div><button type="submit" class="primary">Open the subforum</button> <span class="hint note"></span></div>
+    </form>`;
 }
 
 function renderSide() {
@@ -114,12 +244,12 @@ function renderSide() {
   const runners = front.runners.map((runner) => `<div class="side-link"><span>${esc(runner.user)} <span class="meta">${esc(runner.host)}</span></span><span class="meta">${runner.running} running</span></div>`).join("");
   const cloud = front.topics.slice(0, 15).map((item) => `<a class="topic" href="#/topic/${encodeURIComponent(item.topic)}">${esc(item.topic)}</a>`).join(" ");
   document.getElementById("side").innerHTML = `
-    <div class="card"><h3>Open subforums</h3>${forums || '<div class="meta">None open.</div>'}</div>
-    <div class="card"><h3>Runners</h3>${runners || '<div class="meta">None connected.</div>'}</div>
+    <div class="card"><h3>Open subforums</h3>${forums || '<div class="meta">None open.</div>'}<div class="meta" style="margin-top:6px"><a href="#/new">+ New subforum</a></div></div>
+    <div class="card"><h3>Runners</h3>${runners || '<div class="meta">None connected.</div>'}<div class="meta" style="margin-top:6px"><a href="#/pledges">What each gives</a></div></div>
     ${cloud ? `<div class="card"><h3>Topics</h3><div>${cloud}</div></div>` : ""}`;
 }
 
-function route() {
+async function route() {
   const parts = (location.hash.slice(1) || "/").split("/").filter(Boolean);
   for (const link of document.querySelectorAll("#nav a")) {
     const target = link.getAttribute("href").slice(2);
@@ -127,22 +257,26 @@ function route() {
   }
   if (parts[0] === "forums") return viewForums();
   if (parts[0] === "topics") return viewTopics();
-  if (parts[0] === "runners") return viewRunners();
+  if (parts[0] === "pledges") return viewPledges();
+  if (parts[0] === "pledge") return viewPledge();
+  if (parts[0] === "new") return viewNew();
   if (parts[0] === "topic") return viewBoard(decodeURIComponent(parts[1] || ""));
   return viewBoard("");
 }
 
 async function refresh(force) {
   try {
-    const response = await fetch(`/api/front?${new URLSearchParams({token})}`);
-    const answer = await response.json();
-    if (!response.ok) throw new Error(answer.error || `HTTP ${response.status}`);
+    const answer = await api("/api/front");
     const changed = !front || front.version !== answer.version;
     front = answer;
     document.getElementById("who").textContent = front.user;
-    if (!force && !changed && shown === location.hash) return;
+    const form = FORMS.includes((location.hash.slice(2).split("/")[0]));
+    if (!force && (editing || form || (!changed && shown === location.hash))) return;
     shown = location.hash;
-    document.getElementById("view").innerHTML = route();
+    mounts = [];
+    const html = await route();
+    document.getElementById("view").innerHTML = html;
+    for (const mount of mounts) mount();
     renderSide();
   } catch (error) {
     document.getElementById("view").innerHTML = `<div class="card error">${esc(error.message)}</div>`;
@@ -150,7 +284,7 @@ async function refresh(force) {
 }
 
 document.getElementById("logo").src = `/logo.png?token=${encodeURIComponent(token)}`;
-window.addEventListener("hashchange", () => refresh(true));
+window.addEventListener("hashchange", () => { editing = false; refresh(true); });
 const THEMES = {auto: "◐", light: "☀", dark: "☾"};
 function setTheme(theme) {
   if (theme === "auto") delete document.documentElement.dataset.theme;

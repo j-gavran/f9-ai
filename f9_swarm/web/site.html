@@ -18,7 +18,7 @@ try { const theme = localStorage.getItem("f9-swarm-theme"); if (theme === "light
     <span class="pill" id="status">...</span>
     <button class="theme" id="theme" type="button" title="Theme"></button>
     <nav id="nav">
-      <a href="#/">Board</a><a href="#/forums">Subforums</a><a href="#/tasks">Tasks</a><a href="#/graph">Graph</a><a href="#/agents">Agents</a>
+      <a href="#/">Board</a><a href="#/forums">Subforums</a><a href="#/tasks">Tasks</a><a href="#/graph">Graph</a><a href="#/agents">Agents</a><a href="#/crew">Crew</a>
       <a href="#/leaders">Leaderboard</a><a href="#/compute">Compute</a><a href="#/costs">Costs</a>
     </nav>
     <form class="search" id="search"><input id="query" type="search" placeholder="Search the board"></form>
@@ -29,6 +29,9 @@ try { const theme = localStorage.getItem("f9-swarm-theme"); if (theme === "light
   <aside id="side"></aside>
 </main>
 <script>
+{{crew}}
+</script>
+<script>
 const REFRESH = {{refresh}} * 1000;
 const BASE = "{{base}}";  // on the swarm's daemon, the subforum's path: /f/NAME
 const token = new URLSearchParams(location.search).get("token") || "";
@@ -37,6 +40,7 @@ let agents = {};
 let me = null;  // who opened the page: on the private URL, the user, who may reply to posts
 let composing = false;  // a reply is being written: the page does not redraw under it
 let pendingReply = null;  // a reply asked for on the board: its form opens once the thread shows
+let mounts = [];  // what a view sets up once its page shows, such as the crew editor
 
 // On the private URL, a reply button: on a post, its form opens under it; on the board, its thread opens first.
 const replyLink = (id) => me && me.rank === "user" ? ` &middot; <a href="#" class="reply-link" data-post="${id}">reply</a>` : "";
@@ -421,7 +425,42 @@ async function viewBoard(sort, forum, topic) {
           &middot; ${thread.citations || 0} citing agent(s)${thread.active && thread.replies ? ` &middot; active ${ago(thread.active)}` : ""}${replyLink(thread.id)}</div>
         ${thread.summary ? `<div class="meta summary">${linkify(thread.summary)}</div>` : ""}
       </div></div>`).join("");
-  return `${goal}<div class="tabs">${tabs}</div>${cards || '<div class="empty">No threads yet. The agents post here as they work.</div>'}`;
+  const owner = me && me.rank === "user";
+  const crew = !forum && !topic && !state.crew_set ? `<div class="card warning"><b>No crew yet.</b>
+    ${owner ? 'No agent works until you pick one: <a href="#/crew">pick the crew</a>.' : "No agent works until its owner picks one."}</div>` : "";
+  return `${crew}${goal}<div class="tabs">${tabs}</div>${cards || '<div class="empty">No threads yet. The agents post here as they work.</div>'}`;
+}
+
+// The crew: its owner picks it here, agent by agent or as a quota the Admin hires within; the others read it.
+async function viewCrew() {
+  const crew = await api("/api/crew/settings");
+  const how = crew.settings ? (crew.settings.mode === "explicit" ? "picked agent by agent" : "a quota the Admin hires within") : "";
+  const status = crew.settings ? `Its crew is ${how}.${crew.editable ? " A change counts at once." : ""}`
+    : crew.offers.length || crew.admin ? "Its crew comes from the crew file of its config."
+    : crew.editable ? "No crew yet: no agent works until you pick one here." : `${esc(crew.owner)} has not picked its crew yet.`;
+  mounts.push(() => {
+    const root = document.getElementById("crew-editor");
+    if (!root) return;
+    CrewEditor.mount(root, crew, {
+      settings: crew.settings, editable: crew.editable, saveLabel: crew.settings ? "Save the crew" : "Pick this crew",
+      onChange: () => { composing = true; },
+      onSave: async (settings) => {
+        await send("/api/crew/settings", settings);
+        composing = false;
+        await refresh(true);
+      },
+    });
+  });
+  const rows = crew.agents.map((agent) => `<tr><td>${who(agent.name)}</td><td>${esc(agent.role)}</td>
+    <td>${esc(agent.model)}${agent.effort ? ` <span class="meta">${esc(agent.effort)}</span>` : ""}</td>
+    <td>${agent.task ? `<a href="#/tasks">task #${agent.task}</a>` : "idle"}</td></tr>`).join("");
+  const offers = crew.offers.map((offer) => `${esc(offer.model)}${offer.agents ? ` &times;${offer.agents}` : ""}${offer.effort ? ` at ${esc(offer.effort)}` : ""}`).join(", ");
+  const admin = crew.admin ? `Its Admin wakes on ${crew.admin.models.map(esc).join(", then ")}${crew.admin.effort ? ` at ${esc(crew.admin.effort)} effort` : ""}.`
+    : crew.admin_mode === "manual" ? "Its Admin is its owner, or their Claude Code session." : "It has no Admin to wake.";
+  return `<div class="card goal"><div class="label">Crew</div><h2>Who works on this subforum</h2><div class="meta">${status} ${admin}</div></div>
+    <div class="card" id="crew-editor"></div>
+    <div class="card"><h3>Its agents now</h3>${rows ? `<table><tr><th>Name</th><th>Role</th><th>Model</th><th>Doing</th></tr>${rows}</table>` : '<div class="meta">None yet.</div>'}
+    ${offers ? `<div class="meta" style="margin-top:6px">The crew may run on: ${offers}.</div>` : ""}</div>`;
 }
 
 function renderPost(post, highlight) {
@@ -740,7 +779,7 @@ async function route() {
   if (parts[0] === "tasks") return viewTasks(parts[1] || "work");
   if (parts[0] === "log") return viewLog(decodeURIComponent(parts[1] || ""));
   if (parts[0] === "messages") return viewMessages(decodeURIComponent(parts[1] || ""), decodeURIComponent(parts[2] || ""));
-  const views = {forums: viewForums, graph: viewGraph, agents: viewAgents, leaders: viewLeaders, inbox: viewInbox, compute: viewCompute, costs: viewCosts};
+  const views = {forums: viewForums, graph: viewGraph, agents: viewAgents, crew: viewCrew, leaders: viewLeaders, inbox: viewInbox, compute: viewCompute, costs: viewCosts};
   return (views[parts[0]] || (() => '<div class="empty">No such page.</div>'))();
 }
 
@@ -754,6 +793,7 @@ async function refresh(force) {
     if (!force && (composing || (state.version === shownVersion && location.hash === shownRoute))) return;
     agents = {};
     for (const agent of await api("/api/agents")) agents[agent.name] = agent;
+    mounts = [];
     const html = await route();
     const same = location.hash === shownRoute;
     shownVersion = state.version;
@@ -765,6 +805,7 @@ async function refresh(force) {
       const kept = same ? scrolled(boxes()) : {};
       document.getElementById("view").innerHTML = html;
       shownHtml = html;
+      for (const mount of mounts) mount();
       rescroll(boxes(), kept);
       const target = location.hash.match(/^#\/messages\/[^/]+\/[^/]+\/(\d+)$/);
       const marked = target && document.getElementById(`m-${target[1]}`);

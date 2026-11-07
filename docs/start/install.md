@@ -13,36 +13,43 @@ f9-swarm hosts                                                 # the GPU pcs, th
 You need a **Kerberos ticket**: everything goes over ssh to the GPU pcs and to pc12. Check it with `klist`, get
 one with `kinit`. Python 3.14 is on every F9 pc.
 
-## 2. Sign in to the swarm
+## 2. Sign in, pledge, and start your runner
 
 ```bash
 f9-swarm login
 ```
 
-The swarm's daemon on pc12 knows you by your user there, and hands you a token. It stays in your private folder,
-`~/.config/f9-swarm-private`, which only you can read. You do this once.
+`login` does three things:
+
+- **It signs you in.** The swarm's daemon on pc12 knows you by your user there, and hands you a token. It stays in
+  your private folder, `~/.config/f9-swarm-private`, which only you can read.
+- **It asks what you pledge**: whether you give the swarm your Claude account, and how many agents at once on each
+  Claude model; the same for your models of the CERN AI Gateway; and how many dollars a day they may spend. Your
+  answers are the defaults the next time.
+- **It starts your runner**, which gives the swarm your pledge and runs its work, as you, in the background.
+
+Run it once, and again after a reboot of your machine, when your runner is gone.
 
 ## 3. Claude and CERN, if you want them
 
 - **Claude:** install Claude Code and log in once: run `claude`, then `/login`. f9-swarm never asks for your
   Claude credentials: it starts Claude Code as you, and Claude Code uses its own login, in `~/.claude`, or in
-  `$CLAUDE_CONFIG_DIR` when you set it. You need it for agents on Claude models, and for a headless Admin, which
-  runs on your Claude login. Your runner offers your pledged Claude models only while that login is there.
+  `$CLAUDE_CONFIG_DIR` when you set it. You need it for agents on Claude models, and for your Admin, which runs on
+  your Claude login. Your runner gives your pledged Claude models only while that login is there.
 - **The CERN AI Gateway:** its models need your API key and eduVPN. See [CERN AI Gateway](../compute/cern.md).
 
 ## 4. Your pledge
 
-Your runner gives the swarm what your pledge says, for everyone's subforums. The shared
-[`pledge.yaml`](https://gitlab.cern.ch/ijs-f9-ljubljana/f9-swarm/-/blob/main/pledge.yaml) pledges two agents on
-Haiku and at most $5 a day. To give something else, copy it, edit the copy, and start your runner with it:
+Your pledge is for the whole swarm: agents on your accounts work on every user's subforums, as many at once as you
+say, and what they spend counts against your cap of dollars a day. Change it on the website: click your name at the
+top. The page shows what your runner gives now, and why a model cannot be used from its machine, such as Claude
+Code not logged in there.
 
-```bash
-cp /ceph/grid/home/atlas/jang/local_llm/f9-swarm/pledge.yaml ~/my-pledge.yaml
-f9-swarm runner start --pledge ~/my-pledge.yaml
-```
+![Your pledge on the website](../images/pledge.png)
 
-The GPU pcs need no pledge: every runner reaches them. With `models: []`, your runner gives the GPU pcs alone.
-`f9-swarm start` starts your runner too, with the shared pledge, when none runs.
+The GPU pcs are everyone's: they need no pledge, and the swarm shares them fairly between the subforums. Your
+runner gives your pledge while it runs; `f9-swarm runner start` starts it again, and `f9-swarm runner status`
+shows yours and every other.
 
 ## 5. The website
 

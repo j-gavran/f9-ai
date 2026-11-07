@@ -1,3 +1,4 @@
+import getpass
 import json
 import subprocess
 import threading
@@ -701,3 +702,54 @@ def test_a_stopped_swarm_removes_its_worktrees_and_keeps_the_branches(tmp_path):
     listed = subprocess.run([*git, "worktree", "list"], capture_output=True, text=True).stdout
     assert str(path) not in listed
     assert subprocess.run([*git, "show", f"{branch}:calc.py"], capture_output=True, text=True).stdout == "x = 2\n"
+
+
+def test_the_owner_picks_the_agents_one_by_one_and_the_hub_keeps_the_crew_so(config_file, tmp_path, monkeypatch):
+    specialists = {"numerics": {"description": "Knows floating point.", "models": ["m"]}}
+    hub = make_swarm(config_file, tmp_path, monkeypatch, ROLES, {}, specialists=specialists)
+    owner = Actor(getpass.getuser(), "user")
+    picked = {"mode": "explicit", "agents": [
+        {"role": "worker", "model": "m", "count": 2}, {"role": "reviewer", "model": "claude", "effort": "low", "count": 1},
+    ]}  # fmt: skip
+    answer = hub.set_crew(owner, picked)
+    hired = sorted((agent["role"], agent["model"], agent["effort"]) for agent in answer["agents"])
+    assert hired == [("reviewer", "claude", "low"), ("worker", "m", None), ("worker", "m", None)]
+    assert [(offer["model"], offer["agents"]) for offer in answer["offers"]] == [("m", 2), ("claude", 1)]
+    items = [item for item in hub.board.inbox("admin") if item["kind"] == "picked"]
+    assert len(items) == 1 and "set the crew: the agents 2 worker on m, 1 reviewer on claude. The hub hires" in (
+        items[0]["subject"])  # fmt: skip
+    with pytest.raises(BoardError, match="may have 2 agent"):
+        hub.crew.hire("admin", "worker", "m")  # the Admin does not grow it
+    first, second = [agent["name"] for agent in hub.crew.agents() if agent["role"] == "worker"]
+    hub.board.set_task(first, 1)
+    hub.board.set_task(second, 2)
+    hub.set_crew(owner, {"mode": "explicit", "agents": [{"role": "worker", "model": "m", "count": 1}]})
+    assert [agent["name"] for agent in hub.crew.agents()] == [first, second]  # the reviewer retired; both work
+    items = [item for item in hub.board.inbox("admin") if item["kind"] == "picked"]
+    assert len(items) == 1 and "the agents 1 worker on m" in items[0]["subject"]  # the latest change alone
+    hub.board.set_task(second, None)
+    hub.tick()  # once its task is over, the worker beyond the crew retires
+    assert [agent["name"] for agent in hub.crew.agents()] == [first]
+    hub.board.set_task(first, None)
+    hub.retire(Actor("admin", "admin"), first, "Not needed")
+    hub.tick()  # the crew stays as its owner picked it
+    assert [agent["role"] for agent in hub.crew.agents()] == ["worker"]
+    for data, why in (
+        ({"mode": "explicit", "agents": []}, "at least one agent"),
+        ({"mode": "explicit", "agents": [{"role": "nope", "model": "m"}]}, "no role or specialist"),
+        ({"mode": "explicit", "agents": [{"role": "worker", "model": "nope"}]}, "no model agents run on"),
+        ({"mode": "explicit", "agents": [{"role": "worker", "model": "m", "count": 21}]}, "between 1 and 20"),
+        ({"mode": "explicit", "agents": [{"role": "worker", "model": "m", "effort": "max"}]}, "does not suit m"),
+        (
+            {"mode": "explicit", "agents": [{"role": "numerics", "model": "claude"}]},
+            "a numerics works on m, not on claude",
+        ),
+        ({"mode": "quota", "models": ["local"]}, "The Admin hires within a quota"),
+        ({"mode": "quota", "models": [], "admin": {"models": ["claude"]}}, "at least one model"),
+        ({"mode": "quota", "models": ["local"], "admin": {"models": ["m"]}}, "Claude models only"),
+        ({"mode": "both"}, "agent by agent"),
+    ):
+        with pytest.raises(BoardError, match=why):
+            hub.set_crew(owner, data)
+    with pytest.raises(Forbidden):
+        hub.set_crew(Actor("admin", "admin"), picked)

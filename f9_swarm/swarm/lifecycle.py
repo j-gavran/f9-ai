@@ -155,7 +155,6 @@ def create(
     budget_gpu_hours: float,
     files: dict[str, Path] | None = None,
     admin_mode: str | None = None,
-    claude_only: bool = False,
     read_dirs: list[Path] | None = None,
     check: str | None = None,
     check_before: str | None = None,
@@ -181,7 +180,6 @@ def create(
             ("budget_usd", str(budget_usd)),
             ("budget_gpu_hours", str(budget_gpu_hours)),
             ("admin_mode", admin_mode),
-            ("claude_only", "1" if claude_only else ""),
             ("phase", "wide"),
             ("read_dirs", json.dumps([str(path) for path in read_dirs or []])),
         ):

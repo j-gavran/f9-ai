@@ -11,6 +11,7 @@ in once, through its login socket, which knows them by their user on the machine
     python -m f9_swarm.swarm.daemon [CONFIG]      # `f9-swarm daemon start` runs it in screen
 """
 
+import dataclasses
 import json
 import logging
 import os
@@ -31,14 +32,17 @@ from urllib.parse import parse_qs, urlsplit
 
 import yaml
 
+from f9_swarm.agents.claude import ClaudeModel
+from f9_swarm.compute.hosts import LocalModel
 from f9_swarm.config import Config, config_path, load_config
 from f9_swarm.log import logger, setup_logging
+from f9_swarm.swarm import forums as folders
 from f9_swarm.swarm.board import Board, BoardError, topics_of
 from f9_swarm.swarm.client import HubError
-from f9_swarm.swarm.hub import LOGO, Hub, NotFound, route
+from f9_swarm.swarm.hub import LOGO, Hub, NotFound, check_crew, crew_options, route
 from f9_swarm.swarm.lifecycle import ADMIN_MODES, files_of
 from f9_swarm.swarm.link import AS_HEADER, FORUM_HEADER, prepare_shared
-from f9_swarm.swarm.pool import Pool, PoolExecutor
+from f9_swarm.swarm.pool import MAX_PLEDGE, Pool, PoolExecutor
 from f9_swarm.swarm.powers import Actor, Forbidden
 from f9_swarm.swarm.roles import RESERVED
 from f9_swarm.web import page
@@ -50,6 +54,7 @@ FRONT_SECONDS = 2.0  # the front page is made again at most this often
 BODY_LIMIT = 4_000_000  # bytes of a request
 RUN_ON = ("any", "owner")
 BACKUP_SECONDS = 86400.0  # a copy of the board a day
+FOLDER_SECONDS = 600.0  # for a runner to make the folder of a new subforum, with the copy of its repository
 
 
 def owner_actor(board: Board) -> str:
@@ -86,14 +91,14 @@ class Swarm:
     # The subforums.
 
     def config_of(self, directory: Path) -> Config:
-        """Return the config of the subforum in `directory`: the daemon's, with the crew, specialists and skills
-        files the subforum keeps; the daemon's alone when they no longer load.
+        """Return the config of the subforum in `directory`: the daemon's, with the specialists and skills files the
+        subforum keeps; a copy of the daemon's alone when they no longer load, since its hub sets its own crew.
         """
         try:
             return load_config(self.config_file, files_of(directory))
         except (OSError, ValueError, yaml.YAMLError) as e:
             logger.warning(f"The files of {directory.name} do not load, it shows with the swarm's: {e}")
-            return self.config
+            return dataclasses.replace(self.config)
 
     def make_hub(self, forum: str) -> Hub:
         """Return a hub of subforum `forum`, not started."""
@@ -168,7 +173,6 @@ class Swarm:
                 ("budget_usd", str(float(data.get("budget_usd") or self.config.swarm.budget_usd))),
                 ("budget_gpu_hours", str(float(data.get("budget_gpu_hours") or self.config.swarm.budget_gpu_hours))),
                 ("admin_mode", admin_mode),
-                ("claude_only", "1" if data.get("claude_only") else ""),
                 ("phase", "wide"),
                 ("read_dirs", json.dumps([str(path) for path in data.get("read_dirs") or []])),
                 ("run_on", run_on),
@@ -182,9 +186,51 @@ class Swarm:
             board.add_actor("viewer", "viewer")
             board.add_actor(user if user not in RESERVED else "user", "user")
             hub = self.open_hub(forum)
-            hub.set_goal(Actor("admin", "admin"), goal)
+            hub.set_goal(Actor("admin", "admin"), goal, str(data.get("title") or ""))
             logger.info(f"{user} opened subforum {forum}: {goal[:100]}")
             return {"forum": forum, "path": f"/f/{forum}/"}
+
+    def options(self, user: str) -> dict[str, Any]:
+        """Return what the website's form for a new subforum offers `user`: what its crew may be picked from, their
+        runner, which makes its folder, and the caps a subforum has unless they give others.
+        """
+        settings = self.config.swarm
+        return {
+            "crew": crew_options(self.config, self.pool.supply()),
+            "runner": next((found for found in self.pool.listing() if found["user"] == user), None),
+            "budget_usd": settings.budget_usd, "budget_gpu_hours": settings.budget_gpu_hours,
+            "title_chars": settings.title_chars, "goal_chars": settings.admin_body_chars,
+        }  # fmt: skip
+
+    def open_forum(self, user: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Open a subforum for `user` from the website, with its title and description, the folder it works on if
+        any, its Admin and its crew; and return where it is. Their runner makes its folder, as them.
+        """
+        title = " ".join(str(data.get("title") or "").split())
+        goal = str(data.get("description") or "").strip()
+        if not title or len(title) > self.config.swarm.title_chars:
+            raise BoardError(f"Give the subforum a title of at most {self.config.swarm.title_chars} characters.")
+        if not goal:
+            raise BoardError("Describe the goal: what the subforum should achieve, and what done means.")
+        workdir = str(data.get("workdir") or "").strip()
+        if workdir and not workdir.startswith(("/", "~")):
+            raise BoardError("Give the folder as a full path on the machine of your runner, such as ~/project.")
+        settings, _ = check_crew(data.get("crew") or {}, self.config, "headless")
+        forum = folders.forum_id(user, title)
+        files = {name: str(path) for name, path in self.config.files.items()}
+        job = {"kind": "folder", "forum": forum, "directory": str(self.forums / forum), "workdir": workdir,
+               "files": files}  # fmt: skip
+        missing = "Your runner does not run: start it with `f9-swarm login` on your machine."
+        status, code, output = self.pool.ask(forum, user, job, FOLDER_SECONDS, missing)
+        if status != "ok" or code != 0:
+            raise BoardError(f"Your runner could not make the folder of the subforum: {output}")
+        made = json.loads(output)
+        answer = self.join(user, {
+            **data, "forum": forum, "goal": goal, "title": title, "source": made["workdir"], "admin_mode": "headless",
+            "read_dirs": self.config.swarm.read_dirs,
+        })  # fmt: skip
+        self.hub_of(forum).set_crew(Actor(owner_actor(self.board.scope(forum)), "user"), settings)
+        return answer
 
     def forums_of(self, user: str | None = None) -> list[dict[str, Any]]:
         """Return the subforums, the newest first, of `user` only if given: owner, status, goal, topics, counts."""
@@ -206,6 +252,7 @@ class Swarm:
                 "topics": json.loads(board.get("topics") or "[]"), "tasks": tasks,
                 "agents": sum(1 for actor in board.actors() if actor["spec"] and actor["status"] != "retired"),
                 "usd": spend["usd"], "gpu_hours": spend["gpu_hours"], "run_on": board.get("run_on") or "any",
+                "crew": bool(board.get("crew")),
             })  # fmt: skip
         return sorted(found, key=lambda item: -item["created"])
 
@@ -220,10 +267,37 @@ class Swarm:
                      if post["type"] != "review" and post["state"] == "visible"][:FRONT_POSTS]  # fmt: skip
             front = {
                 "forums": self.forums_of(), "posts": posts, "topics": self.board.topics(30, everywhere=True),
-                "runners": self.pool.listing(), "version": version, "refresh": self.config.swarm.refresh,
+                "runners": self.pool.listing(), "pledges": self.board.pledges(), "supply": self.pool.supply(),
+                "version": version, "refresh": self.config.swarm.refresh,
             }  # fmt: skip
             self._front = cached = (time.time(), version, front)
         return {**cached[2], "user": user}
+
+    # The pledges.
+
+    def pledge(self, user: str) -> dict[str, Any]:
+        """Return the pledge of `user`, for the website and `f9-swarm login`: what they give the swarm, the models
+        they may pledge, their runner, and what their pledge paid today.
+        """
+        models = []
+        for model in self.config.models.values():
+            if not isinstance(model, LocalModel):
+                price = [model.input_usd, model.output_usd] if isinstance(model, ClaudeModel) else None
+                models.append({"name": model.name, "backend": model.backend, "family": model.family, "price": price})
+        runner = next((found for found in self.pool.listing() if found["user"] == user), None)
+        return {
+            "user": user, "pledge": self.board.pledge_of(user), "models": models, "runner": runner,
+            "spent_today": self.pool.spent_today(user), "max_agents": MAX_PLEDGE,
+        }  # fmt: skip
+
+    def set_pledge(self, user: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Keep what `user` pledges the swarm, and return their pledge as `pledge` does."""
+        pledge = self.pool.set_pledge(user, data.get("models") or {}, data.get("daily_usd"))
+        self._front = None  # the front page shows every pledge
+        given = ", ".join(f"{name} x{count}" for name, count in pledge["models"].items()) or "nothing but the GPU pcs"
+        cap = f"at most ${pledge['daily_usd']:g} a day" if pledge["daily_usd"] else "no cap a day"
+        logger.info(f"{user} pledges {given}, {cap}")
+        return self.pledge(user)
 
     # The rounds.
 
@@ -401,8 +475,18 @@ class DaemonHandler(BaseHTTPRequestHandler):
             if parts == ["api", "front"]:
                 self._json(200, swarm.front(swarm.user(token)))
                 return
+            if parts == ["api", "pledge"]:
+                user = swarm.user(token)
+                self._json(200, swarm.set_pledge(user, data) if method == "POST" else swarm.pledge(user))
+                return
+            if parts == ["api", "new"]:
+                self._json(200, swarm.options(swarm.user(token)))
+                return
             if parts == ["api", "forums"]:
-                self._json(200, swarm.forums_of(swarm.user(token) if query.get("mine") else None))
+                if method == "POST":
+                    self._json(200, swarm.open_forum(swarm.user(token), data))
+                else:
+                    self._json(200, swarm.forums_of(swarm.user(token) if query.get("mine") else None))
                 return
             if parts[:1] == ["f"] and len(parts) >= 2:
                 forum = parts[1]
@@ -454,12 +538,13 @@ class DaemonHandler(BaseHTTPRequestHandler):
         pool = swarm.pool
         if parts == ["hello"]:
             user = swarm.user(token)
-            runner = pool.hello(
-                user, str(data.get("host", "")), dict(data.get("pledge") or {}), float(data.get("daily_usd") or 0),
-                dict(data.get("ready") or {}),
-            )  # fmt: skip
-            logger.info(f"The runner of {user} on {runner.host} pledges {runner.pledge or 'the GPU pcs alone'}")
-            return {"runner": runner.token, "poll": swarm.settings.poll_seconds, "forums": str(swarm.forums)}
+            runner = pool.hello(user, str(data.get("host", "")), dict(data.get("ready") or {}))
+            given = ", ".join(f"{name} x{count}" for name, count in runner.pledge.items()) or "nothing but the GPU pcs"
+            logger.info(f"The runner of {user} on {runner.host} gives {given}")
+            return {
+                "runner": runner.token, "poll": swarm.settings.poll_seconds, "forums": str(swarm.forums),
+                "pledge": runner.pledge, "daily_usd": runner.daily_usd,
+            }  # fmt: skip
         if parts == ["poll"]:
             wait = min(float(data.get("wait") or 0), swarm.settings.poll_seconds)
             answer = pool.poll(token, data, wait)

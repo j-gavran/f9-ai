@@ -47,8 +47,9 @@ A session of CERN's eduVPN lasts 12 hours. Then the tunnel no longer gets throug
 stops taking tasks on the gateway's models. Sign in again with `f9-swarm cern vpn login`, which restarts the
 tunnel.
 
-To give the swarm a model of the gateway, name it in your [pledge](../start/config.md#the-pledge-file). Your
-runner offers it only while your key and your tunnel are ready.
+To give the swarm a model of the gateway, pledge it: `f9-swarm login` asks, and the website changes it, by
+clicking your name, see [your pledge](../start/install.md#4-your-pledge). Your runner gives it only while your
+key and your tunnel are ready.
 
 ### 3. Check
 
@@ -69,20 +70,11 @@ Name one with `--model`:
 f9-swarm run --model cern-glm-5.3-flash -C ~/proj "Explain what fit.py does"
 ```
 
-In a swarm, add them to the crew file, with a cap on the agents of each, as the gateway's capacity is shared:
-
-```yaml
-models:
-  - local
-  - {model: cern-glm-5.3-flash, agents: 4}
-  - {model: cern-qwen3.8-27b, agents: 2}
-  - {model: haiku, effort: high, agents: 1}
-```
-
-The Admin reads them as *CERN AI Gateway, free*, with the efforts each takes. Without the key or the tunnel it
-reads *unusable now*, with the reason, and their agents take no task until it is fixed; `f9-swarm start` says
-so too. The tunnel must run on the machine of the swarm, where its agents run. A swarm on Claude alone
-(`start --claude-only`) does not hire on them.
+In a swarm, pick them for a subforum's [crew](../start/config.md#the-crew) on its website, with a cap on the
+agents of each, as the gateway's capacity is shared: such as four agents on `cern-glm-5.3-flash` beside the local
+models. Their agents run on what the users pledge of them. The Admin reads them as *CERN AI Gateway, free*, with
+the efforts each takes. Without a key or a tunnel, a runner does not give them, and their agents wait until one
+does.
 
 The shipped config has these:
 

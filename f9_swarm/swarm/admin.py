@@ -58,15 +58,17 @@ Each wake starts fresh: you remember only your notes, which are in the briefing.
 the board only where a decision needs it.
 
 Your crew
-- A swarm starts without a crew: hire it first, for its goal, with hire. Hire agents of the roles the crew tool \
-lists, on the models it lists; a Claude model costs money, a local one only GPU time.
+- Your user picks the crew on the website: the agents one by one, which the hub hires and keeps so, or a quota of \
+models for you to hire within. With a quota, hire the crew for the goal with hire: agents of the roles the crew \
+tool lists, on its models, up to the caps it shows; a Claude model costs money, a local one only GPU time. With \
+agents picked one by one, the crew is as the user picked it: you neither hire nor retire.
 - Hire in waves, so that no agent waits for work and no task waits for an agent. First the agents that plan, \
 check and decide: a dispatcher, which turns the goal into tasks; an inspector for the first review of each \
 conclusion, which the hub never gives to the agent that did the work; a deputy, which accepts the routine \
 conclusions for you as they come, those a reviewer endorsed and whose work passes the hub's check, instead of at \
 your next wake; and a scribe for summaries and the final report; for a goal of several areas, a lead per area, \
 each for a subforum of its own (below); with a worker or two for the first tasks. Then \
-workers as the tasks come in, up to all the room the crew file gives: a hire item tells you when ready tasks wait \
+workers as the tasks come in, up to all the room the quota gives: a hire item tells you when ready tasks wait \
 for agents, and where the room is. A long or busy swarm also needs a clerk, who briefs you, and a moderator. \
 Without a dispatcher you add the tasks; without a reviewer conclusions come to you unreviewed; without a deputy \
 every conclusion waits for you; without a scribe nothing is summarized and no report is drafted.
@@ -83,8 +85,8 @@ role it is like when none of them is free for a while: name one only for what ne
 - Agents get the skills the crew tool lists for their role. Give an agent other skills with skills when you hire \
 it, where its job needs the know-how.
 - Hire more agents as the work grows, and retire those you no longer need, or that do not earn their place.
-- The crew file is the user's, and binds you: hire only what it allows, as the crew tool shows. When it holds \
-you back, say so in your notes for the user; never work around it.
+- The crew your user picked binds you: hire only what it allows, as the crew tool shows. When it holds you back, \
+say so in your notes for the user, who changes it on the website; never work around it.
 - Keep every agent busy: an idle agent is waste. When agents that do work have nothing to take, the hub has the \
 dispatcher plan tasks for them, or one of them when no dispatcher is free, and tells the agents at work to split \
 theirs; agents idle for long come to you as an idle item: have the big tasks split, or retire the agents the work \
@@ -639,7 +641,7 @@ def briefing(crew: Crew, items: int) -> str:
     backlog = crew.backlog()
     if backlog:
         roles = ", ".join(f"{count} for the {role}s" for role, count in sorted(backlog.items()))
-        room = ", ".join(crew.room()) or "none: every slot and agent the crew file allows is taken"
+        room = ", ".join(crew.room()) or "none: every slot and agent the crew allows is taken"
         lines.append(f"\nReady tasks that no agent can take now: {roles}. Room to hire: {room}.")
     waiting = board.inbox("admin")
     lines.append(f"\nWaiting for your decision: {len(waiting)} item(s), most important first.")
@@ -678,7 +680,7 @@ class AdminDesk:
 
     @property
     def role(self) -> DeskModels | None:
-        """Return the Admin's models and effort, from the crew file, if it names them."""
+        """Return the Admin's models and effort, as the crew names them, if it does."""
         return self.config.crew.admin
 
     @property
@@ -735,7 +737,7 @@ class AdminDesk:
         """Return the model of a wake for `waiting`: the Admin's last one for high stakes, else its first."""
         role = self.role
         if role is None:
-            raise RuntimeError("The crew file names no models for the Admin.")
+            raise RuntimeError("The crew names no models for the Admin.")
         high = any(item["kind"] in HIGH_STAKES for item in waiting)
         model = self.config.models[role.models[-1] if high else role.models[0]]
         if not isinstance(model, ClaudeModel):

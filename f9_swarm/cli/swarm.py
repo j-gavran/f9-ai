@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from f9_swarm.agents.claude import ClaudeModel
 from f9_swarm.cern.gateway import CernModel, ready
 from f9_swarm.cli.daemon import start_runner
 from f9_swarm.config import Config
@@ -39,7 +38,6 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     start.add_argument("-C", "--workdir", help="the directory the swarm works on (default: the current directory)")
     start.add_argument("--budget-usd", type=float, help="the cap of the session's API spend (default: from the config)")
     start.add_argument("--gpu-hours", type=float, help="the cap of the session's GPU time (default: from the config)")
-    start.add_argument("--crew", help="the crew file: the models of the Admin and of the crew (default: the config's)")
     start.add_argument(
         "--specialists", help="the specialists file: roles the Admin may hire by name (default: the config's)"
     )
@@ -51,11 +49,6 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
         choices=lifecycle.ADMIN_MODES,
         help="manual: you, or the Claude Code session that starts the swarm, are the Admin; headless: the hub wakes "
         "a fresh Claude session as the Admin (default: manual from Claude Code, else swarm.admin_mode)",
-    )
-    start.add_argument(
-        "--claude-only",
-        action="store_true",
-        help="run every role on its Claude models: no GPU",
     )
     start.add_argument(
         "--read-dir",
@@ -122,7 +115,7 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     hire = commands.add_parser("hire", parents=[which], help="hire agents of a role on a model")
     hire.add_argument("role", help="a role that `agents` lists, or a new one made --like one")
     hire.add_argument("--model", required=True, help="a model that `agents` lists")
-    hire.add_argument("--effort", help="their reasoning effort (default: the crew file's, else the model's)")
+    hire.add_argument("--effort", help="their reasoning effort (default: the crew's, else the model's)")
     hire.add_argument("-n", "--count", type=int, default=1)
     hire.add_argument("--name", help="the name of a single agent (default: after its role)")
     hire.add_argument("--like", help="for a new role: the role whose kind, tools and budgets it has")
@@ -205,9 +198,7 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     promote.add_argument("--reason", required=True, help="why, for the moderation log")
     promote.add_argument("--rank", choices=("member", "staff", "lead"), help="its new rank")
     promote.add_argument("--model", help="a model that `agents` lists, to move it to")
-    promote.add_argument(
-        "--effort", help="its reasoning effort on that model (default: the crew file's, else the model's)"
-    )
+    promote.add_argument("--effort", help="its reasoning effort on that model (default: the crew's, else the model's)")
     retire = commands.add_parser("retire", parents=[which], help="retire an agent: it stops its task and takes no more")
     retire.add_argument("agent")
     retire.add_argument("--reason", required=True, help="why, for the moderation log")
@@ -275,11 +266,11 @@ def _print(text: str) -> None:
 
 
 def swarm_files(args: argparse.Namespace) -> dict[str, Path]:
-    """Return the crew, specialists and skills files that `start` names on the command line."""
+    """Return the specialists and skills files that `start` names on the command line."""
     files = {}
     if args.command == "start":
         for name in lifecycle.SWARM_FILES:
-            given = getattr(args, name)
+            given = getattr(args, name, None)
             if given:
                 files[name] = Path(given).expanduser().resolve()
     return files
@@ -320,7 +311,7 @@ def join(args: argparse.Namespace, config: Config, config_file: Path) -> int:
     gpu_hours = args.gpu_hours if args.gpu_hours is not None else config.swarm.budget_gpu_hours
     data = {
         "forum": forum, "goal": args.goal, "source": str(workdir), "budget_usd": budget_usd,
-        "budget_gpu_hours": gpu_hours, "admin_mode": admin, "claude_only": args.claude_only, "read_dirs": read_dirs,
+        "budget_gpu_hours": gpu_hours, "admin_mode": admin, "read_dirs": read_dirs,
         "check": args.check, "check_before": args.check_before, "run_on": args.run_on, "topics": args.topic,
     }  # fmt: skip
     link.call("POST", "/join", token, data)
@@ -335,11 +326,13 @@ def join(args: argparse.Namespace, config: Config, config_file: Path) -> int:
         _print(f"{workdir} is no git repository: the work runs on your runner alone, in it.")
     _print("Your runner started: it gives the swarm your pledge." if started else "Your runner runs already.")
     _print(f"Budget: ${budget_usd:g} of API spend, {gpu_hours:g} GPU-hours.")
+    _print("No agent works until its crew is picked, on its website under Crew: the agents one by one, or a quota,")
+    _print("such as two agents on haiku and the local models, for the Admin to hire within.")
     if admin == "manual":
-        _print("You are the Admin. Hire the crew first: `f9-swarm agents` lists the roles and models, `f9-swarm hire`")
-        _print("hires. Then run `f9-swarm wait` in the background; it returns when a decision waits.")
-    else:
-        _print("Your Admin hires the crew for the goal now, then decides what its inbox needs.")
+        _print(
+            "You are the Admin: run `f9-swarm wait` in the background; it returns when a decision waits, such as the"
+        )
+        _print("crew to hire within its quota (`f9-swarm agents` lists the roles and models, `f9-swarm hire` hires).")
     board(args, config, directory)
     return 0
 
@@ -364,18 +357,10 @@ def start(args: argparse.Namespace, config: Config, config_file: Path) -> int:
         read_dirs.append(path)
     budget_usd = args.budget_usd if args.budget_usd is not None else config.swarm.budget_usd
     gpu_hours = args.gpu_hours if args.gpu_hours is not None else config.swarm.budget_gpu_hours
-    claude = False
-    for offer in config.crew.models:
-        if isinstance(config.models[offer.model], ClaudeModel):
-            claude = True
-    if args.claude_only and not claude:
-        raise HubError(
-            "The crew file offers no Claude model to hire agents on, so the swarm cannot run on Claude alone."
-        )
     blocked: dict[str, list[str]] = {}  # why CERN models cannot be used yet, and which
     for offer in config.crew.models:
         model = config.models[offer.model]
-        why = ready(config.cern, model) if isinstance(model, CernModel) and not args.claude_only else None
+        why = ready(config.cern, model) if isinstance(model, CernModel) else None
         if why is not None and offer.model not in blocked.get(why, []):
             blocked.setdefault(why, []).append(offer.model)
     for why, names in blocked.items():
@@ -383,7 +368,7 @@ def start(args: argparse.Namespace, config: Config, config_file: Path) -> int:
     # A Claude Code session that starts a swarm is its Admin; Claude Code marks the commands it runs.
     admin = args.admin or ("manual" if os.environ.get("CLAUDECODE") == "1" else config.swarm.admin_mode)
     directory = lifecycle.create(
-        config.swarm, args.goal, workdir, budget_usd, gpu_hours, config.files, admin, args.claude_only, read_dirs,
+        config.swarm, args.goal, workdir, budget_usd, gpu_hours, config.files, admin, read_dirs,
         args.check, args.check_before,
     )  # fmt: skip
     lifecycle.start_hub(directory, config_file)
@@ -431,9 +416,8 @@ def status(args: argparse.Namespace, config: Config, directory: Path) -> int:
     spend = state["spend"]
     goal = state["goal"]["body"] if state["goal"] else "(none)"
     tasks = ", ".join(f"{count} {name}" for name, count in sorted(state["tasks"].items())) or "none"
-    alone = ", on Claude alone" if state["claude_only"] else ""
     _print(
-        f"swarm    {state['swarm']}, {state['status']}, {state['phase']}{alone}, started {_time(state['created'])} by {state['owner']}"
+        f"swarm    {state['swarm']}, {state['status']}, {state['phase']}, started {_time(state['created'])} by {state['owner']}"
     )
     _print(f"goal     {goal}")
     _print(f"workdir  {state['workdir']}")

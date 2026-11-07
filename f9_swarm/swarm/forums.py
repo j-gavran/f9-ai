@@ -43,9 +43,9 @@ def share(path: Path) -> None:
                 os.chmod(file, os.stat(file).st_mode | 0o060)
 
 
-def make_folder(directory: Path, workdir: Path, files: dict[str, Path]) -> bool:
-    """Make the folder of a new subforum in `directory`: a copy of the repository of `workdir`, if it is one, and
-    the swarm's `files`; and return whether it has the copy.
+def make_folder(directory: Path, workdir: Path | None, files: dict[str, Path]) -> bool:
+    """Make the folder of a new subforum in `directory`: a copy of the repository of `workdir`, if it is one, or
+    without a `workdir` an empty repository of its own; and the swarm's `files`. Return whether it has a repository.
     """
     if not directory.parent.is_dir():
         raise HubError(f"The folder of the subforums, {directory.parent}, is missing.")
@@ -55,17 +55,27 @@ def make_folder(directory: Path, workdir: Path, files: dict[str, Path]) -> bool:
         copy = directory / f"{name}.yaml"
         shutil.copyfile(file, copy)
         copy.chmod(SHARED_FILE)
-    if not is_repository(workdir):
-        return False
     repo = directory / "repo"
-    done = subprocess.run(
-        ["git", "clone", "--quiet", "--no-hardlinks", str(workdir), str(repo)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if done.returncode != 0:
-        raise HubError(f"Could not copy the repository of {workdir}: {done.stderr.strip()[:300]}")
+    if workdir is None:
+        commit = ["-c", "user.name=f9-swarm", "-c", "user.email=f9-swarm@localhost", "commit", "--quiet"]
+        for command in (
+            ["git", "init", "--quiet", str(repo)],
+            ["git", "-C", str(repo), *commit, "--allow-empty", "-m", f"The repository of subforum {directory.name}"],
+        ):
+            done = subprocess.run(command, capture_output=True, text=True, check=False)
+            if done.returncode != 0:
+                raise HubError(f"Could not make the repository of the subforum: {done.stderr.strip()[:300]}")
+    elif not is_repository(workdir):
+        return False
+    else:
+        done = subprocess.run(
+            ["git", "clone", "--quiet", "--no-hardlinks", str(workdir), str(repo)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if done.returncode != 0:
+            raise HubError(f"Could not copy the repository of {workdir}: {done.stderr.strip()[:300]}")
     subprocess.run(["git", "-C", str(repo), "config", "core.sharedRepository", "group"], check=True)
     share(repo)
     return True

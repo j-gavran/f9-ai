@@ -1,5 +1,8 @@
 """The runner of a user: it gives the swarm what the user pledged, and runs the work the daemon hands it.
 
+What you pledge, you set with `f9-swarm login` or on the website, by clicking your name; the runner gives it while it
+runs, and a change counts at once.
+
 It runs as you, with your Kerberos ticket, your Claude login and your CERN key:
 - the agents of tasks from any subforum, on the models you pledged and on the GPU pcs, which are everyone's;
 - the Admin's wakes and the checks of your own subforums;
@@ -9,7 +12,7 @@ The processes it starts reach the daemon through it: it serves the daemon's API 
 on. A task from another user's subforum runs its commands in a sandbox that sees its work, not your home. It also
 brings the branches of your subforums into the checkouts they were copied from.
 
-    python -m f9_swarm.swarm.runner [CONFIG [PLEDGE]]     # `f9-swarm runner start` runs it in the background
+    python -m f9_swarm.swarm.runner [CONFIG]     # `f9-swarm runner start` runs it in the background
 """
 
 import contextlib
@@ -24,20 +27,18 @@ import subprocess
 import sys
 import threading
 import time
-from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import FrameType
 from typing import Any
 
-import yaml
-
 from f9_swarm.agents.claude import ClaudeModel
 from f9_swarm.agents.sandbox import HIDE_VARIABLE, SANDBOX_VARIABLE
 from f9_swarm.cern.gateway import CernModel, ready
-from f9_swarm.compute.hosts import LocalModel, probe_all
+from f9_swarm.compute.hosts import probe_all
 from f9_swarm.config import Config, config_path, load_config
 from f9_swarm.log import logger, setup_logging
+from f9_swarm.swarm import forums
 from f9_swarm.swarm.client import API_VARIABLE, HubError
 from f9_swarm.swarm.executor import LocalExecutor
 from f9_swarm.swarm.link import AS_HEADER, FORUM_HEADER, DaemonLink, prepare_shared, user_token
@@ -47,41 +48,6 @@ OUTPUT_CHARS = 200_000  # of a check's output, sent back
 READY_SECONDS = 120.0  # how often the runner says again what is ready
 SYNC_SECONDS = 60.0  # how often it brings the branches of your subforums into your checkouts
 BUSY_WAIT = 5.0  # seconds a poll waits while processes run, so their ends are told soon
-
-
-@dataclass
-class Pledge:
-    """What a runner gives the swarm: agents at once by model, and dollars a day, 0 for no cap."""
-
-    models: dict[str, int]
-    daily_usd: float
-
-
-def load_pledge(path: Path | None, config: Config) -> Pledge:
-    """Return the pledge of the file `path`; none, which gives the GPU pcs alone, without one."""
-    if path is None:
-        return Pledge({}, 0.0)
-    try:
-        data = yaml.safe_load(path.read_text()) or {}
-    except (OSError, yaml.YAMLError) as e:
-        raise ValueError(f"The pledge file {path} does not load: {e}") from e
-    models: dict[str, int] = {}
-    for entry in data.get("models") or []:
-        name, agents = (
-            (entry, 1) if isinstance(entry, str) else (str(entry.get("model", "")), int(entry.get("agents", 1)))
-        )
-        model = config.models.get(name)
-        if model is None:
-            raise ValueError(f"The pledge names {name or 'no model'}, which is not a model of the config.")
-        if isinstance(model, LocalModel):
-            raise ValueError(f"{name} is a model of the GPU pcs, which are everyone's: it needs no pledge.")
-        if agents < 1:
-            raise ValueError(f"The pledge of {name} must be at least one agent, got {agents}.")
-        models[name] = agents
-    daily = float(data.get("daily_usd") or 0)
-    if daily < 0:
-        raise ValueError(f"daily_usd must be 0, for no cap, or more, got {daily}.")
-    return Pledge(models, daily)
 
 
 def claude_login(command: str) -> str | None:
@@ -98,11 +64,12 @@ def claude_login(command: str) -> str | None:
     return f"Claude Code is not logged in here ({folder}): run `claude` and /login"
 
 
-def readiness(config: Config, pledge: Pledge) -> dict[str, str | None]:
-    """Return why each pledged model, and the GPU pcs (LOCAL), cannot be used from here now; None when they can."""
+def readiness(config: Config) -> dict[str, str | None]:
+    """Return why each Claude and CERN model, and the GPU pcs (LOCAL), cannot be used from here now; None when they
+    can. The daemon counts what you pledge of those that are ready.
+    """
     found: dict[str, str | None] = {}
-    for name in pledge.models:
-        model = config.models[name]
+    for name, model in config.models.items():
         if isinstance(model, ClaudeModel):
             found[name] = claude_login(config.claude.command)
         elif isinstance(model, CernModel):
@@ -157,11 +124,10 @@ class ProxyHandler(BaseHTTPRequestHandler):
 
 
 class Runner:
-    """A runner of the user it runs as, with `pledge`, linked to the daemon by `link` and signed in with `token`."""
+    """A runner of the user it runs as, linked to the daemon by `link` and signed in with `token`."""
 
-    def __init__(self, config: Config, pledge: Pledge, link: DaemonLink, token: str, state: Path | None = None) -> None:
+    def __init__(self, config: Config, link: DaemonLink, token: str, state: Path | None = None) -> None:
         self.config = config
-        self.pledge = pledge
         self.link = link
         self.token = token
         self.state = state  # the file that says it runs, with its pid
@@ -174,6 +140,7 @@ class Runner:
         self.results: dict[str, list[Any]] = {}
         self.probed: tuple[list[dict[str, Any]], list[str]] | None = None
         self.shells: dict[str, LocalExecutor] = {}  # the shell commands that run, by job
+        self.making: set[str] = set()  # the folders of new subforums it makes, by job
         self.runner = ""  # its token with the daemon
         self.proxy: Proxy | None = None
         self._lock = threading.Lock()
@@ -190,14 +157,15 @@ class Runner:
         return f"http://127.0.0.1:{self.proxy.server_address[1]}"
 
     def hello(self) -> None:
-        """Sign the runner in with the daemon, with its pledge."""
-        data = {"host": self.host, "pledge": self.pledge.models, "daily_usd": self.pledge.daily_usd,
-                "ready": readiness(self.config, self.pledge)}  # fmt: skip
-        answer = self.link.call("POST", "/runner/hello", self.token, data)
+        """Sign the runner in with the daemon, which gives the swarm your pledge."""
+        answer = self.link.call(
+            "POST", "/runner/hello", self.token, {"host": self.host, "ready": readiness(self.config)}
+        )
         self.runner = str(answer["runner"])
         self.forums = Path(str(answer.get("forums") or self.forums))
         self._ready_at = time.time()
-        logger.info(f"Signed in with the swarm, pledging {self.pledge.models or 'the GPU pcs alone'}")
+        given = ", ".join(f"{name} x{count}" for name, count in (answer.get("pledge") or {}).items())
+        logger.info(f"Signed in with the swarm, giving {given or 'nothing but the GPU pcs'}: your pledge")
 
     def stop(self) -> None:
         """Ask the runner to stop."""
@@ -222,11 +190,11 @@ class Runner:
         with self._lock:
             running = [key for key in self.executor.keys() if self.executor.poll(key) is None]
             report: dict[str, Any] = {"running": running, "exits": dict(self.exits), "results": dict(self.results)}
-            report["wait"] = BUSY_WAIT if running or self.shells else self.config.daemon.poll_seconds
+            report["wait"] = BUSY_WAIT if running or self.shells or self.making else self.config.daemon.poll_seconds
             if self.probed is not None:
                 report["probe"], report["hosts"] = self.probed
         if time.time() - self._ready_at > READY_SECONDS:
-            report["ready"] = readiness(self.config, self.pledge)
+            report["ready"] = readiness(self.config)
             self._ready_at = time.time()
         return report
 
@@ -288,6 +256,9 @@ class Runner:
         elif kind == "stop_runs":
             for shell in list(self.shells.values()):
                 shell.stop_runs()
+        elif kind == "folder":
+            self.making.add(str(job["id"]))
+            threading.Thread(target=self.folder, args=(job,), daemon=True, name=f"folder-{job['id']}").start()
 
     def start(self, job: dict[str, Any]) -> None:
         """Start the process of a job: an agent's or a wake, with the API, a scratch of its own, and the sandbox
@@ -335,6 +306,29 @@ class Runner:
             self.shells.pop(job["id"], None)
         with self._lock:
             self.results[job["id"]] = [status, code, output[-OUTPUT_CHARS:]]
+
+    def folder(self, job: dict[str, Any]) -> None:
+        """Make the folder of a subforum of yours, opened on the website: as you, with a copy of the repository of
+        the folder it works on, or an empty repository of its own without one; keep how it went for the next poll.
+        """
+        directory = Path(str(job["directory"]))
+        existed = directory.exists()
+        try:
+            given = str(job.get("workdir") or "")
+            workdir = Path(given).expanduser().resolve() if given else None
+            if workdir is not None and not workdir.is_dir():
+                raise HubError(f"{given} is no folder on {self.host}, where your runner runs.")
+            files = {str(name): Path(str(path)) for name, path in (job.get("files") or {}).items()}
+            copied = forums.make_folder(directory, workdir, files)
+            forums.set_current(self.config, str(job["forum"]))
+            result = ["ok", 0, json.dumps({"repository": copied, "workdir": str(workdir or "")})]
+        except (HubError, OSError, subprocess.SubprocessError) as e:
+            if not existed:
+                shutil.rmtree(directory, ignore_errors=True)  # a half-made folder: the next try makes another
+            result = ["fail", 1, str(e)]
+        with self._lock:
+            self.results[str(job["id"])] = result
+            self.making.discard(str(job["id"]))
 
     def start_probe(self) -> None:
         """Probe the GPU pcs in the background, for the daemon."""
@@ -402,23 +396,21 @@ def state_file(config: Config) -> Path:
 
 
 def main(argv: list[str]) -> int:
-    """Run your runner with the config `argv[0]` and the pledge file `argv[1]`, if given."""
+    """Run your runner with the config `argv[0]`, if given."""
     setup_logging(logging.INFO)
     path = config_path(argv[0] if argv else None)
     config = load_config(path)
     if not config.daemon.host:
         logger.error("The config names no daemon of the swarm (daemon.host).")
         return 1
-    pledge_file = Path(argv[1]) if len(argv) > 1 else config.pledge
     try:
-        pledge = load_pledge(pledge_file, config)
         token = user_token(config)
-    except (ValueError, HubError) as e:
+    except HubError as e:
         logger.error(str(e))
         return 1
     state = state_file(config)
     state.parent.mkdir(parents=True, exist_ok=True)
-    runner = Runner(config, pledge, DaemonLink.of(config), token, state)
+    runner = Runner(config, DaemonLink.of(config), token, state)
 
     def stop(signum: int, frame: FrameType | None) -> None:
         runner.stop()

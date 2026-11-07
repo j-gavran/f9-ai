@@ -171,12 +171,6 @@ def test_a_swarm_keeps_a_copy_of_its_crew_file_and_starts_without_agents(config_
         thread.join(timeout=10)
 
 
-def test_on_claude_alone_the_crew_file_needs_a_claude_model(config_file, tmp_path, capsys):
-    path = config_file(roles={"worker": {}}, crew={"models": ["local"]}, swarm={"dir": str(tmp_path / "swarms")})
-    assert cli.main(["start", "Find the NaN", "--claude-only", "--config", str(path)]) == 1
-    assert "The crew file offers no Claude model" in capsys.readouterr().err
-
-
 def test_a_goal_the_board_would_refuse_starts_nothing(config_file, tmp_path, capsys):
     swarm = {"dir": str(tmp_path / "swarms")}
     path = config_file(roles={"worker": {}}, swarm=swarm)
