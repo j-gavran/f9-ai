@@ -10,12 +10,8 @@ also checks the integration branch after each merge: when a merge breaks it, fix
 Plain code, no model: one check at a time, in a thread of the hub.
 """
 
-import contextlib
-import os
 import re
 import shlex
-import signal
-import subprocess
 import threading
 import time
 from dataclasses import dataclass, field
@@ -319,7 +315,6 @@ class Checker:
         self.crew = crew
         self._stopping = threading.Event()
         self._thread: threading.Thread | None = None
-        self._process: subprocess.Popen[str] | None = None
 
     def start(self) -> None:
         """Check in a thread of its own, until stopped."""
@@ -329,10 +324,7 @@ class Checker:
     def stop(self, timeout: float) -> None:
         """Stop the checks, and the check that runs, within `timeout` seconds."""
         self._stopping.set()
-        process = self._process
-        if process is not None:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(process.pid, signal.SIGKILL)
+        self.crew.executor.stop_runs()
         if self._thread is not None:
             self._thread.join(timeout)
 
@@ -497,21 +489,7 @@ class Checker:
 
     def execute(self, tree: Path, command: str) -> tuple[str, int | None, str]:
         """Run `command` in `tree`, and return how it ended: pass, fail or timeout, its exit code and its output."""
-        process = subprocess.Popen(
-            ["/bin/sh", "-c", command], cwd=tree, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT, text=True, errors="replace", start_new_session=True,
-        )  # fmt: skip
-        self._process = process
-        try:
-            output, _ = process.communicate(timeout=self.settings.check_minutes * 60)
-        except subprocess.TimeoutExpired:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(process.pid, signal.SIGKILL)  # the whole build, not just its shell
-            output, _ = process.communicate()
-            return "timeout", None, output
-        finally:
-            self._process = None
-        return ("pass" if process.returncode == 0 else "fail"), process.returncode, output
+        return self.crew.executor.run(command, tree, self.settings.check_minutes * 60)
 
     def after_first(self, job: Job, status: str, code: int | None, conflicts: list[str], tail: str) -> None:
         """Act on the first check of the work of a conclusion held back for it: work that conflicts with the

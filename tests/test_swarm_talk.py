@@ -282,7 +282,7 @@ def test_a_round_on_the_board_gives_way_to_a_task_of_its_role(crew):
     answer = crew.crew.heartbeat(Actor("worker-3", "member"), {"task": round_task, "turns": 2})
     assert (answer["stop"], answer["cancelled"]) == ("Your task was cancelled.", True)  # it stops without a report
     assert f"Round #{round_task} ends: a task of the workers waits." in json.dumps(crew.board.events())
-    crew.crew._processes[round_task].code = 0  # its process ends
+    crew.crew.executor._processes[f"t{round_task}"].code = 0  # its process ends
     crew.crew.check()
     crew.crew.schedule()
     assert (crew.board.get_task(third)["status"], crew.board.get_task(third)["assignee"]) == ("working", "worker-3")
@@ -301,7 +301,7 @@ def test_a_round_on_the_board_gives_way_when_it_holds_the_slot_a_task_needs(conf
         task = add_task(hub, "Fix the loss")
         hub.crew.schedule()  # worker-1 is idle, but its model has no free slot
         assert hub.board.get_task(round_task)["status"] == "cancelled"
-        hub.crew._processes[round_task].code = 0
+        hub.crew.executor._processes[f"t{round_task}"].code = 0
         hub.crew.check()
         hub.crew.schedule()
         assert (hub.board.get_task(task)["status"], hub.board.get_task(task)["assignee"]) == ("working", "worker-1")

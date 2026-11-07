@@ -1,10 +1,7 @@
-import subprocess
-from types import SimpleNamespace
-
 import pytest
 
 from f9_swarm.config import load_config
-from f9_swarm.swarm import crew as crew_module
+from f9_swarm.swarm import executor as executor_module
 from f9_swarm.swarm import lifecycle
 from f9_swarm.swarm.board import BoardError
 from f9_swarm.swarm.hub import Hub, NotFound, _route
@@ -42,8 +39,7 @@ class FakeProcess:
 @pytest.fixture
 def hub(config_file, tmp_path, monkeypatch):
     """Return a hub, not serving, with two workers, a reviewer, a dispatcher and a moderator."""
-    fake = SimpleNamespace(Popen=FakeProcess, TimeoutExpired=subprocess.TimeoutExpired, DEVNULL=subprocess.DEVNULL)
-    monkeypatch.setattr(crew_module, "subprocess", fake)
+    monkeypatch.setattr(executor_module, "popen", FakeProcess)
     path = config_file(roles=ROLES, swarm={"dir": str(tmp_path / "swarms")})
     config = load_config(path)
     directory = lifecycle.create(config.swarm, "Find the NaN", tmp_path, 5.0, 10.0)
@@ -171,7 +167,7 @@ def test_a_dead_task_counts_as_a_failure_once_it_fails_for_good(hub):
     for _ in range(2):
         hub.crew.schedule()
         agent = hub.board.get_task(task)["assignee"]
-        hub.crew._processes[task].code = 1
+        hub.crew.executor._processes[f"t{task}"].code = 1
         hub.crew.check()
     assert hub.board.get_task(task)["status"] == "failed"
     assert score(hub, agent) == -1

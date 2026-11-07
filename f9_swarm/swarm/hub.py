@@ -20,7 +20,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from f9_swarm.agents.runs import RunStore
-from f9_swarm.compute.hosts import Host, host_report, probe_all
+from f9_swarm.compute.hosts import Host, host_report
 from f9_swarm.config import Config, config_path, load_config
 from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm.admin import AdminDesk, briefing
@@ -46,6 +46,7 @@ from f9_swarm.swarm.branches import (
 from f9_swarm.swarm.checks import Checker, before_of, check_text, command_of, current_base, facts, work_of
 from f9_swarm.swarm.closures import labels_of, register, status, table
 from f9_swarm.swarm.crew import Crew
+from f9_swarm.swarm.executor import Executor
 from f9_swarm.swarm.lease import LeaseTaken
 from f9_swarm.swarm.lifecycle import files_of
 from f9_swarm.swarm.powers import Actor, Forbidden, PowersConfig
@@ -97,7 +98,7 @@ def _ids(values: Any, name: str) -> list[int]:
 class Hub:
     """One swarm: its board, its powers, its lease and its meters."""
 
-    def __init__(self, config: Config, directory: Path, config_file: Path) -> None:
+    def __init__(self, config: Config, directory: Path, config_file: Path, executor: Executor | None = None) -> None:
         self.config = config
         self.settings = config.swarm
         self.directory = directory
@@ -120,7 +121,7 @@ class Hub:
         self._last_meter = time.time()
         self._last_lease = 0.0
         self.reputation = Reputation(config, self.board)
-        self.crew = Crew(config, self.board, directory, config_file, self.reputation)
+        self.crew = Crew(config, self.board, directory, config_file, self.reputation, executor)
         self.config_file = config_file
         self._config_mtime = self._mtime()
         self.desk = AdminDesk(config, self.board, directory, self.crew)
@@ -928,7 +929,7 @@ class Hub:
         now = time.time()
         seconds = now - self._last_meter
         self._last_meter = now
-        states = probe_all(self.hosts)
+        states = self.crew.executor.probe(self.hosts)
         self._hosts_report = host_report(self.hosts, states)
         self.crew.hosts_report = self._hosts_report
         for host, state in zip(self.hosts, states, strict=True):

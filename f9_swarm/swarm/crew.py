@@ -5,11 +5,8 @@ Plain code, no model: assignment by priority, budgets, loops and stalls are all 
 """
 
 import json
-import os
 import re
 import shutil
-import subprocess
-import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -22,6 +19,7 @@ from f9_swarm.swarm.board import Board, BoardError, mentioned
 from f9_swarm.swarm.checks import endorsed as endorsed_post
 from f9_swarm.swarm.checks import facts, hold
 from f9_swarm.swarm.closures import table
+from f9_swarm.swarm.executor import Executor, LocalExecutor, task_key, task_of_key
 from f9_swarm.swarm.lifecycle import scratch_of
 from f9_swarm.swarm.powers import Actor, Forbidden
 from f9_swarm.swarm.reputation import Reputation
@@ -120,7 +118,13 @@ class Crew:
     """Assign tasks to agents, run each task in its own process, and answer the agents between turns."""
 
     def __init__(
-        self, config: Config, board: Board, directory: Path, config_file: Path, reputation: Reputation
+        self,
+        config: Config,
+        board: Board,
+        directory: Path,
+        config_file: Path,
+        reputation: Reputation,
+        executor: Executor | None = None,
     ) -> None:
         self.config = config
         self.reputation = reputation
@@ -130,7 +134,7 @@ class Crew:
         self.directory = directory
         self.config_file = config_file
         self.hosts_report: list[dict[str, Any]] = []  # the hub's last probe, for the free slots
-        self._processes: dict[int, subprocess.Popen[bytes]] = {}
+        self.executor = executor or LocalExecutor()  # where the processes of the tasks run
         # Per attempt at a task: its tokens and dollars at its last heartbeat.
         self._last: dict[tuple[int, int], tuple[int, int, int, float]] = {}
         (directory / "logs").mkdir(exist_ok=True)
@@ -1321,11 +1325,7 @@ class Crew:
         holders = [task["id"]]
         if task["kind"] == "revise" and task["parent"]:
             holders.append(task["parent"])
-        for holder in holders:
-            process = self._processes.get(holder)
-            if process is not None and process.poll() is None:
-                return True
-        return False
+        return any(self.executor.running(task_key(holder)) for holder in holders)
 
     def ready(self, task: dict[str, Any]) -> bool:
         """Return whether the tasks `task` waits for are over: their results are in, or they failed."""
@@ -1361,24 +1361,14 @@ class Crew:
         for other in self.board.tasks("assigned"):
             if other["assignee"] == agent and other["kind"] == "discuss":  # a round is for an idle agent
                 self.cancel(other["id"], "hub", f"Round #{other['id']} ends: {agent} took task #{task['id']}.")
-        log = (self.directory / "logs" / f"t{task['id']}-{agent}.log").open("ab")
-        command = [
-            sys.executable,
-            "-m",
-            "f9_swarm.swarm.member",
-            str(self.directory),
-            str(task["id"]),
-            model,
-            str(self.config_file),
-        ]
+        log = self.directory / "logs" / f"t{task['id']}-{agent}.log"
+        args = [str(self.directory), str(task["id"]), model, str(self.config_file)]
         scratch = scratch_of(self.directory, task["id"])
         scratch.mkdir(parents=True, exist_ok=True)
         # The token goes in the environment, not on the command line, which other users can read. What the agent
         # runs keeps its temporary files in the scratch directory of the task, which goes when the task ends.
-        env = {**os.environ, "F9_SWARM_TOKEN": self.board.token(agent), "TMPDIR": str(scratch)}
-        self._processes[task["id"]] = subprocess.Popen(
-            command, stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env, start_new_session=True
-        )
+        env = {"F9_SWARM_TOKEN": self.board.token(agent), "TMPDIR": str(scratch)}
+        self.executor.start(task_key(task["id"]), "f9_swarm.swarm.member", args, env, log, model=model)
 
     # Life signs.
 
@@ -1392,19 +1382,21 @@ class Crew:
             task = self.board.get_task(int(path.name[1:])) if path.name[1:].isdigit() else None
             if task is None or task["status"] not in ("assigned", "working"):
                 shutil.rmtree(path, ignore_errors=True)
-        for task_id, process in list(self._processes.items()):
+        for key in self.executor.keys():
+            task_id = task_of_key(key)
+            if task_id is None:
+                continue  # not the process of a task, such as the Admin's wake
             task = self.board.get_task(task_id)
-            code = process.poll()
+            code = self.executor.poll(key)
             if code is None:
                 if task is not None and task["status"] == "working":
                     last = task["heartbeat"] or task["started"] or now
                     if now - last > self.settings.stall_minutes * 60:
-                        process.kill()
-                        process.wait()
-                        del self._processes[task_id]
+                        self.executor.kill(key)
+                        self.executor.forget(key)
                         self._release(task, f"it showed no sign of life for {self.settings.stall_minutes:g} minutes")
                 continue
-            del self._processes[task_id]
+            self.executor.forget(key)
             if task is not None and task["status"] == "working":
                 self._release(task, f"its process ended with code {code} before it reported")
             elif task is not None and task["status"] == "cancelled" and task["assignee"]:
@@ -1414,17 +1406,16 @@ class Crew:
 
     def stop_all(self) -> None:
         """Stop every task process, for a stopping swarm."""
-        for process in self._processes.values():
-            process.terminate()
-        for task_id, process in list(self._processes.items()):
-            try:
-                process.wait(timeout=15)
-            except subprocess.TimeoutExpired:
-                process.kill()
-            task = self.board.get_task(task_id)
+        keys = [key for key in self.executor.keys() if task_of_key(key) is not None]
+        for key in keys:
+            self.executor.terminate(key)
+        for key in keys:
+            if self.executor.wait(key, 15) is None:
+                self.executor.kill(key)
+            self.executor.forget(key)
+            task = self.board.get_task(int(task_of_key(key) or 0))
             if task is not None and task["status"] == "working":
                 self._release(task, "the swarm stopped")
-        self._processes.clear()
 
     def _release(self, task: dict[str, Any], reason: str) -> None:
         """Give a task up: back to open for another try, or failed after its last attempt."""

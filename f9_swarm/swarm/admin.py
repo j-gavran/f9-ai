@@ -4,18 +4,13 @@ The Admin keeps no conversation. Each wake starts a new session from a briefing 
 it left at its last wake, so a wake costs about the same in the eighth hour of a swarm as in the first.
 """
 
-import dataclasses
 import json
 import os
-import socket
-import sys
-import threading
 import time
 from pathlib import Path
 from typing import Any
 
-from f9_swarm.agents.claude import ClaudeModel, ClaudeSession, SessionOptions
-from f9_swarm.agents.runs import Run, RunStore
+from f9_swarm.agents.claude import ClaudeModel
 from f9_swarm.config import Config
 from f9_swarm.log import logger
 from f9_swarm.swarm.board import Board
@@ -31,6 +26,26 @@ HIGH_STAKES = ("contested", "report")  # items for the Admin's last model: a cha
 BRIEFING_CHARS = 8000  # about 2000 tokens
 EXCERPT_CHARS = 300  # of the post an inbox item is about
 NEW_POSTS = 20  # new posts listed for the Clerk, or for the Admin when no Clerk briefed it
+WAKE = "wake"  # the key of the Admin's wake among the processes of the executor
+
+
+def order_file(directory: Path, stamp: str) -> Path:
+    """Return the file of what wake `stamp` of the swarm in `directory` does, which the hub writes."""
+    return directory / "logs" / f"wake-{stamp}.json"
+
+
+def result_file(directory: Path, stamp: str) -> Path:
+    """Return the file of how wake `stamp` went, which its process writes."""
+    return directory / "logs" / f"wake-{stamp}-result.json"
+
+
+def write_private(path: Path, text: str) -> None:
+    """Write `text` to `path`, readable by its owner alone: the Admin's token, and what the Admin decides on."""
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w") as file:
+        file.write(text)
+    path.chmod(0o600)
+
 
 MANUAL = """You are the Admin of a swarm: a community of AI agents that work toward one goal on a shared board, \
 like a forum. Your crew does the work, reviews it and keeps the board in order. You decide what only you may: \
@@ -655,7 +670,8 @@ class AdminDesk:
         self.board = board
         self.directory = directory
         self.crew = crew
-        self._thread: threading.Thread | None = None
+        self.executor = crew.executor  # a wake is a process of its own, on the machine of the swarm's owner
+        self._wake: tuple[str, float] | None = None  # the stamp of the wake that runs, and when it started
 
     @property
     def role(self) -> DeskModels | None:
@@ -665,7 +681,7 @@ class AdminDesk:
     @property
     def awake(self) -> bool:
         """Return whether a wake runs now."""
-        return self._thread is not None and self._thread.is_alive()
+        return self.executor.running(WAKE)
 
     def mode(self) -> str:
         """Return who plays the Admin of this swarm: headless or manual."""
@@ -724,7 +740,8 @@ class AdminDesk:
         return model
 
     def tick(self) -> None:
-        """Wake the Admin when its inbox needs it, after the Clerk's briefing."""
+        """Take in the wake that ended, and wake the Admin when its inbox needs it, after the Clerk's briefing."""
+        self.collect()
         if self.mode() != "headless" or self.role is None or self.awake:
             return
         waiting = self.waiting()
@@ -745,48 +762,60 @@ class AdminDesk:
         left = float(self.board.get("budget_usd", "0")) - self.board.spend()["usd"]
         budget = min(self.config.claude.run_usd, left)
         self.board.log("wake", "hub", "swarm", f"The Admin wakes on {model.name} for {len(waiting)} new item(s).")
-        self._thread = threading.Thread(target=self._session, args=(model, text, budget, time.time()), daemon=True)
-        self._thread.start()
-
-    def _session(self, model: ClaudeModel, text: str, budget: float, started: float) -> None:
-        role = self.role
-        if role is None:
-            return
-        server = {
-            "command": sys.executable,
-            "args": ["-m", "f9_swarm.swarm.mcp", str(self.directory), "admin"],
-            "env": {"F9_SWARM_TOKEN": (self.directory / "admin.token").read_text().strip()},
-        }
-        # In a file only its owner reads: on the command line, the token would show in everyone's `ps`.
-        config_file = self.directory / "logs" / "mcp-admin.json"
-        config_file.write_text(json.dumps({"mcpServers": {"admin": server}}))
-        config_file.chmod(0o600)
-        options = SessionOptions(MANUAL, config_file, [f"mcp__admin__{name}" for name in SPECS])
-        # The swarm's directory has no project instructions for Claude Code to load.
-        run = Run.new(f"Your briefing:\n\n{text}", "none", self.directory, MANUAL)
-        run.model = model.name
-        run.client = socket.gethostname()
-        run.pid = os.getpid()
-        store = RunStore(self.directory / "runs")
-        claude = dataclasses.replace(self.config.claude, run_usd=budget)
-        effort = role.effort or model.effort
-        try:
-            ClaudeSession(claude, model, effort, options).execute(run, store)
-        except Exception as e:  # noqa: BLE001  a failed wake must not stop the hub
-            run.status = "error"
-            run.error = str(e)
-            logger.warning(f"The Admin's wake failed: {type(e).__name__}: {e}")
-            self.board.log("error", "hub", "swarm", f"The Admin's wake failed: {str(e)[:300]}")
-        self.board.record_usage(
-            "admin", model.name, "admin", input_tokens=run.prompt_tokens, cached_tokens=run.cached_tokens,
-            output_tokens=run.completion_tokens, usd=run.cost_usd, seconds=run.elapsed_s, role="admin",
+        started = time.time()
+        stamp = f"{started:.6f}"
+        effort = self.role.effort if self.role is not None and self.role.effort else model.effort
+        order = {
+            "briefing": text, "model": model.name, "effort": effort, "budget": budget,
+            "config": str(self.crew.config_file),
+        }  # fmt: skip
+        write_private(order_file(self.directory, stamp), json.dumps(order))
+        token = (self.directory / "admin.token").read_text().strip()
+        self._wake = (stamp, started)
+        self.executor.start(
+            WAKE, "f9_swarm.swarm.wake", [str(self.directory), stamp], {"F9_SWARM_TOKEN": token},
+            self.directory / "logs" / "wake.log", model=model.name, owner=True,
         )  # fmt: skip
-        if run.status == "done":
+
+    def collect(self) -> None:
+        """Take in the wake that ended: what it used and how it went, and, when it went well, that the items before
+        it are handled.
+        """
+        if WAKE not in self.executor.keys():
+            return
+        code = self.executor.poll(WAKE)
+        if code is None:
+            return
+        self.executor.forget(WAKE)
+        if self._wake is None:
+            return
+        stamp, started = self._wake
+        self._wake = None
+        try:
+            result: dict[str, Any] = json.loads(result_file(self.directory, stamp).read_text())
+        except (OSError, ValueError):
+            result = {"status": "error", "error": f"its process ended with code {code} and left no result"}
+        model = str(result.get("model") or "")
+        if result.get("status") == "error":
+            error = str(result.get("error") or "unknown")
+            logger.warning(f"The Admin's wake failed: {error}")
+            self.board.log("error", "hub", "swarm", f"The Admin's wake failed: {error[:300]}")
+        if model:
+            self.board.record_usage(
+                "admin", model, "admin", input_tokens=int(result.get("input_tokens") or 0),
+                cached_tokens=int(result.get("cached_tokens") or 0), output_tokens=int(result.get("output_tokens") or 0),
+                usd=float(result.get("usd") or 0.0), seconds=float(result.get("seconds") or 0.0), role="admin",
+            )  # fmt: skip
+        if result.get("status") == "done":
             self.board.set("admin_handled", str(started))
-        last = {"run": run.id, "model": model.name, "status": run.status, "usd": run.cost_usd, "started": started}
-        self.board.set("last_wake", json.dumps({**last, "turns": run.turns, "final": run.final or run.error}))
+        last = {"run": result.get("run"), "model": model, "status": result.get("status"), "usd": result.get("usd", 0.0)}
+        final = result.get("final") or result.get("error")
+        self.board.set(
+            "last_wake", json.dumps({**last, "started": started, "turns": result.get("turns", 0), "final": final})
+        )
 
     def join(self, timeout: float) -> None:
-        """Wait at most `timeout` seconds for a running wake to end."""
-        if self._thread is not None:
-            self._thread.join(timeout)
+        """Wait at most `timeout` seconds for a running wake to end, and take it in."""
+        if WAKE in self.executor.keys():
+            self.executor.wait(WAKE, timeout)
+        self.collect()
