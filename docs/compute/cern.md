@@ -30,18 +30,18 @@ A model of another team, such as `cern-test`, uses a key of that team: give its 
 f9-swarm cern vpn login
 ```
 
-It prints a link. Open it in a browser, sign in with your CERN account, and approve *eduVPN for Linux*: the
-page that follows says you are done, and the command starts the tunnel on this machine.
+It prints a short link, such as `http://127.0.0.1:46318/`. Open it in a browser, sign in with your CERN account,
+and approve *eduVPN for Linux*: the page that follows says you are done, and the command starts the tunnel on
+this machine. The sign-in waits ten minutes.
 
-The browser's answer goes to a port of the machine that runs the command. On a GPU pc, with the browser on
-your laptop, forward that port first: the command prints the line to run on the laptop, such as
+The browser's answer goes to a port of the machine that runs the command. On a GPU pc, with the browser on your
+laptop, first run the line it prints on the laptop, and leave it running:
 
 ```bash
 ssh -N -L 46317:127.0.0.1:46317 -L 46318:127.0.0.1:46318 f9pc18.ijs.si
 ```
 
-Leave it running, and open the short link it prints, `http://127.0.0.1:46318/`, on the laptop: it leads to the
-long one, which a terminal may break when you copy it. The sign-in waits ten minutes.
+The log of eduVPN's library goes to `eduvpn.log` in the private folder, not to the terminal.
 
 A session of CERN's eduVPN lasts 12 hours. Then the tunnel no longer gets through: a run fails, and your runner
 stops taking tasks on the gateway's models. Sign in again with `f9-swarm cern vpn login`, which restarts the
@@ -162,5 +162,4 @@ also drops every other user and group from the folder's access list, keeping you
 | The eduVPN session is over | `f9-swarm cern vpn login` |
 | The CERN AI Gateway does not answer | `f9-swarm cern vpn status`: the session may have ended |
 | wireproxy stopped at once | read `wireproxy-HOST.log` in the private folder |
-| The sign-in page says `missing "redirect_uri"` | the long link was cut when copied: open the short one |
 | A tunnel of this sign-in runs on ... | stop it there, or sign in again here |

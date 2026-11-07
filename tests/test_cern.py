@@ -6,6 +6,7 @@ import http.server
 import io
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -13,7 +14,7 @@ import threading
 import time
 import types
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 from urllib.parse import quote
 
 import httpx
@@ -472,6 +473,7 @@ class FakeEduVPN:
     protocol = 2
     fail: Exception | None = None
     block = False
+    told: ClassVar[list[str]] = []  # what the sign-in told the user: the fake follows the link in it
 
     def __init__(self, name: str, version: str, directory: str) -> None:
         self.name, self.directory = name, directory
@@ -487,7 +489,7 @@ class FakeEduVPN:
 
     def register(self) -> None:
         self.calls.append("register")
-        os.write(2, b"level=DEBUG msg=registered\n")  # its log, which goes to a file
+        os.write(1, b"level=DEBUG msg=registered\n")  # its log, on stdout as the library's, which goes to a file
 
     def get_servers(self) -> str:
         return json.dumps({"institute_access_servers": [{"identifier": vpn.SERVER}]})
@@ -502,10 +504,8 @@ class FakeEduVPN:
         callback = quote(f"http://127.0.0.1:{self.port}/callback", safe="")
         self.url = f"https://eduvpn-02.cern.ch/oauth/authorize?client_id={self.name}&redirect_uri={callback}&state=s"
         self.handlers.oauth(None, self.url)
-        try:
-            self.redirect = httpx.get(f"http://127.0.0.1:{self.port + 1}/", timeout=5)
-        except httpx.ConnectError:
-            self.redirect = None  # no short link
+        link = re.search(r"http://127\.0\.0\.1:\d+/", self.told[-1]) if self.told else None
+        self.redirect = httpx.get(link.group(0), timeout=5) if link else None
         if self.block:
             self.cancelled.wait(30)  # the browser never comes back
             raise RuntimeError("cancelled")
@@ -534,6 +534,7 @@ def fake_eduvpn(monkeypatch):
     monkeypatch.setattr(FakeEduVPN, "protocol", 2)
     monkeypatch.setattr(FakeEduVPN, "fail", None)
     monkeypatch.setattr(FakeEduVPN, "block", False)
+    monkeypatch.setattr(FakeEduVPN, "told", [])
     marks = types.SimpleNamespace(OAUTH_STARTED="oauth", ASK_PROFILE="profile", ENTER="enter")
     modules = {
         "eduvpn_common": types.ModuleType("eduvpn_common"),
@@ -551,17 +552,19 @@ def fake_eduvpn(monkeypatch):
 def test_the_sign_in_keeps_the_wireguard_config_and_the_end_of_its_session(tmp_path, fake_eduvpn):
     settings = settings_of(tmp_path)
     said: list[str] = []
-    before = os.fstat(2)
+    fake_eduvpn.told = said
+    before = os.fstat(1), os.fstat(2)
     assert vpn.login(settings, said.append) == 2000000000.0
     fake = fake_eduvpn.last
-    assert os.fstat(2).st_ino == before.st_ino  # stderr is back
+    assert (os.fstat(1).st_ino, os.fstat(2).st_ino) == (before[0].st_ino, before[1].st_ino)  # stdout and stderr
     assert fake.calls == ["register", ("remove", vpn.SERVER), ("add", vpn.SERVER), "deregister"]  # a new session
     assert fake.replies == [(7, "default")]  # CERN's one profile
     assert fake.redirect is not None and fake.redirect.status_code == 302
     assert fake.redirect.headers["location"] == fake.url  # the short link leads to the long one
     port = fake.port
+    assert said[0].startswith("Sign in to CERN's eduVPN in your browser within 10 minutes:\n\n")
+    assert f"\n    http://127.0.0.1:{port + 1}/\n" in said[0] and fake.url not in said[0]  # the short link alone
     assert f"ssh -N -L {port}:127.0.0.1:{port} -L {port + 1}:127.0.0.1:{port + 1} " in said[0]
-    assert f"open http://127.0.0.1:{port + 1}/, or the long link below" in said[0] and said[0].endswith(f"{fake.url}\n")
     private = tmp_path / "private"
     assert (private / "eduvpn-wireguard.conf").read_text() == WIREGUARD
     assert json.loads((private / "eduvpn-session.json").read_text()) == {"server": vpn.SERVER, "ends": 2000000000.0}
@@ -575,31 +578,51 @@ def test_a_sign_in_that_fails_says_why_and_keeps_nothing(tmp_path, fake_eduvpn, 
     fake_eduvpn.protocol = 1
     with pytest.raises(GatewayError, match=r"an OpenVPN configuration, which needs root"):
         vpn.login(settings, lambda text: None)
-    fake_eduvpn.fail = RuntimeError("access_denied")
+    fake_eduvpn.fail = RuntimeError("access_denied.")
     with pytest.raises(GatewayError, match=r"The eduVPN sign-in failed: access_denied\. See .*eduvpn\.log"):
         vpn.login(settings, lambda text: None)
     fake_eduvpn.fail = None
     fake_eduvpn.block = True
     monkeypatch.setattr(vpn, "LOGIN_SECONDS", 1)
-    with pytest.raises(GatewayError, match=r"The eduVPN sign-in failed"):
+    with pytest.raises(GatewayError, match=r"The eduVPN sign-in failed: no sign-in within 0 minutes\. See "):
         vpn.login(settings, lambda text: None)
     assert "cancel" in fake_eduvpn.last.calls and fake_eduvpn.last.calls[-1] == "deregister"
     assert not (tmp_path / "private" / "eduvpn-wireguard.conf").exists()
 
 
-def test_the_long_link_alone_when_the_port_of_the_short_one_is_taken(tmp_path, fake_eduvpn, monkeypatch):
+def test_the_short_link_takes_any_free_port_when_its_own_is_taken(tmp_path, fake_eduvpn, monkeypatch):
+    serve = vpn.serve_redirect
+
     def taken(port: int, url: str) -> Any:
-        raise OSError(98, "Address already in use")
+        if port:
+            raise OSError(98, "Address already in use")
+        return serve(port, url)
 
     monkeypatch.setattr(vpn, "serve_redirect", taken)
     said: list[str] = []
+    fake_eduvpn.told = said
     assert vpn.login(settings_of(tmp_path), said.append) == 2000000000.0
-    port = fake_eduvpn.last.port
-    assert f"ssh -N -L {port}:127.0.0.1:{port} " in said[0] and f"{port + 1}" not in said[0]
-    assert "open the long link below" in said[0] and fake_eduvpn.last.redirect is None
+    fake = fake_eduvpn.last
+    assert fake.redirect is not None and fake.redirect.headers["location"] == fake.url
+    found = re.search(r"http://127\.0\.0\.1:(\d+)/", said[0])
+    assert found is not None and int(found.group(1)) not in (fake.port, fake.port + 1)
+    assert f"-L {found.group(1)}:127.0.0.1:{found.group(1)} " in said[0]
+    monkeypatch.setattr(vpn, "serve_redirect", lambda port, url: taken(1, url))  # no port at all: the link is logged
+    said.clear()
+    assert vpn.login(settings_of(tmp_path), said.append) == 2000000000.0
+    assert said[0].startswith("Could not serve the sign-in page here") and fake_eduvpn.last.url not in said[0]
+    assert fake_eduvpn.last.url in (tmp_path / "private" / "eduvpn.log").read_text()
 
 
-# The swarm.
+def test_the_librarys_log_stays_off_the_terminal(tmp_path, fake_eduvpn, capfd):
+    def terminal(text: str) -> None:
+        os.write(1, f"{text}\n".encode())  # as a print on a terminal does, which pytest's own print does not
+
+    assert vpn.login(settings_of(tmp_path), terminal) == 2000000000.0
+    out, err = capfd.readouterr()
+    assert "Sign in to CERN's eduVPN in your browser" in out and "level=DEBUG" not in out + err
+    terminal("after")  # the terminal is back
+    assert capfd.readouterr().out == "after\n"
 
 
 @pytest.fixture
@@ -760,7 +783,7 @@ def test_cern_vpn_login_signs_in_and_starts_the_tunnel(config_file, tmp_path, fa
     try:
         assert cli.main(["cern", "--config", str(path), "vpn", "login"]) == 0
         out = capsys.readouterr().out
-        assert "Sign in to CERN's eduVPN in a browser" in out and "Signed in: the session ends " in out
+        assert "Sign in to CERN's eduVPN in your browser" in out and "Signed in: the session ends " in out
         assert "(+1.0 h)" in out and "Tunnel up on " in out and "and the gateway answers" in out
         assert cli.main(["cern", "--config", str(path), "vpn", "status"]) == 0
         assert "tunnel   running on " in capsys.readouterr().out
