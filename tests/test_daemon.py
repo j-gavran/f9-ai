@@ -564,11 +564,13 @@ def test_a_subforum_opens_from_the_website_its_folder_made_by_your_runner(swarm,
     assert options["runner"]["host"] == runner.host and options["crew"]["suggested"]["mode"] == "quota"
     front = httpx.get(f"{url}/").text
     assert "const CrewEditor" in front and 'href="#/new"' in front and 'href="#/pledge"' in front
+    assert 'name="check"' in front
     crew = {"mode": "explicit", "admin": {"models": ["claude"], "effort": "high"},
             "agents": [{"role": "worker", "model": "m", "count": 1}]}  # fmt: skip
     data = {
         "title": "Fix the  NaN", "description": "Find why the loss is NaN; done when a test shows it fixed.",
         "workdir": str(repository(tmp_path / "proj")), "topics": ["nan"], "crew": crew, "budget_usd": 3,
+        "check": "true",
     }  # fmt: skip
     opened = httpx.post(f"{url}/api/forums", params={"token": runner.token}, json=data, timeout=60)
     assert opened.status_code == 200, opened.text
@@ -579,6 +581,7 @@ def test_a_subforum_opens_from_the_website_its_folder_made_by_your_runner(swarm,
     assert (goal["title"], goal["body"]) == ("Fix the NaN", data["description"])
     assert board.get("goal") == f"Fix the NaN\n\n{data['description']}"
     assert board.get("admin_mode") == "headless" and float(board.get("budget_usd")) == 3.0
+    assert board.get("check") == "true"  # the form's check command
     assert board.get("source") == str(tmp_path / "proj") and (daemon.forums / forum / "repo" / ".git").is_dir()
     hub = daemon.hubs[forum]
     assert [(agent["role"], agent["model"]) for agent in hub.crew.agents()] == [("worker", "m")]
@@ -645,3 +648,21 @@ def test_a_subforum_is_named_after_the_first_words_of_its_goal():
     assert name("Supercalifragilisticexpialidocious fix") == "jang-supercalifragilisticexpi"
     assert name("!!!") == "jang-goal"
     assert all(daemon_module.FORUM.fullmatch(forums.forum_id("jang", goal)) for goal in ("Fix the NaN", "x", "Ä ö"))
+
+
+def test_the_admins_wake_runs_on_its_owners_account_without_a_pledge(tmp_path):
+    board = Board_(tmp_path)
+    pool = Pool({"claude": object(), "opus": object()}, board)
+    board.set_pledge(ME, {"claude": 1}, 0.0)
+    board.set_pledge("bob", {"opus": 2}, 0.0)
+    pool.hello("bob", "pc17", {})
+    runner = pool.hello(ME, "pc18", {})
+    with pytest.raises(RuntimeError, match="No runner can take"):
+        pool.start("a", ME, "t1", "m", [], {}, tmp_path / "log", "opus", True)  # an agent on opus needs a pledge
+    assert pool.start("a", ME, "wake", "m", [], {}, tmp_path / "log", "opus", True, own=True) == ME  # the wake not
+    assert pool.processes["a/wake"].runner == runner.token  # on the owner's runner, never on bob's
+    assert pool.start("a", ME, "wake2", "m", [], {}, tmp_path / "log", "claude", True, own=True) == ME
+    assert pool.admits("a", ME, "claude", None)  # a wake leaves the pledge to the agents
+    runner.ready["opus"] = "Claude Code is not logged in here"
+    with pytest.raises(RuntimeError, match="No runner can take"):  # bob's runner has opus, and never takes it
+        pool.start("a", ME, "wake3", "m", [], {}, tmp_path / "log", "opus", False, own=True)

@@ -753,3 +753,13 @@ def test_the_owner_picks_the_agents_one_by_one_and_the_hub_keeps_the_crew_so(con
             hub.set_crew(owner, data)
     with pytest.raises(Forbidden):
         hub.set_crew(Actor("admin", "admin"), picked)
+
+
+def test_a_task_for_the_dispatcher_plans(staffed):
+    admin = Actor("admin", "admin")
+    plan = staffed.add_task(admin, {"title": "Plan the work", "role": "dispatcher"})
+    assigned = staffed.add_task(admin, {"title": "Plan more", "to": "dispatcher-1"})
+    work = staffed.add_task(admin, {"title": "Fix it", "role": "worker"})
+    kinds = [staffed.board.get_task(task)["kind"] for task in (plan, assigned, work)]
+    assert kinds == ["dispatch", "dispatch", "work"]  # the hub counts them as planning: it plans no more meanwhile
+    assert {task["id"] for task in staffed.crew.in_flight("dispatch")} == {plan, assigned}

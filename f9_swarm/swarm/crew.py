@@ -68,6 +68,8 @@ SPLIT_AFTER = 3  # turns of a task, to read it first, before its agent hears tha
 SPLIT_EVERY = 10  # turns between those reminders
 LOW_BUDGET = 0.8  # the share of its token budget at which an agent is told to wrap up
 PLANNING_KINDS = ("dispatch", "lead")  # tasks that are done by creating tasks
+PLANNED_KINDS = ("work", "revise", "dispatch", "lead")  # the tasks a planner must not create again
+PLANNED_STATES = {"open": "waits", "assigned": "waits", "working": "under way", "review": "in review"}
 # Why an endorsed conclusion waits, rather than go to the Admin: its work was checked against an older integration
 # branch, or is being checked; the hub checks it again, and gives it to the deputy once it passes.
 CHECK_BEHIND = "its check is older than the latest merges into the integration branch, and runs again"
@@ -1472,6 +1474,19 @@ class Crew:
             raise Forbidden(f"{actor.name} is not working on task {task_id}.")
         return task
 
+    def tasks_since(self, name: str, task: dict[str, Any]) -> list[str]:
+        """Return the news, for planner `name` on `task`, of the tasks that others created since its last step, as
+        its digest has those of before: it plans around them, and never creates them again.
+        """
+        since = task["heartbeat"] or task["started"] or 0
+        fresh = []
+        for other in self.board.tasks():
+            if other["created"] > since and other["created_by"] != name and other["kind"] in PLANNED_KINDS:
+                fresh.append(f"- task #{other['id']} {other['title']} ({other['role'] or 'any role'})")
+        if not fresh:
+            return []
+        return ["[hub] Others created tasks since your last step: never create them again.\n" + "\n".join(fresh[:12])]
+
     def heartbeat(self, actor: Actor, data: dict[str, Any]) -> dict[str, Any]:
         """Record a working agent's progress and answer with its news, and whether it must stop.
 
@@ -1504,6 +1519,8 @@ class Crew:
         if task["status"] != "working":
             return {"messages": [], "stop": "Your report is in: your task is over.", "cancelled": True}
         news = self.news(actor.name, task)
+        if task["kind"] in PLANNING_KINDS:
+            news.extend(self.tasks_since(actor.name, task))
         turns = int(data.get("turns") or 0)
         waiting = self.unanswered(actor.name)
         if waiting and turns and turns % ANSWER_EVERY == 0:
@@ -2146,19 +2163,22 @@ class Crew:
                 "it when it should know or can help:\n" + "\n".join(crew)
             )
         if task["kind"] in PLANNING_KINDS:
-            # A planner creates tasks: it must see those that wait to start, or it makes them again.
+            # A planner creates tasks: it must see those that are not over, or it makes them again.
             queued = []
-            for other in board.tasks("open") + board.tasks("assigned"):
-                if other["kind"] in ("discuss", "reply"):
+            for other in board.tasks():
+                if other["id"] == task["id"] or other["kind"] not in PLANNED_KINDS:
+                    continue
+                state = PLANNED_STATES.get(other["status"])
+                if state is None:
                     continue
                 after = (
                     f", after task #{', #'.join(str(earlier) for earlier in other['after'])}" if other["after"] else ""
                 )
-                queued.append(f"- task #{other['id']} {other['title']} ({other['role'] or 'any role'}{after})")
+                queued.append(f"- task #{other['id']} {other['title']} ({other['role'] or 'any role'}, {state}{after})")
             if queued:
                 sections.append(
-                    "Tasks that wait to start, for an agent or for the tasks they build on: never create them "
-                    "again.\n" + "\n".join(queued[:12])
+                    "Tasks that wait to start, are under way or are in review: never create them again.\n"
+                    + "\n".join(queued[:16])
                 )
             forums = [
                 f"- {name} (lead {forum['lead']}): {' '.join(forum['goal'].split())[:ABOUT_CHARS]}"

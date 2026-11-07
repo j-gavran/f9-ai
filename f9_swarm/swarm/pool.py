@@ -91,6 +91,7 @@ class Process:
     user: str  # whose runner, whose pledge pays
     code: int | None = None  # its exit code, once over
     delivered: bool = False  # its runner fetched the job that starts it
+    own: bool = False  # on its owner's own account, such as the Admin's wake: no pledge pays for it
 
 
 @dataclass
@@ -309,9 +310,19 @@ class Pool:
         if runner.daily_usd > 0 and self.spent_today(runner.user) >= runner.daily_usd:
             return 0
         busy = sum(
-            1 for p in self.processes.values() if p.runner == runner.token and p.model == model and p.code is None
+            1
+            for p in self.processes.values()
+            if p.runner == runner.token and p.model == model and p.code is None and not p.own
         )
         return max(0, runner.pledge.get(model, 0) - busy)
+
+    def _ready(self, runner: Runner, model: str) -> bool:
+        """Return whether `runner` can run a process on `model` at all, under the lock: a local model while it reaches
+        the GPU pcs, another while the model is ready there.
+        """
+        if isinstance(self.models.get(model), LocalModel):
+            return not runner.ready.get(LOCAL)
+        return runner.ready.get(model) is None
 
     def _running(self, model: str, forum: str | None = None) -> int:
         """Return how many processes on `model` run, of subforum `forum` if given, under the lock."""
@@ -351,10 +362,11 @@ class Pool:
 
     def start(
         self, forum: str, owner: str, key: str, module: str, args: list[str], env: dict[str, str], log: Path,
-        model: str, owner_only: bool,
+        model: str, owner_only: bool, own: bool = False,
     ) -> str:  # fmt: skip
         """Hand process `key` of subforum `forum` to a runner, the owner's first, else the one with the most room;
-        return the runner's user.
+        return the runner's user. A process `own` runs on the owner's runner and account, such as the Admin's wake:
+        it needs the model ready there, and no pledge.
         """
         name = f"{forum}/{key}"
         with self._changed:
@@ -364,15 +376,18 @@ class Pool:
             found = self.models.get(model)
             candidates = []
             for runner in self.runners.values():
-                if owner_only and runner.user != owner:
+                if (owner_only or own) and runner.user != owner:
                     continue
-                room = self._takes(runner, model) if found is not None else (1 if runner.user == owner else 0)
+                if own:
+                    room = 1 if self._ready(runner, model) else 0
+                else:
+                    room = self._takes(runner, model) if found is not None else (1 if runner.user == owner else 0)
                 if room > 0:
                     candidates.append((runner.user != owner, -room, runner.started, runner))
             if not candidates:
                 raise RuntimeError(f"No runner can take a process on {model or 'its model'} for {forum} now.")
             runner = min(candidates, key=lambda item: item[:3])[3]
-            self.processes[name] = Process(forum, key, model, runner.token, runner.user)
+            self.processes[name] = Process(forum, key, model, runner.token, runner.user, own=own)
             runner.jobs.append({
                 "kind": "start", "key": name, "forum": forum, "owner": owner, "module": module, "args": args,
                 "env": env, "log": str(log), "model": model,
@@ -500,7 +515,7 @@ class PoolExecutor(Executor):
         self, key: str, module: str, args: list[str], env: dict[str, str], log: Path, model: str = "",
         owner: bool = False,
     ) -> None:  # fmt: skip
-        self.pool.start(self.forum, self.owner, key, module, args, env, log, model, self.owner_only(owner))
+        self.pool.start(self.forum, self.owner, key, module, args, env, log, model, self.owner_only(owner), own=owner)
 
     def poll(self, key: str) -> int | None:
         return self.pool.code(self.forum, key)

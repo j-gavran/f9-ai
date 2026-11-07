@@ -188,10 +188,20 @@ def test_a_planner_sees_the_tasks_that_wait_to_start(staffed):
     staffed.crew.schedule()
     planner = Actor(staffed.board.get_task(plan["id"])["assignee"], "staff")
     digest = staffed.crew.digest(planner, plan["id"])
-    assert "Tasks that wait to start, for an agent or for the tasks they build on: never create them again." in digest
-    assert f"- task #{later} Check all the fixes (worker, after task #{fix})" in digest
+    assert "Tasks that wait to start, are under way or are in review: never create them again." in digest
+    assert f"- task #{later} Check all the fixes (worker, waits, after task #{fix})" in digest
+    assert f"- task #{fix} Fix the loss (worker, under way)" in digest  # one at work, which it must not make again
     worker = staffed.board.get_task(fix)["assignee"]
     assert "Tasks that wait to start" not in staffed.crew.digest(Actor(worker, "member"), fix)  # for planners
+    beat = {"task": plan["id"], "turns": 1}
+    assert not [line for line in staffed.crew.heartbeat(planner, beat)["messages"] if "Others created" in line]
+    fresh = add_task(staffed, "Fix the data loader")  # while it plans
+    news = [line for line in staffed.crew.heartbeat(planner, beat)["messages"] if "Others created" in line]
+    assert news == [
+        f"[hub] Others created tasks since your last step: never create them again.\n- task #{fresh} Fix the data "
+        "loader (worker)"
+    ]
+    assert not [line for line in staffed.crew.heartbeat(planner, beat)["messages"] if "Others created" in line]
 
 
 def test_an_idle_agent_plans_when_no_dispatcher_is_free_and_sees_the_findings_no_task_takes_up(

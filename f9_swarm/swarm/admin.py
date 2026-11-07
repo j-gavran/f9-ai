@@ -766,7 +766,6 @@ class AdminDesk:
         self.board.set("clerk_note", "")
         left = float(self.board.get("budget_usd", "0")) - self.board.spend()["usd"]
         budget = min(self.config.claude.run_usd, left)
-        self.board.log("wake", "hub", "swarm", f"The Admin wakes on {model.name} for {len(waiting)} new item(s).")
         started = time.time()
         stamp = f"{started:.6f}"
         effort = self.role.effort if self.role is not None and self.role.effort else model.effort
@@ -776,11 +775,20 @@ class AdminDesk:
         }  # fmt: skip
         write_private(order_file(self.directory, stamp), json.dumps(order), SHARED)
         token = self.board.token("admin")
+        try:
+            self.executor.start(
+                WAKE, "f9_swarm.swarm.wake", [str(self.directory), stamp], {"F9_SWARM_TOKEN": token},
+                self.directory / "logs" / "wake.log", model=model.name, owner=True,
+            )  # fmt: skip
+        except RuntimeError as e:  # such as Claude Code not logged in on the owner's runner: the next round tries again
+            why = f"The Admin cannot wake on {model.name} now: {e}"
+            if self.board.get("wake_blocked") != why:
+                self.board.set("wake_blocked", why)
+                self.board.log("wake", "hub", "swarm", why)
+            return
+        self.board.set("wake_blocked", "")
         self._wake = (stamp, started)
-        self.executor.start(
-            WAKE, "f9_swarm.swarm.wake", [str(self.directory), stamp], {"F9_SWARM_TOKEN": token},
-            self.directory / "logs" / "wake.log", model=model.name, owner=True,
-        )  # fmt: skip
+        self.board.log("wake", "hub", "swarm", f"The Admin wakes on {model.name} for {len(waiting)} new item(s).")
 
     def collect(self) -> None:
         """Take in the wake that ended: what it used and how it went, and, when it went well, that the items before

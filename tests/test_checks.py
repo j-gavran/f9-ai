@@ -304,3 +304,25 @@ def test_a_conclusion_decided_while_it_is_checked_goes_nowhere(team, monkeypatch
     hub.checker.run(job)
     assert hub.board.last_check(conclusion)["status"] == "merges"
     assert tasks_of(hub, "review", conclusion) == [] and tasks_of(hub, "revise", conclusion) == []
+
+
+def test_the_admin_hears_at_once_when_the_check_passes_and_no_work_is_left(team, monkeypatch):
+    hub = team
+    hub.set_check(ADMIN, IMPORTS)
+
+    def done_items():
+        return [item for item in hub.board.inbox("admin") if item["kind"] == "done"]
+
+    _, conclusion = change(hub, monkeypatch, "Make x two", "calc.py", "x = 2\ny = 1\n")
+    for _ in range(5):
+        hub.checker.step()
+    hub.check_done()
+    assert done_items() == []  # its review and decision are still to come
+    accept(hub, conclusion)
+    for _ in range(5):
+        hub.checker.step()  # the check of the integration branch with the work merged
+    hub.tick()  # a round of the hub
+    [item] = done_items()
+    assert item["stakes"] == 3 and "passes on the integration branch, and no work is left" in item["subject"]
+    hub.check_done()
+    assert len(done_items()) == 1  # once for each commit of the integration branch
