@@ -177,3 +177,9 @@ def test_its_owner_retires_agents_on_the_crew_page_and_an_info_holds_a_whole_des
     editor = (SITE.parent / "crew.js").read_text()
     assert '<div class="info-body"><b>${h(agent.role)}</b>: ${h(role.description)}</div></details>' in editor
     assert '<div class="info-body">${esc(agent.about)}</div></details>' in page  # and so on the Agents page
+
+
+def test_the_costs_of_a_subforum_of_the_swarm_show_its_gpu_time_by_model():
+    page = SITE.read_text()
+    assert '${BASE ? "Model" : "Host"}' in page  # a task's share of its model's server, not a pc's time
+    assert "GPU time of its tasks, by model" in page
