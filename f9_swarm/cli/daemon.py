@@ -8,22 +8,27 @@ import signal
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from f9_swarm.config import Config
 from f9_swarm.swarm.client import HubError
 from f9_swarm.swarm.link import CHECK_SECONDS, DaemonConfig, DaemonLink, sign_in, token_path, user_token
-from f9_swarm.swarm.runner import load_pledge, state_file
+from f9_swarm.swarm.runner import readiness, state_file
 
 SCREEN = "f9-swarm"  # the screen session of the daemon on its machine
 START_SECONDS = 60.0  # for the daemon or a runner to start
+DAILY_USD = 5.0  # the cap of a day that a first pledge suggests
+WEBSITE = "click your name at the top of the website (`f9-swarm board` prints your link)"
 
 
 def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     """Add `login`, `daemon` and `runner` to `commands`."""
     commands.add_parser(
-        "login", parents=[common], help="sign in to the swarm, once: its daemon knows you by your user on its machine"
+        "login",
+        parents=[common],
+        help="sign in to the swarm, pledge your Claude account and CERN models to it, and start your runner",
     )
     daemon = commands.add_parser("daemon", parents=[common], help="the swarm's daemon, which runs on its machine")
     daemon.add_argument(
@@ -32,26 +37,23 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
         help="run: in the foreground; start: in screen; stop; status; ensure: start it unless it runs, for cron",
     )
     runner = commands.add_parser(
-        "runner", parents=[common], help="your runner, which gives the swarm what you pledge and runs its work"
+        "runner", parents=[common], help="your runner, which gives the swarm your pledge and runs its work"
     )
     runner.add_argument(
         "runner_command",
         choices=["run", "start", "stop", "status"],
         help="run: in the foreground; start: in the background; stop; status",
     )
-    runner.add_argument("--pledge", help="your pledge file (default: the config's pledge)")
 
 
 def main(args: argparse.Namespace, config: Config, config_file: Path) -> int:
     """Run `login`, `daemon` or `runner`, and return the exit code."""
     try:
         if args.command == "login":
-            user, _ = sign_in(config)
-            _print(f"Signed in to the swarm as {user}; your token is in {token_path(config)}, yours alone.")
-            return 0
+            return login(config, config_file)
         if args.command == "daemon":
             return daemon(args.daemon_command, config, config_file)
-        return runner(args.runner_command, config, config_file, args.pledge)
+        return runner(args.runner_command, config, config_file)
     except (HubError, ValueError) as e:
         sys.stderr.write(f"{e}\n")
         return 1
@@ -59,6 +61,107 @@ def main(args: argparse.Namespace, config: Config, config_file: Path) -> int:
 
 def _print(text: str) -> None:
     sys.stdout.write(f"{text}\n")
+
+
+def login(config: Config, config_file: Path, ask: Callable[[str], str] | None = None) -> int:
+    """Sign in to the swarm; ask what you pledge it, your Claude account and your CERN models, when a person answers
+    `ask`, the terminal's by default; and start your runner, which gives the swarm your pledge and runs its work.
+    """
+    user, token = sign_in(config)
+    _print(f"Signed in to the swarm as {user}; your token is in {token_path(config)}, yours alone.")
+    if ask is None and sys.stdin.isatty():
+        ask = input
+    if ask is None:
+        _print(f"To pledge your Claude account and CERN models: {WEBSITE}.")
+    else:
+        try:
+            pledge = ask_pledge(config, token, ask)
+        except (EOFError, KeyboardInterrupt):
+            _print("")
+            _print(f"Nothing pledged now. To pledge later: {WEBSITE}.")
+            return 1
+        _print(f"You pledge {pledge_text(pledge)}. To change it: {WEBSITE}.")
+    started = start_runner(config, config_file)
+    _print("Your runner started: it gives the swarm your pledge and runs its work." if started else "Your runner runs.")
+    return 0
+
+
+def ask_pledge(config: Config, token: str, ask: Callable[[str], str]) -> dict[str, Any]:
+    """Ask what you pledge the swarm: agents at once on each model of your Claude account and of your CERN models,
+    and the dollars a day they may spend; send it to the daemon, and return your pledge.
+    """
+    link = DaemonLink.of(config)
+    found = link.call("GET", "/api/pledge", token, retry=CHECK_SECONDS)
+    old = found["pledge"]
+    first = old["updated"] is None
+    why = readiness(config)
+    models: dict[str, int] = {}
+    for backend, account in (("claude", "your Claude account"), ("cern", "your CERN AI Gateway models")):
+        offered = [model for model in found["models"] if model["backend"] == backend]
+        if not offered:
+            continue
+        reasons = sorted({str(why[model["name"]]) for model in offered if why.get(model["name"])})
+        for reason in reasons:
+            _print(f"Not usable from here yet: {reason}. A pledge of it waits for that.")
+        had = any(old["models"].get(model["name"]) for model in offered)
+        question = f"Pledge {account} to the swarm? Its agents then work on every user's subforums."
+        if not yes(ask, question, had or (first and not reasons)):
+            continue
+        cheapest = min(offered, key=lambda model: (model["price"] or [0.0])[0])["name"]
+        for model in offered:
+            suggested = (2 if model["name"] == cheapest else 0) if backend == "claude" else 1
+            default = int(old["models"].get(model["name"], 0)) if had else suggested
+            models[model["name"]] = number(ask, f"  {model['name']}, agents at once", default, int(found["max_agents"]))
+    daily = DAILY_USD if first else float(old["daily_usd"])
+    if any(models.values()):
+        daily = dollars(ask, "At most how many dollars a day may it spend? 0 for no cap", daily)
+    answer = link.call("POST", "/api/pledge", token, {"models": models, "daily_usd": daily})
+    return dict(answer["pledge"])
+
+
+def yes(ask: Callable[[str], str], question: str, default: bool) -> bool:
+    """Return the answer to a yes-or-no `question`, `default` without one."""
+    while True:
+        answer = ask(f"{question} [{'Y/n' if default else 'y/N'}] ").strip().lower()
+        if not answer:
+            return default
+        if answer in ("y", "yes", "n", "no"):
+            return answer.startswith("y")
+        _print("Answer y or n.")
+
+
+def number(ask: Callable[[str], str], question: str, default: int, most: int) -> int:
+    """Return the answer to `question`, a number from 0 to `most`, `default` without one."""
+    while True:
+        answer = ask(f"{question} [{default}]: ").strip()
+        if not answer:
+            return default
+        if answer.isdigit() and int(answer) <= most:
+            return int(answer)
+        _print(f"Give a number from 0 to {most}.")
+
+
+def dollars(ask: Callable[[str], str], question: str, default: float) -> float:
+    """Return the answer to `question`, dollars of 0 or more, `default` without one."""
+    while True:
+        answer = ask(f"{question} [{default:g}]: ").strip().lstrip("$")
+        if not answer:
+            return default
+        try:
+            value = float(answer)
+        except ValueError:
+            value = -1.0
+        if 0 <= value < float("inf"):
+            return value
+        _print("Give 0, for no cap, or more dollars.")
+
+
+def pledge_text(pledge: dict[str, Any]) -> str:
+    """Return what `pledge` gives the swarm, in a line."""
+    given = ", ".join(f"{name} x{count}" for name, count in pledge["models"].items())
+    if not given:
+        return "nothing but the GPU pcs, which are everyone's"
+    return f"{given}, {f'at most ${pledge["daily_usd"]:g} a day' if pledge['daily_usd'] else 'with no cap a day'}"
 
 
 def daemon_pid(settings: DaemonConfig) -> int | None:
@@ -134,16 +237,15 @@ def runner_pid(config: Config) -> int | None:
     return pid
 
 
-def start_runner(config: Config, config_file: Path, pledge: str | None = None) -> bool:
+def start_runner(config: Config, config_file: Path) -> bool:
     """Start your runner in the background unless it runs, and return whether it was started now."""
     if runner_pid(config) is not None:
         return False
-    load_pledge(Path(pledge) if pledge else config.pledge, config)  # a bad pledge is told here, not in a log
     user_token(config)  # signed in before it runs on its own
     state = state_file(config)
     state.parent.mkdir(parents=True, exist_ok=True)
     log = state.with_suffix(".log")
-    command = [sys.executable, "-m", "f9_swarm.swarm.runner", str(config_file), *([pledge] if pledge else [])]
+    command = [sys.executable, "-m", "f9_swarm.swarm.runner", str(config_file)]
     with log.open("ab") as output:
         # A new session keeps the runner running after this command, and after the terminal, exits.
         process = subprocess.Popen(
@@ -160,16 +262,16 @@ def start_runner(config: Config, config_file: Path, pledge: str | None = None) -
     return True
 
 
-def runner(action: str, config: Config, config_file: Path, pledge: str | None) -> int:
+def runner(action: str, config: Config, config_file: Path) -> int:
     """Run, start, stop or check your runner on this machine."""
     if not config.daemon.host:
         raise HubError("The config names no daemon of the swarm (daemon.host).")
     if action == "run":
         from f9_swarm.swarm.runner import main as run_runner
 
-        return run_runner([str(config_file), *([pledge] if pledge else [])])
+        return run_runner([str(config_file)])
     if action == "start":
-        started = start_runner(config, config_file, pledge)
+        started = start_runner(config, config_file)
         _print("Your runner started." if started else "Your runner runs already.")
         _print(f"Its log: {state_file(config).with_suffix('.log')}")
         return 0
@@ -186,7 +288,11 @@ def runner(action: str, config: Config, config_file: Path, pledge: str | None) -
         return 0
     _print(f"Your runner here: {'pid ' + str(pid) if pid else 'not running'}.")
     with contextlib.suppress(HubError):
-        front = DaemonLink.of(config).call("GET", "/api/front", user_token(config, sign=False))
+        link, token = DaemonLink.of(config), user_token(config, sign=False)
+        _print(
+            f"Your pledge: {pledge_text(link.call('GET', '/api/pledge', token)['pledge'])}. To change it: {WEBSITE}."
+        )
+        front = link.call("GET", "/api/front", token)
         for found in front["runners"]:
             pledged = ", ".join(f"{name} x{count}" for name, count in found["pledge"].items()) or "the GPU pcs alone"
             _print(f"- {found['user']} on {found['host']}: {pledged}; {found['running']} process(es) run")

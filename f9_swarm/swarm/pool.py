@@ -1,8 +1,9 @@
 """The pool of the swarm's daemon: the runners of the users, what each pledged, and the work handed to them.
 
-Every user who runs a runner pledges what their account brings: Claude on their login and the CERN models on their
-key and tunnel, each for a number of agents at once, with a cap of dollars a day. The GPU pcs are everyone's: any
-runner reaches them, and a local model is free while its servers have a free slot. The pool hands the processes
+Every user pledges what their account brings, with `f9-swarm login` or on the website: Claude on their login and the
+CERN models on their key and tunnel, each for a number of agents at once, with a cap of dollars a day; their runner
+gives it while it runs. The GPU pcs are everyone's: any runner reaches them, and a local model is free while its
+servers have a free slot. The pool hands the processes
 of every subforum to the runners, as fairly as it can: a subforum takes a slot that another subforum waits for
 only while it holds fewer of that model than the other does.
 """
@@ -26,6 +27,7 @@ SPEND_SECONDS = 30.0  # how long the dollars a pledge paid today are reused
 GONE = -1  # the exit code of a process whose runner left
 LOCAL = "local"  # the readiness of the GPU pcs, for a runner: Kerberos to reach them
 UNLIMITED = 1_000_000
+MAX_PLEDGE = 20  # agents at once a user may pledge on one model
 
 
 def state_to_json(state: HostState) -> dict[str, Any]:
@@ -44,6 +46,38 @@ def state_from_json(data: dict[str, Any]) -> HostState:
         processes=[GpuProcess(**process) for process in data["processes"]], logged_in=list(data["logged_in"]),
         gpu_error=data["gpu_error"], error=data["error"], others_max_mib=int(data["others_max_mib"]),
     )  # fmt: skip
+
+
+def check_pledge(models: dict[str, Any], pledge: Any, daily_usd: Any) -> tuple[dict[str, int], float]:
+    """Return `pledge`, agents at once by model, and `daily_usd`, checked: Claude and CERN models of the swarm, 0 to
+    MAX_PLEDGE agents each, and 0 dollars a day, for no cap, or more. The GPU pcs need no pledge.
+    """
+    if not isinstance(pledge, dict):
+        raise ValueError("A pledge maps each model to the agents it runs at once.")
+    found = {}
+    for name, count in pledge.items():
+        model = models.get(name)
+        if model is None:
+            raise ValueError(f"The pledge names {name or 'no model'}, which is not a model of the swarm.")
+        if isinstance(model, LocalModel):
+            raise ValueError(f"{name} runs on the GPU pcs, which are everyone's: it needs no pledge.")
+        if isinstance(count, bool) or not isinstance(count, int | str):
+            raise ValueError(f"The pledge of {name} is a number of agents, not {count!r}.")
+        try:
+            agents = int(count)
+        except ValueError:
+            raise ValueError(f"The pledge of {name} is a number of agents, not {count!r}.") from None
+        if not 0 <= agents <= MAX_PLEDGE:
+            raise ValueError(f"The pledge of {name} is 0 to {MAX_PLEDGE} agents at once, not {agents}.")
+        if agents:
+            found[str(name)] = agents
+    try:
+        daily = float(daily_usd or 0)
+    except (TypeError, ValueError):
+        raise ValueError(f"The cap of a day is a number of dollars, not {daily_usd!r}.") from None
+    if not daily >= 0 or daily == float("inf"):
+        raise ValueError(f"The cap of a day is 0 dollars, for none, or more, not {daily_usd}.")
+    return found, daily
 
 
 @dataclass
@@ -104,16 +138,13 @@ class Pool:
 
     # The runners.
 
-    def hello(
-        self, user: str, host: str, pledge: dict[str, int], daily_usd: float, ready: dict[str, str | None]
-    ) -> Runner:
-        """Register a runner of `user` and return it. One runner per user: an earlier one is told to stop, and the
-        processes it ran are over.
+    def hello(self, user: str, host: str, ready: dict[str, str | None]) -> Runner:
+        """Register a runner of `user`, which gives the swarm their pledge, and return it. One runner per user: an
+        earlier one is told to stop, and the processes it ran are over.
         """
-        unknown = sorted(name for name in pledge if name not in self.models)
-        if unknown:
-            raise ValueError(f"The pledge names {', '.join(unknown)}, which the swarm's config does not know.")
-        runner = Runner(user, host, {name: int(count) for name, count in pledge.items()}, float(daily_usd), ready)
+        pledge = self.board.pledge_of(user)
+        models = {name: int(count) for name, count in pledge["models"].items() if name in self.models}
+        runner = Runner(user, host, models, float(pledge["daily_usd"]), ready)
         with self._changed:
             for old in list(self.runners.values()):
                 if old.user == user:
@@ -126,6 +157,41 @@ class Pool:
         """Return the runner whose token is `token`."""
         with self._lock:
             return self.runners.get(token)
+
+    def set_pledge(self, user: str, pledge: Any, daily_usd: Any) -> dict[str, Any]:
+        """Keep what `user` pledges, agents at once by model and dollars a day, and return it: their runner gives it
+        from now on. Processes beyond a smaller pledge run to their end.
+        """
+        models, daily = check_pledge(self.models, pledge, daily_usd)
+        self.board.set_pledge(user, models, daily)
+        with self._changed:
+            for runner in self.runners.values():
+                if runner.user == user:
+                    runner.pledge, runner.daily_usd = dict(models), daily
+            self._changed.notify_all()
+        return self.board.pledge_of(user)
+
+    def supply(self) -> dict[str, dict[str, Any]]:
+        """Return what the swarm has of each model agents run on, for picking a crew: of a model of the GPU pcs,
+        which are everyone's, whether a runner reaches them now; of a Claude or CERN model, the agents at once its
+        users pledge, who they are, and how many of those agents a runner gives now.
+        """
+        pledges = self.board.pledges()
+        with self._lock:
+            runners = list(self.runners.values())
+            found: dict[str, dict[str, Any]] = {}
+            for name, model in self.models.items():
+                if isinstance(model, LocalModel):
+                    if model.kind == "chat":
+                        online = any(not runner.ready.get(LOCAL) for runner in runners)
+                        found[name] = {"backend": model.backend, "everyone": True, "online": online}
+                    continue
+                users = sorted(user for user, pledge in pledges.items() if pledge["models"].get(name))
+                found[name] = {
+                    "backend": model.backend, "agents": sum(int(pledges[user]["models"][name]) for user in users),
+                    "users": users, "online": sum(r.pledge.get(name, 0) for r in runners if r.ready.get(name) is None),
+                }  # fmt: skip
+            return found
 
     def poll(self, token: str, report: dict[str, Any], wait: float) -> dict[str, Any] | None:
         """Take in what runner `token` reports: the processes it runs, those that ended, the results of its commands
@@ -364,20 +430,29 @@ class Pool:
 
     def run(self, forum: str, owner: str, command: str, cwd: Path, timeout: float) -> tuple[str, int | None, str]:
         """Run shell `command` in `cwd` on the runner of `owner`, and return how it ended."""
-        job = Job(secrets.token_hex(8), forum, "")
+        job = {"kind": "run", "command": command, "cwd": str(cwd), "timeout": timeout}
+        return self.ask(forum, owner, job, timeout, f"No runner of {owner} runs: the check waits for it.")
+
+    def ask(
+        self, forum: str, owner: str, job: dict[str, Any], timeout: float, missing: str
+    ) -> tuple[str, int | None, str]:
+        """Hand `job` of subforum `forum` to the runner of `owner`, and return how it went: a status, a code and an
+        output, waiting about `timeout` seconds; `missing` says why there is no result when no runner of theirs runs.
+        """
+        found = Job(secrets.token_hex(8), forum, "")
         with self._changed:
             runner = next((runner for runner in self.runners.values() if runner.user == owner), None)
             if runner is None:
-                return "timeout", None, f"No runner of {owner} runs: the check waits for it."
-            job.runner = runner.token
-            self.jobs[job.id] = job
-            runner.jobs.append({"kind": "run", "id": job.id, "command": command, "cwd": str(cwd), "timeout": timeout})
+                return "timeout", None, missing
+            found.runner = runner.token
+            self.jobs[found.id] = found
+            runner.jobs.append({**job, "id": found.id})
             self._changed.notify_all()
-        if not job.done.wait(timeout + 2 * self.poll_seconds + 30):
+        if not found.done.wait(timeout + 2 * self.poll_seconds + 30):
             with self._lock:
-                self.jobs.pop(job.id, None)
+                self.jobs.pop(found.id, None)
             return "timeout", None, "The runner gave no result in time."
-        return job.result or ("timeout", None, "No result.")
+        return found.result or ("timeout", None, "No result.")
 
     def stop_runs(self, forum: str) -> None:
         """Tell the runners to kill the shell commands they run for `forum`."""
@@ -462,3 +537,6 @@ class PoolExecutor(Executor):
 
     def can_run(self) -> bool:
         return self.pool.owner_runs(self.owner)
+
+    def supply(self) -> dict[str, dict[str, Any]] | None:
+        return self.pool.supply()

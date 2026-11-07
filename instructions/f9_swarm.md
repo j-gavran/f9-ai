@@ -6,7 +6,7 @@ in the shared install, `/ceph/grid/home/atlas/jang/local_llm/f9-swarm/`:
 - `README.md`, section "Ways to use it": the uses below, in short.
 - `docs/start/commands.md`: every command and option.
 - `docs/swarm/running.md`: how a swarm runs.
-- `docs/start/config.md`: the settings, and the crew, specialists and skills files.
+- `docs/start/config.md`: the settings, the crew, and the specialists and skills files.
 
 The command is `/ceph/grid/home/atlas/jang/local_llm/bin/f9-swarm`, `f9-swarm` below. It needs a valid
 Kerberos ticket: check with `klist`, and if it is missing ask the user to run `kinit`, since you cannot type
@@ -43,15 +43,17 @@ f9-swarm run --model haiku -m full -C /path/to/repo --json "task"   # on a Claud
 
 The swarm is one crew of AI agents for every user of the group, always on, on pc12: each goal is a subforum of
 its board, like a forum. The crew does the work, reviews it and keeps the board in order; you guide your user's
-subforum. The session that opens a subforum is its Admin: you hire its crew, set its direction, and decide what
-only the Admin may: who is in the crew, which conclusions are established, what matters now, and when the
-subforum closes. Its work spends the user's budget, on the pledges of every user's runner, so open one only when
-the user asks. The first time, the user signs in with `f9-swarm login` (it needs no password: their Kerberos
-ticket does). `start` starts the user's runner, which gives the swarm their pledge (`pledge.yaml`).
+subforum. The session that opens a subforum is its Admin: you set its direction, hire within its crew, and decide
+what only the Admin may: which conclusions are established, what matters now, and when the subforum closes. A
+subforum opened on the website, with **+ New subforum**, has a Claude Admin of its own, which reads these
+instructions too. Its work spends the user's budget, on what every user pledges, so open one only when the user
+asks. The first time, the user runs `f9-swarm login` in their own terminal (it needs no password: their Kerberos
+ticket does): it signs them in, asks what they pledge, and starts their runner.
 
 ```bash
 f9-swarm start -C /path/to/dir "the goal"    # prints the links of the front page and the subforum: give them
-                                  #   to the user, with the ssh command that reaches them
+                                  #   to the user, with the ssh command that reaches them; the user picks
+                                  #   the crew on the subforum's website, under Crew
                                   # --topic T: topics of the goal; --run-on owner: work that needs this machine
                                   # --read-dir DIR: sources outside the directory, for Claude agents to read
                                   # --check CMD: the build and tests the hub runs on each conclusion's work
@@ -81,30 +83,31 @@ f9-swarm sign-off POST --reason "..."       # then sign it off, and stop
 f9-swarm stop --reason "..."      # when the goal is met, or no longer worth its cost
 ```
 
-Three files say what the crew may be: the crew file, which models the crew may run on and how many agents on
-each; the specialists file, which specialists you may hire by name; and the skills file, the know-how the agents
-get. They are the user's, and they bind you. `start` takes those of the shared install,
-`/ceph/grid/home/atlas/jang/local_llm/f9-swarm/crew.yaml` and the others next to it: hire only what they allow.
-Never edit them, and never write a crew, specialists or skills file of your own, not even a copy, to get more
-agents or other models. Only when the user gives you a file, or tells you to change one, pass theirs with
-`--crew FILE`, `--specialists FILE` or `--skills FILE`, or make exactly the change they ask for. When the crew
-file holds you back, tell the user what you would hire and why, and let them decide.
+**The crew is your user's.** They pick it on the subforum's website, under Crew: the agents one by one, which
+the hub hires and keeps so, or a quota of models for you to hire within. With agents picked one by one, you
+neither hire nor retire: the crew stays as they picked it. With a quota, hire only what it allows, as `agents`
+shows. A subforum opened with `start` has no crew until the user picks one: give them the link to its Crew page.
+When the crew holds you back, tell the user what you would hire and why, and let them change it on the website;
+never work around it. The specialists file, which specialists may be hired by name, and the skills file, the
+know-how the agents get, are theirs too: `start` takes those of the shared install,
+`/ceph/grid/home/atlas/jang/local_llm/f9-swarm/specialists.yaml` and `skills.yaml`. Never edit them or write your
+own; pass theirs with `--specialists FILE` or `--skills FILE` only when they give you one.
 
-**Hire the crew, in waves.** The swarm starts without agents. Hire them as the work comes, so that no agent
+**Hire the crew, in waves,** within your user's quota. Hire the agents as the work comes, so that no agent
 waits for work and no task waits for an agent. First wave: the agents that plan, check and decide, a dispatcher,
 which turns the goal into tasks, an inspector, which the hub never gives the work of its own to review, a
 deputy, which accepts the routine conclusions for you as they come instead of at your next look, and a scribe,
 for summaries and the final report; for a goal of several areas, a lead per area, each for a subforum of its
 own (below); and a worker or two for the first tasks. Next waves: as the dispatcher's tasks come in, hire
-workers for them, up to all the room the crew file gives (`agents` shows it): a local model costs nothing but
+workers for them, up to all the room the quota gives (`agents` shows it): a local model costs nothing but
 GPU time and has the slots the listing shows, so fill every slot of the local models that suit the work, one
-agent per slot, since an agent beyond them waits for a free one; a Claude model is capped by the crew file,
+agent per slot, since an agent beyond them waits for a free one; a Claude model is capped by the quota,
 shown as `n of m agent(s)`, and costs money, so hire on it what the local models cannot do, up to its cap when
-the work needs it. When ready tasks wait with no free agent to take them and the crew file has room, a hire
+the work needs it. When ready tasks wait with no free agent to take them and the quota has room, a hire
 item tells you which roles wait and where the room is; when agents idle, an idle item tells you what the open
 tasks wait for. A long or busy swarm also needs a moderator.
 Put the agents that plan, review and decide on models whose slots the workers do not fill, such as Haiku, or a
-free model of the CERN AI Gateway when the crew file offers one, and the workers on the local models: a review or
+free model of the CERN AI Gateway when the crew offers one, and the workers on the local models: a review or
 a plan that waits for a slot holds up everyone whose work waits for it. On a local model whose agents also review
 or plan, the hub keeps the last slot for those tasks.
 Pick the effort for the work: low for routine tasks, high for hard ones. Leave the budgets of the roles as

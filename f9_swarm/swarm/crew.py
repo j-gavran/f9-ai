@@ -11,9 +11,9 @@ import time
 from pathlib import Path
 from typing import Any
 
-from f9_swarm.agents.claude import ClaudeModel
+from f9_swarm.agents.claude import EFFORTS, ClaudeModel
 from f9_swarm.cern.gateway import CernModel, ready
-from f9_swarm.compute.hosts import LocalModel
+from f9_swarm.compute.hosts import LOCAL_EFFORTS, LocalModel
 from f9_swarm.config import Config, check_effort
 from f9_swarm.swarm.board import Board, BoardError, mentioned
 from f9_swarm.swarm.checks import endorsed as endorsed_post
@@ -23,7 +23,7 @@ from f9_swarm.swarm.executor import Executor, LocalExecutor, task_key, task_of_k
 from f9_swarm.swarm.lifecycle import scratch_of
 from f9_swarm.swarm.powers import Actor, Forbidden
 from f9_swarm.swarm.reputation import Reputation
-from f9_swarm.swarm.roles import NAME, RESERVED, CrewAgent, CrewModel, Role, slots, spec_of
+from f9_swarm.swarm.roles import NAME, RESERVED, CrewAgent, CrewFile, CrewModel, Role, slots, spec_of
 
 LOOP_WARN = 3  # the same tool call this many times in a row earns a warning
 LOOP_STOP = 5  # and this many ends the task
@@ -112,6 +112,15 @@ def topic(text: str) -> set[str]:
         if word.lower() not in COMMON:
             words.add(word.lower())
     return words
+
+
+def efforts_of(model: Any) -> list[str]:
+    """Return the efforts agents on `model` may work at: none when it has no effort levels."""
+    if isinstance(model, ClaudeModel):
+        return list(EFFORTS)
+    if isinstance(model, CernModel):
+        return list(model.efforts)
+    return list(LOCAL_EFFORTS) if model.effort is not None else []
 
 
 class Crew:
@@ -226,13 +235,13 @@ class Crew:
                 made = str(actor["role"])
         return made
 
+    def set_crew(self, crew: CrewFile) -> None:
+        """Take `crew` as the crew of the swarm: the Admin's models and the models it may hire agents on."""
+        self.config.crew = crew
+
     def offers(self) -> list[CrewModel]:
-        """Return the models the Admin may hire agents on: on Claude alone, only the Claude ones."""
-        found = []
-        for offer in self.config.crew.models:
-            if isinstance(self.config.models[offer.model], ClaudeModel) or not self.board.get("claude_only"):
-                found.append(offer)
-        return found
+        """Return the models the Admin may hire agents on."""
+        return list(self.config.crew.models)
 
     def offer(self, model: str, effort: str | None) -> CrewModel:
         """Return the entry of the crew's models that hires agents on `model` at `effort`."""
@@ -243,8 +252,13 @@ class Crew:
                 found.append(offer)
             if offer.model not in names:
                 names.append(offer.model)
+        if not names:
+            raise BoardError(
+                "The subforum has no crew yet: its owner picks it on its website, under Crew: the agents one by one, "
+                "or the models the Admin may hire on."
+            )
         if not found:
-            raise BoardError(f"The crew may not run on {model}, only on {', '.join(names) or 'nothing'}.")
+            raise BoardError(f"The crew may not run on {model}, only on {', '.join(names)}.")
         if len(found) == 1 and effort in (None, found[0].effort):
             return found[0]
         for offer in found:
@@ -1126,7 +1140,7 @@ class Crew:
         return waiting
 
     def room(self) -> list[str]:
-        """Return where the crew file has room for more agents that would work at once: the local models with
+        """Return where the crew has room for more agents that would work at once: the local models with
         slots no agent fills, and the Claude models, and the CERN ones that can be used now, under their cap.
         """
         found = []
@@ -1153,7 +1167,7 @@ class Crew:
 
     def ask_to_hire(self) -> None:
         """Raise an item for the Admin to hire when ready tasks waited `backlog_minutes` for an agent that can take
-        them, and the crew file has room for more; close it once nothing waits.
+        them, and the crew has room for more; close it once nothing waits.
         """
         waiting = self.backlog()
         open_items = [item for item in self.board.inbox("admin") if item["kind"] == "hire"]
@@ -1170,7 +1184,7 @@ class Crew:
             return
         room = self.room()
         if not room:
-            return  # every slot and every agent the crew file allows works already
+            return  # every slot and every agent the crew allows works already
         roles = ", ".join(f"{count} for the {role}s" for role, count in sorted(waiting.items()))
         subject = (
             f"{sum(waiting.values())} ready task(s) wait with no free agent to take them: {roles}. Room to hire: "

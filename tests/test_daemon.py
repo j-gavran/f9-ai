@@ -14,6 +14,7 @@ import httpx
 import pytest
 from test_crew import ROLES, FakeProcess
 
+from f9_swarm.cli import daemon as cli_daemon
 from f9_swarm.cli import main as cli
 from f9_swarm.compute import hosts
 from f9_swarm.compute.hosts import HostState
@@ -21,14 +22,16 @@ from f9_swarm.config import load_config
 from f9_swarm.swarm import daemon as daemon_module
 from f9_swarm.swarm import executor as executor_module
 from f9_swarm.swarm import forums
+from f9_swarm.swarm.board import BoardError
 from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.daemon import Swarm
 from f9_swarm.swarm.link import AS_HEADER, FORUM_HEADER, DaemonConfig, DaemonLink, ask
-from f9_swarm.swarm.pool import GONE, Pool
+from f9_swarm.swarm.pool import GONE, MAX_PLEDGE, Pool, check_pledge
 from f9_swarm.swarm.powers import Actor
-from f9_swarm.swarm.runner import Pledge, Runner, load_pledge
+from f9_swarm.swarm.runner import Runner
 
 ME = getpass.getuser()
+QUOTA = {"mode": "quota", "admin": None, "models": ["local", "claude"]}  # the Admin hires on every model
 
 
 def free_port() -> int:
@@ -96,22 +99,31 @@ def sign_in(daemon: Swarm) -> str:
     return json.loads(ask(daemon.directory / "login.sock"))["token"]
 
 
-def join(daemon: Swarm, config, token: str, workdir: Path, goal: str = "Find the NaN", **settings) -> str:
-    """Open a subforum for `goal` with the user of `token`, its folder made as `f9-swarm start` makes it."""
+def join(
+    daemon: Swarm, config, token: str, workdir: Path, goal: str = "Find the NaN", crew=QUOTA, **settings
+) -> str:  # fmt: skip
+    """Open a subforum for `goal` with the user of `token`, its folder made as `f9-swarm start` makes it, and pick
+    its `crew` on its website, unless it is None.
+    """
     forum = forums.forum_id(str(daemon.board.user_of(token)), goal)
     forums.make_folder(daemon.forums / forum, workdir, config.files)
-    link = DaemonLink(config.daemon, [], config.state_dir, base=f"http://127.0.0.1:{config.daemon.port}")
+    url = f"http://127.0.0.1:{config.daemon.port}"
+    link = DaemonLink(config.daemon, [], config.state_dir, base=url)
     link.call("POST", "/join", token, {"forum": forum, "goal": goal, "source": str(workdir), **settings})
+    if crew is not None:
+        answer = httpx.post(f"{url}/f/{forum}/api/crew/settings", params={"token": token}, json=crew)
+        assert answer.status_code == 200, answer.text
     return forum
 
 
 @pytest.fixture
 def runner(swarm):
-    """Return a runner of the user running the tests, with Claude pledged for two agents, running in a thread."""
+    """Return a runner of the user running the tests, who pledges Claude for two agents, running in a thread."""
     daemon, config, url = swarm
     token = sign_in(daemon)
+    daemon.board.set_pledge(ME, {"claude": 2}, 0.0)
     link = DaemonLink(config.daemon, [], config.state_dir, base=url)
-    running = Runner(config, Pledge({"claude": 2}, 0.0), link, token)
+    running = Runner(config, link, token)
     thread = threading.Thread(target=running.run, daemon=True)
     thread.start()
     wait_for(lambda: daemon.pool.runners)
@@ -269,17 +281,21 @@ def test_the_daemon_takes_up_the_subforums_it_ran(swarm, tmp_path):
 def test_the_commands_open_a_subforum_act_in_it_and_close_it(swarm, tmp_path, capsys, monkeypatch):
     daemon, config, _ = swarm
     monkeypatch.setattr("f9_swarm.cli.swarm.start_runner", lambda config, config_file: True)
+    monkeypatch.setattr(cli_daemon, "start_runner", lambda config, config_file: True)
     project = repository(tmp_path / "proj")
     options = ["--config", str(daemon.config_file)]
     assert cli.main(["login", *options]) == 0
-    assert f"Signed in to the swarm as {ME}" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert f"Signed in to the swarm as {ME}" in out and "To pledge your Claude account and CERN models" in out
     assert cli.main(["start", "Find the NaN", "-C", str(project), "--topic", "nan", *options]) == 0
     out = capsys.readouterr().out
     forum = forums.current(config)
     assert forum is not None and forum.startswith(f"{ME}-find-the-nan-")
     assert f"Subforum {forum} opened on the swarm" in out and "Your runner started" in out
     assert f"/f/{forum}/?token=" in out and "The front page, the main board of every subforum" in out
-    assert (daemon.forums / forum / "repo" / ".git").is_dir() and (daemon.forums / forum / "crew.yaml").is_file()
+    assert "No agent works until its crew is picked, on its website under Crew" in out
+    assert (daemon.forums / forum / "repo" / ".git").is_dir()
+    assert not daemon.hubs[forum].crew.offers()  # no crew until its owner picks one, whatever the config's file
     assert daemon.board.scope(forum).get("owner") == ME
     assert cli.main(["post", "guidance", "Start with the loss", *options]) == 0
     assert cli.main(["status", *options]) == 0
@@ -290,11 +306,16 @@ def test_the_commands_open_a_subforum_act_in_it_and_close_it(swarm, tmp_path, ca
     assert "Find the NaN" in capsys.readouterr().out
 
 
-def test_the_pool_shares_a_model_fairly_between_subforums(tmp_path):
+def pledged(tmp_path, agents=1, daily_usd=0.0):
+    """Return a pool of one Claude model, with a runner of the user running the tests, who pledges `agents` on it."""
     board = Board_(tmp_path)
-    config_models = {"claude": object()}
-    pool = Pool(config_models, board)
-    pool.hello(ME, "pc", {"claude": 2}, 0.0, {})
+    pool = Pool({"claude": object()}, board)
+    board.set_pledge(ME, {"claude": agents}, daily_usd)
+    return pool, pool.hello(ME, "pc", {})
+
+
+def test_the_pool_shares_a_model_fairly_between_subforums(tmp_path):
+    pool, _ = pledged(tmp_path, 2)
     assert pool.admits("a", ME, "claude", None)
     pool.start("a", ME, "t1", "m", [], {}, tmp_path / "log", "claude", False)
     pool.start("a", ME, "t2", "m", [], {}, tmp_path / "log", "claude", False)
@@ -307,9 +328,8 @@ def test_the_pool_shares_a_model_fairly_between_subforums(tmp_path):
 
 
 def test_a_pledge_stops_at_its_dollars_of_the_day(tmp_path):
-    board = Board_(tmp_path)
-    pool = Pool({"claude": object()}, board)
-    pool.hello(ME, "pc", {"claude": 2}, 1.0, {})
+    pool, _ = pledged(tmp_path, 2, 1.0)
+    board = pool.board
     assert pool.admits("a", ME, "claude", None)
     board.scope("a").record_usage("worker-1", "claude", "claude", usd=1.5, runner=ME)
     pool._spent.clear()
@@ -318,8 +338,7 @@ def test_a_pledge_stops_at_its_dollars_of_the_day(tmp_path):
 
 
 def test_a_runner_that_goes_silent_takes_its_processes_with_it(tmp_path):
-    pool = Pool({"claude": object()}, Board_(tmp_path))
-    runner = pool.hello(ME, "pc", {"claude": 1}, 0.0, {})
+    pool, runner = pledged(tmp_path)
     pool.start("a", ME, "t1", "m", [], {}, tmp_path / "log", "claude", False)
     answer = pool.poll(runner.token, {"running": []}, 0)
     assert [job["kind"] for job in answer["jobs"]] == ["start"]
@@ -330,32 +349,82 @@ def test_a_runner_that_goes_silent_takes_its_processes_with_it(tmp_path):
 
 
 def test_a_second_runner_of_a_user_takes_over_and_the_first_stops(tmp_path):
-    pool = Pool({"claude": object()}, Board_(tmp_path))
-    first = pool.hello(ME, "pc17", {"claude": 1}, 0.0, {})
-    pool.hello(ME, "pc18", {"claude": 1}, 0.0, {})
+    pool, first = pledged(tmp_path)
+    pool.hello(ME, "pc18", {})
     assert pool.poll(first.token, {}, 0) is None
-    assert [runner.host for runner in pool.runners.values()] == ["pc18"]
+    assert [runner.host for runner in pool.runners.values()] == ["pc18"] and first.host == "pc"
 
 
 def test_a_process_the_runner_runs_and_the_pool_does_not_know_is_killed(tmp_path):
-    pool = Pool({"claude": object()}, Board_(tmp_path))
-    runner = pool.hello(ME, "pc", {"claude": 1}, 0.0, {})
+    pool, runner = pledged(tmp_path)
     answer = pool.poll(runner.token, {"running": ["a/t9"]}, 0)
     assert answer["jobs"] == [{"kind": "kill", "key": "a/t9"}]
 
 
-def test_a_pledge_names_models_of_the_config(config_file, tmp_path):
-    config = load_config(config_file())
-    file = tmp_path / "pledge.yaml"
-    file.write_text("models:\n  - {model: claude, agents: 3}\ndaily_usd: 2\n")
-    assert load_pledge(file, config) == Pledge({"claude": 3}, 2.0)
-    assert load_pledge(None, config) == Pledge({}, 0.0)
-    file.write_text("models: [m]\n")
-    with pytest.raises(ValueError, match="everyone's"):
-        load_pledge(file, config)
-    file.write_text("models: [nope]\n")
-    with pytest.raises(ValueError, match="not a model"):
-        load_pledge(file, config)
+def test_a_pledge_names_claude_and_cern_models_of_the_config(config_file):
+    models = load_config(config_file()).models
+    assert check_pledge(models, {"claude": "3"}, "2") == ({"claude": 3}, 2.0)
+    assert check_pledge(models, {"claude": 0}, None) == ({}, 0.0)  # none of it: the GPU pcs alone
+    for pledge, daily, why in (
+        ({"m": 1}, 0, "everyone's"), ({"nope": 1}, 0, "not a model"), ({"claude": MAX_PLEDGE + 1}, 0, "0 to 20"),
+        ({"claude": -1}, 0, "0 to 20"), ({"claude": True}, 0, "number of agents"), ({"claude": 1}, -1, "for none"),
+        ({"claude": 1}, "lots", "number of dollars"), ([], 0, "maps each model"),
+    ):  # fmt: skip
+        with pytest.raises(ValueError, match=why):
+            check_pledge(models, pledge, daily)
+
+
+def test_a_runner_gives_the_pledge_its_user_sets_and_a_change_counts_at_once(swarm, runner):
+    daemon, _, url = swarm
+    assert daemon.pool.runner(runner.runner).pledge == {"claude": 2}  # the board's, at its hello
+    mine = httpx.get(f"{url}/api/pledge", params={"token": runner.token}).json()
+    assert mine["pledge"]["models"] == {"claude": 2} and mine["runner"]["host"] == runner.host
+    assert [model["name"] for model in mine["models"]] == ["claude"]  # the GPU pcs need no pledge
+    answer = httpx.post(
+        f"{url}/api/pledge", params={"token": runner.token}, json={"models": {"claude": 1}, "daily_usd": 3}
+    )
+    assert answer.status_code == 200 and answer.json()["pledge"]["models"] == {"claude": 1}
+    assert (daemon.pool.runner(runner.runner).pledge, daemon.pool.runner(runner.runner).daily_usd) == (
+        {"claude": 1},
+        3.0,
+    )
+    assert daemon.board.pledge_of(ME)["daily_usd"] == 3.0
+    refused = httpx.post(f"{url}/api/pledge", params={"token": runner.token}, json={"models": {"m": 2}})
+    assert refused.status_code == 400 and "everyone's" in refused.json()["error"]
+    assert daemon.board.pledge_of(ME)["models"] == {"claude": 1}
+    assert httpx.get(f"{url}/api/pledge", params={"token": "nope"}).status_code == 403
+    daemon.board.set_pledge("bob", {"claude": 4}, 0.0)
+    supply = httpx.get(f"{url}/api/front", params={"token": runner.token}).json()["supply"]
+    assert supply["claude"] == {"backend": "claude", "agents": 5, "users": ["bob", ME], "online": 1}
+    assert supply["m"]["everyone"] and "small" in supply
+
+
+def test_login_asks_what_you_pledge_and_starts_your_runner(swarm, capsys, monkeypatch):
+    daemon, config, _ = swarm
+    started = []
+    monkeypatch.setattr(cli_daemon, "start_runner", lambda config, config_file: started.append(1) or True)
+    answers = iter(["", "maybe", "y", "30", "3", "7"])
+    asked = []
+
+    def ask(question):
+        asked.append(question)
+        return next(answers)
+
+    assert cli_daemon.login(config, daemon.config_file, ask) == 0
+    assert daemon.board.pledge_of(ME)["models"] == {"claude": 3} and daemon.board.pledge_of(ME)["daily_usd"] == 7.0
+    assert asked[0].startswith("Pledge your Claude account to the swarm?") and asked[0].endswith("[Y/n] ")
+    assert asked[3] == "  claude, agents at once [2]: " and asked[-1].endswith("0 for no cap [5]: ")
+    out = capsys.readouterr().out
+    assert out.count("Give a number from 0 to 20.") == 3 and "Answer y or n." not in out
+    assert "You pledge claude x3, at most $7 a day." in out and "Your runner started" in out and started
+    answers = iter(["perhaps", "", "", ""])  # again: what you pledged is the default
+    assert cli_daemon.login(config, daemon.config_file, ask) == 0
+    assert asked[-3:] == [asked[0], "  claude, agents at once [3]: ", asked[-1]] and asked[-1].endswith("[7]: ")
+    assert daemon.board.pledge_of(ME)["models"] == {"claude": 3} and "Answer y or n." in capsys.readouterr().out
+    answers = iter(["n"])  # and no means none
+    assert cli_daemon.login(config, daemon.config_file, ask) == 0
+    assert daemon.board.pledge_of(ME)["models"] == {}
+    assert "You pledge nothing but the GPU pcs" in capsys.readouterr().out
 
 
 def Board_(tmp_path):
@@ -425,3 +494,97 @@ def test_claude_is_ready_on_a_runner_only_with_a_login(tmp_path, monkeypatch, fa
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "elsewhere"))
     monkeypatch.setenv("ANTHROPIC_API_KEY", "a key")
     assert claude_login(str(command)) is None
+
+
+def test_a_subforum_has_no_crew_until_its_owner_picks_one_on_its_website(swarm, tmp_path):
+    daemon, config, url = swarm
+    token = sign_in(daemon)
+    forum = join(daemon, config, token, repository(tmp_path / "proj"), crew=None)
+    hub = daemon.hubs[forum]
+    settings = f"{url}/f/{forum}/api/crew/settings"
+    shown = httpx.get(settings, params={"token": token}).json()
+    assert shown["settings"] is None and shown["editable"] and shown["offers"] == [] and shown["admin"] is None
+    assert shown["suggested"]["models"] == ["local", {"model": "claude", "agents": 2}]
+    assert [model["name"] for model in shown["models"]] == ["m", "small", "claude"]
+    assert (
+        shown["models"][2]["efforts"] == ["low", "medium", "high", "xhigh", "max"] and shown["supply"]["m"]["everyone"]
+    )
+    assert [role["name"] for role in shown["roles"]] == ["worker", "reviewer", "scribe"]
+    assert httpx.get(f"{url}/f/{forum}/api/state", params={"token": token}).json()["crew_set"] is False
+    assert not [item for item in hub.board.inbox("admin") if item["kind"] == "crew"]  # nothing to hire within yet
+    with pytest.raises(BoardError, match="no crew yet: its owner picks it on its website"):
+        hub.crew.hire("admin", "worker", "m")
+    bob = daemon.board.user_token("bob")
+    assert httpx.get(settings, params={"token": bob}).json()["editable"] is False
+    assert httpx.post(settings, params={"token": bob}, json=QUOTA).status_code == 403
+    admin = HubClient(0, token, base=url, headers={FORUM_HEADER: forum, AS_HEADER: "admin"})
+    with pytest.raises(HubError, match="Only the owner of the subforum sets its crew"):
+        admin.post("/api/crew/settings", QUOTA)  # the Admin hires within the crew, and never sets it
+    quota = {**QUOTA, "models": ["local", {"model": "claude", "agents": 1}]}
+    answer = httpx.post(settings, params={"token": token}, json=quota)
+    assert answer.status_code == 200, answer.text
+    offers = [(offer["model"], offer["agents"]) for offer in answer.json()["offers"]]
+    assert offers == [("m", None), ("small", None), ("claude", 1)]
+    assert [item for item in hub.board.inbox("admin") if item["kind"] == "crew"]  # the Admin hires within it
+    hub.crew.hire("admin", "worker", "claude")
+    with pytest.raises(BoardError, match="may have 1 agent"):
+        hub.crew.hire("admin", "reviewer", "claude")
+    reasons = [event["reason"] for event in hub.board.events() if event["kind"] == "crew"]
+    assert reasons == ["The crew is set: a quota for the Admin to hire within: the local models, claude x1."]
+    assert httpx.get(f"{url}/f/{forum}/api/state", params={"token": token}).json()["crew_set"] is True
+    page = httpx.get(f"{url}/f/{forum}/").text
+    assert "const CrewEditor" in page and "{{crew}}" not in page and 'href="#/crew"' in page
+    again = Swarm(config, daemon.config_file)  # the crew is on the board: it stays when the daemon starts again
+    again.load()
+    assert [offer.model for offer in again.hubs[forum].crew.offers()] == ["m", "small", "claude"]
+
+
+def test_a_subforum_opens_from_the_website_its_folder_made_by_your_runner(swarm, runner, tmp_path):
+    daemon, config, url = swarm
+    options = httpx.get(f"{url}/api/new", params={"token": runner.token}).json()
+    assert options["runner"]["host"] == runner.host and options["crew"]["suggested"]["mode"] == "quota"
+    front = httpx.get(f"{url}/").text
+    assert "const CrewEditor" in front and 'href="#/new"' in front and 'href="#/pledge"' in front
+    crew = {"mode": "explicit", "admin": {"models": ["claude"], "effort": "high"},
+            "agents": [{"role": "worker", "model": "m", "count": 1}]}  # fmt: skip
+    data = {
+        "title": "Fix the  NaN", "description": "Find why the loss is NaN; done when a test shows it fixed.",
+        "workdir": str(repository(tmp_path / "proj")), "topics": ["nan"], "crew": crew, "budget_usd": 3,
+    }  # fmt: skip
+    opened = httpx.post(f"{url}/api/forums", params={"token": runner.token}, json=data, timeout=60)
+    assert opened.status_code == 200, opened.text
+    forum = opened.json()["forum"]
+    assert forum.startswith(f"{ME}-fix-the-nan-") and forums.current(config) == forum  # the runner made it yours
+    board = daemon.board.scope(forum)
+    goal = board.get_post(int(board.get("goal_post")))
+    assert (goal["title"], goal["body"]) == ("Fix the NaN", data["description"])
+    assert board.get("goal") == f"Fix the NaN\n\n{data['description']}"
+    assert board.get("admin_mode") == "headless" and float(board.get("budget_usd")) == 3.0
+    assert board.get("source") == str(tmp_path / "proj") and (daemon.forums / forum / "repo" / ".git").is_dir()
+    hub = daemon.hubs[forum]
+    assert [(agent["role"], agent["model"]) for agent in hub.crew.agents()] == [("worker", "m")]
+    assert hub.config.crew.admin is not None and (hub.config.crew.admin.models, hub.config.crew.admin.effort) == (
+        ["claude"], "high")  # fmt: skip
+    bare = {**data, "workdir": "", "title": "Notes"}  # without a folder: a repository of its own
+    alone = httpx.post(f"{url}/api/forums", params={"token": runner.token}, json=bare, timeout=60).json()["forum"]
+    repo = daemon.forums / alone / "repo"
+    log = subprocess.run(["git", "-C", str(repo), "log", "--format=%s"], capture_output=True, text=True, check=True)
+    assert log.stdout == f"The repository of subforum {alone}\n"
+    assert daemon.board.scope(alone).get("run_on") == "any" and daemon.board.scope(alone).get("source") == ""
+    shared = subprocess.run(["git", "-C", str(repo), "config", "core.sharedRepository"], capture_output=True, text=True)
+    assert shared.stdout.strip() == "group"
+    folders = set((daemon.forums).iterdir())
+    for wrong, why in (
+        ({"title": ""}, "a title"), ({"description": " "}, "Describe the goal"), ({"workdir": "proj"}, "full path"),
+        ({"workdir": str(tmp_path / "nope")}, "is no folder"), ({"crew": {"mode": "quota", "models": ["local"]}},
+        "The Admin hires within a quota"),
+    ):  # fmt: skip
+        refused = httpx.post(f"{url}/api/forums", params={"token": runner.token}, json={**data, **wrong}, timeout=60)
+        assert refused.status_code == 400 and why in refused.json()["error"]
+    assert set(daemon.forums.iterdir()) == folders  # a refused one leaves no folder
+    idle = Runner(config, DaemonLink(config.daemon, [], config.state_dir, base=url), runner.token)
+    half = daemon.forums / f"{ME}-half-0000"
+    idle.folder({"id": "j1", "forum": half.name, "directory": str(half), "workdir": "", "files": {"x": "/nope.yaml"}})
+    assert idle.results["j1"][0] == "fail" and not half.exists() and not idle.making  # nor does one half made
+    theirs = httpx.post(f"{url}/api/forums", params={"token": daemon.board.user_token("bob")}, json=data, timeout=60)
+    assert "Your runner does not run" in theirs.json()["error"]

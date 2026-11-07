@@ -95,6 +95,9 @@ CREATE TABLE IF NOT EXISTS inbox (
     agent TEXT, event INTEGER
 );
 CREATE TABLE IF NOT EXISTS users (name TEXT PRIMARY KEY, token TEXT UNIQUE NOT NULL, created REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS pledges (
+    name TEXT PRIMARY KEY, models TEXT NOT NULL DEFAULT '{}', daily_usd REAL NOT NULL DEFAULT 0, updated REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS usage (
     id INTEGER PRIMARY KEY, forum TEXT NOT NULL DEFAULT '', runner TEXT NOT NULL DEFAULT '', time REAL NOT NULL, actor TEXT NOT NULL, role TEXT NOT NULL DEFAULT '',
     task INTEGER, model TEXT NOT NULL, tier TEXT NOT NULL, input_tokens INTEGER NOT NULL DEFAULT 0,
@@ -1154,6 +1157,31 @@ class Board:
         with self._write() as db:
             db.execute("INSERT INTO users (name, token, created) VALUES (?, ?, ?)", (name, token, time.time()))
         return token
+
+    def pledge_of(self, user: str) -> dict[str, Any]:
+        """Return what `user` gives the swarm: agents at once by model, and dollars a day, 0 for no cap."""
+        row = self._one("SELECT models, daily_usd, updated FROM pledges WHERE name = ?", user)
+        if row is None:
+            return {"models": {}, "daily_usd": 0.0, "updated": None}
+        return {"models": json.loads(row["models"]), "daily_usd": float(row["daily_usd"]), "updated": row["updated"]}
+
+    def set_pledge(self, user: str, models: dict[str, int], daily_usd: float) -> None:
+        """Keep what `user` gives the swarm: agents at once by model, and dollars a day."""
+        with self._write() as db:
+            db.execute(
+                "INSERT INTO pledges (name, models, daily_usd, updated) VALUES (?, ?, ?, ?) ON CONFLICT(name) DO UPDATE"
+                " SET models = excluded.models, daily_usd = excluded.daily_usd, updated = excluded.updated",
+                (user, json.dumps(models), daily_usd, time.time()),
+            )
+
+    def pledges(self) -> dict[str, dict[str, Any]]:
+        """Return what each user gives the swarm, by user."""
+        found = {}
+        for row in self._all("SELECT name, models, daily_usd, updated FROM pledges ORDER BY name"):
+            found[str(row["name"])] = {
+                "models": json.loads(row["models"]), "daily_usd": float(row["daily_usd"]), "updated": row["updated"],
+            }  # fmt: skip
+        return found
 
     def user_of(self, token: str) -> str | None:
         """Return the user whose token is `token`, or None."""

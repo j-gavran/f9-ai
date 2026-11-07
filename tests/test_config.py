@@ -7,6 +7,7 @@ from conftest import BASE
 from f9_swarm.agents.claude import ClaudeModel
 from f9_swarm.compute.hosts import LocalModel
 from f9_swarm.config import DEFAULT_PATH, load_config
+from f9_swarm.swarm.roles import CrewFile
 
 
 def test_repo_config_loads():
@@ -22,12 +23,8 @@ def test_repo_config_loads():
     assert list(config.roles) == ["dispatcher", "inspector", "deputy", "moderator", "clerk", "scribe", "lead", "worker"]
     assert all(role.description for role in config.roles.values())  # each role's profile says what it does
     assert all(found.description and found.prompt for found in config.specialists.values())  # as each specialist's
-    assert config.crew.admin.models == ["opus", "fable"]
-    offers = [(offer.model, offer.effort, offer.agents) for offer in config.crew.models]
-    assert offers == [
-        ("qwen-27b", None, None), ("qwen-9b", None, None),
-        ("haiku", "high", 1), ("opus", "high", 1),
-    ]  # every local chat model, and one Haiku and one Opus agent  # fmt: skip
+    assert config.crew == CrewFile(None, [])  # each subforum's owner picks its crew on the website
+    assert "crew" not in config.files and "pledge" not in yaml.safe_load(DEFAULT_PATH.read_text())
     model = config.model(config.agent.models[0])
     assert isinstance(model, LocalModel)
     command = model.command(config.hosts[0].server.binary)

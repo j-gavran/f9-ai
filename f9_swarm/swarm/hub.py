@@ -21,9 +21,10 @@ from types import FrameType
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+from f9_swarm.agents.claude import ClaudeModel
 from f9_swarm.agents.runs import RunStore
 from f9_swarm.compute.hosts import Host, LocalModel, host_report
-from f9_swarm.config import Config, config_path, load_config
+from f9_swarm.config import Config, check_effort, config_path, load_config, parse_crew
 from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm.admin import AdminDesk, briefing
 from f9_swarm.swarm.board import (
@@ -47,12 +48,12 @@ from f9_swarm.swarm.branches import (
 )
 from f9_swarm.swarm.checks import Checker, before_of, check_text, command_of, current_base, facts, work_of
 from f9_swarm.swarm.closures import labels_of, register, status, table
-from f9_swarm.swarm.crew import Crew
+from f9_swarm.swarm.crew import Crew, efforts_of
 from f9_swarm.swarm.executor import Executor
 from f9_swarm.swarm.lifecycle import files_of
 from f9_swarm.swarm.powers import Actor, Forbidden, PowersConfig
 from f9_swarm.swarm.reputation import Reputation
-from f9_swarm.swarm.roles import NAME, slots, spec_of
+from f9_swarm.swarm.roles import NAME, CrewFile, slots, spec_of
 from f9_swarm.web import page
 from f9_swarm.web.monitor import RUN_ID, run_events
 
@@ -68,6 +69,130 @@ EVENT_OF_VERDICT = {"accepted": "accept", "rejected": "reject"}
 PHASES = ("wide", "narrow")
 WAKE_TIMEOUT = 120.0  # seconds a stopping hub waits for the Admin's wake to end
 EXCERPT = 400  # characters of a message to the Admin in the item of its inbox
+
+
+OPEN_STATUSES = ("starting", "running", "paused")  # a swarm in one of these has its crew
+CREW_MODES = ("explicit", "quota")  # a crew picked agent by agent, or a quota the Admin hires within
+MAX_PICKED = 20  # agents of one line of a crew picked agent by agent
+
+
+def crew_options(config: Config, supply: dict[str, dict[str, Any]] | None) -> dict[str, Any]:
+    """Return what a crew may be picked from, for the website: the roles and specialists, the models agents run on
+    with their efforts and prices, what the swarm has of each, and the crew it suggests.
+    """
+    models = []
+    for model in config.models.values():
+        if isinstance(model, LocalModel) and model.kind != "chat":
+            continue
+        price = [model.input_usd, model.output_usd] if isinstance(model, ClaudeModel) else None
+        models.append({"name": model.name, "backend": model.backend, "family": model.family,
+                       "efforts": efforts_of(model), "effort": model.effort, "price": price})  # fmt: skip
+    roles = []
+    for name, role in config.roles.items():
+        roles.append({"name": name, "kind": role.kind, "description": role.description})
+    specialists = []
+    for name, found in config.specialists.items():
+        specialists.append({"name": name, "description": found.description, "models": found.models})
+    return {
+        "roles": roles, "specialists": specialists, "models": models, "supply": supply,
+        "suggested": suggested_crew(config.models), "max_picked": MAX_PICKED,
+    }  # fmt: skip
+
+
+def check_crew(data: dict[str, Any], config: Config, admin_mode: str) -> tuple[dict[str, Any], CrewFile]:
+    """Return the crew settings `data`, checked, and the crew they make: agents picked one by one (explicit), or a
+    quota of models the Admin hires within; and the Admin's Claude models, which a quota needs unless you, or your
+    Claude Code session, are the Admin.
+    """
+    mode = str(data.get("mode") or "")
+    if mode not in CREW_MODES:
+        raise BoardError(f"A crew is picked agent by agent (explicit) or given as a quota, not {mode or 'nothing'}.")
+    agents = []
+    for index, entry in enumerate(data.get("agents") or [] if mode == "explicit" else []):
+        if not isinstance(entry, dict):
+            raise BoardError(f"agents[{index}] must say a role, a model and how many.")
+        role, model = str(entry.get("role") or ""), str(entry.get("model") or "")
+        if role not in config.roles and role not in config.specialists:
+            raise BoardError(f"agents[{index}]: {role or 'no role'} is no role or specialist of the swarm.")
+        found = config.models.get(model)
+        if found is None or (isinstance(found, LocalModel) and found.kind != "chat"):
+            raise BoardError(f"agents[{index}]: {model or 'no model'} is no model agents run on.")
+        specialist = config.specialists.get(role)
+        if specialist is not None and model not in specialist.models:
+            raise BoardError(f"agents[{index}]: a {role} works on {', '.join(specialist.models)}, not on {model}.")
+        count = _int(entry.get("count", 1), f"agents[{index}].count")
+        if not 1 <= count <= MAX_PICKED:
+            raise BoardError(f"agents[{index}]: between 1 and {MAX_PICKED} agents, not {count}.")
+        effort = str(entry.get("effort") or "") or None
+        try:
+            check_effort(effort, [model], config.models, f"agents[{index}]")
+        except ValueError as e:
+            raise BoardError(str(e)) from e
+        agents.append({"role": role, "model": model, "effort": effort, "count": count})
+    if mode == "explicit" and not agents:
+        raise BoardError("Pick at least one agent, or give a quota for the Admin to hire within.")
+    admin = data.get("admin") or None
+    if isinstance(admin, dict) and not admin.get("models"):
+        admin = None  # no Admin of Claude models: you, or your Claude Code session, are its Admin
+    if mode == "quota" and admin is None and admin_mode == "headless":
+        raise BoardError("The Admin hires within a quota: pick its Claude models, or pick the agents one by one.")
+    settings = {"mode": mode, "admin": admin, "agents": agents,
+                "models": data.get("models") or [] if mode == "quota" else []}  # fmt: skip
+    try:
+        crew = crew_of(settings, config.models)
+    except ValueError as e:
+        raise BoardError(str(e)) from e
+    if mode == "quota" and not crew.models:
+        raise BoardError("A quota needs at least one model the Admin may hire agents on.")
+    return settings, crew
+
+
+def crew_text(settings: dict[str, Any]) -> str:
+    """Return the crew of `settings` in a line."""
+    if settings["mode"] == "explicit":
+        return "the agents " + ", ".join(f"{a['count']} {a['role']} on {a['model']}" for a in settings["agents"])
+    entries = []
+    for entry in settings["models"]:
+        if isinstance(entry, str):
+            entries.append("the local models" if entry == "local" else entry)
+        else:
+            cap = f" x{entry['agents']}" if entry.get("agents") else ""
+            entries.append(f"{entry['model']}{cap}")
+    return "a quota for the Admin to hire within: " + ", ".join(entries)
+
+
+def suggested_crew(models: dict[str, Any]) -> dict[str, Any]:
+    """Return the crew the website offers a subforum that has none yet: a quota of the local models and two agents
+    on the cheapest Claude model, for an Admin on the two dearest ones, which takes the high-stakes wakes on the
+    dearer.
+    """
+    claude = sorted((model for model in models.values() if isinstance(model, ClaudeModel)), key=lambda m: m.input_usd)
+    quota: list[Any] = ["local"]
+    if claude:
+        quota.append({"model": claude[0].name, "agents": 2})
+    admin = {"models": [model.name for model in claude[-2:]], "effort": None} if claude else None
+    return {"mode": "quota", "admin": admin, "agents": [], "models": quota}
+
+
+def crew_of(settings: dict[str, Any], models: dict[str, Any]) -> CrewFile:
+    """Return the crew of a subforum's settings: its Admin's models, and the models the Admin may hire on, those of
+    its quota, or for a crew picked agent by agent, the models of its agents, for as many as it picked.
+    """
+    data: dict[str, Any] = {"admin": settings.get("admin") or None, "models": settings.get("models") or []}
+    if settings.get("mode") == "explicit":
+        counts: dict[str, int] = {}
+        for agent in settings.get("agents") or []:
+            counts[str(agent["model"])] = counts.get(str(agent["model"]), 0) + int(agent.get("count", 1))
+        data["models"] = [{"model": model, "agents": count} for model, count in counts.items()]
+    return parse_crew(data, models)
+
+
+def _groups(agents: list[dict[str, Any]]) -> dict[tuple[str, str, str | None], list[dict[str, Any]]]:
+    """Return `agents` by their role, model and effort."""
+    found: dict[tuple[str, str, str | None], list[dict[str, Any]]] = {}
+    for agent in agents:
+        found.setdefault((str(agent["role"]), str(agent["model"]), agent["effort"] or None), []).append(agent)
+    return found
 
 
 def who(decider: str, start: bool = True) -> str:
@@ -120,9 +245,6 @@ class Hub:
         for host in config.make_hosts():
             if host.name not in self.settings.skip_hosts:
                 self.hosts.append(host)
-        if self.board.get("claude_only"):
-            # On Claude alone the swarm takes no GPU: no probes, no servers to stop.
-            self.hosts = []
         self._hosts_report: list[dict[str, Any]] = []
         self._stopping = threading.Event()
         self._merging = threading.Lock()  # one merge into the integration branch at a time
@@ -133,6 +255,15 @@ class Hub:
         self._config_mtime = self._mtime()
         self.desk = AdminDesk(config, self.board, directory, self.crew)
         self.checker = Checker(config, self.board, directory, self.crew)
+        stored = self.board.get("crew")
+        if stored or self.crew.executor.shared:
+            # On the swarm, a subforum's crew is the one its owner picked on its website, and none until they do. A
+            # swarm of your own starts with the crew file of its config, if it names one.
+            try:
+                self.crew.set_crew(crew_of(json.loads(stored or "{}"), config.models))
+            except (ValueError, KeyError, TypeError) as e:
+                logger.warning(f"The crew of {self.swarm} does not load, it has none: {e}")
+                self.crew.set_crew(CrewFile(None, []))
 
     # Callers.
 
@@ -168,9 +299,9 @@ class Hub:
             "inbox": len(board.inbox("admin")),
             "messages_waiting": len(board.waiting_messages()),
             "phase": board.get("phase") or "wide",
+            "crew_set": bool(board.get("crew") or self.config.crew.models or self.config.crew.admin),
             "subforums": self.crew.subforums(),
             "topics": board.topics(limit=15),
-            "claude_only": bool(board.get("claude_only")),
             "version": board.version,
             "refresh": self.settings.refresh,
             "voted_types": list(VOTED_TYPES),
@@ -235,38 +366,125 @@ class Hub:
             self.board.raise_item("admin", "mention", f"{actor.name}: {title}", stakes=2, post=post_id)
         return post_id
 
-    def set_goal(self, actor: Actor, text: str) -> int:
-        """Pin `text` as the goal of the swarm and return the post."""
+    def set_goal(self, actor: Actor, text: str, title: str = "") -> int:
+        """Pin `text` as the goal of the swarm, under `title` if given, and return the post."""
         self.powers.check(actor, "goal")
+        title = " ".join(title.split())
+        if len(title) > self.settings.title_chars:
+            raise BoardError(f"The title has {len(title)} characters, the limit is {self.settings.title_chars}.")
         old = self.board.get("goal_post")
         topics = json.loads(self.board.get("topics") or "[]")  # a subforum's, which find its goal
-        post_id = self.board.post(actor.name, "goal", text[: self.settings.title_chars], body=text, topics=topics)
+        post_id = self.board.post(
+            actor.name, "goal", title or text[: self.settings.title_chars], body=text, topics=topics
+        )  # fmt: skip
         self.board.update_post(post_id, pinned=1)
         if old:
             self.board.update_post(int(old), pinned=0)
         self.board.set("goal_post", str(post_id))
-        self.board.set("goal", text)
-        if self.config.roles and not self.board.get("crew_asked") and not self.crew.agents():
-            # A swarm starts without a crew: the Admin hires the agents its goal needs.
-            self.board.set("crew_asked", "1")
-            # A deputy in the first wave accepts the routine conclusions as they come, not at the Admin's next wake.
-            decides = [name for name, role in self.config.roles.items() if role.kind == "decide"]
-            deputy = f", a {decides[0]}, which accepts the routine conclusions for you," if decides else ""
-            leads = [name for name, role in self.config.roles.items() if role.kind == "lead"]
-            areas = (
-                f" For a goal of several areas, also hire a {leads[0]} per area, and open a subforum for each: its "
-                "lead plans the area and posts one roll-up of it for you to decide, instead of each conclusion."
-                if leads
-                else ""
-            )
-            subject = (
-                "The swarm has no crew yet: hire it in waves. First the agents that plan, check and decide, such as "
-                f"a dispatcher, an inspector{deputy} and a scribe, and a worker or two for the first tasks; then "
-                "workers as the tasks come, up to all the room the crew file gives. The hub tells you when tasks "
-                f"wait for agents.{areas}"
-            )
-            self.board.raise_item("admin", "crew", subject, stakes=3)
+        self.board.set("goal", f"{title}\n\n{text}" if title else text)
+        self.ask_for_crew()
         return post_id
+
+    def ask_for_crew(self) -> None:
+        """Ask the Admin, once, to hire the crew within what it may hire on, when the swarm has no agents yet. A
+        subforum whose owner picked no crew yet, or picked its agents one by one, asks nothing.
+        """
+        if not self.config.roles or self.board.get("crew_asked") or self.crew.agents() or not self.crew.offers():
+            return
+        # A swarm starts without a crew: the Admin hires the agents its goal needs.
+        self.board.set("crew_asked", "1")
+        # A deputy in the first wave accepts the routine conclusions as they come, not at the Admin's next wake.
+        decides = [name for name, role in self.config.roles.items() if role.kind == "decide"]
+        deputy = f", a {decides[0]}, which accepts the routine conclusions for you," if decides else ""
+        leads = [name for name, role in self.config.roles.items() if role.kind == "lead"]
+        areas = (
+            f" For a goal of several areas, also hire a {leads[0]} per area, and open a subforum for each: its "
+            "lead plans the area and posts one roll-up of it for you to decide, instead of each conclusion."
+            if leads
+            else ""
+        )
+        subject = (
+            "The swarm has no crew yet: hire it in waves. First the agents that plan, check and decide, such as "
+            f"a dispatcher, an inspector{deputy} and a scribe, and a worker or two for the first tasks; then "
+            "workers as the tasks come, up to all the room the crew's models give. The hub tells you when tasks "
+            f"wait for agents.{areas}"
+        )
+        self.board.raise_item("admin", "crew", subject, stakes=3)
+
+    def crew_settings(self, actor: Actor) -> dict[str, Any]:
+        """Return the crew of the swarm, for the website: what it may be picked from, how its owner picked it, the
+        models the Admin may hire on now, and the agents it has.
+        """
+        admin = self.config.crew.admin
+        offers = []
+        for offer in self.crew.offers():
+            offers.append({"model": offer.model, "effort": offer.effort, "agents": offer.agents})
+        agents = []
+        for agent in self.crew.agents():
+            agents.append({key: agent[key] for key in ("name", "role", "model", "effort", "status", "task")})
+        return {
+            **crew_options(self.config, self.crew.executor.supply()),
+            "settings": json.loads(self.board.get("crew") or "null"),
+            "admin_mode": self.desk.mode(),
+            "admin": {"models": admin.models, "effort": admin.effort} if admin is not None else None,
+            "offers": offers,
+            "agents": agents,
+            "owner": self.board.get("owner"),
+            "editable": actor.rank == "user",
+        }
+
+    def set_crew(self, actor: Actor, data: dict[str, Any]) -> dict[str, Any]:
+        """Set the crew of the swarm, as its owner: its agents one by one, which the hub hires and retires to match,
+        or a quota of models the Admin hires within; and the Admin's Claude models. Return it as `crew_settings`.
+        """
+        if actor.rank != "user":
+            raise Forbidden("Only the owner of the subforum sets its crew, on its website.")
+        settings, crew = check_crew(data, self.config, self.desk.mode())
+        self.board.set("crew", json.dumps(settings))
+        self.crew.set_crew(crew)
+        self.staff()
+        for item in self.board.inbox("admin"):
+            if item["kind"] == "picked":
+                self.board.resolve(item["id"], "The crew changed again.")
+        explicit = settings["mode"] == "explicit"
+        if explicit or self.crew.agents():
+            then = (
+                "The hub hires those agents and keeps the crew so: get its work going, with the first tasks unless "
+                "its dispatcher plans them."
+                if explicit
+                else "Hire within it, and retire the agents it no longer allows."
+            )
+            subject = f"Your user set the crew: {crew_text(settings)}. {then}"
+            self.board.raise_item("admin", "picked", subject, stakes=3 if explicit else 2)
+        self.ask_for_crew()
+        self.board.log("crew", actor.name, "swarm", f"The crew is set: {crew_text(settings)}.")
+        return self.crew_settings(actor)
+
+    def staff(self) -> None:
+        """Hire and retire agents so that the crew is the one its owner picked agent by agent: so many of each role
+        on each model, at each effort. A busy agent beyond them retires once its task is over, and the agent it makes
+        room for is hired then.
+        """
+        settings = json.loads(self.board.get("crew") or "null")
+        if not settings or settings.get("mode") != "explicit" or self.board.get("status") not in OPEN_STATUSES:
+            return
+        wanted: dict[tuple[str, str, str | None], int] = {}
+        for entry in settings.get("agents") or []:
+            key = (str(entry["role"]), str(entry["model"]), entry.get("effort") or None)
+            wanted[key] = wanted.get(key, 0) + int(entry.get("count", 1))
+        for key, group in _groups(self.crew.agents()).items():
+            extra = len(group) - wanted.get(key, 0)
+            for agent in [agent for agent in group if agent["task"] is None][: max(0, extra)]:
+                self.retire(Actor("admin", "admin"), str(agent["name"]), "Its owner changed the crew.")
+        have = _groups(self.crew.agents())
+        for (role, model, effort), count in wanted.items():
+            missing = count - len(have.get((role, model, effort), []))
+            if missing <= 0:
+                continue
+            try:
+                self.crew.hire("admin", role, model, effort, missing)
+            except BoardError as e:  # room comes when busy agents beyond the crew are over
+                logger.debug(f"The crew of {self.swarm} waits to hire {missing} {role} on {model}: {e}")
 
     def message(self, actor: Actor, data: dict[str, Any]) -> int:
         """Send a direct message from `actor` and return its id. A message to an agent waits for its answer, which
@@ -1059,6 +1277,7 @@ class Hub:
             self.board.log("unmute", "hub", name, "The mute ran out.")
         self.check_progress()
         self.check_checkpoint()
+        self.staff()
         self.crew.check_subforums()
         self.crew.check_questions()
         self.crew.check_discussion()
@@ -1253,6 +1472,8 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
             if actor.rank not in READERS:
                 raise Forbidden("Only the Admin and the viewer read the Admin's briefing.")
             return hub.admin()
+        if parts == ["crew", "settings"]:
+            return hub.crew_settings(actor)
         if parts == ["crew"]:
             if actor.rank not in READERS:
                 raise Forbidden("Only the Admin and the viewer read what the Admin may hire.")
@@ -1294,7 +1515,7 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
         if parts == ["posts"]:
             return {"id": hub.post(actor, data)}
         if parts == ["goal"]:
-            return {"id": hub.set_goal(actor, str(data.get("text", "")))}
+            return {"id": hub.set_goal(actor, str(data.get("text", "")), str(data.get("title") or ""))}
         if parts == ["messages"]:
             return {"id": hub.message(actor, data)}
         if parts == ["tasks"]:
@@ -1372,6 +1593,8 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
                 actor, parts[1], reason, data.get("rank") or None, data.get("model") or None, data.get("effort") or None
             )
             return {"promoted": parts[1]}
+        if parts == ["crew", "settings"]:
+            return hub.set_crew(actor, data)
         if parts == ["subforums"]:
             task_id = hub.open_subforum(actor, str(data.get("name", "")), str(data.get("goal", "")), data.get("topics"))
             return {"task": task_id}

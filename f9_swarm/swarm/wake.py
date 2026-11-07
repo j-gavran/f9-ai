@@ -25,6 +25,23 @@ from f9_swarm.swarm.admin import MANUAL, SHARED, SPECS, order_file, result_file,
 from f9_swarm.swarm.client import api_env
 from f9_swarm.swarm.lifecycle import files_of
 
+GUIDE = Path(__file__).resolve().parents[2] / "instructions" / "f9_swarm.md"  # the group's guide for Claude sessions
+
+
+def instructions() -> str:
+    """Return the Admin's instructions: its manual, and the F9 group's guide for Claude sessions, if the install has
+    it, as a session that opens a subforum from the terminal has it.
+    """
+    try:
+        guide = GUIDE.read_text()
+    except OSError:
+        return MANUAL
+    return (
+        f"{MANUAL}\n\nThe guide of the F9 group for Claude sessions that use the swarm follows. You are the Admin of a "
+        "subforum, in a wake: where it names an f9-swarm command of the Admin, use your tool for it; you have no "
+        f"shell, and your user picked the crew on the website.\n\n{guide}"
+    )
+
 
 def wake(directory: Path, stamp: str) -> dict[str, Any]:
     """Run the wake of `stamp` for the swarm in `directory`, and return how it went."""
@@ -42,7 +59,7 @@ def wake(directory: Path, stamp: str) -> dict[str, Any]:
     config_file = directory / "logs" / "mcp-admin.json"
     config_file.unlink(missing_ok=True)
     write_private(config_file, json.dumps({"mcpServers": {"admin": server}}))
-    options = SessionOptions(MANUAL, config_file, [f"mcp__admin__{name}" for name in SPECS])
+    options = SessionOptions(instructions(), config_file, [f"mcp__admin__{name}" for name in SPECS])
     # The swarm's directory has no project instructions for Claude Code to load.
     run = Run.new(f"Your briefing:\n\n{order['briefing']}", "none", directory, MANUAL)
     run.model = model.name

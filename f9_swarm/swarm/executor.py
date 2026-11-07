@@ -50,6 +50,12 @@ class Executor:
         """Return whether shell commands, such as checks, run now on the machine of the swarm's owner."""
         return True
 
+    def supply(self) -> dict[str, dict[str, Any]] | None:
+        """Return what the swarm has of each model, as its users pledged them, for picking a crew; None when the work
+        runs on the accounts of the swarm's owner alone.
+        """
+        return None
+
     def start(
         self,
         key: str,

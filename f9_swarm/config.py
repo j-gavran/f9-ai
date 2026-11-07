@@ -23,7 +23,7 @@ from f9_swarm.web.monitor import MonitorConfig
 DEFAULT_PATH = Path(__file__).resolve().parents[1] / "config.yaml"
 TOP_LEVEL_KEYS = {
     "server", "ssh", "models", "hosts", "agent", "tools", "claude", "cern", "monitor", "swarm", "powers", "reputation",
-    "roles", "crew", "specialists", "skills", "state_dir", "daemon", "pledge",
+    "roles", "crew", "specialists", "skills", "state_dir", "daemon",
 }  # fmt: skip
 CREW_KEYS = {"admin", "models"}
 DEFAULT_STATE_DIR = "~/.local/state/f9-swarm"  # per user, the config may be shared
@@ -57,7 +57,6 @@ class Config:
     files: dict[str, Path]  # the crew, specialists and skills files, by name: a swarm keeps a copy of each
     state_dir: Path
     daemon: DaemonConfig = dataclasses.field(default_factory=DaemonConfig)  # the swarm's daemon, if any
-    pledge: Path | None = None  # what your runner gives the swarm
 
     def model(self, name: str) -> Model:
         """Return the model called `name`."""
@@ -174,11 +173,16 @@ def _desk(entry: Any, where: str, models: dict[str, Model]) -> DeskModels | None
 
 
 def load_crew(path: Path, models: dict[str, Model]) -> CrewFile:
-    """Read and validate the crew file at `path`: the models of the Admin, and of the crew.
+    """Read and validate the crew file at `path`, of a swarm of your own: see `parse_crew`."""
+    return parse_crew(_mapping(yaml.safe_load(path.read_text()), str(path)), models)
+
+
+def parse_crew(data: dict[str, Any], models: dict[str, Model]) -> CrewFile:
+    """Validate the crew `data`: the models of the Admin, and the models the Admin may hire agents on.
 
     `local` in its models stands for every local chat model of the config, unless an entry of its own names it.
     """
-    data = _mapping(yaml.safe_load(path.read_text()), str(path))
+    data = _mapping(data, "crew")
     if "helper" in data:
         raise ValueError("helper: the swarm has no helpers any more; remove the entry.")
     unknown = sorted(set(data) - CREW_KEYS)
@@ -347,11 +351,6 @@ def load_config(path: Path, files: dict[str, Path] | None = None) -> Config:
         except (ValueError, yaml.YAMLError) as e:
             raise ValueError(f"In the {name} file {file}: {e}") from e
     agent = _build(AgentConfig, _mapping(data.get("agent"), "agent"), "agent")
-    pledge = None
-    if data.get("pledge"):
-        pledge = Path(str(data["pledge"])).expanduser()
-        if not pledge.is_absolute():
-            pledge = path.resolve().parent / pledge
     cern = _build(CernConfig, _mapping(data.get("cern"), "cern"), "cern")
     if "/" in cern.wireproxy:  # a path, which may be relative to the config, as the swarm files are
         wireproxy = Path(cern.wireproxy).expanduser()
@@ -379,5 +378,4 @@ def load_config(path: Path, files: dict[str, Path] | None = None) -> Config:
         files=found,
         state_dir=state_dir,
         daemon=_build(DaemonConfig, _mapping(data.get("daemon"), "daemon"), "daemon"),
-        pledge=pledge,
     )

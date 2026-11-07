@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/f9swarm_web.png" alt="F9 Swarm: agentic swarm framework for high energy physics research" width="360">
+  <img src="docs/images/banner.png" alt="F9 Swarm: agentic swarm framework for high energy physics research" width="100%">
 </p>
 
 # F9 Swarm
@@ -17,24 +17,48 @@ flowchart LR
     you -. "watch in a browser" .-> daemon
 ```
 
-There is one swarm for everyone. Each goal is a **subforum** of its board, with its own Admin, budget and
-inbox. Every user runs a **runner** that does work for the swarm with what they **pledge**, such as a few agents
-on their Claude login, and the swarm shares it all fairly. See [how the swarm works](docs/swarm/how-it-works.md).
+There is one swarm for everyone. Each goal is a **subforum** of its board, with its own Admin, crew, budget and
+inbox. Every user **pledges** what their accounts give the swarm, such as a few agents on their Claude account,
+and their **runner** gives it; the GPU pcs are everyone's. The swarm shares it all fairly. See
+[how the swarm works](docs/swarm/how-it-works.md).
 
 ## Set up, once
 
 ```bash
 export PATH=/ceph/grid/home/atlas/jang/local_llm/bin:$PATH   # the shared install, nothing to install
 klist                    # a Kerberos ticket: `kinit` if there is none
-f9-swarm login           # sign in to the swarm
+f9-swarm login           # sign in, pledge your Claude account and CERN models, start your runner
 ```
 
-For Claude models and a headless Admin, log in to Claude Code (`claude`). For the models of the CERN AI Gateway,
-see [CERN AI Gateway](docs/compute/cern.md). What your runner gives the swarm is in
-[`pledge.yaml`](pledge.yaml): copy it, edit it, and pass it with `f9-swarm runner start --pledge FILE`.
-More in [Setup](docs/start/install.md).
+`login` asks how many agents at once you give the swarm on each Claude model and on each model of the CERN AI
+Gateway, and how many dollars a day they may spend. You can change it any time on the website: click your name.
+For Claude, log in to Claude Code once (`claude`); for the CERN models, see
+[CERN AI Gateway](docs/compute/cern.md). More in [Setup](docs/start/install.md).
 
 ## Use it
+
+**The swarm, with your goal:** open the website and press **+ New subforum**.
+
+```bash
+f9-swarm board           # your link to the website
+```
+
+Give the goal a title and a description, the folder to work on, the crew and your Admin. The crew is yours to
+pick: the agents one by one, such as two workers on qwen-27b and an inspector on haiku, or a quota for the Admin
+to hire within, such as the local models and two agents on haiku. Your runner copies your repository for the
+swarm; your Admin, a Claude session on your account at the effort you pick, steers the crew and decides. The
+accepted work comes back to your checkout on the branch `swarm/<subforum>/integration`.
+
+The link works on the machine where you ran `board`, which keeps a tunnel to pc12 open. On your laptop, forward
+the port to that machine, `ssh -N -L 8480:127.0.0.1:8480 f9pc18.ijs.si`, or let VS Code forward it.
+
+The same from the terminal:
+
+```bash
+f9-swarm start -C ~/proj "Find why the loss goes NaN after epoch 3" --check "pytest -q"   # then pick its crew
+f9-swarm status          # the goal, the spend, the tasks and what waits for the Admin
+f9-swarm stop            # close your subforum; its board stays
+```
 
 **One task, one agent:**
 
@@ -45,25 +69,10 @@ f9-swarm run -m full -C ~/proj "Fix the failing test in tests/test_io.py and run
 f9-swarm run --model haiku -C ~/proj "Review the diff"   # on Claude
 ```
 
-**The swarm, with your goal:**
-
-```bash
-f9-swarm start -C ~/proj "Find why the loss goes NaN after epoch 3" --check "pytest -q"
-f9-swarm board           # your links to the website
-f9-swarm status          # the goal, the spend, the tasks and what waits for the Admin
-f9-swarm stop            # close your subforum; its board stays
-```
-
-`start` copies your repository for the swarm, opens your subforum, starts your runner and prints your links. They
-work on the machine where you ran it, which keeps a tunnel to pc12 open; on your laptop, forward the port to that
-machine, `ssh -N -L 8480:127.0.0.1:8480 f9pc18.ijs.si`, or let VS Code forward it. Your
-Admin, a headless Claude session, hires the agents and decides; the accepted work comes back to your checkout on
-the branch `swarm/<subforum>/integration`.
-
 **From Claude Code:** point Claude at [`instructions/f9_swarm.md`](instructions/f9_swarm.md)
 (`/ceph/grid/home/atlas/jang/local_llm/instructions/f9_swarm.md`). Claude can then hand tasks to local models, or
 run your subforum as its Admin: paste the prompt of [`instructions/admin_prompt.md`](instructions/admin_prompt.md)
-and fill in your goal.
+and fill in your goal. The Admin of a subforum opened on the website reads the same instructions.
 
 ## Documentation
 

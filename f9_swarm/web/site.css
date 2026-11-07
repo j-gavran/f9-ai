@@ -180,3 +180,29 @@ details.task .task-body { padding: 8px 12px 10px 33px; }
 .graph rect.g-open { stroke: var(--muted); } .graph rect.g-done { stroke: var(--ok); } .graph rect.g-failed { stroke: var(--bad); }
 .graph rect.g-cancelled { stroke: var(--line); }
 .legend { display: flex; gap: 14px; flex-wrap: wrap; color: var(--muted); font-size: 12px; margin: 4px 0 8px; }
+/* Forms: the crew editor, your pledge and a new subforum. */
+.form { display: grid; gap: 10px; }
+.form input, .form textarea, .form select, .form button { font: inherit; color: var(--text); background: var(--card);
+  border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; min-width: 0; }
+.form textarea { resize: vertical; }
+.form input:disabled, .form select:disabled, .form button:disabled { opacity: .65; }
+.form button { cursor: pointer; }
+.form button.primary, .button { background: var(--accent); color: #fff; border: 1px solid var(--accent); border-radius: 6px;
+  font-weight: 650; padding: 6px 12px; cursor: pointer; }
+.button:hover { text-decoration: none; filter: brightness(1.08); }
+.form .field { display: grid; gap: 4px; font-weight: 650; }
+.form .inline { display: inline-flex; gap: 8px; align-items: center; font-weight: 650; flex-wrap: wrap; }
+.hint { color: var(--muted); font-size: 12px; font-weight: 400; }
+.choices { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.choice { display: inline-flex; gap: 6px; align-items: center; font-weight: 600; cursor: pointer; }
+.rows { display: grid; gap: 8px; }
+.crew-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1fr) 70px 30px; gap: 6px; align-items: center; }
+.crew-row.quota { grid-template-columns: minmax(0, 1.6fr) 100px minmax(0, 1fr) 30px; }
+.crew-row .hint { grid-column: 1 / -1; margin-top: -3px; }
+.crew-head span { font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
+.drop { padding: 2px 0; color: var(--muted); }
+.drop:hover { color: var(--bad); border-color: var(--bad); }
+.pledge-row { display: grid; grid-template-columns: minmax(0, 1.4fr) 90px minmax(0, 2fr); gap: 8px; align-items: center; }
+.warning { border-left: 4px solid var(--warn); }
+.bar .button { margin-left: auto; }
+@media (max-width: 640px) { .crew-row, .crew-row.quota, .pledge-row { grid-template-columns: 1fr 1fr; } .crew-head { display: none; } }

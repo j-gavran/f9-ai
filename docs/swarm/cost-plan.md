@@ -24,7 +24,7 @@ Two kinds of growth cause the trouble:
 
 The plan removes both.
 
-The Admin's wakes and the Claude agents are the API bill; the crew's Claude agents are capped per model by the crew file. The first estimate, before any measurement:
+The Admin's wakes and the Claude agents are the API bill; the crew's Claude agents are capped per model by the crew its owner picked, and by the pledges. The first estimate, before any measurement:
 
 | Item | Estimate |
 |---|---|

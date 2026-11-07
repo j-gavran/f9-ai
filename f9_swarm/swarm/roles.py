@@ -1,7 +1,8 @@
 """The roles of a swarm, the models its crew may run on, and the agents the Admin hires.
 
-A role of the config says what its agents do, with which powers and budgets per task. The crew file says which
-models the Admin runs on, and which the Admin may hire agents on. The specialists file holds roles
+A role of the config says what its agents do, with which powers and budgets per task. The crew says which models
+the Admin runs on, and which the Admin may hire agents on: a subforum's owner picks it on its website. The
+specialists file holds roles
 for jobs that recur, each like a role of the config, and the skills file know-how for the agents of given roles.
 The Admin hires the crew for its goal: agents of a role or a specialist on a model, with skills. For a special job
 it makes a role of its own, like one of the config.
@@ -93,7 +94,9 @@ class CrewModel:
 
 @dataclass
 class CrewFile:
-    """The crew file: who decides, and the models the Admin may hire agents on."""
+    """The crew: who decides, and the models the Admin may hire agents on. A subforum's owner picks it on its
+    website; a swarm of your own may take it from the crew file of its config.
+    """
 
     admin: DeskModels | None
     models: list[CrewModel]
