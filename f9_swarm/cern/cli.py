@@ -44,7 +44,9 @@ def main(args: argparse.Namespace, config: Config) -> int:
             return check(settings, config, args.chat)
         if args.vpn_command == "login":
             ends = vpn.login(settings, _print)
-            _print(f"Signed in: the session ends {_when(ends)}.")
+            _print(
+                f"Signed in: the session ends {_when(ends)}. Renew it any time before, the same way, for 12 hours from then."
+            )
             return tunnel_up(settings)
         if args.vpn_command == "up":
             return tunnel_up(settings)
@@ -103,7 +105,8 @@ def status(settings: CernConfig) -> int:
     elif float(session["ends"]) <= time.time():
         _print(f"session  over since {_when(float(session['ends']))}: sign in again with `f9-swarm cern vpn login`")
     else:
-        _print(f"session  ends {_when(float(session['ends']))}")
+        left = int(float(session["ends"]) - time.time()) // 60
+        _print(f"session  ends {_when(float(session['ends']))}, in {left // 60} h {left % 60} min")
     state = vpn.tunnel(settings)
     if state is None:
         _print(f"tunnel   not running on {_host()}: `f9-swarm cern vpn up`")

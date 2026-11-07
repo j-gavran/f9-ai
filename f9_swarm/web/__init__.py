@@ -11,7 +11,8 @@ def page(name: str, **values: str) -> str:
     """
     html = (WEB / name).read_text().replace("{{style}}", (WEB / "site.css").read_text())
     html = html.replace("{{header}}", (WEB / "header.html").read_text())
-    html = html.replace("{{scripts}}", (WEB / "crew.js").read_text() + (WEB / "tables.js").read_text())
+    scripts = "".join((WEB / name).read_text() for name in ("crew.js", "tables.js", "notice.js"))
+    html = html.replace("{{scripts}}", scripts)
     for key, value in values.items():
         html = html.replace("{{" + key + "}}", value)
     return html

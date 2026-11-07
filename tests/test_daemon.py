@@ -14,6 +14,7 @@ import httpx
 import pytest
 from test_crew import ROLES, FakeProcess
 
+from f9_swarm.cern.gateway import CernModel
 from f9_swarm.cli import daemon as cli_daemon
 from f9_swarm.cli import main as cli
 from f9_swarm.compute import hosts
@@ -262,7 +263,7 @@ def test_the_front_page_is_the_main_board_of_every_subforum(swarm, runner, tmp_p
     assert "function hostDetails(" in page.text and 'data-host="${esc(host.name)}"' in page.text  # a pc opens
     inside = httpx.get(f"{url}/f/{first}/").text  # a subforum has the same bar, and its own under it
     assert 'data-view="compute"' in inside and '<nav id="tabs">' in inside and "Areas</a>" in inside
-    assert httpx.get(f"{url}/api/user", params={"token": runner.token}).json() == {"user": ME}
+    assert httpx.get(f"{url}/api/user", params={"token": runner.token}).json() == {"user": ME, "cern": None}
     hosts = httpx.get(f"{url}/api/compute", params={"token": runner.token}).json()
     assert [host["name"] for host in hosts] == ["a", "b"] and all(
         "no runner probed it yet" in host["status"] for host in hosts
@@ -325,7 +326,7 @@ def pledged(tmp_path, agents=1, daily_usd=0.0):
     board = Board_(tmp_path)
     pool = Pool({"claude": object()}, board)
     board.set_pledge(ME, {"claude": agents}, daily_usd)
-    return pool, pool.hello(ME, "pc", {})
+    return pool, pool.hello(ME, "pc", {}, None)
 
 
 def test_the_pool_shares_a_model_fairly_between_subforums(tmp_path):
@@ -364,7 +365,7 @@ def test_a_runner_that_goes_silent_takes_its_processes_with_it(tmp_path):
 
 def test_a_second_runner_of_a_user_takes_over_and_the_first_stops(tmp_path):
     pool, first = pledged(tmp_path)
-    pool.hello(ME, "pc18", {})
+    pool.hello(ME, "pc18", {}, None)
     assert pool.poll(first.token, {}, 0) is None
     assert [runner.host for runner in pool.runners.values()] == ["pc18"] and first.host == "pc"
 
@@ -669,8 +670,8 @@ def test_the_admins_wake_runs_on_its_owners_account_without_a_pledge(tmp_path):
     pool = Pool({"claude": object(), "opus": object()}, board)
     board.set_pledge(ME, {"claude": 1}, 0.0)
     board.set_pledge("bob", {"opus": 2}, 0.0)
-    pool.hello("bob", "pc17", {})
-    runner = pool.hello(ME, "pc18", {})
+    pool.hello("bob", "pc17", {}, None)
+    runner = pool.hello(ME, "pc18", {}, 1800000000.0)
     with pytest.raises(RuntimeError, match="No runner can take"):
         pool.start("a", ME, "t1", "m", [], {}, tmp_path / "log", "opus", True)  # an agent on opus needs a pledge
     assert pool.start("a", ME, "wake", "m", [], {}, tmp_path / "log", "opus", True, own=True) == ME  # the wake not
@@ -707,3 +708,22 @@ def test_an_owner_deletes_a_subforum_of_theirs_and_what_it_spent_stays(swarm, tm
     }
     assert httpx.get(f"{url}/f/{forum}/api/state", params={"token": token}).status_code == 404
     assert httpx.post(f"{url}/f/{forum}/api/delete", params={"token": token}).status_code == 404
+
+
+def test_the_website_warns_you_when_your_cern_session_ends_soon(swarm):
+    daemon, _, url = swarm
+    token = sign_in(daemon)
+    user = lambda: httpx.get(f"{url}/api/user", params={"token": token}).json()  # noqa: E731
+    assert user()["cern"] is None  # no CERN model in its pledge: nothing to warn of
+    daemon.config.models["glm"] = CernModel(
+        name="glm", family="glm", id="glm-x", context=8192, max_tokens=4096, efforts=[], effort=None, request={}
+    )
+    daemon.pool.models = daemon.config.models
+    daemon.board.set_pledge(ME, {"glm": 1}, 0.0)
+    assert user()["cern"] is None  # nor while no runner of theirs runs
+    runner = daemon.pool.hello(ME, "pc18", {}, None)
+    assert user()["cern"] == {"ends": None}  # never signed in: no CERN model from their runner
+    daemon.pool.poll(runner.token, {"ready": {}, "cern_ends": 1800000000.0}, 0)
+    assert user()["cern"] == {"ends": 1800000000.0} and daemon.front(ME)["cern"] == {"ends": 1800000000.0}
+    page = httpx.get(f"{url}/", params={"token": token}).text
+    assert 'id="notice"' in page and "Notice.cern(front.cern)" in page and "const Notice" in page

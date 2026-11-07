@@ -113,6 +113,9 @@ th[data-sort="1"]::after { content: " \25B2"; } th[data-sort="-1"]::after { cont
 .md del { color: var(--muted); }
 .error { color: var(--bad); }
 a.danger { color: var(--bad); }
+.notice { padding: 7px 16px; border-top: 1px solid var(--line); background: var(--faint); color: var(--warn);
+  font-size: 13px; font-weight: 600; text-align: center; }
+.notice code { color: var(--text); }
 .retire { font: inherit; font-size: 12px; padding: 1px 9px; border: 1px solid var(--line); border-radius: 6px;
   background: var(--card); color: var(--bad); cursor: pointer; }
 .retire:hover { border-color: var(--bad); }
