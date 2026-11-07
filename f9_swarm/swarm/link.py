@@ -92,7 +92,8 @@ class DaemonLink:
         self.settings = settings
         self._tunnel = None
         if base is None and not settings.here():
-            self._tunnel = Tunnel(settings.host, ssh_options, settings.port, state_dir, "swarm")
+            # The daemon's own port when it is free here, so that the links of the website stay the same.
+            self._tunnel = Tunnel(settings.host, ssh_options, settings.port, state_dir, "swarm", settings.port)
         self._base = base or (f"http://127.0.0.1:{settings.port}" if settings.here() else None)
         self._lock = threading.Lock()
         self._client = httpx.Client(timeout=settings.timeout)

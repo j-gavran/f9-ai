@@ -23,6 +23,19 @@ def port_open(port: int) -> bool:
         return sock.connect_ex(("127.0.0.1", port)) == 0
 
 
+def local_port(preferred: int | None = None) -> int:
+    """Return `preferred` when it is free on this machine, else another local port that is free right now."""
+    if preferred:
+        with socket.socket() as sock:
+            try:
+                sock.bind(("127.0.0.1", preferred))
+            except OSError:
+                pass
+            else:
+                return preferred
+    return free_port()
+
+
 def free_port() -> int:
     """Return a local port that is free right now."""
     with socket.socket() as sock:
@@ -38,10 +51,19 @@ class Tunnel:
     port are kept in a state file per user and client machine, because home directories are shared.
     """
 
-    def __init__(self, target: str, ssh_options: list[str], remote_port: int, state_dir: Path, name: str) -> None:
+    def __init__(
+        self,
+        target: str,
+        ssh_options: list[str],
+        remote_port: int,
+        state_dir: Path,
+        name: str,
+        preferred_port: int | None = None,
+    ) -> None:
         self.target = target
         self.ssh_options = ssh_options
         self.remote_port = remote_port
+        self.preferred_port = preferred_port  # the local port it takes when free, for links that stay the same
         prefix = f"tunnel-{socket.gethostname().split('.')[0]}-{name}"
         self.state_file = state_dir / f"{prefix}.json"
         self.log_file = state_dir / f"{prefix}.log"
@@ -86,7 +108,7 @@ class Tunnel:
                 if port_open(running[1]):
                     return
                 self.close()  # the ssh process lost its forward
-            port = free_port()
+            port = local_port(self.preferred_port)
             command = [
                 "ssh", "-N", "-L", f"127.0.0.1:{port}:127.0.0.1:{self.remote_port}",
                 *self.ssh_options,

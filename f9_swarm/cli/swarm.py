@@ -11,6 +11,7 @@ import sys
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from f9_swarm.agents.claude import ClaudeModel
 from f9_swarm.cern.gateway import CernModel, ready
@@ -502,13 +503,14 @@ def board(args: argparse.Namespace, config: Config, directory: Path | None) -> i
     """Print the URL of the swarm's website, and how to reach it from another machine."""
     if config.daemon.host:
         token = user_token(config)
-        port = config.daemon.port
-        _print(f"The front page, the main board of every subforum: http://127.0.0.1:{port}/?token={token}")
+        # On the daemon's machine, its own port; elsewhere, your tunnel to it, which stays open for later.
+        base = DaemonLink.of(config).base()
+        _print(f"The front page, the main board of every subforum: {base}/?token={token}")
         if directory is not None:
-            _print(f"Your subforum {directory.name}: http://127.0.0.1:{port}/f/{directory.name}/?token={token}")
-        _print("The links sign you in: keep them to yourself.")
-        if not config.daemon.here():
-            _print(f"From your machine: ssh -N -L {port}:127.0.0.1:{port} {config.daemon.host}, then open a link.")
+            _print(f"Your subforum {directory.name}: {base}/f/{directory.name}/?token={token}")
+        _print("The links sign you in: keep them to yourself. They work on this machine.")
+        port = urlsplit(base).port
+        _print(f"From another machine: ssh -N -L {port}:127.0.0.1:{port} {socket.gethostname()}, then open a link.")
         return 0
     if directory is None:
         raise HubError("No swarm of yours is running. Start one with `f9-swarm start`.")

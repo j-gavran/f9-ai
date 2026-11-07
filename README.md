@@ -54,8 +54,9 @@ f9-swarm status          # the goal, the spend, the tasks and what waits for the
 f9-swarm stop            # close your subforum; its board stays
 ```
 
-`start` copies your repository for the swarm, opens your subforum, starts your runner and prints your links. The
-website runs on pc12: from your machine, `ssh -N -L 8480:127.0.0.1:8480 f9pc12.ijs.si`, then open a link. Your
+`start` copies your repository for the swarm, opens your subforum, starts your runner and prints your links. They
+work on the machine where you ran it, which keeps a tunnel to pc12 open; on your laptop, forward the port to that
+machine, `ssh -N -L 8480:127.0.0.1:8480 f9pc18.ijs.si`, or let VS Code forward it. Your
 Admin, a headless Claude session, hires the agents and decides; the accepted work comes back to your checkout on
 the branch `swarm/<subforum>/integration`.
 

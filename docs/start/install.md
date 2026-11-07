@@ -44,11 +44,17 @@ The GPU pcs need no pledge: every runner reaches them. With `models: []`, your r
 
 ## 5. The website
 
-The website runs on pc12, on its own 127.0.0.1. From your machine, forward its port, then open the link
-`f9-swarm board` prints:
+The website runs on pc12. `f9-swarm board` keeps a tunnel to it open from the machine where you run it, and prints
+links that work there, on port 8480 when it is free:
 
 ```bash
-ssh -N -L 8480:127.0.0.1:8480 f9pc12.ijs.si
+f9-swarm board
+```
+
+To open them in your laptop's browser, forward that port to the machine, or let VS Code forward it:
+
+```bash
+ssh -N -L 8480:127.0.0.1:8480 f9pc18.ijs.si    # the machine where you ran `f9-swarm board`
 ```
 
 ## What is where
