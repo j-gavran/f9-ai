@@ -28,6 +28,7 @@ GONE = -1  # the exit code of a process whose runner left
 LOCAL = "local"  # the readiness of the GPU pcs, for a runner: Kerberos to reach them
 UNLIMITED = 1_000_000
 MAX_PLEDGE = 20  # agents at once a user may pledge on one model
+MIN_CLAUDE = 5  # agents at once in all, on the Claude models, of a pledge of a Claude account
 
 
 def state_to_json(state: HostState) -> dict[str, Any]:
@@ -71,6 +72,11 @@ def check_pledge(models: dict[str, Any], pledge: Any, daily_usd: Any) -> tuple[d
             raise ValueError(f"The pledge of {name} is 0 to {MAX_PLEDGE} agents at once, not {agents}.")
         if agents:
             found[str(name)] = agents
+    claude = sum(count for name, count in found.items() if getattr(models[name], "backend", "") == "claude")
+    if 0 < claude < MIN_CLAUDE:
+        raise ValueError(
+            f"A pledge of your Claude account is at least {MIN_CLAUDE} agents at once in all, not {claude}."
+        )
     try:
         daily = float(daily_usd or 0)
     except (TypeError, ValueError):

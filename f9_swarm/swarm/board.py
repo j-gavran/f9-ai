@@ -35,6 +35,9 @@ MESSAGE_KINDS = ("message", "instruction", "notice")  # an instruction comes fro
 # A message that waits for its answer: a message to one agent, not an answer itself, and not answered yet.
 WAITING = "kind = 'message' AND reply_to IS NULL AND answer IS NULL AND recipient NOT IN ('all', 'admin')"
 EVERYWHERE = "*"  # the meta rows of the whole board, such as its version, under this name of no subforum
+# The tables of a subforum that go with it when it is deleted; its usage and GPU time stay in the books.
+DELETED_TABLES = ("meta", "actors", "posts", "messages", "votes", "tasks", "events", "inbox", "checks", "comments",
+                  "closures")  # fmt: skip
 MAX_TOPICS = 5  # topics of a post or a subforum
 TOPIC_CHARS = 32
 # A post that has topic `?`.
@@ -754,6 +757,21 @@ class Board:
                 (sent, forum, recipient, sender, sent),
             )
         return sent
+
+    def delete_forum(self, forum: str) -> None:
+        """Delete everything of subforum `forum`, but what it spent: that stays in the books of the swarm and of the
+        pledges that paid for it.
+        """
+        if forum in ("", EVERYWHERE):
+            raise BoardError("Only a subforum of a name can be deleted.")
+        with self._write() as db:
+            db.execute(
+                "INSERT INTO posts_fts(posts_fts, rowid, title, body, topics)"
+                " SELECT 'delete', id, title, body, topics FROM posts WHERE forum = ?",
+                (forum,),
+            )
+            for table in DELETED_TABLES:
+                db.execute(f"DELETE FROM {table} WHERE forum = ?", (forum,))  # noqa: S608  the names are ours
 
     def forums(self) -> list[str]:
         """Return the names of every named subforum with a row of settings, in the order they came: not the board's

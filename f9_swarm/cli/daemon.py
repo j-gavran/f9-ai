@@ -108,9 +108,19 @@ def ask_pledge(config: Config, token: str, ask: Callable[[str], str]) -> dict[st
         question = f"Pledge {account} to the swarm? Its agents then work on every user's subforums."
         if not yes(ask, question, had):
             continue
-        for model in offered:
-            default = int(old["models"].get(model["name"], 0))
-            models[model["name"]] = number(ask, f"  {model['name']}, agents at once", default, int(found["max_agents"]))
+        least = int(found["min_claude"]) if backend == "claude" else 0
+        while True:
+            for model in offered:
+                default = int(old["models"].get(model["name"], 0))
+                models[model["name"]] = number(
+                    ask, f"  {model['name']}, agents at once", default, int(found["max_agents"])
+                )
+            given = sum(models[model["name"]] for model in offered)
+            if not 0 < given < least:
+                break
+            _print(
+                f"A pledge of your Claude account is at least {least} agents at once in all, not {given}: give more."
+            )
     daily = DAILY_USD if first else float(old["daily_usd"])
     if any(models.values()):
         daily = dollars(ask, "At most how many dollars a day may it spend? 0 for no cap", daily)
