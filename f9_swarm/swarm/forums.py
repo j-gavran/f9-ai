@@ -22,13 +22,25 @@ if TYPE_CHECKING:
 
 SHARED_DIR = 0o2775  # the group writes too, and what is made inside belongs to the group
 SHARED_FILE = 0o664
+SLUG_CHARS = 24  # of the words of the goal in a subforum's name
+FILLERS = {"a", "an", "and", "as", "at", "by", "for", "from", "in", "into", "of", "on", "or", "so", "that", "the", "to"}
 
 
 def forum_id(user: str, goal: str) -> str:
-    """Return a new name of a subforum: its owner, a slug of the goal and a random suffix."""
-    slug = re.sub(r"[^a-z0-9]+", "-", goal.lower()).strip("-")[:24].strip("-") or "goal"
+    """Return a new name of a subforum: its owner, the first words of its goal, cut at a word and without a filler
+    word at the end, and a random suffix.
+    """
+    words = re.findall(r"[a-z0-9]+", goal.lower())
+    slug: list[str] = []
+    for word in words:
+        if len("-".join([*slug, word])) > SLUG_CHARS:
+            break
+        slug.append(word)
+    while len(slug) > 1 and slug[-1] in FILLERS:
+        slug.pop()
+    name = "-".join(slug) or (words[0][:SLUG_CHARS] if words else "goal")
     owner = re.sub(r"[^a-z0-9]+", "-", user.lower()).strip("-") or "user"
-    return f"{owner}-{slug}-{secrets.token_hex(2)}"
+    return f"{owner}-{name}-{secrets.token_hex(2)}"
 
 
 def share(path: Path) -> None:

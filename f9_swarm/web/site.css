@@ -204,5 +204,20 @@ details.task .task-body { padding: 8px 12px 10px 33px; }
 .drop:hover { color: var(--bad); border-color: var(--bad); }
 .pledge-row { display: grid; grid-template-columns: minmax(0, 1.4fr) 90px minmax(0, 2fr); gap: 8px; align-items: center; }
 .warning { border-left: 4px solid var(--warn); }
-.bar .button { margin-left: auto; }
+.bar-end { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+/* Inside a subforum, a second bar under the swarm's: the subforum, its state and goal, and its tabs. */
+#subbar:empty { display: none; }
+#subbar { background: var(--faint); border-top: 1px solid var(--line); }
+#subbar .bar { padding-top: 6px; padding-bottom: 6px; gap: 6px 14px; }
+.forum-head { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 100%; }
+.forum-head .forum-name { font-weight: 750; color: var(--text); white-space: nowrap; }
+.forum-head .forum-goal { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+#tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+#tabs a { padding: 4px 9px; border-radius: 999px; color: var(--muted); font-weight: 600; }
+#tabs a.on, #tabs a:hover { background: var(--card); color: var(--accent); text-decoration: none; box-shadow: 0 0 0 1px var(--line); }
+.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 8px; }
+.stats div { background: var(--faint); border-radius: 8px; padding: 8px 10px; }
+.stats strong { display: block; font-size: 20px; line-height: 1.2; }
+.stats span { color: var(--muted); font-size: 12px; }
+@media (max-width: 640px) { .stats { grid-template-columns: 1fr 1fr; } }
 @media (max-width: 640px) { .crew-row, .crew-row.quota, .pledge-row { grid-template-columns: 1fr 1fr; } .crew-head { display: none; } }

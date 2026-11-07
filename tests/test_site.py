@@ -70,10 +70,10 @@ def test_the_board_renders_markdown_and_escapes_everything_else(tmp_path):
     assert render(texts, tmp_path) == expected
 
 
-def test_the_board_has_a_page_of_subforums():
+def test_the_board_has_a_page_of_its_areas():
     page = SITE.read_text()
-    assert '<a href="#/forums">Subforums</a>' in page and "forums: viewForums" in page
-    assert "No subforums yet." in page  # and says how the Admin opens one
+    assert '<a href="#/forums">Areas</a>' in page and "forums: viewForums" in page
+    assert "No areas yet." in page  # and says how the Admin opens one
 
 
 def run_page(tmp_path: Path, code: str):
@@ -162,7 +162,8 @@ def test_scrolled_boxes_keep_their_place_when_the_page_redraws(tmp_path):
 
 def test_the_top_bar_shows_the_work_and_the_side_the_logs():
     page = SITE.read_text()
-    bar = page[page.index('<nav id="nav">') : page.index("</nav>")]
+    start = page.index('<nav id="tabs">')  # the subforum's own bar, under the swarm's
+    bar = page[start : page.index("</nav>", start)]
     assert '<a href="#/graph">Graph</a>' in bar and '<a href="#/tasks">Tasks</a>' in bar
     assert "#/log" not in bar and "#/inbox" not in bar and "#/messages" not in bar
     side = page[page.index("function renderSide()") : page.index("async function route()")]
