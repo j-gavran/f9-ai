@@ -1,11 +1,10 @@
-import subprocess
 import time
-from types import SimpleNamespace
 
 import pytest
 
 from f9_swarm.config import load_config
 from f9_swarm.swarm import crew as crew_module
+from f9_swarm.swarm import executor as executor_module
 from f9_swarm.swarm import lifecycle
 from f9_swarm.swarm.admin import AdminDesk
 from f9_swarm.swarm.board import BoardError
@@ -37,8 +36,7 @@ class FakeProcess:
 @pytest.fixture
 def hub(config_file, tmp_path, monkeypatch):
     """Return a hub, not serving, with two workers and a scribe, and a conclusion accepted and one rejected."""
-    fake = SimpleNamespace(Popen=FakeProcess, TimeoutExpired=subprocess.TimeoutExpired, DEVNULL=subprocess.DEVNULL)
-    monkeypatch.setattr(crew_module, "subprocess", fake)
+    monkeypatch.setattr(executor_module, "popen", FakeProcess)
     path = config_file(roles=ROLES, crew=CREW, swarm={"dir": str(tmp_path / "swarms"), "checkpoint_posts": 6})
     config = load_config(path)
     directory = lifecycle.create(config.swarm, "Find the NaN", tmp_path, 5.0, 10.0)
@@ -141,8 +139,7 @@ def test_a_checkpoint_comes_after_enough_posts_and_starts_a_new_epoch(hub):
 
 
 def test_a_subforum_has_a_lead_whose_team_works_on_its_sub_goal_and_rolls_it_up(config_file, tmp_path, monkeypatch):
-    fake = SimpleNamespace(Popen=FakeProcess, TimeoutExpired=subprocess.TimeoutExpired, DEVNULL=subprocess.DEVNULL)
-    monkeypatch.setattr(crew_module, "subprocess", fake)
+    monkeypatch.setattr(executor_module, "popen", FakeProcess)
     monkeypatch.setattr(crew_module, "PLAN_GRACE", 1e9)  # the roll-up follows the work alone
     roles = {**ROLES, "lead": {"kind": "lead", "rank": "lead"}}
     path = config_file(roles=roles, crew=CREW, swarm={"dir": str(tmp_path / "swarms")})

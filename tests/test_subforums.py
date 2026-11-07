@@ -1,6 +1,4 @@
 import json
-import subprocess
-from types import SimpleNamespace
 
 import pytest
 from test_long_runs import CREW, ROLES, FakeProcess
@@ -10,6 +8,7 @@ from test_teamwork import Direct
 from f9_swarm.agents.tools import ToolsConfig
 from f9_swarm.config import load_config
 from f9_swarm.swarm import crew as crew_module
+from f9_swarm.swarm import executor as executor_module
 from f9_swarm.swarm import lifecycle
 from f9_swarm.swarm.board import BoardError
 from f9_swarm.swarm.hub import Hub
@@ -25,8 +24,7 @@ def make_forum(config_file, tmp_path, monkeypatch, roles=None):
     """Return a hub with two workers and a lead, and the roles of `roles` besides, and subforum "loss" open, its
     lead's planning task working.
     """
-    fake = SimpleNamespace(Popen=FakeProcess, TimeoutExpired=subprocess.TimeoutExpired, DEVNULL=subprocess.DEVNULL)
-    monkeypatch.setattr(crew_module, "subprocess", fake)
+    monkeypatch.setattr(executor_module, "popen", FakeProcess)
     roles = {**ROLES, "lead": {"kind": "lead", "rank": "lead"}, **(roles or {})}
     path = config_file(roles=roles, crew=CREW, swarm={"dir": str(tmp_path / "swarms")})
     config = load_config(path)

@@ -2,7 +2,6 @@ import json
 import subprocess
 import threading
 import time
-from types import SimpleNamespace
 from typing import ClassVar
 
 import pytest
@@ -12,7 +11,7 @@ from f9_swarm.compute import hosts
 from f9_swarm.compute.hosts import HostState
 from f9_swarm.config import load_config
 from f9_swarm.swarm import branches, lifecycle, member
-from f9_swarm.swarm import crew as crew_module
+from f9_swarm.swarm import executor as executor_module
 from f9_swarm.swarm.board import Board, BoardError
 from f9_swarm.swarm.client import HubClient
 from f9_swarm.swarm.hub import Hub
@@ -66,8 +65,9 @@ def make_swarm(config_file, tmp_path, monkeypatch, roles, roster, crew=None, **f
     and the skills. The processes of the tasks are fakes.
     """
     FakeProcess.started = []
-    fake = SimpleNamespace(Popen=FakeProcess, TimeoutExpired=subprocess.TimeoutExpired, DEVNULL=subprocess.DEVNULL)
-    monkeypatch.setattr(crew_module, "subprocess", fake)  # only the crew's: git and the rest run for real
+    monkeypatch.setattr(
+        executor_module, "popen", FakeProcess
+    )  # only the agents': git, checks and the rest run for real
     path = config_file(
         roles=roles, crew=crew or {"models": ["local", "claude"]}, swarm={"dir": str(tmp_path / "swarms")}, **files
     )
@@ -115,6 +115,26 @@ def test_a_task_waits_for_the_process_of_its_last_attempt_to_end(swarm):
     end_processes()
     swarm.crew.schedule()
     assert (swarm.board.get_task(task)["status"], swarm.board.get_task(task)["attempts"]) == ("working", 2)
+
+
+def test_a_process_that_ended_is_dealt_with_once_and_forgotten(swarm):
+    task = add_task(swarm, "Find the NaN")
+    swarm.crew.schedule()
+    assert swarm.crew.executor.keys() == [f"t{task}"]
+    FakeProcess.started[-1].code = 1  # it died before it reported
+    swarm.crew.check()
+    assert swarm.crew.executor.keys() == []
+    assert (swarm.board.get_task(task)["status"], swarm.board.get_task(task)["assignee"]) == ("open", None)
+
+
+def test_a_stopping_swarm_stops_its_tasks_and_gives_up_those_that_work(swarm):
+    work = add_task(swarm, "Find the NaN")
+    swarm.crew.schedule()
+    process = FakeProcess.started[-1]
+    swarm.crew.stop_all()
+    assert process.code == -15 and swarm.crew.executor.keys() == []
+    assert swarm.board.get_task(work)["status"] == "failed"  # a stopped swarm tries no task again
+    assert swarm.board.actor(swarm.board.get_task(work)["assignee"])["task"] is None  # its agent is free
 
 
 def test_a_round_ends_when_its_agent_takes_work_and_tasks_leave_a_retired_agent(swarm):

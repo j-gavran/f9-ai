@@ -5,10 +5,12 @@ from pathlib import Path
 
 import pytest
 from conftest import BASE
+from test_long_runs import FakeProcess
 
 from f9_swarm.config import load_config
+from f9_swarm.swarm import executor as executor_module
 from f9_swarm.swarm import lifecycle
-from f9_swarm.swarm.admin import BRIEFING_CHARS, SPECS, AdminTools, briefing
+from f9_swarm.swarm.admin import BRIEFING_CHARS, SPECS, WAKE, AdminTools, briefing
 from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.hub import Hub
 from f9_swarm.swarm.powers import Actor
@@ -239,3 +241,19 @@ def test_the_admin_tools_act_through_the_hub_with_its_powers(running):
     with pytest.raises(HubError, match="Only the Admin and the viewer"):
         worker.get("/api/admin")
     assert tools.call("stop_swarm", json.dumps({"reason": "done"})) == "The swarm stops. Reply with one line."
+
+
+def test_a_wake_that_leaves_no_result_is_an_error_to_try_again(hub, monkeypatch):
+    monkeypatch.setattr(executor_module, "popen", FakeProcess)
+    hub.post(WORKER, {"type": "blocker", "title": "No data"})
+    hub.desk.tick()
+    assert hub.desk.awake  # its process runs
+    hub.desk.tick()
+    assert hub.desk.awake and hub.board.get("last_wake") == ""
+    hub.crew.executor._processes[WAKE].code = 1
+    hub.desk.tick()  # takes it in, and wakes the Admin again for the blocker, within the quota
+    last = json.loads(hub.board.get("last_wake"))
+    assert (last["status"], last["final"]) == ("error", "its process ended with code 1 and left no result")
+    assert hub.board.get("admin_handled") == ""
+    errors = [event["reason"] for event in hub.board.events("swarm") if event["kind"] == "error"]
+    assert "left no result" in errors[0]
