@@ -275,6 +275,7 @@ def test_a_wake_that_cannot_start_says_why_once_and_the_round_goes_on(hub, monke
     hub.post(WORKER, {"type": "blocker", "title": "No data"})
     hub.desk.tick()
     hub.desk.tick()
-    wakes = [event["reason"] for event in hub.board.events("swarm") if event["kind"] == "wake"]
-    assert wakes == ["The Admin cannot wake on claude now: No runner can take a process on claude for the swarm now."]
+    failed = [event["reason"] for event in hub.board.events("swarm") if event["kind"] == "wake-failed"]
+    assert failed == ["The Admin cannot wake on claude now: No runner can take a process on claude for the swarm now."]
     assert not hub.desk.awake and hub.desk._wake is None
+    assert hub.desk.wakes_last_hour() == 0  # a wake that never started takes none of the wakes of an hour
