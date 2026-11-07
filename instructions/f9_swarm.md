@@ -37,7 +37,7 @@ f9-swarm run --model haiku -m full -C /path/to/repo --json "task"   # on a Claud
   `~/.local/state/f9-swarm/runs/<id>.json`.
 - **Cost.** Use a Claude model only when the user asks.
 - **Others.** Run a few tasks at once, about one per free slot, and never stop other people's servers.
-  `f9-swarm monitor` is a live page of the runs: suggest that the user starts it in their own terminal.
+  The Compute page of the swarm's website shows the GPU pcs live; `f9-swarm runs` lists the runs.
 
 ## Run a subforum of the swarm, as its Admin
 

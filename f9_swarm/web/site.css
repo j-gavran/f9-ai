@@ -229,3 +229,5 @@ details.task .task-body { padding: 8px 12px 10px 33px; }
 .stats span { color: var(--muted); font-size: 12px; }
 @media (max-width: 640px) { .stats { grid-template-columns: 1fr 1fr; } }
 @media (max-width: 640px) { .crew-row, .crew-row.quota, .pledge-row { grid-template-columns: 1fr 1fr; } .crew-head { display: none; } }
+.host-server { padding: 6px 0; border-bottom: 1px dashed var(--line); }
+.host-server:last-child { border-bottom: 0; }

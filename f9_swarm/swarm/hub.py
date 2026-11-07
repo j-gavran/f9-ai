@@ -23,6 +23,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from f9_swarm.agents.claude import ClaudeModel
 from f9_swarm.agents.runs import RunStore
+from f9_swarm.agents.transcript import RUN_ID, run_events
 from f9_swarm.compute.hosts import Host, LocalModel, host_report
 from f9_swarm.config import Config, check_effort, config_path, load_config, parse_crew
 from f9_swarm.log import logger, setup_logging
@@ -55,7 +56,6 @@ from f9_swarm.swarm.powers import Actor, Forbidden, PowersConfig
 from f9_swarm.swarm.reputation import Reputation
 from f9_swarm.swarm.roles import NAME, CrewFile, slots, spec_of
 from f9_swarm.web import page
-from f9_swarm.web.monitor import RUN_ID, run_events
 
 LOGO = Path(__file__).resolve().parents[2] / "docs" / "images" / "f9swarm_emblem.png"
 TYPES_OF_RANK = {

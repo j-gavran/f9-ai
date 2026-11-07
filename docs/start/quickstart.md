@@ -24,7 +24,7 @@ f9-swarm run -m full -C ~/my/repo "Fix the failing test in tests/test_io.py and 
 ```
 
 `-m write` lets the agent edit files in the working directory, `-m full` also lets it run commands. Read the
-diff before you trust the report. `f9-swarm runs` lists your runs, and `f9-swarm monitor` shows them live in a
+diff before you trust the report. `f9-swarm runs` lists your runs, and the Compute page of the swarm's website shows the GPU pcs live, in a
 browser. A server stops by itself after ten minutes without use; `f9-swarm server stop pc13` gives the GPU back
 at once.
 

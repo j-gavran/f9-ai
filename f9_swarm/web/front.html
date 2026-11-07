@@ -231,22 +231,63 @@ async function viewNew() {
     </form>`;
 }
 
-// The GPU pcs, as the runners' last probe saw them: their models are everyone's.
+// The GPU pcs, as the runners' last probe saw them: their models are everyone's. A pc opens, on a click, into its
+// GPU with the processes on it, who is logged in, and its model servers with their slots.
+const openHosts = new Set();  // the pcs whose details are open, kept as the page draws them again
+
+function serverState(server) {
+  return server.healthy ? `up, ${server.in_use} of ${server.capacity} slot(s) in use` : server.supervised ? "starting" : "stopped";
+}
+
+function gpuLines(host) {
+  return host.gpus.map((gpu) => {
+    const share = gpu.total_mib ? gpu.used_mib / gpu.total_mib : 0;
+    const load = gpu.utilization === null ? "" : `, ${gpu.utilization} % load`;
+    const power = gpu.power_w === null ? "" : `, ${Math.round(gpu.power_w)} W`;
+    return `<div class="meter ${share > .9 ? "hot" : ""}"><div style="width:${Math.round(100 * share)}%"></div></div>
+      <div class="meta">${esc(gpu.name)}: ${gpu.used_mib} / ${gpu.total_mib} MiB${load}${power}</div>`;
+  }).join("");
+}
+
+function hostDetails(host) {
+  if (host.error) return `<div class="meta">${esc(host.ssh)} &middot; ${esc(host.status)}</div>`;
+  const jobs = host.processes.length
+    ? host.processes.map((job) => `<div class="mono">${esc(job.user)} &middot; pid ${job.pid} &middot; ${job.used_mib} MiB &middot; ${esc(job.name.split("/").pop())}${job.swarm ? " (a server of the swarm)" : ""}</div>`).join("")
+    : '<div class="meta">No process on the GPU.</div>';
+  const servers = host.servers.map((server) => {
+    const slots = (server.slots || []).map((slot, index) => {
+      const prompt = slot.prompt_tokens || 0;
+      const read = (slot.prompt_cached || 0) + (slot.prompt_processed || 0);
+      const bar = slot.processing && prompt && read < prompt ? `<div class="meter"><div style="width:${Math.round(100 * read / prompt)}%"></div></div>` : "";
+      return `<div class="mono">slot ${slot.id}: ${esc(server.slot_activity[index] || "idle")}</div>${bar}`;
+    }).join("");
+    const clients = (server.clients || []).length ? `<div class="meta">connected: ${esc(server.clients.join(", "))}</div>` : "";
+    const missing = (server.missing || []).length ? `<div class="meta error">missing on the pc: ${esc(server.missing.join(", "))}</div>` : "";
+    return `<div class="host-server"><b>${esc(server.name)}</b> <span class="meta">${esc(server.kind)} model, port ${server.port}
+      &middot; ${serverState(server)}${server.usable ? "" : " &middot; no room for another run"}</span>${clients}${slots}${missing}</div>`;
+  }).join("");
+  return `<div class="meta">${esc(host.ssh)} &middot; ${esc(host.status)}</div>
+    <div class="section"><h3>GPU</h3>${gpuLines(host)}${jobs}<div class="meta">logged in: ${esc(host.logged_in.join(", ") || "nobody")}</div>
+      ${host.gpu_error ? `<div class="meta error">${esc(host.gpu_error)}</div>` : ""}</div>
+    ${servers ? `<div class="section"><h3>Model servers</h3>${servers}</div>` : ""}`;
+}
+
 async function viewCompute() {
   const hosts = await api("/api/compute");
   const probed = hosts.filter((host) => !String(host.status).includes("no runner probed it yet"));
   const rows = probed.map((host) => {
-    const gpus = host.gpus.map((gpu) => `<div class="meter ${gpu.used_mib / gpu.total_mib > .9 ? "hot" : ""}"><div style="width:${Math.round(100 * gpu.used_mib / gpu.total_mib)}%"></div></div>
-      <div class="meta">${esc(gpu.name)}: ${gpu.used_mib} / ${gpu.total_mib} MiB${gpu.utilization === null ? "" : `, ${gpu.utilization} % load`}${gpu.power_w === null ? "" : `, ${Math.round(gpu.power_w)} W`}</div>`).join("");
-    const servers = host.servers.map((server) => `<div>${esc(server.name)} <span class="meta">${server.healthy ? `up, ${server.in_use} of ${server.capacity} slot(s) in use` : server.supervised ? "starting" : "stopped"}</span></div>`).join("");
     const state = host.error ? "unreachable" : host.usable ? "usable" : "busy";
-    return `<tr><td><b>${esc(host.name)}</b><div><span class="pill ${host.error ? "bad" : host.usable ? "ok" : "warn"}">${state}</span></div></td>
-      <td style="min-width:240px">${gpus || `<span class="meta">${esc(host.status)}</span>`}</td><td>${servers}</td></tr>`;
+    const gpu = host.gpus[0];
+    const memory = gpu ? `${gpu.used_mib} / ${gpu.total_mib} MiB${gpu.utilization === null ? "" : `, ${gpu.utilization} %`}` : esc(host.status);
+    const servers = host.servers.map((server) => `${esc(server.name)} ${serverState(server)}`).join("; ");
+    return `<details class="task" data-host="${esc(host.name)}"${openHosts.has(host.name) ? " open" : ""}>
+      <summary><span class="tid">${esc(host.name)}</span><span class="pill small ${host.error ? "bad" : host.usable ? "ok" : "warn"}">${state}</span>
+        <span class="what">${servers || "no model server"}</span><span class="side">${memory}</span></summary>
+      <div class="task-body">${hostDetails(host)}</div></details>`;
   }).join("");
   return `<div class="card goal"><div class="label">Compute</div><h2>The GPU pcs</h2>
-    <div class="meta">As the runners saw them at their last probe, once a minute. Their models are everyone's, shared fairly between the subforums.</div></div>
-    ${rows ? `<div class="card"><table><tr><th>PC</th><th>GPU</th><th>Models</th></tr>${rows}</table></div>`
-      : '<div class="card empty">No runner has probed the GPU pcs yet: they show once a runner runs.</div>'}`;
+    <div class="meta">As the runners saw them at their last probe, once a minute. Their models are everyone's, shared fairly between the subforums. Click a pc for its GPU, processes and slots.</div></div>
+    ${rows || '<div class="card empty">No runner has probed the GPU pcs yet: they show once a runner runs.</div>'}`;
 }
 
 // What every subforum spent together: the totals, by subforum, by model, and by whose pledge paid.
@@ -323,6 +364,10 @@ async function refresh(force) {
 
 document.getElementById("logo").src = `/logo.png?token=${encodeURIComponent(token)}`;
 window.addEventListener("hashchange", () => { editing = false; refresh(true); });
+document.addEventListener("toggle", (event) => {
+  const name = event.target.dataset && event.target.dataset.host;
+  if (name) event.target.open ? openHosts.add(name) : openHosts.delete(name);
+}, true);
 const THEMES = {auto: "◐", light: "☀", dark: "☾"};
 function setTheme(theme) {
   if (theme === "auto") delete document.documentElement.dataset.theme;

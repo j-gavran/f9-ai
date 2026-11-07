@@ -197,15 +197,6 @@ How agents reach the [CERN AI Gateway](../compute/cern.md).
 | `wireproxy` | `wireproxy` | the userspace WireGuard client of the tunnel: a command on `PATH`, or a path, relative to the config when relative. The shipped config names the shared build, `../bin/wireproxy` |
 | `request_timeout` | `600` | seconds a request may take |
 
-## `monitor`
-
-| Key | Default | Meaning |
-|---|---|---|
-| `port` | `8765` | a free port is used instead when this one is taken |
-| `runs_refresh` | `3` | seconds between updates of the runs on the page |
-| `hosts_refresh` | `15` | seconds between host probes, shared by every open page |
-| `host_refresh` | `5` | seconds between updates of an open host panel |
-
 ## `daemon`
 
 The swarm's daemon: one swarm for every user, always on. Without `host`, each swarm runs in a hub process of its

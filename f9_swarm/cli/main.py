@@ -27,7 +27,6 @@ from f9_swarm.compute.hosts import Host, HostUnavailable, LocalModel, Server, ch
 from f9_swarm.config import Config, Model, check_effort, config_path, load_config
 from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm.client import HubError
-from f9_swarm.web.monitor import Monitor
 
 EPILOG = """examples:
   f9-swarm run "Summarise what src/foo.py does"               read-only (default mode)
@@ -40,7 +39,6 @@ EPILOG = """examples:
   f9-swarm runs                                                your recent runs
   f9-swarm hosts                                               which GPU hosts are up, free or busy
   f9-swarm check                                               full report: GPU use, who uses it, who is logged in
-  f9-swarm monitor                                             live web page of the hosts and your runs
   f9-swarm server start pc18                                   start the servers of pc18 and print their URLs
   f9-swarm start -C ~/proj "Find why the loss goes NaN"         start a swarm with a goal
   f9-swarm board                                               the URL of the swarm's live website
@@ -100,7 +98,6 @@ def build_parser() -> argparse.ArgumentParser:
         "check", parents=[common], help="report GPU use, its users and the servers of every host"
     )
     check.add_argument("--json", action="store_true", help="print the report as JSON")
-    subcommands.add_parser("monitor", parents=[common], help="serve a live web page of the hosts and your runs")
     server = subcommands.add_parser("server", parents=[common], help="start or stop the model servers of a host")
     server.add_argument("action", choices=["start", "stop"])
     server.add_argument("host", help="a host name from the config")
@@ -289,7 +286,7 @@ def cmd_run(args: argparse.Namespace, config: Config, parser: argparse.ArgumentP
         check_effort(args.effort, [model.name for model in models], config.models, "run")
         if isinstance(models[0], ClaudeModel) and args.resume:
             raise ValueError("A run on a Claude model cannot be resumed, start a new one.")
-        run.client = socket.gethostname()  # with the pid, lets the monitor spot a run whose process died
+        run.client = socket.gethostname()  # with the pid, tells a run whose process died
         run.pid = os.getpid()
         candidates = [find_host(hosts, args.host)] if args.host else hosts
     except ValueError as e:
@@ -345,15 +342,6 @@ def cmd_server(args: argparse.Namespace, config: Config, parser: argparse.Argume
     return 1 if failed else 0
 
 
-def cmd_monitor(args: argparse.Namespace, config: Config, parser: argparse.ArgumentParser) -> int:
-    """Serve the live page of the hosts and your runs until interrupted."""
-    try:
-        Monitor(config.make_hosts(), RunStore(config.state_dir / "runs"), config.monitor).serve()
-    except KeyboardInterrupt:
-        pass  # Ctrl-C is how the monitor is meant to stop
-    return 0
-
-
 def main(argv: list[str] | None = None) -> int:
     """Run `f9-swarm` and return its exit code."""
     parser = build_parser()
@@ -399,8 +387,6 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_run(args, config, parser)
     if args.command == "server":
         return cmd_server(args, config, parser)
-    if args.command == "monitor":
-        return cmd_monitor(args, config, parser)
     if args.command == "runs":
         list_runs(RunStore(config.state_dir / "runs"))
     elif args.command == "hosts":

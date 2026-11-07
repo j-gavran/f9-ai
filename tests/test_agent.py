@@ -28,7 +28,7 @@ from f9_swarm.agents.agent import (
 from f9_swarm.agents.model import Reply, ToolCall
 from f9_swarm.agents.runs import Run, RunStore
 from f9_swarm.agents.tools import Tools
-from f9_swarm.web.monitor import run_events
+from f9_swarm.agents.transcript import run_events
 
 
 class FakeModel:
@@ -238,7 +238,7 @@ def test_a_full_context_hands_off_to_notes_and_goes_on(tmp_path, store):
     resumed = run.messages[2]["content"]
     assert resumed.startswith("Your notes from the earlier part of this task.") and notes in resumed
     assert "You have 9 turns left" in resumed
-    # The transcript keeps what the model no longer sees, in order, and so does the monitor's timeline.
+    # The transcript keeps what the model no longer sees, in order, and so does the timeline of the website.
     assert [message["role"] for message in run.earlier] == ["assistant", "tool", "user"]
     assert "x" * 99 in run.earlier[1]["content"]
     kinds = [event["kind"] for event in run_events(run)]

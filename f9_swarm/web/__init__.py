@@ -1,4 +1,4 @@
-"""The web pages: the monitor of the hosts and runs, the swarm's front page and the website of a subforum's board."""
+"""The web pages: the swarm's front page and the website of a subforum's board."""
 
 from pathlib import Path
 

@@ -66,12 +66,6 @@ Prints a full report per pc: each model server and its slots, each GPU's memory,
 process on the GPU with its user, who is logged in, and whether a run of each model could use the pc.
 `--json` prints the same as JSON.
 
-## `f9-swarm monitor`
-
-Serves a live web page of the GPU pcs and your runs on `127.0.0.1`, and prints its URL. The URL carries a
-secret token, because other users of the machine can reach `127.0.0.1` too. From another machine, forward
-the port with the `ssh -L` command the monitor prints. Stop it with ++ctrl+c++.
-
 ## `f9-swarm server`
 
 Starts or stops the model servers of one pc.
