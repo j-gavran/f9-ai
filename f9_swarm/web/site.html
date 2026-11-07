@@ -674,7 +674,9 @@ async function viewCosts() {
   const tiers = spend.by_tier.map((row) => `<tr><td>${esc(row.tier)}</td><td>$${(row.usd || 0).toFixed(3)}</td><td>${row.input_tokens || 0}</td>
     <td>${row.cached_tokens || 0}</td><td>${row.output_tokens || 0}</td><td>${row.calls}</td></tr>`).join("");
   const models = spend.by_model.map((row) => `<tr><td>${esc(row.model)}</td><td>${esc(row.tier)}</td><td>$${(row.usd || 0).toFixed(3)}</td><td>${row.tokens || 0}</td><td>${row.calls}</td></tr>`).join("");
-  const hosts = spend.by_host.map((row) => `<tr><td>${esc(row.host)}</td><td>${(row.gpu_hours || 0).toFixed(2)}</td><td>${(row.kwh || 0).toFixed(2)}</td></tr>`).join("");
+  // On the swarm of every user, a subforum's GPU time is its tasks' share of their models' servers, by model; on a
+  // swarm of your own, the time of the servers of each pc, with what they drew.
+  const hosts = spend.by_host.map((row) => `<tr><td>${esc(row.host)}</td><td>${(row.gpu_hours || 0).toFixed(2)}</td>${BASE ? "" : `<td>${(row.kwh || 0).toFixed(2)}</td>`}</tr>`).join("");
   return `<div class="card"><h3>Spend of this session</h3>${budgets()}
       <div class="meta">${measures.accepted} conclusion(s) accepted, ${measures.rejected} rejected: ${progress}.
       Waste, on failed or cancelled tasks: $${measures.waste.usd} and ${measures.waste.tokens} tokens.</div></div>
@@ -687,7 +689,8 @@ async function viewCosts() {
     <div class="card"><h3>The heaviest tasks</h3>${heavy ? `<table><tr><th>Task</th><th>Kind</th><th>State</th><th>Title</th><th>Dollars</th><th>Tokens</th></tr>${heavy}</table>` : '<div class="empty">No tasks yet.</div>'}</div>
     <div class="card"><h3>By tier</h3>${tiers ? `<table><tr><th>Tier</th><th>Dollars</th><th>Input</th><th>Cached</th><th>Output</th><th>Calls</th></tr>${tiers}</table>` : '<div class="empty">No calls yet.</div>'}</div>
     <div class="card"><h3>By model</h3>${models ? `<table><tr><th>Model</th><th>Tier</th><th>Dollars</th><th>Tokens</th><th>Calls</th></tr>${models}</table>` : '<div class="empty">No calls yet.</div>'}</div>
-    <div class="card"><h3>GPU time of the swarm's servers</h3>${hosts ? `<table><tr><th>Host</th><th>GPU-hours</th><th>kWh</th></tr>${hosts}</table>` : '<div class="empty">Not metered yet.</div>'}</div>`;
+    <div class="card"><h3>${BASE ? "GPU time of its tasks, by model" : "GPU time of the swarm's servers"}</h3>${hosts ? `<table><tr><th>${BASE ? "Model" : "Host"}</th><th>GPU-hours</th>${BASE ? "" : "<th>kWh</th>"}</tr>${hosts}</table>
+      ${BASE ? '<div class="meta" style="margin-top:6px">A task holds one of its server\'s slots: it takes that share of the GPU\'s time.</div>' : ""}` : '<div class="empty">Not metered yet.</div>'}</div>`;
 }
 
 async function viewSearch(query) {
