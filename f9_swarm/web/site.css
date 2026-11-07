@@ -113,6 +113,9 @@ th[data-sort="1"]::after { content: " \25B2"; } th[data-sort="-1"]::after { cont
 .md del { color: var(--muted); }
 .error { color: var(--bad); }
 a.danger { color: var(--bad); }
+.retire { font: inherit; font-size: 12px; padding: 1px 9px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--card); color: var(--bad); cursor: pointer; }
+.retire:hover { border-color: var(--bad); }
 .mention { font-weight: 650; background: var(--accent-soft); border-radius: 4px; padding: 0 3px; }
 .chip { display: inline-block; padding: 0 8px; border-radius: 999px; font-size: 11px; font-weight: 650; background: var(--faint);
   color: var(--muted); margin-left: 4px; white-space: nowrap; }
@@ -204,7 +207,15 @@ details.task .task-body { padding: 8px 12px 10px 33px; }
 .rows { display: grid; gap: 8px; }
 .crew-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1fr) 70px 30px; gap: 6px; align-items: center; }
 .crew-row.quota { grid-template-columns: minmax(0, 1.6fr) 100px minmax(0, 1fr) 30px; }
-.crew-row .hint { grid-column: 1 / -1; margin-top: -3px; }
+.crew-row .hint, .crew-row .info { grid-column: 1 / -1; margin-top: -3px; }
+.info { color: var(--muted); font-size: 12px; }
+.info > summary { list-style: none; }
+.info > summary::-webkit-details-marker { display: none; }
+.info-tab { display: inline-block; font-size: 11px; font-weight: 700; color: var(--accent); background: var(--accent-soft);
+  border-radius: 6px; padding: 0 7px; margin-right: 2px; }
+.info-tab::before { content: "\25B8  "; }
+.info[open] .info-tab::before { content: "\25BE  "; }
+.info-body { margin: 5px 0 2px; padding: 4px 10px; border-left: 3px solid var(--accent-soft); color: var(--text); font-size: 13px; }
 .crew-head span { font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
 .drop { padding: 2px 0; color: var(--muted); }
 .drop:hover { color: var(--bad); border-color: var(--bad); }

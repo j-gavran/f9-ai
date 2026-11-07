@@ -928,6 +928,34 @@ class Hub:
     def retire(self, actor: Actor, name: str, reason: str) -> None:
         """Retire agent `name`: it stops its task and takes no more. The Admin hires another if the work needs one."""
         self.powers.check(actor, "retire")
+        self._retire(actor.name, name, reason)
+
+    def owner_retire(self, actor: Actor, name: str) -> dict[str, Any]:
+        """Retire agent `name` for the owner of the subforum, from its website: with agents picked one by one, the
+        crew has one fewer of its kind, or the hub would hire it again. Return the crew as `crew_settings` does.
+        """
+        if actor.rank != "user":
+            raise Forbidden("Only the owner of the subforum retires its agents on its website.")
+        found = self.board.actor(name)
+        if found is None or self.reputation.spec(name) is None:
+            raise NotFound(f"No agent {name} of the crew.")
+        if found["status"] == "retired":
+            raise BoardError(f"{name} is retired already.")
+        settings = json.loads(self.board.get("crew") or "null")
+        if settings and settings.get("mode") == "explicit":
+            kind = (found["role"], found["model"], found["effort"] or None)
+            for entry in settings.get("agents") or []:
+                if (entry["role"], entry["model"], entry.get("effort") or None) == kind:
+                    entry["count"] -= 1
+                    break
+            settings["agents"] = [entry for entry in settings.get("agents") or [] if entry["count"] > 0]
+            self.board.set("crew", json.dumps(settings))
+            self.crew.set_crew(crew_of(settings, self.config.models))
+        self._retire(actor.name, name, f"Its owner, {actor.name}, retired it.")
+        return self.crew_settings(actor)
+
+    def _retire(self, by: str, name: str, reason: str) -> None:
+        """Retire agent `name` for `by`: it stops its task and takes no more."""
         found = self.board.actor(name)
         if found is None or self.reputation.spec(name) is None:
             raise NotFound(f"No agent {name} of the crew.")
@@ -936,12 +964,12 @@ class Hub:
         if not reason.strip():
             raise BoardError("Every decision needs a reason.")
         if found["task"] is not None:
-            self.crew.cancel(int(found["task"]), actor.name, f"{name} retires.")
+            self.crew.cancel(int(found["task"]), by, f"{name} retires.")
         self.board.set_status(name, "retired")
-        self.board.log("retire", actor.name, name, reason)
+        self.board.log("retire", by, name, reason)
         for item in self.board.inbox():
             if item["kind"] == "retire" and item["agent"] == name:
-                self.board.resolve(item["id"], f"retired by {actor.name}")
+                self.board.resolve(item["id"], f"retired by {by}")
 
     def promote(
         self, actor: Actor, name: str, reason: str, rank: str | None, model: str | None, effort: str | None = None
@@ -1624,6 +1652,8 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
             return {"promoted": parts[1]}
         if parts == ["crew", "settings"]:
             return hub.set_crew(actor, data)
+        if parts == ["crew", "retire"]:
+            return hub.owner_retire(actor, str(data.get("agent", "")))
         if parts == ["subforums"]:
             task_id = hub.open_subforum(actor, str(data.get("name", "")), str(data.get("goal", "")), data.get("topics"))
             return {"task": task_id}

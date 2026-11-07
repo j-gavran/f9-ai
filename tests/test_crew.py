@@ -15,7 +15,7 @@ from f9_swarm.swarm import branches, lifecycle, member
 from f9_swarm.swarm import executor as executor_module
 from f9_swarm.swarm.board import Board, BoardError
 from f9_swarm.swarm.client import HubClient
-from f9_swarm.swarm.hub import Hub
+from f9_swarm.swarm.hub import Hub, NotFound
 from f9_swarm.swarm.powers import Actor, Forbidden
 
 ROLES = {
@@ -763,3 +763,30 @@ def test_a_task_for_the_dispatcher_plans(staffed):
     kinds = [staffed.board.get_task(task)["kind"] for task in (plan, assigned, work)]
     assert kinds == ["dispatch", "dispatch", "work"]  # the hub counts them as planning: it plans no more meanwhile
     assert {task["id"] for task in staffed.crew.in_flight("dispatch")} == {plan, assigned}
+
+
+def test_the_owner_retires_an_agent_and_the_crew_keeps_one_fewer(config_file, tmp_path, monkeypatch):
+    hub = make_swarm(config_file, tmp_path, monkeypatch, ROLES, {})
+    owner = Actor(getpass.getuser(), "user")
+    hub.set_crew(owner, {"mode": "explicit", "agents": [{"role": "worker", "model": "m", "count": 2}]})
+    first, second = [agent["name"] for agent in hub.crew.agents()]
+    answer = hub.owner_retire(owner, first)
+    assert [agent["name"] for agent in answer["agents"]] == [second]
+    assert answer["settings"]["agents"] == [{"role": "worker", "model": "m", "effort": None, "count": 1}]
+    hub.tick()
+    assert [agent["name"] for agent in hub.crew.agents()] == [second]  # the hub does not hire it again
+    with pytest.raises(BoardError, match="may have 1 agent"):
+        hub.crew.hire("admin", "worker", "m")  # nor does anyone else
+    [event] = [event for event in hub.board.events() if event["kind"] == "retire"]
+    assert (event["actor"], event["reason"]) == (owner.name, f"Its owner, {owner.name}, retired it.")
+    with pytest.raises(Forbidden):
+        hub.owner_retire(Actor("admin", "admin"), second)
+    for name in ("nobody", "admin", owner.name):  # only an agent of the crew retires, not the Admin or a user
+        with pytest.raises(NotFound):
+            hub.owner_retire(owner, name)
+    with pytest.raises(BoardError, match="retired already"):
+        hub.owner_retire(owner, first)
+    assert hub.crew_settings(owner)["settings"]["agents"][0]["count"] == 1  # which leaves the crew as it was
+    hub.set_crew(owner, {"mode": "quota", "models": ["local"], "admin": {"models": ["claude"]}})
+    answer = hub.owner_retire(owner, second)  # with a quota, the agent retires and the quota stays
+    assert answer["agents"] == [] and answer["settings"]["models"] == ["local"]

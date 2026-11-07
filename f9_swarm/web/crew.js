@@ -6,6 +6,7 @@ const CrewEditor = (() => {
   const h = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
   const BACKENDS = [["local", "GPU pcs"], ["claude", "Claude"], ["cern", "CERN AI Gateway"]];
 
+  const opened = new Set();  // the agents' rows whose info is open: still open as the page draws the editor again
   const modelOf = (options, name) => options.models.find((item) => item.name === name);
   const price = (item) => (item && item.price ? item.price[0] : 0);
 
@@ -49,18 +50,24 @@ const CrewEditor = (() => {
     return disabled ? "<span></span>" : `<button type="button" class="drop" data-drop="${index}" title="Remove" aria-label="Remove">&times;</button>`;
   }
 
+  // A row of agents picked one by one, with what the swarm has of its model under it, and an "info" that opens to what
+  // its role does.
   function agentRow(options, agent, index, disabled) {
     const role = options.roles.find((item) => item.name === agent.role) || options.specialists.find((item) => item.name === agent.role);
     const specialist = options.specialists.find((item) => item.name === agent.role);
-    const about = role && role.description ? `${agent.role}: ${role.description.length > 110 ? `${role.description.slice(0, 107)}...` : role.description}` : "";
     const where = supply(options, agent.model);
+    const line = h(where ? `${agent.model}: ${where}` : "");
+    const about = role && role.description
+      ? `<details class="info" data-info="${index}"${opened.has(index) ? " open" : ""}><summary><span class="info-tab">info</span> ${line}</summary>
+        <div class="info-body"><b>${h(agent.role)}</b>: ${h(role.description)}</div></details>`
+      : `<div class="hint">${line}</div>`;
     return `<div class="crew-row" data-kind="agents" data-index="${index}">
       ${roleSelect(options, agent.role, disabled)}
       ${modelSelect(options, agent.model, specialist ? specialist.models : null, false, disabled)}
       ${effortSelect(options, agent.model, agent.effort, "its default", disabled)}
       <input data-field="count" type="number" min="1" max="${options.max_picked}" value="${h(agent.count)}" aria-label="How many"${disabled}>
       ${drop(index, disabled)}
-      <div class="hint">${h([about, where && `${agent.model}: ${where}`].filter(Boolean).join(" · "))}</div>
+      ${about}
     </div>`;
   }
 
@@ -166,6 +173,10 @@ const CrewEditor = (() => {
     }
 
     root.addEventListener("input", (event) => { if (event.target.type === "number") update(event.target, true); });
+    root.addEventListener("toggle", (event) => {
+      const index = event.target.dataset && event.target.dataset.info;
+      if (index !== undefined) event.target.open ? opened.add(Number(index)) : opened.delete(Number(index));
+    }, true);
     root.addEventListener("change", (event) => {
       const target = event.target;
       if (target.name === "crew-mode") {
@@ -189,7 +200,13 @@ const CrewEditor = (() => {
       const target = event.target.closest("button");
       if (!target) return;
       if (target.dataset.drop !== undefined) {
-        state[state.mode === "explicit" ? "agents" : "models"].splice(Number(target.dataset.drop), 1);
+        const dropped = Number(target.dataset.drop);
+        if (state.mode === "explicit") {  // the open infos of the rows after it move up one
+          const kept = [...opened].filter((index) => index !== dropped).map((index) => (index > dropped ? index - 1 : index));
+          opened.clear();
+          kept.forEach((index) => opened.add(index));
+        }
+        state[state.mode === "explicit" ? "agents" : "models"].splice(dropped, 1);
         changed();
         render();
       } else if (target.dataset.add !== undefined) {
