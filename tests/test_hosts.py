@@ -151,6 +151,19 @@ def test_a_server_gives_the_gpu_up_when_the_jobs_of_others_grow_past_the_limit()
     assert remote.crowding([mine], 1, 500) == []
 
 
+def test_a_gpu_that_loads_one_model_is_not_started_on_for_another():
+    big = state(servers={"m": ServerState(), "small": ServerState(supervised=True)})  # small loads, its memory not
+    assert big.rank(MODEL, 1000) is None and big.loading(MODEL) == "small"  # all taken yet: m waits for it
+    assert big.rank(SMALL, 1000) == STARTING  # while the model that loads is there to be used
+    placed = state(servers={"m": ServerState(), "small": ServerState()})
+    assert placed.rank(MODEL, 1000, coming={"small"}) is None  # a run of yours starts small there
+    assert placed.rank(MODEL, 1000, coming={"m"}) == STARTABLE and placed.rank(MODEL, 1000) == STARTABLE
+    up = state(used=2000, servers={"m": ServerState(), "small": ServerState(healthy=True)})
+    assert up.loading(MODEL, {"small"}) is None  # once small is up, its memory shows in the probe: m, which needs
+    assert up.rank(MODEL, 1000, coming={"small"}) is None  # the whole GPU, does not fit next to it
+    assert up.rank(SMALL, 1000) == IDLE
+
+
 def test_a_port_serving_another_model_is_not_usable():
     other = state(servers={"m": ServerState(healthy=True, model="other-model")})
     assert other.rank(MODEL, 1000) is None

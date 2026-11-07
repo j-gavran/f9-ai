@@ -105,6 +105,17 @@ def test_runs_of_another_model_hold_no_slot_of_this_one(placement):
     assert place(config, host_list, store, new_run(6)) == "b"  # small's runs do not count against m
 
 
+def test_a_host_where_a_run_of_yours_starts_another_model_is_not_started_on(placement, monkeypatch):
+    config, host_list, store, _ = placement
+    stopped = HostState(servers={"m": ServerState(), "small": ServerState()}, gpus=[GpuInfo(0, "RTX", 15, 24564, 0)])
+    monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: stopped)
+    assert place(config, host_list, store, new_run(1), "small") == "b"  # its server starts there, and loads slowly
+    only_b = [host for host in host_list if host.name == "b"]
+    with pytest.raises(HostUnavailable, match="b: small loads there"):
+        place(config, only_b, store, new_run(2))  # m would load next to it, on memory the probe saw free
+    assert place(config, host_list, store, new_run(3)) == "a"
+
+
 def test_finished_and_dead_runs_hold_no_slot(placement):
     config, host_list, store, _ = placement
     done = new_run(1)

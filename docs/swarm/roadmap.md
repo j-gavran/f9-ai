@@ -42,6 +42,8 @@ Live swarms then showed where the Admin spent its time, and the swarm took that 
   replaced it with one swarm for every user, in which the subforums share the GPUs fairly.
 - **Every 24 GB pc serves Qwen3.8-27B.** pc12, pc13, pc14, pc16, pc17 and pc18 serve it, for the work, the
   reviews and the staff; pc17 and pc18 served Nanbeige4.3-33B until then. pc10 and pc11 serve Qwen3.5-9B.
+  Since the owner of each subforum picks its crew's models, the 24 GB pcs serve Gemma 4 31B, Gemma 4 26B-A4B
+  and Nanbeige4.3-33B too, one model at a time, for the crews that pick them.
 - **Stateless agents and Admin.** Every task starts a fresh agent instance, and every Admin wake starts a
   fresh Claude session from a fixed-size briefing, so no cost grows with the age of the swarm.
 - **Haiku as single-shot calls.** The hub assembles each case for Haiku itself, so several cases share
