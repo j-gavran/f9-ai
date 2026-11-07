@@ -388,14 +388,14 @@ def proxy_url(settings: CernConfig) -> str:
     return f"http://{PROXY_USER}:{running['password']}@127.0.0.1:{running['port']}"
 
 
-def reachable(settings: CernConfig) -> bool:
-    """Return whether the gateway answers, through the proxy of the section."""
+def reachable(settings: CernConfig, timeout: float = 15.0) -> bool:
+    """Return whether the gateway answers within `timeout` seconds, through the proxy of the section."""
     try:
         proxy = gateway.proxy_url(settings)
     except GatewayError:
         return False
     try:
-        httpx.get(f"{settings.url}/models", proxy=proxy, timeout=15)
+        httpx.get(f"{settings.url}/models", proxy=proxy, timeout=timeout)
     except httpx.HTTPError:
         return False
     return True  # any answer, a refusal without a key too, means the way is open

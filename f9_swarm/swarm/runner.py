@@ -47,6 +47,11 @@ from f9_swarm.swarm.pool import LOCAL, state_to_json
 
 OUTPUT_CHARS = 200_000  # of a check's output, sent back
 READY_SECONDS = 120.0  # how often the runner says again what is ready
+ANSWER_SECONDS = 5.0  # how long the CERN AI Gateway may take to answer the runner's check that the way is open
+NO_ANSWER = (
+    "The CERN AI Gateway does not answer through the eduVPN tunnel, whose session CERN may have dropped: sign in "
+    "again with `f9-swarm cern vpn login`."
+)
 SYNC_SECONDS = 60.0  # how often it brings the branches of your subforums into your checkouts
 BUSY_WAIT = 5.0  # seconds a poll waits while processes run, so their ends are told soon
 
@@ -70,11 +75,17 @@ def readiness(config: Config) -> dict[str, str | None]:
     can. The daemon counts what you pledge of those that are ready.
     """
     found: dict[str, str | None] = {}
+    answer: list[str | None] = []  # whether the gateway answers, asked once for every CERN model
     for name, model in config.models.items():
         if isinstance(model, ClaudeModel):
             found[name] = claude_login(config.claude.command)
         elif isinstance(model, CernModel):
-            found[name] = ready(config.cern, model)
+            why = ready(config.cern, model)
+            if why is None:  # a key and a tunnel: the gateway answers through it unless its session was dropped
+                if not answer:
+                    answer.append(None if vpn.reachable(config.cern, ANSWER_SECONDS) else NO_ANSWER)
+                why = answer[0]
+            found[name] = why
     kerberos = subprocess.run(["klist", "-s"], capture_output=True, check=False).returncode == 0
     found[LOCAL] = None if kerberos else "no Kerberos ticket to reach the GPU pcs: run kinit"
     return found

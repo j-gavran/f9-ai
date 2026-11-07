@@ -781,10 +781,15 @@ def choose_server(
                     continue
                 if host.name == preferred and rank < BUSY:
                     rank = -1
-                candidates.append((rank, index, host, state))
+                # A server to start goes to a pc that is no other model's only one, such as Maya's pc12, when one
+                # has room: else that model would wait there until this server goes idle.
+                confined = rank == STARTABLE and any(
+                    other.hosts == [host.name] for other in host.models if other.name != model.name
+                )
+                candidates.append((rank, confined, index, host, state))
             if not candidates:
                 raise HostUnavailable(f"No host can serve {model.name}. {'; '.join(reasons)}")
-            _, _, host, state = min(candidates, key=lambda candidate: candidate[:2])
+            *_, host, state = min(candidates, key=lambda candidate: candidate[:3])
             run.host = host.name
             run.model = model.name
             store.save(run)  # from here on, the other runs count this one on its server
