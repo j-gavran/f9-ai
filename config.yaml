@@ -27,7 +27,8 @@ ssh:
 # `vram_mib` is the GPU memory its server needs free to start, so two small servers can share a GPU; 0 means the
 # server needs the GPU to itself. `fallbacks` are smaller contexts, each with the memory it needs: a server starts
 # with the largest the free memory holds, and its supervisor tries the next when it runs out of memory loading.
-# The 24 GB pcs serve qwen-27b, gemma-31b, gemma-26b and nanbeige-33b, one at a time, as each takes most of a GPU:
+# The 24 GB pcs serve qwen-27b, gemma-31b, gemma-26b, nanbeige-33b, glm-4.7-flash and nemotron-74b, one at a time,
+# as each takes most of a GPU:
 # a pc serves the model a run asks for, and another once that server has stopped, idle for `idle_timeout`. Each
 # model lists the pcs in another order, so runs of different models starting together load on different pcs, and
 # a pc that loads one model is not started on for another.
@@ -105,6 +106,44 @@ models:
            --temp, "1.0", --top-p, "0.95"]
     template_kwargs: {enable_thinking: true, preserve_thinking: true, tool_call_format: xml}
     effort: null             # its chat template only thinks or not, and template_kwargs turns thinking on
+  glm-4.7-flash:
+    family: glm
+    file: /ceph/grid/home/atlas/jang/local_llm/unsloth/GLM-4.7-Flash-GGUF/GLM-4.7-Flash-UD-Q4_K_XL.gguf
+    port: 8085
+    hosts: [pc14, pc13, pc18, pc16, pc17, pc12]
+    vram_mib: 23800            # measured 23.3 GB with its whole 198k of context in two slots, 180 tok/s
+    fallbacks:
+      - {context: 131072, vram_mib: 21700}
+      - {context: 98304, vram_mib: 20700}
+    # A mixture of 64 experts, 4 of them and a shared one active per token: 3.6B parameters of its 30B, so it is
+    # fast. Its attention caches one compressed latent per layer (MLA), about 30 KB per token at 8 bits, so its
+    # whole context fits next to its 17.5 GB of weights: two slots of 99k, as for qwen-27b. The sampling
+    # is Unsloth's for tool calls; the chat template keeps its thinking across turns (clear_thinking: false).
+    args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
+           --jinja, -ngl, "99", -c, "202752", --parallel, "2", --cache-ram, "16384", -ub, "1024",
+           --cache-type-k, q8_0, --cache-type-v, q8_0,
+           --temp, "0.7", --top-p, "1.0", --min-p, "0.01"]
+    template_kwargs: {enable_thinking: true, clear_thinking: false}
+    effort: null             # its chat template only thinks or not, and template_kwargs turns thinking on
+  nemotron-74b:
+    family: nemotron
+    file: /ceph/grid/home/atlas/jang/local_llm/nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB-GGUF/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB.gguf
+    port: 8086
+    hosts: [pc13, pc14, pc16, pc17, pc18, pc12]
+    vram_mib: 23300            # measured 22.7 GB with 256k of context, 116 tok/s
+    fallbacks:
+      - {context: 131072, vram_mib: 22500}
+      - {context: 65536, vram_mib: 22100}
+    # NVIDIA's 24 GB build of Nemotron 3.5 Bolt: a Mamba-2 and attention hybrid with a mixture of experts, 9B of its
+    # 74B parameters active, its experts at about 2 bits (IQ2_XXS, recovered by distillation), 22.0 GB in all. Its
+    # few attention layers cache the context, its Mamba layers a fixed state. The sampling is NVIDIA's; the chat
+    # template keeps its thinking across turns (truncate_history_thinking: false).
+    args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
+           --jinja, -ngl, "99", -c, "262144", --parallel, "1", --cache-ram, "16384", -ub, "512",
+           --cache-type-k, q8_0, --cache-type-v, q8_0, --flash-attn, "on",
+           --temp, "1.0", --top-p, "0.95"]
+    template_kwargs: {enable_thinking: true, truncate_history_thinking: false}
+    effort: null             # thinking on; its chat template's medium_effort is not used
   qwen-9b:
     family: qwen
     file: /ceph/grid/home/atlas/jang/local_llm/unsloth/Qwen3.5-9B-GGUF/Qwen3.5-9B-IQ4_XS.gguf

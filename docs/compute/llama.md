@@ -20,12 +20,18 @@ on the GPU (`-ngl 99`).
 
 ## Build
 
-On any pc with the CUDA toolkit in `/opt/cuda` (pc18 has it), from the llama.cpp checkout on ceph, into a
-build directory on local disk:
+The build is llama.cpp release **b12189** (November 2026), from its checkout on ceph,
+`/ceph/grid/home/atlas/jang/local_llm/llama.cpp`, at that tag. A new model can need a newer llama.cpp: NVIDIA's
+24 GB build of Nemotron 3.5 Bolt keeps a number of experts for each layer, which the build before, b10455,
+could not read (`key nemotron_h_moe.expert_used_count has wrong type arr but expected type u32`).
+
+To build another release, move the checkout to its tag, then build on any pc with the CUDA toolkit in
+`/opt/cuda` (pc18 has it), into a build directory on local disk:
 
 ```bash
 src=/ceph/grid/home/atlas/jang/local_llm/llama.cpp
-cd /data0/$USER/llama-build
+git -C $src fetch --tags origin && git -C $src checkout b12189    # the release to build
+mkdir -p /data0/$USER/llama-build && cd /data0/$USER/llama-build
 cmake -S $src -B . -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_CUDA_COMPILER=/opt/cuda/bin/nvcc -DGGML_CUDA=ON -DGGML_CUDA_NCCL=OFF \
   -DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_BMI2=ON -DGGML_AVX512=OFF \
@@ -34,7 +40,7 @@ cmake -S $src -B . -G Ninja -DCMAKE_BUILD_TYPE=Release \
 ninja -j 30 llama-server
 ```
 
-It takes about 4.5 minutes on pc18's 32 threads. The binary is static, apart from the CUDA runtime that
+It takes about 3.5 minutes on pc18's 32 threads. The binary is static, apart from the CUDA runtime that
 every pc has in `/opt/cuda`. Check that it holds both architectures:
 
 ```bash
@@ -43,11 +49,18 @@ every pc has in `/opt/cuda`. Check that it holds both architectures:
 
 ## Install
 
+Keep the build before, to go back to, and put the new one in place with a rename: `cp` onto the binary of a
+running server fails with "Text file busy", and a rename leaves that server its binary.
+
 ```bash
-cp bin/llama-server /ceph/grid/home/atlas/jang/local_llm/llama.cpp/portable/llama-server
+dir=/ceph/grid/home/atlas/jang/local_llm/llama.cpp/portable
+cp $dir/llama-server $dir/llama-server.b10455     # the build before, by its release
+cp bin/llama-server $dir/llama-server.new && mv $dir/llama-server.new $dir/llama-server
 ```
 
-`server.binary` in `config.yaml` points there. Check it on one pc of each kind before you rely on it:
+`server.binary` in `config.yaml` points there. A new llama.cpp can change how a chat template, or the tool calls
+in it, is read, so run a small task on every model before you rely on it, each on a pc of its own
+(`f9-swarm run --model NAME --host PC "..."`), and read the memory each takes in `f9-swarm check`. Check it on one pc of each kind before you rely on it:
 
 ```bash
 ssh f9pc10.ijs.si /ceph/grid/home/atlas/jang/local_llm/llama.cpp/portable/llama-server --list-devices
