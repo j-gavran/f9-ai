@@ -1,18 +1,23 @@
 """The sandbox of a task from another user's subforum, which runs as the user whose runner took it.
 
-Its commands see the system, its work and its scratch, but neither the home of that user nor AFS, where the
-private folder with the CERN key and the Claude login are. The runner sets $F9_SWARM_SANDBOX to the folders the
-task may write in besides its working directory and scratch, such as its subforum's folder with the repository;
-without it, a task runs as its owner's, unconfined.
+Its commands see the system, its work and its scratch, but none of what is that user's own: their home, AFS,
+where the private folder with the CERN key is, their Claude login wherever Claude Code keeps it
+($CLAUDE_CONFIG_DIR), and their folders on local disk, such as /data0/USER. The runner sets $F9_SWARM_SANDBOX to
+the folders the task may write in besides its working directory and scratch, such as its subforum's folder with
+the repository, and $F9_SWARM_HIDE to more folders it must not see; without $F9_SWARM_SANDBOX, a task runs as its
+owner's, unconfined.
 """
 
+import getpass
 import json
 import os
 from pathlib import Path
 from typing import Any
 
 SANDBOX_VARIABLE = "F9_SWARM_SANDBOX"  # the folders a sandboxed task may write in, separated by colons
+HIDE_VARIABLE = "F9_SWARM_HIDE"  # more folders a sandboxed task must not see, separated by colons
 HIDDEN = ("/afs",)  # besides the home: where the users' private folders are
+DATA_ROOTS = ("/data0",)  # the local disks of the pcs, with a folder per user
 
 
 def sandbox_dirs() -> list[str] | None:
@@ -24,11 +29,19 @@ def sandbox_dirs() -> list[str] | None:
 
 
 def hidden() -> list[str]:
-    """Return what a sandboxed command does not see: the home, and AFS."""
-    home = str(Path.home())
+    """Return what a sandboxed command does not see: AFS, the home, the Claude login, the user's folders on local
+    disk, and the folders of $F9_SWARM_HIDE, each one that exists and is not inside another already.
+    """
     found = list(HIDDEN)
-    if not any(home == path or home.startswith(f"{path}/") for path in HIDDEN):
-        found.append(home)
+    candidates = [str(Path.home()), os.environ.get("CLAUDE_CONFIG_DIR", "")]
+    candidates += [f"{root}/{getpass.getuser()}" for root in DATA_ROOTS]
+    candidates += os.environ.get(HIDE_VARIABLE, "").split(":")
+    for path in candidates:
+        path = path.rstrip("/")
+        if not path or not Path(path).exists():
+            continue
+        if not any(path == shown or path.startswith(f"{shown}/") for shown in found):
+            found.append(path)
     return found
 
 
@@ -48,18 +61,20 @@ def claude_settings(workdir: Path, writable: list[str]) -> dict[str, Any]:
     which refuses to start unconfined, and its file tools kept out of the home and AFS.
     """
     readable = [str(workdir), *writable]
+    secret = hidden()
     return {
         "sandbox": {
             "enabled": True,
             "failIfUnavailable": True,
             "allowUnsandboxedCommands": False,
             "filesystem": {
-                "denyRead": ["~/", *(f"{path}/" for path in HIDDEN)],
+                "denyRead": ["~/", *(f"{path}/" for path in secret)],
                 "allowRead": readable,
                 "allowWrite": writable,
             },
         },
-        "permissions": {"deny": ["Read(~/**)", *(f"Read(/{path}/**)" for path in HIDDEN)]},
+        # Claude Code itself still reads its login: its tools do not.
+        "permissions": {"deny": ["Read(~/**)", *(f"Read(/{path}/**)" for path in secret)]},
     }
 
 
