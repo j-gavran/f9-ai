@@ -305,7 +305,7 @@ with a line that names it.
 
 ## The crew
 
-A subforum's crew is its owner's to pick, on its website under **Crew**, and **+ New subforum** asks for it. It
+A subforum's crew is its owner's to pick, on its website with its **+ Crew** button, and **+ New subforum** asks for it. It
 is one of two kinds:
 
 - **The agents one by one:** each line a role of the config or a specialist, a model, an effort and how many. The

@@ -76,7 +76,10 @@ aside .card h3 { margin: 0 0 8px; font-size: 13px; }
 .meter { height: 8px; background: var(--faint); border-radius: 999px; overflow: hidden; margin: 4px 0 2px; }
 .meter div { height: 100%; background: linear-gradient(90deg, #3d8bfd, #43e0ff); }
 .meter.hot div { background: linear-gradient(90deg, var(--orange), var(--bad)); }
-.agent { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; border-bottom: 1px dashed var(--line); }
+.agent { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 3px 0; border-bottom: 1px dashed var(--line); }
+.agent > .pill, .side-link > .pill { flex: none; }
+.pill.small { font-size: 11px; padding: 0 7px; }
+.nowrap { white-space: nowrap; }
 .agent:last-child { border-bottom: 0; }
 .flair { font-size: 11px; color: var(--muted); }
 table { width: 100%; border-collapse: collapse; }
@@ -215,7 +218,8 @@ details.task .task-body { padding: 8px 12px 10px 33px; }
 .forum-head { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 100%; }
 .forum-head .forum-name { font-weight: 750; color: var(--text); white-space: nowrap; }
 .forum-head .forum-goal { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.forum-head .button { margin-left: auto; padding: 3px 12px; font-size: 13px; white-space: nowrap; }
+.forum-head .button { padding: 2px 11px; font-size: 13px; white-space: nowrap; flex: none; }
+.button.quiet { background: transparent; color: var(--accent); }
 #tabs { display: flex; gap: 4px; flex-wrap: wrap; }
 #tabs a { padding: 4px 9px; border-radius: 999px; color: var(--muted); font-weight: 600; }
 #tabs a.on, #tabs a:hover { background: var(--card); color: var(--accent); text-decoration: none; box-shadow: 0 0 0 1px var(--line); }

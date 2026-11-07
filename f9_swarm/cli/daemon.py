@@ -19,7 +19,6 @@ from f9_swarm.swarm.runner import readiness, state_file
 
 SCREEN = "f9-swarm"  # the screen session of the daemon on its machine
 START_SECONDS = 60.0  # for the daemon or a runner to start
-DAILY_USD = 5.0  # the cap of a day that a first pledge suggests
 WEBSITE = "click your name at the top of the website (`f9-swarm board` prints your link)"
 
 
@@ -94,7 +93,6 @@ def ask_pledge(config: Config, token: str, ask: Callable[[str], str]) -> dict[st
     link = DaemonLink.of(config)
     found = link.call("GET", "/api/pledge", token, retry=CHECK_SECONDS)
     old = found["pledge"]
-    first = old["updated"] is None
     why = readiness(config)
     models: dict[str, int] = {}
     for backend, account in (("claude", "your Claude account"), ("cern", "your CERN AI Gateway models")):
@@ -121,7 +119,7 @@ def ask_pledge(config: Config, token: str, ask: Callable[[str], str]) -> dict[st
             _print(
                 f"A pledge of your Claude account is at least {least} agents at once in all, not {given}: give more."
             )
-    daily = DAILY_USD if first else float(old["daily_usd"])
+    daily = float(old["daily_usd"])  # none at first: the accounts are subscriptions
     if any(models.values()):
         daily = dollars(ask, "At most how many dollars a day may it spend? 0 for no cap", daily)
     answer = link.call("POST", "/api/pledge", token, {"models": models, "daily_usd": daily})
