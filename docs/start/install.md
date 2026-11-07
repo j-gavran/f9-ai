@@ -24,8 +24,10 @@ The swarm's daemon on pc12 knows you by your user there, and hands you a token. 
 
 ## 3. Claude and CERN, if you want them
 
-- **Claude:** install and log in to Claude Code (the `claude` command). You need it for agents on Claude models,
-  and for a headless Admin, which runs on your Claude login.
+- **Claude:** install Claude Code and log in once: run `claude`, then `/login`. f9-swarm never asks for your
+  Claude credentials: it starts Claude Code as you, and Claude Code uses its own login, in `~/.claude`, or in
+  `$CLAUDE_CONFIG_DIR` when you set it. You need it for agents on Claude models, and for a headless Admin, which
+  runs on your Claude login. Your runner offers your pledged Claude models only while that login is there.
 - **The CERN AI Gateway:** its models need your API key and eduVPN. See [CERN AI Gateway](../compute/cern.md).
 
 ## 4. Your pledge

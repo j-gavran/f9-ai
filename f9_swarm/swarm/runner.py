@@ -33,7 +33,7 @@ from typing import Any
 import yaml
 
 from f9_swarm.agents.claude import ClaudeModel
-from f9_swarm.agents.sandbox import SANDBOX_VARIABLE
+from f9_swarm.agents.sandbox import HIDE_VARIABLE, SANDBOX_VARIABLE
 from f9_swarm.cern.gateway import CernModel, ready
 from f9_swarm.compute.hosts import LocalModel, probe_all
 from f9_swarm.config import Config, config_path, load_config
@@ -84,13 +84,27 @@ def load_pledge(path: Path | None, config: Config) -> Pledge:
     return Pledge(models, daily)
 
 
+def claude_login(command: str) -> str | None:
+    """Return why Claude Code cannot run on your account here, None when it can: its command, and its login, a key
+    in the environment or the credentials of `claude` and /login, where Claude Code keeps them.
+    """
+    if shutil.which(command) is None:
+        return f"no `{command}` command here"
+    if os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"):
+        return None
+    folder = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    if (folder / ".credentials.json").is_file():
+        return None
+    return f"Claude Code is not logged in here ({folder}): run `claude` and /login"
+
+
 def readiness(config: Config, pledge: Pledge) -> dict[str, str | None]:
     """Return why each pledged model, and the GPU pcs (LOCAL), cannot be used from here now; None when they can."""
     found: dict[str, str | None] = {}
     for name in pledge.models:
         model = config.models[name]
         if isinstance(model, ClaudeModel):
-            found[name] = None if shutil.which(config.claude.command) else f"no `{config.claude.command}` command here"
+            found[name] = claude_login(config.claude.command)
         elif isinstance(model, CernModel):
             found[name] = ready(config.cern, model)
     kerberos = subprocess.run(["klist", "-s"], capture_output=True, check=False).returncode == 0
@@ -287,6 +301,7 @@ class Runner:
         env["TMPDIR"] = str(scratch)
         if job.get("owner") != self.user:
             env[SANDBOX_VARIABLE] = str(self.forums / str(job["forum"]))
+            env[HIDE_VARIABLE] = str(self.config.cern.private())  # the private folder, wherever the config puts it
         try:
             self.executor.start(key, str(job["module"]), [str(arg) for arg in job["args"]], env, Path(job["log"]))
         except (OSError, RuntimeError) as e:

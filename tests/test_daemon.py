@@ -63,6 +63,10 @@ def swarm(config_file, tmp_path, monkeypatch, fake_claude):
     monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: HostState(error="no ssh in tests"))
     monkeypatch.setattr(daemon_module, "prepare_shared", lambda: None)
     monkeypatch.setattr(executor_module, "popen", FakeProcess)
+    login = tmp_path / "claude-login"  # a Claude login for the runners' readiness, never the real one
+    login.mkdir()
+    (login / ".credentials.json").write_text("{}")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(login))
     FakeProcess.started = []
     home = Path(tempfile.mkdtemp(prefix="f9d", dir="/tmp"))  # short: a socket's path has at most 107 characters
     (tmp_path / "forums").mkdir()
@@ -202,6 +206,7 @@ def test_the_tasks_of_another_users_subforum_run_sandboxed(swarm, runner, tmp_pa
     hub.add_task(Actor("admin", "admin"), {"title": "Find the NaN", "role": "worker"})
     wait_for(lambda: FakeProcess.started)
     assert FakeProcess.started[-1].env["F9_SWARM_SANDBOX"] == str(daemon.forums / forum)
+    assert FakeProcess.started[-1].env["F9_SWARM_HIDE"] == str(config.cern.private())  # wherever it is
 
 
 def test_a_subforum_that_runs_on_its_owners_runner_waits_for_it(swarm, runner, tmp_path):
@@ -403,3 +408,20 @@ def test_a_tunnel_takes_the_port_it_prefers_when_it_is_free():
         busy = taken.getsockname()[1]
         assert local_port(busy) != busy
     assert local_port(None) > 0
+
+
+def test_claude_is_ready_on_a_runner_only_with_a_login(tmp_path, monkeypatch, fake_claude):
+    from f9_swarm.swarm.runner import claude_login
+
+    command, _ = fake_claude
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
+    assert "no `nope` command here" in str(claude_login("nope"))
+    assert "not logged in here" in str(claude_login(str(command)))
+    (tmp_path / "claude-config").mkdir()
+    (tmp_path / "claude-config" / ".credentials.json").write_text("{}")
+    assert claude_login(str(command)) is None
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "elsewhere"))
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "a key")
+    assert claude_login(str(command)) is None

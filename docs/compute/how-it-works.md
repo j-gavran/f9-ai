@@ -84,5 +84,6 @@ tools run here, on local files               binary and models read from /ceph
   after `search_timeout` seconds. A search of the whole filesystem walks `/afs`, `/cvmfs` and `/ceph` and
   never ends.
 - The bash guard is a speed bump, not a sandbox: `full` mode can do anything your user can. In the swarm, a task
-  from another user's subforum runs its commands in a real sandbox, bubblewrap, which hides your home and AFS.
+  from another user's subforum runs its commands in a real sandbox, bubblewrap, which hides your home, AFS, your
+  Claude login and your folders on local disk.
 - Check the agent's work: read the diff and rerun the tests.

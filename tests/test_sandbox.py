@@ -2,12 +2,14 @@
 that user's home or AFS.
 """
 
+import getpass
 import json
 import shutil
 
 import pytest
 
-from f9_swarm.agents.sandbox import SANDBOX_VARIABLE, bubblewrap, claude_settings, hidden
+from f9_swarm.agents import sandbox
+from f9_swarm.agents.sandbox import HIDE_VARIABLE, SANDBOX_VARIABLE, bubblewrap, claude_settings, hidden
 from f9_swarm.agents.tools import Tools, ToolsConfig
 
 
@@ -17,6 +19,14 @@ def test_a_sandboxed_command_sees_its_work_and_not_the_home(tmp_path, monkeypatc
     home.mkdir()
     (home / "secret").write_text("the key")
     monkeypatch.setenv("HOME", str(home))
+    login = tmp_path / "claude"  # a Claude login outside the home, as $CLAUDE_CONFIG_DIR may put it
+    login.mkdir()
+    (login / ".credentials.json").write_text("the login")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(login))
+    data = tmp_path / "data0"
+    (data / getpass.getuser()).mkdir(parents=True)
+    (data / getpass.getuser() / "notes").write_text("the data")
+    monkeypatch.setattr(sandbox, "DATA_ROOTS", (str(data),))
     work = tmp_path / "work"
     work.mkdir()
     (work / "file").write_text("data\n")
@@ -25,11 +35,13 @@ def test_a_sandboxed_command_sees_its_work_and_not_the_home(tmp_path, monkeypatc
     monkeypatch.setenv(SANDBOX_VARIABLE, str(forum))
     tools = Tools(work, "full", ToolsConfig())
     command = (
-        f"cat file; cat {home}/secret || echo hidden; echo made > {forum}/made; echo mine > new; "
+        f"cat file; cat {home}/secret || echo hidden; cat {login}/.credentials.json || echo no-login; "
+        f"cat {data}/{getpass.getuser()}/notes || echo no-data; echo made > {forum}/made; echo mine > new; "
         f"echo out > {tmp_path}/outside; echo again > {home}/planted"
     )
     out = tools.call("bash", json.dumps({"command": command}))
-    assert "data" in out and "the key" not in out and "hidden" in out
+    assert "data\n" in out and "the key" not in out and "hidden" in out
+    assert "the login" not in out and "no-login" in out and "the data" not in out and "no-data" in out
     assert (forum / "made").read_text() == "made\n" and (work / "new").read_text() == "mine\n"
     assert not (tmp_path / "outside").exists() and not (home / "planted").exists()  # written in its own tmpfs
 
@@ -43,23 +55,38 @@ def test_without_the_variable_a_command_runs_unconfined(tmp_path, monkeypatch):
     assert "mine" in tools.call("bash", json.dumps({"command": f"cat {tmp_path}/home/notes"}))
 
 
-def test_the_sandbox_hides_the_home_and_afs_and_binds_what_it_writes(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", "/afs/f9.ijs.si/home/someone")
-    assert hidden() == ["/afs"]  # a home on AFS goes with AFS
-    monkeypatch.setenv("HOME", "/home/someone")
-    assert hidden() == ["/afs", "/home/someone"]
-    argv = bubblewrap(["bash", "-c", "true"], [str(tmp_path), "/does/not/exist"])
+def test_the_sandbox_hides_what_is_the_users_own_and_binds_what_it_writes(tmp_path, monkeypatch):
+    home, login, private = tmp_path / "home", tmp_path / "claude", tmp_path / "private"
+    data = tmp_path / "data0"
+    for folder in (home, login, private, data / getpass.getuser(), home / ".config"):
+        folder.mkdir(parents=True)
+    monkeypatch.setattr(sandbox, "DATA_ROOTS", (str(data),))
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(login))
+    monkeypatch.setenv(HIDE_VARIABLE, f"{private}:{home}/.config:/does/not/exist")
+    assert hidden() == ["/afs", str(home), str(login), str(data / getpass.getuser()), str(private)]
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR")
+    monkeypatch.delenv(HIDE_VARIABLE)
+    monkeypatch.setenv("HOME", "/afs")  # a home on AFS goes with AFS
+    assert hidden() == ["/afs", str(data / getpass.getuser())]
+    work = tmp_path / "work"
+    work.mkdir()
+    argv = bubblewrap(["bash", "-c", "true"], [str(work), "/does/not/exist"])
     assert argv[:3] == ["bwrap", "--ro-bind", "/"] and argv[-4:] == ["--", "bash", "-c", "true"]
-    assert ["--tmpfs", "/home/someone"] == argv[argv.index("/home/someone") - 1 : argv.index("/home/someone") + 1]
-    assert ["--bind", str(tmp_path), str(tmp_path)] == argv[argv.index("--bind") : argv.index("--bind") + 3]
+    assert argv[argv.index("--bind") : argv.index("--bind") + 3] == ["--bind", str(work), str(work)]
     assert "/does/not/exist" not in argv
 
 
-def test_a_claude_session_is_confined_the_same_way(tmp_path):
+def test_a_claude_session_is_confined_the_same_way(tmp_path, monkeypatch):
+    login = tmp_path / "claude"
+    login.mkdir()
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(login))
+    monkeypatch.setenv("HOME", "/afs")
+    monkeypatch.setattr(sandbox, "DATA_ROOTS", ())
     settings = claude_settings(tmp_path / "work", [str(tmp_path / "forum")])
-    sandbox = settings["sandbox"]
-    assert sandbox["enabled"] and sandbox["failIfUnavailable"] and not sandbox["allowUnsandboxedCommands"]
-    assert sandbox["filesystem"]["denyRead"] == ["~/", "/afs/"]
-    assert sandbox["filesystem"]["allowRead"] == [str(tmp_path / "work"), str(tmp_path / "forum")]
-    assert sandbox["filesystem"]["allowWrite"] == [str(tmp_path / "forum")]
-    assert settings["permissions"]["deny"] == ["Read(~/**)", "Read(//afs/**)"]
+    confined = settings["sandbox"]
+    assert confined["enabled"] and confined["failIfUnavailable"] and not confined["allowUnsandboxedCommands"]
+    assert confined["filesystem"]["denyRead"] == ["~/", "/afs/", f"{login}/"]  # the login, for its tools
+    assert confined["filesystem"]["allowRead"] == [str(tmp_path / "work"), str(tmp_path / "forum")]
+    assert confined["filesystem"]["allowWrite"] == [str(tmp_path / "forum")]
+    assert settings["permissions"]["deny"] == ["Read(~/**)", "Read(//afs/**)", f"Read(/{login}/**)"]
