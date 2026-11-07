@@ -2,7 +2,7 @@
 
 Every user pledges what their account brings, with `f9-swarm login` or on the website: Claude on their login and the
 CERN models on their key and tunnel, each for a number of agents at once, with a cap of dollars a day; their runner
-gives it while it runs. The GPU pcs are everyone's: any runner reaches them, and a local model is free while its
+gives it while it runs. F9 pledges the GPU pcs: any runner reaches them, and a local model is free while its
 servers have a free slot. The pool hands the processes
 of every subforum to the runners, as fairly as it can: a subforum takes a slot that another subforum waits for
 only while it holds fewer of that model than the other does.
@@ -20,6 +20,7 @@ from typing import Any
 from f9_swarm.compute.hosts import GpuInfo, GpuProcess, Host, HostState, LocalModel, ServerState, SlotState
 from f9_swarm.swarm.board import Board
 from f9_swarm.swarm.executor import Executor
+from f9_swarm.swarm.roles import slots
 
 SILENT_SECONDS = 90.0  # a runner that has not polled for this long is gone, and the processes it ran with it
 DEMAND_SECONDS = 30.0  # a subforum refused a model this recently waits for it
@@ -29,6 +30,7 @@ LOCAL = "local"  # the readiness of the GPU pcs, for a runner: Kerberos to reach
 UNLIMITED = 1_000_000
 MAX_PLEDGE = 20  # agents at once a user may pledge on one model
 MIN_CLAUDE = 5  # agents at once in all, on the Claude models, of a pledge of a Claude account
+GPU_OWNER = "F9"  # who pledges the GPU pcs to every subforum: they are the department's
 
 
 def state_to_json(state: HostState) -> dict[str, Any]:
@@ -62,7 +64,7 @@ def check_pledge(models: dict[str, Any], pledge: Any, daily_usd: Any) -> tuple[d
         if model is None:
             raise ValueError(f"The pledge names {name or 'no model'}, which is not a model of the swarm.")
         if isinstance(model, LocalModel):
-            raise ValueError(f"{name} runs on the GPU pcs, which are everyone's: it needs no pledge.")
+            raise ValueError(f"{name} runs on the GPU pcs, which {GPU_OWNER} pledges: it needs no pledge of yours.")
         if isinstance(count, bool) or not isinstance(count, int | str):
             raise ValueError(f"The pledge of {name} is a number of agents, not {count!r}.")
         try:
@@ -180,9 +182,9 @@ class Pool:
         return self.board.pledge_of(user)
 
     def supply(self) -> dict[str, dict[str, Any]]:
-        """Return what the swarm has of each model agents run on, for picking a crew: of a model of the GPU pcs,
-        which are everyone's, whether a runner reaches them now; of a Claude or CERN model, the agents at once its
-        users pledge, who they are, and how many of those agents a runner gives now.
+        """Return what the swarm has of each model agents run on, for picking a crew: of a model of the GPU pcs, which
+        {GPU_OWNER} pledges, the agents its pcs run at once, the pcs, and whether a runner reaches them now; of a Claude or
+        CERN model, the agents at once its users pledge, who they are, and how many of those agents a runner gives now.
         """
         pledges = self.board.pledges()
         with self._lock:
@@ -192,7 +194,10 @@ class Pool:
                 if isinstance(model, LocalModel):
                     if model.kind == "chat":
                         online = any(not runner.ready.get(LOCAL) for runner in runners)
-                        found[name] = {"backend": model.backend, "everyone": True, "online": online}
+                        found[name] = {
+                            "backend": model.backend, "agents": slots(model.args) * len(model.hosts),
+                            "hosts": list(model.hosts), "users": [GPU_OWNER], "online": online,
+                        }  # fmt: skip
                     continue
                 users = sorted(user for user, pledge in pledges.items() if pledge["models"].get(name))
                 found[name] = {

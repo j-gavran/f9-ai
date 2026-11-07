@@ -107,11 +107,12 @@ function viewTopics() {
   return `<div class="card"><h3>Topics of every subforum</h3><div>${items || '<span class="meta">No post has a topic yet.</span>'}</div></div>`;
 }
 
-// What the swarm runs on: the GPU pcs, which are everyone's, and what each user pledges of their Claude account and
+// What the swarm runs on: the GPU pcs, which F9 pledges, and what each user pledges of their Claude account and
 // CERN models, which their runner gives while it runs.
 function viewPledges() {
-  const models = Object.entries(front.supply || {}).map(([name, found]) => found.everyone
-    ? `<tr><td>${esc(name)}</td><td>GPU pcs</td><td colspan="2">everyone's, shared fairly between the subforums</td><td>${found.online ? "reachable" : '<span class="error">no runner reaches them</span>'}</td></tr>`
+  const models = Object.entries(front.supply || {}).map(([name, found]) => found.backend === "local"
+    ? `<tr><td>${esc(name)}</td><td>GPU pcs: ${found.hosts.map(esc).join(", ")}</td><td>${found.agents}</td>
+       <td>${found.users.map(esc).join(", ")}</td><td>${found.online ? "reachable" : '<span class="error">no runner reaches them</span>'}</td></tr>`
     : `<tr><td>${esc(name)}</td><td>${esc(BACKENDS[found.backend] || found.backend)}</td><td>${found.agents || "-"}</td>
        <td>${found.users.map(esc).join(", ") || '<span class="meta">nobody yet</span>'}</td><td>${found.online} online</td></tr>`).join("");
   const users = new Set([...Object.keys(front.pledges || {}), ...front.runners.map((runner) => runner.user)]);
@@ -168,7 +169,7 @@ async function viewPledge() {
   });
   return `<div class="card goal"><div class="label">Your pledge, ${esc(mine.user)}</div><h2>What your accounts give the swarm</h2>
     <div class="meta">Agents on these models work on every user's subforums, as many at once as you say, and what they cost counts against your cap.
-      The GPU pcs are everyone's: they need no pledge.</div></div>
+      F9 pledges the GPU pcs: they need no pledge of yours.</div></div>
     <form class="card form" id="pledge">
       ${group("claude", "Claude", `On your Claude account: Claude Code, signed in on the machine of your runner. At least ${mine.min_claude} agents at once in all, or none.`)}
       ${group("cern", "CERN AI Gateway", 'On your CERN key and eduVPN tunnel, which <span class="mono">f9-swarm cern</span> sets up.')}
@@ -231,7 +232,7 @@ async function viewNew() {
     </form>`;
 }
 
-// The GPU pcs, as the runners' last probe saw them: their models are everyone's. A pc opens, on a click, into its
+// The GPU pcs, as the runners' last probe saw them: F9 pledges their models. A pc opens, on a click, into its
 // GPU with the processes on it, who is logged in, and its model servers with their slots.
 const openHosts = new Set();  // the pcs whose details are open, kept as the page draws them again
 
@@ -286,7 +287,7 @@ async function viewCompute() {
       <div class="task-body">${hostDetails(host)}</div></details>`;
   }).join("");
   return `<div class="card goal"><div class="label">Compute</div><h2>The GPU pcs</h2>
-    <div class="meta">As the runners saw them at their last probe, once a minute. Their models are everyone's, shared fairly between the subforums. Click a pc for its GPU, processes and slots.</div></div>
+    <div class="meta">As the runners saw them at their last probe, once a minute. F9 pledges their models, and the subforums share them fairly. Click a pc for its GPU, processes and slots.</div></div>
     ${rows || '<div class="card empty">No runner has probed the GPU pcs yet: they show once a runner runs.</div>'}`;
 }
 

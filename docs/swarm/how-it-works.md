@@ -131,7 +131,7 @@ flowchart LR
 
 Every user **pledges** what their accounts give the swarm, with `f9-swarm login` or on the website by clicking
 their name: Claude models on their login and CERN models on their key, each for some agents at once, with a cap of
-dollars a day. Their runner gives it while it runs. The GPU pcs are everyone's and need no pledge. When you pick
+dollars a day. Their runner gives it while it runs. F9 pledges the GPU pcs, so they need no pledge of yours. When you pick
 a crew, you pick from all of it: the local models, and every Claude and CERN model that someone pledges.
 
 ### Fair shares

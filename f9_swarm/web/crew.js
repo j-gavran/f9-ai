@@ -10,13 +10,21 @@ const CrewEditor = (() => {
   const modelOf = (options, name) => options.models.find((item) => item.name === name);
   const price = (item) => (item && item.price ? item.price[0] : 0);
 
-  // What the swarm has of model `name`, as its users pledged it; nothing on a swarm of your own, whose accounts are yours.
+  // What the swarm has of model `name`: of a model of the GPU pcs, the agents its pcs run at once, pledged by F9; of
+  // a Claude or CERN model, what its users pledge. Nothing on a swarm of your own, whose accounts are yours.
   function supply(options, name) {
     if (!options.supply) return "";
-    if (name === "local") return "every model of the GPU pcs: they are everyone's, shared fairly between the subforums";
+    const local = Object.values(options.supply).filter((found) => found.backend === "local");
+    if (name === "local") {
+      const pcs = new Set(local.flatMap((found) => found.hosts));
+      return local.length ? `every model of the ${pcs.size} GPU pcs, pledged by ${local[0].users.join(", ")}` : "";
+    }
     const found = options.supply[name];
     if (!found) return "";
-    if (found.everyone) return found.online ? "the GPU pcs: everyone's, shared fairly" : "the GPU pcs: no runner reaches them now";
+    if (found.backend === "local") {
+      const where = `${found.agents} at once on ${found.hosts.length} pc${found.hosts.length === 1 ? "" : "s"}, pledged by ${found.users.join(", ")}`;
+      return found.online ? where : `${where}; no runner reaches them now`;
+    }
     if (!found.agents) return "nobody pledges it yet: agents on it wait for a pledge";
     return `${found.agents} at once pledged by ${found.users.join(", ")}; ${found.online} online now`;
   }
