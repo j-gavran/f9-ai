@@ -34,7 +34,6 @@ from urllib.parse import parse_qs, urlsplit
 import yaml
 
 from f9_swarm.agents.claude import ClaudeModel
-from f9_swarm.cern.gateway import CernModel
 from f9_swarm.compute.hosts import LocalModel, host_report
 from f9_swarm.config import Config, config_path, load_config
 from f9_swarm.log import logger, setup_logging
@@ -298,19 +297,7 @@ class Swarm:
                 "version": version, "refresh": self.config.swarm.refresh,
             }  # fmt: skip
             self._front = cached = (time.time(), version, front)
-        return {**cached[2], "user": user, "cern": self.cern_notice(user)}
-
-    def cern_notice(self, user: str) -> dict[str, Any] | None:
-        """Return what the website tells `user` of their eduVPN session to CERN, while they pledge a CERN model and
-        their runner runs: when the session of their last sign-in ends, None before the first. None otherwise.
-        """
-        pledge = self.board.pledge_of(user)
-        if not any(
-            count and isinstance(self.config.models.get(name), CernModel) for name, count in pledge["models"].items()
-        ):
-            return None
-        runner = next((found for found in self.pool.listing() if found["user"] == user), None)
-        return None if runner is None else {"ends": runner["cern_ends"]}
+        return {**cached[2], "user": user}
 
     def compute(self) -> list[dict[str, Any]]:
         """Return the GPU pcs, as the runners saw them at their latest probe, for the front page."""
@@ -532,8 +519,7 @@ class DaemonHandler(BaseHTTPRequestHandler):
                 self._json(200, swarm.set_pledge(user, data) if method == "POST" else swarm.pledge(user))
                 return
             if parts == ["api", "user"]:
-                user = swarm.user(token)
-                self._json(200, {"user": user, "cern": swarm.cern_notice(user)})
+                self._json(200, {"user": swarm.user(token)})
                 return
             if parts == ["api", "compute"]:
                 swarm.user(token)
