@@ -24,8 +24,9 @@ f9-swarm login
 - **It signs you in.** The swarm's daemon on pc12 knows you by your user there, and hands you a token. It stays in
   your private folder, `~/.config/f9-swarm-private`, which only you can read.
 - **It asks what you pledge**: whether you give the swarm your Claude account, and how many agents at once on each
-  Claude model; the same for your models of the CERN AI Gateway; and how many dollars a day they may spend. Your
-  answers are the defaults the next time.
+  Claude model; the same for your models of the CERN AI Gateway; and how many dollars a day they may spend.
+  Nothing is pledged unless you say so: each answer starts at no and each count at 0, and your answers are the
+  defaults the next time.
 - **It starts your runner**, which gives the swarm your pledge and runs its work, as you, in the background.
 
 Run it once, and again after a reboot of your machine, when your runner is gone.
