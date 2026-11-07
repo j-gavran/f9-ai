@@ -18,11 +18,10 @@ from f9_swarm.swarm.link import DaemonConfig
 from f9_swarm.swarm.powers import PowersConfig
 from f9_swarm.swarm.reputation import ReputationConfig
 from f9_swarm.swarm.roles import CrewFile, CrewModel, DeskModels, Role, Skill, Specialist
-from f9_swarm.web.monitor import MonitorConfig
 
 DEFAULT_PATH = Path(__file__).resolve().parents[1] / "config.yaml"
 TOP_LEVEL_KEYS = {
-    "server", "ssh", "models", "hosts", "agent", "tools", "claude", "cern", "monitor", "swarm", "powers", "reputation",
+    "server", "ssh", "models", "hosts", "agent", "tools", "claude", "cern", "swarm", "powers", "reputation",
     "roles", "crew", "specialists", "skills", "state_dir", "daemon",
 }  # fmt: skip
 CREW_KEYS = {"admin", "models"}
@@ -46,7 +45,6 @@ class Config:
     tools: ToolsConfig
     claude: ClaudeConfig
     cern: CernConfig
-    monitor: MonitorConfig
     swarm: SwarmConfig
     powers: PowersConfig
     reputation: ReputationConfig
@@ -367,7 +365,6 @@ def load_config(path: Path, files: dict[str, Path] | None = None) -> Config:
         tools=_build(ToolsConfig, _mapping(data.get("tools"), "tools"), "tools"),
         claude=_build(ClaudeConfig, _mapping(data.get("claude"), "claude"), "claude"),
         cern=cern,
-        monitor=_build(MonitorConfig, _mapping(data.get("monitor"), "monitor"), "monitor"),
         swarm=swarm,
         powers=_build(PowersConfig, _mapping(data.get("powers"), "powers"), "powers"),
         reputation=_build(ReputationConfig, _mapping(data.get("reputation"), "reputation"), "reputation"),

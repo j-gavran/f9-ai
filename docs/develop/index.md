@@ -59,7 +59,7 @@ The package is `f9_swarm/` at the root of the checkout, one folder per component
 | `f9_swarm/agents/` | one agent: the loop (`agent.py`), its tools (`tools.py`), the client of a local server (`model.py`), runs on Claude models (`claude.py`), run transcripts (`runs.py`) and the sandbox of another user's task (`sandbox.py`) |
 | `f9_swarm/compute/` | the GPU pcs and their model servers (`hosts.py`), the supervisor that runs on the pcs (`remote.py`, standard library only) and the ssh tunnels (`tunnel.py`) |
 | `f9_swarm/swarm/` | the swarm's daemon (`daemon.py`), its pool of runners (`pool.py`) and a user's runner (`runner.py`), the link to the daemon and the sign-in (`link.py`), a user's subforums (`forums.py`), the hub of a subforum (`hub.py`), the board (`board.py`), the crew of agents (`crew.py`), where the work runs (`executor.py`), the process of one task (`member.py`) and of an Admin's wake (`wake.py`), the board tools of an agent (`tools.py`), powers, roles, the hub client and the lifecycle of a swarm of your own |
-| `f9_swarm/web/` | the monitor page (`monitor.py`, `monitor.html`), the swarm's front page (`front.html`) and a subforum's board (`site.html`), with their shared styles (`site.css`) |
+| `f9_swarm/web/` | the swarm's front page (`front.html`) and a subforum's board (`site.html`), with their shared styles (`site.css`) |
 | `instructions/f9_swarm.md` | the instructions for AI assistants |
 | `docs/` | this documentation |
 

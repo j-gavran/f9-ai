@@ -44,6 +44,7 @@ nav = [
       { Model = "api/agents/model.md" },
       { Claude = "api/agents/claude.md" },
       { Runs = "api/agents/runs.md" },
+      { Transcript = "api/agents/transcript.md" },
       { Sandbox = "api/agents/sandbox.md" },
     ] },
     { Compute = [
@@ -76,9 +77,6 @@ nav = [
       { Client = "api/swarm/client.md" },
       { Lifecycle = "api/swarm/lifecycle.md" },
       { Mcp = "api/swarm/mcp.md" },
-    ] },
-    { Web = [
-      { Monitor = "api/web/monitor.md" },
     ] },
     { CLI = [
       { Main = "api/cli/main.md" },

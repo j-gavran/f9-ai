@@ -162,7 +162,7 @@ hosts:
 agent:
   models: [qwen-27b]         # tried without --model, the first with a free slot; Claude ones cost money
   mode: read                 # none, read, write or full
-  max_turns: 40              # model turns per run, the monitor shows progress against it
+  max_turns: 40              # model turns per run
   max_tokens: 32768          # output tokens per model turn
   compact_at: 0.85           # when the context is this full, the model writes handoff notes and goes on
   max_compactions: 3         # notes per run; a context full again after them ends the run with its report
@@ -197,13 +197,6 @@ cern:
   proxy: tunnel              # tunnel: the eduVPN tunnel; "": none, on CERN's network; else the URL of a proxy
   wireproxy: ../bin/wireproxy   # the userspace WireGuard client of the tunnel, github.com/windtf/wireproxy
   request_timeout: 600       # seconds a request may take
-
-# The live web page of `f9-swarm monitor`, served on 127.0.0.1 with a secret token in the URL.
-monitor:
-  port: 8765                 # a free port is used instead when this one is taken
-  runs_refresh: 3            # seconds between updates of the runs on the page
-  hosts_refresh: 15          # seconds between host probes, shared by every open page
-  host_refresh: 5            # seconds between updates of an open host panel
 
 # The swarm's daemon: one swarm for every user, always on, on pc12. Each goal a user brings is a subforum of its one
 # board, with its own Admin, budget and inbox, and the runners of the users run the work. It listens on 127.0.0.1 of

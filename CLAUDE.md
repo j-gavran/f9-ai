@@ -5,8 +5,8 @@ agents that work toward one goal under a Claude Admin: the design is in `docs/sw
 `docs/swarm/cost-plan.md`. `f9-swarm` picks a GPU pc for a model from `config.yaml`, starts its server there on
 demand, reaches it through an ssh tunnel, runs the tools the model calls on the local machine and returns
 the model's final report. A Claude model runs instead as a headless Claude Code session. A server stops by
-itself when idle or when someone else needs the GPU. `check` and `monitor` (a live web page) show the
-hosts and the runs. Other people's assistants use it through `instructions/f9_swarm.md`. Which models
+itself when idle or when someone else needs the GPU. `check` and the Compute page of the swarm's website
+show the hosts, and `runs` the runs. Other people's assistants use it through `instructions/f9_swarm.md`. Which models
 run, and which role each plays, is configuration, not design: nothing in the code may depend on a model.
 
 These guidelines trade speed for caution. For a trivial task, use judgment. Every rule is a
@@ -104,7 +104,7 @@ A strong check lets you work alone. "Make it work" needs constant clarification.
   `AgentConfig`, `ToolsConfig`). `__post_init__` casts and validates the YAML values, and unknown keys
   are an error. A new setting gets a default in the dataclass, a commented line in `config.yaml` and a
   mention in the README. CLI flags are parsed in `cli.py` and override the `agent` section.
-- `monitor.html` is one self-contained page, with no external scripts, fonts or styles. The monitor binds
+- The pages of the website are self-contained, with no external scripts, fonts or styles. The daemon binds
   to 127.0.0.1 and checks the token on every request, because transcripts contain users' code.
 - `remote.py` runs on the GPU pcs with their system `python3`: standard library only, no imports from
   the package. It is also the only code that runs there, so keep it small.

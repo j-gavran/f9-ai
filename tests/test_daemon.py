@@ -259,6 +259,7 @@ def test_the_front_page_is_the_main_board_of_every_subforum(swarm, runner, tmp_p
     page = httpx.get(f"{url}/")
     assert page.status_code == 200 and "{{style}}" not in page.text and "/api/front" in page.text
     assert "{{header}}" not in page.text and 'id="subbar"' in page.text and 'data-view="compute"' in page.text
+    assert "function hostDetails(" in page.text and 'data-host="${esc(host.name)}"' in page.text  # a pc opens
     inside = httpx.get(f"{url}/f/{first}/").text  # a subforum has the same bar, and its own under it
     assert 'data-view="compute"' in inside and '<nav id="tabs">' in inside and "Areas</a>" in inside
     assert httpx.get(f"{url}/api/user", params={"token": runner.token}).json() == {"user": ME}

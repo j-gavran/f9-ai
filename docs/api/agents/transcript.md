@@ -1,5 +1,5 @@
-# Monitor
+# Transcript
 
-::: f9_swarm.web.monitor
+::: f9_swarm.agents.transcript
     options:
         show_root_heading: true
