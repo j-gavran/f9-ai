@@ -25,7 +25,7 @@ f9-swarm login
   your private folder, `~/.config/f9-swarm-private`, which only you can read.
 - **It asks what you pledge**: whether you give the swarm your Claude account, and how many agents at once on each
   Claude model, at least 5 in all; the same for your models of the CERN AI Gateway; and how many dollars a day they
-  may spend.
+  may spend, none by default, as the accounts are subscriptions.
   Nothing is pledged unless you say so: each answer starts at no and each count at 0, and your answers are the
   defaults the next time.
 - **It starts your runner**, which gives the swarm your pledge and runs its work, as you, in the background.

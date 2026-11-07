@@ -121,7 +121,7 @@ subforum run on its owner's runner.
 
 ```mermaid
 flowchart LR
-    ra["Your runner<br/>haiku × 2, $5 a day"] --> pool
+    ra["Your runner<br/>haiku × 5"] --> pool
     rb["A colleague's runner<br/>a CERN model × 2"] --> pool
     gpus["GPU pcs<br/>free slots"] --> pool
     pool{"The pool:<br/>fair shares"} --> s1["Subforum A"]

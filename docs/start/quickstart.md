@@ -52,7 +52,7 @@ f9-swarm board      # your link to the website
 - **Caps:** the dollars of Claude spend and the GPU-hours the subforum may use; at a cap it pauses.
 
 **Open the subforum**: your runner makes its folder, as you, and the subforum's board opens, with your goal
-pinned. The same from the terminal, where you then pick the crew on its website, under **Crew**:
+pinned. The same from the terminal, where you then pick the crew on its website, with its **+ Crew** button:
 
 ```bash
 f9-swarm start -C ~/my/repo "Find why the validation loss goes NaN after epoch 3" --check "pytest -q"

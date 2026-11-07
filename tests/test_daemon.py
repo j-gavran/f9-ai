@@ -433,7 +433,7 @@ def test_login_asks_what_you_pledge_and_starts_your_runner(swarm, capsys, monkey
     assert "You pledge nothing but the GPU pcs" in out and "Your runner started" in out
     answers = iter(["y", "maybe", "y", "30", "3", "5", "7"])  # a Claude pledge is at least five agents in all
     assert cli_daemon.login(config, daemon.config_file, ask) == 0
-    assert asked.count("  claude, agents at once [0]: ") == 5 and asked[-1].endswith("0 for no cap [5]: ")
+    assert asked.count("  claude, agents at once [0]: ") == 5 and asked[-1].endswith("0 for no cap [0]: ")
     assert daemon.board.pledge_of(ME)["models"] == {"claude": 5} and daemon.board.pledge_of(ME)["daily_usd"] == 7.0
     out = capsys.readouterr().out
     assert out.count("Give a number from 0 to 20.") == 3 and "Answer y or n." not in out
@@ -558,7 +558,7 @@ def test_a_subforum_has_no_crew_until_its_owner_picks_one_on_its_website(swarm, 
     page = httpx.get(f"{url}/f/{forum}/").text
     assert "const CrewEditor" in page and "{{scripts}}" not in page and 'href="#/crew"' in page
     assert "const TableSort" in page and "TableSort.apply(" in page  # its tables sort by any column
-    assert 'id="crew-button" href="#/crew" hidden>+ Crew</a>' in page  # shown to its owner
+    assert 'id="crew-button" href="#/crew">Crew</a>' in page and '<a href="#/crew">Crew</a>' not in page  # no tab
     again = Swarm(config, daemon.config_file)  # the crew is on the board: it stays when the daemon starts again
     again.load()
     assert [offer.model for offer in again.hubs[forum].crew.offers()] == ["m", "small", "claude"]

@@ -725,7 +725,7 @@ function renderSide() {
   const crew = Object.values(agents).filter((agent) => !["admin", "user", "viewer"].includes(agent.rank));
   const retired = crew.filter((agent) => agent.status === "retired").length;
   const roster = crew.filter((agent) => agent.status !== "retired").map((agent) =>
-    `<div class="agent"><span>${who(agent.name)} <span class="meta">${agent.score ?? ""}</span></span><span class="pill ${agent.status === "active" ? "ok" : "warn"}">${esc(agent.status)}</span></div>`).join("");
+    `<div class="agent"><span>${who(agent.name)}${agent.score === undefined ? "" : ` <span class="meta nowrap" title="its score">&middot; ${agent.score} pts</span>`}</span><span class="pill small ${agent.status === "active" ? "ok" : "warn"}">${esc(agent.status)}</span></div>`).join("");
   const tasks = Object.entries(state.tasks).map(([name, count]) => `${count} ${esc(name)}`).join(", ") || "none";
   const forums = Object.entries(state.subforums || {}).map(([name, forum]) => `<div class="agent"><span><a href="#/f/${encodeURIComponent(name)}">f/${esc(name)}</a>
     <span class="meta">${who(forum.lead)}</span></span><span class="pill ${forum.state === "closed" ? "ok" : "warn"}">${esc(forum.state)}</span></div>`).join("");
@@ -781,7 +781,10 @@ async function refresh(force) {
     status.textContent = state.status;
     status.className = `pill ${state.status === "running" ? "ok" : state.status === "paused" ? "warn" : "bad"}`;
     document.getElementById("forum-name").textContent = BASE ? `f/${state.swarm}` : state.swarm;
-    document.getElementById("crew-button").hidden = !(me && me.rank === "user");  // its owner picks the crew
+    const owner = me && me.rank === "user";  // its owner picks the crew; the others read it
+    const crewButton = document.getElementById("crew-button");
+    crewButton.textContent = owner ? "+ Crew" : "Crew";
+    crewButton.classList.toggle("quiet", !owner);
     const goal = state.goal ? plain(state.goal.title) : "";
     document.getElementById("forum-goal").textContent = [state.owner ? `${state.owner}'s` : "", goal].filter(Boolean).join(" · ");
     document.title = `${state.swarm} · F9 Swarm`;
@@ -826,8 +829,8 @@ document.getElementById("logo").src = `/logo.png?token=${encodeURIComponent(toke
 // leads to the front page; a swarm of your own has none.
 document.getElementById("subbar").innerHTML = `<div class="bar">
   <div class="forum-head"><a class="forum-name" id="forum-name" href="#/"></a><span class="pill" id="status">...</span>
-    <span class="meta forum-goal" id="forum-goal"></span><a class="button" id="crew-button" href="#/crew" hidden>+ Crew</a></div>
-  <nav id="tabs"><a href="#/">Board</a><a href="#/forums">Areas</a><a href="#/tasks">Tasks</a><a href="#/graph">Graph</a><a href="#/agents">Agents</a><a href="#/crew">Crew</a><a href="#/leaders">Leaderboard</a>${BASE ? "" : '<a href="#/compute">Compute</a>'}<a href="#/costs">Costs</a></nav>
+    <a class="button quiet" id="crew-button" href="#/crew">Crew</a><span class="meta forum-goal" id="forum-goal"></span></div>
+  <nav id="tabs"><a href="#/">Board</a><a href="#/forums">Areas</a><a href="#/tasks">Tasks</a><a href="#/graph">Graph</a><a href="#/agents">Agents</a><a href="#/leaders">Leaderboard</a>${BASE ? "" : '<a href="#/compute">Compute</a>'}<a href="#/costs">Costs</a></nav>
   <form class="search" id="search"><input id="query" type="search" placeholder="Search this subforum"></form></div>`;
 if (BASE) {
   for (const link of document.querySelectorAll("#nav a, #who, #new, #brand")) {

@@ -43,7 +43,7 @@ crew. Then:
 
 To adjust it:
 
-- **The crew:** pick it on the subforum's website, under Crew: the agents one by one, or a quota of models for
+- **The crew:** pick it on the subforum's website, with its + Crew button: the agents one by one, or a quota of models for
   the Admin to hire within. With local models alone, the crew costs no Claude money; with Claude models alone, it
   needs no GPU.
 - **Your own specialists or skills:** name the files in the prompt, such as "Use my specialists file
