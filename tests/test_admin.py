@@ -265,3 +265,16 @@ def test_a_wake_waits_for_the_machine_of_the_swarms_owner(hub, monkeypatch):
     hub.desk.tick()
     assert not hub.desk.awake and hub.board.get("last_wake") == ""
     assert [event["kind"] for event in hub.board.events("swarm")][:1] != ["wake"]
+
+
+def test_a_wake_that_cannot_start_says_why_once_and_the_round_goes_on(hub, monkeypatch):
+    def refused(*args, **kwargs):
+        raise RuntimeError("No runner can take a process on claude for the swarm now.")
+
+    monkeypatch.setattr(hub.crew.executor, "start", refused)
+    hub.post(WORKER, {"type": "blocker", "title": "No data"})
+    hub.desk.tick()
+    hub.desk.tick()
+    wakes = [event["reason"] for event in hub.board.events("swarm") if event["kind"] == "wake"]
+    assert wakes == ["The Admin cannot wake on claude now: No runner can take a process on claude for the swarm now."]
+    assert not hub.desk.awake and hub.desk._wake is None

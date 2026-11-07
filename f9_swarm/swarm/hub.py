@@ -72,6 +72,7 @@ EXCERPT = 400  # characters of a message to the Admin in the item of its inbox
 
 
 OPEN_STATUSES = ("starting", "running", "paused")  # a swarm in one of these has its crew
+DONE_KINDS = ("work", "revise", "review", "decide")  # tasks of the work, which leave the goal open while they run
 CREW_MODES = ("explicit", "quota")  # a crew picked agent by agent, or a quota the Admin hires within
 MAX_PICKED = 20  # agents of one line of a crew picked agent by agent
 
@@ -597,11 +598,17 @@ class Hub:
                 raise BoardError(f"There is no subforum {forum}: open it with its sub-goal first.")
             if forums[forum]["state"] == "closed":
                 raise BoardError(f"Subforum {forum} is closed: its roll-up was accepted.")
+        # A task for a dispatcher plans: the hub counts it as planning, and its agent sees the tasks that wait.
+        role = str(data.get("role", ""))
+        if not role and assignee:
+            role = str((self.board.actor(str(assignee)) or {}).get("role") or "")
+        base = self.crew.base(role) if role else None
         return self.board.add_task(
             actor.name,
             str(data.get("title", "")),
             detail=str(data.get("detail", "")),
             role=str(data.get("role", "")),
+            kind="dispatch" if base is not None and base.kind == "dispatch" else "work",
             priority=_int(data.get("priority", 2), "priority"),
             assignee=str(assignee) if assignee else None,
             parent=None if data.get("parent") is None else _int(data["parent"], "parent"),
@@ -1229,6 +1236,27 @@ class Hub:
             stakes=2,
         )
 
+    def check_done(self) -> None:
+        """Tell the Admin at once, once for each commit of the integration branch, when its check passes there and no
+        work is left, no task at work and no conclusion in review: the goal may be met, and the swarm only idles.
+        """
+        command = command_of(self.board, self.config)
+        if self.board.get("status") != "running" or not command:
+            return
+        base = current_base(self.board)
+        if base is None or self.board.get("done_told") == base or not self.checker.passes(base, command):
+            return
+        for task in self.board.tasks():
+            if task["kind"] in DONE_KINDS and task["status"] in ("open", "assigned", "working", "review"):
+                return
+        self.board.set("done_told", base)
+        self.board.raise_item(
+            "admin", "done",
+            f"The check `{command}` passes on the integration branch, and no work is left. If the goal is met, have "
+            "the final report drafted, sign it off, and stop the subforum; else add the tasks of what is left.",
+            stakes=3,
+        )  # fmt: skip
+
     def set_phase(self, actor: Actor, phase: str, reason: str) -> None:
         """Run the swarm wide, while it explores, or narrow, while it converges and reviews."""
         self.powers.check(actor, "reallocate")
@@ -1276,6 +1304,7 @@ class Hub:
         for name in self.board.expire_statuses():
             self.board.log("unmute", "hub", name, "The mute ran out.")
         self.check_progress()
+        self.check_done()
         self.check_checkpoint()
         self.staff()
         self.crew.check_subforums()

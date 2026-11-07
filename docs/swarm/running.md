@@ -109,7 +109,9 @@ The Admin decides what only it may: which results are established, the prioritie
 subforum closes.
 
 - **headless** (the default): the swarm wakes a fresh Claude session, on your runner and your Claude login, when
-  the inbox needs it. A blocker, a challenged result or a pause wakes it at once; other items wait a little
+  the inbox needs it. It needs no pledge: it is your own use of your account. When the check passes on the
+  integration branch and no work is left, it hears of it at once, to have the final report written and close the
+  subforum. A blocker, a challenged result or a pause wakes it at once; other items wait a little
   (`admin_wait_minutes`), so one wake handles several. Each wake starts from a short briefing and the notes the
   Admin left last time, so a wake costs about the same in the eighth hour as in the first.
 - **manual**: you, or your Claude Code session, are the Admin. `f9-swarm wait` returns when something new waits,
