@@ -34,6 +34,7 @@ OVERRUN = (
     "make your next tool call, or give your final report if you are done."
 )
 ASK_REPORT = "Please give your final report now."
+HAND_IN = "Hand that report in with the {tool} tool now: your work counts only from there, and a review's verdict too."
 WRAP_UP_NOTE = "Only {left} turns remain. Check only what is essential, then give your final report."
 TURN_LIMIT = "Turn limit reached. Do not call any more tools. Give your final report now, including what is unfinished."
 FULL = "Your context is full. Do not call any more tools. Give your final report now, including what is unfinished."
@@ -236,12 +237,14 @@ class Agent:
         self.max_compactions = config.max_compactions
         self.context = 0  # tokens of the transcript at the last turn, 0 when unknown
         self.before_turn = before_turn  # asked before every turn, by the swarm
+        self.written: str | None = None  # a report written as text, kept while the model is asked to hand it in
 
     def execute(self) -> str:
         """Run the loop and return the final report."""
         start = time.monotonic()
         nudges = 0
         overruns = 0
+        handed = False  # asked to hand a report written as text in with the tool
         think = True
         # A resumed run gets max_turns more turns, counted from where it is.
         self.run.max_turns = self.run.turns + self.max_turns
@@ -274,6 +277,7 @@ class Agent:
                 reply = self._ask(self.tools.schemas(), think)
                 think = True
                 if reply.tool_calls:
+                    self.written = None  # at work again, or handing its report in
                     if self._run_tools(reply):
                         self._close()
                         self.run.status = "done"
@@ -298,6 +302,11 @@ class Agent:
                     nudges += 1
                     self._tell(CUT_OFF if cut_off else ASK_REPORT)
                     continue
+                if self._handing() is not None and not handed:  # a report as text, where a tool takes it
+                    handed = True
+                    self.written = reply.content
+                    self._tell(HAND_IN.format(tool=self._handing()))
+                    continue
                 self.run.status = "done"
                 break
             else:
@@ -308,7 +317,8 @@ class Agent:
         except ContextOverflow as e:
             logger.info(f"{e}; asking for a final report")
             self._overflowed()
-        final = str(self.run.messages[-1]["content"])
+        # Still as text after it was asked for the tool: the report it wrote, not what it said to being asked.
+        final = self.written if self.written is not None else str(self.run.messages[-1]["content"])
         self.run.final = final
         self.run.elapsed_s = round(self.run.elapsed_s + time.monotonic() - start, 1)
         self.store.save(self.run)
@@ -371,10 +381,16 @@ class Agent:
         hands the report in, such as a swarm's report tool: then the run closes with one more reply. A model that
         still calls other tools gets its run written out as plain text, with no calls to imitate, and no tools.
         """
+        handed = False
         for _ in range(MAX_REFUSALS):
             reply = self._ask(self.tools.schemas(), think=False)
             if not reply.tool_calls:
-                return reply
+                if self._handing() is None or handed:
+                    return reply
+                handed = True  # a report as text, where a tool takes it: once more, with the tool
+                self.written = reply.content
+                self._tell(HAND_IN.format(tool=self._handing()))
+                continue
             if self._run_tools(reply, only_finishing=True):
                 return self._close()
         logger.info("Asking for the final report with the run written out as text")
@@ -415,8 +431,16 @@ class Agent:
         except ContextOverflow:
             self.run.messages.append({"role": "assistant", "content": OVERFLOWED})
 
+    def _handing(self) -> str | None:
+        """Return the tool that hands the report in, such as a swarm's report tool, or None when the run's last
+        reply is its report.
+        """
+        names = [schema["function"]["name"] for schema in self.tools.schemas()]
+        return next((name for name in names if self.tools.finishes(name)), None)
+
     def _close(self) -> Reply:
         """The report is in, which ends the task: ask for one closing reply, without tools, and no more."""
+        self.written = None
         logger.info("The report is in, asking for the closing reply")
         return self._ask([], think=False)
 
