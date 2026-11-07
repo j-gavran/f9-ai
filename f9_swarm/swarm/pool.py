@@ -46,6 +46,7 @@ def state_from_json(data: dict[str, Any]) -> HostState:
         servers=servers, gpus=[GpuInfo(**gpu) for gpu in data["gpus"]],
         processes=[GpuProcess(**process) for process in data["processes"]], logged_in=list(data["logged_in"]),
         gpu_error=data["gpu_error"], error=data["error"], others_max_mib=int(data["others_max_mib"]),
+        ram_available_mib=data["ram_available_mib"],
     )  # fmt: skip
 
 

@@ -267,7 +267,7 @@ function hostDetails(host) {
       &middot; ${serverState(server)}${server.usable ? "" : " &middot; no room for another run"}</span>${clients}${slots}${missing}</div>`;
   }).join("");
   return `<div class="meta">${esc(host.ssh)} &middot; ${esc(host.status)}</div>
-    <div class="section"><h3>GPU</h3>${gpuLines(host)}${jobs}<div class="meta">logged in: ${esc(host.logged_in.join(", ") || "nobody")}</div>
+    <div class="section"><h3>GPU</h3>${gpuLines(host)}${jobs}<div class="meta">logged in: ${esc(host.logged_in.join(", ") || "nobody")}${host.ram_available_mib == null ? "" : ` &middot; ${Math.round(host.ram_available_mib / 1000)} GB of RAM available`}</div>
       ${host.gpu_error ? `<div class="meta error">${esc(host.gpu_error)}</div>` : ""}</div>
     ${servers ? `<div class="section"><h3>Model servers</h3>${servers}</div>` : ""}`;
 }
