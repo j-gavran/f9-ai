@@ -27,8 +27,8 @@ ssh:
 # `vram_mib` is the GPU memory its server needs free to start, so two small servers can share a GPU; 0 means the
 # server needs the GPU to itself. `fallbacks` are smaller contexts, each with the memory it needs: a server starts
 # with the largest the free memory holds, and its supervisor tries the next when it runs out of memory loading.
-# The 24 GB pcs serve qwen-27b, gemma-31b, gemma-26b, nanbeige-33b, glm-4.7-flash, nemotron-74b and glm-5.3-flash-maya-xs,
-# one at a time, as each takes most of a GPU:
+# The 24 GB pcs serve qwen-27b, gemma-31b, gemma-26b, nanbeige-33b, glm-4.7-flash and nemotron-74b, and pc12 the two
+# glm-5.3-flash of Project Maya too, one at a time, as each takes most of a GPU:
 # a pc serves the model a run asks for, and another once that server has stopped, idle for `idle_timeout`. Each
 # model lists the pcs in another order, so runs of different models starting together load on different pcs, and
 # a pc that loads one model is not started on for another.
@@ -156,10 +156,24 @@ models:
     # the experts that do not fit there in RAM.
     binary: /ceph/grid/home/atlas/jang/local_llm/f9-swarm/f9_swarm/compute/maya-serve.sh
     gpu_process: /ceph/grid/home/atlas/jang/local_llm/maya/project-maya/build/maya
-    args: ["{port}", "{name}"]
+    args: ["{port}", "{name}", maya-maya-xs-iq1_s.json]
     vram_mib: 0                # the GPU to itself: measured 23.6 GB, with 128k of context
     ram_mib: 48000             # it pins the pc's free RAM but 8 GB, so it starts only when 48 GB are free
     template_kwargs: {reasoning_effort: high}  # its template takes low or high; any other effort is its max
+    effort: null
+  glm-5.3-flash-maya-s24:
+    family: glm
+    file: /data0/jang/models/Maya-S24/GLM-5.3-Flash-Maya-S24-IQ2_XXS_S-00001-of-00003.gguf
+    port: 8091
+    hosts: [pc12]
+    # GLM-5.3-Flash in Maya's S24 quant, 94.7 GB, as glm-5.3-flash-maya-xs: closer to the full model than Maya-XS,
+    # but more of it is read from the disk as it goes, so it runs at about half its speed.
+    binary: /ceph/grid/home/atlas/jang/local_llm/f9-swarm/f9_swarm/compute/maya-serve.sh
+    gpu_process: /ceph/grid/home/atlas/jang/local_llm/maya/project-maya/build/maya
+    args: ["{port}", "{name}", maya-maya-s24.json]
+    vram_mib: 0                # the GPU to itself: measured 23.7 GB, with 128k of context
+    ram_mib: 48000
+    template_kwargs: {reasoning_effort: high}
     effort: null
   qwen-9b:
     family: qwen
