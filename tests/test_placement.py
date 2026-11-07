@@ -120,19 +120,23 @@ def test_a_server_to_start_leaves_alone_the_only_pc_of_another_model(config_file
     models = {
         "m": {"family": "f", "file": "/m.gguf", "port": 8080, "hosts": ["a", "b"], "args": []},
         "pinned": {"family": "g", "file": "/p.gguf", "port": 8081, "hosts": ["a"], "args": []},
+        "pinned2": {"family": "g", "file": "/q.gguf", "port": 8082, "hosts": ["a"], "args": []},
     }
     config = load_config(config_file(models=models))
-    stopped = HostState(servers={"m": ServerState(), "pinned": ServerState()}, gpus=[GpuInfo(0, "RTX", 15, 24564, 0)])
+    servers = {"m": ServerState(), "pinned": ServerState(), "pinned2": ServerState()}
+    stopped = HostState(servers=servers, gpus=[GpuInfo(0, "RTX", 15, 24564, 0)])
     monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: stopped)
     monkeypatch.setattr(hosts.Server, "ensure", lambda server, state=None, abort=None: None)
     store = RunStore(config.state_dir / "runs")
     host_list = config.make_hosts()
     assert place(config, host_list, store, new_run(1)) == "b"  # a, its first, is the only pc of pinned
-    up = HostState(
-        servers={"m": idle_with_two_slots(), "pinned": ServerState()}, gpus=[GpuInfo(0, "RTX", 22000, 24564, 0)]
-    )
+    up = HostState(servers={**servers, "m": idle_with_two_slots()}, gpus=[GpuInfo(0, "RTX", 22000, 24564, 0)])
     monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: up)
     assert place(config, host_list, store, new_run(2)) == "a"  # a server that runs there already is still used
+    on_a = {host.name: host for host in host_list}["a"].servers
+    assert on_a["m"].settings()["idle_timeout"] == hosts.YIELD_IDLE  # and gives pinned's only pc up soon when idle
+    usual = config.hosts[0].server.idle_timeout  # while pinned, with no other pc, keeps pinned2's as long as usual
+    assert on_a["pinned"].settings()["idle_timeout"] == usual and on_a["pinned2"].settings()["idle_timeout"] == usual
 
 
 def test_finished_and_dead_runs_hold_no_slot(placement):
