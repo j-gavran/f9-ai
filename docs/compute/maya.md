@@ -2,20 +2,26 @@
 
 GLM-5.3-Flash, by Z.ai under the MIT license, has 321B parameters, 18B of them active for each token: far too many
 for a 24 GB GPU in llama.cpp. [Project Maya](https://github.com/mw00/project-maya) runs it on one 24 GB GPU and the
-pc's RAM. Its Maya-XS quant, 73.4 GB with the experts at about 1.6 bits, keeps the most used experts on the GPU and
-the others in RAM it pins, and reads the few that fit neither from the model's files as it goes. By Maya's own
-measure, its quants keep 97.7 to 99.2% of the FP8 model's accuracy.
+pc's RAM: it keeps the most used experts on the GPU and the others in RAM it pins, and reads the few that fit
+neither from the model's files as it goes. By Maya's own measure, its quants keep 97.7 to 99.2% of the FP8 model's
+accuracy. Two of them are installed:
 
-In the swarm it is `glm-5.3-flash-maya-xs`, a local model like the others, on pc12.
+- **Maya-XS**, 73.4 GB, its experts at about 1.6 bits: the fastest here.
+- **Maya-S24**, 94.7 GB, more bits, made for 24 GB cards: closer to the full model, at about half the speed, since
+  more of it comes from the disk as it goes.
+
+In the swarm they are `glm-5.3-flash-maya-xs` and `glm-5.3-flash-maya-s24`, local models like the others, on pc12,
+one at a time.
 
 ## How the swarm runs it
 
 - **Maya's code on ceph, the weights on pc12.** `/ceph/grid/home/atlas/jang/local_llm/maya/project-maya` holds Maya's code, its compiled engine and its
-  Python environment. The model, its two GGUF files with Maya's pack of them and the vision encoder, is on pc12's
-  own disk, in `/data0/jang/models/Maya-XS-IQ1_S`: the experts that fit in neither the GPU nor the RAM are read from
-  the files as it goes, and over the 1 Gb/s link to ceph that was far too slow (below).
-- **Its own launcher.** Its entry in `config.yaml` starts `f9_swarm/compute/maya-serve.sh PORT NAME` instead of
-  llama-server (`binary`). The launcher writes the pc's own copy of Maya's config into `/tmp/f9-swarm-maya-$USER`,
+  Python environment. The models, their GGUF files with Maya's pack of them, are on pc12's own disk, in
+  `/data0/jang/models/Maya-XS-IQ1_S` and `/data0/jang/models/Maya-S24`: the experts that fit in neither the GPU nor
+  the RAM are read from the files as it goes, and over the 1 Gb/s link to ceph that was far too slow (below).
+- **Its own launcher.** Each entry in `config.yaml` starts `f9_swarm/compute/maya-serve.sh PORT NAME CONFIG`
+  instead of llama-server (`binary`), with Maya's config of its quant, `maya-maya-xs-iq1_s.json` or
+  `maya-maya-s24.json`. The launcher writes the pc's own copy of it into `/tmp/f9-swarm-maya-$USER-NAME`,
   with the log and the slot caches there too, rather than into Maya's folder on ceph, and starts Maya's server,
   which loads the engine. Maya reports the model by the swarm's name, so the probes know its server.
 - **Its engine is the swarm's.** `project-maya/build/maya` is the process on the GPU; `gpu_process` makes it one of
@@ -29,11 +35,14 @@ In the swarm it is `glm-5.3-flash-maya-xs`, a local model like the others, on pc
 
 ## Measured
 
-On pc12, started by the swarm:
+On pc12, started by the swarm, with the read-only bug task of the [model tests](llama.md#install):
 
-- It loads in 78 s, its weights from the local disk; it pins 45.7 GB of RAM and fills the GPU.
-- 33 to 35 tok/s for one agent at a time, warm; Maya's own figure for one 4090 is 16.6.
-- The read-only bug task of the [model tests](llama.md#install): 3 turns, 4 tool calls, 17 s, the bug found.
+| Quant | Load | Warm speed, one agent | Bug task |
+|---|---|---|---|
+| Maya-XS | 76 to 78 s | 33 to 35 tok/s | 3 turns, 17 to 18 s, the bug found |
+| Maya-S24 | 73 to 85 s | 14 to 18 tok/s, from 11 as its expert cache warms | 4 turns, 64 s, the bug found |
+
+Either pins about 46 GB of RAM and fills the GPU. Maya's own figure for Maya-S24 on one 4090 is 16.6 tok/s.
 
 The same Maya run from ceph on pc17 and pc18, its weights on ceph too, took 12 minutes to load and ran at 1 to
 10 tok/s, rising as its expert cache warmed: the experts it reads as it goes came over the pc's 1 Gb/s link. Of
@@ -78,6 +87,21 @@ download.
 
 3. Run a small task on it (`f9-swarm run --model glm-5.3-flash-maya-xs --host pc12 "..."`), then delete
    `/data0/$USER/maya`.
+
+4. Another quant, such as Maya-S24, from Maya's folder on ceph, which keeps its engine: its setup downloads the
+   model to pc12 and writes its config, `maya-maya-s24.json`, without starting it:
+
+    ```bash
+    cd /ceph/grid/home/atlas/jang/local_llm/maya/project-maya
+    export HOME=/data0/$USER/maya-home PATH=/opt/cuda/bin:$PATH CUDA_HOME=/opt/cuda MAYA_UPDATE_CHECK=0
+    export CC=gcc-12 CXX=g++-12 CUDAHOSTCXX=g++-12
+    ./maya.sh --yes --download-model --model glm-maya-s24 --models-dir /data0/$USER/models --context 131072 \
+      --port 8091 --host-compiler g++-12 --draft mtp --drafting on --plain --no-start
+    ```
+
+    Its vision encoder did not build there, since the build folder copied from pc12 names the paths of before, so
+    it reads text only, which is all the agents send. Give it an entry like `glm-5.3-flash-maya-xs`'s, with its
+    own port and its config as the launcher's third argument.
 
 To update Maya, or to change its quant, do the setup again; its own update button stays off
 (`MAYA_UPDATE_CHECK=0`).

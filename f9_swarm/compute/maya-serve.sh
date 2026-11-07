@@ -1,15 +1,16 @@
 #!/bin/bash
-# Start GLM-5.3-Flash in Project Maya on this pc, as the swarm's server of model $2 on port $1: $2 is the name it
-# reports to the swarm's probes. Maya's code is on ceph, the model on the pc's own disk, as its config names them;
-# the pc's own config, log and slot caches go to a folder of the user's own in /tmp, not into Maya's folder on ceph.
-# The swarm's supervisor stops it, with its engine, as it stops a llama.cpp server.
+# Start GLM-5.3-Flash in Project Maya on this pc, as the swarm's server of model $2 on port $1, by Maya's config $3,
+# such as maya-maya-xs-iq1_s.json: $2 is the name it reports to the swarm's probes. Maya's code is on ceph, the model
+# on the pc's own disk, as its config names them; the pc's own config, log and slot caches go to a folder of the
+# user's own for the model in /tmp, not into Maya's folder on ceph. The swarm's supervisor stops it, with its
+# engine, as it stops a llama.cpp server.
 set -eu
 maya=/ceph/grid/home/atlas/jang/local_llm/maya
 port=$1
 name=$2
-own=/tmp/f9-swarm-maya-$(id -un)
+own=/tmp/f9-swarm-maya-$(id -un)-$name
 mkdir -p -m 700 "$own/slots"
-"$maya/project-maya/.venv/bin/python" - "$maya/project-maya/maya-maya-xs-iq1_s.json" "$own" "$port" "$name" <<'EOF'
+"$maya/project-maya/.venv/bin/python" - "$maya/project-maya/$3" "$own" "$port" "$name" <<'EOF'
 import json
 import sys
 

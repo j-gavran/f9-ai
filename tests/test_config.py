@@ -1,5 +1,4 @@
 import os
-from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -19,20 +18,23 @@ def test_repo_config_loads():
     for host in config.make_hosts():
         served[host.name] = list(host.servers)
     big = ["qwen-27b", "gemma-31b", "gemma-26b", "nanbeige-33b", "glm-4.7-flash", "nemotron-74b"]  # one at a time
+    mayas = ["glm-5.3-flash-maya-xs", "glm-5.3-flash-maya-s24"]  # Project Maya, on pc12 alone
     assert served == {
-        "pc10": ["qwen-9b"], "pc11": ["qwen-9b"], "pc12": [*big, "glm-5.3-flash-maya-xs"], "pc13": big, "pc14": big,
+        "pc10": ["qwen-9b"], "pc11": ["qwen-9b"], "pc12": [*big, *mayas], "pc13": big, "pc14": big,
         "pc16": big, "pc17": big, "pc18": big,
     }  # fmt: skip
     for host in config.make_hosts():  # a port of its own for each server of a pc
         ports = [server.model.port for server in host.servers.values()]
         assert len(ports) == len(set(ports)), host.name
-    firsts = Counter(config.models[name].hosts[0] for name in [*big, "glm-5.3-flash-maya-xs"])
-    assert max(firsts.values()) <= 2  # runs of different models starting together load on different pcs, mostly
-    maya = config.models["glm-5.3-flash-maya-xs"]
-    assert isinstance(maya, LocalModel) and maya.binary and maya.gpu_process and maya.ram_mib
-    assert maya.hosts == ["pc12"] and maya.file.startswith("/data0/")  # its weights are on pc12's own disk
+    firsts = [config.models[name].hosts[0] for name in big]
+    assert len(set(firsts)) == len(firsts)  # runs of different models starting together load on different pcs
     launcher = Path(__file__).resolve().parents[1] / "f9_swarm/compute/maya-serve.sh"
-    assert maya.binary.endswith("/f9_swarm/compute/maya-serve.sh") and os.access(launcher, os.X_OK)
+    assert os.access(launcher, os.X_OK)
+    for name in mayas:
+        maya = config.models[name]
+        assert isinstance(maya, LocalModel) and maya.binary and maya.gpu_process and maya.ram_mib
+        assert maya.hosts == ["pc12"] and maya.file.startswith("/data0/")  # its weights are on pc12's own disk
+        assert maya.binary.endswith("/f9_swarm/compute/maya-serve.sh") and maya.args[2].endswith(".json")
     assert list(config.roles) == ["dispatcher", "inspector", "deputy", "moderator", "clerk", "scribe", "lead", "worker"]
     assert all(role.description for role in config.roles.values())  # each role's profile says what it does
     assert all(found.description and found.prompt for found in config.specialists.values())  # as each specialist's
