@@ -1024,6 +1024,19 @@ class Crew:
             found.append(actor)
         return found
 
+    def at_work(self) -> bool:
+        """Return whether an agent that does work has a task other than a round on the board or answers to
+        messages: work that the plans, the leads or the Admin gave it.
+        """
+        for actor in self.agents():
+            base = self.base(str(actor["role"]))
+            if base is None or base.kind != "work" or actor["task"] is None:
+                continue
+            task = self.board.get_task(int(actor["task"]))
+            if task is not None and task["kind"] not in SHORT_KINDS:
+                return True
+        return False
+
     def loose_findings(self, subforum: str | None = None) -> list[str]:
         """Return the findings on the board, newest first, as lines, that no task names in its title or detail and
         no post cites: the work they may call for is not planned yet. Those of `subforum` alone, when given.
@@ -1053,10 +1066,13 @@ class Crew:
         now = time.time()
         if not idle or self.board.get("phase") == "narrow":
             self.board.set("idle_since", "")
-            # Planning starts over from its first, quick round only once the agents stayed busy for a while: an
-            # agent that is idle between two tasks does not make the dispatcher plan again at once.
+            # Planning starts over from its first, quick round only once the agents stayed at work for a while: an
+            # agent that is idle between two tasks does not make the dispatcher plan again at once, nor rounds on
+            # the board, which the hub gives agents with nothing to do and which give way to any task.
             busy_since = float(self.board.get("busy_since") or 0)
-            if not busy_since:
+            if not self.at_work():
+                self.board.set("busy_since", "")
+            elif not busy_since:
                 self.board.set("busy_since", str(now))
             elif now - busy_since >= self.settings.dispatch_minutes * 60:
                 self.board.set("idle_plans", "0")
@@ -1923,8 +1939,9 @@ class Crew:
             post_id = self.board.post(actor.name, task["kind"], heading, body, task=task["id"], long=True)
             what = "the final report" if task["kind"] == "report" else "a checkpoint"
             action = "sign it off, or draft it again" if task["kind"] == "report" else "approve it, or not"
+            stakes = 3 if task["kind"] == "report" else 2  # the final report at once: the swarm only idles until then
             self.board.raise_item(
-                "admin", task["kind"], f"{actor.name} wrote {what} as #{post_id}: {action}", stakes=2, post=post_id
+                "admin", task["kind"], f"{actor.name} wrote {what} as #{post_id}: {action}", stakes=stakes, post=post_id
             )
         elif task["kind"] == "brief":
             self.board.set("clerk_note", body.strip()[: self.settings.body_chars])  # for the Admin, not the board

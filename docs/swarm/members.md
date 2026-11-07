@@ -141,7 +141,8 @@ keeps them in touch.
 - **Nobody idles.** When agents that do work have nothing to take for a minute, a grace for the Admin's hires,
   subforums and tasks, the hub has tasks planned for them, naming each, and again after
   `swarm.dispatch_minutes` (2), then less often while the plans leave them idle; the pace starts over only once
-  the agents stayed busy for `dispatch_minutes`. The leads of the subforums whose areas are still at work plan
+  the agents stayed at work for `dispatch_minutes`, where rounds on the board and answers to messages do not
+  count. The leads of the subforums whose areas are still at work plan
   first, each for its area; else the dispatcher; and nobody while a lead plans, since its tasks are on their way.
   When no dispatcher is free to plan, such as one whose model has no free slot, one of the idle agents plans
   instead, on a model that costs nothing first. A planner plans only real work, sees the tasks that wait to start so as not to make them

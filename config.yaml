@@ -349,7 +349,7 @@ swarm:
                              # session the hub wakes when its inbox needs it; manual: you. A Claude Code session
                              # that starts a swarm is its Admin. `start --admin` overrides both
   admin_wait_minutes: 20     # an item waits this long, so that one wake handles several; blockers, challenged
-                             # conclusions and a paused swarm wake the Admin at once
+                             # conclusions, a paused swarm, the work done and the final report wake the Admin at once
   admin_wakes_per_hour: 4    # at most, the rest wait
   admin_items: 10            # inbox items in the Admin's briefing, most important first
   stall_hours: 2             # without a conclusion accepted for this long, the Admin decides: stop or continue
