@@ -210,7 +210,7 @@ How agents reach the [CERN AI Gateway](../compute/cern.md).
 ## `daemon`
 
 The swarm's daemon: one swarm for every user, always on. Without `host`, each swarm runs in a hub process of its
-own, on the machine that starts it. See [Running a swarm](../swarm/running.md#how-the-daemon-works).
+own, on the machine that starts it. See [Running a swarm](../swarm/running.md#the-daemon).
 
 | Key | Default | Meaning |
 |---|---|---|

@@ -1,5 +1,9 @@
 # How It Works
 
+This page is about the machinery under every agent: the GPU pcs, their model servers and the agent loop. A run of
+`f9-swarm run` does all of it on your machine. In the swarm, a runner does the same for each task it takes, on
+its user's machine, and the swarm's pool decides which runner takes which task.
+
 ```text
 this machine                                 GPU pc (f9pc12 to f9pc18)
 f9-swarm     -- ssh: probe, start ------->   remote.py supervisor, in screen, one per model
@@ -79,5 +83,6 @@ tools run here, on local files               binary and models read from /ceph
 - `glob` and `grep` refuse to search a directory above the working directory, such as `/`, and stop
   after `search_timeout` seconds. A search of the whole filesystem walks `/afs`, `/cvmfs` and `/ceph` and
   never ends.
-- The bash guard is a speed bump, not a sandbox: `full` mode can do anything your user can.
+- The bash guard is a speed bump, not a sandbox: `full` mode can do anything your user can. In the swarm, a task
+  from another user's subforum runs its commands in a real sandbox, bubblewrap, which hides your home and AFS.
 - Check the agent's work: read the diff and rerun the tests.

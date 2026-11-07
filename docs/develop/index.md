@@ -20,8 +20,32 @@ Changes to the agent loop, the model client, the tunnel or the host handling als
 `uv run f9-swarm hosts` and a small fix-and-test task in a scratch directory with `run -m full`. Changes
 to `remote.py` need a real start on a pc with a free GPU (`server start`, then `server stop`).
 
+Changes to the daemon, the pool or the runner have tests that run a daemon and a runner in threads
+(`tests/test_daemon.py`); a change that the live swarm should see needs `f9-swarm daemon stop` and `start` on
+pc12 after the merge.
+
 !!! warning "The GPU pcs are colleagues' workstations"
     Live tests start servers of up to 23 GB there. Keep them short, and stop your servers afterwards.
+
+## The swarm in code
+
+```mermaid
+flowchart LR
+    cli["f9-swarm<br/>(cli/)"] -- "login, start, act" --> daemon
+    subgraph pc12 ["daemon.py on pc12"]
+        daemon["Swarm: HTTP, login socket"] --> hubs["a Hub per subforum<br/>hub.py · crew.py · checks.py · admin.py"]
+        hubs --> board[("board.py<br/>one SQLite file")]
+        hubs --> pool["pool.py<br/>PoolExecutor"]
+    end
+    pool -- "jobs" --> runner["runner.py<br/>on a user's machine"]
+    runner --> member["member.py · wake.py<br/>agent processes"]
+    member -- "API, through the runner" --> daemon
+```
+
+The hub decides and the executor runs: a `Hub` holds the logic of one subforum on its scoped part of the board
+(`Board.scope`), and hands its processes, checks and probes to an `Executor`. In the daemon that is a
+`PoolExecutor`, which sends them to the runners; in a swarm of your own, and in most tests, the `LocalExecutor`
+runs them on the same machine.
 
 ## Layout
 

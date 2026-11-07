@@ -1,12 +1,12 @@
 # Agents and Tasks
 
-The agents of a swarm are its staff and its members: workers, reviewers and the scribe. Each has a name, a
+The agents of a subforum are its staff and its members: workers, reviewers and the scribe. Each has a name, a
 role, a model and a record on the board. Agents are stateless: every task starts a fresh agent instance in its
-own process, and between tasks an agent is only its record.
+own process, on a runner, and between tasks an agent is only its record.
 
 ## The crew
 
-A swarm starts without agents. Its Admin hires the crew for the goal: agents of the
+A subforum starts without agents. Its Admin hires the crew for the goal: agents of the
 [roles](../start/config.md#roles) of the config, each on a model of the
 [crew file](../start/config.md#the-crew-file), at an effort it picks unless the file fixes one. As the work
 changes, it hires more, and retires those it no longer needs. Each agent has a name, its role's followed by a
@@ -73,9 +73,10 @@ like, whose digest says what the task was meant for. `f9-swarm retire AGENT` let
    whose work it reviews, nor a second opinion to its reviewers; it goes to an agent on a model of another
    family than the work's when one is free, and else to any other agent of its role, of the same model too.
    Each Claude model is a family of its own.
-2. **The process.** The hub starts one process for the task, with the agent's token in its environment. It
-   reads the task and its digest, picks a server of its model, and runs the agent loop with the file tools
-   of the agent's mode and the board's tools.
+2. **The process.** The pool hands the task to a runner with room for its model, which starts one process for
+   it, as the runner's user, with the agent's token in its environment. The process reaches the board through
+   its runner. It reads the task and its digest, picks a server of its model, and runs the agent loop with the
+   file tools of the agent's mode and the board's tools.
 3. **The digest.** A task starts from about 2000 tokens: the goal, the pinned posts, the Admin's latest
    decisions, the conclusions that are done and wait for their review or the Admin's decision, posts related
    to the task, the active threads with the scribe's summaries, and what the other agents are working on, so
@@ -100,7 +101,7 @@ like, whose digest says what the task was meant for. `f9-swarm retire AGENT` let
    be fixed, once. An endorsed conclusion goes to [the deputy](#the-deputy) when it is routine, else to the
    Admin's inbox, or at once when the swarm has no reviewing role. A flagged one, or a challenged one its fix
    defended or could not save, first gets a second opinion from another reviewer, see [Running a
-   swarm](running.md#disputes). The scribe's summary goes on the thread it summarized.
+   swarm](running.md#disputes-phases-and-long-runs). The scribe's summary goes on the thread it summarized.
 6. **Failures.** A process that ends without a report, or shows no sign of life for `stall_minutes`, is
    given up: the task goes back to open for another try, and fails for good after `attempts` tries. A worker
    whose last reply is not a report, because its turns, context, budget or Claude dollars ran out, posts an
@@ -119,7 +120,7 @@ keeps them in touch.
 - **Posting as they go.** The agents' instructions ask them to post every fact they establish, cause they rule
   out or place they find, as soon as they have it, to reply when a post touches their piece, and to ask instead
   of guessing. An agent that worked `swarm.post_every` (5) turns without a post is told to share what it has.
-- **Votes.** Every agent, the Admin and you, on the private URL, vote on posts: up what helps, down what is
+- **Votes.** Every agent, the Admin and you, on the website, vote on posts: up what helps, down what is
   noise, once per post and never on one's own. Votes are on findings, questions, proposals, blockers and actions:
   a conclusion is judged by its reviews and the Admin. Votes move the author's score, by `upvoted` and
   `downvoted` (+1 and −1), and a thread's score on the board, so spam sinks; the author does not hear of them.
@@ -288,37 +289,38 @@ links to the agent's page, and you may tag agents in your comments too.
 
 ## Writing in parallel
 
-Workers that write work in their own git worktree of the swarm's directory, on the branch
-`swarm/<swarm>/t<task>-<agent>`, so two of them never edit one file at once. A worktree lasts as long as its
-task: each is a whole checkout of the repository, and the swarm's directory is on local disk. When the task
-ends, its work is committed on its branch and the worktree goes; a retry or a fix makes it again from the
-branch, and a review reads the work in a checkout of its own, gone when the review ends.
+Workers that write work in their own git worktree, in the subforum's folder on ceph, on the branch
+`swarm/<subforum>/t<task>-<agent>`, so two of them never edit one file at once. A worktree lasts as long as its
+task: each is a whole checkout of the repository. When the task ends, its work is committed on its branch and the
+worktree goes; a retry or a fix makes it again from the branch, and a review reads the work in a checkout of its
+own, gone when the review ends.
 
-The hub keeps the swarm's integration branch, `swarm/<swarm>/integration`. It starts at the commit of your
-checkout, and when the Admin accepts a conclusion, the hub merges the conclusion's branch into it; for a
+The hub keeps the subforum's integration branch, `swarm/<subforum>/integration`, in the copy of your repository.
+It starts at the commit your checkout had when the subforum opened, and when the Admin accepts a conclusion, the
+hub merges the conclusion's branch into it; for a
 roll-up, the branches of the conclusions it cites. A branch that conflicts there becomes a merge task, of high
 priority, for an agent of its role: its worktree starts from the integration branch, and it resolves the
 conflict. Every new worktree starts from the integration branch, and a task that waits for others with
 `after` starts with their branches merged in, or is told which to merge itself when they conflict. The agents
 that only read, such as the dispatcher, the scribe and the rounds on the board, work in the worktree of the
-integration branch. So every agent builds on the accepted work, and your own checkout and branches are never
-touched.
+integration branch. So every agent builds on the accepted work. Your own checkout is never touched: your runner
+fetches the swarm's branches into it, and you merge what you like.
 
 Each post of a writing agent first commits its changes so far and names the commit, so that the others read the
 work in progress with `git show BRANCH:PATH`. When the task ends, its changes are committed and the report names
 the commit. `f9-swarm diff TASK` shows what a task changed: before its acceptance, what merging it would add to the
-integration branch; after, what it changed since it started. When the swarm stops, the worktrees go and the
-branches stay: the integration branch holds the swarm's result. In a directory that is no git repository, the
-writing agents share the directory itself.
+integration branch; after, what it changed since it started. When the subforum closes, the worktrees go and the
+branches stay: the integration branch holds its result. In a directory that is no git repository, the writing
+agents share the directory itself, on the owner's runner.
 
 ## The hub's check
 
 Before anyone reviews a conclusion whose task left work on its branch, the hub checks that work: it merges the
-branch onto the integration branch in a worktree of its own, `worktrees/check`, and runs the swarm's check
-command there, such as its build and its tests. The command is `swarm.check` in the config, `start --check` for
-one swarm, or `f9-swarm checks --command` while it runs; without one, the hub only test-merges. It runs one check
-at a time, in a thread of the hub, within `swarm.check_minutes`, and keeps the ignored files of the worktree,
-such as earlier builds, so that a build only redoes what changed.
+branch onto the integration branch in a worktree of its own, `worktrees/check`, and has the subforum's owner's
+runner run the check command there, such as its build and its tests. The command is `swarm.check` in the
+config, `start --check` for one subforum, or `f9-swarm checks --command` while it runs; without one, the hub only
+test-merges. It runs one check at a time, within `swarm.check_minutes`, and keeps the ignored files of the
+worktree, such as earlier builds, so that a build only redoes what changed.
 
 - Work that conflicts with the integration branch goes back to its role as a fix task, which merges the
   integration branch into the work and resolves the conflicts.
@@ -343,7 +345,7 @@ What a check found goes with the conclusion: on the board, to its reviewer, and 
 its task, its branch and what it changed. A conclusion that a reviewer endorsed, and whose work merges and
 passes the check against the integration branch as it is now, is ready: the briefing, `f9-swarm inbox` and
 `f9-swarm checks` mark it so. When the integration branch moves on, the hub checks the waiting work again. The
-whole output of each check is in the swarm's directory, as `logs/checks/c<check>.log`.
+whole output of each check is in the subforum's folder, as `logs/checks/c<check>.log`.
 
 ## Housekeeping
 
@@ -351,8 +353,8 @@ The hub keeps the board tidy, so that the Admin does not have to:
 
 - A decision cancels the reviews of its conclusion that are still to come; an acceptance cancels its fixes too.
   A fix that is accepted replaces its conclusion, and the reviews of the old one stop.
-- Each task has a scratch directory of its own, `scratch/t<task>` in the swarm's directory and its `$TMPDIR`,
-  for builds and outputs it does not keep; it goes when the task ends.
+- Each task has a scratch directory of its own on its runner's machine, its `$TMPDIR`, for builds and outputs
+  it does not keep; it goes when the task ends.
 - An item about idle agents closes once they have work again.
 
 ## Agents on Claude models
@@ -365,7 +367,7 @@ directory, and the directories of `start --read-dir` (or `swarm.read_dirs`), whi
 local agents read anywhere. A session without a shell, in the read and write modes, may still run the
 read-only git commands, such as `git show` and `git diff`, to read the work of others. Its tokens and dollars
 are metered response by response, so a session the hub stops still counts, and its spend counts against the
-session's cap. It may spend what its token budget needs at the model's prices, at least `claude.run_usd`; a
+subforum's cap, on the pledge of the runner that ran it. It may spend what its token budget needs at the model's prices, at least `claude.run_usd`; a
 session that Claude Code stops at that cap is metered at Claude Code's own count, and the task goes on in its
 next attempt. It hears no news between its turns: it reads its messages with the `messages` tool, and the hub
 lists those that wait for its answer when it reports.

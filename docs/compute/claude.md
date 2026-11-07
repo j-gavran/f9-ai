@@ -19,8 +19,9 @@ f9-swarm run --model haiku -C ~/proj "Review the diff of this branch against mai
 | `--restricted` | no settings files, and the file tools stay inside the working directory |
 | `--strict-mcp-config` | no MCP servers but those of `--mcp-config`: in a swarm, the board's, with the tools of the task's kind |
 | `--add-dir` | in a swarm, the directories of `start --read-dir`, whose edits are refused, and the task's scratch directory |
+| `--settings` | in a swarm, for a task of another user's subforum: Claude Code's sandbox, which hides your home and AFS from its commands and file tools, and refuses to start unconfined |
 | `--no-session-persistence` | the session does not appear in your Claude Code history |
-| `--max-budget-usd` | the most the session may spend: for a task, enough for its token budget at the model's prices, at least `claude.run_usd` and at most what is left of the swarm's money; else `claude.run_usd` |
+| `--max-budget-usd` | the most the session may spend: for a task, enough for its token budget at the model's prices, at least `claude.run_usd` and at most what is left of its subforum's money; else `claude.run_usd` |
 | `--effort` | the run's reasoning effort |
 
 The session gets the same instructions as a local agent: work alone, and end with a self-contained final
