@@ -117,13 +117,14 @@ function viewPledges() {
        <td>${found.users.map(esc).join(", ") || '<span class="meta">nobody yet</span>'}</td><td>${found.online} online</td></tr>`).join("");
   // Until when the CERN models of a user's pledge last: the eduVPN session of their last sign-in, 12 hours.
   const cern = (pledge, runner) => {
-    if (!runner || !Object.keys(pledge.models).some((model) => ((front.supply || {})[model] || {}).backend === "cern")) {
-      return '<span class="meta">-</span>';
-    }
+    const models = Object.keys(pledge.models).filter((model) => ((front.supply || {})[model] || {}).backend === "cern");
+    if (!runner || !models.length) return '<span class="meta">-</span>';
     if (runner.cern_ends === null) return '<span class="error">not signed in</span>';
     const left = runner.cern_ends - Date.now() / 1000;
     const time = new Date(runner.cern_ends * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
     if (left <= 0) return `<span class="error">ended at ${time}</span>`;
+    const why = models.map((model) => runner.ready[model]).find(Boolean);  // its runner's check of the way to CERN
+    if (why) return `<span class="error" title="${esc(why)}">no answer from CERN, until ${time}</span>`;
     return `<span class="${left < 3600 ? "soon" : ""}">until ${time}, in ${Math.floor(left / 3600)} h ${Math.floor((left % 3600) / 60)} min</span>`;
   };
   const users = new Set([...Object.keys(front.pledges || {}), ...front.runners.map((runner) => runner.user)]);

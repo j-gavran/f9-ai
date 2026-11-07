@@ -14,6 +14,7 @@ import httpx
 import pytest
 from test_crew import ROLES, FakeProcess
 
+from f9_swarm.cern.gateway import CernModel
 from f9_swarm.cli import daemon as cli_daemon
 from f9_swarm.cli import main as cli
 from f9_swarm.compute import hosts
@@ -521,6 +522,28 @@ def test_claude_is_ready_on_a_runner_only_with_a_login(tmp_path, monkeypatch, fa
     assert claude_login(str(command)) is None
 
 
+def test_a_runner_gives_its_cern_models_only_while_the_gateway_answers(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from f9_swarm.swarm import runner as runner_module
+
+    def model(name: str) -> CernModel:
+        return CernModel(
+            name=name, family="glm", id=name, context=8192, max_tokens=4096, efforts=[], effort=None, request={}
+        )
+
+    config = SimpleNamespace(models={"a": model("a"), "b": model("b")}, cern=object(), claude=None)
+    monkeypatch.setattr(runner_module, "ready", lambda settings, found: None)  # a key and a running tunnel
+    asked = []
+    monkeypatch.setattr(runner_module.vpn, "reachable", lambda settings, timeout: asked.append(timeout) or False)
+    found = runner_module.readiness(config)
+    assert found["a"] == found["b"] == runner_module.NO_ANSWER and asked == [runner_module.ANSWER_SECONDS]  # once
+    monkeypatch.setattr(runner_module.vpn, "reachable", lambda settings, timeout: True)
+    assert runner_module.readiness(config)["a"] is None
+    monkeypatch.setattr(runner_module, "ready", lambda settings, found: "No CERN API key")
+    assert runner_module.readiness(config)["b"] == "No CERN API key"  # without asking the gateway
+
+
 def test_a_subforum_has_no_crew_until_its_owner_picks_one_on_its_website(swarm, tmp_path):
     daemon, config, url = swarm
     token = sign_in(daemon)
@@ -718,3 +741,4 @@ def test_the_pledges_page_shows_until_when_each_users_cern_pledge_lasts(swarm):
     assert [found["cern_ends"] for found in daemon.front(ME)["runners"]] == [1800000000.0]
     page = httpx.get(f"{url}/", params={"token": token}).text
     assert "<th>CERN VPN</th>" in page and "runner.cern_ends" in page and 'id="notice"' not in page
+    assert "no answer from CERN" in page  # its runner's check that the gateway answers

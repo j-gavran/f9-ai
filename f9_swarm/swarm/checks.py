@@ -251,13 +251,14 @@ def integration_line(board: Board, config: Config) -> str | None:
         return None
     latest = board.baselines(command, limit=1)
     if not latest:
-        return f"The check `{command}`: the integration branch is not checked yet."
+        return f"The swarm's check command is `{command}`; it has not run on the integration branch yet."
     check = latest[0]
     if check["status"] == "pass":
         warnings = f", {check['warnings']} warnings" if check["warnings"] is not None else ""
-        return f"The check `{command}`: the integration branch at {check['base'][:10]} passes it{warnings}."
+        return f"The swarm's check command is `{command}`; the integration branch at {check['base'][:10]} passes it{warnings}."
     return (
-        f"The check `{command}`: the integration branch at {check['base'][:10]} does not pass it ({check['status']}): "
+        f"The swarm's check command is `{command}`; the integration branch at {check['base'][:10]} does not pass it "
+        f"({check['status']}): "
         f"{last_line(check['tail'])}"
     )
 

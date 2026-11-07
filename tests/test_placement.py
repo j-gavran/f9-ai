@@ -116,6 +116,25 @@ def test_a_host_where_a_run_of_yours_starts_another_model_is_not_started_on(plac
     assert place(config, host_list, store, new_run(3)) == "a"
 
 
+def test_a_server_to_start_leaves_alone_the_only_pc_of_another_model(config_file, monkeypatch):
+    models = {
+        "m": {"family": "f", "file": "/m.gguf", "port": 8080, "hosts": ["a", "b"], "args": []},
+        "pinned": {"family": "g", "file": "/p.gguf", "port": 8081, "hosts": ["a"], "args": []},
+    }
+    config = load_config(config_file(models=models))
+    stopped = HostState(servers={"m": ServerState(), "pinned": ServerState()}, gpus=[GpuInfo(0, "RTX", 15, 24564, 0)])
+    monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: stopped)
+    monkeypatch.setattr(hosts.Server, "ensure", lambda server, state=None, abort=None: None)
+    store = RunStore(config.state_dir / "runs")
+    host_list = config.make_hosts()
+    assert place(config, host_list, store, new_run(1)) == "b"  # a, its first, is the only pc of pinned
+    up = HostState(
+        servers={"m": idle_with_two_slots(), "pinned": ServerState()}, gpus=[GpuInfo(0, "RTX", 22000, 24564, 0)]
+    )
+    monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: up)
+    assert place(config, host_list, store, new_run(2)) == "a"  # a server that runs there already is still used
+
+
 def test_finished_and_dead_runs_hold_no_slot(placement):
     config, host_list, store, _ = placement
     done = new_run(1)

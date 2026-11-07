@@ -44,6 +44,8 @@ def endorse(hub, review):
 def test_the_hub_checks_the_work_of_a_conclusion_before_its_review(team, monkeypatch, capsys):
     hub = team
     hub.set_check(ADMIN, f"{IMPORTS}; echo 'Warning: calc is small'")
+    assert "The swarm's check command is `" in briefing(hub.crew, 10)  # set, and not run yet: say so, not "no check"
+    assert "it has not run on the integration branch yet." in briefing(hub.crew, 10)
     task, conclusion = change(hub, monkeypatch, "Make x two", "calc.py", "x = 2\ny = 1\n")
     assert tasks_of(hub, "review", conclusion) == []  # held for its check
     assert facts(hub.board, hub.directory, hub.board.get_post(conclusion))["check"] == "checking"
