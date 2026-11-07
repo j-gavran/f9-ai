@@ -168,3 +168,12 @@ def test_the_top_bar_shows_the_work_and_the_side_the_logs():
     assert "#/log" not in bar and "#/inbox" not in bar and "#/messages" not in bar
     side = page[page.index("function renderSide()") : page.index("async function route()")]
     assert all(f'<a href="#/{view}">' in side for view in ("inbox", "messages", "log"))
+
+
+def test_its_owner_retires_agents_on_the_crew_page_and_an_info_holds_a_whole_description():
+    page = SITE.read_text()
+    crew = page[page.index("async function viewCrew()") : page.index("function renderPost(")]
+    assert 'data-retire="${esc(agent.name)}"' in crew and 'send("/api/crew/retire"' in page
+    editor = (SITE.parent / "crew.js").read_text()
+    assert '<div class="info-body"><b>${h(agent.role)}</b>: ${h(role.description)}</div></details>' in editor
+    assert '<div class="info-body">${esc(agent.about)}</div></details>' in page  # and so on the Agents page

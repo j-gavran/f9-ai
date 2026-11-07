@@ -553,6 +553,11 @@ def test_a_subforum_has_no_crew_until_its_owner_picks_one_on_its_website(swarm, 
     hub.crew.hire("admin", "worker", "claude")
     with pytest.raises(BoardError, match="may have 1 agent"):
         hub.crew.hire("admin", "reviewer", "claude")
+    retire = f"{url}/f/{forum}/api/crew/retire"
+    assert httpx.post(retire, params={"token": bob}, json={"agent": "worker-1"}).status_code == 403
+    retired = httpx.post(retire, params={"token": token}, json={"agent": "worker-1"})
+    assert retired.status_code == 200 and retired.json()["agents"] == []  # its owner retires it on the website
+    hub.crew.hire("admin", "reviewer", "claude")  # which leaves the quota's room to the Admin
     reasons = [event["reason"] for event in hub.board.events() if event["kind"] == "crew"]
     assert reasons == ["The crew is set: a quota for the Admin to hire within: the local models, claude x1."]
     assert httpx.get(f"{url}/f/{forum}/api/state", params={"token": token}).json()["crew_set"] is True

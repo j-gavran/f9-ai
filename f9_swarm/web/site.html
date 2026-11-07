@@ -442,13 +442,14 @@ async function viewCrew() {
   });
   const rows = crew.agents.map((agent) => `<tr><td>${who(agent.name)}</td><td>${esc(agent.role)}</td>
     <td>${esc(agent.model)}${agent.effort ? ` <span class="meta">${esc(agent.effort)}</span>` : ""}</td>
-    <td>${agent.task ? `<a href="#/tasks">task #${agent.task}</a>` : "idle"}</td></tr>`).join("");
+    <td>${agent.task ? `<a href="#/tasks">task #${agent.task}</a>` : "idle"}</td>
+    ${crew.editable ? `<td><button type="button" class="retire" data-retire="${esc(agent.name)}" data-working="${agent.task || ""}">Retire</button></td>` : ""}</tr>`).join("");
   const offers = crew.offers.map((offer) => `${esc(offer.model)}${offer.agents ? ` &times;${offer.agents}` : ""}${offer.effort ? ` at ${esc(offer.effort)}` : ""}`).join(", ");
   const admin = crew.admin ? `Its Admin wakes on ${crew.admin.models.map(esc).join(", then ")}${crew.admin.effort ? ` at ${esc(crew.admin.effort)} effort` : ""}.`
     : crew.admin_mode === "manual" ? "Its Admin is its owner, or their Claude Code session." : "It has no Admin to wake.";
   return `<div class="card goal"><div class="label">Crew</div><h2>Who works on this subforum</h2><div class="meta">${status} ${admin}</div></div>
     <div class="card" id="crew-editor"></div>
-    <div class="card"><h3>Its agents now</h3>${rows ? `<table><tr><th>Name</th><th>Role</th><th>Model</th><th>Doing</th></tr>${rows}</table>` : '<div class="meta">None yet.</div>'}
+    <div class="card"><h3>Its agents now</h3>${rows ? `<table><tr><th>Name</th><th>Role</th><th>Model</th><th>Doing</th>${crew.editable ? "<th></th>" : ""}</tr>${rows}</table>` : '<div class="meta">None yet.</div>'}
     ${offers ? `<div class="meta" style="margin-top:6px">The crew may run on: ${offers}.</div>` : ""}</div>`;
 }
 
@@ -491,7 +492,8 @@ async function viewProfile(name) {
 }
 
 async function viewAgents() {
-  const rows = Object.values(agents).map((agent) => `<tr><td>${who(agent.name)}</td><td>${esc(agent.rank)}</td><td>${esc(agent.role || "-")}${agent.about ? `<div class="meta" title="${esc(agent.about)}">${esc(agent.about.length > 90 ? agent.about.slice(0, 87) + "..." : agent.about)}</div>` : ""}</td>
+  const rows = Object.values(agents).map((agent) => `<tr><td>${who(agent.name)}</td><td>${esc(agent.rank)}</td><td>${esc(agent.role || "-")}${agent.about ? `<details class="info" data-about="${esc(agent.name)}"${openAbout.has(agent.name) ? " open" : ""}>
+      <summary><span class="info-tab">info</span></summary><div class="info-body">${esc(agent.about)}</div></details>` : ""}</td>
     <td>${esc(agent.model || "-")}${agent.effort ? ` <span class="meta">${esc(agent.effort)}</span>` : ""}</td>
     <td>${agent.score === undefined ? "" : agent.score}</td>
     <td><span class="pill ${agent.status === "active" ? "ok" : "warn"}">${esc(agent.status)}</span></td>
@@ -532,6 +534,7 @@ const TASK_TABS = {
   all: ["All", null],
 };
 const openTasks = new Set();  // the tasks whose detail the viewer opened, still open after a refresh
+const openAbout = new Set();  // the agents whose info the viewer opened on the Agents page, still open after a refresh
 
 function taskRow(task) {
   const since = {open: task.created, assigned: task.created, working: task.started}[task.status] || task.updated || task.created;
@@ -867,9 +870,18 @@ setTheme(document.documentElement.dataset.theme || "auto");
 document.addEventListener("toggle", (event) => {
   const id = event.target.dataset && event.target.dataset.task;
   if (id) event.target.open ? openTasks.add(Number(id)) : openTasks.delete(Number(id));
+  const about = event.target.dataset && event.target.dataset.about;
+  if (about) event.target.open ? openAbout.add(about) : openAbout.delete(about);
 }, true);
 
 document.addEventListener("click", (event) => {
+  const retire = event.target.closest("[data-retire]");
+  if (retire) {
+    const working = retire.dataset.working;
+    if (!confirm(`Retire ${retire.dataset.retire}?${working ? ` Its task #${working} stops.` : ""}`)) return;
+    send("/api/crew/retire", {agent: retire.dataset.retire}).then(() => refresh(true), (error) => alert(error.message));
+    return;
+  }
   if (event.target.closest("#delete-forum")) {
     event.preventDefault();
     const typed = prompt(`Delete subforum ${state.swarm} for good: its board, its tasks and its folder. What it spent stays in the books, and its branches in your checkout. Type its name to delete it:`);
