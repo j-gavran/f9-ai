@@ -839,12 +839,9 @@ if (BASE) {
   for (const link of document.querySelectorAll("#nav a, #who, #new, #brand")) {
     link.href = `/?token=${encodeURIComponent(token)}${link.getAttribute("href")}`;
   }
-  const user = () => fetch(`/api/user?${new URLSearchParams({token})}`).then((response) => response.json()).then((answer) => {
+  fetch(`/api/user?${new URLSearchParams({token})}`).then((response) => response.json()).then((answer) => {
     if (answer.user) document.getElementById("who").textContent = answer.user;
-    Notice.cern(answer.cern);
   }).catch(() => {});
-  user();
-  setInterval(user, 60000);  // the notice of the CERN session, which ends while the page stays open
 } else {
   for (const id of ["nav", "who", "new"]) document.getElementById(id).remove();
 }

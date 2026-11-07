@@ -14,7 +14,6 @@ import httpx
 import pytest
 from test_crew import ROLES, FakeProcess
 
-from f9_swarm.cern.gateway import CernModel
 from f9_swarm.cli import daemon as cli_daemon
 from f9_swarm.cli import main as cli
 from f9_swarm.compute import hosts
@@ -263,7 +262,7 @@ def test_the_front_page_is_the_main_board_of_every_subforum(swarm, runner, tmp_p
     assert "function hostDetails(" in page.text and 'data-host="${esc(host.name)}"' in page.text  # a pc opens
     inside = httpx.get(f"{url}/f/{first}/").text  # a subforum has the same bar, and its own under it
     assert 'data-view="compute"' in inside and '<nav id="tabs">' in inside and "Areas</a>" in inside
-    assert httpx.get(f"{url}/api/user", params={"token": runner.token}).json() == {"user": ME, "cern": None}
+    assert httpx.get(f"{url}/api/user", params={"token": runner.token}).json() == {"user": ME}
     hosts = httpx.get(f"{url}/api/compute", params={"token": runner.token}).json()
     assert [host["name"] for host in hosts] == ["a", "b"] and all(
         "no runner probed it yet" in host["status"] for host in hosts
@@ -710,20 +709,12 @@ def test_an_owner_deletes_a_subforum_of_theirs_and_what_it_spent_stays(swarm, tm
     assert httpx.post(f"{url}/f/{forum}/api/delete", params={"token": token}).status_code == 404
 
 
-def test_the_website_warns_you_when_your_cern_session_ends_soon(swarm):
+def test_the_pledges_page_shows_until_when_each_users_cern_pledge_lasts(swarm):
     daemon, _, url = swarm
     token = sign_in(daemon)
-    user = lambda: httpx.get(f"{url}/api/user", params={"token": token}).json()  # noqa: E731
-    assert user()["cern"] is None  # no CERN model in its pledge: nothing to warn of
-    daemon.config.models["glm"] = CernModel(
-        name="glm", family="glm", id="glm-x", context=8192, max_tokens=4096, efforts=[], effort=None, request={}
-    )
-    daemon.pool.models = daemon.config.models
-    daemon.board.set_pledge(ME, {"glm": 1}, 0.0)
-    assert user()["cern"] is None  # nor while no runner of theirs runs
     runner = daemon.pool.hello(ME, "pc18", {}, None)
-    assert user()["cern"] == {"ends": None}  # never signed in: no CERN model from their runner
-    daemon.pool.poll(runner.token, {"ready": {}, "cern_ends": 1800000000.0}, 0)
-    assert user()["cern"] == {"ends": 1800000000.0} and daemon.front(ME)["cern"] == {"ends": 1800000000.0}
+    assert daemon.pool.listing()[0]["cern_ends"] is None  # never signed in to CERN's eduVPN
+    daemon.pool.poll(runner.token, {"ready": {}, "cern_ends": 1800000000.0}, 0)  # its session, with its readiness
+    assert [found["cern_ends"] for found in daemon.front(ME)["runners"]] == [1800000000.0]
     page = httpx.get(f"{url}/", params={"token": token}).text
-    assert 'id="notice"' in page and "Notice.cern(front.cern)" in page and "const Notice" in page
+    assert "<th>CERN VPN</th>" in page and "runner.cern_ends" in page and 'id="notice"' not in page
