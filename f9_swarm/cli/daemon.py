@@ -88,7 +88,8 @@ def login(config: Config, config_file: Path, ask: Callable[[str], str] | None = 
 
 def ask_pledge(config: Config, token: str, ask: Callable[[str], str]) -> dict[str, Any]:
     """Ask what you pledge the swarm: agents at once on each model of your Claude account and of your CERN models,
-    and the dollars a day they may spend; send it to the daemon, and return your pledge.
+    and the dollars a day they may spend; send it to the daemon, and return your pledge. Nothing is pledged unless you
+    say so: each answer is no, and each count 0, until you pledged it before.
     """
     link = DaemonLink.of(config)
     found = link.call("GET", "/api/pledge", token, retry=CHECK_SECONDS)
@@ -105,12 +106,10 @@ def ask_pledge(config: Config, token: str, ask: Callable[[str], str]) -> dict[st
             _print(f"Not usable from here yet: {reason}. A pledge of it waits for that.")
         had = any(old["models"].get(model["name"]) for model in offered)
         question = f"Pledge {account} to the swarm? Its agents then work on every user's subforums."
-        if not yes(ask, question, had or (first and not reasons)):
+        if not yes(ask, question, had):
             continue
-        cheapest = min(offered, key=lambda model: (model["price"] or [0.0])[0])["name"]
         for model in offered:
-            suggested = (2 if model["name"] == cheapest else 0) if backend == "claude" else 1
-            default = int(old["models"].get(model["name"], 0)) if had else suggested
+            default = int(old["models"].get(model["name"], 0))
             models[model["name"]] = number(ask, f"  {model['name']}, agents at once", default, int(found["max_agents"]))
     daily = DAILY_USD if first else float(old["daily_usd"])
     if any(models.values()):

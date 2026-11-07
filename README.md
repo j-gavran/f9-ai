@@ -31,7 +31,8 @@ f9-swarm login           # sign in, pledge your Claude account and CERN models, 
 ```
 
 `login` asks how many agents at once you give the swarm on each Claude model and on each model of the CERN AI
-Gateway, and how many dollars a day they may spend. You can change it any time on the website: click your name.
+Gateway, and how many dollars a day they may spend; nothing unless you say so. You can change it any time on the
+website: click your name.
 For Claude, log in to Claude Code once (`claude`); for the CERN models, see
 [CERN AI Gateway](docs/compute/cern.md). More in [Setup](docs/start/install.md).
 

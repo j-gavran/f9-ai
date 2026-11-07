@@ -403,24 +403,30 @@ def test_login_asks_what_you_pledge_and_starts_your_runner(swarm, capsys, monkey
     daemon, config, _ = swarm
     started = []
     monkeypatch.setattr(cli_daemon, "start_runner", lambda config, config_file: started.append(1) or True)
-    answers = iter(["", "maybe", "y", "30", "3", "7"])
+    answers = iter([""])
     asked = []
 
     def ask(question):
         asked.append(question)
         return next(answers)
 
+    assert cli_daemon.login(config, daemon.config_file, ask) == 0  # nothing is pledged unless you say so
+    assert asked == ["Pledge your Claude account to the swarm? Its agents then work on every user's subforums. [y/N] "]
+    assert daemon.board.pledge_of(ME)["models"] == {} and started
+    out = capsys.readouterr().out
+    assert "You pledge nothing but the GPU pcs" in out and "Your runner started" in out
+    answers = iter(["y", "maybe", "y", "30", "3", "7"])
     assert cli_daemon.login(config, daemon.config_file, ask) == 0
+    assert asked[-5] == "  claude, agents at once [0]: " and asked[-1].endswith("0 for no cap [5]: ")
     assert daemon.board.pledge_of(ME)["models"] == {"claude": 3} and daemon.board.pledge_of(ME)["daily_usd"] == 7.0
-    assert asked[0].startswith("Pledge your Claude account to the swarm?") and asked[0].endswith("[Y/n] ")
-    assert asked[3] == "  claude, agents at once [2]: " and asked[-1].endswith("0 for no cap [5]: ")
     out = capsys.readouterr().out
     assert out.count("Give a number from 0 to 20.") == 3 and "Answer y or n." not in out
-    assert "You pledge claude x3, at most $7 a day." in out and "Your runner started" in out and started
+    assert "You pledge claude x3, at most $7 a day." in out
     answers = iter(["perhaps", "", "", ""])  # again: what you pledged is the default
     assert cli_daemon.login(config, daemon.config_file, ask) == 0
-    assert asked[-3:] == [asked[0], "  claude, agents at once [3]: ", asked[-1]] and asked[-1].endswith("[7]: ")
-    assert daemon.board.pledge_of(ME)["models"] == {"claude": 3} and "Answer y or n." in capsys.readouterr().out
+    assert asked[-4:] == [asked[0].replace("[y/N]", "[Y/n]")] * 2 + ["  claude, agents at once [3]: ", asked[-1]]
+    assert asked[-1].endswith("[7]: ") and daemon.board.pledge_of(ME)["models"] == {"claude": 3}
+    assert "Answer y or n." in capsys.readouterr().out
     answers = iter(["n"])  # and no means none
     assert cli_daemon.login(config, daemon.config_file, ask) == 0
     assert daemon.board.pledge_of(ME)["models"] == {}
