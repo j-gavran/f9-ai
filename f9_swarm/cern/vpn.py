@@ -17,6 +17,7 @@ import shutil
 import signal
 import socket
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -107,17 +108,36 @@ def login(settings: CernConfig, say: Callable[[str], None]) -> float:
     directory = private_dir(settings)
     common = EduVPN(CLIENT_ID, CLIENT_VERSION, str(directory / "eduvpn"))
     short: list[http.server.HTTPServer] = []
+    # The library logs every step to stdout: while it runs, stdout and stderr go to a file, and only what you must
+    # read comes to the terminal.
+    path = directory / "eduvpn.log"
+    log = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    terminal = [os.dup(1), os.dup(2)]
+
+    def tell(text: str) -> None:
+        sys.stdout.flush()
+        os.dup2(terminal[0], 1)
+        try:
+            say(text)
+            sys.stdout.flush()
+        finally:
+            os.dup2(log, 1)
 
     class Handlers:
         @class_state_transition(State.OAUTH_STARTED, StateType.ENTER)
         def oauth(self, old: Any, url: str) -> None:
             port = int(urlparse(parse_qs(urlparse(url).query)["redirect_uri"][0]).port or 0)
-            try:
-                short.append(serve_redirect(port + 1, url))  # a short link, which no terminal breaks
-            except OSError:
-                say(login_help(url, port, None))  # its port is taken: the long link alone
+            for wanted in (port + 1, 0):  # a short link, which no terminal breaks: on the next port, else any free one
+                try:
+                    short.append(serve_redirect(wanted, url))
+                    break
+                except OSError as e:
+                    why = e
+            else:
+                os.write(log, f"The sign-in link: {url}\n".encode())
+                tell(f"Could not serve the sign-in page here ({why}): its link is in {path}.")
                 return
-            say(login_help(url, port, port + 1))
+            tell(login_help(port, short[-1].server_address[1]))
 
         @class_state_transition(State.ASK_PROFILE, StateType.ENTER)
         def profile(self, old: Any, data: str) -> None:
@@ -138,9 +158,9 @@ def login(settings: CernConfig, say: Callable[[str], None]) -> float:
         except Exception as e:  # noqa: BLE001  whatever the library raised, the main thread reports it
             found["error"] = e
 
-    # The library logs to stderr, line after line: to a file instead.
-    log = os.open(directory / "eduvpn.log", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-    saved = os.dup(2)
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os.dup2(log, 1)
     os.dup2(log, 2)
     try:
         common.register_class_callbacks(Handlers())
@@ -152,6 +172,8 @@ def login(settings: CernConfig, say: Callable[[str], None]) -> float:
         try:
             while worker.is_alive() and time.monotonic() < deadline:
                 worker.join(0.5)
+            if worker.is_alive():
+                found["late"] = True  # the library's error, once cancelled, would only say so
         finally:
             if worker.is_alive():
                 common.cancel()
@@ -160,12 +182,16 @@ def login(settings: CernConfig, say: Callable[[str], None]) -> float:
                 server.shutdown()
             common.deregister()
     finally:
-        os.dup2(saved, 2)
-        os.close(saved)
+        sys.stdout.flush()
+        sys.stderr.flush()
+        for number, saved in enumerate(terminal, 1):
+            os.dup2(saved, number)
+            os.close(saved)
         os.close(log)
-    if "error" in found or "config" not in found:
-        why = found.get("error", f"no sign-in within {LOGIN_SECONDS // 60} minutes")
-        raise GatewayError(f"The eduVPN sign-in failed: {why}. See {directory / 'eduvpn.log'}.")
+    if found.get("late") or "error" in found or "config" not in found:
+        late = f"no sign-in within {LOGIN_SECONDS // 60} minutes"
+        why = late if found.get("late") else str(found.get("error", late)).rstrip(". ")
+        raise GatewayError(f"The eduVPN sign-in failed: {why}. See {path}.")
     if found.get("protocol") != WIREGUARD:
         raise GatewayError("CERN's eduVPN gave an OpenVPN configuration, which needs root: ask the admins of the pc.")
     write_private(settings, "eduvpn-wireguard.conf", found["config"])
@@ -173,28 +199,23 @@ def login(settings: CernConfig, say: Callable[[str], None]) -> float:
     return float(found["ends"])
 
 
-def login_help(url: str, port: int, short: int | None) -> str:
-    """Return how to sign in at `url`, whose answer comes to `port` of this machine, also from another one, with
-    the `short` link that leads there, when it is served.
+def login_help(port: int, short: int) -> str:
+    """Return how to sign in through the link on port `short` of this machine, whose answer comes back to `port`,
+    also from another machine.
     """
-    host = socket.getfqdn()
-    if short is None:
-        forward = f"-L {port}:127.0.0.1:{port}"
-        link = "the long link below"
-    else:
-        forward = f"-L {port}:127.0.0.1:{port} -L {short}:127.0.0.1:{short}"
-        link = f"http://127.0.0.1:{short}/, or the long link below"
     return (
-        f"Sign in to CERN's eduVPN in a browser, within {LOGIN_SECONDS // 60} minutes. On this machine, open "
-        f"{link}. From another machine, first forward the ports, and leave the command running:\n\n"
-        f"    ssh -N {forward} {host}\n\n"
-        f"then open {link} there. Approve eduVPN for Linux; the page that follows says you are done. The long "
-        f"link, in one piece:\n\n    {url}\n"
+        f"Sign in to CERN's eduVPN in your browser within {LOGIN_SECONDS // 60} minutes:\n\n"
+        f"    http://127.0.0.1:{short}/\n\n"
+        "Approve eduVPN for Linux; the page after it says when you are done. From another machine, forward the "
+        "ports first, and keep it running:\n\n"
+        f"    ssh -N -L {port}:127.0.0.1:{port} -L {short}:127.0.0.1:{short} {socket.getfqdn()}\n"
     )
 
 
 def serve_redirect(port: int, url: str) -> http.server.HTTPServer:
-    """Serve http://127.0.0.1:`port`/, which sends a browser to `url`, in a thread until shut down."""
+    """Serve http://127.0.0.1:`port`/, any free port for 0, which sends a browser to `url`, in a thread until shut
+    down.
+    """
 
     class Redirect(http.server.BaseHTTPRequestHandler):
         def do_GET(self) -> None:
