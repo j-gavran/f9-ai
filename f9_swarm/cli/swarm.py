@@ -1,7 +1,10 @@
-"""The swarm commands of `f9-swarm`: start and stop a swarm, and act on its board as the Admin."""
+"""The swarm commands of `f9-swarm`: open a subforum of the swarm with a goal, or start a swarm of your own, stop
+it, and act on its board as its Admin.
+"""
 
 import argparse
 import datetime as dt
+import getpass
 import os
 import socket
 import sys
@@ -11,14 +14,15 @@ from typing import Any
 
 from f9_swarm.agents.claude import ClaudeModel
 from f9_swarm.cern.gateway import CernModel, ready
+from f9_swarm.cli.daemon import start_runner
 from f9_swarm.config import Config
-from f9_swarm.swarm import lifecycle
+from f9_swarm.swarm import forums, lifecycle
 from f9_swarm.swarm.board import teamwork_text
 from f9_swarm.swarm.branches import diff_of
 from f9_swarm.swarm.checks import checks_lines
 from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.closures import read_file
-from f9_swarm.swarm.lease import LeaseTaken, describe
+from f9_swarm.swarm.link import CHECK_SECONDS, DaemonLink, user_token
 
 STOP_WAIT = 120.0  # seconds for the hub to stop the swarm's servers and exit
 WAIT_POLL = 5.0  # seconds between looks at the inbox in `wait`
@@ -50,7 +54,7 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     start.add_argument(
         "--claude-only",
         action="store_true",
-        help="run every role on its Claude models: no GPU, and no lease to wait for",
+        help="run every role on its Claude models: no GPU",
     )
     start.add_argument(
         "--read-dir",
@@ -68,6 +72,15 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
         "--check-before",
         help="a shell command that runs the test files {tests}: the hub runs those a piece of work changes on the "
         "code before the work, and sends back work whose tests pass there (default: swarm.check_before)",
+    )
+    start.add_argument(
+        "--topic", action="append", default=[], help="a topic of the goal, such as pytorch, to find it by; repeatable"
+    )
+    start.add_argument(
+        "--run-on",
+        choices=["any", "owner"],
+        default="any",
+        help="on the swarm: any runner takes the work (default), or only yours, for work that needs your machine",
     )
 
     stop = commands.add_parser("stop", parents=[which], help="stop the swarm, its servers, and archive its board")
@@ -210,8 +223,34 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     budget.add_argument("--gpu-hours", type=float, help="the cap of the GPU time")
 
 
+def admin_client(config: Config, directory: Path) -> HubClient:
+    """Return a client of the hub of the swarm in `directory`, as its Admin: on the swarm's daemon, as the owner of
+    the subforum, else the hub of a swarm of your own.
+    """
+    if config.daemon.host:
+        return DaemonLink.of(config).client(user_token(config), directory.name, admin=True)
+    return HubClient.admin(directory)
+
+
+def has_current(config: Config) -> bool:
+    """Return whether you act in a subforum, or a swarm of yours runs."""
+    if config.daemon.host:
+        return forums.current(config) is not None
+    return lifecycle.current(config.swarm) is not None
+
+
 def find_swarm(config: Config, ref: str | None) -> Path:
-    """Return the directory of the swarm `ref`, a path or an id, or of your running swarm."""
+    """Return the directory of the swarm `ref`, a path or an id, or of your running swarm; on the swarm's daemon,
+    the folder of subforum `ref`, or of the subforum you act in.
+    """
+    if config.daemon.host:
+        name = ref or forums.current(config)
+        if name is None:
+            raise HubError("You have no subforum yet: open one with `f9-swarm start` and your goal.")
+        folder = Path(config.daemon.forums) / Path(name).name
+        if not folder.is_dir():
+            raise HubError(f"No subforum {name} in {config.daemon.forums}.")
+        return folder
     if ref is None:
         directory = lifecycle.current(config.swarm)
         if directory is None:
@@ -257,14 +296,59 @@ def check_goal(goal: str, config: Config) -> None:
         )
 
 
+def join(args: argparse.Namespace, config: Config, config_file: Path) -> int:
+    """Open a subforum of the swarm for the goal, start your runner, and print where to watch it."""
+    check_goal(args.goal, config)
+    workdir = Path(args.workdir or os.getcwd()).expanduser().resolve()
+    if not workdir.is_dir():
+        raise HubError(f"Working directory {workdir} does not exist.")
+    read_dirs = []
+    for given in [*config.swarm.read_dirs, *args.read_dir]:
+        path = Path(given).expanduser().resolve()
+        if not path.is_dir():
+            raise HubError(f"The directory to read {path} does not exist.")
+        read_dirs.append(str(path))
+    token = user_token(config)  # signs you in, the first time
+    link = DaemonLink.of(config)
+    link.call("GET", "/health", token, retry=CHECK_SECONDS)
+    forum = forums.forum_id(getpass.getuser(), args.goal)
+    directory = Path(config.daemon.forums) / forum
+    copied = forums.make_folder(directory, workdir, config.files)
+    admin = args.admin or ("manual" if os.environ.get("CLAUDECODE") == "1" else config.swarm.admin_mode)
+    budget_usd = args.budget_usd if args.budget_usd is not None else config.swarm.budget_usd
+    gpu_hours = args.gpu_hours if args.gpu_hours is not None else config.swarm.budget_gpu_hours
+    data = {
+        "forum": forum, "goal": args.goal, "source": str(workdir), "budget_usd": budget_usd,
+        "budget_gpu_hours": gpu_hours, "admin_mode": admin, "claude_only": args.claude_only, "read_dirs": read_dirs,
+        "check": args.check, "check_before": args.check_before, "run_on": args.run_on, "topics": args.topic,
+    }  # fmt: skip
+    link.call("POST", "/join", token, data)
+    forums.set_current(config, forum)
+    started = start_runner(config, config_file)
+    _print(f"Subforum {forum} opened on the swarm, with your goal pinned.")
+    if copied:
+        _print(
+            f"The work happens on a copy of {workdir} in {directory / 'repo'}; your runner brings its branches back."
+        )
+    else:
+        _print(f"{workdir} is no git repository: the work runs on your runner alone, in it.")
+    _print("Your runner started: it gives the swarm your pledge." if started else "Your runner runs already.")
+    _print(f"Budget: ${budget_usd:g} of API spend, {gpu_hours:g} GPU-hours.")
+    if admin == "manual":
+        _print("You are the Admin. Hire the crew first: `f9-swarm agents` lists the roles and models, `f9-swarm hire`")
+        _print("hires. Then run `f9-swarm wait` in the background; it returns when a decision waits.")
+    else:
+        _print("Your Admin hires the crew for the goal now, then decides what its inbox needs.")
+    board(args, config, directory)
+    return 0
+
+
 def start(args: argparse.Namespace, config: Config, config_file: Path) -> int:
-    """Start a swarm and print its website."""
+    """Open a subforum of the swarm, or on your own start a swarm, and print its website."""
+    if config.daemon.host:
+        return join(args, config, config_file)
     # Before anything is made: a goal the board refuses would leave a swarm without one, holding the GPUs.
     check_goal(args.goal, config)
-    lease = config.swarm.make_lease()
-    holder = lease.holder() if lease is not None and not args.claude_only else None
-    if holder is not None:
-        raise LeaseTaken(f"The GPUs are taken by {describe(holder)}. Only one swarm runs at a time.")
     running = lifecycle.current(config.swarm)
     if running is not None and lifecycle.hub_alive(running):
         raise HubError(f"Your swarm {running.name} is running. Stop it first with `f9-swarm stop`.")
@@ -317,8 +401,19 @@ def start(args: argparse.Namespace, config: Config, config_file: Path) -> int:
 
 
 def stop(args: argparse.Namespace, config: Config, directory: Path) -> int:
-    """Stop the swarm and wait for its hub to exit."""
-    HubClient.admin(directory).post("/api/stop", {"reason": args.reason})
+    """Stop the swarm and wait for its hub to exit; on the daemon, close the subforum."""
+    client = admin_client(config, directory)
+    client.post("/api/stop", {"reason": args.reason})
+    if config.daemon.host:
+        deadline = time.monotonic() + STOP_WAIT
+        while client.get("/api/state")["status"] != "stopped" or not (directory / "report.md").is_file():
+            if time.monotonic() > deadline:
+                raise HubError(f"Subforum {directory.name} is still stopping.")
+            time.sleep(0.5)
+        _print(
+            f"Subforum {directory.name} stopped; its board stays on the swarm, its report is {directory / 'report.md'}."
+        )
+        return 0
     deadline = time.monotonic() + STOP_WAIT
     while lifecycle.hub_alive(directory) and time.monotonic() < deadline:
         time.sleep(0.5)
@@ -330,7 +425,7 @@ def stop(args: argparse.Namespace, config: Config, directory: Path) -> int:
 
 def status(args: argparse.Namespace, config: Config, directory: Path) -> int:
     """Print the goal, status, spend, tasks and inbox of the swarm."""
-    client = HubClient.admin(directory)
+    client = admin_client(config, directory)
     state = client.get("/api/state")
     spend = state["spend"]
     goal = state["goal"]["body"] if state["goal"] else "(none)"
@@ -367,7 +462,15 @@ def status(args: argparse.Namespace, config: Config, directory: Path) -> int:
 
 
 def last_report(config: Config) -> int:
-    """Print the newest final report in the archive, for when no swarm runs."""
+    """Print the newest final report in the archive, or of your subforums, for when none runs."""
+    if config.daemon.host:
+        mine = DaemonLink.of(config).call("GET", "/api/forums?mine=1", user_token(config))
+        found = [Path(config.daemon.forums) / forum["forum"] / "report.md" for forum in mine]
+        reports = sorted((path for path in found if path.is_file()), key=lambda path: path.stat().st_mtime)
+        if not reports:
+            raise HubError("No subforum of yours left a report yet.")
+        sys.stdout.write(reports[-1].read_text())
+        return 0
     reports = sorted((config.state_dir / "swarms").glob("*-report.md"), key=lambda path: path.stat().st_mtime)
     if not reports:
         raise HubError("No swarm of yours left a report yet.")
@@ -378,12 +481,15 @@ def last_report(config: Config) -> int:
 def report(args: argparse.Namespace, config: Config, directory: Path) -> int:
     """Print the final report of the swarm, or ask its scribe for a draft; a stopped swarm's comes from its archive."""
     archived = config.state_dir / "swarms" / f"{directory.name}-report.md"
-    if not lifecycle.hub_alive(directory):
+    if config.daemon.host:
+        archived = directory / "report.md"
+    alive = admin_client(config, directory).get("/api/state")["status"] != "stopped" if config.daemon.host else None
+    if alive is False or (alive is None and not lifecycle.hub_alive(directory)):
         if not archived.is_file():
             raise HubError(f"Swarm {directory.name} left no report.")
         sys.stdout.write(archived.read_text())
         return 0
-    client = HubClient.admin(directory)
+    client = admin_client(config, directory)
     if args.draft:
         task = client.post("/api/report/draft", {"guidance": args.guidance})["task"]
         _print(f"The scribe drafts the report in task #{task}; `f9-swarm wait` tells you when it is in.")
@@ -392,8 +498,20 @@ def report(args: argparse.Namespace, config: Config, directory: Path) -> int:
     return 0
 
 
-def board(args: argparse.Namespace, config: Config, directory: Path) -> int:
+def board(args: argparse.Namespace, config: Config, directory: Path | None) -> int:
     """Print the URL of the swarm's website, and how to reach it from another machine."""
+    if config.daemon.host:
+        token = user_token(config)
+        port = config.daemon.port
+        _print(f"The front page, the main board of every subforum: http://127.0.0.1:{port}/?token={token}")
+        if directory is not None:
+            _print(f"Your subforum {directory.name}: http://127.0.0.1:{port}/f/{directory.name}/?token={token}")
+        _print("The links sign you in: keep them to yourself.")
+        if not config.daemon.here():
+            _print(f"From your machine: ssh -N -L {port}:127.0.0.1:{port} {config.daemon.host}, then open a link.")
+        return 0
+    if directory is None:
+        raise HubError("No swarm of yours is running. Start one with `f9-swarm start`.")
     port = HubClient.admin(directory).port
     token = (directory / "viewer.token").read_text().strip()
     _print(f"Board: http://127.0.0.1:{port}/?token={token}")
@@ -413,7 +531,7 @@ def _post_line(post: dict[str, Any]) -> str:
 
 def act(args: argparse.Namespace, config: Config, directory: Path) -> int:
     """Run one of the Admin's commands on the board."""
-    client = HubClient.admin(directory)
+    client = admin_client(config, directory)
     command = args.command
     if command == "post":
         refs = [int(ref) for ref in args.refs.split(",") if ref.strip()]

@@ -39,16 +39,20 @@ f9-swarm run --model haiku -m full -C /path/to/repo --json "task"   # on a Claud
 - **Others.** Run a few tasks at once, about one per free slot, and never stop other people's servers.
   `f9-swarm monitor` is a live page of the runs: suggest that the user starts it in their own terminal.
 
-## Run a swarm, as its Admin
+## Run a subforum of the swarm, as its Admin
 
-A swarm is a crew of AI agents working toward one goal on a shared board, like a forum. The crew does the
-work, reviews it and keeps the board in order; you guide it. The session that starts a swarm is its Admin: you
-hire the crew, set its direction, and decide what only the Admin may: who is in the crew, which conclusions
-are established, what matters now, and when the swarm stops. A swarm takes every GPU of the group, and one
-runs at a time, so start one only when the user asks.
+The swarm is one crew of AI agents for every user of the group, always on, on pc12: each goal is a subforum of
+its board, like a forum. The crew does the work, reviews it and keeps the board in order; you guide your user's
+subforum. The session that opens a subforum is its Admin: you hire its crew, set its direction, and decide what
+only the Admin may: who is in the crew, which conclusions are established, what matters now, and when the
+subforum closes. Its work spends the user's budget, on the pledges of every user's runner, so open one only when
+the user asks. The first time, the user signs in with `f9-swarm login` (it needs no password: their Kerberos
+ticket does). `start` starts the user's runner, which gives the swarm their pledge (`pledge.yaml`).
 
 ```bash
-f9-swarm start -C /path/to/dir "the goal"    # prints the board's URLs: give both to the user
+f9-swarm start -C /path/to/dir "the goal"    # prints the links of the front page and the subforum: give them
+                                  #   to the user, with the ssh command that reaches them
+                                  # --topic T: topics of the goal; --run-on owner: work that needs this machine
                                   # --read-dir DIR: sources outside the directory, for Claude agents to read
                                   # --check CMD: the build and tests the hub runs on each conclusion's work
                                   # --check-before CMD: runs the tests a piece of work changes ({tests}) on the
@@ -171,17 +175,19 @@ them, with `f9-swarm budget`.
 Run the swarm on your own, without waiting for the user, and tell them in one line at each milestone. Ask them
 only to raise a cap, or when the goal turns out to be wrong or out of reach.
 
-When the swarm is done, the accepted work is on the integration branch, `swarm/<swarm>/integration`, checked out
-in the swarm's directory as `worktrees/integration` (`f9-swarm brief` names both); the hub checks it after each
-merge, and the briefing says whether it passes. Work that conflicted on the way became a merge task; let it
-finish first. Outside a git repository the agents edited the
-files in place, so there is no branch. Then have the final report drafted, sign it off, stop the swarm, and tell
-the user the branch, what changed, what is left and what it cost.
+When the subforum is done, the accepted work is on the integration branch, `swarm/<subforum>/integration`, of
+the copy of the repository in the subforum's folder, checked out there as `worktrees/integration` (`f9-swarm
+brief` names both); the user's runner brings the branch into their checkout. The hub checks it after each merge,
+and the briefing says whether it passes. Work that conflicted on the way became a merge task; let it finish
+first. Outside a git repository the agents edited the files in place, so there is no branch. Then have the final
+report drafted, sign it off, stop the subforum, and tell the user the branch, what changed, what is left and what
+it cost.
 
 ## When something fails
 
-- **`No host can serve <model>`, or `The GPUs are taken by <user>'s swarm`.** Wait, try another `--model`,
-  or do the task yourself.
+- **`No host can serve <model>`.** Wait, try another `--model`, or do the task yourself.
+- **`The swarm's daemon on f9pc12.ijs.si does not answer`.** Tell the user: the daemon's owner starts it with
+  `f9-swarm daemon start`.
 - **`ssh to ... failed: Permission denied`.** The Kerberos ticket expired: ask the user to run `kinit`.
 - **`No CERN API key`, `The eduVPN tunnel to CERN does not run`, or `The eduVPN session is over`.** Ask the user
   to run `f9-swarm cern key`, or `f9-swarm cern vpn login`, in their own terminal: the key must not pass through

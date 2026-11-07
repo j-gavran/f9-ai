@@ -1,8 +1,10 @@
-"""The hub of a swarm: one process that owns the board, checks every call against the caller's powers,
-holds the lease on the GPUs, meters the GPUs and the spending, and serves the website.
+"""The hub of a swarm: the board of one subforum, every call checked against the caller's powers, the meters of
+the GPUs and the spending, and the website.
 
-Plain code, no model. It binds to 127.0.0.1 and knows its callers by token: the Admin's is in a file only
-its owner can read, the viewer's is in the website's URL, and agents get theirs when they start.
+Plain code, no model. In the swarm's daemon, one hub runs each subforum, on its part of the one board, and the
+runners of the users run its processes. On its own, a hub is a process that binds to 127.0.0.1 and knows its
+callers by token: the Admin's is in a file only its owner can read, the viewer's is in the website's URL, and
+agents get theirs when they start.
 """
 
 import json
@@ -20,7 +22,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from f9_swarm.agents.runs import RunStore
-from f9_swarm.compute.hosts import Host, host_report
+from f9_swarm.compute.hosts import Host, LocalModel, host_report
 from f9_swarm.config import Config, config_path, load_config
 from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm.admin import AdminDesk, briefing
@@ -47,14 +49,13 @@ from f9_swarm.swarm.checks import Checker, before_of, check_text, command_of, cu
 from f9_swarm.swarm.closures import labels_of, register, status, table
 from f9_swarm.swarm.crew import Crew
 from f9_swarm.swarm.executor import Executor
-from f9_swarm.swarm.lease import LeaseTaken
 from f9_swarm.swarm.lifecycle import files_of
 from f9_swarm.swarm.powers import Actor, Forbidden, PowersConfig
 from f9_swarm.swarm.reputation import Reputation
-from f9_swarm.swarm.roles import NAME, spec_of
+from f9_swarm.swarm.roles import NAME, slots, spec_of
+from f9_swarm.web import page
 from f9_swarm.web.monitor import RUN_ID, run_events
 
-SITE = Path(__file__).resolve().parents[1] / "web" / "site.html"
 LOGO = Path(__file__).resolve().parents[2] / "docs" / "images" / "f9swarm_emblem.png"
 TYPES_OF_RANK = {
     "admin": ADMIN_TYPES,
@@ -98,28 +99,34 @@ def _ids(values: Any, name: str) -> list[int]:
 class Hub:
     """One swarm: its board, its powers, its lease and its meters."""
 
-    def __init__(self, config: Config, directory: Path, config_file: Path, executor: Executor | None = None) -> None:
+    def __init__(
+        self,
+        config: Config,
+        directory: Path,
+        config_file: Path,
+        executor: Executor | None = None,
+        board: Board | None = None,
+    ) -> None:
         self.config = config
         self.settings = config.swarm
         self.directory = directory
         settings = self.settings
-        self.board = Board(directory / "swarm.db", settings.title_chars, settings.body_chars, settings.admin_body_chars)
+        if board is None:
+            board = Board(directory / "swarm.db", settings.title_chars, settings.body_chars, settings.admin_body_chars)
+        self.board = board
         self.powers: PowersConfig = config.powers
-        self.lease = self.settings.make_lease()
         self.swarm = directory.name
         self.hosts: list[Host] = []
         for host in config.make_hosts():
             if host.name not in self.settings.skip_hosts:
                 self.hosts.append(host)
         if self.board.get("claude_only"):
-            # On Claude alone the swarm takes no GPU: no lease, no probes, no servers to stop.
-            self.lease = None
+            # On Claude alone the swarm takes no GPU: no probes, no servers to stop.
             self.hosts = []
         self._hosts_report: list[dict[str, Any]] = []
         self._stopping = threading.Event()
         self._merging = threading.Lock()  # one merge into the integration branch at a time
         self._last_meter = time.time()
-        self._last_lease = 0.0
         self.reputation = Reputation(config, self.board)
         self.crew = Crew(config, self.board, directory, config_file, self.reputation, executor)
         self.config_file = config_file
@@ -903,11 +910,22 @@ class Hub:
             )
         return "\n".join(lines) + "\n"
 
+    @property
+    def shared(self) -> bool:
+        """Return whether the hub runs a subforum of the swarm's daemon, whose runners run its processes."""
+        return self.crew.executor.shared
+
+    def report_file(self) -> Path:
+        """Return where the final report goes: in the subforum's folder, or next to the archive of the board."""
+        if self.shared:
+            return self.directory / "report.md"
+        return self.config.state_dir / "swarms" / f"{self.swarm}-report.md"
+
     def write_report(self) -> None:
-        """Write the final report next to the archive of the board."""
-        archive = self.config.state_dir / "swarms"
-        archive.mkdir(parents=True, exist_ok=True)
-        (archive / f"{self.swarm}-report.md").write_text(self.report())
+        """Write the final report."""
+        path = self.report_file()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(self.report())
 
     def set_budget(self, actor: Actor, data: dict[str, Any]) -> None:
         """Change the caps of the session's spend."""
@@ -932,6 +950,9 @@ class Hub:
         states = self.crew.executor.probe(self.hosts)
         self._hosts_report = host_report(self.hosts, states)
         self.crew.hosts_report = self._hosts_report
+        if self.shared:
+            self.meter_tasks(seconds)
+            return
         for host, state in zip(self.hosts, states, strict=True):
             if state.error is not None:
                 continue
@@ -939,6 +960,15 @@ class Hub:
             utilization = state.gpus[0].utilization if state.gpus else None
             power = state.gpus[0].power_w if state.gpus else None
             self.board.record_gpu(host.name, seconds, serving, utilization, power)
+
+    def meter_tasks(self, seconds: float) -> None:
+        """Record the GPU time of the subforum's tasks on local models, since the servers are everyone's: a task
+        that holds one of a server's slots for `seconds` takes that share of its GPU.
+        """
+        for task in self.board.tasks("working"):
+            model = self.config.models.get(task["model"])
+            if isinstance(model, LocalModel):
+                self.board.record_gpu(model.name, seconds / slots(model.args), True, None, None)
 
     def check_caps(self) -> None:
         """Tell the Admin at `notify_at` of a cap, and pause the swarm at the cap itself."""
@@ -1019,12 +1049,9 @@ class Hub:
         self.board.log("config", "hub", "swarm", "The config changed: the roles, their budgets and prompts, hold now.")
 
     def tick(self) -> None:
-        """Do one round of the hub: renew the lease, meter, check the caps and the age, and run the crew."""
+        """Do one round of the hub: meter, check the caps and the age, and run the crew."""
         self.reload_roles()
-        if self.lease is not None and time.time() - self._last_lease >= 60:
-            self.lease.renew(self.swarm)
-            self._last_lease = time.time()
-        if time.time() - self._last_meter >= self.settings.meter_every:
+        if self.shared or time.time() - self._last_meter >= self.settings.meter_every:  # the pool probes for it
             self.meter()
         self.check_caps()
         for name in self.board.expire_statuses():
@@ -1055,7 +1082,9 @@ class Hub:
         return self._stopping.is_set()
 
     def shutdown(self) -> None:
-        """Stop the swarm's tasks and servers, archive the board, give the lease up."""
+        """Stop the swarm's tasks, and on its own its servers too, and archive the board; a subforum of the daemon
+        keeps its part of the board, and the servers stay for the others, which stop when idle.
+        """
         self.board.set("status", "stopped")
         self.crew.stop_all()
         self.desk.join(WAKE_TIMEOUT)  # their usage goes on the board before the board closes
@@ -1063,6 +1092,10 @@ class Hub:
         if self.board.get("workdir"):
             remove_worktrees(Path(self.board.get("workdir")), self.directory)  # the work stays on its branches
         shutil.rmtree(self.directory / "scratch", ignore_errors=True)
+        if self.shared:
+            self.write_report()
+            logger.info(f"Subforum {self.swarm} stopped, its report is in {self.report_file()}")
+            return
         for host in self.hosts:
             state = host.probe()
             for name, server in host.servers.items():
@@ -1072,31 +1105,34 @@ class Hub:
         self.write_report()  # every swarm leaves its report, signed off or not
         self.board.close()
         shutil.copy2(self.directory / "swarm.db", archive / f"{self.swarm}.db")
-        if self.lease is not None:
-            self.lease.release(self.swarm)
         current = self.directory.parent / "current"
         if current.is_symlink() and current.resolve() == self.directory.resolve():
             current.unlink()
         logger.info(f"Stopped, the board is archived in {archive / self.swarm}.db")
 
-    def run(self) -> None:
-        """Serve the API and the website, and do the periodic work, until stopped."""
-        if self.lease is not None:
-            self.lease.acquire(self.swarm)
-            self._last_lease = time.time()
+    def begin(self) -> None:
+        """Set the swarm running: its integration branch, the tasks an earlier hub left working, and its checks."""
         self.board.set("status", "running")
         self.start_integration()
         self.crew.recover()
         self.checker.start()
+
+    def first_meter(self) -> None:
+        """Probe the hosts for the free slots of the pcs, before the first task is given out."""
+        try:
+            self.meter()
+        except Exception as e:  # noqa: BLE001  without a probe, the crew trusts the config
+            logger.warning(f"The first probe failed: {type(e).__name__}: {e}")
+
+    def run(self) -> None:
+        """Serve the API and the website, and do the periodic work, until stopped."""
+        self.begin()
         server = HubServer(("127.0.0.1", 0), self)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         (self.directory / "hub.json").write_text(json.dumps({"pid": os.getpid(), "port": server.server_address[1]}))
         logger.info(f"Hub of {self.swarm} on port {server.server_address[1]}")
-        try:
-            self.meter()  # the free slots of the pcs, before the first task is given out
-        except Exception as e:  # noqa: BLE001  without a probe, the crew trusts the config
-            logger.warning(f"The first probe failed: {type(e).__name__}: {e}")
+        self.first_meter()
         try:
             while not self._stopping.wait(self.settings.refresh):
                 try:
@@ -1120,7 +1156,7 @@ class HubServer(ThreadingHTTPServer):
         self.hub = hub
 
 
-def _route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str], data: dict[str, Any]) -> Any:
+def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str], data: dict[str, Any]) -> Any:
     """Answer one API call."""
     board = hub.board
     parts = path.strip("/").split("/")[1:]  # after "api"
@@ -1377,7 +1413,7 @@ class HubHandler(BaseHTTPRequestHandler):
         try:
             actor = hub.actor(self._token(query))
             if method == "GET" and url.path == "/":
-                html = SITE.read_text().replace("{{refresh}}", str(hub.settings.refresh))
+                html = page("site.html", refresh=str(hub.settings.refresh), base="")
                 self._send(200, html.encode(), "text/html; charset=utf-8")
                 return
             if method == "GET" and url.path == "/logo.png":
@@ -1391,7 +1427,7 @@ class HubHandler(BaseHTTPRequestHandler):
                 data = json.loads(self.rfile.read(length) or b"{}")
                 if not isinstance(data, dict):
                     raise BoardError("The request body must be a JSON object.")
-            self._json(200, _route(hub, actor, method, url.path, query, data))
+            self._json(200, route(hub, actor, method, url.path, query, data))
         except Forbidden as e:
             self._json(403, {"error": str(e)})
         except NotFound as e:
@@ -1435,12 +1471,7 @@ def main(argv: list[str]) -> int:
     path = config_path(argv[1] if len(argv) > 1 else None)
     hub = Hub(load_config(path, files_of(directory)), directory, path.resolve())
     _stop_on_signal(hub)
-    try:
-        hub.run()
-    except LeaseTaken as e:
-        logger.error(str(e))
-        hub.board.set("status", "refused")
-        return 1
+    hub.run()
     return 0
 
 

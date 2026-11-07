@@ -340,8 +340,8 @@ class Checker:
 
     def step(self) -> bool:
         """Do the next check, if any, and return whether there was one."""
-        if self.board.get("status") not in ("running", "paused"):
-            return False
+        if self.board.get("status") not in ("running", "paused") or not self.crew.executor.can_run():
+            return False  # checks run on the machine of the swarm's owner: they wait for it
         job = self.next_job()
         if job is None:
             return False

@@ -1,0 +1,526 @@
+"""The swarm's daemon: one swarm for every user, always on, on one machine.
+
+It holds the one board, with a subforum for each goal a user brings, and runs a hub for each open subforum: its
+scheduling, its Admin's inbox, the reputation of its agents and its decisions. The users' runners run the work:
+the pool hands them the processes, as fairly as it can between the subforums. It serves the website, whose front
+page is the main board with the posts of every subforum, and the API of the agents, the runners and the users.
+
+It listens on 127.0.0.1 of its machine; users and runners reach it through ssh tunnels of their own. A user signs
+in once, through its login socket, which knows them by their user on the machine:
+
+    python -m f9_swarm.swarm.daemon [CONFIG]      # `f9-swarm daemon start` runs it in screen
+"""
+
+import json
+import logging
+import os
+import pwd
+import re
+import signal
+import socket
+import sqlite3
+import struct
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from types import FrameType
+from typing import Any
+from urllib.parse import parse_qs, urlsplit
+
+import yaml
+
+from f9_swarm.config import Config, config_path, load_config
+from f9_swarm.log import logger, setup_logging
+from f9_swarm.swarm.board import Board, BoardError, topics_of
+from f9_swarm.swarm.client import HubError
+from f9_swarm.swarm.hub import LOGO, Hub, NotFound, route
+from f9_swarm.swarm.lifecycle import ADMIN_MODES, files_of
+from f9_swarm.swarm.link import AS_HEADER, FORUM_HEADER, prepare_shared
+from f9_swarm.swarm.pool import Pool, PoolExecutor
+from f9_swarm.swarm.powers import Actor, Forbidden
+from f9_swarm.swarm.roles import RESERVED
+from f9_swarm.web import page
+
+FORUM = re.compile(r"[a-z][a-z0-9-]{1,62}[a-z0-9]")  # the name of a subforum: lower case, digits and -
+OPEN = ("starting", "running", "paused")  # a subforum in one of these states has its hub running
+FRONT_POSTS = 80  # posts on the front page
+FRONT_SECONDS = 2.0  # the front page is made again at most this often
+BODY_LIMIT = 4_000_000  # bytes of a request
+RUN_ON = ("any", "owner")
+BACKUP_SECONDS = 86400.0  # a copy of the board a day
+
+
+def owner_actor(board: Board) -> str:
+    """Return the name of the actor that is the user who owns `board`'s subforum."""
+    for actor in board.actors():
+        if actor["rank"] == "user":
+            return str(actor["name"])
+    raise NotFound("The subforum has no user.")
+
+
+class Swarm:
+    """The swarm on its daemon: the one board, a hub for each open subforum, the pool of the runners."""
+
+    def __init__(self, config: Config, config_file: Path) -> None:
+        self.config = config
+        self.config_file = config_file
+        self.settings = config.daemon
+        self.directory = Path(self.settings.dir)
+        self.forums = Path(self.settings.forums)
+        self.directory.mkdir(parents=True, exist_ok=True)
+        self.directory.chmod(0o711)  # the users reach its login socket, and nothing else
+        limits = config.swarm
+        self.board = Board(self.directory / "board.db", limits.title_chars, limits.body_chars, limits.admin_body_chars)
+        (self.directory / "board.db").chmod(0o600)
+        self.pool = Pool(config.models, self.board, self.settings.poll_seconds)
+        self.hubs: dict[str, Hub] = {}  # the open subforums
+        self._views: dict[str, Hub] = {}  # the hubs that show a closed subforum on the website, and run nothing
+        self._lock = threading.RLock()
+        self._stopping = threading.Event()
+        self._front: tuple[float, int, dict[str, Any]] | None = None
+        self._turn = 0  # the subforum whose hub goes first in the next round, in turn
+        self._backed_up = 0.0
+
+    # The subforums.
+
+    def config_of(self, directory: Path) -> Config:
+        """Return the config of the subforum in `directory`: the daemon's, with the crew, specialists and skills
+        files the subforum keeps; the daemon's alone when they no longer load.
+        """
+        try:
+            return load_config(self.config_file, files_of(directory))
+        except (OSError, ValueError, yaml.YAMLError) as e:
+            logger.warning(f"The files of {directory.name} do not load, it shows with the swarm's: {e}")
+            return self.config
+
+    def make_hub(self, forum: str) -> Hub:
+        """Return a hub of subforum `forum`, not started."""
+        board = self.board.scope(forum)
+        directory = self.forums / forum
+        executor = PoolExecutor(self.pool, forum, board.get("owner"), board)
+        return Hub(self.config_of(directory), directory, self.config_file, executor, board)
+
+    def open_hub(self, forum: str) -> Hub:
+        """Start the hub of subforum `forum` and return it."""
+        with self._lock:
+            hub = self.make_hub(forum)
+            hub.begin()
+            self.hubs[forum] = hub
+            self._views.pop(forum, None)
+            return hub
+
+    def hub_of(self, forum: str) -> Hub:
+        """Return the hub of subforum `forum`: the running one, or one that shows it while it is closed."""
+        with self._lock:
+            if forum in self.hubs:
+                return self.hubs[forum]
+            if forum not in self.board.forums():
+                raise NotFound(f"No subforum {forum}.")
+            if forum not in self._views:
+                self._views[forum] = self.make_hub(forum)
+            return self._views[forum]
+
+    def load(self) -> None:
+        """Start the hubs of the subforums that were open when the daemon last stopped."""
+        for forum in self.board.forums():
+            if self.board.scope(forum).get("status") in OPEN:
+                try:
+                    self.open_hub(forum)
+                    logger.info(f"Subforum {forum} goes on")
+                except Exception as e:  # noqa: BLE001  one broken subforum must not keep the others down
+                    logger.warning(f"Subforum {forum} does not start: {type(e).__name__}: {e}")
+
+    def join(self, user: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Open subforum `data["forum"]` for `user`, with its goal and settings, and return where it is. Its folder,
+        with the copy of the repository and the swarm files, was made by the user's command.
+        """
+        forum = str(data.get("forum", ""))
+        if not FORUM.fullmatch(forum):
+            raise BoardError(f"A subforum's name is lower case letters, digits and -, not {forum!r}.")
+        with self._lock:
+            if forum in self.board.forums():
+                raise BoardError(f"Subforum {forum} exists already.")
+            directory = self.forums / forum
+            if not directory.is_dir():
+                raise BoardError(f"The folder of subforum {forum} is missing: {directory}.")
+            goal = str(data.get("goal", "")).strip()
+            if not goal or len(goal) > self.config.swarm.admin_body_chars:
+                raise BoardError(f"The goal is empty or longer than {self.config.swarm.admin_body_chars} characters.")
+            admin_mode = str(data.get("admin_mode") or self.config.swarm.admin_mode)
+            if admin_mode not in ADMIN_MODES:
+                raise BoardError(f"The Admin is {' or '.join(ADMIN_MODES)}, not {admin_mode}.")
+            run_on = str(data.get("run_on") or "any")
+            if run_on not in RUN_ON:
+                raise BoardError(f"A subforum runs its work on {' or '.join(RUN_ON)} runner, not {run_on}.")
+            repo = directory / "repo"
+            workdir = str(repo) if (repo / ".git").exists() else str(data.get("source") or "")
+            if not (repo / ".git").exists():
+                run_on = "owner"  # without a copy of a repository, the work is on the owner's machine alone
+            board = self.board.scope(forum)
+            for key, value in (
+                ("owner", user),
+                ("created", str(time.time())),
+                ("status", "starting"),
+                ("workdir", workdir),
+                ("source", str(data.get("source") or "")),
+                ("budget_usd", str(float(data.get("budget_usd") or self.config.swarm.budget_usd))),
+                ("budget_gpu_hours", str(float(data.get("budget_gpu_hours") or self.config.swarm.budget_gpu_hours))),
+                ("admin_mode", admin_mode),
+                ("claude_only", "1" if data.get("claude_only") else ""),
+                ("phase", "wide"),
+                ("read_dirs", json.dumps([str(path) for path in data.get("read_dirs") or []])),
+                ("run_on", run_on),
+                ("topics", json.dumps(topics_of(data.get("topics")))),
+            ):
+                board.set(key, value)
+            for key in ("check", "check_before"):
+                if data.get(key) is not None:
+                    board.set(key, str(data[key]).strip())
+            board.add_actor("admin", "admin")
+            board.add_actor("viewer", "viewer")
+            board.add_actor(user if user not in RESERVED else "user", "user")
+            hub = self.open_hub(forum)
+            hub.set_goal(Actor("admin", "admin"), goal)
+            logger.info(f"{user} opened subforum {forum}: {goal[:100]}")
+            return {"forum": forum, "path": f"/f/{forum}/"}
+
+    def forums_of(self, user: str | None = None) -> list[dict[str, Any]]:
+        """Return the subforums, the newest first, of `user` only if given: owner, status, goal, topics, counts."""
+        found = []
+        for forum in self.board.forums():
+            board = self.board.scope(forum)
+            owner = board.get("owner")
+            if user is not None and owner != user:
+                continue
+            goal_id = board.get("goal_post")
+            goal = board.get_post(int(goal_id)) if goal_id else None
+            tasks: dict[str, int] = {}
+            for task in board.tasks():
+                tasks[task["status"]] = tasks.get(task["status"], 0) + 1
+            spend = board.spend()
+            found.append({
+                "forum": forum, "owner": owner, "status": board.get("status"),
+                "created": float(board.get("created") or 0), "goal": goal["title"] if goal else "",
+                "topics": json.loads(board.get("topics") or "[]"), "tasks": tasks,
+                "agents": sum(1 for actor in board.actors() if actor["spec"] and actor["status"] != "retired"),
+                "usd": spend["usd"], "gpu_hours": spend["gpu_hours"], "run_on": board.get("run_on") or "any",
+            })  # fmt: skip
+        return sorted(found, key=lambda item: -item["created"])
+
+    def front(self, user: str) -> dict[str, Any]:
+        """Return the front page: the main board, with the latest posts of every subforum, its topics, the
+        subforums and the runners.
+        """
+        version = self.board.everywhere_version
+        cached = self._front
+        if cached is None or cached[1] != version or time.time() - cached[0] > FRONT_SECONDS:
+            posts = [post for post in self.board.latest_posts(limit=FRONT_POSTS * 2, everywhere=True)
+                     if post["type"] != "review" and post["state"] == "visible"][:FRONT_POSTS]  # fmt: skip
+            front = {
+                "forums": self.forums_of(), "posts": posts, "topics": self.board.topics(30, everywhere=True),
+                "runners": self.pool.listing(), "version": version, "refresh": self.config.swarm.refresh,
+            }  # fmt: skip
+            self._front = cached = (time.time(), version, front)
+        return {**cached[2], "user": user}
+
+    # The rounds.
+
+    def back_up(self) -> Path | None:
+        """Copy the board to the backups folder once a day, keep the latest copies, and return the new one."""
+        if not self.settings.backups or time.time() - self._backed_up < BACKUP_SECONDS:
+            return None
+        folder = Path(self.settings.backups)
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        folder.chmod(0o700)
+        path = folder / f"board-{time.strftime('%Y%m%d-%H%M%S')}.db"
+        self.board.backup(path)
+        self._backed_up = time.time()
+        for old in sorted(folder.glob("board-*.db"))[: -self.settings.keep_backups]:
+            old.unlink()
+        logger.info(f"The board is backed up to {path}")
+        return path
+
+    def tick(self) -> None:
+        """Do one round: the pool's upkeep, then the round of every open subforum, each in turn going first."""
+        self.pool.upkeep()
+        try:
+            self.back_up()
+        except (OSError, sqlite3.Error) as e:
+            logger.warning(f"The backup of the board failed: {e}")
+        with self._lock:
+            forums = sorted(self.hubs)
+        if forums:
+            self._turn = (self._turn + 1) % len(forums)
+            forums = forums[self._turn :] + forums[: self._turn]
+        for forum in forums:
+            hub = self.hubs.get(forum)
+            if hub is None:
+                continue
+            try:
+                if hub.stopping:
+                    with self._lock:
+                        del self.hubs[forum]
+                    # Its tasks and its wake end on the runners meanwhile: the other subforums go on.
+                    threading.Thread(target=hub.shutdown, daemon=True, name=f"close-{forum}").start()
+                    continue
+                hub.tick()
+            except Exception as e:  # noqa: BLE001  one subforum's failure must not stop the others
+                logger.warning(f"The round of {forum} failed: {type(e).__name__}: {e}")
+
+    def stop(self) -> None:
+        """Ask the daemon to stop; the subforums stay open, and go on when it starts again."""
+        self._stopping.set()
+
+    def run(self) -> None:
+        """Serve the website and the API, and run the rounds of the subforums, until stopped."""
+        prepare_shared()
+        self.load()
+        server = DaemonServer(("127.0.0.1", self.settings.port), self)
+        threading.Thread(target=server.serve_forever, daemon=True, name="http").start()
+        threading.Thread(target=self.serve_logins, daemon=True, name="logins").start()
+        info = {"pid": os.getpid(), "port": server.server_address[1], "started": time.time()}
+        (self.directory / "daemon.json").write_text(json.dumps(info))
+        logger.info(
+            f"The swarm's daemon serves 127.0.0.1:{server.server_address[1]}, {len(self.hubs)} subforum(s) open"
+        )
+        try:
+            while not self._stopping.wait(self.config.swarm.refresh):
+                self.tick()
+        finally:
+            server.shutdown()
+            server.server_close()
+            for hub in list(self.hubs.values()):
+                hub.checker.stop(5)  # their processes run on, on the runners, and their hubs go on at the next start
+            (self.directory / "daemon.json").unlink(missing_ok=True)
+            (self.directory / "login.sock").unlink(missing_ok=True)
+            self.board.close()
+            logger.info("The swarm's daemon stopped")
+
+    def serve_logins(self) -> None:
+        """Hand each user of this machine who connects to the login socket their token: the socket knows them by
+        their user id.
+        """
+        path = self.directory / "login.sock"
+        path.unlink(missing_ok=True)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
+            server.bind(str(path))
+            path.chmod(0o666)
+            server.listen(16)
+            server.settimeout(1.0)
+            while not self._stopping.is_set():
+                try:
+                    connection, _ = server.accept()
+                except TimeoutError:
+                    continue
+                with connection:
+                    credentials = connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+                    _, uid, _ = struct.unpack("3i", credentials)
+                    try:
+                        user = pwd.getpwuid(uid).pw_name
+                        answer = {"user": user, "token": self.board.user_token(user)}
+                    except KeyError:
+                        answer = {"error": f"No user with id {uid} on this machine."}
+                    connection.sendall(json.dumps(answer).encode())
+
+    # The callers.
+
+    def user(self, token: str) -> str:
+        """Return the user whose token is `token`."""
+        found = self.board.user_of(token)
+        if found is None:
+            raise Forbidden("Unknown token: sign in with `f9-swarm login`, and take your link from `f9-swarm board`.")
+        return found
+
+    def as_user(self, forum: str, user: str, admin: bool) -> Actor:
+        """Return who `user` is in subforum `forum`: its Admin when they own it and ask to be, else its user, and in
+        the subforum of another a viewer, who reads.
+        """
+        board = self.board.scope(forum)
+        if board.get("owner") != user:
+            if admin:
+                raise Forbidden(f"Subforum {forum} is not yours: its owner's Admin is in charge of it.")
+            return Actor("viewer", "viewer")
+        return Actor("admin", "admin") if admin else Actor(owner_actor(board), "user")
+
+
+class DaemonServer(ThreadingHTTPServer):
+    """HTTP server that hands requests to the `Swarm`."""
+
+    daemon_threads = True
+
+    def __init__(self, address: tuple[str, int], swarm: Swarm) -> None:
+        super().__init__(address, DaemonHandler)
+        self.swarm = swarm
+
+
+class DaemonHandler(BaseHTTPRequestHandler):
+    """Answer the website, the API of the agents and the users, and the runners."""
+
+    protocol_version = "HTTP/1.1"  # the runners and the hubs' clients keep their connections
+    timeout = 300  # seconds an idle connection stays open
+    server: DaemonServer
+
+    def _token(self, query: dict[str, str]) -> str:
+        header = self.headers.get("Authorization", "")
+        return header.removeprefix("Bearer ").strip() if header.startswith("Bearer ") else query.get("token", "")
+
+    def _body(self) -> dict[str, Any]:
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > BODY_LIMIT:
+            raise BoardError("The request is too large.")
+        data = json.loads(self.rfile.read(length) or b"{}") if length else {}
+        if not isinstance(data, dict):
+            raise BoardError("The request body must be a JSON object.")
+        return data
+
+    def _handle(self, method: str) -> None:
+        url = urlsplit(self.path)
+        query = {key: values[0] for key, values in parse_qs(url.query).items()}
+        swarm = self.server.swarm
+        try:
+            data = self._body() if method == "POST" else {}
+            parts = [part for part in url.path.split("/") if part]
+            token = self._token(query)
+            if method == "GET" and not parts:
+                self._send(200, page("front.html", refresh=str(swarm.config.swarm.refresh)).encode(), "text/html")
+                return
+            if method == "GET" and parts == ["logo.png"]:
+                self._send(200, LOGO.read_bytes(), "image/png")
+                return
+            if method == "GET" and parts == ["health"]:
+                self._json(200, {"ok": True, "forums": len(swarm.hubs), "runners": len(swarm.pool.runners)})
+                return
+            if parts[:1] == ["runner"] and method == "POST":
+                self._json(200, self.runner(swarm, parts[1:], token, data))
+                return
+            if parts == ["join"] and method == "POST":
+                self._json(200, swarm.join(swarm.user(token), data))
+                return
+            if parts == ["api", "front"]:
+                self._json(200, swarm.front(swarm.user(token)))
+                return
+            if parts == ["api", "forums"]:
+                self._json(200, swarm.forums_of(swarm.user(token) if query.get("mine") else None))
+                return
+            if parts[:1] == ["f"] and len(parts) >= 2:
+                forum = parts[1]
+                if method == "GET" and len(parts) == 2:
+                    html = page("site.html", refresh=str(swarm.config.swarm.refresh), base=f"/f/{forum}")
+                    self._send(200, html.encode(), "text/html")
+                    return
+                if parts[2:3] == ["api"]:
+                    hub = swarm.hub_of(forum)
+                    actor = swarm.as_user(forum, swarm.user(token), admin=False)
+                    self._json(200, route(hub, actor, method, "/" + "/".join(parts[2:]), query, data))
+                    return
+            if parts[:1] == ["api"]:
+                hub, actor = self.caller(swarm, token)
+                self._json(200, route(hub, actor, method, url.path, query, data))
+                return
+            raise NotFound(f"No page {url.path}.")
+        except Forbidden as e:
+            self._json(403, {"error": str(e)})
+        except NotFound as e:
+            self._json(404, {"error": str(e)})
+        except (BoardError, ValueError, TypeError) as e:
+            self._json(400, {"error": str(e)})
+        except HubError as e:
+            self._json(503, {"error": str(e)})
+        except Exception as e:  # noqa: BLE001  the answer says what went wrong, and the daemon goes on
+            logger.exception(f"{method} {url.path} failed")
+            self._json(500, {"error": f"{type(e).__name__}: {e}"})
+
+    def caller(self, swarm: Swarm, token: str) -> tuple[Hub, Actor]:
+        """Return the hub and the caller of an API call: an agent, a wake or a moderator by its token, or a user
+        acting in a subforum, as its Admin if they own it and ask to.
+        """
+        found = swarm.board.find_actor(token)
+        if found is not None:
+            forum, actor = found
+            hub = swarm.hubs.get(forum)
+            if hub is None:
+                raise Forbidden(f"Subforum {forum} is closed.")
+            return hub, Actor(actor["name"], actor["rank"])
+        user = swarm.user(token)
+        forum = self.headers.get(FORUM_HEADER, "")
+        if not forum:
+            raise BoardError("Say which subforum you act in.")
+        return swarm.hub_of(forum), swarm.as_user(forum, user, self.headers.get(AS_HEADER) == "admin")
+
+    def runner(self, swarm: Swarm, parts: list[str], token: str, data: dict[str, Any]) -> Any:
+        """Answer a runner: its hello, its polls and its goodbye."""
+        pool = swarm.pool
+        if parts == ["hello"]:
+            user = swarm.user(token)
+            runner = pool.hello(
+                user, str(data.get("host", "")), dict(data.get("pledge") or {}), float(data.get("daily_usd") or 0),
+                dict(data.get("ready") or {}),
+            )  # fmt: skip
+            logger.info(f"The runner of {user} on {runner.host} pledges {runner.pledge or 'the GPU pcs alone'}")
+            return {"runner": runner.token, "poll": swarm.settings.poll_seconds, "forums": str(swarm.forums)}
+        if parts == ["poll"]:
+            wait = min(float(data.get("wait") or 0), swarm.settings.poll_seconds)
+            answer = pool.poll(token, data, wait)
+            if answer is None:
+                raise NotFound("Unknown runner: say hello again.")
+            polled = pool.runner(token)
+            mine = [forum for forum in swarm.forums_of(polled.user) if forum["status"] in OPEN] if polled else []
+            sources = []
+            for forum in mine:
+                board = swarm.board.scope(forum["forum"])
+                if board.get("source") and board.get("workdir") != board.get("source"):
+                    sources.append(
+                        {"forum": forum["forum"], "source": board.get("source"), "repo": board.get("workdir")}
+                    )
+            return {**answer, "sources": sources}
+        if parts == ["bye"]:
+            pool.bye(token)
+            return {"bye": True}
+        raise NotFound(f"No runner call {'/'.join(parts)}.")
+
+    def do_GET(self) -> None:
+        self._handle("GET")
+
+    def do_POST(self) -> None:
+        self._handle("POST")
+
+    def _json(self, status: int, data: Any) -> None:
+        self._send(status, json.dumps(data).encode(), "application/json")
+
+    def _send(self, status: int, body: bytes, content_type: str) -> None:
+        self.send_response(status)
+        self.send_header(
+            "Content-Type", f"{content_type}; charset=utf-8" if content_type == "text/html" else content_type
+        )
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002  the signature of the base class
+        logger.debug(f"daemon: {format % args}")
+
+
+def main(argv: list[str]) -> int:
+    """Run the swarm's daemon with the config `argv[0]`, if given."""
+    setup_logging(logging.INFO)
+    path = config_path(argv[0] if argv else None)
+    config = load_config(path)
+    if not config.daemon.host or not config.daemon.here():
+        logger.error(f"The swarm's daemon runs on {config.daemon.host or 'the host of daemon.host'}, not here.")
+        return 1
+    swarm = Swarm(config, path.resolve())
+
+    def stop(signum: int, frame: FrameType | None) -> None:
+        swarm.stop()
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    swarm.run()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

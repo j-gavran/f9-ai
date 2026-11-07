@@ -17,7 +17,7 @@ from typing import Any, TextIO
 
 from f9_swarm.agents.tools import ToolsConfig
 from f9_swarm.swarm.admin import AdminTools
-from f9_swarm.swarm.client import HubClient
+from f9_swarm.swarm.client import api_client
 from f9_swarm.swarm.member import Changes
 from f9_swarm.swarm.tools import SwarmTools
 
@@ -88,8 +88,7 @@ class BoardServer:
 def main(argv: list[str]) -> int:
     """Serve the board tools of task `argv[1]` of the swarm in directory `argv[0]`, or the Admin's tools."""
     directory = Path(argv[0])
-    port = int(json.loads((directory / "hub.json").read_text())["port"])
-    client = HubClient(port, os.environ["F9_SWARM_TOKEN"])
+    client = api_client(directory, os.environ["F9_SWARM_TOKEN"])
     BoardServer(tools_of(directory, argv[1:], client)).serve(sys.stdin, sys.stdout)
     return 0
 

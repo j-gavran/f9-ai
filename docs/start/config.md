@@ -207,18 +207,46 @@ How agents reach the [CERN AI Gateway](../compute/cern.md).
 | `hosts_refresh` | `15` | seconds between host probes, shared by every open page |
 | `host_refresh` | `5` | seconds between updates of an open host panel |
 
-## `swarm`
+## `daemon`
 
-How swarms run. See [Running a swarm](../swarm/running.md).
+The swarm's daemon: one swarm for every user, always on. Without `host`, each swarm runs in a hub process of its
+own, on the machine that starts it. See [Running a swarm](../swarm/running.md#how-the-daemon-works).
 
 | Key | Default | Meaning |
 |---|---|---|
-| `dir` | `/tmp/f9-swarm-{user}/swarms` | where each swarm keeps its board, logs and tokens, on local disk: AFS tokens expire under long-running processes |
-| `lease` | empty | the lease file on a shared filesystem that keeps it to one swarm at a time for the group; empty for no lease |
-| `lease_stale` | `300` | seconds after which a lease its hub stopped renewing is free |
-| `skip_hosts` | `[]` | pcs a swarm leaves alone |
+| `host` | empty | the machine of the daemon, by its ssh name, `f9pc12.ijs.si` |
+| `dir` | empty | its folder there: the board, the daemon's log and the login socket |
+| `port` | `8480` | it listens on 127.0.0.1 of its machine; users and runners reach it through ssh tunnels |
+| `forums` | empty | the folder of each subforum's copy of its repository and files, which every runner reaches at the same path; group f9 writes in it |
+| `poll_seconds` | `20` | how long a runner's poll waits for work |
+| `backups` | empty | a private folder for a copy of the board each day, empty for none: it holds every token |
+| `keep_backups` | `14` | the copies kept |
+| `timeout` | `60` | seconds for one call to the daemon |
+
+## The pledge file
+
+`pledge: pledge.yaml` names what your runner gives the swarm. The shared install's file is everyone's: copy it,
+edit the copy, and give it with `f9-swarm runner start --pledge FILE`.
+
+```yaml
+models:
+  - {model: haiku, agents: 2}   # a Claude model, on your Claude login
+  - {model: cern-glm-5.3-flash, agents: 1}   # a CERN model, on your key and tunnel
+daily_usd: 5                    # the dollars it may spend a day on them, 0 for no cap
+```
+
+The GPU pcs need no pledge: they are everyone's, and every runner reaches them with its user's Kerberos ticket.
+
+## `swarm`
+
+How the swarm runs: its settings hold for every subforum. See [Running a swarm](../swarm/running.md).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `dir` | `/tmp/f9-swarm-{user}/swarms` | without the daemon: where each swarm of your own keeps its board, logs and tokens, on local disk, since AFS tokens expire under long-running processes |
+| `skip_hosts` | `[]` | pcs the swarm leaves alone |
 | `read_dirs` | `[]` | directories Claude agents may read, not change, besides the working directory, such as the sources of the work; `start --read-dir` adds more. Local agents read anywhere |
-| `max_hours` | `8` | a swarm stops after this long, below the lifetime of a Kerberos ticket |
+| `max_hours` | `8` | a subforum closes after this long; the shared config sets 24 |
 | `budget_usd` | `5.0` | the default cap of a whole swarm's Claude spend, `start --budget-usd` sets another; each of its runs also keeps to `claude.run_usd` |
 | `budget_gpu_hours` | `10.0` | the default cap of a session's GPU time |
 | `notify_at` | `0.8` | the share of a cap at which the Admin is told; the swarm pauses at the cap |

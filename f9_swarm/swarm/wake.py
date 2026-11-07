@@ -21,7 +21,8 @@ from typing import Any
 from f9_swarm.agents.claude import ClaudeModel, ClaudeSession, SessionOptions
 from f9_swarm.agents.runs import Run, RunStore
 from f9_swarm.config import load_config
-from f9_swarm.swarm.admin import MANUAL, SPECS, order_file, result_file, write_private
+from f9_swarm.swarm.admin import MANUAL, SHARED, SPECS, order_file, result_file, write_private
+from f9_swarm.swarm.client import api_env
 from f9_swarm.swarm.lifecycle import files_of
 
 
@@ -35,10 +36,11 @@ def wake(directory: Path, stamp: str) -> dict[str, Any]:
     server = {
         "command": sys.executable,
         "args": ["-m", "f9_swarm.swarm.mcp", str(directory), "admin"],
-        "env": {"F9_SWARM_TOKEN": os.environ["F9_SWARM_TOKEN"]},
+        "env": {"F9_SWARM_TOKEN": os.environ["F9_SWARM_TOKEN"], **api_env()},
     }
     # In a file only its owner reads: on the command line, the token would show in everyone's `ps`.
     config_file = directory / "logs" / "mcp-admin.json"
+    config_file.unlink(missing_ok=True)
     write_private(config_file, json.dumps({"mcpServers": {"admin": server}}))
     options = SessionOptions(MANUAL, config_file, [f"mcp__admin__{name}" for name in SPECS])
     # The swarm's directory has no project instructions for Claude Code to load.
@@ -67,7 +69,7 @@ def main(argv: list[str]) -> int:
         result = wake(directory, stamp)
     except Exception as e:  # noqa: BLE001  told to the hub, which logs it
         result = {"status": "error", "error": f"{type(e).__name__}: {e}"}
-    write_private(result_file(directory, stamp), json.dumps(result))
+    write_private(result_file(directory, stamp), json.dumps(result), SHARED)
     return 0
 
 

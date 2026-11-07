@@ -14,6 +14,7 @@ from f9_swarm.agents.tools import ToolsConfig
 from f9_swarm.cern.gateway import CernConfig, CernModel
 from f9_swarm.compute.hosts import LOCAL_EFFORTS, Host, HostConfig, LocalModel, ServerConfig
 from f9_swarm.swarm.lifecycle import SWARM_FILES, SwarmConfig
+from f9_swarm.swarm.link import DaemonConfig
 from f9_swarm.swarm.powers import PowersConfig
 from f9_swarm.swarm.reputation import ReputationConfig
 from f9_swarm.swarm.roles import CrewFile, CrewModel, DeskModels, Role, Skill, Specialist
@@ -22,7 +23,7 @@ from f9_swarm.web.monitor import MonitorConfig
 DEFAULT_PATH = Path(__file__).resolve().parents[1] / "config.yaml"
 TOP_LEVEL_KEYS = {
     "server", "ssh", "models", "hosts", "agent", "tools", "claude", "cern", "monitor", "swarm", "powers", "reputation",
-    "roles", "crew", "specialists", "skills", "state_dir",
+    "roles", "crew", "specialists", "skills", "state_dir", "daemon", "pledge",
 }  # fmt: skip
 CREW_KEYS = {"admin", "models"}
 DEFAULT_STATE_DIR = "~/.local/state/f9-swarm"  # per user, the config may be shared
@@ -55,6 +56,8 @@ class Config:
     skills: dict[str, Skill]  # know-how for the agents of given roles and specialists, by name
     files: dict[str, Path]  # the crew, specialists and skills files, by name: a swarm keeps a copy of each
     state_dir: Path
+    daemon: DaemonConfig = dataclasses.field(default_factory=DaemonConfig)  # the swarm's daemon, if any
+    pledge: Path | None = None  # what your runner gives the swarm
 
     def model(self, name: str) -> Model:
         """Return the model called `name`."""
@@ -344,6 +347,11 @@ def load_config(path: Path, files: dict[str, Path] | None = None) -> Config:
         except (ValueError, yaml.YAMLError) as e:
             raise ValueError(f"In the {name} file {file}: {e}") from e
     agent = _build(AgentConfig, _mapping(data.get("agent"), "agent"), "agent")
+    pledge = None
+    if data.get("pledge"):
+        pledge = Path(str(data["pledge"])).expanduser()
+        if not pledge.is_absolute():
+            pledge = path.resolve().parent / pledge
     cern = _build(CernConfig, _mapping(data.get("cern"), "cern"), "cern")
     if "/" in cern.wireproxy:  # a path, which may be relative to the config, as the swarm files are
         wireproxy = Path(cern.wireproxy).expanduser()
@@ -370,4 +378,6 @@ def load_config(path: Path, files: dict[str, Path] | None = None) -> Config:
         skills=skills,
         files=found,
         state_dir=state_dir,
+        daemon=_build(DaemonConfig, _mapping(data.get("daemon"), "daemon"), "daemon"),
+        pledge=pledge,
     )

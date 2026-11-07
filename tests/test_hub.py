@@ -127,16 +127,13 @@ def test_the_website_needs_a_token(running):
     assert httpx.get(f"{admin.base}/elsewhere", params={"token": viewer}, timeout=5).status_code == 404
 
 
-def test_stopping_archives_the_board_and_frees_the_lease(running, tmp_path):
+def test_stopping_archives_the_board(running, tmp_path):
     hub, admin, directory = running
-    lease = hub.lease
-    assert lease is not None and lease.holder()["swarm"] == directory.name
     admin.post("/api/stop", {"reason": "done"})
     deadline = time.monotonic() + 10
     while (directory / "hub.json").exists() and time.monotonic() < deadline:
         time.sleep(0.05)
     assert not (directory / "hub.json").exists()
-    assert lease.holder() is None
     archive = hub.config.state_dir / "swarms" / f"{directory.name}.db"
     assert archive.is_file()
 
@@ -181,7 +178,7 @@ def test_on_claude_alone_the_crew_file_needs_a_claude_model(config_file, tmp_pat
 
 
 def test_a_goal_the_board_would_refuse_starts_nothing(config_file, tmp_path, capsys):
-    swarm = {"dir": str(tmp_path / "swarms"), "lease": str(tmp_path / "swarm.lease")}
+    swarm = {"dir": str(tmp_path / "swarms")}
     path = config_file(roles={"worker": {}}, swarm=swarm)
     limit = load_config(path).swarm.admin_body_chars  # the goal is the Admin's: it may be longer than a post
     assert cli.main(["start", "x" * (limit + 1), "--config", str(path)]) == 1
@@ -189,7 +186,7 @@ def test_a_goal_the_board_would_refuse_starts_nothing(config_file, tmp_path, cap
     assert cli.main(["start", "  ", "--config", str(path)]) == 1
     assert "The goal is empty" in capsys.readouterr().err
     check_goal("x" * (load_config(path).swarm.body_chars + 1), load_config(path))  # longer than a post: the Admin's
-    assert not (tmp_path / "swarms").exists() and not (tmp_path / "swarm.lease").exists()  # no swarm, no lease
+    assert not (tmp_path / "swarms").exists()  # no swarm
 
 
 def test_a_swarm_knows_the_directories_its_claude_agents_may_read(config_file, tmp_path, capsys):
@@ -208,7 +205,7 @@ def test_a_swarm_knows_the_directories_its_claude_agents_may_read(config_file, t
 
 def test_the_commands_run_a_whole_swarm(config_file, tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: HostState(error="no ssh in tests"))
-    swarm = {"dir": str(tmp_path / "swarms"), "lease": str(tmp_path / "swarm.lease"), "refresh": 0.2}
+    swarm = {"dir": str(tmp_path / "swarms"), "refresh": 0.2}
     config = ["--config", str(config_file(roles={"worker": {}}, swarm=swarm))]
     assert cli.main(["start", "Find the NaN", "--admin", "manual", "--check", "true", *config]) == 0
     out = capsys.readouterr().out

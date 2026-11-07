@@ -1,0 +1,422 @@
+"""The runner of a user: it gives the swarm what the user pledged, and runs the work the daemon hands it.
+
+It runs as you, with your Kerberos ticket, your Claude login and your CERN key:
+- the agents of tasks from any subforum, on the models you pledged and on the GPU pcs, which are everyone's;
+- the Admin's wakes and the checks of your own subforums;
+- probes of the GPU pcs, when the daemon asks.
+
+The processes it starts reach the daemon through it: it serves the daemon's API on 127.0.0.1 and passes each call
+on. A task from another user's subforum runs its commands in a sandbox that sees its work, not your home. It also
+brings the branches of your subforums into the checkouts they were copied from.
+
+    python -m f9_swarm.swarm.runner [CONFIG [PLEDGE]]     # `f9-swarm runner start` runs it in the background
+"""
+
+import contextlib
+import getpass
+import json
+import logging
+import os
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+from dataclasses import dataclass
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from types import FrameType
+from typing import Any
+
+import yaml
+
+from f9_swarm.agents.claude import ClaudeModel
+from f9_swarm.agents.sandbox import SANDBOX_VARIABLE
+from f9_swarm.cern.gateway import CernModel, ready
+from f9_swarm.compute.hosts import LocalModel, probe_all
+from f9_swarm.config import Config, config_path, load_config
+from f9_swarm.log import logger, setup_logging
+from f9_swarm.swarm.client import API_VARIABLE, HubError
+from f9_swarm.swarm.executor import LocalExecutor
+from f9_swarm.swarm.link import AS_HEADER, FORUM_HEADER, DaemonLink, prepare_shared, user_token
+from f9_swarm.swarm.pool import LOCAL, state_to_json
+
+OUTPUT_CHARS = 200_000  # of a check's output, sent back
+READY_SECONDS = 120.0  # how often the runner says again what is ready
+SYNC_SECONDS = 60.0  # how often it brings the branches of your subforums into your checkouts
+BUSY_WAIT = 5.0  # seconds a poll waits while processes run, so their ends are told soon
+
+
+@dataclass
+class Pledge:
+    """What a runner gives the swarm: agents at once by model, and dollars a day, 0 for no cap."""
+
+    models: dict[str, int]
+    daily_usd: float
+
+
+def load_pledge(path: Path | None, config: Config) -> Pledge:
+    """Return the pledge of the file `path`; none, which gives the GPU pcs alone, without one."""
+    if path is None:
+        return Pledge({}, 0.0)
+    try:
+        data = yaml.safe_load(path.read_text()) or {}
+    except (OSError, yaml.YAMLError) as e:
+        raise ValueError(f"The pledge file {path} does not load: {e}") from e
+    models: dict[str, int] = {}
+    for entry in data.get("models") or []:
+        name, agents = (
+            (entry, 1) if isinstance(entry, str) else (str(entry.get("model", "")), int(entry.get("agents", 1)))
+        )
+        model = config.models.get(name)
+        if model is None:
+            raise ValueError(f"The pledge names {name or 'no model'}, which is not a model of the config.")
+        if isinstance(model, LocalModel):
+            raise ValueError(f"{name} is a model of the GPU pcs, which are everyone's: it needs no pledge.")
+        if agents < 1:
+            raise ValueError(f"The pledge of {name} must be at least one agent, got {agents}.")
+        models[name] = agents
+    daily = float(data.get("daily_usd") or 0)
+    if daily < 0:
+        raise ValueError(f"daily_usd must be 0, for no cap, or more, got {daily}.")
+    return Pledge(models, daily)
+
+
+def readiness(config: Config, pledge: Pledge) -> dict[str, str | None]:
+    """Return why each pledged model, and the GPU pcs (LOCAL), cannot be used from here now; None when they can."""
+    found: dict[str, str | None] = {}
+    for name in pledge.models:
+        model = config.models[name]
+        if isinstance(model, ClaudeModel):
+            found[name] = None if shutil.which(config.claude.command) else f"no `{config.claude.command}` command here"
+        elif isinstance(model, CernModel):
+            found[name] = ready(config.cern, model)
+    kerberos = subprocess.run(["klist", "-s"], capture_output=True, check=False).returncode == 0
+    found[LOCAL] = None if kerberos else "no Kerberos ticket to reach the GPU pcs: run kinit"
+    return found
+
+
+class Proxy(ThreadingHTTPServer):
+    """The daemon's API on 127.0.0.1 of this machine, for the processes the runner starts."""
+
+    daemon_threads = True
+
+    def __init__(self, link: DaemonLink) -> None:
+        super().__init__(("127.0.0.1", 0), ProxyHandler)
+        self.link = link
+
+
+class ProxyHandler(BaseHTTPRequestHandler):
+    """Pass each call on to the daemon, and its answer back."""
+
+    protocol_version = "HTTP/1.1"
+    timeout = 300
+    server: Proxy
+
+    def _forward(self, method: str) -> None:
+        length = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(length) if length else None
+        names = ("Authorization", "Content-Type", FORUM_HEADER, AS_HEADER)
+        headers = {name: str(self.headers[name]) for name in names if self.headers.get(name)}
+        try:
+            response = self.server.link.forward(method, self.path, headers, body)
+            status, content = response.status_code, response.content
+            kind = response.headers.get("Content-Type", "application/json")
+        except HubError as e:
+            status, content, kind = 502, json.dumps({"error": str(e)}).encode(), "application/json"
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(content)))
+        self.end_headers()
+        self.wfile.write(content)
+
+    def do_GET(self) -> None:
+        self._forward("GET")
+
+    def do_POST(self) -> None:
+        self._forward("POST")
+
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002  the signature of the base class
+        logger.debug(f"proxy: {format % args}")
+
+
+class Runner:
+    """A runner of the user it runs as, with `pledge`, linked to the daemon by `link` and signed in with `token`."""
+
+    def __init__(self, config: Config, pledge: Pledge, link: DaemonLink, token: str, state: Path | None = None) -> None:
+        self.config = config
+        self.pledge = pledge
+        self.link = link
+        self.token = token
+        self.state = state  # the file that says it runs, with its pid
+        self.user = getpass.getuser()
+        self.host = socket.gethostname()
+        self.executor = LocalExecutor()
+        self.scratch = Path(f"/tmp/f9-swarm-{self.user}/scratch")  # noqa: S108  per user, on local disk
+        self.forums = Path(config.daemon.forums)
+        self.exits: dict[str, int] = {}
+        self.results: dict[str, list[Any]] = {}
+        self.probed: tuple[list[dict[str, Any]], list[str]] | None = None
+        self.shells: dict[str, LocalExecutor] = {}  # the shell commands that run, by job
+        self.runner = ""  # its token with the daemon
+        self.proxy: Proxy | None = None
+        self._lock = threading.Lock()
+        self._stopping = threading.Event()
+        self._probing = False
+        self._ready_at = 0.0
+        self._synced = 0.0
+
+    @property
+    def api(self) -> str:
+        """Return the URL of the API for the processes it starts."""
+        if self.proxy is None:
+            raise RuntimeError("The runner's proxy does not run.")
+        return f"http://127.0.0.1:{self.proxy.server_address[1]}"
+
+    def hello(self) -> None:
+        """Sign the runner in with the daemon, with its pledge."""
+        data = {"host": self.host, "pledge": self.pledge.models, "daily_usd": self.pledge.daily_usd,
+                "ready": readiness(self.config, self.pledge)}  # fmt: skip
+        answer = self.link.call("POST", "/runner/hello", self.token, data)
+        self.runner = str(answer["runner"])
+        self.forums = Path(str(answer.get("forums") or self.forums))
+        self._ready_at = time.time()
+        logger.info(f"Signed in with the swarm, pledging {self.pledge.models or 'the GPU pcs alone'}")
+
+    def stop(self) -> None:
+        """Ask the runner to stop."""
+        self._stopping.set()
+
+    def run(self) -> None:
+        """Run until stopped: poll the daemon, run its jobs, and tell it what ended."""
+        prepare_shared()
+        self.proxy = Proxy(self.link)
+        threading.Thread(target=self.proxy.serve_forever, daemon=True, name="proxy").start()
+        self.hello()
+        if self.state is not None:
+            self.state.write_text(json.dumps({"pid": os.getpid(), "api": self.api, "started": time.time()}))
+        try:
+            while not self._stopping.is_set():
+                self.step()
+        finally:
+            self.shutdown()
+
+    def report(self) -> dict[str, Any]:
+        """Return what the next poll tells the daemon."""
+        with self._lock:
+            running = [key for key in self.executor.keys() if self.executor.poll(key) is None]
+            report: dict[str, Any] = {"running": running, "exits": dict(self.exits), "results": dict(self.results)}
+            report["wait"] = BUSY_WAIT if running or self.shells else self.config.daemon.poll_seconds
+            if self.probed is not None:
+                report["probe"], report["hosts"] = self.probed
+        if time.time() - self._ready_at > READY_SECONDS:
+            report["ready"] = readiness(self.config, self.pledge)
+            self._ready_at = time.time()
+        return report
+
+    def step(self) -> None:
+        """Poll the daemon once, and do what it says."""
+        self.collect()
+        report = self.report()
+        try:
+            response = self.link.request(
+                "POST", "/runner/poll", self.runner, report, timeout=float(report["wait"]) + 30
+            )  # fmt: skip
+        except HubError as e:
+            logger.warning(f"The swarm's daemon does not answer: {e}")
+            self._stopping.wait(5)
+            return
+        if response.status_code == 404:
+            self.hello()  # the daemon restarted, and forgot the runner
+            return
+        if response.status_code != 200:
+            logger.warning(
+                f"The swarm's daemon answered the poll with HTTP {response.status_code}: {response.text[:300]}"
+            )
+            self._stopping.wait(5)
+            return
+        answer = response.json()
+        with self._lock:
+            for key in report["exits"]:
+                self.exits.pop(key, None)
+            for job in report["results"]:
+                self.results.pop(job, None)
+            if "probe" in report:
+                self.probed = None
+        for job in answer.get("jobs") or []:
+            try:
+                self.handle(job)
+            except Exception as e:  # noqa: BLE001  one job that fails must not stop the runner
+                logger.warning(f"Job {job.get('kind')} {job.get('key', job.get('id', ''))} failed: {e}")
+        if answer.get("probe"):
+            self.start_probe()
+        self.sync(answer.get("sources") or [])
+        if answer.get("stop"):
+            logger.info("Another runner of yours took over: this one stops.")
+            self.stop()
+
+    def handle(self, job: dict[str, Any]) -> None:
+        """Do one job of the daemon."""
+        kind = job["kind"]
+        if kind == "start":
+            self.start(job)
+        elif kind in ("kill", "terminate"):
+            key = str(job["key"])
+            if key in self.executor.keys() and self.executor.poll(key) is None:
+                if kind == "kill":
+                    self.executor.kill(key)
+                else:
+                    self.executor.terminate(key)
+        elif kind == "run":
+            threading.Thread(target=self.shell, args=(job,), daemon=True, name=f"run-{job['id']}").start()
+        elif kind == "stop_runs":
+            for shell in list(self.shells.values()):
+                shell.stop_runs()
+
+    def start(self, job: dict[str, Any]) -> None:
+        """Start the process of a job: an agent's or a wake, with the API, a scratch of its own, and the sandbox
+        when its subforum is another user's.
+        """
+        key = str(job["key"])
+        env = {str(name): str(value) for name, value in (job.get("env") or {}).items()}
+        env[API_VARIABLE] = self.api
+        scratch = self.scratch / key.replace("/", "-")
+        scratch.mkdir(parents=True, exist_ok=True)
+        env["TMPDIR"] = str(scratch)
+        if job.get("owner") != self.user:
+            env[SANDBOX_VARIABLE] = str(self.forums / str(job["forum"]))
+        try:
+            self.executor.start(key, str(job["module"]), [str(arg) for arg in job["args"]], env, Path(job["log"]))
+        except (OSError, RuntimeError) as e:
+            logger.warning(f"Could not start {key}: {e}")
+            with self._lock:
+                self.exits[key] = 127
+            return
+        logger.info(f"Started {key} on {job.get('model') or 'its model'}")
+
+    def collect(self) -> None:
+        """Take in the processes that ended, to tell the daemon."""
+        for key in self.executor.keys():
+            code = self.executor.poll(key)
+            if code is None:
+                continue
+            self.executor.forget(key)
+            shutil.rmtree(self.scratch / key.replace("/", "-"), ignore_errors=True)
+            with self._lock:
+                self.exits[key] = code
+            logger.info(f"{key} ended with code {code}")
+
+    def shell(self, job: dict[str, Any]) -> None:
+        """Run the shell command of a job, such as a check, and keep its result for the next poll."""
+        shell = LocalExecutor()
+        self.shells[job["id"]] = shell
+        try:
+            status, code, output = shell.run(str(job["command"]), Path(job["cwd"]), float(job["timeout"]))
+        except OSError as e:
+            status, code, output = "fail", None, f"The command did not start: {e}"
+        finally:
+            self.shells.pop(job["id"], None)
+        with self._lock:
+            self.results[job["id"]] = [status, code, output[-OUTPUT_CHARS:]]
+
+    def start_probe(self) -> None:
+        """Probe the GPU pcs in the background, for the daemon."""
+        if self._probing:
+            return
+        self._probing = True
+
+        def probe() -> None:
+            try:
+                hosts = [host for host in self.config.make_hosts() if host.name not in self.config.swarm.skip_hosts]
+                states = probe_all(hosts)
+                with self._lock:
+                    self.probed = ([state_to_json(state) for state in states], [host.name for host in hosts])
+            except Exception as e:  # noqa: BLE001  the next request tries again
+                logger.warning(f"The probe of the GPU pcs failed: {e}")
+            finally:
+                self._probing = False
+
+        threading.Thread(target=probe, daemon=True, name="probe").start()
+
+    def sync(self, sources: list[dict[str, Any]]) -> None:
+        """Bring the branches of your subforums from their copies into the checkouts on this machine they came from."""
+        if not sources or time.time() - self._synced < SYNC_SECONDS:
+            return
+        self._synced = time.time()
+        for source in sources:
+            checkout, repo, forum = Path(source["source"]), str(source["repo"]), str(source["forum"])
+            if not (checkout / ".git").exists():
+                continue  # the checkout is on another machine
+            refs = f"+refs/heads/swarm/{forum}/*:refs/heads/swarm/{forum}/*"
+            done = subprocess.run(
+                ["git", "-C", str(checkout), "fetch", "--quiet", repo, refs],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if done.returncode != 0:
+                logger.warning(f"Could not bring the branches of {forum} into {checkout}: {done.stderr.strip()[:300]}")
+
+    def shutdown(self) -> None:
+        """Stop the processes, tell the daemon, and stop serving."""
+        keys = [key for key in self.executor.keys() if self.executor.poll(key) is None]
+        for key in keys:
+            self.executor.terminate(key)
+        for key in keys:
+            if self.executor.wait(key, 10) is None:
+                self.executor.kill(key)
+        for shell in list(self.shells.values()):
+            shell.stop_runs()
+        if self.runner:
+            with contextlib.suppress(HubError):
+                self.link.call("POST", "/runner/bye", self.runner, {}, timeout=10)
+        if self.proxy is not None:
+            self.proxy.shutdown()
+            self.proxy.server_close()
+        if self.state is not None:
+            self.state.unlink(missing_ok=True)
+        self.link.close()
+        logger.info("The runner stopped")
+
+
+def state_file(config: Config) -> Path:
+    """Return the file that says your runner on this machine runs, with its pid."""
+    return config.state_dir / f"runner-{socket.gethostname().split('.')[0]}.json"
+
+
+def main(argv: list[str]) -> int:
+    """Run your runner with the config `argv[0]` and the pledge file `argv[1]`, if given."""
+    setup_logging(logging.INFO)
+    path = config_path(argv[0] if argv else None)
+    config = load_config(path)
+    if not config.daemon.host:
+        logger.error("The config names no daemon of the swarm (daemon.host).")
+        return 1
+    pledge_file = Path(argv[1]) if len(argv) > 1 else config.pledge
+    try:
+        pledge = load_pledge(pledge_file, config)
+        token = user_token(config)
+    except (ValueError, HubError) as e:
+        logger.error(str(e))
+        return 1
+    state = state_file(config)
+    state.parent.mkdir(parents=True, exist_ok=True)
+    runner = Runner(config, pledge, DaemonLink.of(config), token, state)
+
+    def stop(signum: int, frame: FrameType | None) -> None:
+        runner.stop()
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    try:
+        runner.run()
+    except HubError as e:
+        logger.error(str(e))
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

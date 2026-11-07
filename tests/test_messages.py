@@ -5,7 +5,7 @@ from test_teamwork import Direct
 from f9_swarm.agents.tools import ToolsConfig
 from f9_swarm.swarm.board import BoardError
 from f9_swarm.swarm.crew import message_line
-from f9_swarm.swarm.hub import _route
+from f9_swarm.swarm.hub import route
 from f9_swarm.swarm.powers import Actor, Forbidden
 from f9_swarm.swarm.tools import SwarmTools, board_tools
 
@@ -149,16 +149,16 @@ def test_the_conversations_count_their_messages_and_what_waits(team):
     team.message(other, {"to": agent.name, "body": "And the epoch?"})
     shout = team.message(Actor("dispatcher-1", "staff"), {"to": "all", "body": "Merge first."})
     viewer = Actor("viewer", "viewer")
-    found = _route(team, viewer, "GET", "/api/conversations", {}, {})
+    found = route(team, viewer, "GET", "/api/conversations", {}, {})
     assert [(entry["people"], entry["count"], entry["waiting"], entry["latest"]["id"]) for entry in found] == [
         (["dispatcher-1", "all"], 1, 0, shout),
         (sorted([agent.name, other.name]), 2, 2, shout - 1),
     ]
-    mine = _route(team, agent, "GET", "/api/conversations", {"with": "dispatcher-1"}, {})
+    mine = route(team, agent, "GET", "/api/conversations", {"with": "dispatcher-1"}, {})
     assert [entry["people"] for entry in mine] == [sorted([agent.name, other.name])]  # an agent sees its own
-    between = _route(team, viewer, "GET", "/api/messages", {"with": agent.name, "and": other.name}, {})
+    between = route(team, viewer, "GET", "/api/messages", {"with": agent.name, "and": other.name}, {})
     assert [message["body"] for message in between] == ["And the epoch?", "Which loss?"]
-    assert _route(team, viewer, "GET", "/api/state", {}, {})["messages_waiting"] == 2
+    assert route(team, viewer, "GET", "/api/state", {}, {})["messages_waiting"] == 2
 
 
 def test_an_idle_agent_gets_a_task_to_answer_its_messages(team):

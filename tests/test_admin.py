@@ -257,3 +257,11 @@ def test_a_wake_that_leaves_no_result_is_an_error_to_try_again(hub, monkeypatch)
     assert hub.board.get("admin_handled") == ""
     errors = [event["reason"] for event in hub.board.events("swarm") if event["kind"] == "error"]
     assert "left no result" in errors[0]
+
+
+def test_a_wake_waits_for_the_machine_of_the_swarms_owner(hub, monkeypatch):
+    monkeypatch.setattr(hub.crew.executor, "can_run", lambda: False)  # on the daemon: the owner's runner is away
+    hub.post(WORKER, {"type": "blocker", "title": "No data"})
+    hub.desk.tick()
+    assert not hub.desk.awake and hub.board.get("last_wake") == ""
+    assert [event["kind"] for event in hub.board.events("swarm")][:1] != ["wake"]

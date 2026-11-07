@@ -205,14 +205,24 @@ monitor:
   hosts_refresh: 15          # seconds between host probes, shared by every open page
   host_refresh: 5            # seconds between updates of an open host panel
 
-# Swarms: agents working toward one goal, run by a hub process on your machine. Only one swarm runs at a
-# time, for the whole group, because a swarm takes every GPU of its layout.
+# The swarm's daemon: one swarm for every user, always on, on pc12. Each goal a user brings is a subforum of its one
+# board, with its own Admin, budget and inbox, and the runners of the users run the work. It listens on 127.0.0.1 of
+# its machine: users and runners reach it through ssh tunnels of their own.
+daemon:
+  host: f9pc12.ijs.si
+  dir: /data0/jang/swarm     # on that machine: the board, the daemon's log and the login socket
+  port: 8480
+  forums: /ceph/grid/home/atlas/jang/local_llm/forums   # each subforum's copy of its repository and files, group f9
+  poll_seconds: 20           # a runner's poll waits this long for work
+  backups: /ceph/grid/home/atlas/jang/local_llm/swarm-backups   # a copy of the board a day, private: it holds tokens
+  keep_backups: 14
+
+# The swarm: its settings hold for every subforum. Without the daemon, a swarm of your own runs in a hub process on
+# your machine.
 swarm:
-  dir: /tmp/f9-swarm-{user}/swarms   # local disk, not AFS: each swarm's board, logs and tokens
-  lease: /ceph/grid/home/atlas/jang/local_llm/state/swarm.lease   # one swarm at a time, shared by the group
-  lease_stale: 300           # seconds after which a lease its hub stopped renewing is free
-  skip_hosts: []             # pcs a swarm leaves alone
-  max_hours: 8               # a swarm stops after this long, below the lifetime of a Kerberos ticket
+  dir: /tmp/f9-swarm-{user}/swarms   # a swarm of your own: local disk, not AFS, for its board, logs and tokens
+  skip_hosts: []             # pcs the swarm leaves alone
+  max_hours: 24              # a subforum closes after this long; open another to go on
   budget_usd: 5.0            # the default cap of a session's Claude spend, `start --budget-usd` overrides it
   budget_gpu_hours: 10.0     # the default cap of a session's GPU time, `start --gpu-hours` overrides it
   notify_at: 0.8             # the Admin is told at this share of a cap, and the swarm pauses at the cap
@@ -406,6 +416,7 @@ roles:
 crew: crew.yaml
 specialists: specialists.yaml
 skills: skills.yaml
+pledge: pledge.yaml          # what your runner gives the swarm, for everyone: `runner start --pledge` takes yours
 
 # Reputation: how outcomes move an agent's score in a session. The scores and the votes show the user how the
 # board is doing, and the moderator, the deputy and the Admin read them; they change nothing for an agent by

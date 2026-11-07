@@ -1,0 +1,95 @@
+"""Your subforums on the swarm's daemon: their names, their folders, and the one you act in now.
+
+A subforum's folder is in the folder of the subforums, which the daemon and every runner reach at the same path,
+as group f9: a copy of your repository (repo), the worktrees of its tasks, its logs and runs, and its crew,
+specialists and skills files. The work happens on the copy; your runner brings its branches back to your checkout.
+"""
+
+import datetime as dt
+import os
+import re
+import secrets
+import shutil
+import subprocess
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from f9_swarm.swarm.branches import is_repository
+from f9_swarm.swarm.client import HubError
+
+if TYPE_CHECKING:
+    from f9_swarm.config import Config
+
+SHARED_DIR = 0o2775  # the group writes too, and what is made inside belongs to the group
+SHARED_FILE = 0o664
+
+
+def forum_id(user: str, goal: str) -> str:
+    """Return a new name of a subforum: its owner, a slug of the goal and a random suffix."""
+    slug = re.sub(r"[^a-z0-9]+", "-", goal.lower()).strip("-")[:24].strip("-") or "goal"
+    owner = re.sub(r"[^a-z0-9]+", "-", user.lower()).strip("-") or "user"
+    return f"{owner}-{slug}-{secrets.token_hex(2)}"
+
+
+def share(path: Path) -> None:
+    """Let the group write everything in `path`, and own what is made in its folders."""
+    for root, folders, files in os.walk(path):
+        os.chmod(root, SHARED_DIR)
+        for name in folders:
+            os.chmod(os.path.join(root, name), SHARED_DIR)
+        for name in files:
+            file = os.path.join(root, name)
+            if not os.path.islink(file):
+                os.chmod(file, os.stat(file).st_mode | 0o060)
+
+
+def make_folder(directory: Path, workdir: Path, files: dict[str, Path]) -> bool:
+    """Make the folder of a new subforum in `directory`: a copy of the repository of `workdir`, if it is one, and
+    the swarm's `files`; and return whether it has the copy.
+    """
+    if not directory.parent.is_dir():
+        raise HubError(f"The folder of the subforums, {directory.parent}, is missing.")
+    directory.mkdir(mode=SHARED_DIR)
+    directory.chmod(SHARED_DIR)
+    for name, file in files.items():
+        copy = directory / f"{name}.yaml"
+        shutil.copyfile(file, copy)
+        copy.chmod(SHARED_FILE)
+    if not is_repository(workdir):
+        return False
+    repo = directory / "repo"
+    done = subprocess.run(
+        ["git", "clone", "--quiet", "--no-hardlinks", str(workdir), str(repo)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if done.returncode != 0:
+        raise HubError(f"Could not copy the repository of {workdir}: {done.stderr.strip()[:300]}")
+    subprocess.run(["git", "-C", str(repo), "config", "core.sharedRepository", "group"], check=True)
+    share(repo)
+    return True
+
+
+def current_file(config: "Config") -> Path:
+    """Return the file that names the subforum you act in now."""
+    return config.state_dir / "current-forum"
+
+
+def current(config: "Config") -> str | None:
+    """Return the subforum you act in now, if any."""
+    try:
+        return current_file(config).read_text().strip() or None
+    except OSError:
+        return None
+
+
+def set_current(config: "Config", forum: str) -> None:
+    """Make `forum` the subforum you act in."""
+    current_file(config).parent.mkdir(parents=True, exist_ok=True)
+    current_file(config).write_text(f"{forum}\n")
+
+
+def when(epoch: float) -> str:
+    """Return a time of day for a listing."""
+    return f"{dt.datetime.fromtimestamp(epoch).astimezone():%Y-%m-%d %H:%M}"

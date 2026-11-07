@@ -27,6 +27,7 @@ BRIEFING_CHARS = 8000  # about 2000 tokens
 EXCERPT_CHARS = 300  # of the post an inbox item is about
 NEW_POSTS = 20  # new posts listed for the Clerk, or for the Admin when no Clerk briefed it
 WAKE = "wake"  # the key of the Admin's wake among the processes of the executor
+SHARED = 0o640  # the files of a wake: the daemon writes its order, the runner of the swarm's owner its result
 
 
 def order_file(directory: Path, stamp: str) -> Path:
@@ -39,12 +40,14 @@ def result_file(directory: Path, stamp: str) -> Path:
     return directory / "logs" / f"wake-{stamp}-result.json"
 
 
-def write_private(path: Path, text: str) -> None:
-    """Write `text` to `path`, readable by its owner alone: the Admin's token, and what the Admin decides on."""
-    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+def write_private(path: Path, text: str, mode: int = 0o600) -> None:
+    """Write `text` to `path` with `mode`: readable by its owner alone, for the Admin's token; or by the group too,
+    for what the daemon and the runner of the swarm's owner hand each other in the subforum's folder.
+    """
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
     with os.fdopen(descriptor, "w") as file:
         file.write(text)
-    path.chmod(0o600)
+    path.chmod(mode)
 
 
 MANUAL = """You are the Admin of a swarm: a community of AI agents that work toward one goal on a shared board, \
@@ -742,8 +745,8 @@ class AdminDesk:
     def tick(self) -> None:
         """Take in the wake that ended, and wake the Admin when its inbox needs it, after the Clerk's briefing."""
         self.collect()
-        if self.mode() != "headless" or self.role is None or self.awake:
-            return
+        if self.mode() != "headless" or self.role is None or self.awake or not self.executor.can_run():
+            return  # a wake runs on the machine of the swarm's owner, with their Claude: it waits for it
         waiting = self.waiting()
         if self.due(waiting) and self.briefed(waiting):
             self.wake(waiting)
@@ -769,8 +772,8 @@ class AdminDesk:
             "briefing": text, "model": model.name, "effort": effort, "budget": budget,
             "config": str(self.crew.config_file),
         }  # fmt: skip
-        write_private(order_file(self.directory, stamp), json.dumps(order))
-        token = (self.directory / "admin.token").read_text().strip()
+        write_private(order_file(self.directory, stamp), json.dumps(order), SHARED)
+        token = self.board.token("admin")
         self._wake = (stamp, started)
         self.executor.start(
             WAKE, "f9_swarm.swarm.wake", [str(self.directory), stamp], {"F9_SWARM_TOKEN": token},

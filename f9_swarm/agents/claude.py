@@ -87,6 +87,7 @@ class SessionOptions:
     mcp_tools: list[str] = field(default_factory=list)  # the MCP tools it may call, such as mcp__swarm__post
     read_dirs: list[str] = field(default_factory=list)  # directories it may read besides its working directory
     write_dirs: list[str] = field(default_factory=list)  # and those it may also write in, such as its scratch
+    settings: Path | None = None  # a settings file of Claude Code, such as the sandbox of another user's task
 
 
 def price(model: ClaudeModel, usage: dict[str, Any]) -> float:
@@ -131,6 +132,8 @@ def session_command(
     ]  # fmt: skip
     if options.mcp_config is not None:
         command += ["--mcp-config", str(options.mcp_config)]
+    if options.settings is not None:
+        command += ["--settings", str(options.settings)]
     if allowed:
         command += ["--allowedTools", allowed, "--disallowedTools", *refused]
     if effort:

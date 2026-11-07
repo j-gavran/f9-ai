@@ -14,7 +14,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from f9_swarm.swarm.board import Board
-from f9_swarm.swarm.lease import Lease
 from f9_swarm.swarm.roles import RESERVED
 
 HUB_START_TIMEOUT = 30.0  # seconds for the hub to bind its port
@@ -29,8 +28,6 @@ class SwarmConfig:
     """How swarms run, from the `swarm` section of the config."""
 
     dir: str = "/tmp/f9-swarm-{user}/swarms"  # noqa: S108  local disk: each swarm's database, logs and tokens
-    lease: str = ""  # the lease file on a shared filesystem, empty for no lease
-    lease_stale: float = 300.0  # seconds after which a lease nobody renewed is free
     skip_hosts: list[str] = field(default_factory=list)  # hosts a swarm leaves alone
     read_dirs: list[str] = field(default_factory=list)  # what Claude agents may read besides the working directory
     max_hours: float = 8.0  # a swarm stops after this long, below the lifetime of a Kerberos ticket
@@ -123,9 +120,8 @@ class SwarmConfig:
                 "swarm.admin_wakes_per_hour and admin_items must be positive, admin_wait_minutes not negative."
             )
         self.dir = str(self.dir)
-        self.lease = str(self.lease)
         self.skip_hosts = [str(host) for host in self.skip_hosts]
-        positive = ("lease_stale", "max_hours", "budget_usd", "budget_gpu_hours", "notify_at", "refresh", "meter_every")
+        positive = ("max_hours", "budget_usd", "budget_gpu_hours", "notify_at", "refresh", "meter_every")
         for name in positive:
             setattr(self, name, float(getattr(self, name)))
             if getattr(self, name) <= 0:
@@ -143,10 +139,6 @@ class SwarmConfig:
     def directory(self) -> Path:
         """Return the directory of this user's swarms."""
         return Path(self.dir.replace("{user}", getpass.getuser())).expanduser()
-
-    def make_lease(self) -> Lease | None:
-        """Return the lease of the GPUs, or None when the config sets none."""
-        return Lease(Path(self.lease).expanduser(), self.lease_stale) if self.lease else None
 
 
 def new_id(goal: str) -> str:

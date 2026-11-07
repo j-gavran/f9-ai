@@ -154,7 +154,7 @@ reviewer before the Admin decides. The full tour, with diagrams, is [how the swa
 
 1.  **Hub code** <span class="f9-tag">no model</span>
 
-    Leases, budgets, checks, loop detection and reputation arithmetic.
+    Fair shares, budgets, checks, loop detection and reputation arithmetic.
 
 2.  **Local models** <span class="f9-tag f9-tag--free">free</span>
 

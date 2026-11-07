@@ -116,8 +116,8 @@ def config_file(tmp_path: Path) -> Callable[..., Path]:
 
 @pytest.fixture
 def swarm_config(config_file, tmp_path):
-    """Return the path of a config whose swarms live in `tmp_path`, with a lease there too."""
-    return config_file(swarm={"dir": str(tmp_path / "swarms"), "lease": str(tmp_path / "swarm.lease"), "refresh": 0.2})
+    """Return the path of a config whose swarms live in `tmp_path`."""
+    return config_file(swarm={"dir": str(tmp_path / "swarms"), "refresh": 0.2})
 
 
 @pytest.fixture

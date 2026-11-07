@@ -1,12 +1,14 @@
-"""Talk to the hub of a swarm over HTTP, with a token."""
+"""Talk to the hub of a swarm over HTTP, with a token: the hub's own server, or the swarm's daemon."""
 
 import json
+import os
 from pathlib import Path
 from typing import Any, Self
 
 import httpx
 
 TIMEOUT = 60.0  # seconds, stopping a swarm stops its servers first
+API_VARIABLE = "F9_SWARM_API"  # the URL of the API, for the processes a runner starts
 
 
 class HubError(RuntimeError):
@@ -14,12 +16,15 @@ class HubError(RuntimeError):
 
 
 class HubClient:
-    """Calls to the hub on local `port`, as the caller whose token is `token`."""
+    """Calls to the hub on local `port`, or at URL `base`, as the caller whose token is `token`, with `headers`,
+    such as the subforum a user acts in.
+    """
 
-    def __init__(self, port: int, token: str) -> None:
+    def __init__(self, port: int, token: str, base: str | None = None, headers: dict[str, str] | None = None) -> None:
         self.port = port
         self.token = token
-        self.base = f"http://127.0.0.1:{port}"
+        self.base = base or f"http://127.0.0.1:{port}"
+        self.headers = headers or {}
 
     @classmethod
     def admin(cls, directory: Path) -> Self:
@@ -41,13 +46,13 @@ class HubClient:
     def _call(
         self, method: str, path: str, params: dict[str, Any] | None = None, data: dict[str, Any] | None = None
     ) -> Any:
-        headers = {"Authorization": f"Bearer {self.token}"}
+        headers = {"Authorization": f"Bearer {self.token}", **self.headers}
         try:
             response = httpx.request(
                 method, f"{self.base}{path}", params=params, json=data, headers=headers, timeout=TIMEOUT
             )
         except httpx.HTTPError as e:
-            raise HubError(f"The hub on port {self.port} did not answer: {e}") from e
+            raise HubError(f"The hub at {self.base} did not answer: {e}") from e
         try:
             answer = response.json()
         except ValueError as e:
@@ -55,3 +60,23 @@ class HubClient:
         if response.status_code != 200:
             raise HubError(str(answer.get("error", answer)) if isinstance(answer, dict) else str(answer))
         return answer
+
+
+def api_client(directory: Path, token: str) -> HubClient:
+    """Return a client of the API of the swarm in `directory`, as the caller whose token is `token`: at
+    $F9_SWARM_API in a process a runner started for the swarm's daemon, else on the port of the swarm's hub.
+    """
+    base = os.environ.get(API_VARIABLE)
+    if base:
+        return HubClient(0, token, base=base)
+    try:
+        port = int(json.loads((directory / "hub.json").read_text())["port"])
+    except (OSError, ValueError, KeyError) as e:
+        raise HubError(f"The hub of {directory.name} is not running.") from e
+    return HubClient(port, token)
+
+
+def api_env() -> dict[str, str]:
+    """Return the environment that tells a process this one starts where the API is, for an MCP server."""
+    base = os.environ.get(API_VARIABLE)
+    return {API_VARIABLE: base} if base else {}

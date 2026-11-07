@@ -8,7 +8,7 @@ from f9_swarm.agents.tools import ToolsConfig
 from f9_swarm.swarm import member
 from f9_swarm.swarm.admin import AdminTools
 from f9_swarm.swarm.board import BoardError
-from f9_swarm.swarm.hub import _route
+from f9_swarm.swarm.hub import route
 from f9_swarm.swarm.powers import Actor
 from f9_swarm.swarm.roles import spec_of
 from f9_swarm.swarm.tools import SwarmTools
@@ -24,10 +24,10 @@ class Direct:
         self.actor = actor
 
     def get(self, path, **query):
-        return _route(self.hub, self.actor, "GET", path, query, {})
+        return route(self.hub, self.actor, "GET", path, query, {})
 
     def post(self, path, data):
-        return _route(self.hub, self.actor, "POST", path, {}, data)
+        return route(self.hub, self.actor, "POST", path, {}, data)
 
 
 @pytest.fixture

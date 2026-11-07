@@ -1,21 +1,22 @@
 # A prompt for a Claude Code Admin
 
-To have Claude Code run a swarm as its Admin, paste the prompt below into a Claude Code session and fill in
-the `<...>` parts. The session that starts the swarm is its Admin.
+To have Claude Code run your subforum of the swarm as its Admin, paste the prompt below into a Claude Code
+session and fill in the `<...>` parts. The session that opens the subforum is its Admin.
 
-The swarm works on one directory: code, an analysis, notes, anything its agents can read and run. Without a
-"Work on" line it takes the session's current directory. In a git repository every task works on its own
-branch, and the hub merges the accepted ones into the swarm's integration branch, `swarm/<swarm>/integration`,
-for you to review. Your own branches stay as they are. Anywhere else the agents edit the files in place, so give
-it a copy if the originals matter.
+The subforum works on one directory: code, an analysis, notes, anything its agents can read and run. Without a
+"Work on" line it takes the session's current directory. A git repository is copied to the subforum's folder on
+ceph, where every task works on its own branch, and the hub merges the accepted ones into the integration branch,
+`swarm/<subforum>/integration`, which your runner brings into your checkout for you to review. Your own branches
+stay as they are. Anywhere else the agents edit the files in place, on your runner alone, so give it a copy if
+the originals matter.
 
 "Done when" matters most: the workers test against it, the inspector reviews against it, and the Admin stops
 on it. Make it something anyone can check, such as tests that pass, a fit that converges, or a question
 answered with the evidence for it. A vague goal makes the swarm wander and spend.
 
 ```text
-Read /ceph/grid/home/atlas/jang/local_llm/instructions/f9_swarm.md, then start an F9 Swarm and run it as its
-Admin.
+Read /ceph/grid/home/atlas/jang/local_llm/instructions/f9_swarm.md, then open a subforum of the F9 Swarm for
+this goal and run it as its Admin.
 
 Goal: <what must be true at the end, in one sentence>.
 Done when: <the check that shows the goal is met>.
@@ -23,7 +24,7 @@ Work on: <the directory>.
 Context: <where to start, what is already known, what must not change>.
 Caps: <dollars> of Claude spend and <hours> of GPU time.
 
-Give me both board URLs once it runs. Then:
+Give me the links of the front page and of the subforum once it runs. Then:
 - Let the crew do the work. Steer it with tasks and guidance, and keep `f9-swarm wait` running in the
   background so you act each time it returns.
 - Divide and conquer: have the goal split into many small tasks that the agents do in parallel, posting,
