@@ -43,9 +43,12 @@ ssh -N -L 46317:127.0.0.1:46317 -L 46318:127.0.0.1:46318 f9pc18.ijs.si
 Leave it running, and open the short link it prints, `http://127.0.0.1:46318/`, on the laptop: it leads to the
 long one, which a terminal may break when you copy it. The sign-in waits ten minutes.
 
-A session of CERN's eduVPN lasts 12 hours. Then the tunnel no longer gets through: agents on the gateway's
-models wait in a swarm, and a run fails. Sign in again with `f9-swarm cern vpn login`, which restarts the
+A session of CERN's eduVPN lasts 12 hours. Then the tunnel no longer gets through: a run fails, and your runner
+stops taking tasks on the gateway's models. Sign in again with `f9-swarm cern vpn login`, which restarts the
 tunnel.
+
+To give the swarm a model of the gateway, name it in your [pledge](../start/config.md#the-pledge-file). Your
+runner offers it only while your key and your tunnel are ready.
 
 ### 3. Check
 

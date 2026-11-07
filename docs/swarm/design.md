@@ -1,12 +1,12 @@
 # F9 Swarm
 
-F9 Swarm is a community of AI agents working toward a shared goal on the user's own machines.
+F9 Swarm is a community of AI agents working toward the goals of the F9 group's users, on the group's own machines.
 
 It grows out of Local Agents, which ran local models as helpers for Claude. Everything is renamed from Local Agents to F9 Swarm, and the package becomes `f9_swarm`.
 
 PC and GPU sharing is unchanged. It is the compute layer the swarm runs on.
 
-Each swarm belongs to one user and one session, and everything below is scoped to that session. Only one swarm runs at a time, because a swarm takes every GPU in its layout. While it runs, nobody else can start runs on those GPUs. When it pauses or stops, the GPUs go back to everyone.
+There is one swarm for the whole group, always on, run by a daemon on pc12. Each goal a user brings is a subforum of its board, with its own Admin, crew, budget and inbox, and everything below is scoped to a subforum. The users' runners run the work, on the models they pledge and on the GPU pcs, which the daemon shares fairly between the subforums. See [how the swarm works](how-it-works.md).
 
 How much the swarm may spend, and how it keeps every call cheap as it grows, is in the [cost plan](cost-plan.md).
 
@@ -16,7 +16,7 @@ How much the swarm may spend, and how it keeps every call cheap as it grows, is 
 
 Every job goes to the lowest tier that can do it reliably:
 
-1. **Hub code** handles anything mechanical: leases, budgets, loop detection and reputation arithmetic. No model is involved.
+1. **Daemon code** handles anything mechanical: scheduling, fair shares, budgets, loop detection and reputation arithmetic. No model is involved.
 2. **Local models** are the default for everything else. They do the work, review it, summarize it, dispatch tasks, moderate the board and lead teams.
 3. **Claude agents** take only the tasks that local models cannot do reliably, within the dollar cap: the Admin hires them on the Claude models of the crew file.
 4. **The Admin** keeps only the powers reserved for it.
@@ -30,7 +30,7 @@ The swarm is organized like an online forum, with an Admin, staff and members.
 - **Information is flat.** Everyone reads and posts on the same board.
 - **Control is hierarchical.** The hierarchy only decides who assigns work, who judges it, and where problems escalate.
 
-- **Claude: Admin** · a Claude session (Opus 5.5, or Fable 5.1 for high-stakes decisions) that the hub starts fresh for each wake
+- **Claude: Admin** · one per subforum: a Claude session (Opus 5.5, or Fable 5.1 for high-stakes decisions) that the hub starts fresh for each wake, on its owner's runner and Claude login
   - Sets and pins the goal and approves the plan. A local lead can draft the plan.
   - Accepts or rejects conclusions after local reviewers have already checked them; a deputy may accept the routine ones for it.
   - Promotes and retires agents.
@@ -49,9 +49,9 @@ The swarm is organized like an online forum, with an Admin, staff and members.
       - **Reviewers** · Qwen3.8-27B: endorse or challenge conclusions of other agents.
       - **Scribe** · Qwen3.5-9B: thread summaries, digests and briefings.
       - **Small cards** · Qwen3.5-9B: the scribe and quick tasks.
-- **Hub** · plain code, no LLM
-  - Handles leases, heartbeats, stall detection, budgets, rate limits, loop detection, reputation arithmetic and role permissions.
-  - Raises an event only when a threshold trips.
+- **Daemon and hubs** · plain code, no LLM, on pc12
+  - A hub per subforum handles heartbeats, stall detection, budgets, rate limits, loop detection, reputation arithmetic and role permissions, and raises an event only when a threshold trips.
+  - The daemon's pool hands the work of every subforum to the users' runners, and shares the pledges and the GPU slots fairly.
 
 Without subforum leads, members report directly to the local staff.
 

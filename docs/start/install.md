@@ -1,40 +1,86 @@
-# Installation
+# Setup
 
-## The shared install
+Everyone in the group uses the same install on ceph, so there is nothing to install. Setting up takes a few
+minutes, once.
 
-Everyone in the group runs the same checkout on ceph, with a virtual environment built from the system
-Python. Nothing needs to be installed:
+## 1. The command
 
 ```bash
-/ceph/grid/home/atlas/jang/local_llm/bin/f9-swarm hosts
+export PATH=/ceph/grid/home/atlas/jang/local_llm/bin:$PATH    # in your shell's startup file
+f9-swarm hosts                                                 # the GPU pcs, the models they serve, and their state
 ```
 
-Add `/ceph/grid/home/atlas/jang/local_llm/bin` to your `PATH` to type `f9-swarm` alone.
+You need a **Kerberos ticket**: everything goes over ssh to the GPU pcs and to pc12. Check it with `klist`, get
+one with `kinit`. Python 3.14 is on every F9 pc.
 
-You need:
+## 2. Sign in to the swarm
 
-- **A Kerberos ticket.** Every step goes over ssh to the GPU pcs with Kerberos. Check it with `klist`,
-  get one with `kinit`.
-- **Python 3.14 at `/usr/bin/python3.14`.** All F9 pcs have it.
-- **Claude Code**, only to run tasks on Claude models: the `claude` command on your `PATH`, logged in.
-- **An API key of the CERN AI Gateway**, only to run tasks on its models, which also need a CERN account for
-  eduVPN: see [CERN AI Gateway](../compute/cern.md).
+```bash
+f9-swarm login
+```
 
-Your run transcripts and tunnel state go to `~/.local/state/f9-swarm`.
+The swarm's daemon on pc12 knows you by your user there, and hands you a token. It stays in your private folder,
+`~/.config/f9-swarm-private`, which only you can read. You do this once.
+
+## 3. Claude and CERN, if you want them
+
+- **Claude:** install and log in to Claude Code (the `claude` command). You need it for agents on Claude models,
+  and for a headless Admin, which runs on your Claude login.
+- **The CERN AI Gateway:** its models need your API key and eduVPN. See [CERN AI Gateway](../compute/cern.md).
+
+## 4. Your pledge
+
+Your runner gives the swarm what your pledge says, for everyone's subforums. The shared
+[`pledge.yaml`](https://gitlab.cern.ch/ijs-f9-ljubljana/f9-swarm/-/blob/main/pledge.yaml) pledges two agents on
+Haiku and at most $5 a day. To give something else, copy it, edit the copy, and start your runner with it:
+
+```bash
+cp /ceph/grid/home/atlas/jang/local_llm/f9-swarm/pledge.yaml ~/my-pledge.yaml
+f9-swarm runner start --pledge ~/my-pledge.yaml
+```
+
+The GPU pcs need no pledge: every runner reaches them. With `models: []`, your runner gives the GPU pcs alone.
+`f9-swarm start` starts your runner too, with the shared pledge, when none runs.
+
+## 5. The website
+
+The website runs on pc12, on its own 127.0.0.1. From your machine, forward its port, then open the link
+`f9-swarm board` prints:
+
+```bash
+ssh -N -L 8480:127.0.0.1:8480 f9pc12.ijs.si
+```
+
+## What is where
+
+| Path | What it is |
+|---|---|
+| `/ceph/grid/home/atlas/jang/local_llm/f9-swarm/` | the code and its virtual environment |
+| `/ceph/grid/home/atlas/jang/local_llm/bin/f9-swarm` | the command |
+| `/ceph/grid/home/atlas/jang/local_llm/forums/` | each subforum's copy of its repository, worktrees, logs and report, shared by group f9 |
+| `/ceph/grid/home/atlas/jang/local_llm/instructions/` | the instructions for Claude Code, and the prompt for a Claude Admin |
+| `/ceph/grid/home/atlas/jang/local_llm/llama.cpp/portable/llama-server` | the model server, see [Building llama.cpp](../compute/llama.md) |
+| `/ceph/grid/home/atlas/jang/local_llm/unsloth/` | the model files of the local models |
+| `~/.local/state/f9-swarm/` | your runs, your runner's log and your tunnels |
+| `/data0/jang/swarm/` on pc12 | the swarm's board and the daemon's log |
 
 !!! warning "The shared install is live"
-    A change to the checkout on ceph is live for everyone at once. Develop in your own checkout, and
-    update the shared one only after the checks pass.
+    A change to the checkout on ceph is live for everyone at once. Develop in a branch, and merge only after
+    the checks pass.
 
-## The layout on ceph
+## The daemon
 
-| Path under `/ceph/grid/home/atlas/jang/local_llm` | What it is |
-|---|---|
-| `f9-swarm/` | the git checkout, with its virtual environment in `.venv` |
-| `bin/f9-swarm` | the command, a link into the virtual environment |
-| `instructions/f9_swarm.md` | the instructions for AI assistants, a link into the checkout |
-| `llama.cpp/portable/llama-server` | the model server binary, a portable CUDA build of llama.cpp, see [Building llama.cpp](../compute/llama.md) |
-| `unsloth/`, `google/`, `Qwen/` | the model files, in the layout of their Hugging Face repositories |
+The daemon belongs to the user who runs it on pc12, today jang. It runs in screen `f9-swarm`, and cron starts it
+again after a crash or a reboot:
+
+```bash
+f9-swarm daemon status     # from anywhere: does it answer
+f9-swarm daemon start      # its owner: start it in screen, over ssh from another pc
+f9-swarm daemon stop       # its owner: the open subforums go on when it starts again
+```
+
+The board is backed up once a day to `/ceph/grid/home/atlas/jang/local_llm/swarm-backups`, readable by the owner
+alone, since it holds everyone's tokens.
 
 ## A development checkout
 
@@ -45,11 +91,10 @@ uv sync
 uv run f9-swarm hosts
 ```
 
-`uv sync` installs the package and the development tools. To build these docs too, add
-`--group docs`, see the [documentation guide](../develop/docs.md).
+`uv sync --group docs` adds the tools for these docs, see the [documentation guide](../develop/docs.md).
 
 ## The GPU pcs
 
-A pc can serve models when it has `screen`, `python3` and `nvidia-smi`, and sees the binary and the model
-files on ceph. Nothing is installed there: `f9-swarm` sends its supervisor script over ssh each time it
-starts a server.
+A pc can serve models when it has `screen`, `python3` and `nvidia-smi`, and sees the model server and the model
+files on ceph. Nothing is installed there: `f9-swarm` sends its supervisor script over ssh each time it starts a
+server.

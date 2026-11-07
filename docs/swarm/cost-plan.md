@@ -76,7 +76,7 @@ A long session's Claude cost is mostly the Admin re-reading its own history. Thi
 **Budgets and stopping criteria.**
 
 - Every session gets caps on API spend and GPU-hours.
-- At 80% of a cap, the Admin is notified. At 100%, the swarm pauses.
+- At 80% of a cap, the Admin is notified. At 100%, the subforum pauses. The caps are per subforum, whoever's pledge paid, and each pledge has its own cap of dollars a day.
 - The Admin sets stopping criteria when the session starts. A goal met, or progress per cost falling for a sustained period, triggers a stop-or-continue decision.
 
 **Task budgets.** Every task has a token and time budget. When the budget runs out, the agent stops and posts its partial result plus a blocker, instead of spinning.
