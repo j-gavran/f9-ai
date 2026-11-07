@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from typing import Any
 
 import httpx2
 import openai
@@ -134,6 +135,10 @@ class ReportingTools(Tools):
     def finishes(self, name: str) -> bool:
         return name == "report"
 
+    def schemas(self) -> list[dict[str, Any]]:
+        report = {"name": "report", "description": "Hand the report in.", "parameters": {"type": "object"}}
+        return [*super().schemas(), {"type": "function", "function": report}]
+
     def call(self, name: str, arguments: str) -> str:
         if name != "report":
             return super().call(name, arguments)
@@ -183,6 +188,29 @@ def test_the_run_ends_with_one_closing_reply_once_the_report_is_in(tmp_path, sto
     final = Agent(run, model, ReportingTools(tmp_path, "read"), store, AgentConfig(max_turns=10)).execute()
     assert (final, run.status, run.turns, len(model.replies)) == ("Reported.", "done", 3, 1)
     assert model.calls[-1] == (False, False, None)  # the closing reply: no tools, no thinking
+
+
+def test_a_report_written_as_text_is_asked_for_once_more_with_the_report_tool(tmp_path, store):
+    done = ToolCall("c1", "report", '{"outcome": "done", "title": "x is y"}')
+    model = FakeModel([Reply(content="All good: x is y."), Reply(tool_calls=[done]), Reply(content="Reported.")])
+    tools = ReportingTools(tmp_path, "read")
+    tools.reports.append("")  # its first report goes through
+    run = new_run(tmp_path)
+    final = Agent(run, model, tools, store, AgentConfig(max_turns=10)).execute()
+    assert (final, run.status, tools.reports[1:]) == ("Reported.", "done", ['{"outcome": "done", "title": "x is y"}'])
+    assert any(message["content"].startswith("Hand that report in with the report tool") for message in run.messages)
+    # At the turn limit too, once, and then what it wrote is its report.
+    looping = [Reply(tool_calls=[ToolCall(f"l{i}", "list_dir", "{}")]) for i in range(2)]
+    model = FakeModel([*looping, Reply(content="Unfinished."), Reply(content="Still unfinished.")])
+    run = new_run(tmp_path)
+    final = Agent(run, model, ReportingTools(tmp_path, "read"), store, AgentConfig(max_turns=2)).execute()
+    assert (final, run.status, len(model.calls)) == ("Unfinished.", "max_turns", 4)  # what it wrote, not its answer
+    # Back at work when asked, its later report is the one.
+    work = Reply(tool_calls=[ToolCall("w0", "list_dir", "{}")])
+    model = FakeModel([Reply(content="Half a report."), work, Reply(content="The whole report.")])
+    run = new_run(tmp_path)
+    final = Agent(run, model, ReportingTools(tmp_path, "read"), store, AgentConfig(max_turns=10)).execute()
+    assert (final, run.status) == ("The whole report.", "done")
 
 
 def test_a_cancelled_run_ends_at_once_without_a_report(tmp_path, store):
