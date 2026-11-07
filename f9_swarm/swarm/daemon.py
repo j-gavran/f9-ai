@@ -17,6 +17,7 @@ import logging
 import os
 import pwd
 import re
+import shutil
 import signal
 import socket
 import sqlite3
@@ -42,7 +43,7 @@ from f9_swarm.swarm.client import HubError
 from f9_swarm.swarm.hub import LOGO, Hub, NotFound, check_crew, crew_options, route
 from f9_swarm.swarm.lifecycle import ADMIN_MODES, files_of
 from f9_swarm.swarm.link import AS_HEADER, FORUM_HEADER, prepare_shared
-from f9_swarm.swarm.pool import MAX_PLEDGE, Pool, PoolExecutor
+from f9_swarm.swarm.pool import MAX_PLEDGE, MIN_CLAUDE, Pool, PoolExecutor
 from f9_swarm.swarm.powers import Actor, Forbidden
 from f9_swarm.swarm.roles import RESERVED
 from f9_swarm.web import page
@@ -233,6 +234,29 @@ class Swarm:
         self.hub_of(forum).set_crew(Actor(owner_actor(self.board.scope(forum)), "user"), settings)
         return answer
 
+    def delete_forum(self, forum: str, user: str) -> dict[str, Any]:
+        """Delete subforum `forum` of `user`, for good: its work stops, and its board and its folder go; what it spent
+        stays in the books, and its branches in the checkout they were brought to. Return what could not be deleted.
+        """
+        with self._lock:
+            if forum not in self.board.forums():
+                raise NotFound(f"No subforum {forum}.")
+            if self.board.scope(forum).get("owner") != user:
+                raise Forbidden(f"Subforum {forum} is not yours: only its owner deletes it.")
+            hub = self.hubs.pop(forum, None)
+            self._views.pop(forum, None)
+        if hub is not None:
+            hub.checker.stop(5)
+            for key in hub.crew.executor.keys():
+                hub.crew.executor.kill(key)
+                hub.crew.executor.forget(key)
+        self.board.delete_forum(forum)
+        left: list[str] = []
+        shutil.rmtree(self.forums / forum, onexc=lambda function, path, error: left.append(str(path)))
+        self._front = None
+        logger.info(f"{user} deleted subforum {forum}" + (f"; left {len(left)} path(s) in its folder" if left else ""))
+        return {"deleted": forum, "left": left}
+
     def forums_of(self, user: str | None = None) -> list[dict[str, Any]]:
         """Return the subforums, the newest first, of `user` only if given: owner, status, goal, topics, counts."""
         found = []
@@ -285,7 +309,7 @@ class Swarm:
         known = {forum["forum"]: forum for forum in self.forums_of()}
         for row in found["by_forum"]:
             forum = known.get(row["forum"], {})
-            row.update(owner=forum.get("owner") or "", status=forum.get("status") or "")
+            row.update(owner=forum.get("owner") or "", status=forum.get("status") or "deleted")
         return found
 
     # The pledges.
@@ -302,7 +326,7 @@ class Swarm:
         runner = next((found for found in self.pool.listing() if found["user"] == user), None)
         return {
             "user": user, "pledge": self.board.pledge_of(user), "models": models, "runner": runner,
-            "spent_today": self.pool.spent_today(user), "max_agents": MAX_PLEDGE,
+            "spent_today": self.pool.spent_today(user), "max_agents": MAX_PLEDGE, "min_claude": MIN_CLAUDE,
         }  # fmt: skip
 
     def set_pledge(self, user: str, data: dict[str, Any]) -> dict[str, Any]:
@@ -519,6 +543,9 @@ class DaemonHandler(BaseHTTPRequestHandler):
                 if method == "GET" and len(parts) == 2:
                     html = page("site.html", refresh=str(swarm.config.swarm.refresh), base=f"/f/{forum}")
                     self._send(200, html.encode(), "text/html")
+                    return
+                if parts[2:] == ["api", "delete"] and method == "POST":
+                    self._json(200, swarm.delete_forum(forum, swarm.user(token)))
                     return
                 if parts[2:3] == ["api"]:
                     hub = swarm.hub_of(forum)

@@ -376,12 +376,13 @@ def test_a_process_the_runner_runs_and_the_pool_does_not_know_is_killed(tmp_path
 
 def test_a_pledge_names_claude_and_cern_models_of_the_config(config_file):
     models = load_config(config_file()).models
-    assert check_pledge(models, {"claude": "3"}, "2") == ({"claude": 3}, 2.0)
+    assert check_pledge(models, {"claude": "5"}, "2") == ({"claude": 5}, 2.0)
     assert check_pledge(models, {"claude": 0}, None) == ({}, 0.0)  # none of it: the GPU pcs alone
     for pledge, daily, why in (
         ({"m": 1}, 0, "everyone's"), ({"nope": 1}, 0, "not a model"), ({"claude": MAX_PLEDGE + 1}, 0, "0 to 20"),
-        ({"claude": -1}, 0, "0 to 20"), ({"claude": True}, 0, "number of agents"), ({"claude": 1}, -1, "for none"),
-        ({"claude": 1}, "lots", "number of dollars"), ([], 0, "maps each model"),
+        ({"claude": -1}, 0, "0 to 20"), ({"claude": True}, 0, "number of agents"), ({"claude": 5}, -1, "for none"),
+        ({"claude": 5}, "lots", "number of dollars"), ([], 0, "maps each model"),
+        ({"claude": 4}, 0, "at least 5 agents at once in all, not 4"),
     ):  # fmt: skip
         with pytest.raises(ValueError, match=why):
             check_pledge(models, pledge, daily)
@@ -394,21 +395,23 @@ def test_a_runner_gives_the_pledge_its_user_sets_and_a_change_counts_at_once(swa
     assert mine["pledge"]["models"] == {"claude": 2} and mine["runner"]["host"] == runner.host
     assert [model["name"] for model in mine["models"]] == ["claude"]  # the GPU pcs need no pledge
     answer = httpx.post(
-        f"{url}/api/pledge", params={"token": runner.token}, json={"models": {"claude": 1}, "daily_usd": 3}
+        f"{url}/api/pledge", params={"token": runner.token}, json={"models": {"claude": 6}, "daily_usd": 3}
     )
-    assert answer.status_code == 200 and answer.json()["pledge"]["models"] == {"claude": 1}
+    assert answer.status_code == 200 and answer.json()["pledge"]["models"] == {"claude": 6}
     assert (daemon.pool.runner(runner.runner).pledge, daemon.pool.runner(runner.runner).daily_usd) == (
-        {"claude": 1},
+        {"claude": 6},
         3.0,
     )
+    few = httpx.post(f"{url}/api/pledge", params={"token": runner.token}, json={"models": {"claude": 2}})
+    assert few.status_code == 400 and "at least 5 agents at once in all" in few.json()["error"]
     assert daemon.board.pledge_of(ME)["daily_usd"] == 3.0
     refused = httpx.post(f"{url}/api/pledge", params={"token": runner.token}, json={"models": {"m": 2}})
     assert refused.status_code == 400 and "everyone's" in refused.json()["error"]
-    assert daemon.board.pledge_of(ME)["models"] == {"claude": 1}
+    assert daemon.board.pledge_of(ME)["models"] == {"claude": 6}
     assert httpx.get(f"{url}/api/pledge", params={"token": "nope"}).status_code == 403
     daemon.board.set_pledge("bob", {"claude": 4}, 0.0)
     supply = httpx.get(f"{url}/api/front", params={"token": runner.token}).json()["supply"]
-    assert supply["claude"] == {"backend": "claude", "agents": 5, "users": ["bob", ME], "online": 1}
+    assert supply["claude"] == {"backend": "claude", "agents": 10, "users": ["bob", ME], "online": 6}
     assert supply["m"]["everyone"] and "small" in supply
 
 
@@ -428,17 +431,18 @@ def test_login_asks_what_you_pledge_and_starts_your_runner(swarm, capsys, monkey
     assert daemon.board.pledge_of(ME)["models"] == {} and started
     out = capsys.readouterr().out
     assert "You pledge nothing but the GPU pcs" in out and "Your runner started" in out
-    answers = iter(["y", "maybe", "y", "30", "3", "7"])
+    answers = iter(["y", "maybe", "y", "30", "3", "5", "7"])  # a Claude pledge is at least five agents in all
     assert cli_daemon.login(config, daemon.config_file, ask) == 0
-    assert asked[-5] == "  claude, agents at once [0]: " and asked[-1].endswith("0 for no cap [5]: ")
-    assert daemon.board.pledge_of(ME)["models"] == {"claude": 3} and daemon.board.pledge_of(ME)["daily_usd"] == 7.0
+    assert asked.count("  claude, agents at once [0]: ") == 5 and asked[-1].endswith("0 for no cap [5]: ")
+    assert daemon.board.pledge_of(ME)["models"] == {"claude": 5} and daemon.board.pledge_of(ME)["daily_usd"] == 7.0
     out = capsys.readouterr().out
     assert out.count("Give a number from 0 to 20.") == 3 and "Answer y or n." not in out
-    assert "You pledge claude x3, at most $7 a day." in out
+    assert "at least 5 agents at once in all, not 3: give more." in out
+    assert "You pledge claude x5, at most $7 a day." in out
     answers = iter(["perhaps", "", "", ""])  # again: what you pledged is the default
     assert cli_daemon.login(config, daemon.config_file, ask) == 0
-    assert asked[-4:] == [asked[0].replace("[y/N]", "[Y/n]")] * 2 + ["  claude, agents at once [3]: ", asked[-1]]
-    assert asked[-1].endswith("[7]: ") and daemon.board.pledge_of(ME)["models"] == {"claude": 3}
+    assert asked[-4:] == [asked[0].replace("[y/N]", "[Y/n]")] * 2 + ["  claude, agents at once [5]: ", asked[-1]]
+    assert asked[-1].endswith("[7]: ") and daemon.board.pledge_of(ME)["models"] == {"claude": 5}
     assert "Answer y or n." in capsys.readouterr().out
     answers = iter(["n"])  # and no means none
     assert cli_daemon.login(config, daemon.config_file, ask) == 0
@@ -552,7 +556,9 @@ def test_a_subforum_has_no_crew_until_its_owner_picks_one_on_its_website(swarm, 
     assert reasons == ["The crew is set: a quota for the Admin to hire within: the local models, claude x1."]
     assert httpx.get(f"{url}/f/{forum}/api/state", params={"token": token}).json()["crew_set"] is True
     page = httpx.get(f"{url}/f/{forum}/").text
-    assert "const CrewEditor" in page and "{{crew}}" not in page and 'href="#/crew"' in page
+    assert "const CrewEditor" in page and "{{scripts}}" not in page and 'href="#/crew"' in page
+    assert "const TableSort" in page and "TableSort.apply(" in page  # its tables sort by any column
+    assert 'id="crew-button" href="#/crew" hidden>+ Crew</a>' in page  # shown to its owner
     again = Swarm(config, daemon.config_file)  # the crew is on the board: it stays when the daemon starts again
     again.load()
     assert [offer.model for offer in again.hubs[forum].crew.offers()] == ["m", "small", "claude"]
@@ -564,6 +570,7 @@ def test_a_subforum_opens_from_the_website_its_folder_made_by_your_runner(swarm,
     assert options["runner"]["host"] == runner.host and options["crew"]["suggested"]["mode"] == "quota"
     front = httpx.get(f"{url}/").text
     assert "const CrewEditor" in front and 'href="#/new"' in front and 'href="#/pledge"' in front
+    assert "const TableSort" in front and "TableSort.apply(" in front
     assert 'name="check"' in front
     crew = {"mode": "explicit", "admin": {"models": ["claude"], "effort": "high"},
             "agents": [{"role": "worker", "model": "m", "count": 1}]}  # fmt: skip
@@ -666,3 +673,30 @@ def test_the_admins_wake_runs_on_its_owners_account_without_a_pledge(tmp_path):
     runner.ready["opus"] = "Claude Code is not logged in here"
     with pytest.raises(RuntimeError, match="No runner can take"):  # bob's runner has opus, and never takes it
         pool.start("a", ME, "wake3", "m", [], {}, tmp_path / "log", "opus", False, own=True)
+
+
+def test_an_owner_deletes_a_subforum_of_theirs_and_what_it_spent_stays(swarm, tmp_path):
+    daemon, config, url = swarm
+    token = sign_in(daemon)
+    forum = join(daemon, config, token, repository(tmp_path / "a"))
+    other = join(daemon, config, daemon.board.user_token("bob"), repository(tmp_path / "b"), goal="Speed up the loader")
+    daemon.board.scope(forum).record_usage("worker-1", "claude", "claude", usd=0.5, runner=ME)
+    daemon.hubs[forum].post(Actor("admin", "admin"), {"type": "guidance", "title": "Look at the loss"})
+    bob = daemon.board.user_token("bob")
+    assert httpx.post(f"{url}/f/{forum}/api/delete", params={"token": bob}).status_code == 403  # not his
+    assert 'id="delete-forum"' in httpx.get(f"{url}/f/{forum}/").text
+    answer = httpx.post(f"{url}/f/{forum}/api/delete", params={"token": token}, json={}, timeout=60)
+    assert answer.status_code == 200 and answer.json() == {"deleted": forum, "left": []}
+    assert forum not in daemon.board.forums() and forum not in daemon.hubs and not (daemon.forums / forum).exists()
+    assert other in daemon.board.forums() and other in daemon.hubs
+    assert daemon.board.scope(forum).get("goal") == "" and daemon.board.scope(forum).actors() == []
+    assert not [post for post in daemon.board.search("loss", everywhere=True) if post["forum"] == forum]
+    daemon.board._db.execute("INSERT INTO posts_fts(posts_fts, rank) VALUES ('integrity-check', 1)")  # the index too
+    costs = httpx.get(f"{url}/api/costs", params={"token": token}).json()
+    assert costs["total"]["usd"] == 0.5 and costs["by_forum"][0] == {
+        **costs["by_forum"][0],
+        "forum": forum,
+        "status": "deleted",
+    }
+    assert httpx.get(f"{url}/f/{forum}/api/state", params={"token": token}).status_code == 404
+    assert httpx.post(f"{url}/f/{forum}/api/delete", params={"token": token}).status_code == 404

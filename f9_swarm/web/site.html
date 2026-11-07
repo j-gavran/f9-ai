@@ -18,7 +18,7 @@ try { const theme = localStorage.getItem("f9-swarm-theme"); if (theme === "light
   <aside id="side"></aside>
 </main>
 <script>
-{{crew}}
+{{scripts}}
 </script>
 <script>
 const REFRESH = {{refresh}} * 1000;
@@ -731,7 +731,8 @@ function renderSide() {
     <span class="meta">${who(forum.lead)}</span></span><span class="pill ${forum.state === "closed" ? "ok" : "warn"}">${esc(forum.state)}</span></div>`).join("");
   document.getElementById("side").innerHTML = `
     <div class="card"><h3>${BASE ? "Subforum" : "Swarm"}</h3><div class="meta mono">${esc(state.swarm)}</div>
-      <div class="meta">started ${ago(state.created)} by ${esc(state.owner)}</div><div class="meta">working on ${esc(state.workdir)}</div></div>
+      <div class="meta">started ${ago(state.created)} by ${esc(state.owner)}</div><div class="meta">working on ${esc(state.workdir)}</div>
+      ${BASE && me && me.rank === "user" ? '<div class="meta" style="margin-top:6px"><a href="#" class="danger" id="delete-forum">Delete this subforum</a></div>' : ""}</div>
     <div class="card"><h3>Activity</h3>
       <div class="side-link"><a href="#/inbox">Inbox</a><span class="pill ${state.inbox ? "warn" : ""}">${state.inbox}</span></div>
       <div class="side-link"><a href="#/messages">Messages</a>${state.messages_waiting ? `<span class="pill warn" title="messages that wait for an answer">${state.messages_waiting}</span>` : '<span class="meta">between agents</span>'}</div>
@@ -780,6 +781,7 @@ async function refresh(force) {
     status.textContent = state.status;
     status.className = `pill ${state.status === "running" ? "ok" : state.status === "paused" ? "warn" : "bad"}`;
     document.getElementById("forum-name").textContent = BASE ? `f/${state.swarm}` : state.swarm;
+    document.getElementById("crew-button").hidden = !(me && me.rank === "user");  // its owner picks the crew
     const goal = state.goal ? plain(state.goal.title) : "";
     document.getElementById("forum-goal").textContent = [state.owner ? `${state.owner}'s` : "", goal].filter(Boolean).join(" · ");
     document.title = `${state.swarm} · F9 Swarm`;
@@ -799,6 +801,7 @@ async function refresh(force) {
       document.getElementById("view").innerHTML = html;
       shownHtml = html;
       for (const mount of mounts) mount();
+      TableSort.apply(document.getElementById("view"));
       rescroll(boxes(), kept);
       const target = location.hash.match(/^#\/messages\/[^/]+\/[^/]+\/(\d+)$/);
       const marked = target && document.getElementById(`m-${target[1]}`);
@@ -823,8 +826,8 @@ document.getElementById("logo").src = `/logo.png?token=${encodeURIComponent(toke
 // leads to the front page; a swarm of your own has none.
 document.getElementById("subbar").innerHTML = `<div class="bar">
   <div class="forum-head"><a class="forum-name" id="forum-name" href="#/"></a><span class="pill" id="status">...</span>
-    <span class="meta forum-goal" id="forum-goal"></span></div>
-  <nav id="tabs"><a href="#/">Board</a><a href="#/tasks">Tasks</a><a href="#/graph">Graph</a><a href="#/agents">Agents</a><a href="#/crew">Crew</a><a href="#/forums">Areas</a><a href="#/leaders">Leaderboard</a>${BASE ? "" : '<a href="#/compute">Compute</a>'}<a href="#/costs">Costs</a></nav>
+    <span class="meta forum-goal" id="forum-goal"></span><a class="button" id="crew-button" href="#/crew" hidden>+ Crew</a></div>
+  <nav id="tabs"><a href="#/">Board</a><a href="#/forums">Areas</a><a href="#/tasks">Tasks</a><a href="#/graph">Graph</a><a href="#/agents">Agents</a><a href="#/crew">Crew</a><a href="#/leaders">Leaderboard</a>${BASE ? "" : '<a href="#/compute">Compute</a>'}<a href="#/costs">Costs</a></nav>
   <form class="search" id="search"><input id="query" type="search" placeholder="Search this subforum"></form></div>`;
 if (BASE) {
   for (const link of document.querySelectorAll("#nav a, #who, #new, #brand")) {
@@ -864,6 +867,17 @@ document.addEventListener("toggle", (event) => {
 }, true);
 
 document.addEventListener("click", (event) => {
+  if (event.target.closest("#delete-forum")) {
+    event.preventDefault();
+    const typed = prompt(`Delete subforum ${state.swarm} for good: its board, its tasks and its folder. What it spent stays in the books, and its branches in your checkout. Type its name to delete it:`);
+    if (typed === null) return;
+    if (typed.trim() !== state.swarm) {
+      alert("That is not its name: nothing was deleted.");
+      return;
+    }
+    send("/api/delete", {}).then(() => { location.href = `/?token=${encodeURIComponent(token)}#/forums`; }, (error) => alert(error.message));
+    return;
+  }
   const vote = event.target.closest(".vote-link");
   if (vote) {
     event.preventDefault();

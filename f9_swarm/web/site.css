@@ -81,7 +81,9 @@ aside .card h3 { margin: 0 0 8px; font-size: 13px; }
 .flair { font-size: 11px; color: var(--muted); }
 table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
-th { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+th { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); cursor: pointer; user-select: none; }
+th:hover { color: var(--accent); }
+th[data-sort="1"]::after { content: " \25B2"; } th[data-sort="-1"]::after { content: " \25BC"; }
 .columns { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
 @media (max-width: 900px) { .columns { grid-template-columns: 1fr 1fr; } }
 .column h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 0 0 6px; }
@@ -107,6 +109,7 @@ th { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: v
 .md th { text-transform: none; letter-spacing: 0; font-size: 12px; }
 .md del { color: var(--muted); }
 .error { color: var(--bad); }
+a.danger { color: var(--bad); }
 .mention { font-weight: 650; background: var(--accent-soft); border-radius: 4px; padding: 0 3px; }
 .chip { display: inline-block; padding: 0 8px; border-radius: 999px; font-size: 11px; font-weight: 650; background: var(--faint);
   color: var(--muted); margin-left: 4px; white-space: nowrap; }
@@ -212,6 +215,7 @@ details.task .task-body { padding: 8px 12px 10px 33px; }
 .forum-head { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 100%; }
 .forum-head .forum-name { font-weight: 750; color: var(--text); white-space: nowrap; }
 .forum-head .forum-goal { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.forum-head .button { margin-left: auto; padding: 3px 12px; font-size: 13px; white-space: nowrap; }
 #tabs { display: flex; gap: 4px; flex-wrap: wrap; }
 #tabs a { padding: 4px 9px; border-radius: 999px; color: var(--muted); font-weight: 600; }
 #tabs a.on, #tabs a:hover { background: var(--card); color: var(--accent); text-decoration: none; box-shadow: 0 0 0 1px var(--line); }
