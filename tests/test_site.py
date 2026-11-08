@@ -197,8 +197,8 @@ def test_the_scribes_summary_is_markdown_closed_until_opened_on_the_board_and_it
     page = SITE.read_text()
     summary = page[page.index("function scribeSummary(thread)") :]
     summary = summary[: summary.index("\n}\n")]
-    assert "markdown(thread.summary)" in summary and 'kept(`summary:${thread.id}`)' in summary  # closed by default
-    assert "<summary class=\"label\">Summary by the scribe</summary>" in summary
+    assert "markdown(thread.summary)" in summary and "kept(`summary:${thread.id}`)" in summary  # closed by default
+    assert '<summary class="label">Summary by the scribe</summary>' in summary
     assert page.count("scribeSummary(") == 3 and "linkify(thread.summary)" not in page  # the board, the thread
     assert "linkify(root.summary)" not in page
 
