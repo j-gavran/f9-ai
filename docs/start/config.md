@@ -310,8 +310,9 @@ is one of two kinds:
   retires is hired again. The Admin neither grows the crew nor shrinks it.
 - **A quota:** the models the Admin may hire agents on, each with the most agents at once, and an effort for all
   of them or none, for the Admin to pick. `local` stands for every local chat model, without a limit: they cost
-  no money, and the slots of their servers bound the work. A model may come twice, each time at an effort of its
-  own.
+  no money, and the slots of their servers bound the work. `all` stands for every model an agent runs on, the
+  Claude and CERN models too, as far as the users pledge them. A model may come twice, each time at an effort of
+  its own.
 
 Both name the Admin's Claude models, cheapest first, whose last takes the high-stakes wakes, a challenged
 conclusion and the final report; and their effort, or each model's own. Without them, only a manual Admin
@@ -335,7 +336,7 @@ models:                       # what the Admin may hire agents on
 |---|---|---|
 | `admin.models` | none | the Admin's Claude models, cheapest first |
 | `admin.effort` | `null` | their reasoning effort; `null` takes each model's own |
-| `models` | `[]` | `local`, the name of a model, or an entry of the keys below |
+| `models` | `[]` | `local`, `all`, the name of a model, or an entry of the keys below |
 | `model` | required | a model of `models` in config.yaml, not an embedding one |
 | `effort` | `null` | the effort of every agent on it; `null` lets the Admin pick one, else the model's own |
 | `agents` | `null` | the most agents on it at once; `null` for no limit |

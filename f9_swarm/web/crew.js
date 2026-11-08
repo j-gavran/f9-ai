@@ -5,6 +5,8 @@
 const CrewEditor = (() => {
   const h = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
   const BACKENDS = [["local", "GPU pcs"], ["claude", "Claude"], ["cern", "CERN AI Gateway"]];
+  const GROUPS = ["local", "all"];  // in a quota: every model of the GPU pcs, or every model of the swarm
+  const ROOM = {local: "their slots", all: "their slots and pledges"};  // what bounds the agents on them
 
   const opened = new Set();  // the agents' rows whose info is open: still open as the page draws the editor again
   const modelOf = (options, name) => options.models.find((item) => item.name === name);
@@ -19,6 +21,7 @@ const CrewEditor = (() => {
       const pcs = new Set(local.flatMap((found) => found.hosts));
       return local.length ? `every model of the ${pcs.size} GPU pcs, pledged by ${local[0].users.join(", ")}` : "";
     }
+    if (name === "all") return "every model of the swarm: those of the GPU pcs, and every Claude and CERN model, as far as the users pledge them";
     const found = options.supply[name];
     if (!found) return "";
     if (found.backend === "local") {
@@ -36,7 +39,8 @@ const CrewEditor = (() => {
       if (local && backend === "local") items = `<option value="local"${selected === "local" ? " selected" : ""}>local: every model of the GPU pcs</option>${items}`;
       return items ? `<optgroup label="${title}">${items}</optgroup>` : "";
     }).join("");
-    return `<select data-field="model" aria-label="Model"${disabled}>${groups}</select>`;
+    const all = local ? `<option value="all"${selected === "all" ? " selected" : ""}>all: every model of the swarm</option>` : "";
+    return `<select data-field="model" aria-label="Model"${disabled}>${all}${groups}</select>`;
   }
 
   function effortSelect(options, name, selected, blank, disabled) {
@@ -80,12 +84,12 @@ const CrewEditor = (() => {
   }
 
   function quotaRow(options, entry, index, disabled) {
-    const local = entry.model === "local";
+    const local = GROUPS.includes(entry.model);  // every model of the GPU pcs, or of the swarm: no cap of their own
     const effort = local ? `<select disabled aria-label="Effort"><option>each model's own</option></select>`
       : effortSelect(options, entry.model, entry.effort, "the Admin picks", disabled);
     return `<div class="crew-row quota" data-kind="models" data-index="${index}">
       ${modelSelect(options, entry.model, null, true, disabled)}
-      <input data-field="agents" type="number" min="1" max="100" placeholder="${local ? "their slots" : "no cap"}" value="${local ? "" : h(entry.agents ?? "")}" aria-label="At most"${local ? " disabled" : disabled}>
+      <input data-field="agents" type="number" min="1" max="100" placeholder="${ROOM[entry.model] || "no cap"}" value="${local ? "" : h(entry.agents ?? "")}" aria-label="At most"${local ? " disabled" : disabled}>
       ${effort}
       ${drop(index, disabled)}
       <div class="hint">${h(supply(options, entry.model))}</div>
@@ -145,7 +149,7 @@ const CrewEditor = (() => {
         const agents = state.agents.map((agent) => ({role: agent.role, model: agent.model, effort: agent.effort || null, count: Number(agent.count) || 1}));
         return {mode: "explicit", admin, agents, models: []};
       }
-      const models = state.models.map((entry) => (entry.model === "local" ? "local"
+      const models = state.models.map((entry) => (GROUPS.includes(entry.model) ? entry.model
         : {model: entry.model, ...(entry.agents ? {agents: Number(entry.agents)} : {}), ...(entry.effort ? {effort: entry.effort} : {})}));
       return {mode: "quota", admin, agents: [], models};
     }
@@ -189,7 +193,7 @@ const CrewEditor = (() => {
       }
       if (field === "model" || field === "role") {
         item.effort = null;  // another model takes other efforts
-        if (field === "model" && item.model === "local") delete item.agents;
+        if (field === "model" && GROUPS.includes(item.model)) delete item.agents;
         render();
       }
       changed();
