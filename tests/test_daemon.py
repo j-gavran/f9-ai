@@ -346,6 +346,13 @@ def test_a_runner_embeds_for_the_daemon_which_keeps_the_vectors_of_its_board(swa
         assert daemon.embed_round("fake") == 3.0
         assert board.vector_of("post", post) == fake_meaning("The loss is NaN\n\n")
         assert board.vector_of("task", task) == fake_meaning("Fix the loader\n\n")
+        embedded: list[str] = []
+        embed = daemon.pool.embed
+        monkeypatch.setattr(daemon.pool, "embed", lambda texts, query=False: embedded.extend(texts) or embed(texts))
+        assert daemon.embed_round("fake") == 3.0 and embedded == []  # nothing new
+        assert daemon.embed_round("renamed") == 3.0  # another model in the config: everything again
+        assert embedded == ["The loss is NaN\n\n", "Fix the loader\n\n"]
+        assert board.vector_of("post", post) == fake_meaning("The loss is NaN\n\n")
         monkeypatch.setattr(daemon.pool, "embed", lambda texts, query=False: None)
         board.post("worker-1", "finding", "Another")
         assert daemon.embed_round("fake") == 60.0  # no runner embeds now: it waits longer

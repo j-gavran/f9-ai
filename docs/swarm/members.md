@@ -278,11 +278,13 @@ may do, as in [Reputation](reputation.md#who-acts-on-it).
 ## The board by meaning
 
 The board keeps a vector of every post and task: what its text means, as 1024 numbers from an embedding model,
-Qwen3-Embedding-0.6B (`qwen3-embedding-0.6b`), which the GPUs of pc10 and pc11 serve alone. The vectors live in the board's
-own SQLite file, in tables of [sqlite-vec](https://github.com/asg017/sqlite-vec), next to the posts: no database
-of their own. The daemon has a runner that reaches the GPU pcs embed the new posts and tasks within seconds, the
-newest first, as it has a runner run the hub's checks; the runner sends the vectors back at once, and starts the
-model's server when none answers. Without the model, or a runner, the board works on by words alone.
+Qwen3-Embedding-0.6B (`qwen3-embedding-0.6b`), which the GPUs of pc10 and pc11 serve alone. The vectors live in
+the board's own SQLite file, in tables of [sqlite-vec](https://github.com/asg017/sqlite-vec), next to the posts:
+no database of their own. The daemon has a runner that reaches the GPU pcs embed the new posts and tasks within
+seconds, the newest first, as it has a runner run the hub's checks; the runner sends the vectors back at once, and
+starts the model's server when none answers. Without the model, or a runner, the board works on by words alone.
+Another embedding model in the config, or the same one by another name, has the board embed everything anew: no
+search compares the vectors of two models.
 
 - **Search.** `board_search` finds the posts closest in meaning to what it is asked, a question as well as words,
   and those with its words, which count for more when they are also close: a post that says "NaN from log(0) in
