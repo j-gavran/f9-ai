@@ -10,10 +10,10 @@ another. The context of each is as long as the GPU holds next to it.
 
 | Name | Model | Build | Pcs, its first choice first | Role in the swarm |
 |---|---|---|---|---|
-| `qwen-27b` | Qwen3.8-27B | Unsloth UD-Q4_K_XL, 17.9 GB | pc12, pc13, pc14, pc16, pc17, pc18 | the default: workers, reviewers, staff |
-| `gemma-31b` | Gemma 4 31B | Unsloth QAT UD-Q4_K_XL, 17.3 GB | pc17, pc16, pc18, pc14, pc13, pc12 | for crews that pick it |
-| `gemma-26b` | Gemma 4 26B-A4B | Google QAT Q4_0, 14.4 GB | pc16, pc18, pc14, pc17, pc13, pc12 | for crews that pick it, the fastest |
-| `nanbeige-33b` | Nanbeige4.3-33B | bartowski IQ4_XS, 18.6 GB | pc18, pc17, pc14, pc16, pc13, pc12 | for crews that pick it |
+| `qwen3.8-27b` | Qwen3.8-27B | Unsloth UD-Q4_K_XL, 17.9 GB | pc12, pc13, pc14, pc16, pc17, pc18 | the default: workers, reviewers, staff |
+| `gemma-4-31b` | Gemma 4 31B | Unsloth QAT UD-Q4_K_XL, 17.3 GB | pc17, pc16, pc18, pc14, pc13, pc12 | for crews that pick it |
+| `gemma-4-26b-a4b` | Gemma 4 26B-A4B | Google QAT Q4_0, 14.4 GB | pc16, pc18, pc14, pc17, pc13, pc12 | for crews that pick it, the fastest |
+| `nanbeige4.3-33b` | Nanbeige4.3-33B | bartowski IQ4_XS, 18.6 GB | pc18, pc17, pc14, pc16, pc13, pc12 | for crews that pick it |
 | `glm-4.7-flash` | GLM-4.7-Flash | Unsloth UD-Q4_K_XL, 17.5 GB | pc14, pc13, pc18, pc16, pc17, pc12 | for crews that pick it: fast, long contexts |
 | `nemotron-3.5-bolt-74b-a9b` | Nemotron-3.5-Bolt-74B-A9B | NVIDIA's 24 GB build, IQ2_XXS experts, 22.0 GB | pc13, pc14, pc16, pc17, pc18, pc12 | for crews that pick it |
 | `glm-5.3-flash-maya-xs` | GLM-5.3-Flash, 321B with 18B active | Maya-XS, 73.4 GB, in [Project Maya](maya.md) on the GPU and the RAM | pc12 | for crews that pick it: the largest |
@@ -43,10 +43,10 @@ Measured on the GPUs of the pcs, RTX 4090s unless noted, with 400-token answers.
 
 | Model | Context of an agent | GPU memory | Speed |
 |---|---|---|---|
-| `qwen-27b` | 160k, shared by two slots | 24.0 GB | 46 tok/s alone, 42 each and 82 in all with two at once; 32 at 140k of context |
-| `gemma-31b` | 64k, one slot | 21.4 GB | 43 tok/s |
-| `gemma-26b` | 256k, one slot | 18.8 GB | 175 tok/s |
-| `nanbeige-33b` | 54k, one slot | 23.9 GB | 45 tok/s, 28 at 48k of context |
+| `qwen3.8-27b` | 160k, shared by two slots | 24.0 GB | 46 tok/s alone, 42 each and 82 in all with two at once; 32 at 140k of context |
+| `gemma-4-31b` | 64k, one slot | 21.4 GB | 43 tok/s |
+| `gemma-4-26b-a4b` | 256k, one slot | 18.8 GB | 175 tok/s |
+| `nanbeige4.3-33b` | 54k, one slot | 23.9 GB | 45 tok/s, 28 at 48k of context |
 | `glm-4.7-flash` | 198k, shared by two slots | 23.3 GB | 180 tok/s |
 | `nemotron-3.5-bolt-74b-a9b` | 256k, one slot | 22.7 GB | 116 tok/s |
 | `glm-5.3-flash-maya-xs` | 128k, one slot | 23.7 GB, and 45.7 GB of RAM | 34 tok/s |
@@ -54,23 +54,22 @@ Measured on the GPUs of the pcs, RTX 4090s unless noted, with 400-token answers.
 | `qwen3-embedding-0.6b` (2060) | four slots of 8192, batches as large | 5.3 GB | four whole posts of 3,200 tokens in 1.5 s, a search in 6 ms |
 
 - Each context is the longest a clean GPU holds with room to load. A GPU with less free, such as pc13 next to
-  another user's small job or pc11 with its desktop, gets one of the model's `fallbacks` instead: qwen-27b
-  128k or 96k, nanbeige-33b 48k or 40k. A server starts with the largest context the free memory
+  another user's small job or pc11 with its desktop, gets one of the model's `fallbacks` instead: qwen3.8-27b
+  128k or 96k, nanbeige4.3-33b 48k or 40k. A server starts with the largest context the free memory
   holds, and tries the next when it runs out of memory while loading; agents read the context from their
   server. Qwen3.8-27B at 160k read a 140k-token prompt in 79 s, its memory unchanged, and recalled a fact from
   its first line; Nanbeige4.3-33B did the same with 48k in 27 s.
-- **One slot** on the servers of gemma-31b, gemma-26b, nanbeige-33b and nemotron-3.5-bolt-74b-a9b: an agent gets the whole
-  context, and a
-  second agent's request waits for the first's.
-- **Two slots** on the qwen and GLM servers, each with half of the context (`--parallel 2`): 80k on qwen-27b,
-  99k on glm-4.7-flash. On qwen-27b, two agents generate at once at 42 tok/s each, 82 in all,
+- **One slot** on the servers of gemma-4-31b, gemma-4-26b-a4b, nanbeige4.3-33b and nemotron-3.5-bolt-74b-a9b: an
+  agent gets the whole context, and a second agent's request waits for the first's.
+- **Two slots** on the qwen and GLM servers, each with half of the context (`--parallel 2`): 80k on qwen3.8-27b,
+  99k on glm-4.7-flash. On qwen3.8-27b, two agents generate at once at 42 tok/s each, 82 in all,
   against 46 for one alone, and each slot keeps its own agent's transcript cached, so two agents taking
   turns read nothing again. A prompt is read at about 2,200 tokens a second, one or two at once.
   The slots used to share one pool (`--kv-unified`), so that one agent could use all of it while the other's
   context was small. But when two long agents did not fit together, llama.cpp failed every request in progress
   with "Context size has been exceeded" and dropped both caches: in one swarm, 13 tasks lost their agent that
   way. With fixed slots an agent hands its work off at 85% of its own slot instead; in the swarms so far, 7% of
-  the tasks of qwen-27b grew past 80k.
+  the tasks of qwen3.8-27b grew past 80k.
 - Every server keeps up to 16 GiB of prompt caches in RAM (`--cache-ram 16384`): when an agent's turn
   comes after another agent's, and its slot served the other one, its transcript comes back from RAM instead
   of being read again. With one slot and the default, 8 GiB, a swarm with more agents than slots read a third

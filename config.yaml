@@ -27,7 +27,7 @@ ssh:
 # `vram_mib` is the GPU memory its server needs free to start, so two small servers can share a GPU; 0 means the
 # server needs the GPU to itself. `fallbacks` are smaller contexts, each with the memory it needs: a server starts
 # with the largest the free memory holds, and its supervisor tries the next when it runs out of memory loading.
-# The 24 GB pcs serve qwen-27b, gemma-31b, gemma-26b, nanbeige-33b, glm-4.7-flash and
+# The 24 GB pcs serve qwen3.8-27b, gemma-4-31b, gemma-4-26b-a4b, nanbeige4.3-33b, glm-4.7-flash and
 # nemotron-3.5-bolt-74b-a9b, and pc12 the two glm-5.3-flash of Project Maya too, one at a time, as each takes most
 # of a GPU:
 # a pc serves the model a run asks for, and another once that server has stopped, idle for `idle_timeout`. Each
@@ -40,7 +40,7 @@ ssh:
 # Every model sets its `effort`, its reasoning effort, explicitly: null where it has none. The
 # effort the crew file fixes, or the Admin hires an agent at, wins over it, and `run --effort` over both.
 models:
-  qwen-27b:
+  qwen3.8-27b:
     family: qwen
     file: /ceph/grid/home/atlas/jang/local_llm/unsloth/Qwen3.8-27B-GGUF/Qwen3.8-27B-UD-Q4_K_XL.gguf
     port: 8080               # pc12 may serve it on 8080 from a server started by hand, with one slot
@@ -62,7 +62,7 @@ models:
     template_kwargs: {reasoning_effort: "{effort}"}
     effort: medium           # its reasoning effort, unless the agent or `run --effort` sets another: low,
                              # medium or high. medium is much faster than high for routine tasks
-  gemma-31b:
+  gemma-4-31b:
     family: gemma
     file: /ceph/grid/home/atlas/jang/local_llm/unsloth/gemma-4-31B-it-qat-GGUF/gemma-4-31B-it-qat-UD-Q4_K_XL.gguf
     port: 8081
@@ -76,20 +76,20 @@ models:
     template_kwargs: {enable_thinking: true}
     effort: null             # Gemma's chat template has no effort levels: it only thinks or not, and
                              # template_kwargs turns thinking on
-  gemma-26b:
+  gemma-4-26b-a4b:
     family: gemma
     file: /ceph/grid/home/atlas/jang/local_llm/google/gemma-4-26B-A4B-it-qat-q4_0-gguf/gemma-4-26B_q4_0-it.gguf
     port: 8082
     hosts: [pc16, pc18, pc14, pc17, pc13, pc12]
     vram_mib: 19500            # measured 18.8 GB with 256k of context, 175 tok/s
-    # A mixture of experts with 4B parameters active, so the fastest; one slot, as for gemma-31b.
+    # A mixture of experts with 4B parameters active, so the fastest; one slot, as for gemma-4-31b.
     args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
            --jinja, -ngl, "99", -c, "262144", --parallel, "1", --cache-ram, "16384", -ub, "1024",
            --cache-type-k, q8_0, --cache-type-v, q8_0,
            --temp, "1.0", --top-p, "0.95", --top-k, "64", --min-p, "0.0"]
     template_kwargs: {enable_thinking: true}
-    effort: null             # as gemma-31b's
-  nanbeige-33b:
+    effort: null             # as gemma-4-31b's
+  nanbeige4.3-33b:
     family: nanbeige
     file: /ceph/grid/home/atlas/jang/local_llm/bartowski/Nanbeige_Nanbeige4.3-33B-GGUF/Nanbeige_Nanbeige4.3-33B-IQ4_XS.gguf
     port: 8084
@@ -118,7 +118,7 @@ models:
       - {context: 98304, vram_mib: 20700}
     # A mixture of 64 experts, 4 of them and a shared one active per token: 3.6B parameters of its 30B, so it is
     # fast. Its attention caches one compressed latent per layer (MLA), about 30 KB per token at 8 bits, so its
-    # whole context fits next to its 17.5 GB of weights: two slots of 99k, as for qwen-27b. The sampling
+    # whole context fits next to its 17.5 GB of weights: two slots of 99k, as for qwen3.8-27b. The sampling
     # is Unsloth's for tool calls; the chat template keeps its thinking across turns (clear_thinking: false).
     args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
            --jinja, -ngl, "99", -c, "202752", --parallel, "2", --cache-ram, "16384", -ub, "1024",
@@ -189,7 +189,7 @@ models:
            --embedding, --pooling, last, -ngl, "99", -c, "32768", --parallel, "4",
            -ub, "8192", -b, "8192"]
     effort: null               # an embedding model does not reason
-  haiku:
+  claude-haiku-5.5:
     backend: claude
     family: claude-haiku     # a model of its own
     id: claude-haiku-5-5
@@ -197,7 +197,7 @@ models:
     input_usd: 0.10          # for prompts up to 100K tokens, 0.50 beyond
     output_usd: 0.50
     cache_read_usd: 0.01
-  sonnet:
+  claude-sonnet-5.5:
     backend: claude
     family: claude-sonnet    # a model of its own
     id: claude-sonnet-5-5
@@ -205,7 +205,7 @@ models:
     input_usd: 2.0
     output_usd: 10.0
     cache_read_usd: 0.20
-  opus:
+  claude-opus-5.5:
     backend: claude
     family: claude-opus      # a model of its own
     id: claude-opus-5-5
@@ -213,7 +213,7 @@ models:
     input_usd: 4.0
     output_usd: 20.0
     cache_read_usd: 0.20
-  fable:
+  claude-fable-5.1:
     backend: claude
     family: claude-fable     # a model of its own
     id: claude-fable-5-1
@@ -237,7 +237,7 @@ models:
     request: {reasoning_effort: "{effort}"}
   cern-qwen3.8-27b:
     backend: cern
-    family: qwen             # the model of qwen-27b, at full precision
+    family: qwen             # the model of qwen3.8-27b, at full precision
     id: qwen3.8-27b-fp16
     context: 98304
     max_tokens: 32768
@@ -277,7 +277,7 @@ hosts:
 
 # The defaults of `f9-swarm run`, and the settings of every request of an agent to a local model.
 agent:
-  models: [qwen-27b]         # tried without --model, the first with a free slot; Claude ones cost money
+  models: [qwen3.8-27b]      # tried without --model, the first with a free slot; Claude ones cost money
   mode: read                 # none, read, write or full
   max_turns: 40              # model turns per run
   max_tokens: 32768          # output tokens per model turn

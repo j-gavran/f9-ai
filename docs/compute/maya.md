@@ -67,7 +67,7 @@ download.
 
     - `g++-12` for all of it: CUDA 13.4 needs it for the CUDA code, and objects of the system's g++ 16 then fail to
       link against g++-12's standard library (`undefined reference to ... _M_replace_cold`).
-    - Port 8090: 8080 is qwen-27b's. The DFlash2 drafter is left out: its license is non-commercial.
+    - Port 8090: 8080 is qwen3.8-27b's. The DFlash2 drafter is left out: its license is non-commercial.
     - Maya starts at the end; stop it with ++ctrl+c++.
 
 2. Put Maya's folder on ceph, and the model where it stays on pc12, then point Maya's paths at both:

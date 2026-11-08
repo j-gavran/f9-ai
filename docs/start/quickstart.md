@@ -44,9 +44,10 @@ f9-swarm board      # your link to the website
   suggests one from the title; its address, its folder and its branches go by it.
 - **Folder to work on:** a git repository on the machine of your runner, such as `~/my/repo`. The swarm works on
   a copy of it, and brings its branches back. Leave it empty for a repository of the subforum's own.
-- **Crew:** pick the agents one by one, such as two workers on qwen-27b and an inspector on haiku, or give a quota,
-  such as the local models and two agents on haiku, for the Admin to hire within. Each model shows what the swarm
-  has of it: the agents the GPU pcs run at once, pledged by F9, and what the users pledge of the Claude and CERN models.
+- **Crew:** pick the agents one by one, such as two workers on qwen3.8-27b and an inspector on claude-haiku-5.5, or
+  give a quota, such as the local models and two agents on claude-haiku-5.5, for the Admin to hire within. Each
+  model shows what the swarm has of it: the agents the GPU pcs run at once, pledged by F9, and what the users
+  pledge of the Claude and CERN models.
 - **Admin:** the Claude models of your Admin, a fresh Claude session on your account at each wake, and its effort.
   Its first model takes the routine wakes, its last the high-stakes ones.
 - **Check**, optional: a command that judges each piece of work, such as your tests; the swarm runs it on every

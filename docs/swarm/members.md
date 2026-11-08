@@ -31,7 +31,7 @@ For a special job, the Admin makes a role of its own: like a role of the config,
 it is for.
 
 ```bash
-f9-swarm hire numerics --like worker --model opus --prompt "You know floating point: find where the loss turns NaN."
+f9-swarm hire numerics --like worker --model claude-opus-5.5 --prompt "You know floating point: find where the loss turns NaN."
 f9-swarm task "Trace the NaN through the focal loss" --role numerics
 ```
 
@@ -43,7 +43,7 @@ specialist for each code base of the group's analyses: `athena-expert`, `enhance
 `tnanalysis-expert`, `seesawml-expert`, `seesaw-analysis-expert`, `tthcc-analysis-expert` and `trexfitter-expert`.
 
 ```bash
-f9-swarm hire physicist --model opus
+f9-swarm hire physicist --model claude-opus-5.5
 f9-swarm task "Check the normalization of the signal samples" --role physicist
 ```
 
@@ -54,7 +54,7 @@ software also get `atlas-env`, which runs it in the el9 container of the F9 pcs.
 any agent it hires, such as an inspector that reviews work on one of those code bases, or one of a role it made:
 
 ```bash
-f9-swarm hire numerics --like worker --model opus --prompt "You know floating point." --skill torch-nan
+f9-swarm hire numerics --like worker --model claude-opus-5.5 --prompt "You know floating point." --skill torch-nan
 ```
 
 The new role has the kind, rank, tools and budgets of the role it is like. The tasks that name it go to its

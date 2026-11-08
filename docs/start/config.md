@@ -141,7 +141,7 @@ With none, a local model runs at its template's default and a Claude model at Cl
 ```yaml
 # config.yaml
 models:
-  haiku: {backend: claude, family: claude-haiku, id: claude-haiku-5-5, effort: low}  # low, unless the crew says
+  claude-haiku-5.5: {backend: claude, family: claude-haiku, id: claude-haiku-5-5, effort: low}  # low, unless the crew says
 ```
 
 ## `hosts`
@@ -324,12 +324,12 @@ until you pick one on its website:
 
 ```yaml
 admin:
-  models: [opus, fable]       # the Admin; its last model takes the high-stakes wakes
+  models: [claude-opus-5.5, claude-fable-5.1]       # the Admin; its last model takes the high-stakes wakes
   effort: null                # each model's own
 models:                       # what the Admin may hire agents on
   - local                     # every local chat model of config.yaml
-  - {model: haiku, effort: high, agents: 1}
-  - {model: opus, effort: high, agents: 1}
+  - {model: claude-haiku-5.5, effort: high, agents: 1}
+  - {model: claude-opus-5.5, effort: high, agents: 1}
 ```
 
 | Key | Default | Meaning |

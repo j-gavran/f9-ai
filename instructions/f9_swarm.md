@@ -23,7 +23,7 @@ your call, easy or hard: a task that fails costs only time, and you check every 
 ```bash
 f9-swarm hosts                                        # the pcs, their models, and which are free
 f9-swarm run -m full -C /path/to/repo --json "task"   # on a local model
-f9-swarm run --model haiku -m full -C /path/to/repo --json "task"   # on a Claude model
+f9-swarm run --model claude-haiku-5.5 -m full -C /path/to/repo --json "task"   # on a Claude model
 ```
 
 - **The task.** The model sees only the task text and the files it reads. Name the files, say what done means
@@ -60,8 +60,8 @@ f9-swarm start -C /path/to/dir "the goal"    # prints the links of the front pag
                                   # --check-before CMD: runs the tests a piece of work changes ({tests}) on the
                                   #   code before it: work whose tests pass there goes back, as a fix must fail first
 f9-swarm agents                   # roles, specialists, skills, the models with their slots, and your crew
-f9-swarm hire worker --model qwen-27b -n 4 --effort medium   # hire the crew for the goal
-f9-swarm hire physicist --model opus          # a specialist, by its name, on one of its models
+f9-swarm hire worker --model qwen3.8-27b -n 4 --effort medium   # hire the crew for the goal
+f9-swarm hire physicist --model claude-opus-5.5          # a specialist, by its name, on one of its models
 f9-swarm wait                     # in the background: returns when something new waits, each item once
 f9-swarm brief                    # the state, what changed and what waits, with post and item ids
 f9-swarm checks                   # the hub's checks of the work that waits; --command CMD sets the check
