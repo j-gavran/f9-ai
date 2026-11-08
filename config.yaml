@@ -317,6 +317,9 @@ claude:
   run_usd: 1.0               # the most one run of Claude Code may spend: `f9-swarm run` or an Admin wake;
                              # Claude Code stops it there. A task may spend what its token budget needs at the
                              # model's prices, at least this. A swarm's total is swarm.budget_usd
+  web_domains: ["*"]         # the sites Claude agents' WebFetch may read: ["*"] every one; or a list such as
+                             # [arxiv.org, "*.cern.ch"], only those, which the sandbox then opens to Bash too; []
+                             # none. WebSearch comes with it, in every mode but none
 
 # The CERN AI Gateway, https://aigw.cern.ch: the models CERN serves, free with an API key of yours, which agents
 # run on as they do on local models; name them in the crew file to hire agents on them. Outside CERN's network
@@ -348,6 +351,9 @@ daemon:
 swarm:
   dir: /tmp/f9-swarm-{user}/swarms   # a swarm of your own: local disk, not AFS, for its board, logs and tokens
   skip_hosts: []             # pcs the swarm leaves alone
+  knowledge_dir: /ceph/grid/home/atlas/jang/local_llm/knowledge_base  # the knowledge base: papers with their TeX,
+                             # web pages, PDFs and notes, with their summaries. Every user reads it; the daemon
+                             # writes it, for the agents whose skills keep it; its index is beside the board
   max_hours: 24              # a subforum closes after this long; open another to go on
   budget_usd: 0              # the default cap of a subforum's Claude spend, 0 for none; `start --budget-usd` sets one
   budget_gpu_hours: 0        # the default cap of a subforum's GPU time, 0 for none; `start --gpu-hours` sets one

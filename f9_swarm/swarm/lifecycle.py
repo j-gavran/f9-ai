@@ -33,6 +33,7 @@ class SwarmConfig:
     dir: str = "/tmp/f9-swarm-{user}/swarms"  # noqa: S108  local disk: each swarm's database, logs and tokens
     skip_hosts: list[str] = field(default_factory=list)  # hosts a swarm leaves alone
     read_dirs: list[str] = field(default_factory=list)  # what Claude agents may read besides the working directory
+    knowledge_dir: str = ""  # the knowledge base, which every user reads and the daemon writes; empty: none
     max_hours: float = 8.0  # a swarm stops after this long, below the lifetime of a Kerberos ticket
     budget_usd: float = 0.0  # the default cap of a subforum's Claude spend: 0 for none
     budget_gpu_hours: float = 0.0  # the default cap of a subforum's GPU time: 0 for none
@@ -85,6 +86,7 @@ class SwarmConfig:
         if not isinstance(self.read_dirs, list):
             raise ValueError(f"swarm.read_dirs must be a list of directories, got {self.read_dirs!r}.")
         self.read_dirs = [str(Path(path).expanduser()) for path in self.read_dirs]
+        self.knowledge_dir = str(Path(str(self.knowledge_dir)).expanduser()) if self.knowledge_dir else ""
         self.stall_minutes = float(self.stall_minutes)
         self.attempts = int(self.attempts)
         self.max_runs = int(self.max_runs)

@@ -1598,7 +1598,10 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
             if worker is None or not worker["spec"]:
                 return task
             role_kinds = hub.crew.spec_of(task["assignee"]).kinds  # which may give its agent more tools
-            return {**task, "budget": hub.crew.budget(task["assignee"], task["kind"]), "role_kinds": role_kinds}
+            return {
+                **task, "budget": hub.crew.budget(task["assignee"], task["kind"]), "role_kinds": role_kinds,
+                "skill_tools": hub.crew.skill_tools(task["assignee"]),
+            }  # fmt: skip
         if parts == ["me"]:
             return board.actor(actor.name) or {}
         if len(parts) == 2 and parts[0] == "runs":

@@ -1,0 +1,182 @@
+import struct
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from test_daemon import ME, join, repository, sign_in, swarm  # noqa: F401  the fixture
+from test_knowledge import API, FORUM, MAIN, SOURCE, Fake, feed, tar
+
+from f9_swarm.agents.tools import ToolsConfig
+from f9_swarm.cli import daemon as cli_daemon
+from f9_swarm.cli import main as cli
+from f9_swarm.config import load_config
+from f9_swarm.swarm import knowledge as knowledge_module
+from f9_swarm.swarm import member
+from f9_swarm.swarm.knowledge import Knowledge, Page
+from f9_swarm.swarm.roles import Skill
+from f9_swarm.swarm.tools import SKILL_SPECS, SwarmTools, board_tools
+
+RESEARCH = Skill(
+    "research", "Keep the knowledge base.", "Search it first.", tools=["arxiv_search", "knowledge_add",
+                                                                         "knowledge_summarize", "knowledge_remove"],
+)  # fmt: skip
+
+
+@pytest.fixture
+def web():
+    return Fake(
+        {
+            f"{API}?id_list=2401.00001": feed(("2401.00001v1", "Charm at the LHC", "We measure the charm coupling.")),
+            SOURCE.format(id="2401.00001"): tar({"main.tex": MAIN}),
+            f"{API}?search_query=ti%3Acharm&start=0&max_results=10&sortBy=relevance": feed(
+                ("2401.00001v1", "Charm at the LHC", "x"), ("2501.00009v1", "More charm", "y")
+            ),
+            "https://root-forum.cern.ch/t/slow-draw/123": Page(
+                "https://root-forum.cern.ch/t/slow-draw/123", "text/html", FORUM
+            ),
+        }
+    )
+
+
+@pytest.fixture
+def base(swarm, tmp_path, web, monkeypatch):  # noqa: F811  the fixture of test_daemon
+    """Return the running daemon of `swarm` with a knowledge base, and its URL."""
+    daemon, config, url = swarm
+    monkeypatch.setattr(knowledge_module, "ARXIV_GAP", 0.0)
+    daemon.knowledge = Knowledge(tmp_path / "knowledge_base", tmp_path / "knowledge.db", web)
+    yield daemon, config, url
+    daemon.knowledge.close()
+
+
+def call(url, token, method, path, json=None, **params):
+    answer = httpx.request(method, f"{url}{path}", params={"token": token, **params}, json=json, timeout=30)
+    return answer.status_code, answer.json()
+
+
+def test_a_user_keeps_and_reads_the_knowledge_base_through_the_daemon(base):
+    daemon, _, url = base
+    token = sign_in(daemon)
+    status, found = call(url, token, "POST", "/api/knowledge/documents", {"source": "arXiv:2401.00001"})
+    assert status == 200 and found["id"] == "arxiv-2401.00001" and found["added_by"] == ME
+    status, page = call(
+        url, token, "POST", "/api/knowledge/documents", {"source": "https://root-forum.cern.ch/t/slow-draw/123"}
+    )
+    assert status == 200 and page["kind"] == "web"
+    assert [row["id"] for row in call(url, token, "GET", "/api/knowledge/documents")[1]] == [page["id"], found["id"]]
+    status, hits = call(url, token, "GET", "/api/knowledge/search", q="TTree slow")
+    assert status == 200 and hits[0]["id"] == page["id"]  # by words: no runner embeds the query here
+    status, graph = call(url, token, "GET", "/api/knowledge/graph")
+    assert status == 200 and {node["id"] for node in graph["nodes"]} == {found["id"], page["id"]}
+    status, text = call(url, token, "GET", f"/api/knowledge/documents/{found['id']}/file", file="source/main.tex")
+    assert status == 200 and text.startswith("\\documentclass{article}")
+    status, papers = call(url, token, "GET", "/api/knowledge/arxiv", q="ti:charm")
+    assert status == 200 and [paper["in_base"] for paper in papers] == [True, False]
+    status, error = call(url, token, "GET", "/api/knowledge/documents/arxiv-9999.99999")
+    assert status == 400 and "no document" in error["error"]
+    assert call(url, "not-a-token", "GET", "/api/knowledge/documents")[0] == 403
+
+
+def test_agents_read_it_and_keep_it_only_with_a_skill_that_gives_them_the_tools(base, tmp_path):
+    daemon, config, url = base
+    token = sign_in(daemon)
+    forum = join(daemon, config, token, repository(tmp_path / "proj"))
+    hub = daemon.hubs[forum]
+    hub.crew.config.skills["research"] = RESEARCH
+    hub.crew.hire("admin", "worker", "claude")
+    [researcher] = hub.crew.hire("admin", "worker", "claude", skills=["research"])
+    reader = hub.board.token("worker-1")
+    keeper = hub.board.token(researcher)
+    assert call(url, reader, "GET", "/api/knowledge/search", q="charm")[0] == 200  # every agent reads
+    status, error = call(url, reader, "POST", "/api/knowledge/documents", {"source": "2401.00001"})
+    assert status == 403 and error["error"] == "worker-1 has no skill that gives knowledge_add, such as research."
+    status, found = call(url, keeper, "POST", "/api/knowledge/documents", {"source": "2401.00001"})
+    assert status == 200 and (found["added_by"], found["added_in"]) == (researcher, forum)
+    summary = {"summary": "Charm is measured.", "conclusions": "- 1.2 times the SM.", "topics": ["charm"]}
+    status, kept = call(url, keeper, "POST", f"/api/knowledge/documents/{found['id']}/summary", summary)
+    assert status == 200 and kept["topics"] == ["charm"] and f"_By {researcher} in {forum}" in kept["summary"]
+    assert call(url, reader, "POST", f"/api/knowledge/documents/{found['id']}/remove", {"reason": "x"})[0] == 403
+    status, said = call(url, keeper, "POST", f"/api/knowledge/documents/{found['id']}/remove", {"reason": "A test."})
+    assert status == 200 and said.startswith(f"{found['id']} went to .trash/")
+    task = hub.board.add_task("admin", "Read on charm", role="worker", assignee=researcher)
+    hub.board.update_task(task, status="working")
+    assert call(url, keeper, "GET", f"/api/tasks/{task}")[1]["skill_tools"] == RESEARCH.tools  # for its tools
+
+
+def test_the_tools_of_a_skill_are_offered_to_its_agents_alone():
+    with pytest.raises(ValueError, match="Skill x gives rm_rf, not of arxiv_search"):
+        Skill("x", "Unsafe.", "Anything.", tools=["rm_rf"])
+    assert "knowledge_search" in board_tools("work") and "knowledge_add" not in board_tools("work")
+    assert set(SKILL_SPECS) <= set(board_tools("work", ["work"], list(SKILL_SPECS)))
+    task = {"kind": "work", "role_kinds": ["work"], "skill_tools": ["knowledge_add"]}
+    names = {schema["function"]["name"] for schema in SwarmTools(None, "none", ToolsConfig(), None, task).schemas()}
+    assert {"knowledge_search", "knowledge_read", "knowledge_add"} <= names and "knowledge_remove" not in names
+
+
+def test_a_claude_agent_reads_the_knowledge_base_and_calls_the_tools_of_its_skills(config_file, tmp_path, monkeypatch):
+    sessions = []
+
+    class Session:
+        def __init__(self, claude, model, effort, options, before_turn=None):
+            sessions.append(options)
+
+        def execute(self, run, store):
+            return "Done."
+
+    monkeypatch.setattr(member, "ClaudeSession", Session)
+    (tmp_path / "knowledge_base").mkdir()
+    config = load_config(config_file(swarm={"knowledge_dir": str(tmp_path / "knowledge_base")}))
+    (tmp_path / "logs").mkdir()
+    task = {"id": 3, "kind": "work", "role_kinds": ["work"], "skill_tools": ["knowledge_add", "knowledge_summarize"]}
+    client = SimpleNamespace(token="not-a-token", get=lambda path: {"read_dirs": ["/ceph/data"]})  # noqa: S106
+    member.claude_session(config, config.model("claude"), None, tmp_path, client, task, None, None, None, "Work.")
+    assert {"mcp__swarm__knowledge_add", "mcp__swarm__knowledge_summarize", "mcp__swarm__knowledge_search"} <= set(
+        sessions[0].mcp_tools
+    )
+    assert sessions[0].read_dirs == ["/ceph/data", str(tmp_path / "knowledge_base")]  # to read, never to write
+
+
+def test_the_daemon_embeds_the_passages_after_the_board_and_searches_by_meaning(base, monkeypatch):
+    daemon, _, url = base
+    token = sign_in(daemon)
+    call(url, token, "POST", "/api/knowledge/documents", {"source": "2401.00001"})
+    asked = []
+
+    def embed(texts, query=False):
+        asked.append((len(texts), query))
+        return [struct.pack("3f", 1.0, 0.0, 0.0) for _ in texts]
+
+    monkeypatch.setattr(daemon.pool, "embed", embed)
+    for _ in range(20):  # a batch a round: a few rounds embed them all
+        daemon.embed_round("embedder")
+    assert daemon.knowledge.unembedded(1) == [] and asked and not any(query for _, query in asked)
+    status, hits = call(url, token, "GET", "/api/knowledge/search", q="anything at all")
+    assert status == 200 and hits[0]["id"] == "arxiv-2401.00001"  # by meaning: no word matches
+    assert asked[-1] == (1, True)
+
+
+def test_the_knowledge_commands_search_show_add_and_remove(base, capsys, monkeypatch):
+    daemon, _, _ = base
+    monkeypatch.setattr(cli_daemon, "start_runner", lambda config, config_file: True)
+    options = ["--config", str(daemon.config_file)]
+    assert cli.main(["login", *options]) == 0
+    capsys.readouterr()
+    assert cli.main(["knowledge", "add", "2401.00001", *options]) == 0
+    assert capsys.readouterr().out.startswith("Kept arxiv-2401.00001: Charm at the LHC, in ")
+    assert (
+        cli.main(["knowledge", "add", "--title", "Plan", "--note", "Start from [[arxiv-2401.00001]].", *options]) == 0
+    )
+    capsys.readouterr()
+    assert cli.main(["knowledge", "list", *options]) == 0
+    listed = capsys.readouterr().out.splitlines()
+    assert listed[1].startswith("arxiv-2401.00001  2024  arxiv  Charm at the LHC")
+    assert cli.main(["knowledge", "search", "charm coupling", *options]) == 0
+    assert "arxiv-2401.00001 2024 [arxiv] Charm at the LHC" in capsys.readouterr().out
+    assert cli.main(["knowledge", "show", "arxiv-2401.00001", *options]) == 0
+    shown = capsys.readouterr().out
+    assert "No summary yet." in shown and "source/main.tex" in shown and "  cited by note-plan-" in shown  # by the note
+    assert cli.main(["knowledge", "arxiv", "ti:charm", *options]) == 0
+    assert "arXiv:2401.00001 (2024) Charm at the LHC  [in the knowledge base]" in capsys.readouterr().out
+    assert cli.main(["knowledge", "remove", "arxiv-2401.00001", "--reason", "A test.", *options]) == 0
+    assert "went to .trash/" in capsys.readouterr().out
+    assert cli.main(["knowledge", "show", "arxiv-2401.00001", *options]) == 1
+    assert "no document" in capsys.readouterr().err

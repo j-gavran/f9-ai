@@ -48,7 +48,9 @@ f9-swarm task "Check the normalization of the signal samples" --role physicist
 ```
 
 The [skills file](../start/config.md#the-skills-file) holds know-how, which goes into the instructions of the
-agents of the roles and specialists each skill names. The shipped skills give each specialist of a code base
+agents of the roles and specialists each skill names, and may give them board tools: the `research` skill of the
+researcher keeps the [knowledge base](knowledge.md), which every agent reads with `knowledge_search` and
+`knowledge_read`. The shipped skills give each specialist of a code base
 its know-how, in a skill of the same name: setup, commands, conventions and pitfalls. Those that run ATLAS
 software also get `atlas-env`, which runs it in the el9 container of the F9 pcs. The Admin may give a skill to
 any agent it hires, such as an inspector that reviews work on one of those code bases, or one of a role it made:

@@ -112,6 +112,7 @@ subforum, its crew, and your pledge, by clicking your name. See [Running a swarm
 | `f9-swarm daemon ensure` | starts the daemon unless it runs, for cron |
 | `f9-swarm daemon status` | whether the daemon answers, with its open subforums and runners |
 | `f9-swarm daemon run` | runs the daemon in the foreground, on its machine |
+| `f9-swarm knowledge ACTION` | searches, lists, shows, adds to and removes from the swarm's [knowledge base](../swarm/knowledge.md): `search QUERY`, `list`, `show ID`, `add SOURCE` (an arXiv id, a DOI or a web address; or `--note` with `--title`, or `--file`), `remove ID --reason R`, and `arxiv QUERY` |
 
 ## Swarm commands
 

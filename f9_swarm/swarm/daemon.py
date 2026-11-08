@@ -41,6 +41,7 @@ from f9_swarm.swarm import forums as folders
 from f9_swarm.swarm.board import VECTOR_KINDS, Board, BoardError, topics_of
 from f9_swarm.swarm.client import HubError
 from f9_swarm.swarm.hub import LOGO, Hub, NotFound, check_crew, crew_options, route
+from f9_swarm.swarm.knowledge import Knowledge, KnowledgeError
 from f9_swarm.swarm.lifecycle import ADMIN_MODES, files_of
 from f9_swarm.swarm.link import AS_HEADER, FORUM_HEADER, prepare_shared
 from f9_swarm.swarm.pool import MAX_PLEDGE, MIN_CLAUDE, Pool, PoolExecutor
@@ -93,6 +94,9 @@ class Swarm:
         self._front: tuple[float, int, dict[str, Any]] | None = None
         self._turn = 0  # the subforum whose hub goes first in the next round, in turn
         self._backed_up = 0.0
+        # The knowledge base: its folder for everyone to read, its index on the daemon's disk, beside the board.
+        folder = config.swarm.knowledge_dir
+        self.knowledge = Knowledge(Path(folder), self.directory / "knowledge.db") if folder else None
 
     # The subforums.
 
@@ -434,7 +438,87 @@ class Swarm:
             )
             if len(rows) == EMBED_BATCH:
                 wait = 0.1
+        if self.knowledge is not None and wait == EMBED_EVERY:  # after the board's: its posts are news for agents
+            self.knowledge.keep_vectors_of(model)
+            passages = self.knowledge.unembedded(EMBED_BATCH)
+            if passages:
+                vectors = self.pool.embed([text for _, text in passages])
+                if vectors is None:
+                    return EMBED_BACKOFF
+                self.knowledge.store_vectors(
+                    [(chunk, vector) for (chunk, _), vector in zip(passages, vectors, strict=True)], model
+                )
+                if len(passages) == EMBED_BATCH:
+                    wait = 0.1
         return wait
+
+    # The knowledge base, which every agent and user reads, and the agents whose skills give it keep.
+
+    def knowledge_api(
+        self, token: str, method: str, parts: list[str], query: dict[str, str], data: dict[str, Any]
+    ) -> Any:
+        """Answer a call to the knowledge base, at /api/knowledge/`parts`: of a user, who may do anything there, or
+        of an agent, which reads, and writes with the tools its skills give it.
+        """
+        if self.knowledge is None:
+            raise NotFound("The swarm has no knowledge base: set swarm.knowledge_dir in its config.")
+        who, forum, tools = self.knowledge_caller(token)
+
+        def allow(tool: str) -> None:
+            if tools is not None and tool not in tools:
+                raise Forbidden(f"{who} has no skill that gives {tool}, such as research.")
+
+        base = self.knowledge
+        if method == "GET":
+            if parts == ["search"]:
+                text = query.get("q", "")
+                vectors = self.pool.embed([text], query=True) if text.strip() else None
+                return base.search(text, int(query.get("k", 8)), vectors[0] if vectors else None)
+            if parts == ["documents"]:
+                return base.documents()
+            if parts == ["graph"]:
+                return base.graph()
+            if parts == ["arxiv"]:
+                allow("arxiv_search")
+                return base.arxiv_search(query.get("q", ""), int(query.get("max", 10)))
+            if len(parts) == 2 and parts[0] == "documents":
+                return base.get(parts[1])
+            if len(parts) == 3 and parts[0] == "documents" and parts[2] == "file":
+                return base.read(parts[1], query.get("file", ""), int(query.get("offset", 0)))
+        if method == "POST":
+            if parts == ["documents"]:
+                allow("knowledge_add")
+                return base.add(
+                    str(data.get("source", "")), who, forum, title=str(data.get("title", "")),
+                    text=str(data.get("text", "")), content=str(data.get("content", "")),
+                    filename=str(data.get("filename", "")),
+                )  # fmt: skip
+            if len(parts) == 3 and parts[0] == "documents" and parts[2] == "summary":
+                allow("knowledge_summarize")
+                topics = data.get("topics")
+                return base.summarize(
+                    parts[1], str(data.get("summary", "")), str(data.get("conclusions", "")), who, forum,
+                    topics=[str(topic) for topic in topics] if isinstance(topics, list) else None,
+                )  # fmt: skip
+            if len(parts) == 3 and parts[0] == "documents" and parts[2] == "remove":
+                allow("knowledge_remove")
+                return base.remove(parts[1], str(data.get("reason", "")), who, forum)
+        raise NotFound(f"No page /api/knowledge/{'/'.join(parts)}.")
+
+    def knowledge_caller(self, token: str) -> tuple[str, str, set[str] | None]:
+        """Return who calls the knowledge base with `token`, the subforum of an agent, and the tools it may use: an
+        agent those its skills give, the Admin of a subforum and a user every one (None).
+        """
+        found = self.board.find_actor(token)
+        if found is None:
+            return self.user(token), "", None
+        forum, actor = found
+        if actor["rank"] == "admin":
+            return f"the Admin of {forum}", forum, None
+        hub = self.hubs.get(forum)
+        if hub is None:
+            raise Forbidden(f"Subforum {forum} is closed.")
+        return str(actor["name"]), forum, set(hub.crew.skill_tools(str(actor["name"])))
 
     def stop(self) -> None:
         """Ask the daemon to stop; the subforums stay open, and go on when it starts again."""
@@ -448,6 +532,8 @@ class Swarm:
         threading.Thread(target=server.serve_forever, daemon=True, name="http").start()
         threading.Thread(target=self.serve_logins, daemon=True, name="logins").start()
         threading.Thread(target=self.embed_forever, daemon=True, name="embedder").start()
+        if self.knowledge is not None:  # the folder may have changed while the daemon was down, by hand or not
+            threading.Thread(target=self.knowledge.sync, daemon=True, name="knowledge").start()
         info = {"pid": os.getpid(), "port": server.server_address[1], "started": time.time()}
         (self.directory / "daemon.json").write_text(json.dumps(info))
         logger.info(
@@ -569,6 +655,9 @@ class DaemonHandler(BaseHTTPRequestHandler):
             if parts == ["api", "front"]:
                 self._json(200, swarm.front(swarm.user(token)))
                 return
+            if parts[:2] == ["api", "knowledge"]:
+                self._json(200, swarm.knowledge_api(token, method, parts[2:], query, data))
+                return
             if parts == ["api", "pledge"]:
                 user = swarm.user(token)
                 self._json(200, swarm.set_pledge(user, data) if method == "POST" else swarm.pledge(user))
@@ -616,7 +705,7 @@ class DaemonHandler(BaseHTTPRequestHandler):
             self._json(403, {"error": str(e)})
         except NotFound as e:
             self._json(404, {"error": str(e)})
-        except (BoardError, ValueError, TypeError) as e:
+        except (BoardError, KnowledgeError, ValueError, TypeError) as e:
             self._json(400, {"error": str(e)})
         except HubError as e:
             self._json(503, {"error": str(e)})

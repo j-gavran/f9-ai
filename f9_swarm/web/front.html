@@ -13,6 +13,35 @@ try { const theme = localStorage.getItem("f9-swarm-theme"); if (theme === "light
 .goal-line { color: var(--text); margin: 4px 0 2px; overflow-wrap: anywhere; }
 .where { color: var(--muted); font-size: 12px; }
 #who:hover { box-shadow: 0 0 0 1px var(--accent); text-decoration: none; }
+/* The knowledge base: its search, its graph, and the document chosen. */
+.kb-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+.kb-tools input[type=search], .kb-tools input[type=text] { flex: 1 1 220px; padding: 6px 10px; border: 1px solid var(--line);
+  border-radius: 6px; background: var(--card); color: var(--text); font: inherit; }
+.kb-kinds { display: flex; flex-wrap: wrap; gap: 10px; font-size: 12px; color: var(--muted); margin-top: 8px; }
+.kb-kinds label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.kb-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 50%; }
+.kb-line { display: inline-block; width: 16px; height: 0; border-top: 2px solid; vertical-align: middle; }
+.kb-graph { position: relative; height: 560px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden;
+  background: var(--faint); margin-top: 10px; touch-action: none; }
+.kb-graph canvas { display: block; width: 100%; height: 100%; cursor: grab; }
+.kb-graph canvas.dragging { cursor: grabbing; }
+.kb-tip { position: absolute; pointer-events: none; background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+  padding: 6px 9px; font-size: 12px; max-width: 320px; box-shadow: 0 4px 14px rgba(0,0,0,.15); display: none; }
+.kb-hint { position: absolute; right: 10px; bottom: 8px; font-size: 11px; color: var(--muted); }
+.kb-fit { position: absolute; right: 10px; top: 10px; border: 1px solid var(--line); background: var(--card); color: var(--muted);
+  border-radius: 6px; font: 600 12px system-ui, sans-serif; padding: 3px 10px; cursor: pointer; }
+.kb-fit:hover { color: var(--accent); border-color: var(--accent); }
+.kb-hit { padding: 8px 0; border-top: 1px solid var(--line); cursor: pointer; }
+.kb-hit:first-child { border-top: 0; }
+.kb-hit:hover .kb-title { color: var(--accent); }
+.kb-title { font-weight: 650; }
+.kb-passage { color: var(--muted); font-size: 13px; margin-top: 2px; overflow-wrap: anywhere; }
+.kb-passage mark { background: var(--accent-soft); color: var(--text); border-radius: 3px; padding: 0 2px; }
+.kb-doc h2 { margin: 2px 0 4px; font-size: 18px; }
+.kb-doc .md h4 { margin: 10px 0 4px; font-size: 14px; }
+.kb-file { font-family: ui-monospace, monospace; font-size: 12px; }
+.kb-text { max-height: 420px; overflow: auto; white-space: pre-wrap; font: 12px/1.45 ui-monospace, monospace; background: var(--faint);
+  border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin-top: 8px; }
 </style>
 </head>
 <body>
@@ -27,7 +56,7 @@ try { const theme = localStorage.getItem("f9-swarm-theme"); if (theme === "light
 <script>
 const REFRESH = {{refresh}} * 1000;
 const token = new URLSearchParams(location.search).get("token") || "";
-const FORMS = ["pledge", "new"];  // views with a form, which the page redraws only when asked
+const FORMS = ["pledge", "new", "knowledge"];  // views with a form, which the page redraws only when asked
 const LIVE = ["compute", "costs"];  // views of what changes without a post, which the page redraws at each refresh
 let front = null;
 let shown = "";
@@ -360,6 +389,404 @@ async function viewCosts() {
     <div class="card"><h3>By pledge: whose account paid</h3>${users ? `<table><tr><th>User</th><th>Dollars</th><th>Tokens</th><th>Calls</th></tr>${users}</table>` : none}</div>`;
 }
 
+// The knowledge base: what the agents and the users keep, papers with their TeX, web pages, PDFs and notes. Its
+// documents are a graph, as in Obsidian: what cites what, what a summary names, what is close in meaning, and the
+// topics they share; a search by words and meaning lights up what matches, and a document opens beside it.
+const KB_KINDS = {arxiv: "arXiv paper", web: "web page", pdf: "PDF", doi: "DOI", note: "note", file: "file", topic: "topic"};
+const KB_EDGES = {cites: "cites", links: "names", similar: "close in meaning", topic: "topic"};
+const KB_LINKS = {...KB_EDGES, "cited by": "cited by", "named by": "named by"};  // how a document connects to another
+const KB = {graph: null, nodes: [], edges: [], byId: {}, view: {x: 0, y: 0, k: 1}, alpha: 1, hover: null, selected: "",
+  lit: null, shown: {cites: true, links: true, similar: true, topic: true}, frame: 0, canvas: null};
+
+async function kbApi(path, params = {}, data) {
+  const options = data === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(data)};
+  const response = await fetch(`${path}?${new URLSearchParams({...params, token})}`, options);
+  const answer = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(answer.error || `HTTP ${response.status}`);
+  return answer;
+}
+
+function kbColor(kind) {
+  const css = getComputedStyle(document.documentElement);
+  const named = {arxiv: "--accent", web: "--ok", pdf: "--orange", doi: "--bad", note: "--warn", file: "--muted", topic: "--muted"};
+  return css.getPropertyValue(named[kind] || "--muted").trim() || "#888";
+}
+
+// A little Markdown for summaries: headings, lists, paragraphs, bold, code, and [[id]], a link to a document.
+function kbMarkdown(text) {
+  const inline = (line) => esc(line)
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|\W)[_*](?=\S)(.+?)(?<=\S)[_*](?!\w)/g, "$1<em>$2</em>")
+    .replace(/\[\[([a-z0-9][a-z0-9._-]{1,150})\]\]/g, (m, id) => `<a href="#/knowledge/${encodeURIComponent(id)}">${id}</a>`);
+  const out = [];
+  let list = false;
+  for (const raw of String(text || "").split("\n")) {
+    const line = raw.trimEnd();
+    const item = /^\s*[-*]\s+(.*)$/.exec(line);
+    if (!item && list) { out.push("</ul>"); list = false; }
+    if (/^#{1,6}\s/.test(line)) out.push(`<h4>${inline(line.replace(/^#+\s*/, ""))}</h4>`);
+    else if (item) { if (!list) { out.push("<ul>"); list = true; } out.push(`<li>${inline(item[1])}</li>`); }
+    else if (line.trim()) out.push(`<p>${inline(line)}</p>`);
+  }
+  if (list) out.push("</ul>");
+  return out.join("");
+}
+
+async function viewKnowledge(chosen) {
+  let graph;
+  try {
+    graph = await kbApi("/api/knowledge/graph");
+  } catch (error) {
+    return `<div class="card goal"><div class="label">Knowledge base</div><h2>The knowledge base</h2><div class="meta">${esc(error.message)}</div></div>`;
+  }
+  KB.graph = graph;
+  const docs = graph.nodes.filter((node) => node.kind !== "topic");
+  const counts = {};
+  for (const node of docs) counts[node.kind] = (counts[node.kind] || 0) + 1;
+  const links = graph.edges.filter((edge) => edge.kind !== "topic").length;
+  const topics = graph.nodes.length - docs.length;
+  const legend = Object.entries(KB_KINDS).filter(([kind]) => kind === "topic" ? topics : counts[kind])
+    .map(([kind, name]) => `<span><span class="kb-swatch" style="background:${kbColor(kind)}"></span> ${name}${kind === "topic" ? "s" : ""} (${kind === "topic" ? topics : counts[kind]})</span>`).join("");
+  const toggles = Object.entries(KB_EDGES).map(([kind, name]) =>
+    `<label><input type="checkbox" data-edge="${kind}" ${KB.shown[kind] ? "checked" : ""}> <span class="kb-line" style="border-color:${kbEdgeColor(kind)}"></span> ${name}</label>`).join("");
+  const rows = docs.slice().sort((a, b) => (b.year || "").localeCompare(a.year || "")).map((node) =>
+    `<tr><td><a href="#/knowledge/${encodeURIComponent(node.id)}">${esc(node.title)}</a><div class="meta">${esc(node.id)}</div></td>
+      <td>${esc(KB_KINDS[node.kind] || node.kind)}</td><td>${esc(node.year || "")}</td><td>${node.summarized ? "yes" : ""}</td>
+      <td>${(node.topics || []).map((topic) => `<span class="topic">${esc(topic)}</span>`).join(" ")}</td></tr>`).join("");
+  mounts.push(() => kbMount(chosen));
+  return `<div class="card goal"><div class="label">Knowledge base</div><h2>What the swarm knows</h2>
+      <div class="stats"><div><strong>${docs.length}</strong><span>documents</span></div><div><strong>${links}</strong><span>connections</span></div>
+        <div><strong>${topics}</strong><span>topics</span></div></div>
+      <div class="meta" style="margin-top:6px">Papers with their TeX, web pages such as forum threads, PDFs and notes, kept by the researchers of every subforum and by you, with their summaries. Everyone reads the folder; the daemon writes it.</div>
+      <form class="kb-tools" id="kb-search"><input type="search" id="kb-query" placeholder="Search by words or by meaning: charm tagging, a slow TTree::Draw, ..."><button class="button" type="submit">Search</button></form>
+      <div class="kb-kinds">${legend}</div><div class="kb-kinds">${toggles}</div>
+      <div class="kb-graph" id="kb-graph"><canvas id="kb-canvas"></canvas><div class="kb-tip" id="kb-tip"></div>
+        <button class="kb-fit" id="kb-fit" type="button" title="Fit the graph to its box">Fit</button>
+        <div class="kb-hint">drag to move, wheel to zoom, double-click to fit, click a document</div></div></div>
+    <div id="kb-hits"></div><div id="kb-doc"></div>
+    <div class="card"><h3>Add to it</h3><form class="kb-tools" id="kb-add"><input type="text" id="kb-source" placeholder="arXiv id or link, DOI, or the address of a web page or a PDF">
+      <button class="button" type="submit">Add</button></form><div class="meta" id="kb-added">Or <code>f9-swarm knowledge add</code>, which also takes files and notes.</div></div>
+    <div class="card"><h3>Every document</h3>${rows ? `<table><tr><th>Title</th><th>Kind</th><th>Year</th><th>Summary</th><th>Topics</th></tr>${rows}</table>`
+      : '<div class="meta">None yet: a researcher adds papers and pages with knowledge_add, and so can you, above.</div>'}</div>`;
+}
+
+function kbEdgeColor(kind) {
+  return {cites: kbColor("arxiv"), links: kbColor("pdf"), similar: kbColor("web"), topic: kbColor("topic")}[kind];
+}
+
+function kbMount(chosen) {
+  const canvas = document.getElementById("kb-canvas");
+  if (!canvas || !KB.graph) return;
+  KB.canvas = canvas;
+  const old = new Map(KB.nodes.map((node) => [node.id, node]));  // a node keeps its place when the page redraws
+  KB.nodes = KB.graph.nodes.map((node, index) => {
+    const was = old.get(node.id);
+    const angle = index * 2.399963;
+    const radius = 30 * Math.sqrt(index + 1);
+    return {...node, x: was ? was.x : Math.cos(angle) * radius, y: was ? was.y : Math.sin(angle) * radius, vx: 0, vy: 0, degree: 0};
+  });
+  KB.byId = Object.fromEntries(KB.nodes.map((node) => [node.id, node]));
+  KB.edges = KB.graph.edges.filter((edge) => KB.byId[edge.source] && KB.byId[edge.target])
+    .map((edge) => ({...edge, a: KB.byId[edge.source], b: KB.byId[edge.target]}));
+  for (const edge of KB.edges) { edge.a.degree += 1; edge.b.degree += 1; }
+  KB.alpha = old.size ? 0.3 : 1;
+  KB.autofit = old.size === 0;  // a first look keeps the graph fitted to its box while it settles; a redraw keeps the view
+  KB.selected = chosen;
+  KB.lit = null;
+  kbResize();
+  kbEvents(canvas);
+  kbLoop();
+  document.getElementById("kb-fit").addEventListener("click", () => { kbFit(); kbDraw(); });
+  document.getElementById("kb-search").addEventListener("submit", (event) => { event.preventDefault(); kbSearch(); });
+  document.getElementById("kb-add").addEventListener("submit", (event) => { event.preventDefault(); kbAdd(); });
+  for (const box of document.querySelectorAll("[data-edge]")) {
+    box.addEventListener("change", () => { KB.shown[box.dataset.edge] = box.checked; KB.alpha = Math.max(KB.alpha, 0.3); kbLoop(); });
+  }
+  if (chosen) kbOpen(chosen, false);
+}
+
+function kbResize() {
+  const canvas = KB.canvas;
+  const box = canvas.parentElement.getBoundingClientRect();
+  const ratio = window.devicePixelRatio || 1;
+  canvas.width = Math.max(1, Math.round(box.width * ratio));
+  canvas.height = Math.max(1, Math.round(box.height * ratio));
+  KB.size = {w: box.width, h: box.height, ratio};
+}
+
+// The view that shows every node, with a margin: at most twice the size of life, at least a fifth.
+function kbFit() {
+  if (!KB.nodes.length || !KB.size) return;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const node of KB.nodes) {
+    x0 = Math.min(x0, node.x); y0 = Math.min(y0, node.y); x1 = Math.max(x1, node.x); y1 = Math.max(y1, node.y);
+  }
+  const k = Math.max(0.2, Math.min(2, (KB.size.w - 160) / Math.max(1, x1 - x0), (KB.size.h - 80) / Math.max(1, y1 - y0)));
+  KB.view = {k, x: -((x0 + x1) / 2) * k - 40, y: -((y0 + y1) / 2) * k};
+}
+
+// The forces: documents push each other apart, connections pull theirs together, and all drift to the middle.
+function kbTick() {
+  const nodes = KB.nodes;
+  const edges = KB.edges.filter((edge) => KB.shown[edge.kind]);
+  for (let i = 0; i < nodes.length; i++) {
+    const a = nodes[i];
+    for (let j = i + 1; j < nodes.length; j++) {
+      const b = nodes[j];
+      let dx = a.x - b.x, dy = a.y - b.y;
+      let d2 = dx * dx + dy * dy;
+      if (d2 < 0.01) { dx = Math.random() - 0.5; dy = Math.random() - 0.5; d2 = 0.25; }
+      if (d2 > 640000) continue;
+      const force = 2600 * KB.alpha / d2;
+      a.vx += dx * force; a.vy += dy * force; b.vx -= dx * force; b.vy -= dy * force;
+    }
+  }
+  for (const edge of edges) {
+    const dx = edge.b.x - edge.a.x, dy = edge.b.y - edge.a.y;
+    const d = Math.sqrt(dx * dx + dy * dy) || 1;
+    const rest = edge.kind === "topic" ? 70 : 120;
+    const pull = (d - rest) / d * 0.06 * KB.alpha * (edge.kind === "similar" ? edge.weight : 1);
+    edge.a.vx += dx * pull; edge.a.vy += dy * pull; edge.b.vx -= dx * pull; edge.b.vy -= dy * pull;
+  }
+  for (const node of nodes) {
+    if (node.fixed) { node.vx = 0; node.vy = 0; continue; }
+    node.vx -= node.x * 0.008 * KB.alpha; node.vy -= node.y * 0.008 * KB.alpha;
+    node.vx *= 0.82; node.vy *= 0.82;
+    node.x += Math.max(-30, Math.min(30, node.vx)); node.y += Math.max(-30, Math.min(30, node.vy));
+  }
+  KB.alpha *= 0.985;
+}
+
+function kbRadius(node) {
+  return node.kind === "topic" ? 4 + Math.min(6, (node.count || 1)) : 5 + Math.min(10, Math.sqrt(node.degree) * 2.4);
+}
+
+function kbDraw() {
+  const canvas = KB.canvas;
+  if (!canvas || !canvas.isConnected) return false;
+  const ctx = canvas.getContext("2d");
+  const {w, h, ratio} = KB.size;
+  const view = KB.view;
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  ctx.translate(w / 2 + view.x, h / 2 + view.y);
+  ctx.scale(view.k, view.k);
+  const focus = KB.hover || (KB.selected ? KB.byId[KB.selected] : null);
+  const near = new Set();
+  if (focus) for (const edge of KB.edges) if (KB.shown[edge.kind] && (edge.a === focus || edge.b === focus)) { near.add(edge.a.id); near.add(edge.b.id); }
+  const dim = (node) => (KB.lit && !KB.lit.has(node.id)) || (focus && !near.has(node.id) && node !== focus);
+  for (const edge of KB.edges) {
+    if (!KB.shown[edge.kind]) continue;
+    const faded = dim(edge.a) || dim(edge.b);
+    ctx.strokeStyle = kbEdgeColor(edge.kind);
+    ctx.globalAlpha = faded ? 0.06 : edge.kind === "topic" ? 0.25 : 0.55;
+    ctx.lineWidth = (edge.kind === "similar" ? 1 : 1.4) / view.k;
+    ctx.setLineDash(edge.kind === "similar" ? [4 / view.k, 3 / view.k] : []);
+    ctx.beginPath(); ctx.moveTo(edge.a.x, edge.a.y); ctx.lineTo(edge.b.x, edge.b.y); ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  for (const node of KB.nodes) {
+    const radius = kbRadius(node);
+    ctx.globalAlpha = dim(node) ? 0.15 : 1;
+    ctx.fillStyle = kbColor(node.kind);
+    ctx.beginPath();
+    if (node.kind === "topic") ctx.rect(node.x - radius, node.y - radius, radius * 2, radius * 2);
+    else ctx.arc(node.x, node.y, radius, 0, Math.PI * 2);
+    ctx.fill();
+    if (node.id === KB.selected || (KB.lit && KB.lit.has(node.id))) {
+      ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue("--text").trim();
+      ctx.lineWidth = 2 / view.k; ctx.stroke();
+    }
+  }
+  ctx.globalAlpha = 1;
+  const css = getComputedStyle(document.documentElement);
+  for (const node of KB.nodes) {
+    const topic = node.kind === "topic";
+    const labelled = topic || KB.nodes.length <= 60 || view.k > 1.4 || node === focus || near.has(node.id) || node.id === KB.selected || (KB.lit && KB.lit.has(node.id)) || node.degree > 2;
+    if (!labelled || dim(node)) continue;
+    ctx.fillStyle = css.getPropertyValue(topic ? "--muted" : "--text").trim();
+    ctx.font = `${(topic ? 11 : 12) / view.k}px system-ui, sans-serif`;
+    const most = node === focus || node.id === KB.selected ? 60 : 30;
+    const title = topic ? `#${node.title}` : node.title.length > most ? `${node.title.slice(0, most - 1)}…` : node.title;
+    ctx.fillText(title, node.x + kbRadius(node) + 3 / view.k, node.y + 4 / view.k);
+  }
+  return true;
+}
+
+function kbLoop() {
+  cancelAnimationFrame(KB.frame);
+  const step = () => {
+    if (KB.alpha > 0.005) kbTick();
+    if (KB.autofit) kbFit();
+    if (KB.alpha <= 0.005) KB.autofit = false;
+    if (!kbDraw()) return;
+    if (KB.alpha > 0.005 || KB.dragging) KB.frame = requestAnimationFrame(step);
+  };
+  KB.frame = requestAnimationFrame(step);
+}
+
+function kbAt(event) {
+  const box = KB.canvas.getBoundingClientRect();
+  const x = (event.clientX - box.left - KB.size.w / 2 - KB.view.x) / KB.view.k;
+  const y = (event.clientY - box.top - KB.size.h / 2 - KB.view.y) / KB.view.k;
+  let best = null, bestD = Infinity;
+  for (const node of KB.nodes) {
+    const d = Math.hypot(node.x - x, node.y - y);
+    if (d < kbRadius(node) + 4 / KB.view.k && d < bestD) { best = node; bestD = d; }
+  }
+  return {x, y, node: best};
+}
+
+function kbEvents(canvas) {
+  const tip = document.getElementById("kb-tip");
+  let press = null;
+  canvas.addEventListener("pointerdown", (event) => {
+    const at = kbAt(event);
+    KB.autofit = false;  // the view is yours from now on
+    press = {sx: event.clientX, sy: event.clientY, vx: KB.view.x, vy: KB.view.y, node: at.node, moved: false};
+    if (at.node) at.node.fixed = true;
+    KB.dragging = true;
+    canvas.classList.add("dragging");
+    canvas.setPointerCapture(event.pointerId);
+    kbLoop();
+  });
+  canvas.addEventListener("pointermove", (event) => {
+    if (press) {
+      const dx = event.clientX - press.sx, dy = event.clientY - press.sy;
+      if (Math.abs(dx) + Math.abs(dy) > 3) press.moved = true;
+      if (press.node) { const at = kbAt(event); press.node.x = at.x; press.node.y = at.y; KB.alpha = Math.max(KB.alpha, 0.1); }
+      else { KB.view.x = press.vx + dx; KB.view.y = press.vy + dy; }
+      kbDraw();
+      return;
+    }
+    const at = kbAt(event);
+    if (at.node !== KB.hover) { KB.hover = at.node; kbDraw(); }
+    if (at.node) {
+      const node = at.node;
+      const what = node.kind === "topic" ? `topic, ${node.count} document(s)` : `${KB_KINDS[node.kind] || node.kind}${node.year ? `, ${node.year}` : ""}`;
+      tip.innerHTML = `<b>${esc(node.title)}</b><div class="meta">${esc(what)}</div>${node.line ? `<div>${esc(node.line)}</div>` : ""}`;
+      const box = canvas.getBoundingClientRect();
+      tip.style.left = `${Math.min(event.clientX - box.left + 12, box.width - 330)}px`;
+      tip.style.top = `${event.clientY - box.top + 12}px`;
+      tip.style.display = "block";
+    } else {
+      tip.style.display = "none";
+    }
+  });
+  const release = (event) => {
+    if (!press) return;
+    if (press.node && !press.moved) {
+      if (press.node.kind === "topic") kbLight(new Set(KB.edges.filter((edge) => edge.b === press.node).map((edge) => edge.a.id).concat([press.node.id])));
+      else kbOpen(press.node.id, true);
+    }
+    if (press.node && !press.moved) press.node.fixed = false;
+    press = null;
+    KB.dragging = false;
+    canvas.classList.remove("dragging");
+    kbLoop();
+  };
+  canvas.addEventListener("pointerup", release);
+  canvas.addEventListener("pointercancel", release);
+  canvas.addEventListener("dblclick", (event) => { if (!kbAt(event).node) { kbFit(); kbDraw(); } });
+  canvas.addEventListener("pointerleave", () => { tip.style.display = "none"; if (KB.hover) { KB.hover = null; kbDraw(); } });
+  canvas.addEventListener("wheel", (event) => {
+    event.preventDefault();
+    KB.autofit = false;
+    const box = canvas.getBoundingClientRect();
+    const mx = event.clientX - box.left - KB.size.w / 2, my = event.clientY - box.top - KB.size.h / 2;
+    const k = Math.max(0.2, Math.min(5, KB.view.k * Math.exp(-event.deltaY * 0.0015)));
+    KB.view.x = mx - (mx - KB.view.x) * (k / KB.view.k);
+    KB.view.y = my - (my - KB.view.y) * (k / KB.view.k);
+    KB.view.k = k;
+    kbDraw();
+  }, {passive: false});
+  window.addEventListener("resize", () => { if (KB.canvas && KB.canvas.isConnected) { kbResize(); kbDraw(); } });
+}
+
+function kbLight(ids) {
+  KB.lit = ids && ids.size ? ids : null;
+  kbDraw();
+}
+
+async function kbSearch() {
+  const query = document.getElementById("kb-query").value.trim();
+  const box = document.getElementById("kb-hits");
+  if (!query) { box.innerHTML = ""; kbLight(null); return; }
+  box.innerHTML = '<div class="card"><div class="meta">Searching...</div></div>';
+  try {
+    const hits = await kbApi("/api/knowledge/search", {q: query, k: 12});
+    kbLight(new Set(hits.map((hit) => hit.id)));
+    const items = hits.map((hit) => `<div class="kb-hit" data-id="${esc(hit.id)}"><div class="kb-title">${esc(hit.title)}</div>
+      <div class="meta">${esc(KB_KINDS[hit.kind] || hit.kind)}${hit.year ? `, ${esc(hit.year)}` : ""} · ${esc(hit.id)}${hit.section ? ` · ${esc(hit.section)}` : ""}</div>
+      <div class="kb-passage">${esc(hit.passage).replace(/«/g, "<mark>").replace(/»/g, "</mark>")}</div></div>`).join("");
+    box.innerHTML = `<div class="card"><h3>${hits.length} found for “${esc(query)}”</h3>${items || '<div class="meta">Nothing matches.</div>'}</div>`;
+    for (const item of box.querySelectorAll(".kb-hit")) item.addEventListener("click", () => kbOpen(item.dataset.id, true));
+  } catch (error) {
+    box.innerHTML = `<div class="card error">${esc(error.message)}</div>`;
+  }
+}
+
+async function kbOpen(id, push) {
+  KB.selected = id;
+  kbDraw();
+  if (push) history.replaceState(null, "", `#/knowledge/${encodeURIComponent(id)}`);
+  shown = location.hash;
+  const box = document.getElementById("kb-doc");
+  if (!box) return;
+  try {
+    const doc = await kbApi(`/api/knowledge/documents/${encodeURIComponent(id)}`);
+    const facts = [doc.authors && doc.authors.length ? doc.authors.join(", ") : "", doc.year, doc.journal].filter(Boolean).map(esc).join(" · ");
+    const source = doc.url ? `<a href="${esc(doc.url)}" target="_blank" rel="noopener">${esc(doc.url)}</a>` : esc(doc.source || "");
+    const grouped = new Map();
+    for (const link of doc.links || []) {
+      const entry = grouped.get(link.id) || {title: link.title, kinds: []};
+      entry.kinds.push(KB_LINKS[link.kind] || link.kind);
+      grouped.set(link.id, entry);
+    }
+    const links = [...grouped].map(([other, entry]) => `<div class="side-link"><a href="#/knowledge/${encodeURIComponent(other)}">${esc(entry.title)}</a><span class="meta">${esc(entry.kinds.join(", "))}</span></div>`).join("");
+    const files = (doc.files || []).map((file) => `<a href="#" class="kb-file" data-file="${esc(file.path)}">${esc(file.path)}</a> <span class="meta">${Math.round(file.bytes / 1024) || "<1"} kB</span>`).join("<br>");
+    box.innerHTML = `<div class="card kb-doc"><div class="label">${esc(KB_KINDS[doc.kind] || doc.kind)} · ${esc(doc.id)}</div><h2>${esc(doc.title)}</h2>
+      <div class="meta">${facts}</div><div class="meta">${source}</div>
+      ${(doc.topics || []).length ? `<div style="margin-top:6px">${doc.topics.map((topic) => `<span class="topic">${esc(topic)}</span>`).join(" ")}</div>` : ""}
+      <div class="md" style="margin-top:8px">${doc.summary ? kbMarkdown(doc.summary) : '<p class="meta">No summary yet: a researcher writes one with knowledge_summarize.</p>'}</div>
+      ${doc.abstract ? `<details${doc.summary ? "" : " open"}><summary class="label">Abstract</summary><p>${esc(doc.abstract)}</p></details>` : ""}
+      ${links ? `<h3>Connects to</h3>${links}` : ""}
+      <h3>Files</h3><div class="meta">${esc(doc.folder)}</div><div>${files}</div><div id="kb-text"></div>
+      <div class="meta" style="margin-top:6px">Added by ${esc(doc.added_by || "?")}${doc.added_in ? ` in ${esc(doc.added_in)}` : ""}, ${doc.added_at ? ago(doc.added_at) : ""}.</div></div>`;
+    for (const link of box.querySelectorAll("[data-file]")) {
+      link.addEventListener("click", async (event) => {
+        event.preventDefault();
+        try {
+          const text = await kbApi(`/api/knowledge/documents/${encodeURIComponent(id)}/file`, {file: link.dataset.file});
+          document.getElementById("kb-text").innerHTML = `<div class="kb-text">${esc(text)}</div>`;
+        } catch (error) {
+          document.getElementById("kb-text").innerHTML = `<div class="error">${esc(error.message)}</div>`;
+        }
+      });
+    }
+    box.scrollIntoView({behavior: "smooth", block: "nearest"});
+  } catch (error) {
+    box.innerHTML = `<div class="card error">${esc(error.message)}</div>`;
+  }
+}
+
+async function kbAdd() {
+  const input = document.getElementById("kb-source");
+  const said = document.getElementById("kb-added");
+  if (!input.value.trim()) return;
+  said.textContent = "Fetching it...";
+  try {
+    const doc = await kbApi("/api/knowledge/documents", {}, {source: input.value.trim()});
+    said.innerHTML = `Kept <a href="#/knowledge/${encodeURIComponent(doc.id)}">${esc(doc.title)}</a>.`;
+    input.value = "";
+    location.hash = `#/knowledge/${encodeURIComponent(doc.id)}`;
+    refresh(true);
+  } catch (error) {
+    said.innerHTML = `<span class="error">${esc(error.message)}</span>`;
+  }
+}
+
 function renderSide() {
   const forums = front.forums.filter((forum) => forum.status !== "stopped").slice(0, 12).map((forum) =>
     `<div class="side-link"><a href="${forumLink(forum.forum)}">${esc(forum.forum)}</a>${statusPill(forum.status)}</div>`).join("");
@@ -385,6 +812,7 @@ async function route() {
   if (parts[0] === "pledges") return viewPledges();
   if (parts[0] === "compute") return viewCompute();
   if (parts[0] === "costs") return viewCosts();
+  if (parts[0] === "knowledge") return viewKnowledge(decodeURIComponent(parts[1] || ""));
   if (parts[0] === "pledge") return viewPledge();
   if (parts[0] === "new") return viewNew();
   if (parts[0] === "topic") return viewBoard(decodeURIComponent(parts[1] || ""));

@@ -31,9 +31,10 @@ def new_run(workdir: Path, mode: str = "read") -> Run:
 def test_the_session_is_confined_to_the_tools_of_its_mode():
     config = ClaudeConfig()
     read = session_command(config, MODEL, "read", "medium")
-    assert read[read.index("--tools") + 1] == "Read,Glob,Grep,Bash"  # Bash for the read-only git commands alone
+    # Bash for the read-only git commands alone; the web tools in every mode with tools.
+    assert read[read.index("--tools") + 1] == "Read,Glob,Grep,WebSearch,WebFetch,Bash"
     allowed = read[read.index("--allowedTools") + 1].split(",")
-    assert allowed[:3] == ["Read", "Glob", "Grep"] and "Bash" not in allowed
+    assert allowed[:5] == ["Read", "Glob", "Grep", "WebSearch", "WebFetch"] and "Bash" not in allowed
     assert {"Bash(git show *)", "Bash(git diff *)", "Bash(git status)"} <= set(allowed)
     assert not any("push" in name or "branch" in name or "commit" in name for name in allowed)
     assert read[read.index("--model") + 1] == "claude-test"
@@ -48,6 +49,23 @@ def test_the_session_is_confined_to_the_tools_of_its_mode():
     none = session_command(config, MODEL, "none", None)
     assert none[none.index("--tools") + 1] == ""
     assert "--allowedTools" not in none
+
+
+def test_webfetch_reads_every_site_some_domains_or_none_as_the_config_says():
+    def tools(domains):
+        command = session_command(ClaudeConfig(web_domains=domains), MODEL, "full", None)
+        return command[command.index("--tools") + 1].split(","), command[command.index("--allowedTools") + 1].split(",")
+
+    named, allowed = tools(["*"])  # bare WebFetch: every site, and the sandbox's network stays closed to Bash
+    assert {"WebSearch", "WebFetch"} <= set(named) and {"WebSearch", "WebFetch"} <= set(allowed)
+    named, allowed = tools(["arxiv.org", "*.cern.ch"])
+    assert "WebFetch" in named and "WebFetch" not in allowed
+    assert {"WebFetch(domain:arxiv.org)", "WebFetch(domain:*.cern.ch)", "WebSearch"} <= set(allowed)
+    named, allowed = tools([])
+    assert "WebFetch" not in named and not any(name.startswith("WebFetch") for name in allowed)
+    assert "WebSearch" in named and "WebSearch" in allowed
+    with pytest.raises(ValueError, match="web_domains must be a list"):
+        ClaudeConfig(web_domains="*")
 
 
 def test_a_session_is_recorded_like_a_local_run(claude, tmp_path):
@@ -88,8 +106,9 @@ def test_the_board_comes_as_mcp_tools(tmp_path):
     )
     command = session_command(ClaudeConfig(), MODEL, "read", None, options)
     assert command[command.index("--mcp-config") + 1] == str(tmp_path / "mcp.json")
-    assert command[command.index("--allowedTools") + 1].startswith("Read,Glob,Grep,mcp__swarm__post,Bash(git diff)")
-    assert command[command.index("--tools") + 1] == "Read,Glob,Grep,Bash"  # built-in tools only
+    allowed = command[command.index("--allowedTools") + 1]
+    assert allowed.startswith("Read,Glob,Grep,WebSearch,WebFetch,mcp__swarm__post,Bash(git diff)")
+    assert command[command.index("--tools") + 1] == "Read,Glob,Grep,WebSearch,WebFetch,Bash"  # built-in tools only
     assert command[command.index("--append-system-prompt") + 1] == "Be a worker."
     assert "--strict-mcp-config" in command  # no other MCP server than the board
 
