@@ -34,11 +34,12 @@ from urllib.parse import parse_qs, urlsplit
 import yaml
 
 from f9_swarm.agents.claude import ClaudeModel
+from f9_swarm.compute.embed import embedding_model
 from f9_swarm.compute.hosts import LocalModel, host_report
 from f9_swarm.config import Config, config_path, load_config
 from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm import forums as folders
-from f9_swarm.swarm.board import Board, BoardError, topics_of
+from f9_swarm.swarm.board import VECTOR_KINDS, Board, BoardError, topics_of
 from f9_swarm.swarm.client import HubError
 from f9_swarm.swarm.hub import LOGO, Hub, NotFound, check_crew, crew_options, route
 from f9_swarm.swarm.lifecycle import ADMIN_MODES, files_of
@@ -64,6 +65,11 @@ def owner_actor(board: Board) -> str:
         if actor["rank"] == "user":
             return str(actor["name"])
     raise NotFound("The subforum has no user.")
+
+
+EMBED_EVERY = 3.0  # seconds between the embedder's looks for new posts and tasks
+EMBED_BATCH = 16  # posts or tasks a runner embeds at once
+EMBED_BACKOFF = 60.0  # seconds it waits when no runner reaches the GPU pcs, or no pc serves the model
 
 
 class Swarm:
@@ -388,6 +394,38 @@ class Swarm:
             except Exception as e:  # noqa: BLE001  one subforum's failure must not stop the others
                 logger.warning(f"The round of {forum} failed: {type(e).__name__}: {e}")
 
+    def embed_forever(self) -> None:
+        """Have the runners embed the board's posts and tasks without a vector yet, the newest first, so that its
+        search, its news and its planners find them by meaning: those from before too, a batch at a time.
+        """
+        model = embedding_model(self.config.models)
+        if model is None or not self.board.vectors:
+            return
+        wait = EMBED_EVERY
+        while not self._stopping.wait(wait):
+            wait = self.embed_round(model.name)
+
+    def embed_round(self, model: str) -> float:
+        """Embed a batch of the posts and one of the tasks without a vector, with embedding model `model`, and
+        return how long to wait for the next round: at once while posts from before wait, longer when no runner
+        reaches the GPU pcs or no pc serves the model.
+        """
+        wait = EMBED_EVERY
+        for kind in VECTOR_KINDS:
+            rows = self.board.unembedded(kind, EMBED_BATCH)
+            if not rows:
+                continue
+            vectors = self.pool.embed([str(row["text"]) for row in rows])
+            if vectors is None:
+                return EMBED_BACKOFF
+            pairs = zip(rows, vectors, strict=True)
+            self.board.store_vectors(
+                kind, [(int(row["id"]), str(row["forum"]), vector) for row, vector in pairs], model
+            )
+            if len(rows) == EMBED_BATCH:
+                wait = 0.1
+        return wait
+
     def stop(self) -> None:
         """Ask the daemon to stop; the subforums stay open, and go on when it starts again."""
         self._stopping.set()
@@ -399,6 +437,7 @@ class Swarm:
         server = DaemonServer(("127.0.0.1", self.settings.port), self)
         threading.Thread(target=server.serve_forever, daemon=True, name="http").start()
         threading.Thread(target=self.serve_logins, daemon=True, name="logins").start()
+        threading.Thread(target=self.embed_forever, daemon=True, name="embedder").start()
         info = {"pid": os.getpid(), "port": server.server_address[1], "started": time.time()}
         (self.directory / "daemon.json").write_text(json.dumps(info))
         logger.info(
@@ -619,6 +658,9 @@ class DaemonHandler(BaseHTTPRequestHandler):
                         {"forum": forum["forum"], "source": board.get("source"), "repo": board.get("workdir")}
                     )
             return {**answer, "sources": sources}
+        if parts == ["result"]:
+            pool.result(token, str(data.get("id", "")), list(data.get("result") or ["fail", None, "no result"]))
+            return {"taken": True}
         if parts == ["bye"]:
             pool.bye(token)
             return {"bye": True}

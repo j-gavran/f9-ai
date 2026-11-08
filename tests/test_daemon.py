@@ -4,6 +4,7 @@ import getpass
 import json
 import shutil
 import socket
+import struct
 import subprocess
 import tempfile
 import threading
@@ -23,6 +24,7 @@ from f9_swarm.config import load_config
 from f9_swarm.swarm import daemon as daemon_module
 from f9_swarm.swarm import executor as executor_module
 from f9_swarm.swarm import forums
+from f9_swarm.swarm import runner as runner_module
 from f9_swarm.swarm.board import BoardError
 from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.daemon import Swarm
@@ -312,6 +314,46 @@ def test_a_deleted_subforum_is_yours_no_more_and_the_board_link_needs_none(swarm
     assert "You act in no subforum: open one on the website" in captured.out + captured.err
 
 
+def fake_meaning(text):
+    """Return a fake vector of `text` for the embedding tests: along the loss or the loader, whatever its words."""
+    lower = text.lower()
+    return struct.pack("3f", float("loss" in lower or "nan" in lower), float("loader" in lower), 0.05)
+
+
+def test_a_runner_embeds_for_the_daemon_which_keeps_the_vectors_of_its_board(swarm, monkeypatch, tmp_path):
+    daemon, config, url = swarm
+    monkeypatch.setattr(
+        runner_module, "embed", lambda config, texts, query=False: [fake_meaning(text) for text in texts]
+    )
+    monkeypatch.setattr(runner_module, "readiness", lambda config: {})  # it reaches the GPU pcs
+    token = sign_in(daemon)
+    running = Runner(config, DaemonLink(config.daemon, [], config.state_dir, base=url), token)
+    thread = threading.Thread(target=running.run, daemon=True)
+    thread.start()
+    try:
+        wait_for(lambda: daemon.pool.runners)
+        [registered] = daemon.pool.runners.values()
+        daemon.pool.poll(registered.token, {"ready": {}, "cern_ends": None}, 0)
+        taken = []
+        result = daemon.pool.result
+        monkeypatch.setattr(daemon.pool, "result", lambda *args: taken.append(args[1]) or result(*args))
+        vectors = daemon.pool.embed(["the loss is NaN", "the loader"])
+        assert vectors == [fake_meaning("the loss is NaN"), fake_meaning("the loader")]
+        assert len(taken) == 1  # sent back at once, not with the runner's next poll
+        board = daemon.board.scope("x")
+        post = board.post("worker-1", "finding", "The loss is NaN")
+        task = board.add_task("admin", "Fix the loader")
+        assert daemon.embed_round("fake") == 3.0
+        assert board.vector_of("post", post) == fake_meaning("The loss is NaN\n\n")
+        assert board.vector_of("task", task) == fake_meaning("Fix the loader\n\n")
+        monkeypatch.setattr(daemon.pool, "embed", lambda texts, query=False: None)
+        board.post("worker-1", "finding", "Another")
+        assert daemon.embed_round("fake") == 60.0  # no runner embeds now: it waits longer
+    finally:
+        running.stop()
+        thread.join(timeout=10)
+
+
 def test_the_daemon_takes_up_the_subforums_it_ran(swarm, tmp_path):
     daemon, config, _ = swarm
     forum = join(daemon, config, sign_in(daemon), repository(tmp_path / "proj"))
@@ -569,8 +611,6 @@ def test_claude_is_ready_on_a_runner_only_with_a_login(tmp_path, monkeypatch, fa
 
 def test_a_runner_gives_its_cern_models_only_while_the_gateway_answers(tmp_path, monkeypatch):
     from types import SimpleNamespace
-
-    from f9_swarm.swarm import runner as runner_module
 
     def model(name: str) -> CernModel:
         return CernModel(

@@ -20,7 +20,7 @@ def test_repo_config_loads():
     big = ["qwen-27b", "gemma-31b", "gemma-26b", "nanbeige-33b", "glm-4.7-flash", "nemotron-74b"]  # one at a time
     mayas = ["glm-5.3-flash-maya-xs", "glm-5.3-flash-maya-s24"]  # Project Maya, on pc12 alone
     assert served == {
-        "pc10": ["qwen-9b"], "pc11": ["qwen-9b"], "pc12": [*big, *mayas], "pc13": big, "pc14": big,
+        "pc10": ["qwen-embed"], "pc11": ["qwen-embed"], "pc12": [*big, *mayas], "pc13": big, "pc14": big,
         "pc16": big, "pc17": big, "pc18": big,
     }  # fmt: skip
     for host in config.make_hosts():  # a port of its own for each server of a pc
@@ -56,7 +56,9 @@ def test_repo_config_loads():
     assert config.state_dir == Path("~/.local/state/f9-swarm").expanduser()
     raw = yaml.safe_load(DEFAULT_PATH.read_text())
     assert [name for name, entry in raw["models"].items() if "effort" not in entry] == []  # set for each model
-    assert (config.models["qwen-27b"].effort, config.models["qwen-9b"].effort) == ("medium", None)
+    assert (config.models["qwen-27b"].effort, config.models["qwen-embed"].effort) == ("medium", None)
+    embedder = config.models["qwen-embed"]  # the board's posts and tasks by meaning, on the small cards alone
+    assert isinstance(embedder, LocalModel) and embedder.kind == "embedding" and "--embedding" in embedder.args
     qwen = next(host for host in config.make_hosts() if host.name == "pc13").servers["qwen-27b"]
     assert qwen.settings()["contexts"] == [[163840, 24200], (131072, 22900), (98304, 21800)]  # for the supervisor
 
@@ -235,6 +237,7 @@ def test_other_swarm_files_replace_those_of_the_config_and_a_bad_one_names_itsel
         ({"swarm": {"admin_mode": "auto"}}, "swarm.admin_mode 'auto' is not one of headless, manual"),
         ({"swarm": {"admin_wakes_per_hour": 0}}, "admin_wakes_per_hour and admin_items must be positive"),
         ({"swarm": {"budget_usd": -1}}, "swarm.budget_usd must not be negative, 0 for no cap"),
+        ({"swarm": {"news_similarity": 1.5}}, "swarm.news_similarity is a closeness in meaning, above 0 and at most 1"),
         ({"swarm": {"body_chars": 3000, "admin_body_chars": 2000}}, "admin_body_chars must be at least body_chars"),
         ({"tools": {"guard": "yes"}}, "tools.guard"),
         ({"hosts": []}, "non-empty list"),

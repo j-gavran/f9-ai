@@ -7,6 +7,7 @@ callers by token: the Admin's is in a file only its owner can read, the viewer's
 agents get theirs when they start.
 """
 
+import hashlib
 import json
 import logging
 import os
@@ -21,10 +22,13 @@ from types import FrameType
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+import httpx
+
 from f9_swarm.agents.claude import ClaudeModel
 from f9_swarm.agents.runs import RunStore
 from f9_swarm.agents.transcript import RUN_ID, run_events
-from f9_swarm.compute.hosts import Host, LocalModel, host_report
+from f9_swarm.compute.embed import embed, embedding_model
+from f9_swarm.compute.hosts import Host, HostUnavailable, LocalModel, host_report
 from f9_swarm.config import Config, check_effort, config_path, load_config, parse_crew
 from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm.admin import AdminDesk, briefing
@@ -49,7 +53,7 @@ from f9_swarm.swarm.branches import (
 )
 from f9_swarm.swarm.checks import Checker, before_of, check_text, command_of, current_base, facts, work_of
 from f9_swarm.swarm.closures import labels_of, register, status, table
-from f9_swarm.swarm.crew import Crew, efforts_of
+from f9_swarm.swarm.crew import PLANNING_KINDS, Crew, efforts_of
 from f9_swarm.swarm.executor import Executor
 from f9_swarm.swarm.lifecycle import files_of
 from f9_swarm.swarm.powers import Actor, Forbidden, PowersConfig
@@ -68,6 +72,8 @@ READERS = ("admin", "viewer", "user")  # who reads the whole board: the Admin's 
 EVENT_OF_VERDICT = {"accepted": "accept", "rejected": "reject"}
 PHASES = ("wide", "narrow")
 WAKE_TIMEOUT = 120.0  # seconds a stopping hub waits for the Admin's wake to end
+WORDS_SCORE = 0.25  # what matching the words of a search adds to a post's closeness in meaning, from 0 to 1
+DUPLICATES = 6  # the tasks closest to a planner's new one that the hub compares it with
 EXCERPT = 400  # characters of a message to the Admin in the item of its inbox
 
 
@@ -606,7 +612,10 @@ class Hub:
         if not role and assignee:
             role = str((self.board.actor(str(assignee)) or {}).get("role") or "")
         base = self.crew.base(role) if role else None
-        return self.board.add_task(
+        vector = None
+        if parent is not None and parent["kind"] in PLANNING_KINDS:
+            vector = self.hold_duplicate(parent, str(data.get("title", "")), str(data.get("detail", "")))
+        task_id = self.board.add_task(
             actor.name,
             str(data.get("title", "")),
             detail=str(data.get("detail", "")),
@@ -619,6 +628,74 @@ class Hub:
             after=_ids(data.get("after"), "after"),
             closes=closes,
         )
+        model = embedding_model(self.config.models)
+        if vector is not None and model is not None:
+            self.board.store_vectors("task", [(task_id, self.board.forum, vector)], model.name)
+        return task_id
+
+    def hold_duplicate(self, planning: dict[str, Any], title: str, detail: str) -> bytes | None:
+        """Return the vector of a task that a planner creates in task `planning`, after holding it back once when it
+        reads like a task of the subforum that is planned, under way or done: one said again, unchanged, is other
+        work, and is created. None without vectors: the planner's own reading of the tasks is all.
+        """
+        text = f"{title}\n\n{detail}"
+        vectors = self.embed([text])
+        if not vectors:
+            return None
+        said = hashlib.sha256(text.encode()).hexdigest()[:16]
+        key = f"held:{planning['id']}"
+        held = [found for found in (self.board.get(key) or "").split(",") if found]
+        if said in held:
+            return vectors[0]  # said again, unchanged: other work
+        for ref, similarity in self.board.nearest("task", vectors[0], DUPLICATES):
+            if similarity < self.settings.duplicate_similarity:
+                break
+            other = self.board.get_task(ref)
+            if other is None or other["kind"] not in ("work", "revise") or other["status"] in ("cancelled", "failed"):
+                continue
+            self.board.set(key, ",".join([*held, said]))
+            raise BoardError(
+                f"Not created yet: it reads like task #{ref} [{other['status']}] {other['title']} (similarity "
+                f"{similarity:.2f}). Plan only what no task does; if it is other work, create it again with the same "
+                "title and detail, and it is created."
+            )
+        return vectors[0]
+
+    def embed(self, texts: list[str], query: bool = False) -> list[bytes] | None:
+        """Return the vectors of `texts` from the swarm's embedding model, of searches if `query`: a runner makes them
+        on the swarm's daemon, the owner's machine in a swarm of its own. None without the model or when it fails:
+        the board then searches and matches by words.
+        """
+        if not texts or not self.board.vectors or embedding_model(self.config.models) is None:
+            return None
+        if self.shared:
+            return self.crew.executor.embed(texts, query)
+        try:
+            return embed(self.config, texts, query)
+        except (HostUnavailable, RuntimeError, OSError, httpx.HTTPError) as e:
+            logger.warning(f"The board embeds nothing now: {e}")
+            return None
+
+    def search(
+        self, query: str, topic: str | None = None, everywhere: bool = False, limit: int = 20
+    ) -> list[dict[str, Any]]:
+        """Return the visible posts that match search `query`, the best first: those closest in meaning, by the
+        board's vectors, and those with its words, which count for more when they are also close; of topic `topic`
+        alone if given; of this subforum, or of every one if `everywhere`.
+        """
+        found = self.board.search(query, limit=limit, topic=topic, everywhere=everywhere)
+        vectors = self.embed([query], query=True) if query.strip() else None
+        if not vectors:
+            return found
+        posts = {post["id"]: post for post in found}
+        score = dict.fromkeys(posts, WORDS_SCORE)
+        for ref, similarity in self.board.nearest("post", vectors[0], 2 * limit, everywhere):
+            post = posts.get(ref) or self.board.get_post(ref, everywhere=True)
+            if post is None or post["state"] != "visible" or (topic and topic not in post["topics"]):
+                continue
+            posts[ref] = post
+            score[ref] = score.get(ref, 0.0) + similarity
+        return sorted(posts.values(), key=lambda post: -score[post["id"]])[:limit]
 
     def decide(self, actor: Actor, data: dict[str, Any]) -> list[int]:
         """Accept or reject conclusions, with a reason each, and return the decision posts."""
@@ -1475,7 +1552,7 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
             return board.latest_posts(query.get("type"), _int(query.get("limit", 50), "limit"))
         if parts == ["search"]:
             # Agents read every subforum, with everywhere; they write in their own.
-            return board.search(
+            return hub.search(
                 query.get("q", ""), topic=query.get("topic") or None, everywhere=bool(query.get("everywhere"))
             )
         if parts == ["agents"]:

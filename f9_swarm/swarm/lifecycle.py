@@ -52,6 +52,9 @@ class SwarmConfig:
     answer_minutes: float = 5.0  # a question no other agent answered for this long becomes a task for a worker
     post_every: int = 5  # turns of a task without a post after which its agent is told to share what it found
     max_splits: int = 3  # subtasks an agent may split off the task it works on
+    # Closeness in meaning, from 0 to 1, by the board's vectors: measured on 278 tasks and 328 posts of past swarms.
+    duplicate_similarity: float = 0.95  # a planner's new task this close to one of the subforum is held back once
+    news_similarity: float = 0.65  # a post or task of others this close to an agent's task is news for it
     dispatch_minutes: float = 2.0  # idle agents with nothing to take get tasks planned for them after this long
     idle_minutes: float = 5.0  # agents idle for this long raise an item for the Admin; 0 turns it off
     fallback_minutes: float = 10.0  # a task for a specialist that waits this long goes to its base role; 0: never
@@ -102,6 +105,12 @@ class SwarmConfig:
         self.max_splits = int(self.max_splits)
         if self.post_every < 0 or self.max_splits < 0:
             raise ValueError("swarm.post_every and max_splits must be 0, which turns them off, or more.")
+        for name in ("duplicate_similarity", "news_similarity"):
+            setattr(self, name, float(getattr(self, name)))
+            if not 0 < getattr(self, name) <= 1:
+                raise ValueError(
+                    f"swarm.{name} is a closeness in meaning, above 0 and at most 1, not {getattr(self, name)}."
+                )
         self.dispatch_minutes = float(self.dispatch_minutes)
         self.idle_minutes = float(self.idle_minutes)
         if self.dispatch_minutes <= 0 or self.idle_minutes < 0:

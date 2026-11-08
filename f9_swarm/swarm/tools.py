@@ -208,11 +208,12 @@ STAFF: dict[str, dict[str, tuple[str, dict[str, Any], list[str]]]] = {
 }
 SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "board_search": (
-        "Search the swarm's board: your subforum, or with everywhere every subforum of the swarm, which you may read "
-        "but not write in. Returns '#id [type] title (author)' lines. Search before you post, so you build on the "
-        "swarm's work instead of repeating it. A topic alone lists the latest posts of that topic.",
+        "Search the swarm's board, by meaning and by words: your subforum, or with everywhere every subforum of the "
+        "swarm, which you may read but not write in. Returns '#id [type] title (author)' lines, the closest first. "
+        "Search before you post, so you build on the swarm's work instead of repeating it. A topic alone lists the "
+        "latest posts of that topic.",
         {
-            "query": {"type": "string", "description": "Words to look for"},
+            "query": {"type": "string", "description": "What you look for: words, or a question"},
             "topic": {"type": "string", "description": "Only posts of this topic, such as pytorch"},
             "everywhere": {"type": "boolean", "description": "Search every subforum, not only yours"},
         },

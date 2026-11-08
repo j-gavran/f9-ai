@@ -7,6 +7,7 @@ message staff of another subforum as name@forum.
 Only the hub writes to it, from the threads of its web server, so every call takes one lock.
 """
 
+import contextlib
 import copy
 import json
 import re
@@ -126,7 +127,12 @@ CREATE TABLE IF NOT EXISTS closures (
     id INTEGER PRIMARY KEY, forum TEXT NOT NULL DEFAULT '', label TEXT NOT NULL, post INTEGER NOT NULL, task INTEGER, decider TEXT NOT NULL,
     merge TEXT NOT NULL DEFAULT '', created REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS embedded (kind TEXT NOT NULL, ref INTEGER NOT NULL, PRIMARY KEY (kind, ref));
 """
+# The posts and tasks the board keeps vectors of, by meaning, in tables vec_posts and vec_tasks of sqlite-vec: made
+# when the first vectors come, of their size, and made anew for another embedding model.
+VECTOR_KINDS = ("post", "task")
+VECTOR_TABLES = {"post": "posts", "task": "tasks"}
 
 
 class BoardError(ValueError):
@@ -214,6 +220,7 @@ class Board:
         self._db.row_factory = sqlite3.Row
         with self._lock:
             self._db.executescript(SCHEMA)
+        self.vectors = self._load_vectors()  # whether it keeps vectors: sqlite-vec loads here
 
     def scope(
         self,
@@ -231,6 +238,108 @@ class Board:
         other.body_chars = body_chars or self.body_chars
         other.admin_body_chars = admin_body_chars or other.body_chars
         return other
+
+    def _load_vectors(self) -> bool:
+        """Load sqlite-vec into the connection, and return whether it loaded: a Python whose SQLite loads no
+        extensions keeps no vectors, and the board searches by words alone.
+        """
+        try:
+            import sqlite_vec  # here: without it, the board works on, by words
+
+            with self._lock:
+                self._db.enable_load_extension(True)
+                sqlite_vec.load(self._db)
+                self._db.enable_load_extension(False)
+        except (ImportError, AttributeError, sqlite3.Error):
+            return False
+        return True
+
+    def unembedded(self, kind: str, limit: int) -> list[dict[str, Any]]:
+        """Return up to `limit` visible posts, or tasks, of every subforum without a vector yet, the newest first:
+        their `id`, `forum` and `text`, the title and the body or detail.
+        """
+        if kind == "post":
+            return self._all(
+                "SELECT id, forum, title || char(10) || char(10) || COALESCE(body, '') AS text FROM posts"
+                " WHERE state = 'visible' AND id NOT IN (SELECT ref FROM embedded WHERE kind = 'post')"
+                " ORDER BY id DESC LIMIT ?",
+                limit,
+            )
+        return self._all(
+            "SELECT id, forum, title || char(10) || char(10) || COALESCE(detail, '') AS text FROM tasks"
+            " WHERE id NOT IN (SELECT ref FROM embedded WHERE kind = 'task') ORDER BY id DESC LIMIT ?",
+            limit,
+        )
+
+    def store_vectors(self, kind: str, rows: list[tuple[int, str, bytes]], model: str) -> None:
+        """Keep the vectors of posts or tasks, given as (id, subforum, float32 bytes), that embedding model `model`
+        made. Those of another model, or of another size, go first: the board embeds everything anew.
+        """
+        if not rows or not self.vectors:
+            return
+        dims = len(rows[0][2]) // 4
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                found = dict(
+                    self._db.execute(
+                        "SELECT key, value FROM meta WHERE forum = '' AND key IN ('vector_model', 'vector_dims')"
+                    ).fetchall()
+                )
+                if found.get("vector_model") != model or found.get("vector_dims") != str(dims):
+                    for name in VECTOR_KINDS:
+                        self._db.execute(f"DROP TABLE IF EXISTS vec_{name}s")
+                    self._db.execute("DELETE FROM embedded")
+                    for key, value in (("vector_model", model), ("vector_dims", str(dims))):
+                        self._db.execute(
+                            "INSERT INTO meta (forum, key, value) VALUES ('', ?, ?)"
+                            " ON CONFLICT(forum, key) DO UPDATE SET value = excluded.value",
+                            (key, value),
+                        )
+                for name in VECTOR_KINDS:
+                    self._db.execute(
+                        f"CREATE VIRTUAL TABLE IF NOT EXISTS vec_{name}s USING vec0("
+                        f"forum TEXT PARTITION KEY, embedding FLOAT[{dims}] distance_metric=cosine)"
+                    )
+                for ref, forum, vector in rows:
+                    self._db.execute(f"DELETE FROM vec_{kind}s WHERE rowid = ?", (ref,))  # noqa: S608  our names
+                    self._db.execute(
+                        f"INSERT INTO vec_{kind}s (rowid, forum, embedding) VALUES (?, ?, ?)",  # noqa: S608  our names
+                        (ref, forum, vector),
+                    )
+                    self._db.execute("INSERT OR IGNORE INTO embedded (kind, ref) VALUES (?, ?)", (kind, ref))
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+            self._db.execute("COMMIT")
+
+    def nearest(self, kind: str, vector: bytes, k: int, everywhere: bool = False) -> list[tuple[int, float]]:
+        """Return the `k` posts, or tasks, closest in meaning to `vector`, as (id, similarity), the closest first:
+        of this subforum, or of every one if `everywhere`. None without vectors yet.
+        """
+        if not self.vectors:
+            return []
+        where = "" if everywhere else " AND forum = ?"
+        try:
+            rows = self._all(
+                f"SELECT rowid AS ref, distance FROM vec_{kind}s WHERE embedding MATCH ? AND k = ?{where}",  # noqa: S608  our names
+                vector,
+                k,
+                *([] if everywhere else [self.forum]),
+            )
+        except sqlite3.OperationalError:  # no vectors yet, or of another size than `vector`
+            return []
+        return [(int(row["ref"]), 1.0 - float(row["distance"])) for row in rows]
+
+    def vector_of(self, kind: str, ref: int) -> bytes | None:
+        """Return the vector of post or task `ref`, or None without one yet."""
+        if not self.vectors:
+            return None
+        try:
+            row = self._one(f"SELECT embedding FROM vec_{kind}s WHERE rowid = ?", ref)  # noqa: S608  our names
+        except sqlite3.OperationalError:
+            return None
+        return bytes(row["embedding"]) if row is not None else None
 
     @contextmanager
     def _write(self) -> Iterator[sqlite3.Connection]:
@@ -770,6 +879,11 @@ class Board:
                 " SELECT 'delete', id, title, body, topics FROM posts WHERE forum = ?",
                 (forum,),
             )
+            for kind, table in VECTOR_TABLES.items():
+                refs = [(row[0],) for row in db.execute(f"SELECT id FROM {table} WHERE forum = ?", (forum,))]  # noqa: S608  our names
+                db.executemany("DELETE FROM embedded WHERE kind = ? AND ref = ?", [(kind, ref) for (ref,) in refs])
+                with contextlib.suppress(sqlite3.OperationalError):  # no vectors yet
+                    db.executemany(f"DELETE FROM vec_{kind}s WHERE rowid = ?", refs)  # noqa: S608  our names
             for table in DELETED_TABLES:
                 db.execute(f"DELETE FROM {table} WHERE forum = ?", (forum,))  # noqa: S608  the names are ours
 

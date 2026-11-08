@@ -15,6 +15,7 @@ brings the branches of your subforums into the checkouts they were copied from.
     python -m f9_swarm.swarm.runner [CONFIG]     # `f9-swarm runner start` runs it in the background
 """
 
+import base64
 import contextlib
 import getpass
 import json
@@ -32,11 +33,14 @@ from pathlib import Path
 from types import FrameType
 from typing import Any
 
+import httpx
+
 from f9_swarm.agents.claude import ClaudeModel
 from f9_swarm.agents.sandbox import HIDE_VARIABLE, SANDBOX_VARIABLE
 from f9_swarm.cern import vpn
 from f9_swarm.cern.gateway import CernModel, ready
-from f9_swarm.compute.hosts import probe_all
+from f9_swarm.compute.embed import embed
+from f9_swarm.compute.hosts import HostUnavailable, probe_all
 from f9_swarm.config import Config, config_path, load_config
 from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm import forums
@@ -283,6 +287,8 @@ class Runner:
         elif kind == "folder":
             self.making.add(str(job["id"]))
             threading.Thread(target=self.folder, args=(job,), daemon=True, name=f"folder-{job['id']}").start()
+        elif kind == "embed":
+            threading.Thread(target=self.embed, args=(job,), daemon=True, name=f"embed-{job['id']}").start()
 
     def start(self, job: dict[str, Any]) -> None:
         """Start the process of a job: an agent's or a wake, with the API, a scratch of its own, and the sandbox
@@ -330,6 +336,21 @@ class Runner:
             self.shells.pop(job["id"], None)
         with self._lock:
             self.results[job["id"]] = [status, code, output[-OUTPUT_CHARS:]]
+
+    def embed(self, job: dict[str, Any]) -> None:
+        """Embed the texts of a job with the swarm's embedding model on the GPU pcs, and send the vectors back at once:
+        the board waits for them, for a search or a planner's new task.
+        """
+        try:
+            vectors = embed(self.config, [str(text) for text in job["texts"]], bool(job.get("query")))
+            result: list[Any] = ["done", 0, json.dumps([base64.b64encode(vector).decode() for vector in vectors])]
+        except (HostUnavailable, RuntimeError, OSError, ValueError, KeyError, httpx.HTTPError) as e:
+            result = ["fail", None, f"{type(e).__name__}: {e}"]
+        try:
+            self.link.call("POST", "/runner/result", self.runner, {"id": job["id"], "result": result})
+        except HubError:
+            with self._lock:
+                self.results[str(job["id"])] = result  # the next poll brings it
 
     def folder(self, job: dict[str, Any]) -> None:
         """Make the folder of a subforum of yours, opened on the website: as you, with a copy of the repository of

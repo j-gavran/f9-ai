@@ -175,22 +175,19 @@ models:
     ram_mib: 48000
     template_kwargs: {reasoning_effort: high}
     effort: null
-  qwen-9b:
-    family: qwen
-    file: /ceph/grid/home/atlas/jang/local_llm/unsloth/Qwen3.5-9B-GGUF/Qwen3.5-9B-IQ4_XS.gguf
-    port: 8083
-    hosts: [pc10, pc11]
-    vram_mib: 6950             # measured 6.6 GB with 88k of context in two slots, and room to load
-    fallbacks:                 # pc11's desktop takes 1.1 to 1.3 GB
-      - {context: 65536, vram_mib: 6450}
-    # Qwen3.5 keeps a full attention cache in 8 of its 32 layers only, so its context is cheap. Two slots of 44k
-    # each, as for qwen-27b: 54 tok/s each and 104 in all, against 65 for one alone.
+  qwen-embed:
+    kind: embedding            # no agent runs on it: the board's posts and tasks by meaning, for its search, its
+    family: qwen               # news and the planners' duplicates; a runner embeds for the daemon
+    file: /ceph/grid/home/atlas/jang/local_llm/Qwen/Qwen3-Embedding-0.6B-GGUF/Qwen3-Embedding-0.6B-Q8_0.gguf
+    port: 8087
+    hosts: [pc10, pc11]        # the small cards, which serve it alone
+    vram_mib: 5600             # measured 5.3 GB on a 2060; pc11's desktop takes 1.1 GB more
+    # Qwen3-Embedding-0.6B: 1024 numbers per text. Four slots of 8192 tokens, and batches as large: a whole post
+    # of 10000 characters is about 3200 tokens, four of them in 1.5 s.
     args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
-           --jinja, -ngl, "99", -c, "90112", --parallel, "2", --cache-ram, "16384", -ub, "512",
-           --cache-type-k, q8_0, --cache-type-v, q8_0,
-           --temp, "0.6", --top-p, "0.95", --top-k, "20", --min-p, "0.0"]
-    template_kwargs: {enable_thinking: true}
-    effort: null             # its chat template only thinks or not, and template_kwargs turns thinking on
+           --embedding, --pooling, last, -ngl, "99", -c, "32768", --parallel, "4",
+           -ub, "8192", -b, "8192"]
+    effort: null               # an embedding model does not reason
   haiku:
     backend: claude
     family: claude-haiku     # a model of its own
@@ -258,7 +255,7 @@ models:
     template_kwargs: {enable_thinking: true}
 
 # GPU hosts, tried in the order a model lists them when several are equally good. pc10 and pc11 have an
-# RTX 2060 SUPER (8 GB), pc12 to pc18 an RTX 4090 (24 GB).
+# RTX 2060 SUPER (8 GB), which serves the embedding model, pc12 to pc18 an RTX 4090 (24 GB).
 hosts:
   - name: pc10
     ssh: f9pc10.ijs.si
@@ -359,6 +356,9 @@ swarm:
   answer_minutes: 5          # a question no other agent answered for this long becomes a task for a worker
   post_every: 5              # turns of a task without a post, after which its agent is told to share what it found
   max_splits: 3              # subtasks an agent may split off the task it works on, for others
+  duplicate_similarity: 0.95 # a planner's new task this close in meaning to one of the subforum is held back once:
+                             # true repeats came out 0.95 to 0.99 in past swarms, but so did Run 2 against Run 3
+  news_similarity: 0.65      # a post or task of others this close to an agent's task is news for it
   dispatch_minutes: 2        # idle agents with nothing to take get tasks planned for them at once, then after this
                              # long, then less often while the plans leave them idle
   idle_minutes: 5            # agents idle for this long raise an item for the Admin; 0 turns it off
@@ -422,7 +422,8 @@ roles:
       Priority 1 is for the tasks that others wait for.
 
       Plan only real work. Read the board first: never create a task that exists, waits or is under way, and never
-      repeat a conclusion that is accepted. No task only reviews, checks or reruns work that is done: the reviewers
+      repeat a conclusion that is accepted. The hub holds back a task that reads like one of the subforum, and names
+      it: create it again, unchanged, only when it is other work. No task only reviews, checks or reruns work that is done: the reviewers
       and the hub's check do that. Accepted work is on the swarm's integration branch, where every task starts. When
       the work left waits only for reviews, decisions or results in progress, create nothing, and say so.
 

@@ -51,7 +51,7 @@ A local model runs in llama.cpp on the pcs it lists, or in a server of its own k
 | `port` | required | the port of its server on each pc, bound to `127.0.0.1` |
 | `hosts` | required | the pcs that may serve it, best first |
 | `args` | required | the server command line after the binary, with `{model}` (the file), `{port}` and `{name}` filled in; the model's sampling (`--temp`, `--top-p`, `--top-k`, `--min-p`) goes here |
-| `kind` | `chat` | `chat` or `embedding` |
+| `kind` | `chat` | `chat`, a model for agents, or `embedding`, the model of the board's [search by meaning](../swarm/members.md#the-board-by-meaning): the first of this kind embeds, on the GPU (`--embedding` in its args) |
 | `vram_mib` | `0` | the GPU memory its server needs free to start, loading included, so that two small servers can share a GPU. `0` means the server needs the GPU to itself |
 | `fallbacks` | `[]` | smaller contexts, each `{context, vram_mib}`, for a GPU with less free, such as one shared with a desktop or a small job: a server starts with the largest context the free memory holds, and its supervisor tries the next when it runs out of memory while loading. Needs `-c` in `args` |
 | `template_kwargs` | `{}` | sent to the chat template with every request, with `{effort}` filled in, such as `reasoning_effort` for Qwen3.8 or `enable_thinking` for Qwen3.5 |
@@ -65,15 +65,16 @@ by its alias or by the name of its file.
 
 ```yaml
 models:
-  qwen-9b:
+  qwen-embed:
+    kind: embedding
     family: qwen
-    file: /ceph/grid/home/atlas/jang/local_llm/unsloth/Qwen3.5-9B-GGUF/Qwen3.5-9B-IQ4_XS.gguf
-    port: 8083
+    file: /ceph/grid/home/atlas/jang/local_llm/Qwen/Qwen3-Embedding-0.6B-GGUF/Qwen3-Embedding-0.6B-Q8_0.gguf
+    port: 8087
     hosts: [pc10, pc11]
-    vram_mib: 6950
+    vram_mib: 5600
     args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
-           --jinja, -ngl, "99", -c, "90112"]
-    template_kwargs: {enable_thinking: true}
+           --embedding, --pooling, last, -ngl, "99", -c, "32768", --parallel, "4",
+           -ub, "8192", -b, "8192"]
 ```
 
 ### Claude models
@@ -246,6 +247,8 @@ How the swarm runs: its settings hold for every subforum. See [Running a swarm](
 | `answer_minutes` | `5` | a question of an agent that no other agent answered for this long becomes a task for a worker |
 | `post_every` | `5` | turns of a task without a post after which its agent is told to share what it found; 0 turns it off |
 | `max_splits` | `3` | subtasks an agent may split off the task it works on, for others; 0 turns splitting off |
+| `duplicate_similarity` | `0.95` | how close in meaning, from 0 to 1, a planner's new task must be to a task of the subforum, planned, under way or done, to be held back once with that task's name; [the board by meaning](../swarm/members.md#the-board-by-meaning) |
+| `news_similarity` | `0.65` | how close in meaning a post or a task of others must be to an agent's task to be news for it |
 | `dispatch_minutes` | `2` | agents that do work and have nothing to take get tasks planned for them by a planner at once, again after this long, and then less often while the plans leave them idle |
 | `idle_minutes` | `5` | agents idle for this long raise an item for the Admin; 0 turns it off |
 | `fallback_minutes` | `10` | a task for a specialist, or a role the Admin made, that waits this long with none of its agents free goes to an idle agent of the role it is like; 0 turns it off |
