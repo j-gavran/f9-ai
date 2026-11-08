@@ -110,7 +110,8 @@ class Specialist:
     description: (
         str  # what its agents do, in the third person: the Admin reads it to pick them, and it is their profile
     )
-    models: list[str]  # the models it may be hired on; `local` stands for every local chat model of the config
+    # The models it may be hired on: `local` stands for every local chat model of the config, and none for any model.
+    models: list[str] = field(default_factory=list)
     like: str = "worker"  # the role of the config whose kind, tools and budgets it has
     prompt: str = ""  # what its agents are for, added to their instructions; by default its description
 
@@ -125,8 +126,8 @@ class Specialist:
             )
         if not self.description:
             raise ValueError(f"Specialist {self.name} needs a description: what its agents can do.")
-        if not isinstance(self.models, list) or not self.models:
-            raise ValueError(f"Specialist {self.name} needs models: a list of the models it may be hired on.")
+        if not isinstance(self.models, list):
+            raise ValueError(f"models of specialist {self.name} must be a list of models, or left out for any model.")
         self.models = [str(model) for model in self.models]
 
 
