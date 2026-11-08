@@ -28,7 +28,7 @@ from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm.board import LONG
 from f9_swarm.swarm.branches import ahead, base_of, branch_of, commit, drop, integration_tree, merge, tree_of, worktree
 from f9_swarm.swarm.branches import checkout as checkout_branch
-from f9_swarm.swarm.client import HubClient, api_client, api_env
+from f9_swarm.swarm.client import HubClient, HubError, api_client, api_env
 from f9_swarm.swarm.lifecycle import files_of, scratch_of
 from f9_swarm.swarm.roles import CrewAgent, Skill, spec_of
 from f9_swarm.swarm.tools import TITLES, SwarmTools, board_tools, render
@@ -106,7 +106,10 @@ def task_text(client: HubClient, task: dict[str, Any]) -> str:
         conclusion = client.get(f"/api/posts/{task['post']}")
         cited = []
         for ref in conclusion["refs"][:5]:
-            cited.append(render(client.get(f"/api/posts/{ref}")))
+            try:
+                cited.append(render(client.get(f"/api/posts/{ref}"), task.get("forum")))
+            except HubError:  # such as a post of a subforum deleted since
+                cited.append(f"#{ref}: not on the board any more")
         sources = "\n\n".join(cited) or "(it cites nothing)"
         where = ""
         if conclusion["task"] is not None:

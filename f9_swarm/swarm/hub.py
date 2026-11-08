@@ -1544,10 +1544,12 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
             base = current_base(board) if any(post["type"] == "conclusion" for post in posts) else None
             return [{**post, "check": check_text(board, post, base)} for post in posts]
         if len(parts) == 2 and parts[0] == "posts":
-            post = board.get_post(_int(parts[1], "post"))
+            # A post of any subforum, which agents read and cite; the hub's check of work of this one alone.
+            post = board.get_post(_int(parts[1], "post"), everywhere=True)
             if post is None:
                 raise NotFound(f"No post {parts[1]}.")
-            return {**post, "check": check_text(board, post, current_base(board))}
+            mine = post["forum"] == board.forum
+            return {**post, "check": check_text(board, post, current_base(board)) if mine else ""}
         if parts == ["posts"]:
             return board.latest_posts(query.get("type"), _int(query.get("limit", 50), "limit"))
         if parts == ["search"]:
