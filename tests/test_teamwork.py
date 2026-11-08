@@ -8,7 +8,8 @@ from f9_swarm.agents.tools import ToolsConfig
 from f9_swarm.swarm import member
 from f9_swarm.swarm.admin import AdminTools
 from f9_swarm.swarm.board import BoardError
-from f9_swarm.swarm.hub import route
+from f9_swarm.swarm.client import HubError
+from f9_swarm.swarm.hub import NotFound, route
 from f9_swarm.swarm.powers import Actor
 from f9_swarm.swarm.roles import spec_of
 from f9_swarm.swarm.tools import SwarmTools
@@ -95,6 +96,27 @@ def test_a_working_agent_hears_what_concerns_it_and_its_topic(team):
     team.board.set("goal", "Make the focal loss finite")
     team.post(other, {"type": "finding", "title": "The focal loss of the validation set is fine"})
     assert beat(team, "worker-1", task) == []  # the goal's words are in every task: no tie to its topic
+
+
+class OverHttp(Direct):
+    """Direct, with the hub's refusals raised as a client over HTTP raises them."""
+
+    def get(self, path, **query):
+        try:
+            return super().get(path, **query)
+        except (NotFound, BoardError) as e:
+            raise HubError(str(e)) from e
+
+
+def test_a_review_reads_the_posts_its_conclusion_cites_in_any_subforum(team):
+    elsewhere = team.board.scope("other").post("worker-9", "finding", "The loader drops the last batch")
+    conclusion = team.post(Actor("worker-1", "member"), {"type": "conclusion", "title": "Fixed", "refs": [elsewhere]})
+    review = team.board.add_task("hub", f"Review #{conclusion}", role="reviewer", kind="review", post=conclusion)
+    text = member.task_text(OverHttp(team, ADMIN), team.board.get_task(review))
+    assert f"#{elsewhere} [finding] The loader drops the last batch -- by worker-9 in subforum other" in text
+    team.board.delete_forum("other")
+    text = member.task_text(OverHttp(team, ADMIN), team.board.get_task(review))  # no crash of the review
+    assert f"#{elsewhere}: not on the board any more" in text
 
 
 def test_a_task_waits_for_the_tasks_it_builds_on_and_starts_with_their_results(team):
