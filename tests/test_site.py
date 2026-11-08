@@ -171,6 +171,14 @@ def test_the_top_bar_shows_the_work_and_the_side_the_logs():
     assert all(f'<a href="#/{view}">' in side for view in ("inbox", "messages", "log"))
 
 
+def test_a_crew_picked_one_by_one_starts_from_the_agents_a_live_subforum_has():
+    editor = (SITE.parent / "crew.js").read_text()
+    switch = editor[editor.index('if (target.name === "crew-mode")') : editor.index("} else if (target.dataset.admin)")]
+    assert switch.index("state.agents = current();") < switch.index("state.agents.push(")  # its agents, else one row
+    current = editor[editor.index("function current()") : editor.index("function value()")]
+    assert "options.agents" in current and "found.count += 1" in current and "picks(agent.role)" in current
+
+
 def test_its_owner_retires_agents_on_the_crew_page_and_an_info_holds_a_whole_description():
     page = SITE.read_text()
     crew = page[page.index("async function viewCrew()") : page.index("function renderPost(")]

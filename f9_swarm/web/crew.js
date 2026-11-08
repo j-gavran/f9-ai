@@ -121,6 +121,21 @@ const CrewEditor = (() => {
     const firstRole = () => ((options.roles.find((role) => (role.kinds || []).includes("work")) || options.roles[0] || {}).name || "");
     const firstModel = () => ((options.models[0] || {}).name || "");
     const changed = () => { if (config.onChange) config.onChange(); };
+    // The agents the subforum has now, such as those its Admin hired within a quota, by role, model and effort: a crew
+    // picked one by one starts from them, so that what you pick adds to the crew instead of replacing it. A role the
+    // Admin made is no role to pick.
+    const picks = (role) => options.roles.some((found) => found.name === role) || options.specialists.some((found) => found.name === role);
+    function current() {
+      const rows = [];
+      for (const agent of options.agents || []) {
+        if (!picks(agent.role)) continue;
+        const effort = agent.effort || null;
+        const found = rows.find((row) => row.role === agent.role && row.model === agent.model && row.effort === effort);
+        if (found) found.count += 1;
+        else rows.push({role: agent.role, model: agent.model, effort, count: 1});
+      }
+      return rows;
+    }
 
     function value() {
       const admin = state.admin.models.length
@@ -189,6 +204,7 @@ const CrewEditor = (() => {
       const target = event.target;
       if (target.name === "crew-mode") {
         state.mode = target.value;
+        if (state.mode === "explicit" && !state.agents.length) state.agents = current();
         if (state.mode === "explicit" && !state.agents.length) state.agents.push({role: firstRole(), model: firstModel(), effort: null, count: 1});
         if (state.mode === "quota" && !state.models.length) state.models.push({model: "local"});
         changed();
