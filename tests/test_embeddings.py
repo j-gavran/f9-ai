@@ -61,7 +61,9 @@ def test_the_board_keeps_the_vectors_of_posts_and_tasks_per_subforum(tmp_path):
     assert [row["id"] for row in board.unembedded("post", 10)] == [theirs, mine]  # the newest first, visible only
     assert board.unembedded("post", 10)[1]["text"] == "The loss is NaN\n\nAt epoch 3."
     assert board.nearest("post", vec(1, 0, 0), 5) == [] and board.vector_of("post", mine) is None  # none yet
+    version = board.everywhere_version
     board.store_vectors("post", [(mine, "a", vec(1, 0, 0)), (theirs, "b", vec(0.9, 0.1, 0))], "small")
+    assert board.everywhere_version == version  # nothing the website shows changed
     assert board.unembedded("post", 10) == []
     assert [ref for ref, _ in board.nearest("post", vec(1, 0, 0), 5)] == [mine]  # of its subforum alone
     near = board.nearest("post", vec(1, 0, 0), 5, everywhere=True)
@@ -74,6 +76,13 @@ def test_the_board_keeps_the_vectors_of_posts_and_tasks_per_subforum(tmp_path):
     assert board.vector_of("task", task) is None and [row["id"] for row in board.unembedded("post", 10)] == [theirs]
     board.delete_forum("a")
     assert board.nearest("post", vec(1, 0, 0, 0), 5, everywhere=True) == []  # its vectors go with it
+    other.store_vectors("post", [(theirs, "b", vec(0, 0, 1, 0))], "large")
+    other.keep_vectors_of("large")  # the model that made them: they stay
+    assert other.vector_of("post", theirs) == vec(0, 0, 1, 0)
+    other.keep_vectors_of("renamed")  # another model, with nothing new to embed: they go all the same
+    assert other.vector_of("post", theirs) is None and [row["id"] for row in other.unembedded("post", 10)] == [theirs]
+    other.store_vectors("post", [(theirs, "b", vec(0, 0, 1))], "renamed")
+    assert other.nearest("post", vec(0, 0, 1), 5) == [(theirs, pytest.approx(1.0))]
 
 
 def test_a_search_finds_posts_by_meaning_and_by_words(team, monkeypatch):

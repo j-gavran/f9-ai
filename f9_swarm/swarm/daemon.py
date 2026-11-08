@@ -406,11 +406,12 @@ class Swarm:
             wait = self.embed_round(model.name)
 
     def embed_round(self, model: str) -> float:
-        """Embed a batch of the posts and one of the tasks without a vector, with embedding model `model`, and
-        return how long to wait for the next round: at once while posts from before wait, longer when no runner
-        reaches the GPU pcs or no pc serves the model.
+        """Embed a batch of the posts and one of the tasks without a vector of embedding model `model`, and return
+        how long to wait for the next round: at once while posts from before wait, longer when no runner reaches
+        the GPU pcs or no pc serves the model.
         """
         wait = EMBED_EVERY
+        self.board.keep_vectors_of(model)
         for kind in VECTOR_KINDS:
             rows = self.board.unembedded(kind, EMBED_BATCH)
             if not rows:

@@ -278,40 +278,48 @@ class Board:
         if not rows or not self.vectors:
             return
         dims = len(rows[0][2]) // 4
-        with self._lock:
-            self._db.execute("BEGIN IMMEDIATE")
-            try:
-                found = dict(
-                    self._db.execute(
-                        "SELECT key, value FROM meta WHERE forum = '' AND key IN ('vector_model', 'vector_dims')"
-                    ).fetchall()
+        with self._write(visible=False) as db:
+            found = dict(
+                db.execute(
+                    "SELECT key, value FROM meta WHERE forum = '' AND key IN ('vector_model', 'vector_dims')"
+                ).fetchall()
+            )
+            if found.get("vector_model") != model or found.get("vector_dims") != str(dims):
+                self._drop_vectors(db)
+                for key, value in (("vector_model", model), ("vector_dims", str(dims))):
+                    db.execute("INSERT INTO meta (forum, key, value) VALUES ('', ?, ?)", (key, value))
+            for name in VECTOR_KINDS:
+                db.execute(
+                    f"CREATE VIRTUAL TABLE IF NOT EXISTS vec_{name}s USING vec0("
+                    f"forum TEXT PARTITION KEY, embedding FLOAT[{dims}] distance_metric=cosine)"
                 )
-                if found.get("vector_model") != model or found.get("vector_dims") != str(dims):
-                    for name in VECTOR_KINDS:
-                        self._db.execute(f"DROP TABLE IF EXISTS vec_{name}s")
-                    self._db.execute("DELETE FROM embedded")
-                    for key, value in (("vector_model", model), ("vector_dims", str(dims))):
-                        self._db.execute(
-                            "INSERT INTO meta (forum, key, value) VALUES ('', ?, ?)"
-                            " ON CONFLICT(forum, key) DO UPDATE SET value = excluded.value",
-                            (key, value),
-                        )
-                for name in VECTOR_KINDS:
-                    self._db.execute(
-                        f"CREATE VIRTUAL TABLE IF NOT EXISTS vec_{name}s USING vec0("
-                        f"forum TEXT PARTITION KEY, embedding FLOAT[{dims}] distance_metric=cosine)"
-                    )
-                for ref, forum, vector in rows:
-                    self._db.execute(f"DELETE FROM vec_{kind}s WHERE rowid = ?", (ref,))  # noqa: S608  our names
-                    self._db.execute(
-                        f"INSERT INTO vec_{kind}s (rowid, forum, embedding) VALUES (?, ?, ?)",  # noqa: S608  our names
-                        (ref, forum, vector),
-                    )
-                    self._db.execute("INSERT OR IGNORE INTO embedded (kind, ref) VALUES (?, ?)", (kind, ref))
-            except BaseException:
-                self._db.execute("ROLLBACK")
-                raise
-            self._db.execute("COMMIT")
+            for ref, forum, vector in rows:
+                db.execute(f"DELETE FROM vec_{kind}s WHERE rowid = ?", (ref,))  # noqa: S608  our names
+                db.execute(
+                    f"INSERT INTO vec_{kind}s (rowid, forum, embedding) VALUES (?, ?, ?)",  # noqa: S608  our names
+                    (ref, forum, vector),
+                )
+                db.execute("INSERT OR IGNORE INTO embedded (kind, ref) VALUES (?, ?)", (kind, ref))
+
+    def keep_vectors_of(self, model: str) -> None:
+        """Drop the vectors that another embedding model made, such as the one of the config before: the board
+        embeds every post and task anew with `model`, even with nothing new to embed, and no search compares the
+        vectors of two models.
+        """
+        if not self.vectors:
+            return
+        found = self._one("SELECT value FROM meta WHERE forum = '' AND key = 'vector_model'")
+        if found is not None and found["value"] != model:
+            with self._write(visible=False) as db:
+                self._drop_vectors(db)
+
+    @staticmethod
+    def _drop_vectors(db: sqlite3.Connection) -> None:
+        """Drop every vector, and the model that made them, in the transaction of `db`."""
+        for name in VECTOR_KINDS:
+            db.execute(f"DROP TABLE IF EXISTS vec_{name}s")
+        db.execute("DELETE FROM embedded")
+        db.execute("DELETE FROM meta WHERE forum = '' AND key IN ('vector_model', 'vector_dims')")
 
     def nearest(self, kind: str, vector: bytes, k: int, everywhere: bool = False) -> list[tuple[int, float]]:
         """Return the `k` posts, or tasks, closest in meaning to `vector`, as (id, similarity), the closest first:
@@ -342,19 +350,20 @@ class Board:
         return bytes(row["embedding"]) if row is not None else None
 
     @contextmanager
-    def _write(self) -> Iterator[sqlite3.Connection]:
+    def _write(self, visible: bool = True) -> Iterator[sqlite3.Connection]:
         """Run one transaction, and count it in the versions of the subforum and of the whole board, so the website
-        knows when to refresh.
+        knows when to refresh; not one that changes nothing it shows, such as the vectors, unless `visible`.
         """
         with self._lock:
             self._db.execute("BEGIN IMMEDIATE")
             try:
                 yield self._db
-                self._db.execute(
-                    "INSERT INTO meta (forum, key, value) VALUES (?, 'version', '1'), (?, 'version', '1') "
-                    "ON CONFLICT(forum, key) DO UPDATE SET value = CAST(value AS INTEGER) + 1",
-                    (self.forum, EVERYWHERE),
-                )
+                if visible:
+                    self._db.execute(
+                        "INSERT INTO meta (forum, key, value) VALUES (?, 'version', '1'), (?, 'version', '1') "
+                        "ON CONFLICT(forum, key) DO UPDATE SET value = CAST(value AS INTEGER) + 1",
+                        (self.forum, EVERYWHERE),
+                    )
             except BaseException:
                 self._db.execute("ROLLBACK")
                 raise
