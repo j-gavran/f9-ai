@@ -34,7 +34,7 @@ EPILOG = """examples:
   f9-swarm run -m full -C ~/proj -f task.md                    may also run bash commands
   f9-swarm run -m none "Explain the difference between X and Y"
   f9-swarm run --resume 20261104-1102 "Now also add type hints"
-  f9-swarm run --model haiku "Review the diff of this branch"  run on a Claude model instead
+  f9-swarm run --model claude-haiku-5.5 "Review the diff of this branch"  run on a Claude model instead
   f9-swarm run --model cern-glm-5.3-flash "Explain fit.py"     or on the CERN AI Gateway, see `f9-swarm cern`
   f9-swarm runs                                                your recent runs
   f9-swarm hosts                                               which GPU hosts are up, free or busy

@@ -4,7 +4,7 @@ A model with `backend: claude` runs a task as a headless Claude Code session ins
 loop. It needs no API key: the session uses your Claude Code login.
 
 ```bash
-f9-swarm run --model haiku -C ~/proj "Review the diff of this branch against main"
+f9-swarm run --model claude-haiku-5.5 -C ~/proj "Review the diff of this branch against main"
 ```
 
 ## What the session may do

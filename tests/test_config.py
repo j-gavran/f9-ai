@@ -18,10 +18,10 @@ def test_repo_config_loads():
     for host in config.make_hosts():
         served[host.name] = list(host.servers)
     big = [
-        "qwen-27b",
-        "gemma-31b",
-        "gemma-26b",
-        "nanbeige-33b",
+        "qwen3.8-27b",
+        "gemma-4-31b",
+        "gemma-4-26b-a4b",
+        "nanbeige4.3-33b",
         "glm-4.7-flash",
         "nemotron-3.5-bolt-74b-a9b",
     ]  # one at a time
@@ -59,14 +59,14 @@ def test_repo_config_loads():
     assert '{"reasoning_effort":"high"}' in command  # JSON braces survive the placeholder filling
     for local in config.local_models():  # slots of their own: a shared pool fails every request when it runs out
         assert local.binary or ("--kv-unified" not in local.args and "--parallel" in local.args)  # llama.cpp's
-    assert isinstance(config.model("haiku"), ClaudeModel)
+    assert isinstance(config.model("claude-haiku-5.5"), ClaudeModel)
     assert config.state_dir == Path("~/.local/state/f9-swarm").expanduser()
     raw = yaml.safe_load(DEFAULT_PATH.read_text())
     assert [name for name, entry in raw["models"].items() if "effort" not in entry] == []  # set for each model
-    assert (config.models["qwen-27b"].effort, config.models["qwen3-embedding-0.6b"].effort) == ("medium", None)
+    assert (config.models["qwen3.8-27b"].effort, config.models["qwen3-embedding-0.6b"].effort) == ("medium", None)
     embedder = config.models["qwen3-embedding-0.6b"]  # the board's posts and tasks by meaning, on the small cards alone
     assert isinstance(embedder, LocalModel) and embedder.kind == "embedding" and "--embedding" in embedder.args
-    qwen = next(host for host in config.make_hosts() if host.name == "pc13").servers["qwen-27b"]
+    qwen = next(host for host in config.make_hosts() if host.name == "pc13").servers["qwen3.8-27b"]
     assert qwen.settings()["contexts"] == [[163840, 24200], (131072, 22900), (98304, 21800)]  # for the supervisor
 
 

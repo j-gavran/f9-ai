@@ -99,7 +99,7 @@ sequenceDiagram
     participant R as A user's runner
     participant A as Agent process
     participant M as Model
-    D->>R: start task 12 as worker-2 on qwen-27b
+    D->>R: start task 12 as worker-2 on qwen3.8-27b
     R->>A: starts it, as the runner's user
     A->>M: asks the model (a GPU pc, Claude or CERN)
     M-->>A: the reply, with tool calls
@@ -118,7 +118,7 @@ subforum run on its owner's runner.
 
 ```mermaid
 flowchart LR
-    ra["Your runner<br/>haiku × 5"] --> pool
+    ra["Your runner<br/>claude-haiku-5.5 × 5"] --> pool
     rb["A colleague's runner<br/>a CERN model × 2"] --> pool
     gpus["GPU pcs<br/>free slots"] --> pool
     pool{"The pool:<br/>fair shares"} --> u1["Ana"]
@@ -150,7 +150,7 @@ flowchart TD
     mine -- "no" --> takes["The subforum that asks<br/>takes the slot"]
 ```
 
-A running task is never stopped: the shares even out as tasks end, in minutes. With the 12 slots of qwen-27b, for
+A running task is never stopped: the shares even out as tasks end, in minutes. With the 12 slots of qwen3.8-27b, for
 example, while Ana opens subforums A and B and Bor opens C:
 
 | | Ana: A | Ana: B | Bor: C |

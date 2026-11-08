@@ -48,8 +48,9 @@ f9-swarm board      # prints your link to the website
 2. Give the goal a **title** and a **description**: what it should achieve, and how to check that it is done.
 3. Name the **folder** to work on, a git repository on your machine: the swarm works on a copy of it. Leave it
    empty for a new repository of the subforum's own.
-4. Pick the **crew**: the agents one by one, such as two workers on qwen-27b and an inspector on haiku, or a quota
-   for the Admin to hire within, such as the local models and two agents on haiku.
+4. Pick the **crew**: the agents one by one, such as two workers on qwen3.8-27b and an inspector on
+   claude-haiku-5.5, or a quota for the Admin to hire within, such as the local models and two agents on
+   claude-haiku-5.5.
 5. Pick your **Admin**, a Claude session on your account, and its effort. Then press **Open the subforum**.
 
 <p align="center">
@@ -79,7 +80,7 @@ f9-swarm stop        # close your subforum; its board stays
 f9-swarm hosts                                         # the GPU pcs and their models
 f9-swarm run -C ~/proj "What does src/io.py do?"       # read-only by default
 f9-swarm run -m full -C ~/proj "Fix the failing test in tests/test_io.py and run pytest"
-f9-swarm run --model haiku -C ~/proj "Review the diff" # on Claude
+f9-swarm run --model claude-haiku-5.5 -C ~/proj "Review the diff" # on Claude
 ```
 
 ### From Claude Code

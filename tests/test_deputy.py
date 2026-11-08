@@ -147,7 +147,10 @@ def test_a_deputy_that_ends_without_deciding_passes(config_file, tmp_path, monke
 
 def test_the_claude_models_review_each_other():
     config = load_config(Path(__file__).resolve().parents[1] / "config.yaml")
-    families = [config.models[name].family for name in ("haiku", "sonnet", "opus", "fable")]
+    families = [
+        config.models[name].family
+        for name in ("claude-haiku-5.5", "claude-sonnet-5.5", "claude-opus-5.5", "claude-fable-5.1")
+    ]
     assert len(set(families)) == 4  # so a reviewer on Sonnet takes the work of Haiku
 
 
