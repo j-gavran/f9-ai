@@ -6,7 +6,7 @@ const CrewEditor = (() => {
   const h = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
   const BACKENDS = [["local", "GPU pcs"], ["claude", "Claude"], ["cern", "CERN AI Gateway"]];
   const GROUPS = ["local", "all"];  // in a quota: every model of the GPU pcs, or every model of the swarm
-  const ROOM = {local: "their slots", all: "their slots and pledges"};  // what bounds the agents on them
+  const ROOM = {local: "their slots", all: "their room"};  // what bounds the agents on them: slots and pledges
 
   const opened = new Set();  // the agents' rows whose info is open: still open as the page draws the editor again
   const modelOf = (options, name) => options.models.find((item) => item.name === name);
