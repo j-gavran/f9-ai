@@ -1483,6 +1483,15 @@ class Crew:
             return
         self.board.update_task(task["id"], status="failed")
         self.reputation.apply("fail", "hub", task["assignee"] or "hub", f"Task #{task['id']} failed: {reason}.")
+        if task["kind"] in ("review", "opinion") and task["post"]:
+            # Its conclusion waits for no other review: the Admin decides it, which ends the work's review too.
+            self.board.raise_item(
+                "admin", "failed",
+                f"Task #{task['id']} failed: {reason}. Conclusion #{task['post']} has no review now: decide it, or "
+                "add a task to check it.",
+                stakes=2, post=task["post"],
+            )  # fmt: skip
+            return
         self.board.raise_item("admin", "failed", f"Task #{task['id']} failed: {reason}.", stakes=2)
 
     # What a working agent hears from the hub.
