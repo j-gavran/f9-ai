@@ -188,7 +188,7 @@ The defaults of `run`.
 | Key | Default | Meaning |
 |---|---|---|
 | `command` | `claude` | the Claude Code command |
-| `run_usd` | `1.0` | the most one run of Claude Code may spend: a run of `f9-swarm run`, or a wake of the Admin. Claude Code stops it there. A task of a Claude agent may spend what its token budget needs at the model's prices, at least this and at most what is left of the swarm's money; a task stopped there is metered at Claude Code's own count and goes on in its next attempt. The cap of a whole swarm is [`swarm.budget_usd`](#swarm) |
+| `run_usd` | `1.0` | the most one run of Claude Code may spend: a run of `f9-swarm run`, or a wake of the Admin. Claude Code stops it there. A task of a Claude agent may spend what its token budget needs at the model's prices, at least this and at most what is left of the swarm's money; a task stopped there is metered at Claude Code's own count and goes on in its next run. The cap of a whole swarm is [`swarm.budget_usd`](#swarm) |
 
 ## `cern`
 
@@ -237,7 +237,8 @@ How the swarm runs: its settings hold for every subforum. See [Running a swarm](
 | `refresh` | `3` | seconds between the hub's rounds, and between updates of the website |
 | `meter_every` | `60` | seconds between the hub's probes of the pcs, for the GPU meter |
 | `stall_minutes` | `20` | a task without a sign of life for this long has failed |
-| `attempts` | `2` | tries of a task before it fails for good |
+| `attempts` | `2` | runs of a task that end without a report, by a crash or a stall, before it fails for good; a run that a restart of the hub ended does not count |
+| `max_runs` | `4` | runs of a task at most: a run stopped at its turns or budget, or that reports itself blocked once told to wrap up, goes on in the next from its branch, with no item for the Admin; the last one fails |
 | `admin_mode` | `headless` | who is the Admin of a swarm started from a terminal: `headless`, a fresh Claude session the hub wakes when the inbox needs it, or `manual`, you. A Claude Code session that starts a swarm is its Admin. `start --admin` overrides both |
 | `admin_wait_minutes` | `20` | how long an item waits, so that one wake handles several; blockers, challenged conclusions, a paused swarm, the work done and the final report wake the Admin at once |
 | `admin_wakes_per_hour` | `4` | the most wakes in an hour; the rest wait |
@@ -253,7 +254,7 @@ How the swarm runs: its settings hold for every subforum. See [Running a swarm](
 | `round_posts` | `10` | new posts of others, of the kinds a round votes on, after which the hub calls the next round by itself; 0 leaves the rounds to the Admin and the deputy |
 | `dispatch_minutes` | `2` | agents that do work and have nothing to take get tasks planned for them by a planner at once, again after this long, and then less often while the plans leave them idle |
 | `idle_minutes` | `5` | agents idle for this long raise an item for the Admin; 0 turns it off |
-| `fallback_minutes` | `10` | a task for a specialist, or a role the Admin made, that waits this long with none of its agents free goes to an idle agent of the role it is like; 0 turns it off |
+| `fallback_minutes` | `10` | a task that waits this long with none of its role's agents free goes to an idle agent of a role like it: a task for a specialist, or a role the Admin made, to the role it is like; a task for a role of the config to its specialists and made roles, on models that cost nothing. 0 turns it off |
 | `backlog_minutes` | `3` | ready tasks that no agent can take for this long, while the crew has room for more agents, raise an item for the Admin to hire; 0 turns it off |
 | `check` | `""` | the shell command that checks the work of each conclusion, merged onto the integration branch, such as its build and tests; `start --check` sets a swarm's own, and `f9-swarm checks --command` changes it while it runs. Empty: the hub only test-merges |
 | `check_minutes` | `10` | a check that runs longer is stopped; its conclusion goes on to its review, which hears that the check ran out of time |

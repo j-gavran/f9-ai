@@ -43,6 +43,8 @@ MAX_TOPICS = 5  # topics of a post or a subforum
 TOPIC_CHARS = 32
 # A post that has topic `?`.
 HAS_TOPIC = "EXISTS (SELECT 1 FROM json_each(p.topics) t WHERE t.value = ?)"
+# The columns added since the first boards, which a board made before them gets when it opens: table, column, type.
+ADDED = (("tasks", "failures", "INTEGER NOT NULL DEFAULT 0"),)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -86,7 +88,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     model TEXT NOT NULL DEFAULT '', started REAL, heartbeat REAL, turns INTEGER NOT NULL DEFAULT 0,
     tokens INTEGER NOT NULL DEFAULT 0, usd REAL NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0,
     calls TEXT NOT NULL DEFAULT '[]', warned INTEGER NOT NULL DEFAULT 0, after TEXT NOT NULL DEFAULT '[]',
-    closes TEXT NOT NULL DEFAULT '[]'
+    closes TEXT NOT NULL DEFAULT '[]', failures INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS tasks_forum ON tasks(forum, status);
 CREATE TABLE IF NOT EXISTS events (
@@ -220,6 +222,9 @@ class Board:
         self._db.row_factory = sqlite3.Row
         with self._lock:
             self._db.executescript(SCHEMA)
+            for table, column, kind in ADDED:  # to a board made before them
+                if column not in {row[1] for row in self._db.execute(f"PRAGMA table_info({table})")}:
+                    self._db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
         self.vectors = self._load_vectors()  # whether it keeps vectors: sqlite-vec loads here
 
     def scope(
@@ -1033,7 +1038,7 @@ class Board:
         """Change fields of task `task_id`, such as its status, assignee or progress."""
         allowed = {
             "status", "assignee", "run", "result", "model", "started", "heartbeat", "turns", "tokens", "usd",
-            "attempts", "calls", "warned",
+            "attempts", "failures", "calls", "warned",
         }  # fmt: skip
         if "calls" in fields:
             fields["calls"] = json.dumps(fields["calls"])

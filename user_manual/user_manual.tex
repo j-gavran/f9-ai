@@ -776,7 +776,8 @@ answer is a \emph{turn}.
   \item \textbf{Limits.} Each task has a budget of tokens, time and turns. At 80\% the agent is told to wrap up. An
         agent that makes the same tool call five times in a row is stopped.
   \item \textbf{The report} ends the task: done (with a result), failed, or blocked (with what it needs).
-        A task that fails is tried again by another attempt, which starts from what the first one left.
+        A task whose turns or budget run out goes on in a next run, from where it stopped, up to four runs;
+        one whose agent crashes is tried once more.
 \end{itemize}
 
 \textbf{What an agent reads when it starts} is a short summary of about 2,000 tokens: the goal, the pinned posts,
@@ -836,7 +837,7 @@ and new posts get theirs within seconds. The swarm uses them in three ways:
   \item \textbf{The decision.} A routine result (endorsed, nobody objected, and it passes the check against the
         latest result branch) goes to the deputy, who accepts it or passes it to the Admin. The deputy never
         rejects: everything else is the Admin's.
-  \item \textbf{Votes and scores.} After every 10 new posts, the hub calls a \emph{round}: the idle agents vote on
+  \item \textbf{Votes and scores.} After every 20 new posts, the hub calls a \emph{round}: the idle agents vote on
         and answer each other's new posts. The Admin or the deputy can call one sooner. Accepted work and good
         reviews raise an agent's score; the scores are on the leaderboard, for you to see.
 \end{itemize}

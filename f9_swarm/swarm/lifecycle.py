@@ -9,6 +9,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -17,6 +18,8 @@ from f9_swarm.swarm.board import Board
 from f9_swarm.swarm.roles import RESERVED
 
 HUB_START_TIMEOUT = 30.0  # seconds for the hub to bind its port
+GONE = ".gone-"  # the start of the name of a directory on its way out, see `discard`
+GONE_RETRY = 600.0  # seconds between tries at such a directory that would not all go, such as files of another user
 ADMIN_MODES = ("headless", "manual")
 # The files a swarm keeps a copy of, as NAME.yaml in its directory: the models of its crew, the specialists the
 # Admin may hire, and the skills of the agents. Skills come last, since they name specialists.
@@ -40,7 +43,8 @@ class SwarmConfig:
     refresh: float = 3.0  # seconds between the hub's rounds, and between updates of the website
     meter_every: float = 60.0  # seconds between the hub's probes of the hosts, for the GPU meter
     stall_minutes: float = 20.0  # a task without a sign of life for this long has failed
-    attempts: int = 2  # tries of a task before it fails for good
+    attempts: int = 2  # runs of a task that end without a report, by a crash or a stall, before it fails for good
+    max_runs: int = 4  # runs of a task at most: one stopped at its budget goes on in the next, up to the last
     admin_mode: str = "headless"  # headless: the hub wakes the Admin as a Claude session; manual: you are the Admin
     admin_wait_minutes: float = 20.0  # an item waits this long, so that one wake handles several
     admin_wakes_per_hour: int = 4
@@ -58,7 +62,7 @@ class SwarmConfig:
     round_posts: int = 10  # new posts of others that the hub waits for, then calls the next round itself; 0: never
     dispatch_minutes: float = 2.0  # idle agents with nothing to take get tasks planned for them after this long
     idle_minutes: float = 5.0  # agents idle for this long raise an item for the Admin; 0 turns it off
-    fallback_minutes: float = 10.0  # a task for a specialist that waits this long goes to its base role; 0: never
+    fallback_minutes: float = 10.0  # a task waiting this long for its role goes to one like it, see Crew.fallbacks
     backlog_minutes: float = 3.0  # ready tasks no agent can take for this long, with room to hire: an item; 0: off
     check: str = ""  # the shell command that checks work merged onto the integration branch, such as its tests
     check_minutes: float = 10.0  # a check that runs longer fails
@@ -83,8 +87,9 @@ class SwarmConfig:
         self.read_dirs = [str(Path(path).expanduser()) for path in self.read_dirs]
         self.stall_minutes = float(self.stall_minutes)
         self.attempts = int(self.attempts)
-        if self.stall_minutes <= 0 or self.attempts < 1:
-            raise ValueError("swarm.stall_minutes and swarm.attempts must be positive.")
+        self.max_runs = int(self.max_runs)
+        if self.stall_minutes <= 0 or self.attempts < 1 or self.max_runs < 1:
+            raise ValueError("swarm.stall_minutes, swarm.attempts and swarm.max_runs must be positive.")
         self.admin_mode = str(self.admin_mode)
         if self.admin_mode not in ADMIN_MODES:
             raise ValueError(f"swarm.admin_mode '{self.admin_mode}' is not one of {', '.join(ADMIN_MODES)}.")
@@ -234,6 +239,39 @@ def create(
 def scratch_of(directory: Path, task: int) -> Path:
     """Return the scratch directory of task `task` of the swarm in `directory`: its $TMPDIR, which goes with it."""
     return directory / "scratch" / f"t{task}"
+
+
+_gone_lock = threading.Lock()
+_going: set[str] = set()  # the directories that a thread deletes now
+_gone_tried: dict[str, float] = {}  # and when the last try at each began, of those still there
+
+
+def discard(path: Path) -> None:
+    """Delete directory `path` in the background: renamed at once to a name that starts with GONE, then deleted by a
+    thread, since a big tree on ceph takes minutes that the hub's round must not wait for. A directory named so
+    already, such as one an earlier hub left half deleted, is deleted again, every GONE_RETRY seconds at most.
+    """
+    gone = path if path.name.startswith(GONE) else path.with_name(f"{GONE}{path.name}-{time.time_ns()}")
+    key = str(gone)
+    with _gone_lock:
+        if key in _going or time.time() - _gone_tried.get(key, -GONE_RETRY) < GONE_RETRY:
+            return
+        if gone != path:
+            try:
+                path.rename(gone)
+            except OSError:
+                return  # gone already
+        _going.add(key)
+        _gone_tried[key] = time.time()
+
+    def delete() -> None:
+        shutil.rmtree(gone, ignore_errors=True)
+        with _gone_lock:
+            _going.discard(key)
+            if not gone.exists():
+                _gone_tried.pop(key, None)
+
+    threading.Thread(target=delete, daemon=True, name=f"discard {gone.name}").start()
 
 
 def files_of(directory: Path) -> dict[str, Path]:

@@ -118,6 +118,22 @@ def test_a_task_waits_for_the_process_of_its_last_attempt_to_end(swarm):
     assert (swarm.board.get_task(task)["status"], swarm.board.get_task(task)["attempts"]) == ("working", 2)
 
 
+def test_only_runs_that_end_without_a_report_use_up_the_tries_of_a_task(swarm):
+    task = add_task(swarm, "Find the NaN")
+    swarm.crew.schedule()
+    swarm.board.update_task(task, attempts=3)  # it went on twice after its turns ran out
+    swarm.crew.recover()  # the hub restarted: no fault of the task's
+    assert (swarm.board.get_task(task)["status"], swarm.board.get_task(task)["failures"]) == ("open", 0)
+    end_processes()
+    for expected in [("open", 1), ("failed", 2)]:  # its process dies without a report, twice: attempts is 2
+        swarm.crew.schedule()
+        FakeProcess.started[-1].code = 1
+        swarm.crew.check()
+        found = swarm.board.get_task(task)
+        assert (found["status"], found["failures"]) == expected
+    assert [item["kind"] for item in swarm.board.inbox("admin")] == ["failed"]
+
+
 def test_a_process_that_ended_is_dealt_with_once_and_forgotten(swarm):
     task = add_task(swarm, "Find the NaN")
     swarm.crew.schedule()

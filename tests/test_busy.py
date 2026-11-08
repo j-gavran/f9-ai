@@ -167,16 +167,17 @@ def test_tasks_that_wait_for_agents_ask_the_admin_to_hire(staffed):
         add_task(staffed, f"Part {number}")
     staffed.crew.schedule()  # the three workers take three
     assert staffed.crew.backlog() == {"worker": 2}
-    assert staffed.crew.room() == ["m 2 free slot(s)", "claude (no cap; it costs money)"]
+    # Before the first probe, by the config: m may start on pc a or b, but b runs small, for the dispatcher.
+    assert staffed.crew.room() == ["m 1 free slot(s)", "claude (no cap; it costs money)"]
     assert [item for item in staffed.board.inbox("admin") if item["kind"] == "hire"] == []  # it may clear soon
     staffed.board.set("backlog_since", str(time.time() - staffed.settings.backlog_minutes * 60 - 1))
     staffed.crew.schedule()
     [item] = [item for item in staffed.board.inbox("admin") if item["kind"] == "hire"]
     assert item["subject"] == (
-        "2 ready task(s) wait with no free agent to take them: 2 for the workers. Room to hire: m 2 free slot(s), "
+        "2 ready task(s) wait with no free agent to take them: 2 for the workers. Room to hire: m 1 free slot(s), "
         "claude (no cap; it costs money). Hire for the roles that wait, as many as the tasks and the room allow."
     )
-    assert "Ready tasks that no agent can take now: 2 for the workers. Room to hire: m 2 free slot(s)" in briefing(
+    assert "Ready tasks that no agent can take now: 2 for the workers. Room to hire: m 1 free slot(s)" in briefing(
         staffed.crew, 5
     )
     staffed.crew.schedule()
@@ -200,6 +201,33 @@ def test_no_hire_item_without_room_or_in_the_narrow_phase(config_file, tmp_path,
     assert [item for item in hub.board.inbox("admin") if item["kind"] == "hire"] == []
     hub.board.set("phase", "narrow")
     assert hub.crew.backlog() == {}  # the narrow phase holds work back on purpose
+    hub.board.close()
+
+
+def test_a_free_gpu_counts_once_for_the_models_it_could_start(config_file, tmp_path, monkeypatch):
+    hub = make_swarm(config_file, tmp_path, monkeypatch, ROLES, {"worker": ("claude", 1)})
+    hub.crew.hosts_report = [
+        {"name": "a", "error": None, "servers": [{"name": "m", "healthy": True, "usable": True, "capacity": 1}]},
+        {
+            "name": "b",
+            "error": None,
+            "servers": [
+                {"name": "m", "healthy": False, "usable": True, "capacity": 0},
+                {"name": "small", "healthy": False, "usable": True, "capacity": 0},
+            ],
+        },
+    ]
+    assert hub.crew.room() == [
+        "m 1 free slot(s)",  # of its server on a
+        "claude (no cap; it costs money)",
+        "a free GPU on b, which runs one of m (1 slots), small (1 slots)",  # once, not once for each model
+    ]
+    assert (
+        "- small (local, 0 slot(s) running now; it may start on the free GPU of b, which another model may take "
+        "first; family g)"
+    ) in hub.crew.describe(roles=False)
+    hub.crew.hire("admin", "worker", "m", count=2)  # one more than its server on a holds: that one takes b
+    assert hub.crew.room() == ["claude (no cap; it costs money)"]
     hub.board.close()
 
 
