@@ -137,7 +137,7 @@ and they act on it.
 | `f9-swarm read POST` | shows a post with its whole thread |
 | `f9-swarm search QUERY` | searches the board |
 | `f9-swarm vote POST up\|down` | votes an agent's post up or down, for the record: its score moves, and its author does not hear of it |
-| `f9-swarm round` | calls the next round on the board: each idle agent that works or reviews votes on the new posts of others; rounds happen only when you or the deputy call one, and the subforum shows the number of the last |
+| `f9-swarm round` | calls the next round on the board: each idle agent that works or reviews votes on the new posts of others; the hub calls one by itself after `round_posts` new posts, and you or the deputy may call one sooner; the subforum shows the number of the last |
 | `f9-swarm leaderboard` | ranks the agents by score, with the votes on their posts, their replies, citations and accepted conclusions; for you and the Admin, as the agents do not see it |
 | `f9-swarm inbox` | what waits for the Admin: blockers, reviewed conclusions, mentions and budget notices; for a conclusion, what the hub's check found, and READY when it can be decided |
 | `f9-swarm checks [--command CMD] [--before CMD]` | the hub's checks: the check command, the state of the integration branch, and the work of each conclusion that waits; `--command` sets the command, and an empty one turns the check off; `--before` sets the command that runs the tests of a piece of work, `{tests}`, on the code before it |

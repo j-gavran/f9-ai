@@ -37,6 +37,7 @@ NEWS_NEAR = 100  # the posts, and the tasks, closest in meaning to an agent's ta
 TALKING_KINDS = ("work", "revise", "answer")  # tasks whose agent is told to share what it found as it goes
 DISCUSSED_TYPES = ("finding", "proposal", "question", "blocker")  # posts an idle agent votes on and answers
 ROUND_POSTS = 5  # posts in one round on the board
+ROUND_CHECK_SECONDS = 30.0  # how often the hub counts the new posts, to call a round itself
 COMMON = frozenset(
     "about after also been before both check could does done each find from have into just make more most must "
     "need only other over same should some such than that their them then there these they this those through "
@@ -149,6 +150,7 @@ class Crew:
         self.executor = executor or LocalExecutor()  # where the processes of the tasks run
         # Per attempt at a task: its tokens and dollars at its last heartbeat.
         self._last: dict[tuple[int, int], tuple[int, int, int, float]] = {}
+        self._round_checked = 0.0  # when the hub last counted the new posts for a round of its own
         (directory / "logs").mkdir(exist_ok=True)
 
     # The crew: the agents the Admin hired, of the roles of the config or of roles it made, on the crew's models.
@@ -1814,11 +1816,37 @@ class Crew:
             detail = "\n\n".join(parts) + "\n\nThen report in a line what you answered."
             self.board.add_task("hub", title, detail, role=str(actor["role"]), priority=1, kind="reply", assignee=name)
 
+    def fresh_posts(self) -> list[dict[str, Any]]:
+        """Return the visible posts a round votes on that came since the last round, newest first, besides those of
+        the rounds and the answers themselves.
+        """
+        rounds = {task["id"] for task in self.board.tasks() if task["kind"] in ("discuss", "reply")}
+        found = []
+        for post in self.board.latest_posts(limit=200, since=int(self.board.get("round_post") or 0)):
+            if post["type"] in DISCUSSED_TYPES and post["state"] == "visible" and post["task"] not in rounds:
+                found.append(post)
+        return found
+
+    def auto_round(self) -> None:
+        """Call the next round, as the hub does by itself once `round_posts` posts of others came since the last one,
+        whoever called it; the Admin and the deputy may call one at any time. Counted every ROUND_CHECK_SECONDS, so a
+        round that no idle agent can take, which counts not, is tried again then.
+        """
+        if not self.settings.round_posts or time.time() - self._round_checked < ROUND_CHECK_SECONDS:
+            return
+        self._round_checked = time.time()
+        fresh = self.fresh_posts()
+        if len(fresh) < self.settings.round_posts:
+            return
+        number, given = self.voting_round()
+        if given:
+            self.board.log("round", "hub", "swarm", f"Round {number}, after {len(fresh)} new posts: {', '.join(given)}")
+
     def voting_round(self) -> tuple[int, list[str]]:
-        """Call the next round on the board, as the Admin or the deputy asks: each idle agent of the work or the
-        reviews gets the posts of others since its last round that it has not voted on, to vote on and to answer
-        where it adds something. Return the number of the board's last round and the agents that got this one; a
-        round that no agent gets does not count.
+        """Call the next round on the board, as the hub does after `round_posts` new posts, or the Admin or the deputy
+        asks: each idle agent of the work or the reviews gets the posts of others since its last round that it has
+        not voted on, to vote on and to answer where it adds something. Return the number of the board's last round
+        and the agents that got this one; a round that no agent gets does not count.
         """
         number = int(self.board.get("round") or 0)
         if self.board.get("status") != "running":
@@ -1871,6 +1899,8 @@ class Crew:
         if given:
             number += 1
             self.board.set("round", str(number))
+            newest = self.board.latest_posts(limit=1)
+            self.board.set("round_post", str(newest[0]["id"] if newest else 0))  # the next round counts from here
         return number, given
 
     def report(self, actor: Actor, data: dict[str, Any], post: Any, settle: Any = None) -> dict[str, Any]:

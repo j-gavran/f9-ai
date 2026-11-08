@@ -360,6 +360,8 @@ swarm:
   duplicate_similarity: 0.95 # a planner's new task this close in meaning to one of the subforum is held back once:
                              # true repeats came out 0.95 to 0.99 in past swarms, but so did Run 2 against Run 3
   news_similarity: 0.65      # a post or task of others this close to an agent's task is news for it
+  round_posts: 10            # new posts of others after which the hub calls the next round of votes itself; 0: only
+                             # when the Admin or the deputy calls one
   dispatch_minutes: 2        # idle agents with nothing to take get tasks planned for them at once, then after this
                              # long, then less often while the plans leave them idle
   idle_minutes: 5            # agents idle for this long raise an item for the Admin; 0 turns it off
@@ -500,9 +502,9 @@ roles:
       - When the hub refuses your acceptance because the check is older than the latest merge, report pass with one
       line saying that it waits for its check: the hub checks the work again and gives it back to you.
 
-      - Call a round with round when the crew's votes would help you judge, such as on competing conclusions: each
-      idle agent that works or reviews votes on the new posts of others. Rounds happen only when you or the Admin
-      call one.
+      - Call a round with round when the crew's votes would help you judge sooner, such as on competing conclusions:
+      each idle agent that works or reviews votes on the new posts of others. The hub calls one by itself after
+      every few new posts.
 
       The hub also gives you an agent it flagged: one that repeated a tool call until it was stopped, or whose score
       fell low. Find out why before you act: read the tool calls and the points your task lists, and the posts they

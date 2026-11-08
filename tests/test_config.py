@@ -265,6 +265,7 @@ def test_other_swarm_files_replace_those_of_the_config_and_a_bad_one_names_itsel
         ({"swarm": {"admin_wakes_per_hour": 0}}, "admin_wakes_per_hour and admin_items must be positive"),
         ({"swarm": {"budget_usd": -1}}, "swarm.budget_usd must not be negative, 0 for no cap"),
         ({"swarm": {"news_similarity": 1.5}}, "swarm.news_similarity is a closeness in meaning, above 0 and at most 1"),
+        ({"swarm": {"round_posts": -1}}, "swarm.post_every, max_splits and round_posts must be 0"),
         ({"swarm": {"body_chars": 3000, "admin_body_chars": 2000}}, "admin_body_chars must be at least body_chars"),
         ({"tools": {"guard": "yes"}}, "tools.guard"),
         ({"hosts": []}, "non-empty list"),

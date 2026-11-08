@@ -166,6 +166,58 @@ def test_the_admin_calls_a_round_on_the_new_posts_of_others_and_the_board_counts
     assert "A post that only confirms another is noise: your vote up says it holds." in again["detail"]
 
 
+def test_the_hub_calls_a_round_by_itself_once_enough_new_posts_of_others_came(crew, monkeypatch):
+    monkeypatch.setattr(crew.crew.settings, "round_posts", 3)
+
+    def tick():
+        crew.crew._round_checked = 0.0  # as if half a minute went by
+        crew.crew.auto_round()
+
+    def rounds():
+        return [task for task in crew.board.tasks() if task["kind"] == "discuss"]
+
+    crew.post(W1, {"type": "finding", "title": "The loss is NaN at epoch 3"})
+    crew.post(W2, {"type": "question", "title": "Which optimizer runs?"})
+    tick()
+    assert not rounds() and crew.state()["round"] == 0  # two new posts: not yet
+    crew.post(W2, {"type": "proposal", "title": "Clamp p before the log"})
+    crew.crew.auto_round()
+    assert not rounds()  # it counts every half minute
+    crew.crew._round_checked = 0.0
+    crew.tick()  # the hub's round counts them
+    assert crew.state()["round"] == 1 and {task["assignee"] for task in rounds()} == {
+        "worker-1", "worker-2", "worker-3", "reviewer-1"}  # fmt: skip
+    [event] = [event for event in crew.board.events("swarm") if event["kind"] == "round"]
+    assert (event["actor"], event["reason"].split(":")[0]) == ("hub", "Round 1, after 3 new posts")
+
+    def finish_rounds():
+        for task in rounds():
+            crew.board.update_task(task["id"], status="done")
+            crew.board.set_task(task["assignee"], None)
+            crew.board.set(f"discussed:{task['assignee']}", "1")  # as if their rounds were long ago
+
+    finish_rounds()
+    tick()
+    assert crew.state()["round"] == 1  # idle again, but no new post since the round: the count starts again
+    for index in range(3):
+        crew.post(W1, {"type": "finding", "title": f"More evidence {index}"})
+    tick()
+    assert crew.state()["round"] == 2
+    for index in range(3):
+        crew.post(W1, {"type": "finding", "title": f"Still more {index}"})
+    tick()
+    assert crew.state()["round"] == 2  # the others are on their rounds, and its own posts are no round for worker-1
+    finish_rounds()
+    tick()
+    assert crew.state()["round"] == 3  # tried again, now that agents are idle
+    finish_rounds()
+    monkeypatch.setattr(crew.crew.settings, "round_posts", 0)  # only when called, though agents are idle
+    for index in range(5):
+        crew.post(W2, {"type": "finding", "title": f"Yet more {index}"})
+    tick()
+    assert crew.state()["round"] == 3
+
+
 def test_the_deputy_calls_a_round_with_its_tool(config_file, tmp_path, monkeypatch):
     hub = make_swarm(
         config_file, tmp_path, monkeypatch, {**ROLES, **DEPUTY}, {"worker": ("claude", 2), "deputy": ("small", 1)}

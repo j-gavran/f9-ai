@@ -1385,8 +1385,8 @@ class Hub:
     def voting_round(self, actor: Actor) -> dict[str, Any]:
         """Call the next round on the board, for the Admin or the deputy: each idle agent of the work or the reviews
         votes on and answers the posts of others that are new since its last round. Return the number of the
-        board's last round and the agents that got this one. Rounds happen only when called, and one that no agent
-        gets does not count.
+        board's last round and the agents that got this one. The hub calls one by itself after `round_posts` new
+        posts too, and one that no agent gets does not count.
         """
         deputy = actor.rank in ("member", "staff", "lead") and "decide" in self.crew.spec_of(actor.name).kinds
         if actor.rank != "admin" and not deputy:
@@ -1450,6 +1450,7 @@ class Hub:
         self.crew.check_questions()
         self.crew.check_replies()
         self.crew.check()
+        self.crew.auto_round()
         self.crew.schedule()
         self.desk.tick()
         age_hours = (time.time() - float(self.board.get("created", str(time.time())))) / 3600

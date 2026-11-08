@@ -303,8 +303,8 @@ STAFF["lead"] = {"create_task": STAFF["dispatch"]["create_task"]}
 # The deputy calls the rounds on the board, as the Admin does: in its decisions, its moderation and its answers.
 ROUND: tuple[str, dict[str, Any], list[str]] = (
     "Call the next round on the board: each idle agent that works or reviews votes on the posts of others that are "
-    "new since its last round, and answers where it adds something. Rounds happen only when you or the Admin call "
-    "one: call it when the crew's judgement of the board would help, such as on competing findings.",
+    "new since its last round, and answers where it adds something. The hub calls one by itself after every few new "
+    "posts: call one sooner when the crew's judgement of the board would help, such as on competing findings.",
     {},
     [],
 )
