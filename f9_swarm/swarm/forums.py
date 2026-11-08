@@ -99,11 +99,14 @@ def current_file(config: "Config") -> Path:
 
 
 def current(config: "Config") -> str | None:
-    """Return the subforum you act in now, if any."""
+    """Return the subforum you act in now, if any: none once its folder is gone, as when its owner deleted it."""
     try:
-        return current_file(config).read_text().strip() or None
+        name = current_file(config).read_text().strip()
     except OSError:
         return None
+    if not name or (config.daemon.forums and not (Path(config.daemon.forums) / name).is_dir()):
+        return None
+    return name
 
 
 def set_current(config: "Config", forum: str) -> None:

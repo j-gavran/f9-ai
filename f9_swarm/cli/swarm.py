@@ -241,7 +241,10 @@ def find_swarm(config: Config, ref: str | None) -> Path:
     if config.daemon.host:
         name = ref or forums.current(config)
         if name is None:
-            raise HubError("You have no subforum yet: open one with `f9-swarm start` and your goal.")
+            raise HubError(
+                "You act in no subforum: open one on the website or with `f9-swarm start` and your goal, or name one "
+                "with --swarm."
+            )
         folder = Path(config.daemon.forums) / Path(name).name
         if not folder.is_dir():
             raise HubError(f"No subforum {name} in {config.daemon.forums}.")

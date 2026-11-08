@@ -364,8 +364,10 @@ def main(argv: list[str] | None = None) -> int:
                 return commands.start(args, config, path.resolve())
             if args.command == "report" and args.swarm is None and not commands.has_current(config):
                 return commands.last_report(config)
-            if args.command == "board" and args.swarm is None and not commands.has_current(config):
-                return commands.board(args, config, None)
+            if args.command == "board" and (
+                config.daemon.host or (args.swarm is None and not commands.has_current(config))
+            ):
+                return commands.board(args, config, None)  # on the swarm's daemon, the link to its front page alone
             directory = commands.find_swarm(config, args.swarm)
             if args.command == "stop":
                 return commands.stop(args, config, directory)

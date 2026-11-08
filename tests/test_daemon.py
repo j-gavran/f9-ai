@@ -294,6 +294,24 @@ def test_a_subforum_has_no_caps_unless_it_is_given_some(swarm, tmp_path):
         join(daemon, config, token, repository(tmp_path / "third"), "Find the leak", budget_usd=-1)
 
 
+def test_a_deleted_subforum_is_yours_no_more_and_the_board_link_needs_none(swarm, capsys, monkeypatch):
+    daemon, config, _ = swarm
+    monkeypatch.setattr(cli_daemon, "start_runner", lambda config, config_file: True)
+    options = ["--config", str(daemon.config_file)]
+    assert cli.main(["login", *options]) == 0
+    forums.set_current(config, f"{ME}-find-the-nan-1234")  # its owner deleted it on the website since
+    capsys.readouterr()
+    assert forums.current(config) is None
+    assert cli.main(["board", *options]) == 0
+    out = capsys.readouterr().out
+    assert out.count("http://") == 1 and "/?token=" in out and "/f/" not in out  # the front page
+    assert cli.main(["board", "--swarm", "gone", *options]) == 0  # the link needs no subforum
+    assert "/?token=" in capsys.readouterr().out
+    assert cli.main(["status", *options]) == 1
+    captured = capsys.readouterr()
+    assert "You act in no subforum: open one on the website" in captured.out + captured.err
+
+
 def test_the_daemon_takes_up_the_subforums_it_ran(swarm, tmp_path):
     daemon, config, _ = swarm
     forum = join(daemon, config, sign_in(daemon), repository(tmp_path / "proj"))
