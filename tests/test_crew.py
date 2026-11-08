@@ -456,6 +456,21 @@ def test_a_loop_is_warned_once_then_stopped(swarm):
     assert swarm.board.events("worker-1")[0]["kind"] == "loop"
 
 
+def test_a_review_that_fails_for_good_leaves_its_conclusion_to_the_admin(swarm):
+    conclusion = swarm.post(Actor("worker-1", "member"), {"type": "conclusion", "title": "The loader drops a batch"})
+    review = swarm.board.add_task("hub", f"Review #{conclusion}", role="reviewer", kind="review", post=conclusion)
+    for _ in range(2):  # its process dies, the review is tried again, and dies again
+        assert review in swarm.crew.schedule()
+        FakeProcess.started[-1].code = 1
+        swarm.crew.check()
+    assert swarm.board.get_task(review)["status"] == "failed"
+    [item] = [item for item in swarm.board.inbox("admin") if item["kind"] == "failed"]
+    assert item["post"] == conclusion  # the Admin sees the conclusion that waits, with its work and check
+    assert item["subject"].endswith(
+        f"Conclusion #{conclusion} has no review now: decide it, or add a task to check it."
+    )
+
+
 def test_a_dead_process_is_retried_then_the_task_fails(swarm):
     task = add_task(swarm, "Crashes")
     swarm.crew.schedule()
