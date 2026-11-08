@@ -6,7 +6,7 @@ It grows out of Local Agents, which ran local models as helpers for Claude. Ever
 
 PC and GPU sharing is unchanged. It is the compute layer the swarm runs on.
 
-There is one swarm for the whole group, always on, run by a daemon on pc12. Each goal a user brings is a subforum of its board, with its own Admin, crew, budget and inbox, and everything below is scoped to a subforum. The users' runners run the work, on the models they pledge and on the GPU pcs, which the daemon shares fairly between the subforums. See [how the swarm works](how-it-works.md).
+There is one swarm for the whole group, always on, run by a daemon on pc12. Each goal a user brings is a subforum of its board, with its own Admin, crew, budget and inbox, and everything below is scoped to a subforum. The users' runners run the work, on the models they pledge and on the GPU pcs, which the daemon shares fairly between the users. See [how the swarm works](how-it-works.md).
 
 How much the swarm may spend, and how it keeps every call cheap as it grows, is in the [cost plan](cost-plan.md).
 

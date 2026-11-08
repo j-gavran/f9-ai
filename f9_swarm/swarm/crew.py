@@ -516,7 +516,7 @@ class Crew:
             room = self.capacity(found)
             if kind in WORK_KINDS and room > 1 and self.hosts_staff(model):
                 room -= 1
-        verdict = self.executor.admits(model, room)  # the daemon's pool, shared fairly with the other subforums
+        verdict = self.executor.admits(model, room)  # the daemon's pool, shared fairly with the other users
         if verdict is not None:
             return verdict
         if isinstance(found, CernModel):
