@@ -29,7 +29,7 @@ from f9_swarm.swarm.board import BoardError
 from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.daemon import Swarm
 from f9_swarm.swarm.link import AS_HEADER, FORUM_HEADER, DaemonConfig, DaemonLink, ask
-from f9_swarm.swarm.pool import GONE, MAX_PLEDGE, Pool, check_pledge
+from f9_swarm.swarm.pool import GONE, MAX_PLEDGE, Pool, check_pledge, state_to_json
 from f9_swarm.swarm.powers import Actor
 from f9_swarm.swarm.runner import Runner
 
@@ -736,6 +736,45 @@ def test_a_subforum_opens_from_the_website_its_folder_made_by_your_runner(swarm,
     assert idle.results["j1"][0] == "fail" and not half.exists() and not idle.making  # nor does one half made
     theirs = httpx.post(f"{url}/api/forums", params={"token": daemon.board.user_token("bob")}, json=data, timeout=60)
     assert "Your runner does not run" in theirs.json()["error"]
+
+
+def test_a_subforum_s_tasks_take_their_share_of_what_the_gpus_draw(swarm, tmp_path):
+    daemon, config, url = swarm
+    token = sign_in(daemon)
+    forum = join(daemon, config, token, repository(tmp_path / "a"), goal="Find the NaN")
+    hub = daemon.hubs[forum]
+    for model in ("m", "small"):
+        task = hub.board.add_task("admin", f"Work on {model}", role="worker")
+        hub.board.update_task(task, status="working", model=model)
+
+    def server(busy: bool) -> hosts.ServerState:
+        return hosts.ServerState(healthy=True, slots=[hosts.SlotState(0, busy, None, None, None, None, None, None)])
+
+    # m works on a, which draws 300 W, and waits on b, at 100 W: its task draws what a does. small, which still loads on
+    # a, has no slot in use on b at the probe: its task draws what b does.
+    a = HostState(
+        servers={"m": server(True), "small": hosts.ServerState(healthy=False)},
+        gpus=[hosts.GpuInfo(0, "gpu", 9000, 24000, 90, 300.0)],
+    )
+    b = HostState(
+        servers={"m": server(False), "small": server(False)}, gpus=[hosts.GpuInfo(0, "gpu", 9000, 24000, 0, 100.0)]
+    )
+    daemon.pool.probe = (time.time(), [state_to_json(a), state_to_json(b)], ["a", "b"])
+    hub._last_meter = time.time() - 3600
+    hub.meter()
+    spend = hub.board.spend()
+    assert spend["gpu_hours"] == pytest.approx(2.0, abs=0.01) and spend["kwh"] == pytest.approx(0.4, abs=0.01)
+    assert {row["host"]: round(row["kwh"], 2) for row in spend["by_host"]} == {"m": 0.3, "small": 0.1}
+    # A model no probe saw serving takes its GPU time, without the energy.
+    daemon.pool.probe = (time.time(), [state_to_json(HostState(error="down"))] * 2, ["a", "b"])
+    hub._last_meter = time.time() - 3600
+    hub.meter()
+    assert hub.board.spend()["kwh"] == pytest.approx(0.4, abs=0.01)
+    assert hub.board.spend()["gpu_hours"] == pytest.approx(4.0, abs=0.01)
+    costs = httpx.get(f"{url}/api/costs", params={"token": token}).json()
+    assert costs["total"]["kwh"] == pytest.approx(0.4, abs=0.01) and costs["by_forum"][0]["kwh"] == pytest.approx(
+        0.4, abs=0.01
+    )
 
 
 def test_the_front_page_has_the_costs_of_every_subforum(swarm, tmp_path):
