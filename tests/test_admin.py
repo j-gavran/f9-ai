@@ -86,6 +86,8 @@ def test_the_briefing_has_the_state_the_notes_and_what_waits_most(hub):
 
 def test_the_admin_wakes_at_once_for_high_stakes_and_waits_for_the_rest(hub):
     assert not hub.desk.due(hub.desk.waiting())
+    task = hub.board.add_task("admin", "Find the batch", role="worker")
+    hub.board.update_task(task, status="working", assignee="worker-1")  # the swarm is at work
     hub.post(WORKER, {"type": "question", "title": "Which loss?", "body": "@admin the focal one?"})
     assert not hub.desk.due(hub.desk.waiting())  # it waits, to handle several in one wake
     age(hub, 21)
@@ -106,6 +108,18 @@ def test_the_admin_wakes_at_once_for_high_stakes_and_waits_for_the_rest(hub):
     hub.board.set("budget_usd", "5")
     hub.desk.tick()
     assert not hub.desk.awake  # you are the Admin
+
+
+def test_a_swarm_with_nothing_at_work_wakes_its_admin_at_once(hub):
+    hub.post(WORKER, {"type": "question", "title": "Which loss?", "body": "@admin the focal one?"})
+    assert hub.desk.stalled() and hub.desk.due(hub.desk.waiting())  # it waits for the Admin alone: no 20 minutes
+    task = hub.board.add_task("admin", "Find the batch", role="worker")
+    hub.board.update_task(task, status="working", assignee="worker-1")
+    assert not hub.desk.stalled() and not hub.desk.due(hub.desk.waiting())
+    brief = hub.board.add_task("hub", "Brief the Admin", role="clerk", kind="brief")
+    hub.board.update_task(task, status="review")
+    hub.board.update_task(brief, status="working", assignee="clerk-1")
+    assert hub.desk.stalled()  # a briefing is no work the swarm waits for, nor a conclusion in review
 
 
 def test_the_clerk_briefs_the_admin_before_a_wake(hub):

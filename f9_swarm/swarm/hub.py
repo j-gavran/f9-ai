@@ -596,6 +596,15 @@ class Hub:
                 raise BoardError(
                     f"Your task has {splits} subtasks, as many as it may: do the rest yourself, or report."
                 )
+        fixed = None  # the conclusion it fixes, which its own replaces once accepted
+        if data.get("fixes") not in (None, "", 0):
+            fixed = self.board.get_post(_int(data["fixes"], "fixes"))
+            if fixed is None or fixed["type"] != "conclusion":
+                raise BoardError(f"#{data['fixes']} is no conclusion to fix.")
+            if fixed["verdict"] in ("accepted", "rejected", "revised"):
+                raise BoardError(f"#{fixed['id']} is {fixed['verdict']} already: there is nothing to fix.")
+            if data.get("parent") is None and fixed["task"] is not None:
+                data = {**data, "parent": fixed["task"]}  # the work it fixes ends with it
         closes = labels_of(data.get("closes"))
         parent = self.board.get_task(_int(data["parent"], "parent")) if data.get("parent") is not None else None
         if not closes and parent is not None and parent["kind"] in ("work", "revise"):
@@ -612,7 +621,10 @@ class Hub:
         role = str(data.get("role", ""))
         if not role and assignee:
             role = str((self.board.actor(str(assignee)) or {}).get("role") or "")
+        if not role and fixed is not None and parent is not None:
+            role = str(parent["role"])  # the role of the work it fixes
         base = self.crew.base(role) if role else None
+        planning = "dispatch" if base is not None and "dispatch" in base.kinds else "work"
         vector = None
         if parent is not None and parent["kind"] in PLANNING_KINDS:
             vector = self.hold_duplicate(parent, str(data.get("title", "")), str(data.get("detail", "")))
@@ -620,8 +632,9 @@ class Hub:
             actor.name,
             str(data.get("title", "")),
             detail=str(data.get("detail", "")),
-            role=str(data.get("role", "")),
-            kind="dispatch" if base is not None and "dispatch" in base.kinds else "work",
+            role=role,
+            kind="revise" if fixed is not None else planning,
+            post=fixed["id"] if fixed is not None else None,
             priority=_int(data.get("priority", 2), "priority"),
             assignee=str(assignee) if assignee else None,
             parent=None if data.get("parent") is None else _int(data["parent"], "parent"),
@@ -728,8 +741,13 @@ class Hub:
             task = self.board.get_task(post["task"]) if post["task"] is not None else None
             if task is not None and task["kind"] in ("work", "rollup", "revise"):
                 self.board.update_task(task["id"], status="done" if verdict == "accepted" else "failed")
-                if task["kind"] == "revise" and task["parent"]:  # the work it fixed ends with it
-                    self.board.update_task(task["parent"], status="done" if verdict == "accepted" else "failed")
+                fixed = task
+                while fixed["kind"] == "revise" and fixed["parent"]:  # the work it fixed ends with it, fix by fix
+                    found = self.board.get_task(fixed["parent"])
+                    if found is None or found["kind"] not in ("work", "revise"):
+                        break
+                    self.board.update_task(found["id"], status="done" if verdict == "accepted" else "failed")
+                    fixed = found
             title = f"{verdict.capitalize()}: {post['title']}"[: self.settings.title_chars]
             decision = self.board.post(decider, "decision", title, body=reason, reply_to=post_id)
             self.crew.after_post(decision, every=1)  # the thread closes: its summary stands for it now

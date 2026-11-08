@@ -27,6 +27,7 @@ HIGH_STAKES = ("contested", "report")  # items for the Admin's last model: a cha
 BRIEFING_CHARS = 8000  # about 2000 tokens
 EXCERPT_CHARS = 300  # of the post an inbox item is about
 NEW_POSTS = 20  # new posts listed for the scribe's briefing, or for the Admin when no scribe briefed it
+IDLE_KINDS = ("brief", "summary", "discuss", "reply")  # tasks of a swarm that otherwise only waits for its Admin
 AREA_AGENTS = 6  # agents that do work, from which the briefing suggests areas to a swarm without them
 AREA_TASKS = 10  # or tasks of work open or under way
 AREA_STRAYS = 3  # tasks of work open or under way in no subforum, while some are open, from which the briefing says so
@@ -126,7 +127,8 @@ the last.
 - The crew works as a team: the planner plans tasks that explore in parallel, then tasks that build on their \
 results with after, which start with their work merged in, such as one that checks several fixes together. Agents \
 hear what others post on their topic between turns, a question no agent answers becomes a task for a worker, and \
-a challenged conclusion goes back to be fixed once before it comes to you.
+a challenged conclusion goes back to be fixed once before it comes to you. To have it fixed again, add the task \
+with fixes, its id: the fix replaces it once accepted, and the work it fixes ends with it.
 - What you accept, the hub merges into the swarm's integration branch, where every new task starts and the \
 agents that only read look; work that conflicts there becomes a merge task. At the end, the integration branch \
 holds the swarm's result.
@@ -201,6 +203,10 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
                 "type": "array",
                 "items": {"type": "string"},
                 "description": "The labels of the review comments it closes, such as EB1:M2",
+            },
+            "fixes": {
+                "type": "integer",
+                "description": "The conclusion it fixes, such as a contested one: once accepted, the fix replaces it",
             },
         },
         ["title", "detail"],
@@ -478,10 +484,11 @@ class AdminTools:
         after: list[int] | None = None,
         subforum: str = "",
         closes: list[str] | None = None,
+        fixes: int | None = None,
     ) -> str:
         data = {
             "title": title, "detail": detail, "role": role, "to": agent, "priority": priority, "after": after or [],
-            "subforum": subforum, "closes": closes or [],
+            "subforum": subforum, "closes": closes or [], "fixes": fixes,
         }  # fmt: skip
         return f"Added task #{self.client.post('/api/tasks', data)['id']}."
 
@@ -772,7 +779,7 @@ class AdminDesk:
         """Return whether `waiting` should wake the Admin now."""
         if not waiting or self.board.get("status") not in ("running", "paused"):
             return False
-        urgent = any(item["stakes"] >= URGENT for item in waiting)
+        urgent = any(item["stakes"] >= URGENT for item in waiting) or self.stalled()
         oldest = min(item["created"] for item in waiting)
         if not urgent and time.time() - oldest < self.settings.admin_wait_minutes * 60:
             return False
@@ -781,6 +788,16 @@ class AdminDesk:
         # At the cap, more money is the user's decision: a wake would spend past it. A cap of 0 is none.
         cap = float(self.board.get("budget_usd", "0"))
         return cap <= 0 or self.board.spend()["usd"] < cap
+
+    def stalled(self) -> bool:
+        """Return whether nothing of the swarm is at work: no task of the work, the reviews or the decisions runs nor
+        is about to, so that it waits for the Admin alone, and an item wakes it at once rather than after
+        `admin_wait_minutes`. The scribe's briefing, rounds and summaries are no work it waits for.
+        """
+        for task in self.board.tasks():
+            if task["status"] in ("assigned", "working") and task["kind"] not in IDLE_KINDS:
+                return False
+        return True
 
     def briefed(self, waiting: list[dict[str, Any]]) -> bool:
         """Return whether the Admin may wake: the scribe briefed it, or cannot in time. Queue the briefing first."""
