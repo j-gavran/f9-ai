@@ -13,7 +13,7 @@ from f9_swarm.swarm.admin import briefing
 from f9_swarm.swarm.board import BoardError
 from f9_swarm.swarm.powers import Actor
 
-DEPUTY = {"deputy": {"kind": "decide", "rank": "staff", "mode": "read"}}
+DEPUTY = {"deputy": {"kinds": ["decide"], "rank": "staff", "mode": "read"}}
 
 
 @pytest.fixture
@@ -168,7 +168,7 @@ def test_a_decision_of_the_admin_cancels_the_deputys_task(team, monkeypatch):
     assert not any(f"Task #{mine['id']} is over" in event["reason"] for event in hub.board.events())
 
 
-@pytest.mark.parametrize("deputy", [{"deputy": {"kind": "decide", "rank": "staff", "mode": "read"}}, {}])
+@pytest.mark.parametrize("deputy", [{"deputy": {"kinds": ["decide"], "rank": "staff", "mode": "read"}}, {}])
 def test_the_crew_item_asks_for_a_deputy_in_the_first_wave(config_file, tmp_path, monkeypatch, deputy):
     hub = make_swarm(config_file, tmp_path, monkeypatch, {**ROLES, **deputy}, {})
     [item] = [item for item in hub.board.inbox("admin") if item["kind"] == "crew"]

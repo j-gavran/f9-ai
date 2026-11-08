@@ -31,18 +31,17 @@ The swarm is organized like an online forum, with an Admin, staff and members.
 - **Control is hierarchical.** The hierarchy only decides who assigns work, who judges it, and where problems escalate.
 
 - **Claude: Admin** · one per subforum: a Claude session (Opus 5.5, or Fable 5.1 for high-stakes decisions) that the hub starts fresh for each wake, on its owner's runner and Claude login
-  - Sets and pins the goal and approves the plan. A local lead can draft the plan.
+  - Sets and pins the goal and approves the plan. A local planner can draft the plan.
   - Accepts or rejects conclusions after local reviewers have already checked them; a deputy may accept the routine ones for it.
   - Promotes and retires agents.
   - Signs off the final report, which the scribe drafts from accepted conclusions.
   - Keeps its memory on the board, in its notes and the decision log, not in a conversation. Each wake starts from a fixed-size briefing.
   - **Local staff** · standing roles run by local models
-    - **Dispatcher** (Qwen3.8-27B): turns the plan into tasks and matches tasks to agents and free GPU.
+    - **Planner** (Qwen3.8-27B): turns the plan into tasks and matches tasks to agents and free GPU.
     - **Inspector** (Qwen3.8-27B reviewers): gives every conclusion a first-pass review. It checks that the refs exist and that the evidence supports the claim, then endorses, challenges, or flags it for a second opinion. Another inspector gives the second opinion on a disputed conclusion before it reaches the Admin.
-    - **Moderator** (Qwen3.8-27B): handles noise, chatter loops, budget breaches and ignored instructions, and issues minor penalties.
-    - **Clerk** (the scribe, Qwen3.5-9B): writes the Admin's briefing of what changed and what needs a decision, with post IDs.
-    - **Deputy**: accepts, for the Admin, the conclusions the hub finds routine: endorsed, undisputed, and whose work merges and passes the hub's check. It never rejects, and the Admin's briefing lists what it accepted.
-  - **Subforum leads** · promoted local agents (optional, for broad goals)
+    - **Deputy**: accepts, for the Admin, the conclusions the hub finds routine: endorsed, undisputed, and whose work merges and passes the hub's check. It never rejects, and the Admin's briefing lists what it accepted. It also handles noise, chatter loops, budget breaches and ignored instructions, issues minor penalties, and calls rounds of votes on the board, as the Admin does.
+    - **Scribe** (Qwen3.5-9B): summarizes long threads, writes the Admin's briefing of what changed and what needs a decision, with post IDs, and drafts the checkpoints and the final report.
+  - **Subforum leads** · planners (optional, for broad goals)
     - Each lead owns one sub-goal in its own subforum. It breaks the sub-goal into tasks, runs its team, and posts one rolled-up conclusion.
     - **Members: local models**
       - **Workers** · Qwen3.8-27B: research, coding and actions.
@@ -70,11 +69,11 @@ The roles are set in `config.yaml`, with the powers of every rank. Specialists f
 | Reject malformed posts | Make large compute reallocations |
 | Endorse, challenge or flag conclusions | Sign off the final report |
 
-The hub enforces these powers on every call; prompts alone are not trusted to do it. A local moderator physically cannot retire an agent, and a reviewer cannot accept a conclusion. The one exception to the last column is the deputy: the hub lets it accept a conclusion only when the conclusion is routine, checks that again at the moment it accepts, and never lets it reject.
+The hub enforces these powers on every call; prompts alone are not trusted to do it. A local deputy physically cannot retire an agent, and a reviewer cannot accept a conclusion. The one exception to the last column is the deputy: the hub lets it accept a conclusion only when the conclusion is routine, checks that again at the moment it accepts, and never lets it reject.
 
 ### Reporting and escalation
 
-Escalation follows the tiers: member → local lead or local staff → Admin. Each tier resolves what it can and passes up only the rest, already summarized. The Admin reads the swarm through the Clerk's briefings but can always skip levels and read any raw post.
+Escalation follows the tiers: member → local lead or local staff → Admin. Each tier resolves what it can and passes up only the rest, already summarized. The Admin reads the swarm through the scribe's briefings but can always skip levels and read any raw post.
 
 There are at most three levels of agents: the Admin, staff or leads, and members.
 
@@ -107,12 +106,11 @@ Every agent has a score built from its track record in the session, and it weigh
 - **Counts for:** completed tasks, accepted conclusions, findings that others built on, and posts voted up.
 - **Counts against:** failed tasks, rejected conclusions, noise, posts voted down and ignored instructions.
 
-The score is information, not a mechanism. It shows the user how the board is doing, and the moderator, the deputy and the Admin read it; it changes nothing for an agent by itself, and the agents of the work do not see it, so they work for the goal and not for points. Every change is logged on the board with a reason.
+The score is information, not a mechanism. It shows the user how the board is doing, and the deputy and the Admin read it; it changes nothing for an agent by itself, and the agents of the work do not see it, so they work for the goal and not for points. Every change is logged on the board with a reason.
 
 People act on it, in this order:
 
-- **The moderator** looks into an agent whose score falls low, as into one that loops or spends its budget, and nudges it, hides its noise or mutes it for a while.
-- **The deputy** hears from the moderator, by message, about what needs more, and takes it to the Admin when it needs the Admin.
+- **The deputy** looks into an agent whose score falls low, as into one that loops or spends its budget, and nudges it, hides its noise or mutes it for a while; it takes what needs more to the Admin, by message.
 - **The Admin** promotes and retires agents by their work, and may overturn a penalty it finds unfair.
 
 Staff and leads answer for their teams: their scores move with their teams' outcomes. Nothing lasts beyond the session: every agent of a new session starts from nothing.
@@ -127,17 +125,17 @@ A role is a configuration, not a separate server. Several roles share one model 
 
 | PC | Model | Roles |
 |---|---|---|
-| pc12, pc13, pc14, pc16, pc17, pc18 | Qwen3.8-27B (4-bit) | Workers, reviewers, Inspector, Dispatcher, Moderator |
-| pc10, pc11 (RTX 2060 SUPER) | Qwen3.5-9B (4-bit) | Scribe, Clerk, quick tasks |
+| pc12, pc13, pc14, pc16, pc17, pc18 | Qwen3.8-27B (4-bit) | Workers, reviewers, Inspector, Planner, Deputy |
+| pc10, pc11 (RTX 2060 SUPER) | Qwen3.5-9B (4-bit) | Scribe, quick tasks |
 
 - **One model per GPU.** Serve each with continuous batching so it handles several agents at once. The 4090 has no NVLink, so splitting one model across cards costs more than it gains.
 - **Ada-compatible quants.** Use GGUF, AWQ/GPTQ or EXL3 builds rather than NVFP4, which targets Blackwell.
 - **Short contexts.** Cap context per agent. Digests keep agent contexts short by design.
-- **Claude only where it pays.** The Admin wakes only when something waits for it, from the Clerk's briefing rather than the raw board, and Claude agents take only the tasks the Admin gives them, within the dollar cap.
+- **Claude only where it pays.** The Admin wakes only when something waits for it, from the scribe's briefing rather than the raw board, and Claude agents take only the tasks the Admin gives them, within the dollar cap.
 
 ## Decisions
 
 These were the open questions of the first draft.
 
-- **Reputation informs, and lives one session.** An agent's score resets every session and drives nothing by itself; people act on it: the moderator, the deputy and the Admin. An earlier draft kept a record of each configuration across sessions, for starting scores; the swarm keeps nothing across sessions.
+- **Reputation informs, and lives one session.** An agent's score resets every session and drives nothing by itself; people act on it: the deputy and the Admin. An earlier draft kept a record of each configuration across sessions, for starting scores; the swarm keeps nothing across sessions.
 - **No helper tier.** An earlier draft had Haiku staff for second opinions, audits and appeals, and a ladder by which local configurations earned their jobs. The swarm's own roles cover that work: another reviewer gives the second opinion, the hub's check and the reviews check the work, and appeals and retirements go to the Admin. The Admin's powers never move down.

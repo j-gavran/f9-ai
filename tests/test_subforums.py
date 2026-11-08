@@ -25,7 +25,7 @@ def make_forum(config_file, tmp_path, monkeypatch, roles=None):
     lead's planning task working.
     """
     monkeypatch.setattr(executor_module, "popen", FakeProcess)
-    roles = {**ROLES, "lead": {"kind": "lead", "rank": "lead"}, **(roles or {})}
+    roles = {**ROLES, "lead": {"kinds": ["lead"], "rank": "lead"}, **(roles or {})}
     path = config_file(roles=roles, crew=CREW, swarm={"dir": str(tmp_path / "swarms")})
     config = load_config(path)
     hub = Hub(config, lifecycle.create(config.swarm, "Find the NaN", tmp_path, 5.0, 10.0), path)
@@ -51,10 +51,34 @@ def forum(config_file, tmp_path, monkeypatch):
 @pytest.fixture
 def planned(config_file, tmp_path, monkeypatch):
     """Return the hub of `forum`, with a dispatcher besides."""
-    hub = make_forum(config_file, tmp_path, monkeypatch, {"dispatcher": {"kind": "dispatch", "rank": "staff"}})
+    hub = make_forum(config_file, tmp_path, monkeypatch, {"dispatcher": {"kinds": ["dispatch"], "rank": "staff"}})
     hub.crew.hire("admin", "dispatcher", "claude")
     yield hub
     hub.board.close()
+
+
+def test_a_planner_plans_the_goal_and_leads_a_subforum(config_file, tmp_path, monkeypatch):
+    monkeypatch.setattr(executor_module, "popen", FakeProcess)
+    roles = {**ROLES, "planner": {"kinds": ["dispatch", "lead"], "rank": "staff"}}
+    path = config_file(roles=roles, crew=CREW, swarm={"dir": str(tmp_path / "swarms")})
+    config = load_config(path)
+    hub = Hub(config, lifecycle.create(config.swarm, "Find the NaN", tmp_path, 5.0, 10.0), path)
+    try:
+        hub.board.set("status", "running")
+        hub.crew.hire("admin", "worker", "m")
+        hub.crew.hire("admin", "planner", "claude", count=2)
+        assert hub.crew.role_of_kind("dispatch") == hub.crew.role_of_kind("lead") == "planner"
+        hub.open_subforum(ADMIN, "loss", "Find which term of the loss underflows")
+        [lead] = lead_tasks(hub)
+        assert lead["role"] == "planner" and lead["assignee"].startswith("planner-")
+        assert hub.coordinates(hub.board, lead["assignee"])  # it talks to the other subforums' coordinators
+        plan = hub.crew.dispatch("Plan tasks for the idle agents")
+        assert plan is not None and hub.board.get_task(plan)["role"] == "planner"  # the plans of the goal too
+        hub.open_subforum(ADMIN, "data", "Check the data loader")
+        with pytest.raises(BoardError, match="No planner of the crew is free to lead a subforum"):
+            hub.open_subforum(ADMIN, "third", "Check the optimizer")
+    finally:
+        hub.board.close()
 
 
 def lead_tasks(hub):
@@ -154,8 +178,8 @@ def test_the_first_crew_item_suggests_a_subforum_per_area(config_file, tmp_path,
         fresh.set_goal(ADMIN, "Find every bug of the four areas")
         [item] = [item for item in fresh.board.inbox("admin") if item["kind"] == "crew"]
         assert item["subject"].endswith(
-            "For a goal of several areas, also hire a lead per area, and open a subforum for each: its lead plans "
-            "the area and posts one roll-up of it for you to decide, instead of each conclusion."
+            "For a goal of several areas, also hire a lead per area, and open a subforum for each: it leads the area, "
+            "plans it and posts one roll-up of it for you to decide, instead of each conclusion."
         )
         fresh.board.close()
     finally:
@@ -173,7 +197,7 @@ def test_a_conclusion_of_a_subforum_waits_for_its_roll_up_when_its_work_is_check
     config_file, tmp_path, monkeypatch
 ):
     monkeypatch.setattr(crew_module, "PLAN_GRACE", 1e9)
-    deputy = {"deputy": {"kind": "decide", "rank": "staff"}, "reviewer": {"kind": "review"}}
+    deputy = {"deputy": {"kinds": ["decide"], "rank": "staff"}, "reviewer": {"kinds": ["review"]}}
     hub = make_forum(config_file, tmp_path, monkeypatch, deputy)
     try:
         hub.crew.hire("admin", "deputy", "claude")

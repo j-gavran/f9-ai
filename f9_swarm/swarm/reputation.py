@@ -1,11 +1,11 @@
-"""Reputation: the score of each agent in a session, for the user who watches the board, and for the moderator,
-the deputy and the Admin. It does nothing to an agent by itself: no budget, order or status depends on it, and
-the agents of the work do not see it.
+"""Reputation: the score of each agent in a session, for the user who watches the board, and for the deputy and
+the Admin. It does nothing to an agent by itself: no budget, order or status depends on it, and the agents of the
+work do not see it.
 
 Plain arithmetic of the hub on the outcomes logged on the board, as the design asks: no model judges here.
 Outcomes count, not volume. Every change is an event of the moderation log with its reason. A score that falls
-low is flagged to the moderator, which looks into it, acts within its powers, and takes it to the deputy, or to
-the Admin, when it needs more.
+low is flagged to the deputy, which looks into it, acts within its powers, and takes it to the Admin when it
+needs more.
 """
 
 from collections.abc import Callable
@@ -27,9 +27,9 @@ DELTAS = {
     "cited": 1.0,  # another agent built on a post of it
     "upvoted": 1.0,  # an agent, the Admin or the user voted a post of it up
     "downvoted": -1.0,  # or down, as noise
-    "hidden": -1.0,  # a moderator hid a post of it as noise
+    "hidden": -1.0,  # the deputy hid a post of it as noise
     "loop": -1.0,  # the hub stopped it in a loop
-    "mute": -2.0,  # a moderator muted it
+    "mute": -2.0,  # the deputy muted it
     "review_right": 1.0,  # a review of it agreed with the Admin's decision
     "review_wrong": -2.0,  # a review of it went against the decision
     "team": 1.0,  # a task it dispatched led to an accepted conclusion; the opposite for a rejected one
@@ -42,7 +42,7 @@ class ReputationConfig:
     """The arithmetic of reputation, from the `reputation` section of the config."""
 
     deltas: dict[str, float] = field(default_factory=lambda: dict(DELTAS))
-    flag_at: float = -5.0  # a score that falls to this is flagged to the moderator
+    flag_at: float = -5.0  # a score that falls to this is flagged to the deputy
     flag_every: float = 5.0  # and again each time it falls this much lower
 
     def __post_init__(self) -> None:
@@ -59,13 +59,13 @@ class ReputationConfig:
 
 
 class Reputation:
-    """Keep the scores of a swarm's agents, and tell the moderator of a score that falls low."""
+    """Keep the scores of a swarm's agents, and tell the deputy of a score that falls low."""
 
     def __init__(self, config: "Config", board: Board) -> None:
         self.config = config
         self.settings: ReputationConfig = config.reputation
         self.board = board
-        self.flagged: Callable[[str, float], None] | None = None  # the crew's: it queues a task for the moderator
+        self.flagged: Callable[[str, float], None] | None = None  # the crew's: it queues a task for the deputy
 
     def spec(self, name: str) -> CrewAgent | None:
         """Return the settings of crew agent `name`, or None for the Admin, the user and the hub."""
@@ -86,7 +86,7 @@ class Reputation:
         self.watch(name)
 
     def watch(self, name: str) -> None:
-        """Flag agent `name` to the moderator when its score fell to `flag_at`, and each `flag_every` lower."""
+        """Flag agent `name` to the deputy when its score fell to `flag_at`, and each `flag_every` lower."""
         actor = self.board.actor(name)
         if actor is None:
             return

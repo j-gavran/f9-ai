@@ -11,7 +11,7 @@ from f9_swarm.swarm.board import BoardError
 from f9_swarm.swarm.hub import Hub, route
 from f9_swarm.swarm.powers import Actor, Forbidden
 
-ROLES = {"worker": {"mode": "read"}, "scribe": {"kind": "summary", "mode": "none"}}
+ROLES = {"worker": {"mode": "read"}, "scribe": {"kinds": ["summary"], "mode": "none"}}
 CREW = {"admin": {"models": ["claude"]}, "models": ["local", "claude"]}
 ADMIN = Actor("admin", "admin")
 WORKER = Actor("worker-1", "member")
@@ -143,7 +143,7 @@ def test_a_checkpoint_comes_after_enough_posts_and_starts_a_new_epoch(hub):
 def test_a_subforum_has_a_lead_whose_team_works_on_its_sub_goal_and_rolls_it_up(config_file, tmp_path, monkeypatch):
     monkeypatch.setattr(executor_module, "popen", FakeProcess)
     monkeypatch.setattr(crew_module, "PLAN_GRACE", 1e9)  # the roll-up follows the work alone
-    roles = {**ROLES, "lead": {"kind": "lead", "rank": "lead"}}
+    roles = {**ROLES, "lead": {"kinds": ["lead"], "rank": "lead"}}
     path = config_file(roles=roles, crew=CREW, swarm={"dir": str(tmp_path / "swarms")})
     config = load_config(path)
     hub = Hub(config, lifecycle.create(config.swarm, "Find the NaN", tmp_path, 5.0, 10.0), path)
@@ -155,7 +155,7 @@ def test_a_subforum_has_a_lead_whose_team_works_on_its_sub_goal_and_rolls_it_up(
     planning = hub.open_subforum(ADMIN, "loss", "Find which term of the loss underflows")
     with pytest.raises(BoardError, match="new name"):
         hub.open_subforum(ADMIN, "loss", "Again")
-    with pytest.raises(BoardError, match="No lead of the crew is free"):
+    with pytest.raises(BoardError, match="No planner of the crew is free"):
         hub.open_subforum(ADMIN, "data", "Check the loader")
     forum = hub.crew.subforums()["loss"]
     assert (forum["lead"], forum["state"], hub.board.get_post(forum["post"])["subforum"]) == ("lead-1", "open", "loss")

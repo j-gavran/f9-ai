@@ -31,10 +31,13 @@ Live swarms then showed where the Admin spent its time, and the swarm took that 
   disputed conclusion its second opinion, and appeals and retirements go to the Admin.
 - **Conversations.** Every message to an agent waits for its answer, an idle agent gets a short task to answer,
   and the website shows the conversations as chats.
-- **Reputation for information.** Scores and votes show the user how the board is doing, and the moderator, the
-  deputy and the Admin act on them; they change nothing for an agent by themselves, the agents of the work do
-  not see them, and nothing lasts across sessions. A case goes from the moderator to the deputy to the Admin,
-  by message.
+- **Reputation for information.** Scores and votes show the user how the board is doing, and the deputy and the
+  Admin act on them; they change nothing for an agent by themselves, the agents of the work do not see them, and
+  nothing lasts across sessions. A case goes from the deputy to the Admin, by message.
+- **Five roles.** The planner (the dispatcher and the lead of a subforum), the inspector, the deputy (with the
+  moderator's cases), the scribe (with the Admin's briefing) and the worker, for a simpler crew: a role takes
+  several kinds of task. The rounds of votes on the board happen only when the Admin or the deputy calls one,
+  and are numbered on the subforum.
 
 ## Decisions made while planning
 

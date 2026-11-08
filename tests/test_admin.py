@@ -18,7 +18,7 @@ from f9_swarm.swarm.powers import Actor
 MODELS = {**BASE["models"], "big": {"backend": "claude", "family": "c", "id": "claude-big", "effort": "high"}}
 ROLES = {
     "worker": {"mode": "read"},
-    "clerk": {"rank": "staff", "kind": "brief", "mode": "none", "task_minutes": 5},
+    "clerk": {"rank": "staff", "kinds": ["brief"], "mode": "none", "task_minutes": 5},
 }
 CREW = {"admin": {"models": ["claude", "big"]}, "models": ["local", "claude"]}
 ADMIN = Actor("admin", "admin")
@@ -60,7 +60,7 @@ def test_the_briefing_has_the_state_the_notes_and_what_waits_most(hub):
     for number in range(11):
         hub.post(WORKER, {"type": "question", "title": f"Q{number}", "body": "@admin which loss?"})
     text = briefing(hub.crew, 10)
-    assert text.startswith("Goal: Find the NaN\nStatus: running, wide. Spend: $0 of $1, 0 of 10 GPU-hours.")
+    assert text.startswith("Goal: Find the NaN\nStatus: running, wide, round 0. Spend: $0 of $1, 0 of 10 GPU-hours.")
     assert "Your notes from your last wake:\n(none: this is your first wake)" in text
     assert f"- #{finding} [finding] p underflows (worker-1)" in text  # new since the last wake, as no Clerk briefed
     assert (
@@ -70,16 +70,16 @@ def test_the_briefing_has_the_state_the_notes_and_what_waits_most(hub):
     assert "The dataset path is gone. " * 11 + "The" in text  # an excerpt of 300 characters
     assert "(2 more wait; the inbox tool lists them.)" in text
     hub.set_notes(ADMIN, "Wait for the review of #12.")
-    hub.board.set("clerk_note", "Only the blocker matters.")
+    hub.board.set("brief_note", "Only the blocker matters.")
     text = briefing(hub.crew, 10)
     assert "Your notes from your last wake:\nWait for the review of #12." in text
-    assert "The Clerk's briefing:\nOnly the blocker matters." in text
+    assert "The scribe's briefing:\nOnly the blocker matters." in text
     assert "p underflows" not in text  # the Clerk's briefing replaces the list of new posts
     asked = hub.board.message("admin", "worker-1", "Which loss?")
     answer = hub.message(WORKER, {"to": "admin", "body": "The focal loss.\nAt epoch 3."})
     [item] = [item for item in hub.board.inbox("admin") if item["kind"] == "message"]  # in its inbox, as an item
     assert item["subject"] == f"#{answer} from worker-1, answering your #{asked}: The focal loss. At epoch 3."
-    hub.board.set("clerk_note", "x" * 9000)
+    hub.board.set("brief_note", "x" * 9000)
     text = briefing(hub.crew, 10)
     assert len(text) == BRIEFING_CHARS and text.endswith("\n[the briefing is cut]")
 
@@ -122,13 +122,13 @@ def test_the_clerk_briefs_the_admin_before_a_wake(hub):
     clerk = Actor("clerk-1", "staff")
     answer = hub.crew.report(clerk, {"task": brief["id"], "outcome": "done", "body": "One question, #2."}, hub.post)
     assert answer == {"post": None, "status": "done"}  # for the Admin, not for the board
-    assert hub.board.get("clerk_note") == "One question, #2."
+    assert hub.board.get("brief_note") == "One question, #2."
     assert hub.desk.briefed(waiting)
     hub.desk.wake(waiting)
     hub.desk.join(10)
     run = json.loads((hub.directory / "runs" / f"{json.loads(hub.board.get('last_wake'))['run']}.json").read_text())
-    assert "The Clerk's briefing:\nOne question, #2." in run["messages"][1]["content"]
-    assert (hub.board.get("clerk_note"), hub.board.get("brief_task")) == ("", "")
+    assert "The scribe's briefing:\nOne question, #2." in run["messages"][1]["content"]
+    assert (hub.board.get("brief_note"), hub.board.get("brief_task")) == ("", "")
 
 
 def test_a_briefing_the_clerk_does_not_finish_in_time_is_cancelled(hub):

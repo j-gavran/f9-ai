@@ -90,7 +90,7 @@ def crew_options(config: Config, supply: dict[str, dict[str, Any]] | None) -> di
                        "efforts": efforts_of(model), "effort": model.effort, "price": price})  # fmt: skip
     roles = []
     for name, role in config.roles.items():
-        roles.append({"name": name, "kind": role.kind, "description": role.description})
+        roles.append({"name": name, "kinds": role.kinds, "description": role.description})
     specialists = []
     for name, found in config.specialists.items():
         specialists.append({"name": name, "description": found.description, "models": found.models})
@@ -300,6 +300,7 @@ class Hub:
             "inbox": len(board.inbox("admin")),
             "messages_waiting": len(board.waiting_messages()),
             "phase": board.get("phase") or "wide",
+            "round": int(board.get("round") or 0),  # the board's last round of votes
             "crew_set": bool(board.get("crew") or self.config.crew.models or self.config.crew.admin),
             "subforums": self.crew.subforums(),
             "topics": board.topics(limit=15),
@@ -395,18 +396,18 @@ class Hub:
         # A swarm starts without a crew: the Admin hires the agents its goal needs.
         self.board.set("crew_asked", "1")
         # A deputy in the first wave accepts the routine conclusions as they come, not at the Admin's next wake.
-        decides = [name for name, role in self.config.roles.items() if role.kind == "decide"]
+        decides = [name for name, role in self.config.roles.items() if "decide" in role.kinds]
         deputy = f", a {decides[0]}, which accepts the routine conclusions for you," if decides else ""
-        leads = [name for name, role in self.config.roles.items() if role.kind == "lead"]
+        leads = [name for name, role in self.config.roles.items() if "lead" in role.kinds]
         areas = (
-            f" For a goal of several areas, also hire a {leads[0]} per area, and open a subforum for each: its "
-            "lead plans the area and posts one roll-up of it for you to decide, instead of each conclusion."
+            f" For a goal of several areas, also hire a {leads[0]} per area, and open a subforum for each: it leads "
+            "the area, plans it and posts one roll-up of it for you to decide, instead of each conclusion."
             if leads
             else ""
         )
         subject = (
             "The swarm has no crew yet: hire it in waves. First the agents that plan, check and decide, such as "
-            f"a dispatcher, an inspector{deputy} and a scribe, and a worker or two for the first tasks; then "
+            f"a planner, an inspector{deputy} and a scribe, and a worker or two for the first tasks; then "
             "workers as the tasks come, up to all the room the crew's models give. The hub tells you when tasks "
             f"wait for agents.{areas}"
         )
@@ -451,7 +452,7 @@ class Hub:
         if explicit or self.crew.agents():
             then = (
                 "The hub hires those agents and keeps the crew so: get its work going, with the first tasks unless "
-                "its dispatcher plans them."
+                "its planner plans them."
                 if explicit
                 else "Hire within it, and retire the agents it no longer allows."
             )
@@ -530,14 +531,16 @@ class Hub:
         return sent
 
     def coordinates(self, board: Board, name: str) -> bool:
-        """Return whether actor `name` of `board`'s subforum coordinates it: its Admin, a lead or a deputy."""
+        """Return whether actor `name` of `board`'s subforum coordinates it: its Admin, a planner, which may lead a
+        subforum, or a deputy.
+        """
         found = board.actor(name)
         if found is None:
             return False
         if found["rank"] in ("admin", "lead"):
             return True
         try:
-            return spec_of(self.config.roles, found).kind == "decide"
+            return bool({"decide", "lead"} & set(spec_of(self.config.roles, found).kinds))
         except ValueError:
             return False
 
@@ -598,7 +601,7 @@ class Hub:
                 raise BoardError(f"There is no subforum {forum}: open it with its sub-goal first.")
             if forums[forum]["state"] == "closed":
                 raise BoardError(f"Subforum {forum} is closed: its roll-up was accepted.")
-        # A task for a dispatcher plans: the hub counts it as planning, and its agent sees the tasks that wait.
+        # A task for a planner plans: the hub counts it as planning, and its agent sees the tasks that wait.
         role = str(data.get("role", ""))
         if not role and assignee:
             role = str((self.board.actor(str(assignee)) or {}).get("role") or "")
@@ -608,7 +611,7 @@ class Hub:
             str(data.get("title", "")),
             detail=str(data.get("detail", "")),
             role=str(data.get("role", "")),
-            kind="dispatch" if base is not None and base.kind == "dispatch" else "work",
+            kind="dispatch" if base is not None and "dispatch" in base.kinds else "work",
             priority=_int(data.get("priority", 2), "priority"),
             assignee=str(assignee) if assignee else None,
             parent=None if data.get("parent") is None else _int(data["parent"], "parent"),
@@ -1019,12 +1022,12 @@ class Hub:
         free = []
         for agent in self.board.actors():
             spec = self.reputation.spec(agent["name"])
-            if spec is None or spec.kind != "lead" or agent["name"] in busy:
+            if spec is None or "lead" not in spec.kinds or agent["name"] in busy:
                 continue
             if agent["status"] == "active":
                 free.append(agent)
         if not free:
-            raise BoardError("No lead of the crew is free to lead a subforum: hire one, or wait.")
+            raise BoardError("No planner of the crew is free to lead a subforum: hire one, or wait.")
         lead = free[0]
         tagged = topics_of(topics)
         post = self.board.post(
@@ -1285,6 +1288,20 @@ class Hub:
             stakes=3,
         )  # fmt: skip
 
+    def voting_round(self, actor: Actor) -> dict[str, Any]:
+        """Call the next round on the board, for the Admin or the deputy: each idle agent of the work or the reviews
+        votes on and answers the posts of others that are new since its last round. Return the number of the
+        board's last round and the agents that got this one. Rounds happen only when called, and one that no agent
+        gets does not count.
+        """
+        deputy = actor.rank in ("member", "staff", "lead") and "decide" in self.crew.spec_of(actor.name).kinds
+        if actor.rank != "admin" and not deputy:
+            raise Forbidden(f"{actor.name} may not call a round: the Admin and the deputy call them.")
+        number, given = self.crew.voting_round()
+        if given:
+            self.board.log("round", actor.name, "swarm", f"Round {number}: {', '.join(given)}")
+        return {"round": number, "agents": given}
+
     def set_phase(self, actor: Actor, phase: str, reason: str) -> None:
         """Run the swarm wide, while it explores, or narrow, while it converges and reviews."""
         self.powers.check(actor, "reallocate")
@@ -1337,7 +1354,6 @@ class Hub:
         self.staff()
         self.crew.check_subforums()
         self.crew.check_questions()
-        self.crew.check_discussion()
         self.crew.check_replies()
         self.crew.check()
         self.crew.schedule()
@@ -1481,8 +1497,8 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
             worker = board.actor(task["assignee"]) if task["assignee"] else None
             if worker is None or not worker["spec"]:
                 return task
-            role_kind = hub.crew.spec_of(task["assignee"]).kind  # which may give its agent more tools
-            return {**task, "budget": hub.crew.budget(task["assignee"], task["kind"]), "role_kind": role_kind}
+            role_kinds = hub.crew.spec_of(task["assignee"]).kinds  # which may give its agent more tools
+            return {**task, "budget": hub.crew.budget(task["assignee"], task["kind"]), "role_kinds": role_kinds}
         if parts == ["me"]:
             return board.actor(actor.name) or {}
         if len(parts) == 2 and parts[0] == "runs":
@@ -1612,7 +1628,7 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
             )
             dispatched = hub.crew.dispatch(f"Turn plan #{post_id} into tasks", post=post_id)
             if dispatched is None:
-                raise BoardError("The swarm has no dispatcher role to turn a plan into tasks.")
+                raise BoardError("The swarm has no planner to turn a plan into tasks.")
             return {"task": dispatched}
         if len(parts) == 3 and parts[0] == "tasks" and parts[2] == "cancel":
             hub.powers.check(actor, "assign")
@@ -1672,6 +1688,8 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
         if parts == ["phase"]:
             hub.set_phase(actor, str(data.get("phase", "")), str(data.get("reason", "")))
             return hub.state()
+        if parts == ["round"]:
+            return hub.voting_round(actor)
         if parts == ["stop"]:
             hub.powers.check(actor, "stop")
             hub.board.log("stop", actor.name, "swarm", str(data.get("reason") or "stopped by the Admin"))

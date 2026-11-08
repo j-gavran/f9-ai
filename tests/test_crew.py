@@ -20,12 +20,12 @@ from f9_swarm.swarm.powers import Actor, Forbidden
 
 ROLES = {
     "worker": {"mode": "read", "task_tokens": 1000, "task_minutes": 30},
-    "reviewer": {"kind": "review", "mode": "read"},
-    "scribe": {"kind": "summary", "mode": "none"},
+    "reviewer": {"kinds": ["review"], "mode": "read"},
+    "scribe": {"kinds": ["summary"], "mode": "none"},
 }
 STAFF = {
-    "dispatcher": {"rank": "staff", "kind": "dispatch", "mode": "read"},
-    "moderator": {"rank": "staff", "kind": "moderate", "mode": "none"},
+    "dispatcher": {"rank": "staff", "kinds": ["dispatch"], "mode": "read"},
+    "moderator": {"rank": "staff", "kinds": ["moderate"], "mode": "none"},
 }
 
 
@@ -250,7 +250,7 @@ def test_the_admin_makes_a_role_for_a_special_job(config_file, tmp_path, monkeyp
         hub.crew.hire("admin", "numerics", "claude", like="worker")
     assert hub.crew.hire("admin", "numerics", "claude", name="kahan", like="worker", prompt=prompt) == ["kahan"]
     spec = hub.crew.spec_of("kahan")
-    assert (spec.role, spec.kind, spec.mode, spec.task_tokens) == ("numerics", "work", "read", 1000)
+    assert (spec.role, spec.kinds, spec.mode, spec.task_tokens) == ("numerics", ["work"], "read", 1000)
     assert spec.prompt.endswith(prompt)
     assert hub.crew.made_roles() == {"numerics": ("worker", prompt)}
     assert hub.crew.hire("admin", "numerics", "m") == ["numerics-1"]  # more of it, with its prompt

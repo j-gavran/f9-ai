@@ -245,7 +245,7 @@ def test_an_idle_agent_plans_when_no_dispatcher_is_free_and_sees_the_findings_no
         assert hub.crew.schedule() == [plan["id"]]
         assert hub.board.get_task(plan["id"])["assignee"] == "worker-2"  # free, rather than on Claude
         [event] = [event for event in hub.board.events() if event["kind"] == "fallback"]
-        assert event["reason"] == f"Task #{plan['id']} found no free dispatcher: worker-2 plans the work instead."
+        assert event["reason"] == f"Task #{plan['id']} found no free planner: worker-2 plans the work instead."
         digest = hub.crew.digest(Actor("worker-2", "member"), plan["id"])
         assert "Findings that no task names and no post cites yet" in digest
         assert f"- #{finding} The scaler divides by zero (by worker-1)" in digest

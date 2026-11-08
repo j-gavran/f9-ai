@@ -176,7 +176,7 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     closures.add_argument("--text", default="", help="the text of the comment of --add")
     closures.add_argument("--replace", action="store_true", help="change the text of comments registered already")
 
-    subforum = commands.add_parser("subforum", parents=[which], help="open a subforum for a sub-goal, with a lead")
+    subforum = commands.add_parser("subforum", parents=[which], help="open a subforum for a sub-goal, led by a planner")
     subforum.add_argument("name", help="short: letters, digits, - and _")
     subforum.add_argument("goal", help="the sub-goal")
     subforum.add_argument(
@@ -207,6 +207,9 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     )
     overturn.add_argument("event", type=int)
     overturn.add_argument("--reason", required=True, help="why, for the moderation log")
+    commands.add_parser(
+        "round", parents=[which], help="call a round: the idle agents vote on and answer the new posts of others"
+    )
     phase = commands.add_parser("phase", parents=[which], help="run the swarm wide, or narrow with few workers")
     phase.add_argument("phase", choices=("wide", "narrow"))
     phase.add_argument("--reason", required=True, help="why, for the moderation log")
@@ -427,6 +430,7 @@ def status(args: argparse.Namespace, config: Config, directory: Path) -> int:
     _print(
         f"spend    {lifecycle.spend_text(spend['usd'], spend['gpu_hours'], state['budget_usd'], state['budget_gpu_hours'])}"
     )
+    _print(f"round    {state['round']}, of votes on the board")
     _print(f"tasks    {tasks}")
     _print(f"agents   {state['agents']}")
     _print(f"inbox    {state['inbox']} item(s) wait for the Admin")
@@ -642,6 +646,12 @@ def act(args: argparse.Namespace, config: Config, directory: Path) -> int:
     elif command == "overturn":
         client.post("/api/overturn", {"event": args.event, "reason": args.reason})
         _print(f"Overturned event {args.event}.")
+    elif command == "round":
+        called = client.post("/api/round", {})
+        if called["agents"]:
+            _print(f"Round {called['round']} goes to {', '.join(called['agents'])}.")
+        else:
+            _print(f"No round: no idle agent has new posts of others to vote on. The last was round {called['round']}.")
     elif command == "phase":
         client.post("/api/phase", {"phase": args.phase, "reason": args.reason})
         _print(f"The swarm runs {args.phase}.")

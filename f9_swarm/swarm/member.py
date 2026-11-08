@@ -343,8 +343,8 @@ def claude_session(
     config_file.write_text(json.dumps({"mcpServers": {"swarm": server}}))
     config_file.chmod(0o600)
     # The tools its MCP server offers: the staff's for the kind of its task too, such as create_task, and those of
-    # the kind of its role, such as the leaderboard of a moderator.
-    names = board_tools(task["kind"], str(task.get("role_kind") or ""))
+    # the kinds of its role, such as the leaderboard of a deputy.
+    names = board_tools(task["kind"], [str(kind) for kind in task.get("role_kinds") or []])
     read_dirs = [str(path) for path in client.get("/api/state").get("read_dirs", [])]  # also from an older hub
     writable = sandbox_dirs()  # a task of another user's subforum: confined, on the runner of the user it runs as
     settings = None
