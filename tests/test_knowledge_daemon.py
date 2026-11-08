@@ -69,6 +69,15 @@ def test_a_user_keeps_and_reads_the_knowledge_base_through_the_daemon(base):
     assert status == 200 and {node["id"] for node in graph["nodes"]} == {found["id"], page["id"]}
     status, text = call(url, token, "GET", f"/api/knowledge/documents/{found['id']}/file", file="source/main.tex")
     assert status == 200 and text.startswith("\\documentclass{article}")
+    figure = daemon.knowledge.documents_dir / found["id"] / "figures"
+    figure.mkdir()
+    (figure / "fit.png").write_bytes(b"\x89PNG fit")
+    image = httpx.get(
+        f"{url}/api/knowledge/documents/{found['id']}/raw", params={"token": token, "file": "figures/fit.png"}
+    )
+    assert (image.status_code, image.headers["content-type"], image.content) == (200, "image/png", b"\x89PNG fit")
+    bad = httpx.get(f"{url}/api/knowledge/documents/{found['id']}/raw", params={"token": token, "file": "text.md"})
+    assert bad.status_code == 400
     status, papers = call(url, token, "GET", "/api/knowledge/arxiv", q="ti:charm")
     assert status == 200 and [paper["in_base"] for paper in papers] == [True, False]
     status, error = call(url, token, "GET", "/api/knowledge/documents/arxiv-9999.99999")

@@ -505,6 +505,13 @@ class Swarm:
                 return base.remove(parts[1], str(data.get("reason", "")), who, forum)
         raise NotFound(f"No page /api/knowledge/{'/'.join(parts)}.")
 
+    def knowledge_image(self, token: str, doc: str, path: str) -> tuple[bytes, str]:
+        """Return image `path` of document `doc` of the knowledge base, and its media type, for whoever reads it."""
+        if self.knowledge is None:
+            raise NotFound("The swarm has no knowledge base: set swarm.knowledge_dir in its config.")
+        self.knowledge_caller(token)
+        return self.knowledge.raw(doc, path)
+
     def knowledge_caller(self, token: str) -> tuple[str, str, set[str] | None]:
         """Return who calls the knowledge base with `token`, the subforum of an agent, and the tools it may use: an
         agent those its skills give, the Admin of a subforum and a user every one (None).
@@ -654,6 +661,10 @@ class DaemonHandler(BaseHTTPRequestHandler):
                 return
             if parts == ["api", "front"]:
                 self._json(200, swarm.front(swarm.user(token)))
+                return
+            if parts[:2] == ["api", "knowledge"] and parts[2:3] == ["documents"] and parts[4:] == ["raw"]:
+                body, kind = swarm.knowledge_image(token, parts[3], query.get("file", ""))
+                self._send(200, body, kind)
                 return
             if parts[:2] == ["api", "knowledge"]:
                 self._json(200, swarm.knowledge_api(token, method, parts[2:], query, data))

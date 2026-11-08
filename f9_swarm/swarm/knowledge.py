@@ -41,7 +41,15 @@ FETCH_SECONDS = 60.0
 REDIRECTS = 5
 MAX_BYTES = 50_000_000  # of a download, and of a TeX source unpacked
 TEXT_CHARS = 2_000_000  # of a document's text that the index reads
-KEPT = (".tex", ".bib", ".bbl", ".bst", ".sty", ".cls", ".txt", ".md")  # of a TeX source: no figures
+KEPT = (".tex", ".bib", ".bbl", ".bst", ".sty", ".cls", ".txt", ".md")  # the text of a TeX source
+FIGURES = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".pdf", ".eps", ".ps")  # and its figures
+RASTERS = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp")  # images that a browser shows and a vision model reads
+FIGURE_BYTES = 40_000_000  # of the figures of a TeX source; the rest stay out, its text never
+IMAGE_BYTES = 4000  # images of a PDF or a web page smaller than this, such as logos and icons, stay out
+IMAGE_MAX = 5_000_000  # bytes of one image of a web page, at most
+PAGE_IMAGES = 20  # images of a web page, at most
+PAGES = 80  # pages of a PDF rendered as images, at most: its plots are mostly drawn, not images
+PAGE_DPI = 100
 CHUNK_CHARS = 1500  # a passage of the index, about 400 tokens
 CHUNKS = 600  # at most, of a document
 HITS = 60  # passages each way, by words and by meaning, before they are put together
@@ -180,6 +188,7 @@ class _Reader(html.parser.HTMLParser):
         self.parts: list[str] = []
         self.main: list[str] = []  # the text inside <main>
         self.meta: dict[str, list[str]] = {}  # the meta tags, by name or property, lowercase
+        self.images: list[str] = []  # the addresses of its images, in their order
         self.title = ""
         self._skip = 0
         self._pre = 0
@@ -200,6 +209,11 @@ class _Reader(html.parser.HTMLParser):
             return
         if tag == "main":
             self._main += 1
+        if tag == "img" and not self._skip:
+            found = dict(attrs)
+            source = str(found.get("src") or found.get("data-src") or "")
+            if source and not source.startswith("data:") and source not in self.images:
+                self.images.append(source)
         if tag in self.SKIP:
             self._skip += 1
         elif tag == "title":
@@ -244,12 +258,55 @@ def page_info(markup: str) -> tuple[str, str, dict[str, list[str]]]:
     """Return the title, the readable text and the meta tags of web page `markup`: the text of its <main> when that
     holds MAIN_CHARS of it, without the menus around it, else all of it.
     """
-    reader = _Reader()
-    reader.feed(markup)
-    reader.close()
+    reader = _read(markup)
     main = _tidy("".join(reader.main))
     text = main if len(main) >= MAIN_CHARS else _tidy("".join(reader.parts))
     return " ".join(html.unescape(reader.title).split()), text, reader.meta
+
+
+def _read(markup: str) -> _Reader:
+    reader = _Reader()
+    reader.feed(markup)
+    reader.close()
+    return reader
+
+
+def page_images(markup: str, base: str) -> list[str]:
+    """Return the addresses of the images of web page `markup` at `base`, at most PAGE_IMAGES, each once."""
+    found: list[str] = []
+    for source in _read(markup).images:
+        address = urljoin(base, source)
+        if address.startswith(("http://", "https://")) and address not in found:
+            found.append(address)
+    return found[:PAGE_IMAGES]
+
+
+def _run(command: list[str], seconds: float = 300) -> None:
+    """Run `command`, a tool of poppler; one that is missing, fails or takes too long leaves no images, no error."""
+    try:
+        subprocess.run(command, capture_output=True, timeout=seconds, check=False)
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        pass
+
+
+def pdf_images(pdf: Path, folder: Path) -> None:
+    """Extract the images that PDF `pdf` holds into `folder`, as PNG named by page, with pdfimages; the small go."""
+    _folder(folder)
+    _run(["pdfimages", "-png", "-p", str(pdf), str(folder / "image")])
+    for path in folder.glob("image-*"):
+        if path.stat().st_size < IMAGE_BYTES:
+            path.unlink()
+
+
+def pdf_pages(pdf: Path, folder: Path) -> None:
+    """Render the first PAGES pages of PDF `pdf` into `folder` as PNG, with pdftoppm: its drawn plots too."""
+    _folder(folder)
+    _run(["pdftoppm", "-png", "-r", str(PAGE_DPI), "-l", str(PAGES), str(pdf), str(folder / "page")])
+
+
+def figure_preview(figure: Path, target: Path) -> None:
+    """Render PDF figure `figure` of a TeX source as PNG at `target`, for a browser and a vision model."""
+    _run(["pdftoppm", "-png", "-r", "150", "-singlefile", "-f", "1", str(figure), str(target.with_suffix(""))], 60)
 
 
 def page_text(markup: str) -> tuple[str, str]:
@@ -536,16 +593,17 @@ class Knowledge:
             finally:
                 self._arxiv_next = time.monotonic() + ARXIV_GAP
 
-    def _doi(self, doi: str) -> tuple[dict[str, Any], dict[str, bytes]]:
-        """Return the meta and the files of DOI `doi`: its record, and the page or PDF it leads to when public."""
+    def _record(self, doi: str) -> dict[str, Any]:
+        """Return the meta of DOI `doi`, its id and its record from doi.org: title, authors, year, journal and
+        abstract, as far as it has them.
+        """
         meta: dict[str, Any] = {"kind": "doi", "id": f"doi-{slug(doi, 80)}-{short_hash(doi)}", "doi": doi}
-        meta["source"] = f"doi:{doi}"
-        meta["url"] = f"https://doi.org/{doi}"
         try:
-            record = json.loads(self.fetch(meta["url"], {"Accept": "application/vnd.citationstyles.csl+json"}).text())
+            url = f"https://doi.org/{doi}"
+            record = json.loads(self.fetch(url, {"Accept": "application/vnd.citationstyles.csl+json"}).text())
         except (KnowledgeError, ValueError):
             record = {}
-        if isinstance(record, dict):
+        if isinstance(record, dict) and record:
             meta["title"] = " ".join(str(record.get("title") or "").split())
             meta["authors"] = [
                 " ".join(f"{author.get('given', '')} {author.get('family', '')}".split())
@@ -556,6 +614,11 @@ class Knowledge:
             meta["year"] = str(parts[0]) if parts and parts[0] else ""
             meta["journal"] = " ".join(str(record.get("container-title") or "").split())
             meta["abstract"] = page_text(str(record.get("abstract") or ""))[1]
+        return {key: value for key, value in meta.items() if value}
+
+    def _doi(self, doi: str) -> tuple[dict[str, Any], dict[str, bytes]]:
+        """Return the meta and the files of DOI `doi`: its record, and the page or PDF it leads to when public."""
+        meta = {**self._record(doi), "source": f"doi:{doi}", "url": f"https://doi.org/{doi}"}
         files: dict[str, bytes] = {}
         try:
             page = self.fetch(meta["url"], {"Accept": "text/html,application/pdf"})
@@ -579,10 +642,34 @@ class Knowledge:
         if found.get("doi"):  # a journal's page: the same document as its DOI's
             meta.update(kind="doi", id=f"doi-{slug(found['doi'], 80)}-{short_hash(found['doi'])}")
             return meta, files
+        named = DOI_REF.search(urlsplit(page.url).path) or DOI_REF.search(urlsplit(url).path)
+        if "page.html" not in files and named is not None:  # a PDF whose address names its DOI, as journals' do
+            doi = named.group(1).removesuffix(".pdf").rstrip(".)").lower()
+            return {**self._record(doi), "source": url, "url": page.url}, files
         parts = urlsplit(url)
         kind = "pdf" if "page.html" not in files else "web"
         meta.update(kind=kind, id=f"{kind}-{slug((parts.hostname or '') + parts.path)}-{short_hash(url)}")
+        if "page.html" in files:
+            files = {**files, **self._images(files["page.html"], page.url)}
         return meta, files
+
+    def _images(self, markup: bytes, base: str) -> dict[str, bytes]:
+        """Return the images of web page `markup` at `base`, as files under figures/: those that are public, between
+        IMAGE_BYTES and IMAGE_MAX, and at most PAGE_IMAGES.
+        """
+        found: dict[str, bytes] = {}
+        for address in page_images(markup.decode("utf-8", errors="replace"), base):
+            try:
+                image = self.fetch(address, {"Accept": "image/*"})
+            except KnowledgeError:
+                continue
+            suffix = Path(urlsplit(image.url).path).suffix.lower()
+            if not image.type.startswith("image/") or not IMAGE_BYTES <= len(image.body) <= IMAGE_MAX:
+                continue
+            if suffix not in RASTERS:
+                suffix = "." + image.type.removeprefix("image/").split("+")[0].replace("jpeg", "jpg")
+            found[f"figures/web-{len(found) + 1:02d}{suffix}"] = image.body
+        return found
 
     def _scholarly(self, files: dict[str, bytes]) -> tuple[dict[str, bytes], dict[str, Any]]:
         """Return the files of a fetched page, with the PDF its scholarly tags name when it is public, for the whole
@@ -595,7 +682,7 @@ class Knowledge:
             try:
                 pdf = self.fetch(found["pdf_url"], {"Accept": "application/pdf"})
                 if pdf.type == "application/pdf" or pdf.body[:5] == b"%PDF-":
-                    files = {**files, "paper.pdf": pdf.body}
+                    files = {"paper.pdf": pdf.body}  # the paper is the document; its page gave its record
             except KnowledgeError:
                 pass  # behind a paywall or a login: the page and its abstract stay
         return files, found
@@ -634,18 +721,22 @@ class Knowledge:
         doc = str(meta["id"])
         if not ID.match(doc):
             raise KnowledgeError(f"{doc} is no name for a document.")
-        with self._lock:
-            folder = self.documents_dir / doc
-            old = self._meta(doc)
-            fresh = folder.with_name(f".{doc}.new")
-            shutil.rmtree(fresh, ignore_errors=True)
+        # The files, their text and their images first, in a folder of this call: the slow part, without the lock.
+        fresh = self.documents_dir / f".{doc}.new-{time.time_ns()}"
+        try:
             _folder(fresh)
             for name, data in files.items():
                 path = fresh / name
                 _folder(path.parent)
                 _write(path, data)
-            text = self._text_of(fresh, meta, files)
-            title, readable = text
+            title, readable = self._text_of(fresh, meta, files)
+            images = extract_images(fresh)
+        except BaseException:
+            shutil.rmtree(fresh, ignore_errors=True)
+            raise
+        with self._lock:
+            folder = self.documents_dir / doc
+            old = self._meta(doc)
             if not meta.get("title"):
                 meta["title"] = title or Path(str(meta.get("source") or doc)).name
             _write(fresh / "text.md", readable[:TEXT_CHARS])
@@ -660,6 +751,7 @@ class Knowledge:
                 },
                 **meta,
                 "files": sorted(name for name in files if name != "text.md"),
+                "images": images,
             }
             meta.setdefault("added_at", now)
             meta.setdefault("added_by", who)
@@ -766,9 +858,23 @@ class Knowledge:
         summary = (folder / "summary.md").read_text() if (folder / "summary.md").is_file() else ""
         files = []
         for path in sorted(folder.rglob("*")):
-            if path.is_file() and not path.name.startswith("."):
-                files.append({"path": str(path.relative_to(folder)), "bytes": path.stat().st_size})
-        return {**meta, "summary": summary, "folder": str(folder), "files": files, "links": self.links(doc)}
+            name = str(path.relative_to(folder))
+            if path.is_file() and not path.name.startswith(".") and not _is_image(name):
+                files.append({"path": name, "bytes": path.stat().st_size})
+        images = images_of(folder)
+        return {
+            **meta, "summary": summary, "folder": str(folder), "files": files, "images": images,
+            "links": self.links(doc),
+        }  # fmt: skip
+
+    def raw(self, doc: str, path: str) -> tuple[bytes, str]:
+        """Return image `path` of document `doc`, a figure or a page, and its media type: for a browser."""
+        folder = self._folder_of(doc)
+        target = (folder / path).resolve()
+        if not target.is_relative_to(folder.resolve()) or not target.is_file() or not _is_image(path):
+            raise KnowledgeError(f"{doc} has no image {path}.")
+        kinds = {".svg": "image/svg+xml", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}
+        return target.read_bytes(), kinds.get(target.suffix.lower(), f"image/{target.suffix.lower().lstrip('.')}")
 
     def read(self, doc: str, path: str = "", offset: int = 0) -> str:
         """Return file `path` of document `doc` from character `offset` on, READ_CHARS of it: by default its
@@ -782,6 +888,8 @@ class Knowledge:
             raise KnowledgeError(f"{doc} has no file {path}: knowledge_read without a file lists them.")
         if target.suffix.lower() == ".pdf":
             raise KnowledgeError(f"{path} is a PDF: read text.md, its text.")
+        if target.suffix.lower() in FIGURES:
+            raise KnowledgeError(f"{path} is an image: a Claude agent reads it with Read, in the document's folder.")
         text = target.read_text(errors="replace")
         piece = text[max(0, offset) : max(0, offset) + READ_CHARS]
         rest = len(text) - max(0, offset) - len(piece)
@@ -1187,22 +1295,58 @@ def _is_tar(data: bytes) -> bool:
 def _untar(data: bytes) -> dict[str, bytes]:
     """Return the TeX files of tar `data`, by their safe paths under source/."""
     files: dict[str, bytes] = {}
-    total = 0
+    total = figures = 0
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as tar:
         for member in tar.getmembers():
             name = member.name.replace("\\", "/")
             parts = [part for part in name.split("/") if part not in ("", ".")]
             if not member.isfile() or not parts or ".." in parts or name.startswith("/"):
                 continue
-            if Path(parts[-1]).suffix.lower() not in KEPT:
+            suffix = Path(parts[-1]).suffix.lower()
+            if suffix in FIGURES:
+                if figures + member.size > FIGURE_BYTES:
+                    continue  # a source of many big figures keeps its text, and the figures that fit
+                figures += member.size
+            elif suffix in KEPT:
+                total += member.size
+                if total > MAX_BYTES:
+                    raise KnowledgeError(f"The source is larger than {MAX_BYTES // 1_000_000} MB unpacked.")
+            else:
                 continue
-            total += member.size
-            if total > MAX_BYTES:
-                raise KnowledgeError(f"The source is larger than {MAX_BYTES // 1_000_000} MB unpacked.")
             found = tar.extractfile(member)
             if found is not None:
                 files["source/" + "/".join(parts)] = found.read()
     return files
+
+
+def extract_images(folder: Path) -> list[str]:
+    """Extract the images of the document in `folder`, and return them all, as paths in it: those its PDF holds and
+    its pages (figures/, pages/), PNG previews of the PDF figures of its TeX source, and its other images, for a
+    browser and, one day, a vision model.
+    """
+    if (folder / "paper.pdf").is_file():
+        pdf_images(folder / "paper.pdf", folder / "figures")
+        pdf_pages(folder / "paper.pdf", folder / "pages")
+    for figure in sorted((folder / "source").rglob("*.pdf")) if (folder / "source").is_dir() else []:
+        name = slug(str(figure.relative_to(folder / "source").with_suffix("")), 100)
+        _folder(folder / "figures")
+        figure_preview(figure, folder / "figures" / f"source-{name}.png")
+    for empty in (folder / "figures", folder / "pages"):
+        if empty.is_dir() and not any(empty.iterdir()):
+            empty.rmdir()
+    return images_of(folder)
+
+
+def images_of(folder: Path) -> list[str]:
+    """Return the images of the document in `folder` that a browser shows, as paths in it: figures first, then pages."""
+    found = [str(path.relative_to(folder)) for path in sorted(folder.rglob("*")) if path.is_file()]
+    found = [name for name in found if _is_image(name)]
+    return sorted(found, key=lambda name: (name.startswith("pages/"), name))
+
+
+def _is_image(name: str) -> bool:
+    """Return whether file `name` of a document is an image that a browser shows."""
+    return Path(name).suffix.lower() in RASTERS and not Path(name).name.startswith(".")
 
 
 def source_text(folder: Path) -> str:

@@ -40,6 +40,9 @@ try { const theme = localStorage.getItem("f9-swarm-theme"); if (theme === "light
 .kb-doc h2 { margin: 2px 0 4px; font-size: 18px; }
 .kb-doc .md h4 { margin: 10px 0 4px; font-size: 14px; }
 .kb-file { font-family: ui-monospace, monospace; font-size: 12px; }
+.kb-figures { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; margin-top: 6px; }
+.kb-figures a { display: block; border: 1px solid var(--line); border-radius: 6px; background: #fff; overflow: hidden; }
+.kb-figures img { display: block; width: 100%; height: 110px; object-fit: contain; }
 .kb-text { max-height: 420px; overflow: auto; white-space: pre-wrap; font: 12px/1.45 ui-monospace, monospace; background: var(--faint);
   border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin-top: 8px; }
 </style>
@@ -752,6 +755,7 @@ async function kbOpen(id, push) {
       <div class="md" style="margin-top:8px">${doc.summary ? kbMarkdown(doc.summary) : '<p class="meta">No summary yet: a researcher writes one with knowledge_summarize.</p>'}</div>
       ${doc.abstract ? `<details${doc.summary ? "" : " open"}><summary class="label">Abstract</summary><p>${esc(doc.abstract)}</p></details>` : ""}
       ${links ? `<h3>Connects to</h3>${links}` : ""}
+      ${kbGallery(doc)}
       <h3>Files</h3><div class="meta">${esc(doc.folder)}</div><div>${files}</div><div id="kb-text"></div>
       <div class="meta" style="margin-top:6px">Added by ${esc(doc.added_by || "?")}${doc.added_in ? ` in ${esc(doc.added_in)}` : ""}, ${doc.added_at ? ago(doc.added_at) : ""}.</div></div>`;
     for (const link of box.querySelectorAll("[data-file]")) {
@@ -769,6 +773,20 @@ async function kbOpen(id, push) {
   } catch (error) {
     box.innerHTML = `<div class="card error">${esc(error.message)}</div>`;
   }
+}
+
+// The figures of a document, then its pages: thumbnails that open the image itself.
+function kbGallery(doc) {
+  const images = doc.images || [];
+  if (!images.length) return "";
+  const shown = (names) => names.map((name) => {
+    const url = `/api/knowledge/documents/${encodeURIComponent(doc.id)}/raw?${new URLSearchParams({file: name, token})}`;
+    return `<a href="${url}" target="_blank" rel="noopener" title="${esc(name)}"><img loading="lazy" src="${url}" alt="${esc(name)}"></a>`;
+  }).join("");
+  const figures = images.filter((name) => !name.startsWith("pages/"));
+  const pages = images.filter((name) => name.startsWith("pages/"));
+  return `${figures.length ? `<h3>Figures (${figures.length})</h3><div class="kb-figures">${shown(figures.slice(0, 48))}</div>` : ""}
+    ${pages.length ? `<details><summary class="label">Pages (${pages.length})</summary><div class="kb-figures">${shown(pages)}</div></details>` : ""}`;
 }
 
 async function kbAdd() {

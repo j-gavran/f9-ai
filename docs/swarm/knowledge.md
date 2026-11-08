@@ -16,12 +16,18 @@ knowledge_base/
   log.jsonl                 who added, summarized or removed what, when, from which subforum, and why
   documents/<id>/
     meta.json               title, authors, abstract, year, source, address, who added it, its topics
-    source/                 an arXiv paper's TeX: .tex, .bib, .bbl, .sty and .cls, no figures
+    source/                 an arXiv paper's TeX: .tex, .bib, .bbl, .sty and .cls, and its figures
     paper.pdf | page.html   a PDF, or a web page, as fetched
+    figures/                its images: those a PDF holds, PNG previews of a source's PDF figures, a page's images
+    pages/                  the pages of its PDF as PNG, for the plots a PDF draws rather than holds as images
     text.md                 its readable text, which the search reads
     summary.md              its summary and conclusions, and who wrote them
   .trash/<id>-<time>/       removed documents, which a person can move back
 ```
+
+Every image is kept, for people on the website and, one day, for a vision model that embeds them as the text is:
+`images` in `meta.json` lists them. A source keeps its figures up to 40 MB, and its text always; a web page keeps
+up to 20 images, each between 4 kB and 5 MB.
 
 A document's id says what it is: `arxiv-2401.01234`, `web-root-forum.cern.ch-t-...`, `pdf-...`, `doi-...`,
 `note-...` or `file-...`.
@@ -82,8 +88,8 @@ with up to five topics. It posts what it found as findings that cite the documen
 The **Knowledge base** page of the front page shows every document as a graph: papers, web pages, PDFs, notes and
 topics, colored by kind, with lines of what cites what, what a summary names, what is close in meaning, and the
 topics, each kind shown or hidden with its box. Drag to move, wheel to zoom, double-click to fit. A search by words
-or meaning lights up what matches; a click on a document opens its summary, abstract, connections and files, and a
-file's text. A form adds an arXiv paper, a DOI or a web page.
+or meaning lights up what matches; a click on a document opens its summary, abstract, connections, figures, pages
+and files, and a file's text. A form adds an arXiv paper, a DOI or a web page.
 
 ## Commands
 
