@@ -126,7 +126,8 @@ A role is a configuration, not a separate server. Several roles share one model 
 | PC | Model | Roles |
 |---|---|---|
 | pc12, pc13, pc14, pc16, pc17, pc18 | Qwen3.8-27B (4-bit) | Workers, reviewers, Inspector, Planner, Deputy |
-| pc10, pc11 (RTX 2060 SUPER) | Qwen3-Embedding-0.6B (8-bit) | The board by meaning: no agent |
+| pc10 (RTX 2060 SUPER) | Qwen3.5-9B (4-bit) | Agents of the crews that pick it |
+| pc11 (RTX 2060 SUPER) | Qwen3-Embedding-0.6B (8-bit) | The board by meaning: no agent |
 
 - **One model per GPU.** Serve each with continuous batching so it handles several agents at once. The 4090 has no NVLink, so splitting one model across cards costs more than it gains.
 - **Ada-compatible quants.** Use GGUF, AWQ/GPTQ or EXL3 builds rather than NVFP4, which targets Blackwell.

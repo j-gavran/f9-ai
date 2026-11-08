@@ -1,8 +1,9 @@
 # Local Models
 
-Eight models for the agents are configured, in GGUF builds of 1.6 to 4 bits, served by the [portable llama.cpp
+Nine models for the agents are configured, in GGUF builds of 1.6 to 4 bits, served by the [portable llama.cpp
 build](llama.md) on ceph, and GLM-5.3-Flash in two quants by [Project Maya](maya.md) on pc12; and an embedding
-model, which pc10 and pc11 serve alone, for the board's [search by meaning](../swarm/members.md#the-board-by-meaning).
+model, which pc11 serves alone, for the board's [search by meaning](../swarm/members.md#the-board-by-meaning).
+pc10 serves the small Qwen3.5-9B for the agents.
 The six 24 GB pcs serve the six others, one at a time, as each takes most of a GPU: a pc serves the model a run asks for, and another once that
 server has stopped, idle for 10 minutes (`idle_timeout`). Each model lists the pcs in another order, so runs of
 different models starting together load on different pcs, and a pc that loads one model is not started on for
@@ -18,11 +19,13 @@ another. The context of each is as long as the GPU holds next to it.
 | `nemotron-3.5-bolt-74b-a9b` | Nemotron-3.5-Bolt-74B-A9B | NVIDIA's 24 GB build, IQ2_XXS experts, 22.0 GB | pc13, pc14, pc16, pc17, pc18, pc12 | for crews that pick it |
 | `glm-5.3-flash-maya-xs` | GLM-5.3-Flash, 321B with 18B active | Maya-XS, 73.4 GB, in [Project Maya](maya.md) on the GPU and the RAM | pc12 | for crews that pick it: the largest |
 | `glm-5.3-flash-maya-s24` | GLM-5.3-Flash, 321B with 18B active | Maya-S24, 94.7 GB, in [Project Maya](maya.md) on the GPU and the RAM | pc12 | for crews that pick it: closer to the full model, slower |
-| `qwen3-embedding-0.6b` | Qwen3-Embedding-0.6B | Q8_0, 0.6 GB | pc10, pc11 | no agent: the board's posts and tasks by meaning |
+| `qwen3.5-9b` | Qwen3.5-9B | Unsloth IQ4_XS, 5.2 GB | pc10 | for crews that pick it: small and quick |
+| `qwen3-embedding-0.6b` | Qwen3-Embedding-0.6B | Q8_0, 0.6 GB | pc11 | no agent: the board's posts and tasks by meaning |
 
-pc10 and pc11 have an RTX 2060 SUPER with 8 GB; on pc11 the desktop takes about 1.2 GB of it. They served
-Qwen3.5-9B for the agents until the embedding model took them, on the GPU: on the CPU it embedded a post in a
-second, and next to Qwen3.5-9B the GPU was too small.
+pc10 and pc11 have an RTX 2060 SUPER with 8 GB; on pc11 the desktop takes about 1.2 GB of it. Each serves one
+model alone: pc10 Qwen3.5-9B, for the agents, and pc11 the embedding model, on the GPU, where a post takes a
+fraction of a second, against a second on the CPU. One embedding server does for every user: it embeds a post in
+milliseconds, so it waits most of the time, and next to Qwen3.5-9B the GPU would be too small.
 
 Gemma 4 31B, then Nanbeige4.3-33B, served pc17 and pc18 for a while and did worse as agents than Qwen3.8-27B,
 which then took all six 24 GB pcs; it stays the default of `f9-swarm run` and of the crew the website suggests.
@@ -51,6 +54,7 @@ Measured on the GPUs of the pcs, RTX 4090s unless noted, with 400-token answers.
 | `nemotron-3.5-bolt-74b-a9b` | 256k, one slot | 22.7 GB | 116 tok/s |
 | `glm-5.3-flash-maya-xs` | 128k, one slot | 23.7 GB, and 45.7 GB of RAM | 34 tok/s |
 | `glm-5.3-flash-maya-s24` | 128k, one slot | 23.7 GB, and 46 GB of RAM | 14 to 18 tok/s |
+| `qwen3.5-9b` (2060) | 88k, shared by two slots | 6.6 GB | 65 tok/s alone, 54 each and 104 in all with two at once |
 | `qwen3-embedding-0.6b` (2060) | four slots of 8192, batches as large | 5.3 GB | four whole posts of 3,200 tokens in 1.5 s, a search in 6 ms |
 
 - Each context is the longest a clean GPU holds with room to load. A GPU with less free, such as pc13 next to
