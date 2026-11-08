@@ -35,7 +35,12 @@ def test_repo_config_loads():
         assert isinstance(maya, LocalModel) and maya.binary and maya.gpu_process and maya.ram_mib
         assert maya.hosts == ["pc12"] and maya.file.startswith("/data0/")  # its weights are on pc12's own disk
         assert maya.binary.endswith("/f9_swarm/compute/maya-serve.sh") and maya.args[2].endswith(".json")
-    assert list(config.roles) == ["dispatcher", "inspector", "deputy", "moderator", "clerk", "scribe", "lead", "worker"]
+    assert list(config.roles) == ["planner", "inspector", "deputy", "scribe", "worker"]
+    kinds = {name: role.kinds for name, role in config.roles.items()}
+    assert kinds == {
+        "planner": ["dispatch", "lead"], "inspector": ["review"], "deputy": ["decide", "moderate"],
+        "scribe": ["summary", "brief"], "worker": ["work"],
+    }  # fmt: skip
     assert all(role.description for role in config.roles.values())  # each role's profile says what it does
     assert all(found.description and found.prompt for found in config.specialists.values())  # as each specialist's
     assert config.crew == CrewFile(None, [])  # each subforum's owner picks its crew on the website
@@ -101,7 +106,7 @@ def test_the_crew_file_offers_every_local_model_unless_an_entry_names_it(config_
 
 
 def test_the_specialists_and_the_skills_files_say_whom_the_admin_may_hire_and_what_agents_know(config_file):
-    roles = {"worker": {}, "reviewer": {"kind": "review"}}
+    roles = {"worker": {}, "reviewer": {"kinds": ["review"]}}
     specialists = {
         "numerics": {
             "description": "Knows floating point:\n traces where a loss turns NaN.",
@@ -149,7 +154,8 @@ def test_other_swarm_files_replace_those_of_the_config_and_a_bad_one_names_itsel
         ({"agent": {"mode": "root"}}, "agent.mode"),
         ({"agent": {"model": "m"}}, r"Unknown key\(s\) model in agent"),
         ({"roles": {"w": {"models": ["m"]}}}, r"Unknown key\(s\) models in roles.w"),
-        ({"roles": {"w": {"kind": "admin"}}}, "roles.w.kind 'admin' is not one of work"),
+        ({"roles": {"w": {"kinds": ["admin"]}}}, "roles.w.kinds names 'admin', which is not one of work"),
+        ({"roles": {"w": {"kinds": "work"}}}, "roles.w.kinds must be a list of the kinds of tasks it takes"),
         ({"roles": {"w": {"rank": "helper"}}}, "roles.w.rank 'helper' is not one of member, staff, lead"),
         ({"roles": {"w": {"mode": "root"}}}, "roles.w.mode 'root'"),
         ({"roles": {"w": {"max_turns": 0}}}, "roles.w: max_turns, task_tokens and task_minutes must be positive"),

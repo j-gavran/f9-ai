@@ -249,14 +249,16 @@ def test_a_long_last_reply_still_reports_with_its_changes(team, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("kind", "role_kind", "staff"),
+    ("kind", "role_kinds", "staff"),
     [
-        ("dispatch", "dispatch", "create_task"), ("work", "work", "split_task"), ("moderate", "moderate", "mute"),
-        ("decide", "decide", "leaderboard"), ("reply", "moderate", "mute"), ("reply", "moderate", "leaderboard"),
+        ("dispatch", ["dispatch", "lead"], "create_task"), ("lead", ["dispatch", "lead"], "create_task"),
+        ("work", ["work"], "split_task"), ("moderate", ["decide", "moderate"], "mute"),
+        ("decide", ["decide", "moderate"], "leaderboard"), ("decide", ["decide", "moderate"], "round"),
+        ("reply", ["decide", "moderate"], "mute"), ("reply", ["decide", "moderate"], "leaderboard"),
     ],
 )  # fmt: skip
 def test_an_agent_on_claude_may_call_every_tool_its_mcp_server_offers(
-    config_file, tmp_path, monkeypatch, kind, role_kind, staff
+    config_file, tmp_path, monkeypatch, kind, role_kinds, staff
 ):
     sessions = []
 
@@ -270,7 +272,7 @@ def test_an_agent_on_claude_may_call_every_tool_its_mcp_server_offers(
     monkeypatch.setattr(member, "ClaudeSession", Session)
     config = load_config(config_file())
     (tmp_path / "logs").mkdir()
-    task = {"id": 3, "kind": kind, "role_kind": role_kind}  # as the hub gives it
+    task = {"id": 3, "kind": kind, "role_kinds": role_kinds}  # as the hub gives it
     state = {"read_dirs": ["/ceph/data"]}
     client = SimpleNamespace(token="not-a-token", get=lambda path: state)  # noqa: S106  the session never starts
     member.claude_session(config, config.model("claude"), None, tmp_path, client, task, None, None, None, "Work.")

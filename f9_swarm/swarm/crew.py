@@ -139,7 +139,7 @@ class Crew:
     ) -> None:
         self.config = config
         self.reputation = reputation
-        reputation.flagged = self.flag_score  # a score that falls low goes to the moderator
+        reputation.flagged = self.flag_score  # a score that falls low goes to the deputy
         self.settings = config.swarm
         self.board = board
         self.directory = directory
@@ -229,7 +229,7 @@ class Crew:
         made = None
         for actor in self.agents():
             base = self.config.roles.get(actor["spec"])
-            if base is None or base.kind != kind:
+            if base is None or kind not in base.kinds:
                 continue
             if actor["role"] in self.config.roles:
                 return str(actor["role"])
@@ -398,7 +398,7 @@ class Crew:
             for role in self.config.roles.values():
                 said = role.description or " ".join(role.prompt.split())
                 about = f": {said}" if said else ""
-                lines.append(f"- {role.name} ({role.kind}, {role.mode} tools, {role.rank}){about}")
+                lines.append(f"- {role.name} ({', '.join(role.kinds)}, {role.mode} tools, {role.rank}){about}")
             for name, (like, prompt) in self.made_roles().items():
                 lines.append(f"- {name} (made like {like}): {' '.join(prompt.split())}")
             lines.append("")
@@ -526,10 +526,15 @@ class Crew:
         return self.running(model) < (room or 0)
 
     def hosts_staff(self, model: str) -> bool:
-        """Return whether agents on `model` review, decide, plan or summarize: of a role whose kind is not work."""
+        """Return whether agents on `model` review, decide, plan or summarize: of a role that takes no work."""
         for actor in self.agents():
             base = self.base(str(actor["role"]))
-            if actor["model"] == model and actor["status"] == "active" and base is not None and base.kind != "work":
+            if (
+                actor["model"] == model
+                and actor["status"] == "active"
+                and base is not None
+                and "work" not in base.kinds
+            ):
                 return True
         return False
 
@@ -566,7 +571,7 @@ class Crew:
 
     def planner(self, busy: set[str]) -> tuple[str, str] | None:
         """Return an agent that does work, idle with nothing to take, and its model, to plan the work of the idle
-        agents itself when no dispatcher is free: one on a model that costs nothing first, then idle the longest.
+        agents itself when no planner is free: one on a model that costs nothing first, then idle the longest.
         """
         last = self.board.busy_times()
         found = [actor for actor in self.unoccupied() if actor["name"] not in busy]
@@ -919,8 +924,8 @@ class Crew:
         return found
 
     def dispatch(self, title: str, detail: str = "", post: int | None = None) -> int | None:
-        """Queue a planning task, when the swarm has a dispatcher, and return it. When none of its dispatchers can
-        take it, an idle agent with nothing to take plans instead.
+        """Queue a planning task, when the swarm has a planner, and return it. When none of its planners can take it,
+        an idle agent with nothing to take plans instead.
         """
         role = self.role_of_kind("dispatch")
         if role is None:
@@ -929,7 +934,7 @@ class Crew:
         return self.board.add_task("hub", title, detail, role=role, priority=1, kind="dispatch", post=post)
 
     def brief(self, detail: str) -> int | None:
-        """Queue the Admin's briefing for the Clerk, when the swarm has one, and return the task."""
+        """Queue the Admin's briefing for the role that briefs it, the scribe, when the swarm has one; return the task."""
         role = self.role_of_kind("brief")
         if role is None:
             return None
@@ -1014,7 +1019,7 @@ class Crew:
         found = []
         for actor in self.agents():
             base = self.base(str(actor["role"]))
-            if base is None or base.kind != "work" or actor["task"] is not None:
+            if base is None or "work" not in base.kinds or actor["task"] is not None:
                 continue
             if actor["status"] != "active" or not self.free(actor["model"], "work"):
                 continue
@@ -1030,7 +1035,7 @@ class Crew:
         """
         for actor in self.agents():
             base = self.base(str(actor["role"]))
-            if base is None or base.kind != "work" or actor["task"] is None:
+            if base is None or "work" not in base.kinds or actor["task"] is None:
                 continue
             task = self.board.get_task(int(actor["task"]))
             if task is not None and task["kind"] not in SHORT_KINDS:
@@ -1059,7 +1064,7 @@ class Crew:
         """Keep the agents that do work busy. Those with nothing to take get tasks planned for them after
         PLAN_GRACE, so that the Admin's hires, subforums and tasks come first; again after `dispatch_minutes`, and
         then less and less often while the plans leave them idle. The leads of the open subforums plan them first,
-        each for its area, else the dispatcher; never while a lead plans, whose tasks are on their way. Agents idle
+        each for its area, else a planner; never while a lead plans, whose tasks are on their way. Agents idle
         for `idle_minutes` raise an item for the Admin. The narrow phase runs few tasks on purpose.
         """
         idle = self.unoccupied()
@@ -1067,8 +1072,8 @@ class Crew:
         if not idle or self.board.get("phase") == "narrow":
             self.board.set("idle_since", "")
             # Planning starts over from its first, quick round only once the agents stayed at work for a while: an
-            # agent that is idle between two tasks does not make the dispatcher plan again at once, nor rounds on
-            # the board, which the hub gives agents with nothing to do and which give way to any task.
+            # agent that is idle between two tasks does not make the planner plan again at once, nor rounds on
+            # the board, which the Admin calls for agents with nothing to do and which give way to any task.
             busy_since = float(self.board.get("busy_since") or 0)
             if not self.at_work():
                 self.board.set("busy_since", "")
@@ -1149,7 +1154,7 @@ class Crew:
             waiting[role] = waiting.get(role, 0) + 1
         for role in list(waiting):
             base = self.base(role)
-            kind = base.kind if base is not None else "work"
+            kind = base.kinds[0] if base is not None else "work"
             able = sum(1 for actor in self.idle(role) if self.free(actor["model"], kind))
             if waiting[role] <= able:
                 del waiting[role]
@@ -1228,7 +1233,7 @@ class Crew:
         return f"the open tasks: {', '.join(parts)}" if parts else "no task is open"
 
     def flag(self, agent: str, task: dict[str, Any], what: str, calls: list[str]) -> None:
-        """Queue a task for the moderator about what the hub saw `agent` do, one at a time per agent."""
+        """Queue a task for the role that moderates about what the hub saw `agent` do, one at a time per agent."""
         seen = (
             f"Agent {agent} {what} on task #{task['id']} ({task['title']}). Its last tool calls: "
             f"{'; '.join(calls[-3:]) or 'none'}."
@@ -1236,7 +1241,7 @@ class Crew:
         self.moderate(agent, f"Look into {agent}: {what}", seen)
 
     def flag_score(self, agent: str, score: float) -> None:
-        """Queue a task for the moderator about the score of `agent`, which fell low, with what made it fall."""
+        """Queue a task for the role that moderates about the score of `agent`, which fell low, and what made it fall."""
         lines = []
         for event in self.board.events(agent, limit=8):
             if event["delta"]:
@@ -1245,11 +1250,13 @@ class Crew:
         self.moderate(agent, f"Look into {agent}: its score fell to {score:g}", seen)
 
     def moderate(self, agent: str, title: str, seen: str) -> None:
-        """Queue a task for the moderator about agent `agent`, one at a time per agent: what the hub saw, what the
-        moderator may do, and whom it takes the case to when it needs more.
+        """Queue a task for the role that moderates, the deputy, about agent `agent`, one at a time per agent: what the
+        hub saw, what it may do, and whom it takes the case to when it needs more. No agent looks into its own
+        conduct: without another agent of the role, nobody does, as in a crew that has none.
         """
         role = self.role_of_kind("moderate")
-        if role is None:
+        others = [actor for actor in self.agents() if actor["role"] == role and actor["name"] != agent]
+        if role is None or not any(actor["status"] != "retired" for actor in others):
             return
         for open_task in self.in_flight("moderate"):
             if open_task["title"].startswith(f"Look into {agent}:"):
@@ -1262,10 +1269,12 @@ class Crew:
         self.board.add_task("hub", title[: self.settings.title_chars], detail, role=role, priority=2, kind="moderate")
 
     def escalation(self) -> str:
-        """Return whom the moderator takes a case to: the deputy, which takes it on to the Admin, or the Admin."""
+        """Return whom the agent that moderates takes a case to: the deputy, which takes it on to the Admin, when
+        another role decides; else the Admin, as for the deputy itself.
+        """
         role = self.role_of_kind("decide")
         for actor in self.agents():
-            if actor["role"] == role and actor["status"] != "retired":
+            if role != self.role_of_kind("moderate") and actor["role"] == role and actor["status"] != "retired":
                 return (
                     f"message {actor['name']}, the deputy, with what you saw and what you propose; it takes the case "
                     "to the Admin when it needs the Admin."
@@ -1326,10 +1335,10 @@ class Crew:
                         why = f"Task #{task['id']} waited {minutes:.0f} minutes for a {role}: {choice[0]}, a {like}, takes it."
                         self.board.log("fallback", "hub", choice[0], why)
                 if choice is None and task["kind"] == "dispatch":
-                    # The idle agents plan their own next tasks rather than wait for a busy dispatcher.
+                    # The idle agents plan their own next tasks rather than wait for a busy planner.
                     choice = self.planner(busy)
                     if choice is not None:
-                        why = f"Task #{task['id']} found no free dispatcher: {choice[0]} plans the work instead."
+                        why = f"Task #{task['id']} found no free planner: {choice[0]} plans the work instead."
                         self.board.log("fallback", "hub", choice[0], why)
                 if choice is None and task["kind"] != "discuss":
                     self.preempt(role, busy | self.excluded(task), ended)
@@ -1375,8 +1384,10 @@ class Crew:
     def excluded(self, task: dict[str, Any]) -> set[str]:
         """Return the agents that may not take `task`: the one that asked the question an answer is for, the one
         whose conclusion a review, a second opinion or a decision is about, and for a second opinion, the
-        reviewers of that conclusion. Any other agent may, of whatever model.
+        reviewers of that conclusion; the one a moderation is about. Any other agent may, of whatever model.
         """
+        if task["kind"] == "moderate":  # nor does the agent a moderation is about, which may be of the role
+            return {str(task["title"]).removeprefix("Look into ").split(":", 1)[0]}
         post = self.board.get_post(task["post"]) if task["post"] else None
         if post is None or task["kind"] not in ("answer", "review", "opinion", "decide"):
             return set()
@@ -1572,7 +1583,7 @@ class Crew:
         if self.board.get("status") != "running":
             stop = "The swarm is pausing."
         elif tokens >= budget["tokens"]:
-            stop = f"Your budget of {budget['tokens']} tokens for this task is spent."  # no misconduct: no moderator
+            stop = f"Your budget of {budget['tokens']} tokens for this task is spent."  # no misconduct: no moderation
         elif minutes >= budget["minutes"]:
             stop = f"Your {budget['minutes']:g} minutes for this task are up."
         elif len(calls) >= LOOP_STOP and len(set(calls[-LOOP_STOP:])) == 1:
@@ -1763,12 +1774,15 @@ class Crew:
             detail = "\n\n".join(parts) + "\n\nThen report in a line what you answered."
             self.board.add_task("hub", title, detail, role=str(actor["role"]), priority=1, kind="reply", assignee=name)
 
-    def check_discussion(self) -> None:
-        """Give an idle agent of the work or the reviews a round on the board, at most every `discuss_minutes`:
-        the new posts of others it has not voted on, to vote on and to answer where it adds something.
+    def voting_round(self) -> tuple[int, list[str]]:
+        """Call the next round on the board, as the Admin or the deputy asks: each idle agent of the work or the
+        reviews gets the posts of others since its last round that it has not voted on, to vote on and to answer
+        where it adds something. Return the number of the board's last round and the agents that got this one; a
+        round that no agent gets does not count.
         """
-        if not self.settings.discuss_minutes or self.board.get("status") != "running":
-            return
+        number = int(self.board.get("round") or 0)
+        if self.board.get("status") != "running":
+            return number, []
         now = time.time()
         waiting = set()
         rounds = set()  # the tasks of rounds and answers: what they post is no reason for another round
@@ -1779,22 +1793,16 @@ class Crew:
                 waiting.add(task["assignee"])
         recent = []
         for post in self.board.latest_posts(limit=200):
-            if (
-                post["type"] in DISCUSSED_TYPES
-                and post["state"] == "visible"
-                and now - post["created"] < 3600
-                and post["task"] not in rounds
-            ):
+            if post["type"] in DISCUSSED_TYPES and post["state"] == "visible" and post["task"] not in rounds:
                 recent.append(post)
-        if not recent:
-            return
+        given: list[str] = []
         for actor in self.agents():
             name = actor["name"]
             base = self.config.roles.get(actor["spec"])
-            if base is None or base.kind not in ("work", "review") or actor["task"] or actor["status"] != "active":
+            if base is None or not {"work", "review"} & set(base.kinds) or actor["task"] or actor["status"] != "active":
                 continue
             last = float(self.board.get(f"discussed:{name}") or 0)
-            if name in waiting or now - last < self.settings.discuss_minutes * 60:
+            if name in waiting:
                 continue
             voted = self.board.voted_on(name)
             lines = []
@@ -1816,9 +1824,14 @@ class Crew:
             )
             self.board.set(f"discussed:{name}", str(now))
             self.board.add_task(
-                "hub", "Vote on and answer the new posts of others", detail, role=str(actor["role"]), priority=3,
-                kind="discuss", assignee=name,
+                "hub", f"Round {number + 1}: vote on and answer the new posts of others", detail,
+                role=str(actor["role"]), priority=3, kind="discuss", assignee=name,
             )  # fmt: skip
+            given.append(name)
+        if given:
+            number += 1
+            self.board.set("round", str(number))
+        return number, given
 
     def report(self, actor: Actor, data: dict[str, Any], post: Any, settle: Any = None) -> dict[str, Any]:
         """Finish an agent's task with its report, and return the post that holds it.
@@ -1944,7 +1957,7 @@ class Crew:
                 "admin", task["kind"], f"{actor.name} wrote {what} as #{post_id}: {action}", stakes=stakes, post=post_id
             )
         elif task["kind"] == "brief":
-            self.board.set("clerk_note", body.strip()[: self.settings.body_chars])  # for the Admin, not the board
+            self.board.set("brief_note", body.strip()[: self.settings.body_chars])  # for the Admin, not the board
         elif task["kind"] == "decide":
             target = int(task["post"])
             if outcome == "accept":

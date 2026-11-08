@@ -19,6 +19,8 @@ from f9_swarm.swarm.powers import Actor, Forbidden
 from f9_swarm.swarm.tools import SwarmTools
 
 W1, W2, W3 = Actor("worker-1", "member"), Actor("worker-2", "member"), Actor("worker-3", "member")
+ADMIN = Actor("admin", "admin")
+DEPUTY = {"deputy": {"kinds": ["decide", "moderate"], "rank": "staff", "mode": "read"}}
 
 
 @pytest.fixture
@@ -69,7 +71,7 @@ def test_agents_vote_on_the_posts_of_others_for_the_record_and_their_authors_hea
     assert not any("vote" in line or "rank" in line or "post less" in line for line in news)
 
 
-def test_the_moderator_and_the_deputy_read_the_leaderboard_and_the_agents_do_not(crew):
+def test_the_deputy_reads_the_leaderboard_and_the_agents_do_not(crew):
     task, agent = working(crew, "Find where the loss becomes NaN")
     good = crew.post(W1 if agent != W1 else W2, {"type": "finding", "title": "The loss is NaN at epoch 3"})
     vote(crew, W3 if agent != W3 else W2, good, "up")
@@ -81,7 +83,7 @@ def test_the_moderator_and_the_deputy_read_the_leaderboard_and_the_agents_do_not
     for kind in ("moderate", "decide"):
         staff = SwarmTools(
             crew.directory, "none", ToolsConfig(), Direct(crew, Actor("moderator-1", "staff")),
-            {**crew.board.get_task(task), "role_kind": kind},
+            {**crew.board.get_task(task), "role_kinds": [kind]},
         )  # fmt: skip
         assert "leaderboard" in {schema["function"]["name"] for schema in staff.schemas()}
         board = staff.call("leaderboard", "{}")
@@ -130,21 +132,26 @@ def test_a_worker_splits_its_task_into_a_few_subtasks_for_others(crew):
     assert "split_task" not in json.dumps(review.schemas())  # only work is split
 
 
-def test_an_idle_agent_gets_a_round_on_the_new_posts_of_others(crew):
+def test_the_admin_calls_a_round_on_the_new_posts_of_others_and_the_board_counts_them(crew):
     finding = crew.post(W1, {"type": "finding", "title": "The loss is NaN at epoch 3"})
     question = crew.post(W2, {"type": "question", "title": "Which optimizer runs?"})
-    crew.crew.check_discussion()
+    crew.tick()
+    assert not [task for task in crew.board.tasks() if task["kind"] == "discuss"]  # only when called
+    assert crew.state()["round"] == 0
+    assert crew.voting_round(ADMIN) == {"round": 1, "agents": ["worker-1", "worker-2", "worker-3", "reviewer-1"]}
     rounds = {}
     for task in crew.board.tasks():
         if task["kind"] == "discuss":
             rounds[task["assignee"]] = task
-    assert set(rounds) == {"worker-1", "worker-2", "worker-3", "reviewer-1"}
     assert (
         f"#{question} [question]" in rounds["worker-1"]["detail"] and f"#{finding} " not in rounds["worker-1"]["detail"]
     )
     assert rounds["worker-3"]["priority"] == 3 and "vote on it" in rounds["worker-3"]["detail"]
-    crew.crew.check_discussion()
-    assert len([task for task in crew.board.tasks() if task["kind"] == "discuss"]) == 4  # one at a time
+    assert rounds["worker-3"]["title"] == "Round 1: vote on and answer the new posts of others"
+    assert crew.voting_round(ADMIN) == {"round": 1, "agents": []}  # one at a time: a round nobody gets counts not
+    assert crew.state()["round"] == 1 and "Round 1: worker-1" in crew.board.events("swarm")[-1]["reason"]
+    with pytest.raises(Forbidden, match="the Admin and the deputy call them"):
+        crew.voting_round(W1)
     crew.crew.schedule()
     round_task = rounds["worker-3"]["id"]
     assert crew.board.get_task(round_task)["status"] == "working"
@@ -153,19 +160,27 @@ def test_an_idle_agent_gets_a_round_on_the_new_posts_of_others(crew):
     assert done == {"post": None, "status": "done"}  # the votes and replies are the round's work
     assert crew.crew.budget("worker-3", "discuss")["tokens"] == crew.crew.budget("worker-3")["tokens"] // 4
     crew.board.set("discussed:worker-3", "1")  # as if its round was long ago
-    crew.crew.check_discussion()
-    again = [task for task in crew.board.tasks() if task["kind"] == "discuss" and task["status"] == "assigned"]
-    assert [task["assignee"] for task in again if task["assignee"] == "worker-3"] == ["worker-3"]
-    for task in again:
-        if task["assignee"] == "worker-3":
-            assert f"#{question} " in task["detail"] and f"#{finding} " not in task["detail"]  # it voted on it
-    assert "A post that only confirms another is noise: your vote up says it holds." in again[0]["detail"]
-    crew.settings.discuss_minutes = 0
-    crew.board.set("discussed:worker-3", "1")
-    crew.post(W1, {"type": "finding", "title": "Another finding"})
-    before = len(crew.board.tasks())
-    crew.crew.check_discussion()
-    assert len(crew.board.tasks()) == before
+    assert crew.voting_round(ADMIN) == {"round": 2, "agents": ["worker-3"]}  # the others are on theirs
+    [again] = [task for task in crew.board.tasks() if task["kind"] == "discuss" and task["status"] == "assigned"]
+    assert f"#{question} " in again["detail"] and f"#{finding} " not in again["detail"]  # it voted on it
+    assert "A post that only confirms another is noise: your vote up says it holds." in again["detail"]
+
+
+def test_the_deputy_calls_a_round_with_its_tool(config_file, tmp_path, monkeypatch):
+    hub = make_swarm(
+        config_file, tmp_path, monkeypatch, {**ROLES, **DEPUTY}, {"worker": ("claude", 2), "deputy": ("small", 1)}
+    )
+    try:
+        finding = hub.post(W1, {"type": "finding", "title": "The loss is NaN at epoch 3"})
+        decide = hub.board.add_task("hub", f"Decide #{finding}", role="deputy", kind="decide", post=finding)
+        task = {**hub.board.get_task(decide), "role_kinds": ["decide", "moderate"]}  # as the hub gives it
+        tools = SwarmTools(hub.directory, "read", ToolsConfig(), Direct(hub, Actor("deputy-1", "staff")), task)
+        assert "round" in {schema["function"]["name"] for schema in tools.schemas()}
+        assert tools.call("round", "{}") == "Round 1 goes to worker-2."  # worker-1 wrote the only post
+        assert tools.call("round", "{}") == "No round: no idle agent has new posts of others to vote on."
+        assert hub.state()["round"] == 1
+    finally:
+        hub.board.close()
 
 
 class RoundModel:
@@ -309,13 +324,13 @@ def test_a_round_on_the_board_gives_way_when_it_holds_the_slot_a_task_needs(conf
         hub.board.close()
 
 
-def test_what_a_round_posts_starts_no_round(crew):
-    task = crew.board.add_task("hub", "Vote on and answer the new posts of others", role="worker", kind="discuss")
+def test_what_a_round_posts_is_not_what_the_next_round_votes_on(crew):
+    task = crew.board.add_task("hub", "Round 1: vote on and answer", role="worker", kind="discuss")
     crew.post(W1, {"type": "finding", "title": "Confirmed #3: the fix holds", "task": task})  # posted in a round
-    crew.crew.check_discussion()
+    assert crew.crew.voting_round() == (0, [])
     assert [found["id"] for found in crew.board.tasks() if found["kind"] == "discuss"] == [task]  # no new round
     finding = crew.post(W2, {"type": "finding", "title": "The loss is NaN at epoch 3"})  # posted by work
-    crew.crew.check_discussion()
+    assert crew.crew.voting_round()[0] == 1
     rounds = [found for found in crew.board.tasks() if found["kind"] == "discuss" and found["id"] != task]
     assert rounds and all(
         f"#{finding} " in found["detail"] and "Confirmed #3" not in found["detail"] for found in rounds

@@ -329,6 +329,7 @@ def test_the_commands_open_a_subforum_act_in_it_and_close_it(swarm, tmp_path, ca
     assert cli.main(["status", *options]) == 0
     out = capsys.readouterr().out
     assert f"swarm    {forum}, running" in out and "spend    $0 (no cap), 0 GPU-hours (no cap)" in out
+    assert "round    0, of votes on the board" in out
     assert cli.main(["stop", "--reason", "done", *options]) == 0
     assert f"Subforum {forum} stopped" in capsys.readouterr().out
     assert cli.main(["report", *options]) == 0
@@ -613,6 +614,7 @@ def test_a_subforum_has_no_crew_until_its_owner_picks_one_on_its_website(swarm, 
     assert httpx.get(f"{url}/f/{forum}/api/state", params={"token": token}).json()["crew_set"] is True
     page = httpx.get(f"{url}/f/{forum}/").text
     assert "const CrewEditor" in page and "{{scripts}}" not in page and 'href="#/crew"' in page
+    assert 'id="round"' in page and "Round: ${state.round || 0}" in page  # the board's last round of votes
     assert "const TableSort" in page and "TableSort.apply(" in page  # its tables sort by any column
     assert 'id="crew-button" href="#/crew">Crew</a>' in page and '<a href="#/crew">Crew</a>' not in page  # no tab
     again = Swarm(config, daemon.config_file)  # the crew is on the board: it stays when the daemon starts again

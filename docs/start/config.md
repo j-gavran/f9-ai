@@ -245,9 +245,8 @@ How the swarm runs: its settings hold for every subforum. See [Running a swarm](
 | `checkpoint_hours`, `checkpoint_posts` | `4`, `500` | the scribe writes a checkpoint after this long, or after this many posts |
 | `answer_minutes` | `5` | a question of an agent that no other agent answered for this long becomes a task for a worker |
 | `post_every` | `5` | turns of a task without a post after which its agent is told to share what it found; 0 turns it off |
-| `discuss_minutes` | `10` | an idle agent gets a round on the board's new posts, to vote and reply, at most this often; a round gives way to a task that waits for the agent or its model; 0 turns the rounds off |
 | `max_splits` | `3` | subtasks an agent may split off the task it works on, for others; 0 turns splitting off |
-| `dispatch_minutes` | `2` | agents that do work and have nothing to take get tasks planned for them by the dispatcher at once, again after this long, and then less often while the plans leave them idle |
+| `dispatch_minutes` | `2` | agents that do work and have nothing to take get tasks planned for them by a planner at once, again after this long, and then less often while the plans leave them idle |
 | `idle_minutes` | `5` | agents idle for this long raise an item for the Admin; 0 turns it off |
 | `fallback_minutes` | `10` | a task for a specialist, or a role the Admin made, that waits this long with none of its agents free goes to an idle agent of the role it is like; 0 turns it off |
 | `backlog_minutes` | `3` | ready tasks that no agent can take for this long, while the crew has room for more agents, raise an item for the Admin to hire; 0 turns it off |
@@ -265,20 +264,20 @@ run on, and who picks them for the goal: its owner, agent by agent, or the Admin
 ```yaml
 roles:
   worker:
-    kind: work
+    kinds: [work]
     mode: full
-    prompt: You work on the goal...
-  inspector:
-    kind: review
+    prompt: You do the work...
+  deputy:
+    kinds: [decide, moderate]
     rank: staff
-    max_turns: 20
-    prompt: You give every conclusion its first review...
+    max_turns: 15
+    prompt: You take the routine decisions off the Admin...
 ```
 
 | Key | Default | Meaning |
 |---|---|---|
 | the name | required | letters, digits, `-` and `_`, and none of `viewer`, `hub`, `all`, `swarm` and `admin` |
-| `kind` | `work` | the tasks its agents take: `work`, `review`, `summary` (also the final report and checkpoints), `dispatch`, `moderate`, `brief` (the Clerk's briefing of the Admin) or `lead` (a subforum) |
+| `kinds` | `[work]` | the kinds of the hub's tasks its agents take, one or more: `work`, `review`, `dispatch` (plans), `lead` (a subforum), `decide` (the routine conclusions), `moderate` (an agent the hub flagged), `summary` (also the final report and checkpoints) or `brief` (the Admin's briefing). The hub gives a task of each kind to the role of the crew that takes it. The shipped roles: `planner` (dispatch, lead), `inspector` (review), `deputy` (decide, moderate), `scribe` (summary, brief) and `worker` (work) |
 | `rank` | `member` | which [powers](#powers) its agents have: `member`, `staff` or `lead` |
 | `mode` | `read` | the tools of its tasks, as for `f9-swarm run`; agents that write work in their own git worktree |
 | `max_turns` | `40` | the most model turns of a task |
@@ -403,13 +402,13 @@ Each key is the skill's name.
 
 ## `reputation`
 
-How outcomes move an agent's score, which informs you, the moderator, the deputy and the Admin, and changes
+How outcomes move an agent's score, which informs you, the deputy and the Admin, and changes
 nothing for the agent by itself. See [Reputation](../swarm/reputation.md).
 
 | Key | Default | Meaning |
 |---|---|---|
 | `deltas` | see the page | the points of each outcome: `done`, `accept`, `reject`, `fail`, `cited`, `hidden`, `loop`, `mute`, `review_right`, `review_wrong`, `team`, `contributed`, `upvoted`, `downvoted` |
-| `flag_at` | `-5` | a score that falls to this goes to the moderator, as a task to look into the agent |
+| `flag_at` | `-5` | a score that falls to this goes to the deputy, as a task to look into the agent |
 | `flag_every` | `5` | and again each time it falls this much lower |
 
 ## `powers`

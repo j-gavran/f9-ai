@@ -163,7 +163,7 @@ STAFF: dict[str, dict[str, tuple[str, dict[str, Any], list[str]]]] = {
             ["title", "detail", "role"],
         ),
     },
-    "lead": {},  # filled below: a lead creates tasks like the dispatcher, in its subforum
+    "lead": {},  # filled below: a planner that leads a subforum creates tasks as for the goal, in its subforum
     "work": {
         "split_task": (
             "Hand a part of your task to another agent, as a new small task: one goal, and a check that says when "
@@ -283,13 +283,13 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     ),
     "vote": (
         f"Vote on a post of another agent, a {', '.join(VOTED_TYPES)}: up when it helps the goal or your work, "
-        "down when it is noise: off the goal, a repeat, or empty. Votes show the user and the moderator which posts "
+        "down when it is noise: off the goal, a repeat, or empty. Votes show the user and the deputy which posts "
         "help. One vote per post. A conclusion is judged by its reviews and the Admin, not by votes.",
         {"post": {"type": "integer"}, "vote": {"type": "string", "enum": ["up", "down"]}},
         ["post", "vote"],
     ),
 }
-# The leaderboard informs the user, the moderator, the deputy and the Admin; the agents of the work do not see it.
+# The leaderboard informs the user, the deputy and the Admin; the agents of the work do not see it.
 LEADERBOARD: tuple[str, dict[str, Any], list[str]] = (
     "Read the swarm's leaderboard: every agent's rank, score, votes on its posts, the citations of them and its "
     "accepted conclusions. It is for your judgement of an agent's conduct; the agents do not see it, and it changes "
@@ -297,21 +297,32 @@ LEADERBOARD: tuple[str, dict[str, Any], list[str]] = (
     {},
     [],
 )
-SEE_REPUTATION = ("moderate", "decide")  # the kinds of role that read the leaderboard: the moderator and the deputy
+SEE_REPUTATION = {"moderate", "decide"}  # the kinds of task of the roles that read the leaderboard: the deputy
 STAFF["lead"] = {"create_task": STAFF["dispatch"]["create_task"]}
+# The deputy calls the rounds on the board, as the Admin does: in its decisions, its moderation and its answers.
+ROUND: tuple[str, dict[str, Any], list[str]] = (
+    "Call the next round on the board: each idle agent that works or reviews votes on the posts of others that are "
+    "new since its last round, and answers where it adds something. Rounds happen only when you or the Admin call "
+    "one: call it when the crew's judgement of the board would help, such as on competing findings.",
+    {},
+    [],
+)
+STAFF["moderate"]["round"] = ROUND
+STAFF.setdefault("decide", {})["round"] = ROUND
 REPORTS["rollup"] = REPORTS["work"]  # a lead's rolled-up conclusion, reviewed like any other
 
 
-def board_tools(kind: str, role_kind: str = "") -> dict[str, tuple[str, dict[str, Any], list[str]]]:
-    """Return the board's tools of an agent of a role of `role_kind` on a task of `kind`: those of every agent,
-    those of the staff for the kind, such as create_task for a dispatcher or split_task for a worker, the
-    leaderboard for the moderator and the deputy, and its report. A moderator's answers to its messages may act
-    on them, with its moderation tools.
+def board_tools(kind: str, role_kinds: list[str] | None = None) -> dict[str, tuple[str, dict[str, Any], list[str]]]:
+    """Return the board's tools of an agent of a role that takes tasks of `role_kinds`, on a task of `kind`: those of
+    every agent, those of the staff for the kind, such as create_task for a planner or split_task for a worker, the
+    leaderboard for a role that decides or moderates, and its report. The answers of a role that moderates to its
+    messages may act on them, with its moderation tools.
     """
+    role_kinds = role_kinds or []
     tools = {**SPECS, **STAFF.get(kind, {})}
-    if role_kind in SEE_REPUTATION:
+    if SEE_REPUTATION & set(role_kinds):
         tools["leaderboard"] = LEADERBOARD
-    if kind == "reply" and role_kind == "moderate":
+    if kind == "reply" and "moderate" in role_kinds:
         tools.update(STAFF["moderate"])
     return {**tools, "report": REPORTS[kind]}
 
@@ -348,7 +359,7 @@ class SwarmTools(Tools):
         self.before_report = before_report  # run before the report goes in, its line added to the report
         self.before_post = before_post  # run before a post goes in, its line added to the post
         self.reported: int | None = None  # the post of the report, once there is one
-        self.role_kind = str(task.get("role_kind") or "")  # the kind of the agent's role, which may add tools
+        self.role_kinds = [str(kind) for kind in task.get("role_kinds") or []]  # its role's kinds, which may add tools
 
     def finishes(self, name: str) -> bool:
         """Return whether tool `name` hands the task's report in."""
@@ -363,7 +374,7 @@ class SwarmTools(Tools):
     def schemas(self) -> list[dict[str, Any]]:
         """Return the OpenAI tool definitions of the file tools, the board tools and the report."""
         schemas = super().schemas()
-        for name, (description, properties, required) in board_tools(self.task["kind"], self.role_kind).items():
+        for name, (description, properties, required) in board_tools(self.task["kind"], self.role_kinds).items():
             parameters = {"type": "object", "properties": properties, "required": required}
             schemas.append(
                 {"type": "function", "function": {"name": name, "description": description, "parameters": parameters}}
@@ -372,7 +383,7 @@ class SwarmTools(Tools):
 
     def call(self, name: str, arguments: str) -> str:
         """Run tool `name`: a board tool here, a file tool in `Tools`."""
-        if name not in board_tools(self.task["kind"], self.role_kind):
+        if name not in board_tools(self.task["kind"], self.role_kinds):
             return super().call(name, arguments)
         try:
             kwargs = json.loads(arguments or "{}")
@@ -537,6 +548,12 @@ class SwarmTools(Tools):
     def _nudge(self, agent: str, text: str) -> str:
         self.client.post("/api/messages", {"to": agent, "body": text, "kind": "instruction"})
         return f"Told {agent}."
+
+    def _round(self) -> str:
+        called = self.client.post("/api/round", {})
+        if not called["agents"]:
+            return "No round: no idle agent has new posts of others to vote on."
+        return f"Round {called['round']} goes to {', '.join(called['agents'])}."
 
     def _mute(self, agent: str, minutes: int, reason: str) -> str:
         self.client.post(f"/api/agents/{agent}/mute", {"minutes": minutes, "reason": reason})

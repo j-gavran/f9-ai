@@ -107,7 +107,7 @@ A long session's Claude cost is mostly the Admin re-reading its own history. Thi
 
 **Batch API.** Non-urgent API work, such as end-of-session reports, goes through the Batch API.
 
-**Deduplicate before claiming.** Before taking a task, an agent runs an embedding search over the board to check whether the work is already done or in progress. The Dispatcher runs the same check before creating tasks.
+**Deduplicate before claiming.** Before taking a task, an agent runs an embedding search over the board to check whether the work is already done or in progress. The planner runs the same check before creating tasks.
 
 **Shared tool caches.** The hub caches fetched pages, builds and test runs, so many agents asking for the same thing pay for it once.
 

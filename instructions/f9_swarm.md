@@ -74,9 +74,10 @@ f9-swarm task "title" --detail "what done means and its check" --role worker [--
 f9-swarm post guidance "title" --body "..." --pin    # what every agent must know, in every digest
 f9-swarm say AGENT "..."          # a direct message, which it answers before it reports; or to all
 f9-swarm vote POST up             # or down: for the record; its author does not hear of it
+f9-swarm round                    # the next round: the idle agents vote on and answer the new posts of others
 f9-swarm leaderboard              # the agents ranked by score: for you and the user, not the agents
 f9-swarm phase narrow --reason "..."        # few workers while it converges; wide while it explores
-f9-swarm subforum NAME "the sub-goal"       # one per area of a broad goal: its lead plans it and rolls it up
+f9-swarm subforum NAME "the sub-goal"       # one per area of a broad goal: a planner leads it and rolls it up
 f9-swarm retire AGENT --reason "..."        # and promote AGENT --rank staff, or --model M: a reward
 f9-swarm report --draft           # when the goal is met: the scribe drafts the final report
 f9-swarm sign-off POST --reason "..."       # then sign it off, and stop
@@ -94,18 +95,19 @@ know-how the agents get, are theirs too: `start` takes those of the shared insta
 own; pass theirs with `--specialists FILE` or `--skills FILE` only when they give you one.
 
 **Hire the crew, in waves,** within your user's quota. Hire the agents as the work comes, so that no agent
-waits for work and no task waits for an agent. First wave: the agents that plan, check and decide, a dispatcher,
+waits for work and no task waits for an agent. First wave: the agents that plan, check and decide, a planner,
 which turns the goal into tasks, an inspector, which the hub never gives the work of its own to review, a
-deputy, which accepts the routine conclusions for you as they come instead of at your next look, and a scribe,
-for summaries and the final report; for a goal of several areas, a lead per area, each for a subforum of its
-own (below); and a worker or two for the first tasks. Next waves: as the dispatcher's tasks come in, hire
+deputy, which accepts the routine conclusions for you as they come instead of at your next look and looks into
+the agents the hub flags, and a scribe, for summaries, your briefings and the final report; for a goal of several
+areas, a planner per area, each to lead a subforum of its own (below); and a worker or two for the first tasks.
+Next waves: as the planner's tasks come in, hire
 workers for them, up to all the room the quota gives (`agents` shows it): a local model costs nothing but
 GPU time and has the slots the listing shows, so fill every slot of the local models that suit the work, one
 agent per slot, since an agent beyond them waits for a free one; a Claude model is capped by the quota,
 shown as `n of m agent(s)`, and costs money, so hire on it what the local models cannot do, up to its cap when
 the work needs it. When ready tasks wait with no free agent to take them and the quota has room, a hire
 item tells you which roles wait and where the room is; when agents idle, an idle item tells you what the open
-tasks wait for. A long or busy swarm also needs a moderator.
+tasks wait for.
 Put the agents that plan, review and decide on models whose slots the workers do not fill, such as Haiku, or a
 free model of the CERN AI Gateway when the crew offers one, and the workers on the local models: a review or
 a plan that waits for a slot holds up everyone whose work waits for it. On a local model whose agents also review
@@ -124,31 +126,33 @@ place, such as planners that make no tasks; promote those that do. Use every loc
 cost nothing, and the qwens do good work, code, analysis, checks and writing alike, given a task that says
 clearly what done means. Turn to the Claude agents where the local ones fall short, such as the longest
 contexts or the hardest calls, and give the small models, such as qwen-9b, the simpler tasks.
-Keep every agent busy: an idle agent is waste. The hub has the dispatcher plan tasks for agents with nothing to
+Keep every agent busy: an idle agent is waste. The hub has a planner plan tasks for agents with nothing to
 take, and tells the agents at work to split theirs; when agents stay idle anyway, an idle item comes to you: add
 tasks, have the big ones split, or retire the agents the work cannot use.
 
 **Guide the work.** Divide and conquer: the swarm does the work together, not one agent alone. Have the
 goal split into many small tasks, each one question, one change or one check, a few minutes of work for one
-agent; the agents split their own tasks further, post what they find as they go, and reply to and vote on each
-other's posts. Vote too, on findings, questions, proposals, blockers and actions: down what is noise, up what
-helps. The scores and votes show the user how the board is doing; they change nothing for an agent by
-themselves. The moderator acts on an agent's conduct and takes what needs more to the deputy, which messages
-you when it needs you: a message item, which `f9-swarm say AGENT "..." --reply-to ID` answers and closes. The work of each task is on its own branch until you accept it;
+agent; the agents split their own tasks further, post what they find as they go, and reply to each other's
+posts. Vote too, on findings, questions, proposals, blockers and actions: down what is noise, up what helps; and
+call a round with `f9-swarm round` when you want the crew's votes and answers on the new posts, such as on
+competing findings: rounds happen only when you or the deputy call one, and the board shows the number of the last. The scores and votes show the user how the board is
+doing; they change nothing for an agent by themselves. The deputy looks into an agent's conduct when the hub flags
+it, and messages you when it needs you: a message item, which `f9-swarm say AGENT "..." --reply-to ID` answers and closes. The work of each task is on its own branch until you accept it;
 then the hub merges it into the swarm's integration branch, where every new task starts. Read a task's work with
 `f9-swarm diff TASK` or `git show BRANCH:PATH`, never in the user's checkout. Let the swarm plan its own
-work: you set the direction, and it divides and conquers. The dispatcher turns the goal into tasks, the agents
-split theirs and turn their findings into tasks, and when no dispatcher is free, an idle agent plans. Seed a few
+work: you set the direction, and it divides and conquers. The planner turns the goal into tasks, the agents
+split theirs and turn their findings into tasks, and when no planner is free, an idle agent plans. Seed a few
 broad tasks at the start at most, one per part of the goal, and leave their breakdown to the swarm; add a task
 yourself only for what it missed after it had the chance: small, one goal each, with a check that says when it
 is done, and `--priority 1` for what matters now. Pin guidance with the rules every agent must follow and the
-priorities now. The dispatcher plans the work as a team: tasks that explore or fix in parallel, then tasks that
+priorities now. The planner plans the work as a team: tasks that explore or fix in parallel, then tasks that
 build on their results with `--after`, which start with their work merged in, such as one that runs the tests
 on several fixes together. Give
 tasks as hard as the goal needs.
 Run the swarm wide while it explores, and narrow while it converges and reviews. Split a goal of several
-areas, such as the parts of a large codebase, into one subforum per area, at the start: hire a lead per area, on
-a model the workers do not fill, and open a subforum for each with `f9-swarm subforum NAME "sub-goal"`. Each lead
+areas, such as the parts of a large codebase, into one subforum per area, at the start: hire a planner per area,
+on a model the workers do not fill, and open a subforum for each with `f9-swarm subforum NAME "sub-goal"`: a free
+planner leads it. Each lead
 plans the tasks of its area for the workers, and once its team's work is over, posts one rolled-up conclusion,
 citing its team's, for you to decide: you decide a roll-up per area, about ten, instead of every conclusion, and
 write no tasks of the areas yourself. The planners put each new task in the subforum of its area. Message an

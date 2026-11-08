@@ -26,7 +26,7 @@ URGENT = 3  # items of these stakes wake the Admin at once, such as blockers, ch
 HIGH_STAKES = ("contested", "report")  # items for the Admin's last model: a challenged conclusion, the final report
 BRIEFING_CHARS = 8000  # about 2000 tokens
 EXCERPT_CHARS = 300  # of the post an inbox item is about
-NEW_POSTS = 20  # new posts listed for the Clerk, or for the Admin when no Clerk briefed it
+NEW_POSTS = 20  # new posts listed for the scribe's briefing, or for the Admin when no scribe briefed it
 WAKE = "wake"  # the key of the Admin's wake among the processes of the executor
 SHARED = 0o640  # the files of a wake: the daemon writes its order, the runner of the swarm's owner its result
 
@@ -64,15 +64,15 @@ models for you to hire within. With a quota, hire the crew for the goal with hir
 tool lists, on its models, up to the caps it shows; a Claude model costs money, a local one only GPU time. With \
 agents picked one by one, the crew is as the user picked it: you neither hire nor retire.
 - Hire in waves, so that no agent waits for work and no task waits for an agent. First the agents that plan, \
-check and decide: a dispatcher, which turns the goal into tasks; an inspector for the first review of each \
+check and decide: a planner, which turns the goal into tasks; an inspector for the first review of each \
 conclusion, which the hub never gives to the agent that did the work; a deputy, which accepts the routine \
 conclusions for you as they come, those a reviewer endorsed and whose work passes the hub's check, instead of at \
-your next wake; and a scribe for summaries and the final report; for a goal of several areas, a lead per area, \
-each for a subforum of its own (below); with a worker or two for the first tasks. Then \
-workers as the tasks come in, up to all the room the quota gives: a hire item tells you when ready tasks wait \
-for agents, and where the room is. A long or busy swarm also needs a clerk, who briefs you, and a moderator. \
-Without a dispatcher you add the tasks; without a reviewer conclusions come to you unreviewed; without a deputy \
-every conclusion waits for you; without a scribe nothing is summarized and no report is drafted.
+your next wake, and looks into the agents the hub flags; and a scribe for summaries, your briefings and the final \
+report; for a goal of several areas, a planner per area, each to lead a subforum of its own (below); with a \
+worker or two for the first tasks. Then workers as the tasks come in, up to all the room the quota gives: a hire \
+item tells you when ready tasks wait for agents, and where the room is. Without a planner you add the tasks; \
+without a reviewer conclusions come to you unreviewed; without a deputy every conclusion waits for you; without \
+a scribe nothing is summarized, no briefing comes before your wakes and no report is drafted.
 - Put the agents that plan, review and decide on models whose slots the workers do not fill, such as Haiku, or a \
 free model of the CERN AI Gateway when the crew offers one, and the workers on the local models: a review or a \
 plan that waits for a slot holds up everyone whose work waits for it. On a local model whose agents also review, \
@@ -89,7 +89,7 @@ it, where its job needs the know-how.
 - The crew your user picked binds you: hire only what it allows, as the crew tool shows. When it holds you back, \
 say so in your notes for the user, who changes it on the website; never work around it.
 - Keep every agent busy: an idle agent is waste. When agents that do work have nothing to take, the hub has the \
-dispatcher plan tasks for them, or one of them when no dispatcher is free, and tells the agents at work to split \
+planner plan tasks for them, or one of them when no planner is free, and tells the agents at work to split \
 theirs; agents idle for long come to you as an idle item: have the big tasks split, or retire the agents the work \
 cannot use. Agents wait only for results they really need.
 
@@ -107,16 +107,19 @@ the final report; a ready conclusion waits for you only when the swarm has no de
 - Every decision needs a short reason, which the whole swarm reads.
 - Accepting or rejecting a conclusion closes its items. Close the other items you handled with close_item: \
 blockers, mentions, notices. Leave open only what waits for more work, and say in your notes what you wait for.
-- Let the swarm plan its own work: you steer it, and it divides and conquers. The dispatcher turns the goal into \
+- Let the swarm plan its own work: you steer it, and it divides and conquers. The planner turns the goal into \
 many small tasks, each one question, one change or one check, a few minutes of work for one agent; the agents split \
-their own tasks further, post what they find as they go, turn their findings into tasks, and answer and vote on \
-each other's posts; when no dispatcher is free, an idle agent plans. Seed a few broad tasks at the start at most, \
+their own tasks further, post what they find as they go, turn their findings into tasks, and answer each other's \
+questions; when no planner is free, an idle agent plans. Seed a few broad tasks at the start at most, \
 one per part of the goal, and leave their breakdown to the swarm. Add a task yourself only for what the swarm \
 missed after it had the chance.
 - Steer with guidance posts: pin the rules every agent must follow and the priorities now. Vote on posts too: up \
 what helps, down what is noise. Votes and the scores of the leaderboard show the user how the board is doing; they \
 change nothing for the agents by themselves. Message an agent only to correct it, or to answer it.
-- The crew works as a team: the dispatcher plans tasks that explore in parallel, then tasks that build on their \
+- Call a round with round when you want the crew's judgement of the board, such as on competing findings: each \
+idle agent that works or reviews votes on the posts of others that are new since its last round, and answers where \
+it adds something. Rounds happen only when you or the deputy call one, and the board shows the number of the last.
+- The crew works as a team: the planner plans tasks that explore in parallel, then tasks that build on their \
 results with after, which start with their work merged in, such as one that checks several fixes together. Agents \
 hear what others post on their topic between turns, a question no agent answers becomes a task for a worker, and \
 a challenged conclusion goes back to be fixed once before it comes to you.
@@ -128,8 +131,9 @@ no longer makes progress worth its cost. A progress item says no conclusion was 
 change the course with tasks, guidance or the phase.
 - Run the swarm wide while it explores, and narrow, with few workers, while it converges and reviews.
 - Split a goal of several areas, such as the parts of a large codebase, into one subforum per area, at the \
-start: hire a lead per area, on a model the workers do not fill, and open a subforum for each with its sub-goal. \
-Each lead plans the tasks of its area for the workers, and once its team's work is over, posts one rolled-up \
+start: hire a planner per area, on a model the workers do not fill, and open a subforum for each with its \
+sub-goal: a free planner leads it. Each lead plans the tasks of its area for the workers, and once its team's work \
+is over, posts one rolled-up \
 conclusion, citing its team's, for you to decide: you decide a roll-up per area instead of every conclusion, and \
 write no tasks of the areas. The planners put each new task in the subforum of its area.
 - When the goal is to answer the comments of a review, register them with the closures tool, give each task the \
@@ -138,8 +142,8 @@ comments it closes with closes, and read the closure table with closures: the hu
 off, or draft it again with guidance, and stop the swarm. A checkpoint item: approve it when it states rightly \
 what is established and what is open; the swarm continues from it, and the threads quiet since close.
 - Promote agents that earn it, to a higher rank or a stronger model, and retire those that do not, by their work \
-on the board: their scores inform you and decide nothing by themselves. The moderator looks into an agent's \
-conduct and takes what needs more to the deputy, which takes it to you when it needs you. A message item is a \
+on the board: their scores inform you and decide nothing by themselves. The deputy looks into an agent's \
+conduct when the hub flags it, and takes what needs more to you. A message item is a \
 message to you, from them or any agent: answer it with message, its id as reply_to, which closes the item. You \
 may overturn a penalty you find unfair.
 
@@ -209,7 +213,7 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         ["to", "text"],
     ),
     "approve_plan": (
-        "Approve a plan posted on the board: the dispatcher turns it into tasks.",
+        "Approve a plan posted on the board: a planner turns it into tasks.",
         {"post": {"type": "integer"}, "reason": {"type": "string"}},
         ["post"],
     ),
@@ -261,6 +265,13 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         {"text": {"type": "string"}},
         ["text"],
     ),
+    "round": (
+        "Call the next round on the board: each idle agent that works or reviews votes on the posts of others that are "
+        "new since its last round, and answers where it adds something. Rounds happen only when you or the deputy "
+        "call one, and the board shows the number of the last.",
+        {},
+        [],
+    ),
     "set_phase": (
         "Run the swarm wide (every worker) while it explores, or narrow (few workers) while it converges and reviews.",
         {"phase": {"type": "string", "enum": ["wide", "narrow"]}, "reason": {"type": "string"}},
@@ -289,8 +300,8 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         ["event", "reason"],
     ),
     "open_subforum": (
-        "Open a subforum for a sub-goal of a broad goal: a lead breaks it into tasks for its team, and rolls their "
-        "conclusions up into one for you.",
+        "Open a subforum for a sub-goal of a broad goal: a free planner leads it, breaks it into tasks for its team, "
+        "and rolls their conclusions up into one for you.",
         {
             "name": {"type": "string", "description": "Short: letters, digits, - and _"},
             "goal": {"type": "string"},
@@ -476,7 +487,7 @@ class AdminTools:
 
     def _approve_plan(self, post: int, reason: str = "") -> str:
         task = self.client.post("/api/approve", {"post": post, "reason": reason})["task"]
-        return f"Approved; the dispatcher turns it into tasks in task #{task}."
+        return f"Approved; a planner turns it into tasks in task #{task}."
 
     def _set_budget(self, usd: float | None = None, gpu_hours: float | None = None) -> str:
         state = self.client.post("/api/budget", {"budget_usd": usd, "budget_gpu_hours": gpu_hours})
@@ -519,6 +530,12 @@ class AdminTools:
     def _notes(self, text: str) -> str:
         self.client.post("/api/notes", {"text": text})
         return "Your notes are saved for your next wake."
+
+    def _round(self) -> str:
+        called = self.client.post("/api/round", {})
+        if not called["agents"]:
+            return "No round: no idle agent has new posts of others to vote on."
+        return f"Round {called['round']} goes to {', '.join(called['agents'])}."
 
     def _set_phase(self, phase: str, reason: str) -> str:
         self.client.post("/api/phase", {"phase": phase, "reason": reason})
@@ -581,8 +598,8 @@ def established(board: Board) -> int:
     return count
 
 
-def clerk_task(board: Board, items: int) -> str:
-    """Return the Clerk's task: what waits for the Admin, and what is new on the board since its last wake."""
+def briefing_task(board: Board, items: int) -> str:
+    """Return the briefing task of the scribe: what waits for the Admin, and what is new since its last wake."""
     lines = ["What waits for the Admin, most important first:"]
     for item in board.inbox("admin")[:items]:
         about = f" (post #{item['post']})" if item["post"] else ""
@@ -596,7 +613,7 @@ def clerk_task(board: Board, items: int) -> str:
 
 
 def briefing(crew: Crew, items: int) -> str:
-    """Return the Admin's briefing: the state of the swarm, its crew, its notes, the Clerk's briefing and what waits
+    """Return the Admin's briefing: the state of the swarm, its crew, its notes, the scribe's briefing and what waits
     most. The roles it may hire are in it while the crew is empty; the crew tool lists them at any time.
     """
     board = crew.board
@@ -607,7 +624,7 @@ def briefing(crew: Crew, items: int) -> str:
     caps = float(board.get("budget_usd", "0")), float(board.get("budget_gpu_hours", "0"))  # 0 for none
     lines = [
         f"Goal: {board.get('goal')}",
-        f"Status: {board.get('status')}, {board.get('phase') or 'wide'}. "
+        f"Status: {board.get('status')}, {board.get('phase') or 'wide'}, round {board.get('round') or '0'}. "
         f"Spend: {spend_text(spend['usd'], spend['gpu_hours'], *caps)}.",
         f"Tasks: {', '.join(f'{count} {name}' for name, count in sorted(tasks.items())) or 'none'}.",
         f"Established: {established(board)} conclusions accepted; epoch {board.get('epoch') or '0'}.",
@@ -629,9 +646,9 @@ def briefing(crew: Crew, items: int) -> str:
         for post in deputy[-NEW_POSTS:]:
             reason = " ".join(post["body"].split())[:150]  # on one line, as the other items
             lines.append(f"- #{post['parent']}: {post['title']} ({post['author']}, #{post['id']}: {reason})")
-    note = board.get("clerk_note")
+    note = board.get("brief_note")
     if note:
-        lines.append(f"\nThe Clerk's briefing:\n{note}")
+        lines.append(f"\nThe scribe's briefing:\n{note}")
     else:
         new = new_posts(board, float(board.get("admin_handled", "0")))
         if new:
@@ -722,16 +739,16 @@ class AdminDesk:
         return cap <= 0 or self.board.spend()["usd"] < cap
 
     def briefed(self, waiting: list[dict[str, Any]]) -> bool:
-        """Return whether the Admin may wake: the Clerk briefed it, or cannot in time. Queue the briefing first."""
-        clerk = self.crew.role_of_kind("brief")
-        base = self.crew.base(clerk) if clerk is not None else None
+        """Return whether the Admin may wake: the scribe briefed it, or cannot in time. Queue the briefing first."""
+        briefer = self.crew.role_of_kind("brief")
+        base = self.crew.base(briefer) if briefer is not None else None
         if base is None or self.board.get("status") != "running" or any(item["stakes"] >= URGENT for item in waiting):
             return True
         pending = self.board.get("brief_task")
         task = self.board.get_task(int(pending)) if pending else None
         if task is None:
-            self.board.set("clerk_note", "")
-            self.board.set("brief_task", str(self.crew.brief(clerk_task(self.board, self.settings.admin_items))))
+            self.board.set("brief_note", "")
+            self.board.set("brief_task", str(self.crew.brief(briefing_task(self.board, self.settings.admin_items))))
             return False
         in_flight = task["status"] in ("open", "assigned", "working")
         return not in_flight or time.time() - task["created"] >= base.task_minutes * 60
@@ -748,7 +765,7 @@ class AdminDesk:
         return model
 
     def tick(self) -> None:
-        """Take in the wake that ended, and wake the Admin when its inbox needs it, after the Clerk's briefing."""
+        """Take in the wake that ended, and wake the Admin when its inbox needs it, after the scribe's briefing."""
         self.collect()
         if self.mode() != "headless" or self.role is None or self.awake or not self.executor.can_run():
             return  # a wake runs on the machine of the swarm's owner, with their Claude: it waits for it
@@ -766,7 +783,7 @@ class AdminDesk:
                 self.crew.cancel(task["id"], "hub", "The Admin woke before the briefing was done.")
             self.board.set("brief_task", "")
         text = briefing(self.crew, self.settings.admin_items)
-        self.board.set("clerk_note", "")
+        self.board.set("brief_note", "")
         budget = self.config.claude.run_usd
         cap = float(self.board.get("budget_usd", "0"))  # 0 for none
         if cap > 0:

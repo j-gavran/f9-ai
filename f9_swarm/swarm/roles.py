@@ -29,7 +29,7 @@ class Role:
     """A role of the config: what its agents do, with which powers, tools and budgets per task."""
 
     name: str
-    kind: str = "work"  # the tasks its agents take
+    kinds: list[str] = field(default_factory=lambda: ["work"])  # the kinds of the hub's tasks its agents take
     rank: str = "member"  # their powers
     mode: str = "read"  # the tools of their tasks, as for `f9-swarm run`
     max_turns: int = 40
@@ -41,7 +41,9 @@ class Role:
     def __post_init__(self) -> None:
         self.name = str(self.name)
         self.description = " ".join(str(self.description).split())
-        self.kind = str(self.kind)
+        if not isinstance(self.kinds, list) or not self.kinds:
+            raise ValueError(f"roles.{self.name}.kinds must be a list of the kinds of tasks it takes.")
+        self.kinds = list(dict.fromkeys(str(kind) for kind in self.kinds))
         self.rank = str(self.rank)
         self.mode = str(self.mode)
         self.max_turns = int(self.max_turns)
@@ -52,8 +54,9 @@ class Role:
             raise ValueError(
                 f"Role name {self.name!r} must be letters, digits, - and _, and none of {', '.join(RESERVED)}."
             )
-        if self.kind not in KINDS:
-            raise ValueError(f"roles.{self.name}.kind '{self.kind}' is not one of {', '.join(KINDS)}.")
+        for kind in self.kinds:
+            if kind not in KINDS:
+                raise ValueError(f"roles.{self.name}.kinds names '{kind}', which is not one of {', '.join(KINDS)}.")
         if self.rank not in ROLE_RANKS:
             raise ValueError(f"roles.{self.name}.rank '{self.rank}' is not one of {', '.join(ROLE_RANKS)}.")
         if self.mode not in MODE_TOOLS:
@@ -161,7 +164,7 @@ class CrewAgent:
     role: str  # the role its tasks name: one of the config, or one the Admin made like one
     model: str
     effort: str | None  # its reasoning effort; None: the model's own
-    kind: str
+    kinds: list[str]
     mode: str
     max_turns: int
     task_tokens: int
@@ -176,7 +179,7 @@ def spec_of(roles: dict[str, Role], actor: dict[str, Any]) -> CrewAgent:
         raise ValueError(f"{actor['name']} plays {actor['spec'] or 'nothing'}, which is not a role of the config.")
     prompt = f"{base.prompt}\n\n{actor['prompt']}".strip() if actor["prompt"] else base.prompt
     return CrewAgent(
-        name=actor["name"], role=actor["role"], model=actor["model"], effort=actor["effort"], kind=base.kind,
+        name=actor["name"], role=actor["role"], model=actor["model"], effort=actor["effort"], kinds=base.kinds,
         mode=base.mode, max_turns=base.max_turns, task_tokens=base.task_tokens, task_minutes=base.task_minutes,
         prompt=prompt,
     )  # fmt: skip

@@ -183,11 +183,13 @@ def test_an_idle_agent_gets_a_task_to_answer_its_messages(team):
     assert finish(team, task["id"]) == {"post": None, "status": "done"}
 
 
-def test_a_moderator_answers_with_its_tools_and_reads_the_leaderboard_as_the_deputy_does():
-    assert {"nudge", "mute", "reject_post", "leaderboard"} <= set(board_tools("reply", "moderate"))
-    assert "leaderboard" in board_tools("decide", "decide") and "mute" not in board_tools("reply", "decide")
-    worker = set(board_tools("reply", "work"))
-    assert "leaderboard" not in worker and "split_task" not in worker and "message" in worker
+def test_the_deputy_answers_with_its_moderation_tools_reads_the_leaderboard_and_calls_rounds():
+    deputy = ["decide", "moderate"]
+    assert {"nudge", "mute", "reject_post", "leaderboard", "round"} <= set(board_tools("reply", deputy))
+    assert {"leaderboard", "round"} <= set(board_tools("decide", deputy)) and "round" in board_tools("moderate", deputy)
+    assert "mute" not in board_tools("reply", ["decide"])  # a role that decides alone does not moderate
+    worker = set(board_tools("reply", ["work"]))
+    assert "leaderboard" not in worker and "split_task" not in worker and "message" in worker and "round" not in worker
 
 
 def test_a_message_to_the_admin_waits_in_its_inbox_until_it_answers(team):

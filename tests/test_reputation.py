@@ -9,10 +9,10 @@ from f9_swarm.swarm.powers import Actor, Forbidden
 
 ROLES = {
     "worker": {"mode": "read", "task_tokens": 1000, "task_minutes": 10},
-    "reviewer": {"kind": "review", "mode": "read"},
-    "dispatcher": {"kind": "dispatch", "rank": "staff"},
-    "moderator": {"kind": "moderate", "rank": "staff", "mode": "none"},
-    "deputy": {"kind": "decide", "rank": "staff", "mode": "read"},
+    "reviewer": {"kinds": ["review"], "mode": "read"},
+    "dispatcher": {"kinds": ["dispatch"], "rank": "staff"},
+    "moderator": {"kinds": ["moderate"], "rank": "staff", "mode": "none"},
+    "deputy": {"kinds": ["decide"], "rank": "staff", "mode": "read"},
 }
 ADMIN = Actor("admin", "admin")
 
@@ -147,6 +147,34 @@ def test_a_score_that_falls_low_goes_to_the_moderator_who_takes_it_on(hub):
         "message deputy-1, the deputy, with what you saw and what you propose; it takes the case to the Admin when "
         "it needs the Admin."
     )
+
+
+def test_a_deputy_that_moderates_takes_its_cases_to_the_admin_and_never_its_own(config_file, tmp_path, monkeypatch):
+    monkeypatch.setattr(executor_module, "popen", FakeProcess)
+    roles = {name: role for name, role in ROLES.items() if name != "moderator"}
+    roles["deputy"] = {"kinds": ["decide", "moderate"], "rank": "staff", "mode": "read"}
+    path = config_file(roles=roles, swarm={"dir": str(tmp_path / "swarms")})
+    config = load_config(path)
+    hub = Hub(config, lifecycle.create(config.swarm, "Find the NaN", tmp_path, 5.0, 10.0), path)
+    try:
+        hub.board.set("status", "running")
+        hub.set_goal(ADMIN, "Find the NaN")
+        hub.crew.hire("admin", "worker", "m")
+        hub.crew.hire("admin", "deputy", "small")
+        hub.crew.flag_score("worker-1", -6.0)
+        [task] = [task for task in hub.board.tasks() if task["kind"] == "moderate"]
+        assert task["role"] == "deputy"
+        assert task["detail"].endswith(
+            "such as retiring the agent, message admin with what you saw and what you propose."
+        )
+        hub.crew.flag_score("deputy-1", -6.0)  # the only deputy: nobody looks into it, as in a crew without one
+        assert len([task for task in hub.board.tasks() if task["kind"] == "moderate"]) == 1
+        hub.crew.hire("admin", "deputy", "small")
+        hub.crew.flag_score("deputy-1", -6.0)
+        [own] = [task for task in hub.board.tasks() if task["title"].startswith("Look into deputy-1:")]
+        assert hub.crew.excluded(own) == {"deputy-1"}  # deputy-2 takes it
+    finally:
+        hub.board.close()
 
 
 def test_the_admin_overturns_a_penalty_and_agents_appeal_no_more(hub):

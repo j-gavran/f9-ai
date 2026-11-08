@@ -50,11 +50,11 @@ def test_the_admin_hires_a_specialist_by_name_on_its_models(hub):
         hub.crew.hire("admin", "numerics", "claude", like="worker", prompt="Another job")
     assert hub.crew.hire("admin", "numerics", "claude") == ["numerics-1"]
     spec = hub.crew.spec_of("numerics-1")
-    assert (spec.role, spec.kind, spec.mode) == ("numerics", "work", "read")  # like a worker, by default
+    assert (spec.role, spec.kinds, spec.mode) == ("numerics", ["work"], "read")  # like a worker, by default
     assert spec.prompt.endswith("You trace where a loss turns NaN, step by step through its floating point.")
     assert hub.crew.made_roles() == {}  # a specialist is no role the Admin made
     assert hub.crew.hire("admin", "auditor", "small") == ["auditor-1"]
-    assert hub.crew.spec_of("auditor-1").kind == "review"
+    assert hub.crew.spec_of("auditor-1").kinds == ["review"]
     assert hub.crew.spec_of("auditor-1").prompt.endswith(
         "Audits the numbers of a conclusion."
     )  # no prompt: the description
@@ -170,7 +170,7 @@ def test_every_agent_has_a_profile_the_others_read(config_file, tmp_path, monkey
     roles = {
         **ROLES,
         "worker": {"mode": "read", "description": "Does the work, with the evidence."},
-        "reviewer": {"kind": "review", "prompt": "You review conclusions. You check every number."},
+        "reviewer": {"kinds": ["review"], "prompt": "You review conclusions. You check every number."},
     }
     hub = make_swarm(
         config_file, tmp_path, monkeypatch, roles, {"worker": ("m", 1), "reviewer": ("small", 1)},

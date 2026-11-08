@@ -118,7 +118,7 @@ const CrewEditor = (() => {
       models: (start.models || []).map((entry) => (typeof entry === "string" ? {model: entry} : {...entry})),
     };
     let note = "";
-    const firstRole = () => ((options.roles.find((role) => role.kind === "work") || options.roles[0] || {}).name || "");
+    const firstRole = () => ((options.roles.find((role) => (role.kinds || []).includes("work")) || options.roles[0] || {}).name || "");
     const firstModel = () => ((options.models[0] || {}).name || "");
     const changed = () => { if (config.onChange) config.onChange(); };
 

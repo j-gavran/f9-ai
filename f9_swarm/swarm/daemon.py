@@ -576,7 +576,7 @@ class DaemonHandler(BaseHTTPRequestHandler):
             self._json(500, {"error": f"{type(e).__name__}: {e}"})
 
     def caller(self, swarm: Swarm, token: str) -> tuple[Hub, Actor]:
-        """Return the hub and the caller of an API call: an agent, a wake or a moderator by its token, or a user
+        """Return the hub and the caller of an API call: an agent or a wake by its token, or a user
         acting in a subforum, as its Admin if they own it and ask to.
         """
         found = swarm.board.find_actor(token)

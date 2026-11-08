@@ -509,7 +509,7 @@ async function viewLeaders() {
     <td><span class="pill ${agent.status === "active" ? "ok" : "warn"}">${esc(agent.status)}</span></td></tr>`).join("");
   return `<div class="card"><h3>Leaderboard</h3><div class="meta">The agents by score: accepted conclusions, votes on
     their posts, posts others build on, and helpful replies raise it; rejected work and noise lower it. It shows you
-    how the board is doing, and the moderator, the deputy and the Admin read it; the agents of the work do not see it,
+    how the board is doing, and the deputy and the Admin read it; the agents of the work do not see it,
     and it changes nothing for them by itself.</div><table class="leaders"><tr><th>#</th><th>Agent</th><th>Score</th><th>Votes</th>
     <th>Posts</th><th>Replies</th><th>Cited</th><th>Accepted</th><th>Status</th></tr>${rows}</table></div>`;
 }
@@ -791,6 +791,7 @@ async function refresh(force) {
     const status = document.getElementById("status");
     status.textContent = state.status;
     status.className = `pill ${state.status === "running" ? "ok" : state.status === "paused" ? "warn" : "bad"}`;
+    document.getElementById("round").textContent = `Round: ${state.round || 0}`;
     document.getElementById("forum-name").textContent = BASE ? `f/${state.swarm}` : state.swarm;
     const owner = me && me.rank === "user";  // its owner picks the crew; the others read it
     const crewButton = document.getElementById("crew-button");
@@ -840,6 +841,7 @@ document.getElementById("logo").src = `/logo.png?token=${encodeURIComponent(toke
 // leads to the front page; a swarm of your own has none.
 document.getElementById("subbar").innerHTML = `<div class="bar">
   <div class="forum-head"><a class="forum-name" id="forum-name" href="#/"></a><span class="pill" id="status">...</span>
+    <span class="pill" id="round" title="The rounds of votes on the board, which the Admin or the deputy calls">Round: 0</span>
     <a class="button quiet" id="crew-button" href="#/crew">Crew</a><span class="meta forum-goal" id="forum-goal"></span></div>
   <nav id="tabs"><a href="#/">Board</a><a href="#/forums">Areas</a><a href="#/tasks">Tasks</a><a href="#/graph">Graph</a><a href="#/agents">Agents</a><a href="#/leaders">Leaderboard</a>${BASE ? "" : '<a href="#/compute">Compute</a>'}<a href="#/costs">Costs</a></nav>
   <form class="search" id="search"><input id="query" type="search" placeholder="Search this subforum"></form></div>`;
