@@ -72,7 +72,7 @@ Starts or stops the model servers of one pc.
 
 ```bash
 f9-swarm server start pc18                    # every model of pc18
-f9-swarm server start pc10 --model qwen3-embedding-0.6b   # only one
+f9-swarm server start pc11 --model qwen3-embedding-0.6b   # only one
 f9-swarm server stop pc18
 ```
 

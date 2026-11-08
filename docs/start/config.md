@@ -70,7 +70,7 @@ models:
     family: qwen
     file: /ceph/grid/home/atlas/jang/local_llm/Qwen/Qwen3-Embedding-0.6B-GGUF/Qwen3-Embedding-0.6B-Q8_0.gguf
     port: 8087
-    hosts: [pc10, pc11]
+    hosts: [pc11]
     vram_mib: 5600
     args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
            --embedding, --pooling, last, -ngl, "99", -c, "32768", --parallel, "4",
