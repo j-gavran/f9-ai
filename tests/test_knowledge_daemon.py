@@ -1,4 +1,5 @@
 import struct
+from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
@@ -334,3 +335,35 @@ def test_the_import_files_the_papers_under_the_topics_of_a_review(capsys):
         ("/api/knowledge/documents", {"source": "2403.00003", "topics": ["jet-images", "graphs"]}),
     ]
     assert "Filed 1 of the papers there already under the review's topics." in capsys.readouterr().out
+
+
+def test_the_researcher_and_the_librarian_keep_the_knowledge_base_with_its_topics_and_todo(base):
+    daemon, _, url = base
+    token = sign_in(daemon)
+    call(url, token, "POST", "/api/knowledge/documents", {"source": "2401.00001", "topics": ["Charm"]})
+    call(url, token, "POST", "/api/knowledge/documents", {"source": "", "title": "A plan", "text": "Charm first."})
+    status, found = call(url, token, "GET", "/api/knowledge/todo", topic="charm", most=5)
+    assert status == 200 and [entry["id"] for entry in found["unsummarized"]] == ["arxiv-2401.00001"]
+    config = load_config(Path(__file__).resolve().parents[1] / "config.yaml")
+    librarian = config.specialists["librarian"]
+    assert librarian.models and all(config.models[name].backend == "local" for name in librarian.models)  # free
+    research = config.skills["research"]
+    assert {"researcher", "librarian"} <= set(research.agents)
+    assert {"knowledge_topics", "knowledge_todo", "knowledge_summarize"} <= set(research.tools)
+    answers = {
+        "/api/knowledge/topics": [{"topic": "charm", "documents": 2}, {"topic": "jets", "documents": 1}],
+        "/api/knowledge/todo": {
+            "wanted": [{"ref": "arxiv:2301.00002", "cited_by": 3, "title": "Bottom quarks"}],
+            "unsummarized": [{"id": "arxiv-2401.00001", "title": "Charm at the LHC", "year": "2024", "cited_by": 2}],
+        },
+    }
+    client = SimpleNamespace(get=lambda path, **params: answers[path])
+    task = {"kind": "work", "skill_tools": ["knowledge_topics", "knowledge_todo"]}
+    tools = SwarmTools(None, "none", ToolsConfig(), client, task)
+    assert tools.call("knowledge_topics", "{}") == "charm (2), jets (1)"
+    assert tools.call("knowledge_todo", '{"topic": "charm"}') == (
+        "Papers that documents of topic charm cite and the base has not:\n"
+        "  arXiv:2301.00002 (cited by 3) Bottom quarks\n"
+        "Documents of topic charm without a summary, the most cited first:\n"
+        "  arxiv-2401.00001 (2024, cited by 2) Charm at the LHC"
+    )

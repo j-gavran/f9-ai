@@ -205,8 +205,8 @@ trexfitter:
 
 research:
   description: Find papers on arXiv and pages on the web, and keep them in the knowledge base, with their summaries.
-  agents: [researcher]
-  tools: [arxiv_search, knowledge_add, knowledge_summarize, knowledge_remove]
+  agents: [researcher, librarian]
+  tools: [arxiv_search, knowledge_add, knowledge_summarize, knowledge_remove, knowledge_topics, knowledge_todo]
   instructions: |
     Search the knowledge base first, with knowledge_search: what is there needs no second copy.
     Find papers with arxiv_search, in arXiv's query language: ti: title, abs: abstract, au: author, cat: category
@@ -218,8 +218,15 @@ research:
     Read a paper's TeX with knowledge_read, or its files in the folder the document names: the abstract,
     introduction, results and conclusions.
     Then knowledge_summarize, once per document: the summary says the question, the method, the data and the
-    results with their numbers and uncertainties; the conclusions are its claims, one per line; up to five topics,
-    such as charm-tagging or ttH. Name the documents it builds on as [[id]], which connects them in the graph.
+    results with their numbers and uncertainties; the conclusions are its claims, one per line; one to three topics,
+    those of knowledge_topics where one fits, such as anomaly-detection, rather than new ones. Name the documents it
+    builds on as [[id]], which connects them in the graph.
+    knowledge_todo says what the base lacks: the papers its documents cite most and it has not, and its documents
+    without a summary, the most cited first, of one topic if you name it. Add the references a paper builds on most
+    from there, one to three of a paper that matters, when the goal needs them.
+    A page you read that answered a question, such as a forum thread or a manual, goes in with knowledge_add too.
+    When your task is done, add a note with knowledge_add, a title and text: what the documents you used settle for
+    the goal, each named as [[id]].
     Remove only duplicates, withdrawn papers and what is off every goal, with knowledge_remove and the reason.
     Cite a document as its id, such as arxiv-2401.01234, in your posts and your report.
 

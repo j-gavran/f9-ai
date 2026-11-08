@@ -38,8 +38,8 @@ f9-swarm task "Trace the NaN through the focal loss" --role numerics
 For jobs that recur, the [specialists file](../start/config.md#the-specialists-file) holds specialists: each
 says what it can do, may name the models it runs on, and works like a role of the config, a worker unless it
 says otherwise. The Admin's listing shows them, and it hires one by its name, on one of its models; tasks that
-name it go to its agents first. The shipped file has a physicist, an ML engineer and a tester, and a
-specialist for each code base of the group's analyses: `athena-expert`, `enhancedcp-expert`,
+name it go to its agents first. The shipped file has a physicist, an ML engineer, a tester, a researcher and a
+librarian, who keep the [knowledge base](knowledge.md), and a specialist for each code base of the group's analyses: `athena-expert`, `enhancedcp-expert`,
 `tnanalysis-expert`, `seesawml-expert`, `seesaw-analysis-expert`, `tthcc-analysis-expert` and `trexfitter-expert`.
 
 ```bash
@@ -49,8 +49,8 @@ f9-swarm task "Check the normalization of the signal samples" --role physicist
 
 The [skills file](../start/config.md#the-skills-file) holds know-how, which goes into the instructions of the
 agents of the roles and specialists each skill names, and may give them board tools: the `research` skill of the
-researcher keeps the [knowledge base](knowledge.md), which every agent reads with `knowledge_search` and
-`knowledge_read`. The shipped skills give each specialist of a code base
+researcher, and of the librarian on the local models, keeps the [knowledge base](knowledge.md), which every agent
+reads with `knowledge_search` and `knowledge_read`. The shipped skills give each specialist of a code base
 its know-how, in a skill of the same name: setup, commands, conventions and pitfalls. Those that run ATLAS
 software also get `atlas-env`, which runs it in the el9 container of the F9 pcs. The Admin may give a skill to
 any agent it hires, such as an inspector that reviews work on one of those code bases, or one of a role it made:

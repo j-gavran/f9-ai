@@ -1301,6 +1301,60 @@ class Knowledge:
             )  # fmt: skip
         return results
 
+    def todo(self, topic: str = "", most: int = 20) -> dict[str, Any]:
+        """Return what the knowledge base lacks, the most needed first, `most` of each: the papers that its documents
+        cite and it has not, by arXiv id or DOI, with how many cite each, and the titles arXiv gives; and its documents
+        without a summary, with how many of its documents cite each. Of the documents of topic `topic` alone if given.
+        """
+        most = max(1, min(int(most), 100))
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT id, kind, title, year, doi, url, source, summarized, topics FROM documents"
+            ).fetchall()
+            keys = self._keys(rows)
+            mine = {row["id"] for row in rows if not topic or topic in json.loads(row["topics"])}
+            cited: dict[str, set[str]] = {}  # by the key of what is cited, the documents that cite it
+            for ref in self._db.execute("SELECT doc, ref FROM refs WHERE kind = 'cites'"):
+                cited.setdefault(ref["ref"], set()).add(ref["doc"])
+        lacking = sorted(
+            (
+                (ref, len(docs & mine))
+                for ref, docs in cited.items()
+                if ref.startswith(("arxiv:", "doi:")) and ref not in keys
+            ),
+            key=lambda item: (-item[1], item[0]),
+        )
+        wanted: list[dict[str, Any]] = [
+            {"ref": ref, "cited_by": count, "title": ""} for ref, count in lacking[:most] if count
+        ]
+        try:
+            self.prefetch(
+                [entry["ref"].removeprefix("arxiv:") for entry in wanted if entry["ref"].startswith("arxiv:")]
+            )
+        except KnowledgeError:
+            pass  # arXiv does not answer: the ids, without their titles
+        for entry in wanted:
+            record = self._records.get(entry["ref"].removeprefix("arxiv:"))
+            entry["title"] = str(record["title"]) if record else ""
+        citing: dict[str, set[str]] = {}  # by document, the others that cite it, by any of its keys
+        for ref, docs in cited.items():
+            if keys.get(ref) is not None:
+                citing.setdefault(keys[ref], set()).update(docs - {keys[ref]})
+        unsummarized = sorted(
+            (
+                {
+                    "id": row["id"],
+                    "title": row["title"],
+                    "year": row["year"],
+                    "cited_by": len(citing.get(row["id"], ())),
+                }
+                for row in rows
+                if not row["summarized"] and row["id"] in mine
+            ),
+            key=lambda entry: (-entry["cited_by"], entry["id"]),
+        )
+        return {"wanted": wanted, "unsummarized": unsummarized[:most], "topic": topic}
+
     def arxiv_search(self, query: str, most: int = 10) -> list[dict[str, Any]]:
         """Return up to `most` papers of arXiv that match `query`, in arXiv's query language, the most relevant first:
         each with whether the knowledge base has it.
