@@ -39,8 +39,8 @@ For jobs that recur, the [specialists file](../start/config.md#the-specialists-f
 says what it can do, may name the models it runs on, and works like a role of the config, a worker unless it
 says otherwise. The Admin's listing shows them, and it hires one by its name, on one of its models; tasks that
 name it go to its agents first. The shipped file has a physicist, an ML engineer and a tester, and a
-specialist for each code base of the group's analyses: `athena`, `enhancedcp`, `tnanalysis`, `seesawml`,
-`seesaw-analysis`, `tthcc-analysis` and `trexfitter`.
+specialist for each code base of the group's analyses: `athena-expert`, `enhancedcp-expert`,
+`tnanalysis-expert`, `seesawml-expert`, `seesaw-analysis-expert`, `tthcc-analysis-expert` and `trexfitter-expert`.
 
 ```bash
 f9-swarm hire physicist --model opus

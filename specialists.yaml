@@ -41,7 +41,7 @@ tester:
     and fails for the right reason before the fix: run it both ways, and show both outputs. Follow the layout and
     fixtures of the project's tests, and never weaken or delete a test to make the suite pass.
 
-athena:
+athena-expert:
   description: >-
     Works on the Athena CP algorithms for analysis: C++ algorithms with systematics handles, their Python config
     blocks, sparse builds against a release, and tests.
@@ -52,7 +52,7 @@ athena:
     the release your change is for, and run their tests. Say in your conclusion which release and which packages you
     built and tested.
 
-enhancedcp:
+enhancedcp-expert:
   description: >-
     Works on EnhancedCPToolkit, the ntuple maker of the seesaw and ttHcc analyses on TopCPToolkit and the Athena CP
     algorithms: its configs, blocks and branches.
@@ -64,7 +64,7 @@ enhancedcp:
     lists, and never rename or drop one without saying so in your conclusion. Check a change on a few events with
     local_run and validate_branches, and never submit to the grid.
 
-tnanalysis:
+tnanalysis-expert:
   description: >-
     Works on TNAnalysis, the C++ and Python framework that fills histograms from ntuples: quantities, regions,
     systematics, fake factors, plots and fit inputs.
@@ -75,7 +75,7 @@ tnanalysis:
     system, so start one only when your task says so. Never change a job's blinding, and never show the data of a
     region it blinds. Give every number with its region, sample and systematic.
 
-seesawml:
+seesawml-expert:
   description: >-
     Works on SeeSawML, the PyTorch Lightning toolkit of the seesaw and ttHcc analyses: its models, training,
     preprocessing, ONNX export and configs.
@@ -86,7 +86,7 @@ seesawml:
     training is never a check. Watch the physics in the data: momenta in MeV or GeV, negative event weights, and the
     masks of padded objects.
 
-seesaw-analysis:
+seesaw-analysis-expert:
   description: >-
     Works on SeeSawAnalysis, the ATLAS Type-II, Type-III and LRSM seesaw searches: their TNAnalysis jobs, regions and
     samples, fakes, charge flip and ML configs.
@@ -98,7 +98,7 @@ seesaw-analysis:
     blinding, and never show the data of a region it blinds. Give every number with its job, region, sample and
     systematic.
 
-tthcc-analysis:
+tthcc-analysis-expert:
   description: >-
     Works on ttHccAnalysis, the ttH(cc) search: its TNAnalysis jobs in the 0L, 1L and 2L channels, its SeeSawML
     classifier configs and its TRExFitter fit inputs.
@@ -109,7 +109,7 @@ tthcc-analysis:
     when your task says so. Never change a job's blinding, and never show the data of a region it blinds. In a
     significance or a fit, the signals are unscaled and never also backgrounds.
 
-trexfitter:
+trexfitter-expert:
   description: >-
     Writes, runs and debugs TRExFitter fits: configs, workspaces, fits, limits, significance, rankings, pulls and
     plots; changes its C++ when a task needs it.

@@ -36,7 +36,8 @@ physics-checks:
 
 atlas-env:
   description: Run ATLAS releases and LCG views (setupATLAS, asetup, lsetup) on the F9 pcs, in the el9 container.
-  agents: [athena, enhancedcp, tnanalysis, seesaw-analysis, tthcc-analysis, trexfitter]
+  agents: [athena-expert, enhancedcp-expert, tnanalysis-expert, seesaw-analysis-expert, tthcc-analysis-expert,
+           trexfitter-expert]
   instructions: |
     The F9 pcs run Gentoo, and ATLAS releases and LCG views need el9: run them in the AlmaLinux 9 container, which
     sees /cvmfs, /ceph/grid, /data0 and /tmp.
@@ -52,7 +53,7 @@ atlas-env:
 
 athena:
   description: Build and test Athena CP algorithm packages in a sparse build, and write their algorithms and blocks.
-  agents: [athena]
+  agents: [athena-expert]
   instructions: |
     Use the release your source is for: main runs ahead of every installed release, so work on the tag of one, such
     as release/25.2.118, with `asetup AnalysisBase,25.2.118` or `asetup AthAnalysis,25.2.118` (see atlas-env).
@@ -76,7 +77,7 @@ athena:
 
 enhancedcp:
   description: Build, run and validate EnhancedCPToolkit, and add to its configs, blocks and branches.
-  agents: [enhancedcp]
+  agents: [enhancedcp-expert]
   instructions: |
     After a pull, `git submodule update --init --recursive`, and once `./scripts/setup_athena.sh` from the
     repository's root. Build in $TMPDIR/build (see atlas-env): `asetup AthAnalysis,25.2.107`, `cmake REPO && make`,
@@ -97,7 +98,7 @@ enhancedcp:
 
 tnanalysis:
   description: Build, test and extend TNAnalysis, the framework of the analysis jobs; its setup, jobs and quantities.
-  agents: [tnanalysis, seesaw-analysis, tthcc-analysis]
+  agents: [tnanalysis-expert, seesaw-analysis-expert, tthcc-analysis-expert]
   instructions: |
     Setup (see atlas-env): `lsetup "views LCG_110a x86_64-el9-gcc15-opt"`, then source the analysis's config
     script, a copy of its example: ANALYSIS_NAME, ANALYSIS_OUTPUT_DIR, ANALYSIS_NTUPLES_DIR and ANALYSIS_BUILD_DIR,
@@ -117,7 +118,7 @@ tnanalysis:
 
 seesawml:
   description: Set up, test and extend SeeSawML; its environment, commands, registries and checks.
-  agents: [seesawml]
+  agents: [seesawml-expert]
   instructions: |
     Setup: copy config.sh, set its ANALYSIS_ML_* variables, and source it: it runs uv sync and activates the venv.
     Never activate a venv by hand. Without a GPU, set ANALYSIS_ML_TORCH=cpu.
@@ -137,7 +138,7 @@ seesawml:
 
 seesaw-analysis:
   description: Run and extend the SeeSawAnalysis jobs; regions, samples, fakes, charge flip, ML and fit inputs.
-  agents: [seesaw-analysis]
+  agents: [seesaw-analysis-expert]
   instructions: |
     Setup (see atlas-env and tnanalysis): the LCG view, then the config script your task names. The personal ones,
     such as NominalConfig.sh (Type-II, Run 2), v4NominalConfig.sh (Run 3 with ML), FakesConfig.sh, TauFakesConfig.sh
@@ -158,7 +159,7 @@ seesaw-analysis:
 
 tthcc-analysis:
   description: Run and extend the ttHccAnalysis jobs; regions, samples, ML models and fit inputs.
-  agents: [tthcc-analysis]
+  agents: [tthcc-analysis-expert]
   instructions: |
     Setup (see atlas-env and tnanalysis): the LCG view, then a copy of ExampleConfig_IJS_0L.sh, _1L or _2L. No
     ANALYSIS_* value ends in /; Run 3 needs `export ANALYSIS_RUN3=1` and an output directory of its own.
@@ -179,7 +180,7 @@ tthcc-analysis:
 
 trexfitter:
   description: Run TRExFitter's steps, write its configs and read its outputs; its build and the rules of its code.
-  agents: [trexfitter]
+  agents: [trexfitter-expert]
   instructions: |
     Setup (see atlas-env): `asetup StatAnalysis,0.8.0`, or the release the analysis pins, such as 0.6.3 for ttHcc.
     To build the code: `source setup.sh`, then in $TMPDIR/build `cmake REPO && cmake --build .`, with the
