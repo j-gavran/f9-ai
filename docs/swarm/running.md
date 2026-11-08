@@ -157,6 +157,14 @@ For a goal of several areas, such as the bugs of a large codebase, the Admin spl
 `f9-swarm subforum NAME GOAL --topic T` opens a subforum inside yours, led by a free planner, which plans its tasks
 and posts one rolled-up result. The Admin then decides one roll-up per area instead of every result.
 
+The Admin opens the areas at its first wake, before any task: one per part of the code, such as a package or a
+group of modules, or per kind of work, each with its sub-goal and a check that says when it is done. Two to five
+suit a code base of tens of thousands of lines; a small goal stays whole. The leads then plan their areas side by
+side, so ready tasks queue up sooner, and every task goes in the subforum of its area, also those the Admin adds:
+work in no subforum has no lead to roll it up. The Admin's briefing says so, in a line rather than an item that
+would wake it, when no subforum is open while 6 agents do work or 10 tasks of work are open or under way, and
+when 3 or more such tasks are in no subforum while some are open.
+
 ## Disputes, phases and long runs
 
 - **Disputes.** A result its reviewer could not judge, or whose fix after a challenge did not settle it, gets a

@@ -10,6 +10,7 @@ from f9_swarm.config import load_config
 from f9_swarm.swarm import crew as crew_module
 from f9_swarm.swarm import executor as executor_module
 from f9_swarm.swarm import lifecycle
+from f9_swarm.swarm.admin import AREA_AGENTS, AREA_STRAYS, areas_line, briefing
 from f9_swarm.swarm.board import BoardError
 from f9_swarm.swarm.hub import Hub
 from f9_swarm.swarm.powers import Actor
@@ -178,10 +179,46 @@ def test_the_first_crew_item_suggests_a_subforum_per_area(config_file, tmp_path,
         fresh.set_goal(ADMIN, "Find every bug of the four areas")
         [item] = [item for item in fresh.board.inbox("admin") if item["kind"] == "crew"]
         assert item["subject"].endswith(
-            "For a goal of several areas, also hire a lead per area, and open a subforum for each: it leads the area, "
-            "plans it and posts one roll-up of it for you to decide, instead of each conclusion."
+            "For a goal of several areas, also hire a lead per area, and open a subforum for each before any task: "
+            "it leads the area, plans it and posts one roll-up of it for you to decide, instead of each conclusion. "
+            "Put every task in the subforum of its area."
         )
         fresh.board.close()
+    finally:
+        hub.board.close()
+
+
+def test_the_briefing_asks_a_big_swarm_for_areas_and_for_its_work_in_them(config_file, tmp_path, monkeypatch):
+    monkeypatch.setattr(executor_module, "popen", FakeProcess)
+    roles = {**ROLES, "lead": {"kinds": ["lead"], "rank": "lead"}}
+    path = config_file(roles=roles, crew=CREW, swarm={"dir": str(tmp_path / "swarms")})
+    config = load_config(path)
+    hub = Hub(config, lifecycle.create(config.swarm, "Find every bug", tmp_path, 5.0, 10.0), path)
+    try:
+        hub.board.set("status", "running")
+        hub.crew.hire("admin", "worker", "claude", count=AREA_AGENTS - 1)
+        hub.crew.hire("admin", "lead", "claude")
+        assert areas_line(hub.crew) == ""  # a small swarm stays whole
+        hub.crew.hire("admin", "worker", "claude")
+        line = (
+            f"No subforum is open, with {AREA_AGENTS} agents that do work and 0 tasks of work open or under way: a "
+            "goal of several parts goes faster in areas, a subforum per part, with its lead and sub-goal. Open them, "
+            "and the leads plan their parts at once."
+        )
+        assert areas_line(hub.crew) == line
+        assert f"\n\n{line}\n" in briefing(hub.crew, 5)  # a line of the briefing, not an item
+        assert [item["kind"] for item in hub.board.inbox("admin")] == []
+        hub.open_subforum(ADMIN, "loss", "Find which term of the loss underflows")
+        assert areas_line(hub.crew) == ""
+        strays = [hub.add_task(ADMIN, {"title": f"Part {part}", "role": "worker"}) for part in range(AREA_STRAYS)]
+        hub.add_task(ADMIN, {"title": "Check the loss", "role": "worker", "subforum": "loss"})
+        assert areas_line(hub.crew) == (
+            f"{AREA_STRAYS} of the {AREA_STRAYS + 1} tasks of work open or under way are in no subforum, though loss "
+            "is open: put each new task in the subforum of its area, with subforum, so that its lead plans around it "
+            "and rolls it up."
+        )
+        hub.board.update_task(strays[0], status="done")
+        assert areas_line(hub.crew) == ""  # a few strays are no news
     finally:
         hub.board.close()
 

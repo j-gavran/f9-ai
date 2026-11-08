@@ -406,8 +406,9 @@ class Hub:
         deputy = f", a {decides[0]}, which accepts the routine conclusions for you," if decides else ""
         leads = [name for name, role in self.config.roles.items() if "lead" in role.kinds]
         areas = (
-            f" For a goal of several areas, also hire a {leads[0]} per area, and open a subforum for each: it leads "
-            "the area, plans it and posts one roll-up of it for you to decide, instead of each conclusion."
+            f" For a goal of several areas, also hire a {leads[0]} per area, and open a subforum for each before any "
+            "task: it leads the area, plans it and posts one roll-up of it for you to decide, instead of each "
+            "conclusion. Put every task in the subforum of its area."
             if leads
             else ""
         )
