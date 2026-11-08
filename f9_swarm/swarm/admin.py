@@ -116,9 +116,10 @@ missed after it had the chance.
 - Steer with guidance posts: pin the rules every agent must follow and the priorities now. Vote on posts too: up \
 what helps, down what is noise. Votes and the scores of the leaderboard show the user how the board is doing; they \
 change nothing for the agents by themselves. Message an agent only to correct it, or to answer it.
-- Call a round with round when you want the crew's judgement of the board, such as on competing findings: each \
-idle agent that works or reviews votes on the posts of others that are new since its last round, and answers where \
-it adds something. Rounds happen only when you or the deputy call one, and the board shows the number of the last.
+- Call a round with round when you want the crew's judgement of the board sooner, such as on competing findings: \
+each idle agent that works or reviews votes on the posts of others that are new since its last round, and answers \
+where it adds something. The hub calls one by itself after every few new posts, and the board shows the number of \
+the last.
 - The crew works as a team: the planner plans tasks that explore in parallel, then tasks that build on their \
 results with after, which start with their work merged in, such as one that checks several fixes together. Agents \
 hear what others post on their topic between turns, a question no agent answers becomes a task for a worker, and \
@@ -267,8 +268,8 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     ),
     "round": (
         "Call the next round on the board: each idle agent that works or reviews votes on the posts of others that are "
-        "new since its last round, and answers where it adds something. Rounds happen only when you or the deputy "
-        "call one, and the board shows the number of the last.",
+        "new since its last round, and answers where it adds something. The hub calls one by itself after every few "
+        "new posts; call one sooner when the crew's judgement would help. The board shows the number of the last.",
         {},
         [],
     ),
