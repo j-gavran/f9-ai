@@ -68,6 +68,7 @@ def owner_actor(board: Board) -> str:
 
 EMBED_EVERY = 3.0  # seconds between the embedder's looks for new posts and tasks
 EMBED_BATCH = 16  # posts or tasks a runner embeds at once
+KNOWLEDGE_BATCH = 64  # passages of the knowledge base a runner embeds at once: many, for a big import
 EMBED_BACKOFF = 60.0  # seconds it waits when no runner reaches the GPU pcs, or no pc serves the model
 
 
@@ -440,7 +441,7 @@ class Swarm:
                 wait = 0.1
         if self.knowledge is not None and wait == EMBED_EVERY:  # after the board's: its posts are news for agents
             self.knowledge.keep_vectors_of(model)
-            passages = self.knowledge.unembedded(EMBED_BATCH)
+            passages = self.knowledge.unembedded(KNOWLEDGE_BATCH)
             if passages:
                 vectors = self.pool.embed([text for _, text in passages])
                 if vectors is None:
@@ -448,7 +449,7 @@ class Swarm:
                 self.knowledge.store_vectors(
                     [(chunk, vector) for (chunk, _), vector in zip(passages, vectors, strict=True)], model
                 )
-                if len(passages) == EMBED_BATCH:
+                if len(passages) == KNOWLEDGE_BATCH:
                     wait = 0.1
         return wait
 
@@ -493,6 +494,10 @@ class Swarm:
                     text=str(data.get("text", "")), content=str(data.get("content", "")),
                     filename=str(data.get("filename", "")),
                 )  # fmt: skip
+            if parts == ["prefetch"]:
+                allow("knowledge_add")
+                papers = data.get("arxiv")
+                return {"records": base.prefetch([str(paper) for paper in papers] if isinstance(papers, list) else [])}
             if len(parts) == 3 and parts[0] == "documents" and parts[2] == "summary":
                 allow("knowledge_summarize")
                 topics = data.get("topics")

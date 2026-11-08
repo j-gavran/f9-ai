@@ -493,6 +493,8 @@ function kbMount(chosen) {
   KB.edges = KB.graph.edges.filter((edge) => KB.byId[edge.source] && KB.byId[edge.target])
     .map((edge) => ({...edge, a: KB.byId[edge.source], b: KB.byId[edge.target]}));
   for (const edge of KB.edges) { edge.a.degree += 1; edge.b.degree += 1; }
+  const degrees = KB.nodes.map((node) => node.degree).sort((a, b) => b - a);  // the most connected few get labels
+  KB.labelDegree = Math.max(3, degrees[Math.min(degrees.length - 1, 25)] || 0);
   KB.alpha = old.size ? 0.3 : 1;
   KB.autofit = old.size === 0;  // a first look keeps the graph fitted to its box while it settles; a redraw keeps the view
   KB.selected = chosen;
@@ -533,16 +535,30 @@ function kbFit() {
 function kbTick() {
   const nodes = KB.nodes;
   const edges = KB.edges.filter((edge) => KB.shown[edge.kind]);
-  for (let i = 0; i < nodes.length; i++) {
-    const a = nodes[i];
-    for (let j = i + 1; j < nodes.length; j++) {
-      const b = nodes[j];
-      let dx = a.x - b.x, dy = a.y - b.y;
-      let d2 = dx * dx + dy * dy;
-      if (d2 < 0.01) { dx = Math.random() - 0.5; dy = Math.random() - 0.5; d2 = 0.25; }
-      if (d2 > 640000) continue;
-      const force = 2600 * KB.alpha / d2;
-      a.vx += dx * force; a.vy += dy * force; b.vx -= dx * force; b.vy -= dy * force;
+  const push = (a, b) => {  // b pushes a away
+    let dx = a.x - b.x, dy = a.y - b.y;
+    let d2 = dx * dx + dy * dy;
+    if (d2 < 0.01) { dx = Math.random() - 0.5; dy = Math.random() - 0.5; d2 = 0.25; }
+    if (d2 > 640000) return;
+    const force = 2600 * KB.alpha / d2;
+    a.vx += dx * force; a.vy += dy * force;
+  };
+  if (nodes.length <= 400) {
+    for (const a of nodes) for (const b of nodes) if (a !== b) push(a, b);
+  } else {  // many documents: each pushes only those of its cell and the cells around, a grid's worth of work
+    const cell = 150;
+    const grid = new Map();
+    for (const node of nodes) {
+      const key = `${Math.floor(node.x / cell)},${Math.floor(node.y / cell)}`;
+      if (!grid.has(key)) grid.set(key, []);
+      grid.get(key).push(node);
+    }
+    for (const [key, members] of grid) {
+      const [gx, gy] = key.split(",").map(Number);
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+        const others = grid.get(`${gx + dx},${gy + dy}`);
+        if (others) for (const a of members) for (const b of others) if (a !== b) push(a, b);
+      }
     }
   }
   for (const edge of edges) {
@@ -606,7 +622,7 @@ function kbDraw() {
   const css = getComputedStyle(document.documentElement);
   for (const node of KB.nodes) {
     const topic = node.kind === "topic";
-    const labelled = topic || KB.nodes.length <= 60 || view.k > 1.4 || node === focus || near.has(node.id) || node.id === KB.selected || (KB.lit && KB.lit.has(node.id)) || node.degree > 2;
+    const labelled = topic || KB.nodes.length <= 60 || view.k > 1.4 || node === focus || near.has(node.id) || node.id === KB.selected || (KB.lit && KB.lit.has(node.id)) || node.degree >= KB.labelDegree;
     if (!labelled || dim(node)) continue;
     ctx.fillStyle = css.getPropertyValue(topic ? "--muted" : "--text").trim();
     ctx.font = `${(topic ? 11 : 12) / view.k}px system-ui, sans-serif`;

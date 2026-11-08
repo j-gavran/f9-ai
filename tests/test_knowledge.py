@@ -291,6 +291,33 @@ def test_a_journal_page_brings_its_record_and_its_open_pdf_and_is_the_document_o
     assert knowledge_module.scholarly(knowledge_module.page_info(plain)[2]) == {"title": "A guide"}
 
 
+def test_the_records_of_many_papers_come_in_one_request(kb, web):
+    web.pages[f"{API}?id_list=2401.00001%2C2301.00002&max_results=2"] = feed(
+        ("2401.00001v2", "Charm at the LHC", "x"), ("2301.00002v1", "Bottom quarks", "y")
+    )
+    assert kb.prefetch(["arXiv:2401.00001", "2301.00002", "not-a-paper", "2401.00001"]) == 2
+    web.asked.clear()
+    kb.add("2301.00002", "researcher-1")
+    assert web.asked == [SOURCE.format(id="2301.00002")]  # its source alone: its record came before
+
+
+def test_an_arxiv_paper_and_its_journal_are_one_document(kb, web):
+    doi = "10.1103/physrevd.1.0"  # what the fake arXiv gives its first paper
+    record = {"title": "Charm, in the journal", "author": [{"given": "A.", "family": "Author"}]}
+    web.pages[f"https://doi.org/{doi}"] = Page(
+        f"https://doi.org/{doi}", "application/json", json.dumps(record).encode()
+    )
+    journal = kb.add(f"doi:{doi}", "jang")["id"]
+    kb.summarize(journal, "Charm is measured.", "- It is.", "researcher-1", topics=["charm"])
+    paper = kb.add("2401.00001v2", "researcher-1")  # the same paper, with its TeX: it takes the journal's place
+    assert paper["id"] == "arxiv-2401.00001" and paper["summary"].startswith("# Summary\n\nCharm is measured.")
+    assert paper["topics"] == ["charm"] and paper["added_by"] == "jang"
+    assert [row["id"] for row in kb.documents()] == ["arxiv-2401.00001"]
+    assert any(path.name.startswith(f"{journal}-") for path in kb.trash.iterdir())
+    again = kb.add(f"doi:{doi}", "jang")  # the journal's again: the paper is here, with its TeX
+    assert again["id"] == "arxiv-2401.00001" and [row["id"] for row in kb.documents()] == ["arxiv-2401.00001"]
+
+
 def test_notes_summaries_and_citations_connect_the_documents(kb):
     paper = kb.add("2401.00001v2", "researcher-1")["id"]
     cited = kb.add("2301.00002", "researcher-1")["id"]
@@ -342,8 +369,11 @@ def test_search_finds_by_words_and_by_meaning_and_close_documents_connect(kb):
     edges = {(edge["source"], edge["target"], edge["kind"]) for edge in kb.graph()["edges"]}
     assert (*sorted((paper, other)), "similar") in edges
     assert not any(kind == "similar" and pdf in (source, target) for source, target, kind in edges)
+    assert (other, "similar") in {(link["id"], link["kind"]) for link in kb.links(paper)}  # its own, not the graph's
+    kb.remove(other, "Only for the test.", "researcher-1")
+    assert kb._db.execute("SELECT COUNT(*) FROM similar").fetchone()[0] == 0  # it goes with its document
     kb.keep_vectors_of("another-embedder")  # another model: everything is embedded anew
-    assert len(kb.unembedded(1000)) == len(rows)
+    assert len(kb.unembedded(1000)) == len(rows) - len(owners) + sum(1 for doc in owners.values() if doc != other)
 
 
 def _chunks_of(kb, doc):

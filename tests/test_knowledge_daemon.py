@@ -8,6 +8,7 @@ from test_knowledge import API, FORUM, MAIN, SOURCE, Fake, feed, tar
 
 from f9_swarm.agents.tools import ToolsConfig
 from f9_swarm.cli import daemon as cli_daemon
+from f9_swarm.cli import knowledge as knowledge_cli
 from f9_swarm.cli import main as cli
 from f9_swarm.config import load_config
 from f9_swarm.swarm import knowledge as knowledge_module
@@ -96,6 +97,7 @@ def test_agents_read_it_and_keep_it_only_with_a_skill_that_gives_them_the_tools(
     reader = hub.board.token("worker-1")
     keeper = hub.board.token(researcher)
     assert call(url, reader, "GET", "/api/knowledge/search", q="charm")[0] == 200  # every agent reads
+    assert call(url, reader, "POST", "/api/knowledge/prefetch", {"arxiv": ["2401.00001"]})[0] == 403
     status, error = call(url, reader, "POST", "/api/knowledge/documents", {"source": "2401.00001"})
     assert status == 403 and error["error"] == "worker-1 has no skill that gives knowledge_add, such as research."
     status, found = call(url, keeper, "POST", "/api/knowledge/documents", {"source": "2401.00001"})
@@ -189,3 +191,26 @@ def test_the_knowledge_commands_search_show_add_and_remove(base, capsys, monkeyp
     assert "went to .trash/" in capsys.readouterr().out
     assert cli.main(["knowledge", "show", "arxiv-2401.00001", *options]) == 1
     assert "no document" in capsys.readouterr().err
+
+
+def test_the_import_adds_the_papers_of_a_bibtex_file_and_skips_those_there(base, tmp_path, capsys, monkeypatch, web):
+    daemon, _, _ = base
+    monkeypatch.setattr(cli_daemon, "start_runner", lambda config, config_file: True)
+    options = ["--config", str(daemon.config_file)]
+    assert cli.main(["login", *options]) == 0
+    capsys.readouterr()
+    web.pages[f"{API}?id_list=2401.00001%2C2511.99999&max_results=2"] = feed(("2401.00001v1", "Charm at the LHC", "x"))
+    bib = tmp_path / "papers.bib"
+    bib.write_text(
+        '@article{a, eprint = {2401.00001}, doi = {10.1/a}}\n@article{b, eprint = "2511.99999"}\n'
+        "@article{c, doi = {10.9/x}}\n@misc{d, title = {No source}}\n@article{e, eprint = {2401.00001}}\n"
+    )
+    assert cli.main(["knowledge", "import", str(bib), *options]) == 1  # some could not be added
+    out = capsys.readouterr().out
+    assert out.startswith("3 sources: 0 in the knowledge base already, 3 to add.")
+    assert "[1/3] arxiv-2401.00001: Charm at the LHC" in out and "Added 1 of 3; 2 could not be added." in out
+    assert cli.main(["knowledge", "import", str(bib), *options]) == 1
+    assert capsys.readouterr().out.startswith("3 sources: 1 in the knowledge base already, 2 to add.")
+    assert knowledge_cli.sources_of("# papers\n2401.00001\n\nhttps://example.org/a\n") == [
+        "2401.00001", "https://example.org/a",
+    ]  # fmt: skip

@@ -49,6 +49,12 @@ A document's id says what it is: `arxiv-2401.01234`, `web-root-forum.cern.ch-t-.
 - **A note**: a title and text in Markdown, such as what an agent learned from a page it read; with the page's
   address as its source.
 - **A file** of yours, from the command line: a PDF, a web page, TeX or text.
+- **A list**, with `f9-swarm knowledge import FILE`: every paper of a BibTeX file, by its `eprint` or else its
+  DOI, or of a file of sources, one per line. Those there already are skipped, so an import that stopped goes on
+  where it was; the arXiv records come 100 at a time ahead of the papers, so each paper costs arXiv one request.
+
+An arXiv paper and its journal's page or DOI are one document: the arXiv one, which has the TeX, takes the place
+of the journal's, with its summary, and a journal's added after it gives back the arXiv paper.
 
 Only public addresses are fetched: never the daemon's own machine or the pcs of the group.
 
@@ -102,4 +108,5 @@ and files, and a file's text. A form adds an arXiv paper, a DOI or a web page.
 | `f9-swarm knowledge add --title T --note TEXT` | adds a note |
 | `f9-swarm knowledge add --file F [--title T]` | adds a file of yours |
 | `f9-swarm knowledge remove ID --reason R` | moves a document to the trash |
+| `f9-swarm knowledge import FILE [--again]` | adds every paper of a BibTeX file or a list of sources; `--again` fetches those there already again |
 | `f9-swarm knowledge arxiv QUERY [--max N]` | searches arXiv, such as `abs:"charm Yukawa" AND cat:hep-ex` |

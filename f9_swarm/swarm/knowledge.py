@@ -58,6 +58,7 @@ READ_CHARS = 20_000  # of a file, per read
 SIMILAR = 0.6  # documents this close in meaning are connected in the graph
 NEIGHBOURS = 3  # at most, for each document
 HEAD_CHARS = 2000  # of the head of a document: its title, authors, abstract and summary
+RECORDS = 100  # arXiv records asked for at once, ahead of a list of papers
 TOPICS = 5  # of a document, at most
 MAIN_CHARS = 500  # of text in a page's <main>, from which that alone is its text, without the menus around it
 # Words too common to find anything by: a search by words leaves them out, unless it has no others.
@@ -104,6 +105,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS chunks USING fts5(doc UNINDEXED, part UNINDEX
     tokenize='porter unicode61');
 CREATE TABLE IF NOT EXISTS pending (chunk INTEGER PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS refs (doc TEXT NOT NULL, ref TEXT NOT NULL, kind TEXT NOT NULL, PRIMARY KEY (doc, ref, kind));
+CREATE TABLE IF NOT EXISTS similar (a TEXT NOT NULL, b TEXT NOT NULL, score REAL NOT NULL, PRIMARY KEY (a, b));
 """
 
 
@@ -512,6 +514,7 @@ class Knowledge:
         self._arxiv_lock = threading.Lock()
         self._arxiv_next = 0.0
         self._graph: tuple[int, dict[str, Any]] | None = None
+        self._records: dict[str, dict[str, Any]] = {}  # arXiv records asked for ahead, by id
         self.version = 0
         self._db = sqlite3.connect(index, check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
@@ -573,7 +576,10 @@ class Knowledge:
 
     def _arxiv(self, paper: str, version: str) -> tuple[dict[str, Any], dict[str, bytes]]:
         """Return the meta and the files of arXiv paper `paper`: its TeX source, or its PDF when it has none."""
-        entries = arxiv_entries(self._arxiv_get(f"{ARXIV_API}?id_list={quote(paper + version)}").body)
+        known = self._records.pop(paper, None) if not version else None
+        entries = (
+            [known] if known else arxiv_entries(self._arxiv_get(f"{ARXIV_API}?id_list={quote(paper + version)}").body)
+        )
         if not entries:
             raise KnowledgeError(f"arXiv has no paper {paper}.")
         meta = {**entries[0], "kind": "arxiv", "id": f"arxiv-{paper.replace('/', '_')}", "arxiv": paper}
@@ -583,6 +589,24 @@ class Knowledge:
         if not files:
             raise KnowledgeError(f"arXiv:{paper} has neither a TeX source nor a PDF.")
         return meta, files
+
+    def prefetch(self, papers: list[str]) -> int:
+        """Ask arXiv for the records of `papers`, by their ids, RECORDS at a time, for the adds that follow: one
+        request for many, rather than one for each. Return how many records came.
+        """
+        wanted = []
+        for paper in papers:
+            parsed = arxiv_id(str(paper))
+            if parsed is not None and parsed[0] not in self._records and parsed[0] not in wanted:
+                wanted.append(parsed[0])
+        came = 0
+        for start in range(0, len(wanted), RECORDS):
+            batch = wanted[start : start + RECORDS]
+            url = f"{ARXIV_API}?id_list={quote(','.join(batch))}&max_results={len(batch)}"
+            for entry in arxiv_entries(self._arxiv_get(url).body):
+                self._records[entry["id"]] = entry
+                came += 1
+        return came
 
     def _arxiv_get(self, url: str) -> Page:
         """Return what arXiv gives at `url`: one request at a time, ARXIV_GAP seconds apart, as its terms ask."""
@@ -736,12 +760,17 @@ class Knowledge:
             raise
         with self._lock:
             folder = self.documents_dir / doc
-            old = self._meta(doc)
+            twin = self._twin(doc, str(meta.get("doi") or ""), meta.get("kind") == "arxiv")
+            if twin is not None and meta.get("kind") != "arxiv":
+                shutil.rmtree(fresh, ignore_errors=True)  # the paper is here already, with its TeX
+                return self.get(twin)
+            old = self._meta(doc) or (self._meta(twin) if twin is not None else None)
             if not meta.get("title"):
                 meta["title"] = title or Path(str(meta.get("source") or doc)).name
             _write(fresh / "text.md", readable[:TEXT_CHARS])
-            if old is not None and (folder / "summary.md").is_file():
-                shutil.copy2(folder / "summary.md", fresh / "summary.md")
+            kept = folder if (folder / "summary.md").is_file() else self.documents_dir / str(twin)
+            if old is not None and (kept / "summary.md").is_file():
+                shutil.copy2(kept / "summary.md", fresh / "summary.md")
             now = time.time()
             meta = {
                 **{
@@ -763,10 +792,27 @@ class Knowledge:
                 os.replace(folder, gone)
                 shutil.rmtree(gone, ignore_errors=True)
             os.replace(fresh, folder)
-            self._log("update" if old is not None else "add", doc, who, forum)
+            self._log("update" if old is not None and twin is None else "add", doc, who, forum)
+            if twin is not None:  # its journal's document, which the arXiv paper with its TeX replaces
+                os.replace(self.documents_dir / twin, self.trash / f"{twin}-{time.strftime('%Y%m%d-%H%M%S')}")
+                self._log("remove", twin, who, forum, f"The same paper as {doc}, which has its TeX.")
+                self._drop(twin)
             self._index(doc)
             self._write_index()
             return self.get(doc)
+
+    def _twin(self, doc: str, doi: str, arxiv: bool) -> str | None:
+        """Return the other document of the same paper as document `doc`, by DOI `doi`: of an arXiv paper, its
+        journal's; of a journal's, the arXiv paper. Two arXiv papers are two papers, whatever their DOIs.
+        """
+        if not doi:
+            return None
+        other = "kind != 'arxiv'" if arxiv else "kind = 'arxiv'"
+        row = self._db.execute(
+            f"SELECT id FROM documents WHERE doi = ? AND id != ? AND {other}",  # noqa: S608  one of two fixed texts
+            (doi.lower(), doc),
+        ).fetchone()
+        return str(row[0]) if row is not None else None
 
     def _text_of(self, folder: Path, meta: dict[str, Any], files: dict[str, bytes]) -> tuple[str, str]:
         """Return the title found in the files of a document in `folder`, and its readable text: its TeX, the text
@@ -900,7 +946,7 @@ class Knowledge:
         """Return every document, the latest added first: what lists show of it."""
         with self._lock:
             rows = self._db.execute(
-                "SELECT id, kind, title, authors, year, url, added, added_by, line, summarized, topics FROM documents "
+                "SELECT id, kind, title, authors, year, url, doi, added, added_by, line, summarized, topics FROM documents "
                 "ORDER BY added DESC"
             ).fetchall()
         return [
@@ -988,12 +1034,15 @@ class Knowledge:
         """Drop document `doc` from the index: its passages and their vectors, what it cites, and itself."""
         with self._lock:
             ids = [row[0] for row in self._db.execute("SELECT rowid FROM chunks WHERE doc = ?", (doc,))]
+            vectors = self._has_vectors()
             for chunk in ids:
                 self._db.execute("DELETE FROM pending WHERE chunk = ?", (chunk,))
-                if self._has_vectors():
+                if vectors:
                     self._db.execute("DELETE FROM vec_chunks WHERE rowid = ?", (chunk,))
+                    self._db.execute("DELETE FROM vec_heads WHERE rowid = ?", (chunk,))
             self._db.execute("DELETE FROM chunks WHERE doc = ?", (doc,))
             self._db.execute("DELETE FROM refs WHERE doc = ?", (doc,))
+            self._db.execute("DELETE FROM similar WHERE a = ? OR b = ?", (doc, doc))
             if not keep_document:
                 self._db.execute("DELETE FROM documents WHERE id = ?", (doc,))
             self.version += 1
@@ -1052,17 +1101,45 @@ class Knowledge:
                 self._reset_vectors()
                 self._db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('vector_model', ?)", (model,))
                 self._db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('vector_dims', ?)", (str(dims),))
-            self._db.execute(
-                f"CREATE VIRTUAL TABLE IF NOT EXISTS vec_chunks USING vec0(embedding FLOAT[{dims}] "
-                "distance_metric=cosine)"
-            )
+            for table in (
+                "vec_chunks",
+                "vec_heads",
+            ):  # every passage; and the heads, for the documents close in meaning
+                self._db.execute(
+                    f"CREATE VIRTUAL TABLE IF NOT EXISTS {table} USING vec0(embedding FLOAT[{dims}] distance_metric=cosine)"
+                )
+            heads = []
             for chunk, vector in rows:
-                if self._db.execute("SELECT 1 FROM chunks WHERE rowid = ?", (chunk,)).fetchone() is None:
+                found = self._db.execute("SELECT doc, part FROM chunks WHERE rowid = ?", (chunk,)).fetchone()
+                if found is None:
                     continue  # its document went while it was embedded
                 self._db.execute("DELETE FROM vec_chunks WHERE rowid = ?", (chunk,))
                 self._db.execute("INSERT INTO vec_chunks (rowid, embedding) VALUES (?, ?)", (chunk, vector))
+                if found["part"] == "head":
+                    self._db.execute("DELETE FROM vec_heads WHERE rowid = ?", (chunk,))
+                    self._db.execute("INSERT INTO vec_heads (rowid, embedding) VALUES (?, ?)", (chunk, vector))
+                    heads.append((str(found["doc"]), vector))
                 self._db.execute("DELETE FROM pending WHERE chunk = ?", (chunk,))
+            for doc, vector in heads:
+                self._near(doc, vector)
             self.version += 1
+
+    def _near(self, doc: str, vector: bytes) -> None:
+        """Keep the documents close in meaning to document `doc`, whose head has `vector`: at most NEIGHBOURS,
+        at least SIMILAR close, each pair once.
+        """
+        near = self._db.execute(
+            "SELECT h.rowid, h.distance, c.doc FROM vec_heads h JOIN chunks c ON c.rowid = h.rowid "
+            "WHERE h.embedding MATCH ? AND k = ?",
+            (vector, NEIGHBOURS + 1),
+        ).fetchall()
+        for row in near:
+            similarity = 1.0 - float(row["distance"])
+            if row["doc"] != doc and similarity >= SIMILAR:
+                a, b = sorted((doc, str(row["doc"])))
+                self._db.execute(
+                    "INSERT OR REPLACE INTO similar (a, b, score) VALUES (?, ?, ?)", (a, b, round(similarity, 3))
+                )
 
     def keep_vectors_of(self, model: str) -> None:
         """Drop the vectors of another embedding model than `model`: every passage is embedded anew with it."""
@@ -1075,6 +1152,8 @@ class Knowledge:
 
     def _reset_vectors(self) -> None:
         self._db.execute("DROP TABLE IF EXISTS vec_chunks")
+        self._db.execute("DROP TABLE IF EXISTS vec_heads")
+        self._db.execute("DELETE FROM similar")
         self._db.execute("DELETE FROM meta WHERE key IN ('vector_model', 'vector_dims')")
         self._db.execute("INSERT OR IGNORE INTO pending (chunk) SELECT rowid FROM chunks")
         self.version += 1
@@ -1171,68 +1250,66 @@ class Knowledge:
             entry["abstract"] = entry["abstract"][:600]
         return entries
 
+    def _keys(self, rows: list[sqlite3.Row]) -> dict[str, str]:
+        """Return the documents of `rows` by the keys that a citation of them has: doc:, arxiv:, doi: and url:."""
+        keys: dict[str, str] = {}
+        for row in rows:
+            keys[f"doc:{row['id']}"] = row["id"]
+            if row["kind"] == "arxiv":
+                keys[f"arxiv:{row['id'].removeprefix('arxiv-').replace('_', '/')}"] = row["id"]
+            if row["doi"]:
+                keys[f"doi:{row['doi']}"] = row["id"]
+            for address in (row["url"], row["source"]):
+                if address.startswith(("http://", "https://")):
+                    keys[f"url:{address}"] = row["id"]
+        return keys
+
     def links(self, doc: str) -> list[dict[str, str]]:
         """Return the documents that document `doc` connects to, each with how: what it cites and names, what cites
-        and names it (cited by, named by), and what is close to it in meaning (similar).
+        and names it (cited by, named by), and what is close to it in meaning (similar). From its own rows, not the
+        whole graph.
         """
-        graph = self.graph()
-        titles = {node["id"]: node["title"] for node in graph["nodes"]}
-        found = []
-        for edge in graph["edges"]:
-            if edge["kind"] == "topic" or doc not in (edge["source"], edge["target"]):
-                continue
-            outgoing = edge["source"] == doc
-            other = edge["target"] if outgoing else edge["source"]
-            kind = (
-                edge["kind"] if outgoing else {"cites": "cited by", "links": "named by"}.get(edge["kind"], edge["kind"])
-            )
-            found.append({"id": other, "title": titles.get(other, other), "kind": kind})
-        return found
+        with self._lock:
+            rows = self._db.execute("SELECT id, kind, title, doi, url, source FROM documents").fetchall()
+            titles = {row["id"]: row["title"] for row in rows}
+            keys = self._keys(rows)
+            mine = [key for key, owner in keys.items() if owner == doc]
+            found: dict[tuple[str, str], None] = {}
+            for row in self._db.execute("SELECT ref, kind FROM refs WHERE doc = ?", (doc,)):
+                target = keys.get(row["ref"])
+                if target is not None and target != doc:
+                    found[(target, row["kind"])] = None
+            for row in self._db.execute(
+                f"SELECT doc, kind FROM refs WHERE ref IN ({','.join('?' * len(mine))})",  # noqa: S608  marks only
+                mine,
+            ):
+                if row["doc"] != doc:
+                    found[(row["doc"], {"cites": "cited by", "links": "named by"}[row["kind"]])] = None
+            for row in self._db.execute("SELECT a, b FROM similar WHERE a = ? OR b = ?", (doc, doc)):
+                found[(row["b"] if row["a"] == doc else row["a"], "similar")] = None
+        return [{"id": other, "title": titles.get(other, other), "kind": kind} for other, kind in found]
 
     def graph(self) -> dict[str, Any]:
         """Return the documents as a graph: a node for each, and for each topic, and edges of what cites what
-        (cites), what a summary names (links), what is close in meaning (similar), and of the topics (topic).
+        (cites), what a summary names (links), what is close in meaning (similar, each document's NEIGHBOURS
+        closest), and of the topics (topic).
         """
         with self._lock:
             if self._graph is not None and self._graph[0] == self.version:
                 return self._graph[1]
             rows = self._db.execute("SELECT * FROM documents").fetchall()
-            keys: dict[str, str] = {}
-            for row in rows:
-                keys[f"doc:{row['id']}"] = row["id"]
-                if row["kind"] == "arxiv":
-                    keys[f"arxiv:{row['id'].removeprefix('arxiv-').replace('_', '/')}"] = row["id"]
-                if row["doi"]:
-                    keys[f"doi:{row['doi']}"] = row["id"]
-                for address in (row["url"], row["source"]):
-                    if address.startswith(("http://", "https://")):
-                        keys[f"url:{address}"] = row["id"]
+            keys = self._keys(rows)
             edges: dict[tuple[str, str, str], float] = {}
             for ref in self._db.execute("SELECT doc, ref, kind FROM refs"):
                 target = keys.get(ref["ref"])
                 if target is not None and target != ref["doc"]:
                     edges[(ref["doc"], target, ref["kind"])] = 1.0
-            if self._has_vectors():
-                heads = {row["head"]: row["id"] for row in rows if row["head"] is not None}
-                for head, doc in heads.items():
-                    vector = self._db.execute("SELECT embedding FROM vec_chunks WHERE rowid = ?", (head,)).fetchone()
-                    if vector is None:
-                        continue
-                    near = self._db.execute(
-                        "SELECT rowid, distance FROM vec_chunks WHERE embedding MATCH ? AND k = ?",
-                        (vector[0], NEIGHBOURS * 8 + 1),
-                    ).fetchall()
-                    taken = 0
-                    for row in near:
-                        other = heads.get(row["rowid"])
-                        similarity = 1.0 - float(row["distance"])
-                        if other is None or other == doc or similarity < SIMILAR:
-                            continue
-                        pair = tuple(sorted((doc, other)))
-                        edges[(pair[0], pair[1], "similar")] = round(similarity, 3)
-                        taken += 1
-                        if taken >= NEIGHBOURS:
-                            break
+            taken: dict[str, int] = {}
+            for row in self._db.execute("SELECT a, b, score FROM similar ORDER BY score DESC"):
+                if taken.get(row["a"], 0) < NEIGHBOURS or taken.get(row["b"], 0) < NEIGHBOURS:
+                    edges[(row["a"], row["b"], "similar")] = float(row["score"])
+                    taken[row["a"]] = taken.get(row["a"], 0) + 1
+                    taken[row["b"]] = taken.get(row["b"], 0) + 1
             nodes = []
             topics: dict[str, int] = {}
             for row in rows:
