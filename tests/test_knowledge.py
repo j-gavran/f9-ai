@@ -147,7 +147,7 @@ def test_the_unsafe_members_of_a_source_stay_out():
 def test_a_source_of_one_gzipped_file_and_a_paper_with_a_pdf_alone(kb):
     one = kb.add("2301.00002", "researcher-1")
     assert [entry["path"] for entry in one["files"]] == ["meta.json", "source/main.tex", "text.md"]
-    pdf = kb.add("https://arxiv.org/abs/2402.00003", "researcher-1")
+    pdf = kb.add("arxiv.org/abs/2402.00003", "researcher-1")  # a link without its scheme too
     assert [entry["path"] for entry in pdf["files"]] == ["meta.json", "paper.pdf", "text.md"]
     assert "The PDF text: jets and their energy." in (kb.documents_dir / "arxiv-2402.00003" / "text.md").read_text()
 
@@ -160,7 +160,7 @@ def test_a_web_page_such_as_a_forum_thread_keeps_its_readable_text_and_comes_aga
     assert "Drawing a branch of a large TTree takes minutes." in text and "SetCacheSize" in text  # in <noscript>
     assert "var x" not in text and "Categories" not in text and "Powered by" not in text
     kb.summarize(found["id"], "Use a cache.", "- SetCacheSize helps.", "researcher-1", topics=["root"])
-    again = kb.add(url, "worker-3")
+    again = kb.add(url.removeprefix("https://"), "worker-3")  # an address without its scheme too
     assert again["id"] == found["id"] and again["added_by"] == "worker-2"  # fetched again, the same document
     assert again["summary"].startswith("# Summary\n\nUse a cache.") and again["topics"] == ["root"]  # kept
     assert [json.loads(line)["action"] for line in (kb.folder / "log.jsonl").read_text().splitlines()] == [

@@ -55,9 +55,11 @@ ID = re.compile(r"^[a-z0-9][a-z0-9._-]{1,150}$")
 NEW_ARXIV = re.compile(r"^(?:arxiv:\s*)?(\d{4}\.\d{4,5})(v\d+)?$", re.IGNORECASE)
 OLD_ARXIV = re.compile(r"^(?:arxiv:\s*)?([a-z][a-z.-]*/\d{7})(v\d+)?$", re.IGNORECASE)
 ARXIV_LINK = re.compile(
-    r"^https?://(?:www\.|export\.)?arxiv\.org/(?:abs|pdf|e-print|html)/([^?#\s]+?)(?:\.pdf)?/?(?:[?#].*)?$",
+    r"^(?:https?://)?(?:www\.|export\.)?arxiv\.org/(?:abs|pdf|e-print|html)/([^?#\s]+?)(?:\.pdf)?/?(?:[?#].*)?$",
     re.IGNORECASE,
 )
+# A web address written without its scheme, such as link.springer.com/article/...: a host with a dot, then a path.
+BARE_ADDRESS = re.compile(r"^(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?/\S*$", re.IGNORECASE)
 DOI = re.compile(r"^(?:doi:\s*|https?://(?:dx\.)?doi\.org/)?(10\.\d{4,9}/\S+)$", re.IGNORECASE)
 ARXIV_DOI = re.compile(r"^10\.48550/arxiv\.(.+)$", re.IGNORECASE)
 # What a text cites: arXiv papers in their usual spellings, DOIs, links, and [[id]], the link of a note to a document.
@@ -414,6 +416,8 @@ class Knowledge:
         file in base64 named `filename`, such as a PDF a person has.
         """
         source = " ".join(source.split())
+        if BARE_ADDRESS.match(source) and arxiv_id(source) is None:
+            source = f"https://{source}"
         if content:
             found = self._file(filename or source or "file", base64.b64decode(content, validate=False), title)
         elif text.strip():
