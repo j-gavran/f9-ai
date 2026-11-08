@@ -76,6 +76,12 @@ aside .card h3 { margin: 0 0 8px; font-size: 13px; }
 .meter { height: 8px; background: var(--faint); border-radius: 999px; overflow: hidden; margin: 4px 0 2px; }
 .meter div { height: 100%; background: linear-gradient(90deg, #3d8bfd, #43e0ff); }
 .meter.hot div { background: linear-gradient(90deg, var(--orange), var(--bad)); }
+.busy { display: inline-flex; align-items: center; gap: 6px; flex: none; width: 150px; }
+.busy .meter { flex: 1; margin: 0; }
+.busy .meter span { display: block; height: 100%; background: linear-gradient(90deg, #3d8bfd, #43e0ff); }
+.busy .meter.hot span { background: linear-gradient(90deg, var(--orange), var(--bad)); }
+.busy-share { color: var(--muted); font-size: 12px; min-width: 36px; text-align: right; }
+@media (max-width: 600px) { .busy { width: 90px; } details.task .side { display: none; } }
 .agent { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 3px 0; border-bottom: 1px dashed var(--line); }
 .agent > .pill, .side-link > .pill { flex: none; }
 .pill.small { font-size: 11px; padding: 0 7px; }
