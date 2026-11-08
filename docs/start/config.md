@@ -27,6 +27,7 @@ How model servers run on the GPU pcs, shared by every local model. A host can ov
 | `others_max_mib` | `500` | memory other users' jobs may take on a GPU, all together, with a server still starting and running next to them; a job whose memory the driver does not report counts as more |
 | `python` | `python3` | runs the supervisor on the pc, standard library only |
 | `remote_dir` | `/tmp/f9-swarm-{user}` | the supervisor script, state and server logs on each pc |
+| `cache_ram_mib` | none | the RAM, in MiB, of each llama.cpp server's prompt caches, instead of the `--cache-ram` of the models' args; 0 turns them off, such as on a pc whose owner needs its RAM: set it for that pc under [`hosts`](#hosts). None keeps the models' own |
 
 ## `ssh`
 

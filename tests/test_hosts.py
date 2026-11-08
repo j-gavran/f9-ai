@@ -21,6 +21,7 @@ from f9_swarm.compute.hosts import (
     Host,
     HostState,
     LocalModel,
+    ServerConfig,
     ServerState,
     SlotState,
 )
@@ -180,6 +181,24 @@ def test_a_server_of_its_own_kind_starts_its_program_and_needs_the_pcs_ram():
     assert engine[0]["swarm"] is True  # its engine on the GPU is a server of the swarm, not someone else's job
     with pytest.raises(ValueError, match="ram_mib must not be negative"):
         LocalModel(name="x", family="f", file="/x", port=1, hosts=[], args=[], ram_mib=-1)
+
+
+def test_a_pc_may_set_the_ram_of_the_prompt_caches_of_its_servers():
+    model = LocalModel(
+        name="m", family="f", file="/m.gguf", port=8080, hosts=["a"],
+        args=["--model", "{model}", "--port", "{port}", "--cache-ram", "16384", "-c", "4096"],
+    )  # fmt: skip
+    assert model.command("/opt/llama-server")[5:7] == ["--cache-ram", "16384"]  # the model's own
+    assert model.command("/opt/llama-server", 0)[5:7] == ["--cache-ram", "0"]  # the pc's, in its place
+    bare = LocalModel(name="b", family="f", file="/b.gguf", port=8081, hosts=["a"], args=["--port", "{port}"])
+    assert bare.command("/opt/llama-server", 2048)[-2:] == ["--cache-ram", "2048"]  # added where the model sets none
+    maya = LocalModel(
+        name="maya", family="glm", file="/ceph/maya.gguf", port=8090, hosts=["a"], args=["{port}"], vram_mib=0,
+        binary="/ceph/maya-serve.sh",
+    )  # fmt: skip
+    assert maya.command("/opt/llama-server", 0) == ["/ceph/maya-serve.sh", "8090"]  # not for a program of its own
+    with pytest.raises(ValueError, match="cache_ram_mib must be 0"):
+        ServerConfig(binary="/opt/llama-server", cache_ram_mib=-1)
 
 
 def test_a_port_serving_another_model_is_not_usable():

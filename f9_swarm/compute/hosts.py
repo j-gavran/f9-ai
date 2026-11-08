@@ -69,6 +69,9 @@ class ServerConfig:
     others_max_mib: int = 500  # GPU memory the jobs of others may take, all together, with a server next to them
     python: str = "python3"
     remote_dir: str = "/tmp/f9-swarm-{user}"  # noqa: S108  `start` checks that the directory is ours
+    # MiB of RAM for the prompt caches of each llama.cpp server, instead of the --cache-ram of the models' args; 0
+    # turns them off, on a pc whose owner needs its RAM. None keeps the models' own.
+    cache_ram_mib: int | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.env, dict):
@@ -85,6 +88,12 @@ class ServerConfig:
             raise ValueError(f"server.others_max_mib must not be negative, got {self.others_max_mib}.")
         self.python = str(self.python)
         self.remote_dir = str(self.remote_dir)
+        if self.cache_ram_mib is not None:
+            self.cache_ram_mib = int(self.cache_ram_mib)
+            if self.cache_ram_mib < 0:
+                raise ValueError(
+                    f"server.cache_ram_mib must be 0, which turns the caches off, or more, not {self.cache_ram_mib}."
+                )
         for name in ("idle_timeout", "startup_timeout", "poll_interval"):
             if getattr(self, name) <= 0:
                 raise ValueError(f"server.{name} must be positive, got {getattr(self, name)}.")
@@ -185,15 +194,22 @@ class LocalModel:
             kwargs[str(key)] = value
         return kwargs
 
-    def command(self, binary: str) -> list[str]:
+    def command(self, binary: str, cache_ram_mib: int | None = None) -> list[str]:
         """Return the server command line: its own binary, else `binary`, with `{model}`, `{port}` and `{name}` filled
-        in.
+        in; with `cache_ram_mib` of prompt caches in RAM instead of its own --cache-ram, when given, for llama.cpp's
+        server, not a program of its own kind.
         """
         command = [self.binary or binary]
         for arg in self.args:
             # str.replace, not str.format: arguments may contain JSON braces.
             arg = arg.replace("{model}", self.file).replace("{port}", str(self.port))
             command.append(arg.replace("{name}", self.name))
+        if cache_ram_mib is not None and not self.binary:
+            flags = [index for index, arg in enumerate(command) if arg in ("--cache-ram", "-cram")]
+            if flags and flags[-1] + 1 < len(command):
+                command[flags[-1] + 1] = str(cache_ram_mib)
+            else:
+                command += ["--cache-ram", str(cache_ram_mib)]
         return command
 
 
@@ -609,7 +625,7 @@ class Server:
         return {
             "name": self.name,
             "port": self.model.port,
-            "command": self.model.command(config.binary),
+            "command": self.model.command(config.binary, config.cache_ram_mib),
             "env": config.env,
             "idle_timeout": min(config.idle_timeout, YIELD_IDLE) if self.yields() else config.idle_timeout,
             "poll_interval": config.poll_interval,

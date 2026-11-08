@@ -74,10 +74,11 @@ Measured on the GPUs of the pcs, RTX 4090s unless noted, with 400-token answers.
   with "Context size has been exceeded" and dropped both caches: in one swarm, 13 tasks lost their agent that
   way. With fixed slots an agent hands its work off at 85% of its own slot instead; in the swarms so far, 7% of
   the tasks of qwen3.8-27b grew past 80k.
-- Every server keeps up to 16 GiB of prompt caches in RAM (`--cache-ram 16384`): when an agent's turn
-  comes after another agent's, and its slot served the other one, its transcript comes back from RAM instead
-  of being read again. With one slot and the default, 8 GiB, a swarm with more agents than slots read a third
-  of its prompts again.
+- Every server keeps up to 16 GiB of prompt caches in RAM (`--cache-ram 16384`): when an agent's turn comes after
+  another agent's, and its slot served the other one, its transcript comes back from RAM instead of being read
+  again. With one slot and the default, 8 GiB, a swarm with more agents than slots read a third of its prompts
+  again. On pc17, whose owner needs its RAM, the caches are off (`server.cache_ram_mib: 0` for that pc): a server
+  there takes about 16 GB less, and reads a transcript again when its slot served another agent.
 - Every chat model returns parsed tool calls and its reasoning.
 - Loading a model takes 6 to 40 s when the pc has the file in its page cache, and 3 to more than 5
   minutes when it reads it cold from ceph, longer on a busy pc.
