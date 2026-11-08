@@ -387,7 +387,8 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
     skills = []
     for name in agent["skills"]:
         skills.append(config.skills[name])
-    scratch = scratch_of(directory, task_id)
+    # The runner of a shared swarm gives the task a scratch directory on its own disk: what TMPDIR names.
+    scratch = Path(os.environ.get("TMPDIR") or scratch_of(directory, task_id))
     budget = task.get("budget")  # what the hub enforces; a hub before it said so leaves the role's
     prompt = system_prompt(workdir, spec.mode, preamble(agent, spec, skills, digest, scratch, budget), FINISHING)
     store = RunStore(directory / "runs")
@@ -452,8 +453,8 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
             fields = {"outcome": "answered" if finished else "unknown", "title": title, "body": body}
         elif task["kind"] in ("work", "rollup", "revise"):
             outcome = "done" if finished else "failed"
-            if not finished and task["kind"] != "revise" and task["attempts"] < config.swarm.attempts:
-                outcome = "blocked"  # the task opens again, and the next attempt goes on from its branch
+            if not finished and task["kind"] != "revise":
+                outcome = "blocked"  # the task opens again, and the next run goes on from its branch, up to max_runs
             fields = {"outcome": outcome, "title": title, "body": body, "stopped": not finished}
         else:
             fields = {"outcome": "done", "title": TITLES[task["kind"]], "body": body}

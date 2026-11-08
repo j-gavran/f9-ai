@@ -6,11 +6,12 @@ Plain code, no model: assignment by priority, budgets, loops and stalls are all 
 
 import json
 import re
-import shutil
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from f9_swarm.agents.agent import WRAP_UP
 from f9_swarm.agents.claude import EFFORTS, ClaudeModel
 from f9_swarm.cern.gateway import CernModel, ready
 from f9_swarm.compute.hosts import LOCAL_EFFORTS, LocalModel
@@ -20,7 +21,7 @@ from f9_swarm.swarm.checks import endorsed as endorsed_post
 from f9_swarm.swarm.checks import facts, hold
 from f9_swarm.swarm.closures import table
 from f9_swarm.swarm.executor import Executor, LocalExecutor, task_key, task_of_key
-from f9_swarm.swarm.lifecycle import scratch_of
+from f9_swarm.swarm.lifecycle import GONE, discard, scratch_of
 from f9_swarm.swarm.powers import Actor, Forbidden
 from f9_swarm.swarm.reputation import Reputation
 from f9_swarm.swarm.roles import NAME, RESERVED, CrewAgent, CrewFile, CrewModel, Role, slots, spec_of
@@ -437,7 +438,10 @@ class Crew:
                 where = "CERN AI Gateway, free" + (f", unusable now: {why}" if why else "")
                 efforts = ", ".join(model.efforts)
             else:
-                where = f"local, {self.capacity(model)} slot(s) now"
+                gpus = sorted(self.free_gpus([model]))
+                where = f"local, {self.slots_up(model)} slot(s) running now" + (
+                    f"; it may start on the free GPU of {', '.join(gpus)}, which another model may take first"
+                    if gpus else "")  # fmt: skip
                 efforts = "low, medium or high"
             if offer.effort:
                 effort = f"effort {offer.effort}"
@@ -470,9 +474,11 @@ class Crew:
         return "\n".join(lines)
 
     def recover(self) -> None:
-        """Reopen the tasks a previous hub left working, since their processes are gone."""
+        """Reopen the tasks a previous hub left working, since their processes are gone: no fault of theirs, so the
+        run does not count as a failed one.
+        """
         for task in self.board.tasks("working"):
-            self._release(task, "the hub restarted")
+            self._release(task, "the hub restarted", failed=False)
 
     # Assignment.
 
@@ -501,6 +507,36 @@ class Crew:
                 elif server["usable"]:
                     total += per_server
         return total
+
+    def slots_up(self, model: LocalModel) -> int:
+        """Return the slots of the servers of `model` that run now, from the last probe; none before it."""
+        total = 0
+        for host in self.hosts_report:
+            for server in host["servers"]:
+                if server["name"] == model.name and server["healthy"] and not host["error"]:
+                    total += server["capacity"]
+        return total
+
+    def free_gpus(self, models: list[LocalModel]) -> dict[str, list[str]]:
+        """Return the pcs whose GPU could start one of `models` now, each with the names of those it could start,
+        from the last probe, or before it the config: the GPU runs one of them, so a pc counts once, not once for
+        each model.
+        """
+        found: dict[str, list[str]] = {}
+        if not self.hosts_report:
+            for model in models:
+                for name in model.hosts:
+                    if name not in self.settings.skip_hosts:
+                        found.setdefault(name, []).append(model.name)
+            return found
+        names = {model.name for model in models}
+        for host in self.hosts_report:
+            if host["error"]:
+                continue
+            for server in host["servers"]:
+                if server["name"] in names and server["usable"] and not server["healthy"]:
+                    found.setdefault(host["name"], []).append(server["name"])
+        return found
 
     def running(self, model: str) -> int:
         """Return how many tasks run on `model` now."""
@@ -567,9 +603,11 @@ class Crew:
                 found.append(actor)
         return found
 
-    def pick(self, role: str, family: str | None, busy: set[str], kind: str) -> tuple[str, str] | None:
+    def pick(
+        self, role: str, family: str | None, busy: set[str], kind: str, unpaid: bool = False
+    ) -> tuple[str, str] | None:
         """Return the agent of `role` idle the longest whose model can take a task of `kind` now, and that model;
-        none of `busy`, such as the agent whose work a review is about.
+        none of `busy`, such as the agent whose work a review is about, and if `unpaid`, none on a Claude model.
 
         Every agent of the crew works, whatever its model: a local one needs a free slot, a Claude one none. A
         task about the work of a model of `family`, such as a review, goes to an agent of another family when one
@@ -583,6 +621,8 @@ class Crew:
 
         free = []
         for actor in sorted(self.idle(role), key=rank):
+            if unpaid and self.costs(actor["model"]):
+                continue
             if actor["name"] not in busy and self.free(actor["model"], kind):
                 free.append(actor)
         for actor in free:
@@ -604,20 +644,34 @@ class Crew:
         )
         return str(best["name"]), str(best["model"])
 
-    def fallback(self, task: dict[str, Any], role: str) -> str | None:
-        """Return the role an open task for `role`, a specialist or a role the Admin made, falls back to: the role
-        of the config it is like, once the task waited `fallback_minutes` with none of its own agents free. None
-        for a role of the config, or before then.
+    def costs(self, model: str) -> bool:
+        """Return whether agents on `model` cost money: a Claude model."""
+        return isinstance(self.config.models.get(model), ClaudeModel)
+
+    def fallbacks(self, role: str) -> list[str]:
+        """Return the roles that a task for `role` falls back to, once it waited `fallback_minutes` with none of its
+        own agents free: for a specialist, or a role the Admin made, the role of the config it is like; for a role
+        of the config, the specialists and made roles like it, whose agents know as much and more. None with
+        `fallback_minutes` 0.
         """
-        if not self.settings.fallback_minutes or role in self.config.roles:
-            return None
+        if not self.settings.fallback_minutes:
+            return []
+        made = self.made_roles()
         if role in self.config.specialists:
             like = self.config.specialists[role].like
-        else:
-            like = self.made_roles().get(role, ("", ""))[0]
-        if not like or like == role or time.time() - task["updated"] < self.settings.fallback_minutes * 60:
-            return None
-        return like
+            return [like] if like and like != role else []
+        if role in made:
+            like = made[role][0]
+            return [like] if like and like != role else []
+        if role not in self.config.roles:
+            return []
+        found = [name for name, specialist in self.config.specialists.items() if specialist.like == role]
+        return found + [name for name, (like, _) in made.items() if like == role and name not in found]
+
+    def waited(self, task: dict[str, Any]) -> bool:
+        """Return whether open task `task` waited `fallback_minutes`, so that a role like its own may take it."""
+        minutes = self.settings.fallback_minutes
+        return bool(minutes) and time.time() - task["updated"] >= minutes * 60
 
     def preempt(self, role: str, busy: set[str], ended: set[int]) -> None:
         """End a round on the board that keeps a ready task of `role` waiting: the round of an agent of the role,
@@ -1030,7 +1084,7 @@ class Crew:
 
     def unoccupied(self) -> list[dict[str, Any]]:
         """Return the idle agents that do work and have nothing to take: their model could start a task now, and
-        no ready open task of their role waits for them.
+        no ready open task waits for them, of their role or of one that falls back to theirs.
         """
         ready: dict[str, int] = {}
         for task in self.board.tasks("open"):
@@ -1044,11 +1098,35 @@ class Crew:
                 continue
             if actor["status"] != "active" or not self.free(actor["model"], "work"):
                 continue
-            if ready.get(actor["role"], 0):
-                ready[actor["role"]] -= 1  # it takes one at the next round
-                continue
             found.append(actor)
-        return found
+        names = {actor["name"] for actor in found}
+        taking = self.share(ready, lambda actor: actor["name"] in names)[1]  # they take one at a next round
+        return [actor for actor in found if actor["name"] not in taking]
+
+    def share(self, ready: dict[str, int], can: Callable[[dict[str, Any]], bool]) -> tuple[dict[str, int], set[str]]:
+        """Match ready tasks, counted by role in `ready`, with the idle agents for which `can` holds, as the hub
+        gives tasks out: to the agents of their role first, then to those of the roles they fall back to, see
+        `fallbacks`. Return the tasks left over, by role, and the names of the agents matched.
+        """
+        left = dict(ready)
+        taken: set[str] = set()
+
+        def take(wanted: str, role: str) -> None:
+            unpaid = role != wanted and wanted in self.config.roles  # as `schedule` gives them
+            for actor in self.idle(role):
+                if not left[wanted]:
+                    return
+                if actor["name"] in taken or (unpaid and self.costs(actor["model"])) or not can(actor):
+                    continue
+                taken.add(actor["name"])
+                left[wanted] -= 1
+
+        for role in left:
+            take(role, role)
+        for role in left:
+            for like in self.fallbacks(role):
+                take(role, like)
+        return {role: count for role, count in left.items() if count}, taken
 
     def at_work(self) -> bool:
         """Return whether an agent that does work has a task other than a round on the board or answers to
@@ -1158,8 +1236,9 @@ class Crew:
                 self.board.set("idle_since", str(now))  # the next item after as long again
 
     def backlog(self) -> dict[str, int]:
-        """Return how many ready open tasks of each role no agent of the role can take now: none is idle, or the
-        models of the idle ones have no free slot. The narrow phase holds work tasks back on purpose.
+        """Return how many ready open tasks of each role no agent can take now: none of the role is idle, or the
+        models of the idle ones have no free slot, nor is one of a role it falls back to, which takes it once it
+        waited. The narrow phase holds work tasks back on purpose.
         """
         waiting: dict[str, int] = {}
         narrow = self.board.get("phase") == "narrow"
@@ -1173,22 +1252,41 @@ class Crew:
             ):
                 continue
             waiting[role] = waiting.get(role, 0) + 1
-        for role in list(waiting):
-            base = self.base(role)
-            kind = base.kinds[0] if base is not None else "work"
-            able = sum(1 for actor in self.idle(role) if self.free(actor["model"], kind))
-            if waiting[role] <= able:
-                del waiting[role]
-            else:
-                waiting[role] -= able
-        return waiting
+
+        def can(actor: dict[str, Any]) -> bool:  # its model has a free slot for the tasks of its role
+            base = self.base(str(actor["role"]))
+            return self.free(actor["model"], base.kinds[0] if base is not None else "work")
+
+        return self.share(waiting, can)[0]
 
     def room(self) -> list[str]:
-        """Return where the crew has room for more agents that would work at once: the local models with
-        slots no agent fills, and the Claude and CERN models that can be used now, under their cap.
+        """Return where the crew has room for more agents that would work at once: the local models with free
+        slots, and the Claude and CERN models that can be used now, under their cap; then the free GPUs that
+        several local models could start, each once, since it runs one of them.
+
+        A local model's free slots are those of its running servers that no agent fills, and of the free GPUs only
+        it could start. The agents its running servers cannot hold take the free GPUs that can start it first.
         """
+        local: dict[str, LocalModel] = {}  # by name, in the order of the offers
+        for offer in self.offers():
+            model = self.config.models[offer.model]
+            if isinstance(model, LocalModel):
+                local[model.name] = model
+        gpus = self.free_gpus(list(local.values()))
+        spare: dict[str, int] = {}
+        for model in local.values():
+            need = sum(1 for actor in self.agents() if actor["model"] == model.name) - self.slots_up(model)
+            for host in [host for host, names in gpus.items() if model.name in names]:
+                if need <= 0:
+                    break
+                del gpus[host]
+                need -= slots(model.args)
+            spare[model.name] = max(-need, 0)
+        for host, names in list(gpus.items()):
+            if len(names) == 1:
+                spare[names[0]] += slots(local[names[0]].args)
+                del gpus[host]
         found = []
-        counted: set[str] = set()
         for offer in self.offers():
             model = self.config.models[offer.model]
             if isinstance(model, ClaudeModel | CernModel) and self.unusable(model) is not None:
@@ -1200,13 +1298,13 @@ class Crew:
                     )
                 elif self.hired(offer) < offer.agents:
                     found.append(f"{offer.model} {offer.agents - self.hired(offer)} more agent(s)")
-                continue
-            if offer.model in counted or not isinstance(model, LocalModel):
-                continue
-            counted.add(offer.model)
-            on = sum(1 for actor in self.agents() if actor["model"] == offer.model)
-            if self.capacity(model) > on:
-                found.append(f"{offer.model} {self.capacity(model) - on} free slot(s)")
+            else:
+                free = spare.pop(offer.model, 0)  # once, though several offers may name the model
+                if free:
+                    found.append(f"{offer.model} {free} free slot(s)")
+        for host, names in gpus.items():
+            choices = ", ".join(f"{name} ({slots(local[name].args)} slots)" for name in names)
+            found.append(f"a free GPU on {host}, which runs one of {choices}")
         return found
 
     def ask_to_hire(self) -> None:
@@ -1348,13 +1446,15 @@ class Crew:
                         self.cancel(current["id"], "hub", f"Round #{current['id']} ends: task #{task['id']} waits.")
             else:
                 choice = self.pick(role, family, busy | self.excluded(task), task["kind"])
-                like = self.fallback(task, role) if choice is None else None
-                if like is not None:
-                    choice = self.pick(like, family, busy | self.excluded(task), task["kind"])
+                for like in self.fallbacks(role) if choice is None and self.waited(task) else []:
+                    # A specialist on a Claude model takes no routine work: it costs money.
+                    unpaid = role in self.config.roles
+                    choice = self.pick(like, family, busy | self.excluded(task), task["kind"], unpaid)
                     if choice is not None:
                         minutes = (time.time() - task["updated"]) / 60
                         why = f"Task #{task['id']} waited {minutes:.0f} minutes for a {role}: {choice[0]}, a {like}, takes it."
                         self.board.log("fallback", "hub", choice[0], why)
+                        break
                 if choice is None and task["kind"] == "dispatch":
                     # The idle agents plan their own next tasks rather than wait for a busy planner.
                     choice = self.planner(busy)
@@ -1448,14 +1548,17 @@ class Crew:
 
     def check(self) -> None:
         """Release the tasks whose process died without a report, or that showed no sign of life for too long, and
-        remove the scratch directories of the tasks that are over.
+        remove the scratch directories of the tasks that are over, in the background.
         """
         now = time.time()
         scratch = self.directory / "scratch"
         for path in sorted(scratch.iterdir()) if scratch.is_dir() else []:
+            if path.name.startswith(GONE):
+                discard(path)  # what an earlier hub left half deleted
+                continue
             task = self.board.get_task(int(path.name[1:])) if path.name[1:].isdigit() else None
             if task is None or task["status"] not in ("assigned", "working"):
-                shutil.rmtree(path, ignore_errors=True)
+                discard(path)
         for key in self.executor.keys():
             task_id = task_of_key(key)
             if task_id is None:
@@ -1491,17 +1594,21 @@ class Crew:
             if task is not None and task["status"] == "working":
                 self._release(task, "the swarm stopped")
 
-    def _release(self, task: dict[str, Any], reason: str) -> None:
-        """Give a task up: back to open for another try, or failed after its last attempt."""
+    def _release(self, task: dict[str, Any], reason: str, failed: bool = True) -> None:
+        """Give a task up whose run ended without a report: back to open for another run, or failed for good once
+        `attempts` of its runs ended so. A run counts as a failed one if `failed`: not one that a restart of the
+        hub ended, nor one that reported, such as a run stopped at its turns, which goes on in the next.
+        """
         if task["assignee"]:
             self.board.set_task(task["assignee"], None)
-        if task["attempts"] < self.settings.attempts and reason != "the swarm stopped":
-            self.board.update_task(task["id"], status="open", assignee=None)
+        failures = task["failures"] + (1 if failed else 0)
+        if failures < self.settings.attempts and reason != "the swarm stopped":
+            self.board.update_task(task["id"], status="open", assignee=None, failures=failures)
             self.board.log(
                 "retry", "hub", task["assignee"] or "hub", f"Task #{task['id']} goes back to open: {reason}."
             )
             return
-        self.board.update_task(task["id"], status="failed")
+        self.board.update_task(task["id"], status="failed", failures=failures)
         self.reputation.apply("fail", "hub", task["assignee"] or "hub", f"Task #{task['id']} failed: {reason}.")
         if task["kind"] in ("review", "opinion") and task["post"]:
             # Its conclusion waits for no other review: the Admin decides it, which ends the work's review too.
@@ -1523,6 +1630,14 @@ class Crew:
         if kind in SHORT_KINDS:
             factor /= 4
         return {"tokens": int(spec.task_tokens * factor), "minutes": spec.task_minutes * factor}
+
+    def wrapping_up(self, name: str, task: dict[str, Any]) -> bool:
+        """Return whether agent `name` was told to wrap up its task `task`, at its last heartbeat: its turns, or
+        its tokens, run out.
+        """
+        spec = self.spec_of(name)
+        budget = self.budget(name, task["kind"])
+        return task["turns"] >= spec.max_turns - WRAP_UP or task["tokens"] >= budget["tokens"] * LOW_BUDGET
 
     def own_task(self, actor: Actor, task_id: Any, working: bool = True) -> dict[str, Any]:
         """Return the task `task_id` of `actor`, which must still be working on it if `working`."""
@@ -1929,17 +2044,23 @@ class Crew:
         post_id = None
         status = "done"
         if task["kind"] in ("work", "rollup"):
+            # A run stopped at its budget or its turns, or blocked once told to wrap up, goes on in the next run:
+            # nothing for the Admin. The last of `max_runs` fails.
+            stopped = outcome == "blocked" and (bool(data.get("stopped")) or self.wrapping_up(actor.name, task))
+            last = stopped and task["attempts"] >= self.settings.max_runs
+            if last:
+                outcome = "failed"
             if outcome in ("done", "failed"):
                 self.reputation.apply(
                     "done" if outcome == "done" else "fail", "hub", actor.name, f"Task #{task['id']} {outcome}: {title}"
                 )
             kind = {"done": "conclusion", "failed": "finding", "blocked": "blocker"}[outcome]
             if outcome == "failed":
-                title = f"Could not finish task #{task['id']}: {title}"[: self.settings.title_chars]
-            elif outcome == "blocked" and data.get("stopped"):
-                # Stopped at its budget or its turns, it goes on in its next attempt: nothing for the Admin.
+                runs = f" in {task['attempts']} runs" if last else ""
+                title = f"Could not finish task #{task['id']}{runs}: {title}"[: self.settings.title_chars]
+            elif stopped:
                 kind = "finding"
-                title = f"Unfinished, its next attempt goes on: {title}"[: self.settings.title_chars]
+                title = f"Unfinished, its next run goes on: {title}"[: self.settings.title_chars]
             post_id = post(
                 actor,
                 {

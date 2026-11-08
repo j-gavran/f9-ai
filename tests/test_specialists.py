@@ -166,6 +166,41 @@ def test_a_task_for_a_busy_specialist_falls_back_to_its_role(config_file, tmp_pa
     hub.board.close()
 
 
+def test_a_task_for_busy_workers_falls_back_to_a_specialist_like_them_that_costs_nothing(
+    config_file, tmp_path, monkeypatch
+):
+    specialists = {
+        "tracer": {"description": "Knows the code base.", "models": ["m"]},
+        "numerics": {"description": "Knows floating point.", "models": ["claude"]},
+    }
+    hub = make_swarm(config_file, tmp_path, monkeypatch, ROLES, {"worker": ("small", 1)}, specialists=specialists)
+    hub.crew.hire("admin", "tracer", "m")
+    hub.crew.hire("admin", "numerics", "claude")
+    first = add_task(hub, "Fix the loader")
+    second = add_task(hub, "Fix the writer")
+    hub.crew.schedule()
+    assert hub.board.get_task(first)["assignee"] == "worker-1"
+    assert hub.board.get_task(second)["status"] == "open"  # it waits for a worker first
+    # The tracer takes it once it waited: neither an item to hire for it, nor a plan for the tracer.
+    assert hub.crew.backlog() == {}
+    assert [actor["name"] for actor in hub.crew.unoccupied()] == ["numerics-1"]
+    with hub.board._write() as db:  # it waited longer than fallback_minutes
+        db.execute(
+            "UPDATE tasks SET updated = ? WHERE id = ?", (time.time() - hub.settings.fallback_minutes * 60 - 1, second)
+        )
+    hub.board.set_task("tracer-1", first)  # busy for a while
+    assert hub.crew.backlog() == {"worker": 1}  # numerics-1 costs money: it takes no routine work
+    hub.crew.schedule()
+    assert hub.board.get_task(second)["status"] == "open"
+    hub.board.set_task("tracer-1", None)
+    hub.crew.schedule()
+    assert hub.board.get_task(second)["assignee"] == "tracer-1"
+    assert hub.board.events()[0]["reason"].startswith(
+        f"Task #{second} waited 10 minutes for a worker: tracer-1, a tracer"
+    )
+    hub.board.close()
+
+
 def test_every_agent_has_a_profile_the_others_read(config_file, tmp_path, monkeypatch):
     roles = {
         **ROLES,

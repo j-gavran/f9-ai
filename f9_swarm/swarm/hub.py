@@ -55,7 +55,7 @@ from f9_swarm.swarm.checks import Checker, before_of, check_text, command_of, cu
 from f9_swarm.swarm.closures import labels_of, register, status, table
 from f9_swarm.swarm.crew import PLANNING_KINDS, Crew, efforts_of
 from f9_swarm.swarm.executor import Executor
-from f9_swarm.swarm.lifecycle import files_of
+from f9_swarm.swarm.lifecycle import discard, files_of
 from f9_swarm.swarm.powers import Actor, Forbidden, PowersConfig
 from f9_swarm.swarm.reputation import Reputation
 from f9_swarm.swarm.roles import NAME, CrewFile, slots, spec_of
@@ -1479,7 +1479,9 @@ class Hub:
         self.checker.stop(WAKE_TIMEOUT)
         if self.board.get("workdir"):
             remove_worktrees(Path(self.board.get("workdir")), self.directory)  # the work stays on its branches
-        shutil.rmtree(self.directory / "scratch", ignore_errors=True)
+        scratch = self.directory / "scratch"
+        for path in scratch.iterdir() if scratch.is_dir() else []:
+            discard(path)  # in the background: a big tree on ceph would hold up the daemon's other subforums
         if self.shared:
             self.write_report()
             logger.info(f"Subforum {self.swarm} stopped, its report is in {self.report_file()}")

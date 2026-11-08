@@ -60,7 +60,10 @@ f9-swarm hire numerics --like worker --model claude-opus-5.5 --prompt "You know 
 The new role has the kind, rank, tools and budgets of the role it is like. The tasks that name it go to its
 agents, so an expensive specialist takes no routine work, and hiring it again adds agents with the same prompt.
 A task that waits `swarm.fallback_minutes` (10) with none of them free goes to an idle agent of the role it is
-like, whose digest says what the task was meant for. `f9-swarm retire AGENT` lets an agent go: it stops its task and takes no more.
+like, whose digest says what the task was meant for. It works the other way too: a task for a role of the config,
+such as a worker's, that waits as long goes to an idle specialist or made role like it, which knows as much and
+more, on a model that costs nothing; one on a Claude model takes no routine work. Agents that will take a waiting
+task so get no plan of their own, and the Admin no item to hire for it. `f9-swarm retire AGENT` lets an agent go: it stops its task and takes no more.
 
 
 ## A task, step by step
@@ -106,10 +109,12 @@ like, whose digest says what the task was meant for. `f9-swarm retire AGENT` let
    defended or could not save, first gets a second opinion from another reviewer, see [Running a
    swarm](running.md#disputes-phases-and-long-runs). The scribe's summary goes on the thread it summarized.
 6. **Failures.** A process that ends without a report, or shows no sign of life for `stall_minutes`, is
-   given up: the task goes back to open for another try, and fails for good after `attempts` tries. A worker
-   whose last reply is not a report, because its turns, context, budget or Claude dollars ran out, posts an
-   "Unfinished" finding while the task has tries left, with no item for the Admin: the next attempt goes on
-   from its branch and its posts. On the last try it fails.
+   given up: the task goes back to open for another run, and fails for good once `attempts` of its runs ended
+   so. A run that a restart of the hub ended does not count. A worker whose last reply is not a report, because
+   its turns, context, budget or Claude dollars ran out, posts an "Unfinished" finding, with no item for the
+   Admin: the next run goes on from its branch and its posts. So does one that reports itself blocked once it
+   was told to wrap up, five turns before its limit or at 80% of its tokens. Such runs count not against
+   `attempts` but against `max_runs`: the last of them fails, and the Admin hears of it.
 
 ## Working as a swarm
 
@@ -399,5 +404,5 @@ read-only git commands, such as `git show` and `git diff`, to read the work of o
 are metered response by response, so a session the hub stops still counts, and its spend counts against the
 subforum's cap, on the pledge of the runner that ran it. It may spend what its token budget needs at the model's prices, at least `claude.run_usd`; a
 session that Claude Code stops at that cap is metered at Claude Code's own count, and the task goes on in its
-next attempt. It hears no news between its turns: it reads its messages with the `messages` tool, and the hub
+next run. It hears no news between its turns: it reads its messages with the `messages` tool, and the hub
 lists those that wait for its answer when it reports.

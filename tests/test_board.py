@@ -1,3 +1,4 @@
+import sqlite3
 import time
 
 import pytest
@@ -109,6 +110,18 @@ def test_tasks_messages_events_and_inbox(board):
     assert [entry["id"] for entry in board.inbox("admin")] == [item, item + 1]
     board.resolve_post(1, "handled")
     assert [entry["id"] for entry in board.inbox("admin")] == [item + 1]
+
+
+def test_a_board_made_before_a_column_gets_it_when_it_opens(tmp_path):
+    path = tmp_path / "swarm.db"
+    Board(path).close()
+    with sqlite3.connect(path) as db:
+        db.execute("ALTER TABLE tasks DROP COLUMN failures")  # as on a board made before it
+    board = Board(path)
+    task = board.add_task("admin", "Find the NaN")
+    board.update_task(task, failures=1)
+    assert board.get_task(task)["failures"] == 1
+    board.close()
 
 
 def test_every_write_bumps_the_version(board):

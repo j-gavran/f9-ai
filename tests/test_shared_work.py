@@ -98,7 +98,7 @@ def test_a_post_shares_the_work_so_far_on_the_task_branch(team, monkeypatch, cap
     assert "+x = 2" in capsys.readouterr().out
 
 
-def test_unfinished_work_opens_again_and_the_next_attempt_goes_on_from_it(team, monkeypatch):
+def test_unfinished_work_opens_again_and_the_next_run_goes_on_from_it_up_to_max_runs(team, monkeypatch):
     hub = team
     task = add_task(hub, "Make x two")
     looking = [call("list_dir") for _ in range(4)]
@@ -106,7 +106,7 @@ def test_unfinished_work_opens_again_and_the_next_attempt_goes_on_from_it(team, 
     found = hub.board.get_task(task)
     assert (found["status"], found["assignee"]) == ("open", None)  # its turns ran out on the first attempt
     unfinished = hub.board.get_post(found["result"])
-    title = "Unfinished, its next attempt goes on: Half done: x is next."
+    title = "Unfinished, its next run goes on: Half done: x is next."
     assert (unfinished["type"], unfinished["title"], unfinished["author"]) == ("finding", title, agent)
     assert [item for item in hub.board.inbox("admin") if item["kind"] == "blocker"] == []  # nothing for the Admin
     hub.crew.schedule()
@@ -114,12 +114,27 @@ def test_unfinished_work_opens_again_and_the_next_attempt_goes_on_from_it(team, 
     digest = hub.crew.digest(Actor(second, "member"), task)
     assert "An earlier attempt at your task posted these" in digest
     assert f"#{unfinished['id']} [finding] {title} (by {agent})" in digest
-    # On its last attempt, unfinished work fails.
+    # On its last run, of max_runs, unfinished work fails: the third, after the one given up above.
+    hub.settings.max_runs = 3
     hub.board.update_task(task, status="open", assignee=None)
     hub.board.set_task(second, None)
-    end_processes()  # the second attempt's, given up above
+    end_processes()  # the second run's, given up above
     work(hub, monkeypatch, task, *looking, Reply(content="Still not done.", prompt_tokens=10))
-    assert hub.board.get_task(task)["status"] == "failed"
+    found = hub.board.get_task(task)
+    assert (found["status"], found["attempts"], found["failures"]) == ("failed", 3, 0)
+    assert hub.board.get_post(found["result"])["title"] == f"Could not finish task #{task} in 3 runs: Still not done."
+
+
+def test_an_agent_hears_of_the_scratch_directory_its_runner_gave_it(team, monkeypatch, tmp_path):
+    local = tmp_path / "local-scratch"  # what the runner of a shared swarm makes on its own disk
+    local.mkdir()
+    monkeypatch.setenv("TMPDIR", str(local))
+    heard = []
+    preamble = member.preamble
+    monkeypatch.setattr(member, "preamble", lambda *args: heard.append(args[4]) or preamble(*args))
+    task = add_task(team, "Make x two")
+    work(team, monkeypatch, task, call("report", outcome="done", title="x is two", body="Nothing changed."))
+    assert heard == [local]
 
 
 def test_a_review_reads_the_work_in_a_checkout_of_its_own(team, monkeypatch):

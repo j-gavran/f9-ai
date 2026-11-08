@@ -1,5 +1,8 @@
 import dataclasses
+import shutil
 import sys
+import threading
+import time
 
 import pytest
 from test_crew import ROLES, FakeProcess, make_swarm
@@ -10,7 +13,7 @@ from test_teamwork import Direct
 from f9_swarm.agents.claude import ClaudeModel, SessionOptions, session_command
 from f9_swarm.cli.swarm import _print_checks, wait
 from f9_swarm.config import ClaudeConfig
-from f9_swarm.swarm import member
+from f9_swarm.swarm import lifecycle, member
 from f9_swarm.swarm.admin import briefing
 from f9_swarm.swarm.checks import FIX_TITLE, facts
 from f9_swarm.swarm.lifecycle import scratch_of
@@ -215,6 +218,13 @@ def test_each_task_has_a_scratch_directory_that_goes_with_it(config_file, tmp_pa
     hub.board.update_task(task, status="done")
     hub.crew.check()
     assert not scratch.exists()
+    left = scratch.parent / f"{lifecycle.GONE}t9-1"  # what an earlier hub left half deleted
+    (left / "deep").mkdir(parents=True)
+    hub.crew.check()
+    deadline = time.monotonic() + 5
+    while left.exists() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert not left.exists()
     hub.board.close()
     # The agents that run commands hear of it, and a Claude session may write there.
     agent = {"name": "worker-1", "level": "member", "score": 0.0, "factor": 1.0}
@@ -227,6 +237,47 @@ def test_each_task_has_a_scratch_directory_that_goes_with_it(config_file, tmp_pa
     command = session_command(ClaudeConfig(), model, "full", None, options)
     assert command[command.index("--add-dir") + 1 : command.index("--add-dir") + 3] == ["/data", str(scratch)]
     assert f"Write(/{scratch}/**)" not in command and "Write(//data/**)" in command
+
+
+def test_a_scratch_directory_goes_in_the_background_and_one_that_stays_is_tried_again_later(tmp_path, monkeypatch):
+    scratch = tmp_path / "scratch"
+    (scratch / "t1" / "deep").mkdir(parents=True)
+    (scratch / "t1" / "deep" / "file").write_text("x")
+    started, release = threading.Event(), threading.Event()
+    delete = shutil.rmtree
+
+    def slow(path, ignore_errors=False):
+        started.set()
+        release.wait(5)
+        delete(path, ignore_errors=ignore_errors)
+
+    monkeypatch.setattr(lifecycle.shutil, "rmtree", slow)
+    lifecycle.discard(scratch / "t1")
+    assert not (scratch / "t1").exists()  # moved aside at once, for the thread
+    [gone] = scratch.iterdir()
+    assert gone.name.startswith(lifecycle.GONE) and started.wait(5)
+    release.set()
+    deadline = time.monotonic() + 5
+    while gone.exists() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert not gone.exists()
+    # One that would not go, such as files of another user, is tried again after GONE_RETRY, not every round.
+    tries = []
+    monkeypatch.setattr(lifecycle.shutil, "rmtree", lambda path, ignore_errors=False: tries.append(path))
+    stuck = scratch / f"{lifecycle.GONE}t2-1"
+    stuck.mkdir()
+    for _ in range(3):
+        lifecycle.discard(stuck)
+        deadline = time.monotonic() + 5
+        while str(stuck) in lifecycle._going and time.monotonic() < deadline:
+            time.sleep(0.01)
+    assert tries == [stuck]
+    lifecycle._gone_tried[str(stuck)] -= lifecycle.GONE_RETRY
+    lifecycle.discard(stuck)
+    deadline = time.monotonic() + 5
+    while len(tries) < 2 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert tries == [stuck, stuck]
 
 
 def fix(hub, monkeypatch, title, files):

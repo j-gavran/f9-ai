@@ -8,6 +8,7 @@ from test_crew import ROLES, STAFF, add_task, end_processes, make_swarm
 from test_shared_work import work
 from test_teamwork import Direct
 
+from f9_swarm.agents.agent import WRAP_UP
 from f9_swarm.agents.model import Reply, ToolCall
 from f9_swarm.swarm import member
 from f9_swarm.swarm.board import BoardError
@@ -125,7 +126,7 @@ def test_a_task_stopped_at_its_budget_goes_on_without_a_blocker_for_the_admin(cr
     data = {"task": task, "outcome": "blocked", "title": "Read the loader", "body": "Half done.", "stopped": True}
     answer = crew.crew.report(agent, data, crew.post)
     post = crew.board.get_post(answer["post"])
-    assert (post["type"], post["title"]) == ("finding", "Unfinished, its next attempt goes on: Read the loader")
+    assert (post["type"], post["title"]) == ("finding", "Unfinished, its next run goes on: Read the loader")
     assert crew.board.get_task(task)["status"] == "open"
     assert [item for item in crew.board.inbox("admin") if item["kind"] == "blocker"] == []
     # A blocker the agent reports itself still comes to the Admin.
@@ -135,6 +136,23 @@ def test_a_task_stopped_at_its_budget_goes_on_without_a_blocker_for_the_admin(cr
     answer = crew.crew.report(agent, {**data, "stopped": False, "title": "No data"}, crew.post)
     assert crew.board.get_post(answer["post"])["type"] == "blocker"
     assert [item["kind"] for item in crew.board.inbox("admin")] == ["blocker"]
+
+
+def test_a_blocker_reported_once_told_to_wrap_up_is_a_stop_at_the_budget(crew):
+    task = add_task(crew, "Find the NaN")
+    for left in ({"turns": crew.crew.spec_of("worker-1").max_turns - WRAP_UP}, {"tokens": 800}):  # of 1000
+        end_processes()
+        crew.crew.schedule()
+        agent = Actor(crew.board.get_task(task)["assignee"], "member")
+        crew.board.update_task(task, **{"turns": 0, "tokens": 0, **left})  # its last heartbeat said to wrap up
+        data = {"task": task, "outcome": "blocked", "title": "Blocked at the turn limit", "body": "Half done."}
+        post = crew.board.get_post(crew.crew.report(agent, data, crew.post)["post"])
+        assert (post["type"], post["title"]) == (
+            "finding",
+            "Unfinished, its next run goes on: Blocked at the turn limit",
+        )
+        assert crew.board.get_task(task)["status"] == "open"
+    assert [item for item in crew.board.inbox("admin") if item["kind"] == "blocker"] == []
 
 
 def test_a_claude_session_may_spend_what_its_budget_needs(crew):
@@ -160,7 +178,7 @@ def test_a_claude_session_stopped_at_its_dollars_is_metered_and_goes_on(crew, mo
     found = crew.board.get_task(task)
     assert crew.board.spend()["usd"] == pytest.approx(1.0)  # metered at what Claude Code counted
     assert found["status"] == "open"  # open for its next attempt
-    assert crew.board.get_post(found["result"])["title"].startswith("Unfinished, its next attempt goes on: Stopped")
+    assert crew.board.get_post(found["result"])["title"].startswith("Unfinished, its next run goes on: Stopped")
     budget = crew.crew.budget("claudia")["tokens"]
     assert caps == [max(crew.config.claude.run_usd, round(budget * (1.25 + 5) / 1e6, 2))]
 

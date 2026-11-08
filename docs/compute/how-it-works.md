@@ -66,7 +66,7 @@ tools run here, on local files               binary and models read from /ceph
   with two slots. The slots do not share their memory, so a long run never crowds out another one.
 - A request that its server cannot hold, such as one with several large tool outputs, goes again with the old
   tool outputs shortened, then after a wait; one that still does not fit ends the run with its report, as
-  `full`, and a swarm's task goes on in its next attempt.
+  `full`, and a swarm's task goes on in its next run.
 - Past `compact_at` of it, the model writes handoff notes: what it did, the facts it still needs, the files
   it changed and what is left. The tool output behind them is dropped, and the run goes on from the notes,
   up to `max_compactions` times. A context full again after that ends the run with its report, as `full`.
