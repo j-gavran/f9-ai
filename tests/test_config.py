@@ -17,10 +17,17 @@ def test_repo_config_loads():
     served = {}
     for host in config.make_hosts():
         served[host.name] = list(host.servers)
-    big = ["qwen-27b", "gemma-31b", "gemma-26b", "nanbeige-33b", "glm-4.7-flash", "nemotron-74b"]  # one at a time
+    big = [
+        "qwen-27b",
+        "gemma-31b",
+        "gemma-26b",
+        "nanbeige-33b",
+        "glm-4.7-flash",
+        "nemotron-3.5-bolt-74b-a9b",
+    ]  # one at a time
     mayas = ["glm-5.3-flash-maya-xs", "glm-5.3-flash-maya-s24"]  # Project Maya, on pc12 alone
     assert served == {
-        "pc10": ["qwen-embed"], "pc11": ["qwen-embed"], "pc12": [*big, *mayas], "pc13": big, "pc14": big,
+        "pc10": ["qwen3-embedding-0.6b"], "pc11": ["qwen3-embedding-0.6b"], "pc12": [*big, *mayas], "pc13": big, "pc14": big,
         "pc16": big, "pc17": big, "pc18": big,
     }  # fmt: skip
     for host in config.make_hosts():  # a port of its own for each server of a pc
@@ -56,8 +63,8 @@ def test_repo_config_loads():
     assert config.state_dir == Path("~/.local/state/f9-swarm").expanduser()
     raw = yaml.safe_load(DEFAULT_PATH.read_text())
     assert [name for name, entry in raw["models"].items() if "effort" not in entry] == []  # set for each model
-    assert (config.models["qwen-27b"].effort, config.models["qwen-embed"].effort) == ("medium", None)
-    embedder = config.models["qwen-embed"]  # the board's posts and tasks by meaning, on the small cards alone
+    assert (config.models["qwen-27b"].effort, config.models["qwen3-embedding-0.6b"].effort) == ("medium", None)
+    embedder = config.models["qwen3-embedding-0.6b"]  # the board's posts and tasks by meaning, on the small cards alone
     assert isinstance(embedder, LocalModel) and embedder.kind == "embedding" and "--embedding" in embedder.args
     qwen = next(host for host in config.make_hosts() if host.name == "pc13").servers["qwen-27b"]
     assert qwen.settings()["contexts"] == [[163840, 24200], (131072, 22900), (98304, 21800)]  # for the supervisor

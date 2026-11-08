@@ -15,10 +15,10 @@ another. The context of each is as long as the GPU holds next to it.
 | `gemma-26b` | Gemma 4 26B-A4B | Google QAT Q4_0, 14.4 GB | pc16, pc18, pc14, pc17, pc13, pc12 | for crews that pick it, the fastest |
 | `nanbeige-33b` | Nanbeige4.3-33B | bartowski IQ4_XS, 18.6 GB | pc18, pc17, pc14, pc16, pc13, pc12 | for crews that pick it |
 | `glm-4.7-flash` | GLM-4.7-Flash | Unsloth UD-Q4_K_XL, 17.5 GB | pc14, pc13, pc18, pc16, pc17, pc12 | for crews that pick it: fast, long contexts |
-| `nemotron-74b` | Nemotron-3.5-Bolt-74B-A9B | NVIDIA's 24 GB build, IQ2_XXS experts, 22.0 GB | pc13, pc14, pc16, pc17, pc18, pc12 | for crews that pick it |
+| `nemotron-3.5-bolt-74b-a9b` | Nemotron-3.5-Bolt-74B-A9B | NVIDIA's 24 GB build, IQ2_XXS experts, 22.0 GB | pc13, pc14, pc16, pc17, pc18, pc12 | for crews that pick it |
 | `glm-5.3-flash-maya-xs` | GLM-5.3-Flash, 321B with 18B active | Maya-XS, 73.4 GB, in [Project Maya](maya.md) on the GPU and the RAM | pc12 | for crews that pick it: the largest |
 | `glm-5.3-flash-maya-s24` | GLM-5.3-Flash, 321B with 18B active | Maya-S24, 94.7 GB, in [Project Maya](maya.md) on the GPU and the RAM | pc12 | for crews that pick it: closer to the full model, slower |
-| `qwen-embed` | Qwen3-Embedding-0.6B | Q8_0, 0.6 GB | pc10, pc11 | no agent: the board's posts and tasks by meaning |
+| `qwen3-embedding-0.6b` | Qwen3-Embedding-0.6B | Q8_0, 0.6 GB | pc10, pc11 | no agent: the board's posts and tasks by meaning |
 
 pc10 and pc11 have an RTX 2060 SUPER with 8 GB; on pc11 the desktop takes about 1.2 GB of it. They served
 Qwen3.5-9B for the agents until the embedding model took them, on the GPU: on the CPU it embedded a post in a
@@ -48,10 +48,10 @@ Measured on the GPUs of the pcs, RTX 4090s unless noted, with 400-token answers.
 | `gemma-26b` | 256k, one slot | 18.8 GB | 175 tok/s |
 | `nanbeige-33b` | 54k, one slot | 23.9 GB | 45 tok/s, 28 at 48k of context |
 | `glm-4.7-flash` | 198k, shared by two slots | 23.3 GB | 180 tok/s |
-| `nemotron-74b` | 256k, one slot | 22.7 GB | 116 tok/s |
+| `nemotron-3.5-bolt-74b-a9b` | 256k, one slot | 22.7 GB | 116 tok/s |
 | `glm-5.3-flash-maya-xs` | 128k, one slot | 23.7 GB, and 45.7 GB of RAM | 34 tok/s |
 | `glm-5.3-flash-maya-s24` | 128k, one slot | 23.7 GB, and 46 GB of RAM | 14 to 18 tok/s |
-| `qwen-embed` (2060) | four slots of 8192, batches as large | 5.3 GB | four whole posts of 3,200 tokens in 1.5 s, a search in 6 ms |
+| `qwen3-embedding-0.6b` (2060) | four slots of 8192, batches as large | 5.3 GB | four whole posts of 3,200 tokens in 1.5 s, a search in 6 ms |
 
 - Each context is the longest a clean GPU holds with room to load. A GPU with less free, such as pc13 next to
   another user's small job or pc11 with its desktop, gets one of the model's `fallbacks` instead: qwen-27b
@@ -59,7 +59,7 @@ Measured on the GPUs of the pcs, RTX 4090s unless noted, with 400-token answers.
   holds, and tries the next when it runs out of memory while loading; agents read the context from their
   server. Qwen3.8-27B at 160k read a 140k-token prompt in 79 s, its memory unchanged, and recalled a fact from
   its first line; Nanbeige4.3-33B did the same with 48k in 27 s.
-- **One slot** on the servers of gemma-31b, gemma-26b, nanbeige-33b and nemotron-74b: an agent gets the whole
+- **One slot** on the servers of gemma-31b, gemma-26b, nanbeige-33b and nemotron-3.5-bolt-74b-a9b: an agent gets the whole
   context, and a
   second agent's request waits for the first's.
 - **Two slots** on the qwen and GLM servers, each with half of the context (`--parallel 2`): 80k on qwen-27b,
