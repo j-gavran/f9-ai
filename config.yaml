@@ -288,6 +288,8 @@ hosts:
     ssh: f9pc16.ijs.si
   - name: pc17
     ssh: f9pc17.ijs.si
+    server: {cache_ram_mib: 0} # its owner needs its RAM: no prompt caches in RAM, so an agent's transcript is read
+                               # again when its slot served another agent in between
   - name: pc18
     ssh: f9pc18.ijs.si
 

@@ -30,6 +30,12 @@ def test_repo_config_loads():
         "pc10": ["qwen3.5-9b"], "pc11": ["qwen3-embedding-0.6b"], "pc12": [*big, *mayas], "pc13": big, "pc14": big,
         "pc16": big, "pc17": big, "pc18": big,
     }  # fmt: skip
+    caches = {}
+    for host in config.make_hosts():
+        command = host.servers["qwen3.8-27b"].settings()["command"] if "qwen3.8-27b" in host.servers else []
+        if "--cache-ram" in command:
+            caches[host.name] = command[command.index("--cache-ram") + 1]
+    assert caches == {"pc12": "16384", "pc13": "16384", "pc14": "16384", "pc16": "16384", "pc17": "0", "pc18": "16384"}
     for host in config.make_hosts():  # a port of its own for each server of a pc
         ports = [server.model.port for server in host.servers.values()]
         assert len(ports) == len(set(ports)), host.name
