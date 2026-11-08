@@ -85,8 +85,9 @@ REPORTS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         ["outcome", "title", "body"],
     ),
     "summary": (
-        "Finish with the summary of the thread: at most three sentences that say what was asked, what was "
-        "found, what is settled and what is open, citing posts as #id.",
+        "Finish with the summary of the thread, which stands for it: what was asked, what was found and the "
+        "evidence for it, what was settled or ruled out and why, and what is open, citing posts as #id. As long as "
+        "the thread needs, and no longer.",
         {"body": {"type": "string"}},
         ["body"],
     ),

@@ -33,3 +33,171 @@ physics-checks:
     A simulated sample is normalized with the sum of its generator weights, not its number of events.
     A fit result needs its uncertainty, and a pull beyond 3 sigma needs an explanation.
     Report each check with the numbers you used, so that others can rerun it.
+
+atlas-env:
+  description: Run ATLAS releases and LCG views (setupATLAS, asetup, lsetup) on the F9 pcs, in the el9 container.
+  agents: [athena, enhancedcp, tnanalysis, seesaw-analysis, tthcc-analysis, trexfitter]
+  instructions: |
+    The F9 pcs run Gentoo, and ATLAS releases and LCG views need el9: run them in the AlmaLinux 9 container, which
+    sees /cvmfs, /ceph/grid, /data0 and /tmp.
+    Each bash call is a new shell, and setupATLAS exists only in interactive ones: put the setup and the commands in
+    one call, such as
+      apptainer exec /ceph/grid/home/atlas/tadej/containers/alma9-batch.sif bash -c '
+        export ATLAS_LOCAL_ROOT_BASE=/cvmfs/atlas.cern.ch/repo/ATLASLocalRootBase &&
+        source $ATLAS_LOCAL_ROOT_BASE/user/atlasLocalSetup.sh -q &&
+        asetup AthAnalysis,25.2.107 && cd $TMPDIR/build && make'
+    For an LCG view, `lsetup "views LCG_110a x86_64-el9-gcc15-opt"` takes the place of asetup.
+    Builds go in $TMPDIR. A build that runs out of the command's time goes on where it stopped when you run make
+    again.
+
+athena:
+  description: Build and test Athena CP algorithm packages in a sparse build, and write their algorithms and blocks.
+  agents: [athena]
+  instructions: |
+    Use the release your source is for: main runs ahead of every installed release, so work on the tag of one, such
+    as release/25.2.118, with `asetup AnalysisBase,25.2.118` or `asetup AthAnalysis,25.2.118` (see atlas-env).
+    Sparse build, in $TMPDIR: a filter file with `+ PhysicsAnalysis/Algorithms/MuonAnalysisAlgorithms` and then
+    `- .*`, the first match winning, as in Projects/WorkDir/package_filters_example.txt; then
+    `cmake -DATLAS_PACKAGE_FILTER_FILE=FILTERS ATHENA/Projects/WorkDir && make && source x86_64-*/setup.sh`.
+    Without a filter, WorkDir builds all of Athena: never.
+    Tests are the atlas_add_test of a package's CMakeLists.txt: `ctest -R NAME` in the build directory. The CP tests
+    run CPRun.py on the $ASG_TEST_FILE_* inputs on cvmfs; the config blocks have the *_unitTest.py of
+    AnalysisAlgorithmsConfig/python.
+    An algorithm: `class XAlg final : public EL::AnaAlgorithm` with Gaudi::Property and ToolHandle members, a
+    SysListHandle m_systematicsList and Sys*Handle members. In initialize(), each handle's
+    initialize(m_systematicsList), then m_systematicsList.initialize(); in execute(), a loop over
+    m_systematicsList.systematicsVector(); ANA_CHECK on status codes; DECLARE_COMPONENT in src/components.
+    A config block: a ConfigBlock with setBlockName, addOption(name, default, type=, info=), instanceName() and
+    makeAlgs(config), which uses config.createAlgorithm and config.addOutputVar(..., 'x_%SYS%', ...); registered in
+    ConfigFactory.addDefaultAlgs().
+    Code for both AnalysisBase and AthAnalysis guards the standalone parts with XAOD_STANDALONE. Files carry the
+    CERN copyright line; members are m_, algorithms *Alg in namespace CP.
+    EnhancedCPToolkit builds its own Athena fork, its athena submodule at a tag: a change meant for it goes there.
+
+enhancedcp:
+  description: Build, run and validate EnhancedCPToolkit, and add to its configs, blocks and branches.
+  agents: [enhancedcp]
+  instructions: |
+    After a pull, `git submodule update --init --recursive`, and once `./scripts/setup_athena.sh` from the
+    repository's root. Build in $TMPDIR/build (see atlas-env): `asetup AthAnalysis,25.2.107`, `cmake REPO && make`,
+    `source x86_64-el9-gcc15-opt/setup.sh`. Configs and scripts are installed: run make again after every edit.
+    Run on a few events: `local_run -t CONFIG -i input.txt -o output`, input.txt listing the input files, such as
+    the seesaw_nominal config. Inputs on root://eosuser.cern.ch need a Kerberos ticket.
+    Check: `validate_branches -c CONFIG -i output.root -d fullsim -r RUN2`, which fails on missing and extra
+    branches (its --help has the rest), and for a _sys config `validate_sys_categories hist-output.root`.
+    A config is EnhancedCPConfig/configs/CONFIG/reco.yaml, which includes fragments of configs/common/OBJECT/; a
+    _sys config includes the nominal one and sets CommonServices.runSystematics.
+    A block of the toolkit: `AddConfigBlocks: {Name: {modulePath: EnhancedCPAlgorithms.X, functionName: YBlock,
+    pos: Output}}`, configured under Name.
+    A new branch: config.addOutputVar in its block, or Output.vars in the YAML, and a line in the right list of
+    EnhancedCPRunner/share/branches/CONFIG/.
+    An algorithm: an EL::AnaAlgorithm with CP::SysListHandle and Sys*Handle members, DECLARE_COMPONENT in
+    src/components/*_entries.cxx, and its libraries in CMakeLists.txt.
+    A release: CHANGELOG.md, and the version in CMakeLists.txt, both Dockerfiles and .gitlab-ci.yml.
+
+tnanalysis:
+  description: Build, test and extend TNAnalysis, the framework of the analysis jobs; its setup, jobs and quantities.
+  agents: [tnanalysis, seesaw-analysis, tthcc-analysis]
+  instructions: |
+    Setup (see atlas-env): `lsetup "views LCG_110a x86_64-el9-gcc15-opt"`, then source the analysis's config
+    script, a copy of its example: ANALYSIS_NAME, ANALYSIS_OUTPUT_DIR, ANALYSIS_NTUPLES_DIR and ANALYSIS_BUILD_DIR,
+    none ending in /. It sets up the uv venv, so no other venv may be active.
+    Build out of source in $TMPDIR/build: `cmake REPO -G Ninja && ninja`, REPO the analysis repository, which
+    includes TNAnalysis, or TNAnalysis itself. Its submodules must be initialised.
+    Tests: `ctest --output-on-failure` in the build directory. Lint: `prek run --all-files`, outside the LCG view.
+    C++23 with -Werror, clang-format and clang-tidy, whose warnings are errors; Python 3.13, strict mypy and ruff.
+    One sample: `test_run JOB`, or `tnanalysis test JOB -i SAMPLE`; the outputs go to
+    $ANALYSIS_OUTPUT_DIR/$ANALYSIS_NAME/JOB/.
+    A job is a JobConfig class in a file of analysis/NAME/. Its regions are Variations of Ranges of Quantities, its
+    histograms Hist(Quantity, edges).
+    A new quantity: its enum in src/common/Quantity.h, its mappings in Quantity.cxx and its value in
+    FillAlgorithmBase_Quantities.cxx, as docs/guides/adding-quantities.md says. A new systematic:
+    src/common/enums/Systematics.h and the SystematicsManager. An enum change regenerates
+    python/tnanalysis/native_enums.py: keep it with the change.
+
+seesawml:
+  description: Set up, test and extend SeeSawML; its environment, commands, registries and checks.
+  agents: [seesawml]
+  instructions: |
+    Setup: copy config.sh, set its ANALYSIS_ML_* variables, and source it: it runs uv sync and activates the venv.
+    Never activate a venv by hand. Without a GPU, set ANALYSIS_ML_TORCH=cpu.
+    Tests: `source tests/test_config.sh`, then `pytest tests/AREA/test_x.py`, the narrowest first. The first run
+    downloads the test data; test_e2e_pipeline.py and test_tthcc_signal_training.py are slow, and CUDA-only tests
+    skip without a GPU.
+    Checks: `ruff check`, `ruff format --check` and `mypy seesawml tests`.
+    The command line: `seesawml [--config-name NAME] COMMAND [key=value ...]`; `seesawml yaml-config --save-path
+    $TMPDIR/resolved.yaml` writes the resolved config.
+    Style: ruff at 120, plain ASCII, numpy docstrings of one imperative line, `if` and `raise` instead of assert,
+    tensor shapes in comments, and the logger of seesawml.utils.logging.
+    A new backbone, task, tracker or processor: its decorator of seesawml/registry.py, such as @register_backbone,
+    and its import in the matching ensure_*_registered(). A new command: @register_command(name=..., help=...) and
+    an entry under [project.entry-points."seesawml.commands"] in pyproject.toml.
+    A new test file goes in the matrix of .gitlab/.ci-test.yaml, and a new config key gets a row in
+    docs/config/GROUP.md.
+
+seesaw-analysis:
+  description: Run and extend the SeeSawAnalysis jobs; regions, samples, fakes, charge flip, ML and fit inputs.
+  agents: [seesaw-analysis]
+  instructions: |
+    Setup (see atlas-env and tnanalysis): the LCG view, then the config script your task names. The personal ones,
+    such as NominalConfig.sh (Type-II, Run 2), v4NominalConfig.sh (Run 3 with ML), FakesConfig.sh, TauFakesConfig.sh
+    and ChargeFlip.sh, are gitignored copies of ExampleConfigIJS.sh. ANALYSIS_RUN3=1 selects Run 3.
+    The analysis files are linked flat into the python package of TNAnalysis: file names are unique within an
+    analysis, and a new file needs cmake to run again.
+    A job is a file with class JobConfig, its exportId the file's name, a triggerType and
+    @add_trigger_channels(num_leptons=N), listed in allJobs of the analysis's analysis.py. A region is a
+    Region("SR2L", ranges=[...], sign=...) in DiLepton.py, TriLepton.py or FourLepton.py, with its label in
+    common.py. A sample goes in analysis/Shared/samples.py, its datasets in data/*.yaml.
+    One job: `test_run SLT_2L`. Plots: `tnanalysis plot JOB -s all`. Fake factors, after their process:
+    `tnanalysis fake-factors Electrons`, likewise Muons and Taus. Charge flip, Run 3 only:
+    `tnanalysis charge-flip ChargeFlip`.
+    ML: `source ml_config/setup.sh`, then `seesawml COMMAND --config-name typeIIseesaw_multiclass_2L`, then
+    scripts/export_onnx.py; the *_ML_* jobs read the models in $ANALYSIS_MODELS_DIR.
+    Fit inputs: `tnanalysis export-trexfitter JOB`; the fits are TRExFitter's, in a repository of their own.
+    Lint: `prek run --all-files`, outside the LCG view. There is no docs/: read ml_config/README.md.
+
+tthcc-analysis:
+  description: Run and extend the ttHccAnalysis jobs; regions, samples, ML models and fit inputs.
+  agents: [tthcc-analysis]
+  instructions: |
+    Setup (see atlas-env and tnanalysis): the LCG view, then a copy of ExampleConfig_IJS_0L.sh, _1L or _2L. No
+    ANALYSIS_* value ends in /; Run 3 needs `export ANALYSIS_RUN3=1` and an output directory of its own.
+    Build in $TMPDIR/build: `cmake REPO && make -j$(nproc)`; `make test` runs ttHccJobs, which loads every job. A new
+    job file needs a rebuild: the build installs analysis/ttHcc flat into the ttHcc package.
+    A job is one file with class JobConfig(JobConfig<channel>Base), named after the file. A region:
+    Variation(name, LeptonSign.AnySign, label=..., ranges=[Range(Quantity.X, lo, hi)]) in generate_regions; 2L adds
+    the Z veto itself. A sample: Sample(id, label, [inputs], Color.X) in samples.py, also in the lists of common.py,
+    its inputs keys of data/datasets/*.yaml. A histogram: Hist(Quantity.X, edges, exported=, systematics=, fit=); a
+    new Quantity is a change of TNAnalysis.
+    One sample: `tnanalysis test JOB -i ttH_cc -s Nominal`. Lint: `prek run --all-files`.
+    ML: `source ml_config/SeeSawML/setup.sh`, then `seesawml --config-name 1L_config COMMAND`. A model for inference
+    is an .onnx with its _metadata.json in $ANALYSIS_MODELS_DIR and an MLModel in ML_models.py: without the
+    metadata, the defaults are used silently.
+    Fit inputs: `tnanalysis export-trexfitter JOB`, then scripts/prepare-trex-config.py JOB; the fit runs in a
+    StatAnalysis release, see config/trex/README.md.
+    The README's MLPreselection_*_flat jobs are MLPreselection_0L, MLPreselection_1L and MLPreselection_2L.
+
+trexfitter:
+  description: Run TRExFitter's steps, write its configs and read its outputs; its build and the rules of its code.
+  agents: [trexfitter]
+  instructions: |
+    Setup (see atlas-env): `asetup StatAnalysis,0.8.0`, or the release the analysis pins, such as 0.6.3 for ttHcc.
+    To build the code: `source setup.sh`, then in $TMPDIR/build `cmake REPO && cmake --build .`, with the
+    submodules initialised.
+    Run: `trex-fitter ACTIONS CONFIG ['Opt1=a,b:Opt2=c']`. Actions combine in order: h or n (histograms from HIST
+    or NTUP inputs), b (smoothing again), w (workspace), then f (fit), l (limit), s (significance), r (ranking),
+    d and p (pre- and post-fit plots), i (grouped impact), x (likelihood scan). Options such as Regions=,
+    Samples=, Systematics=, Exclude=, Suffix=, FitBlind= and StatOnly= restrict a run.
+    Config: blocks of `Type: "Name"` with indented `Key: Value` lines and % comments: one Job, one Fit, Regions,
+    Samples, NormFactors, Systematics, and Limit and Significance. Every key is in jobSchema.config of the code,
+    and in docs/settings.md of TRExFitter-Documentation.
+    Outputs are in the folder of the Job's name: Fits/JOB.txt (values, pulls and constraints),
+    Fits/NPRanking_POI.txt, Limits/, Significance/, Plots/, Tables/, Systematics/ (check the smoothed templates
+    there), Pruning.png and CorrMatrix.png.
+    Run h or n again after a change of systematics or binning (RecreateBinningFiles=TRUE for new bins), and w
+    after a change of the model. A missing histogram stops the run unless HistoChecks: NOCRASH. BlindingThreshold
+    blinds plots only.
+    Slow steps: r one parameter at a time with Ranking=NP, then Ranking=plot; x with LHscanStep=. A fit that does
+    not converge: DebugLevel: 3, and the fit_problems pages of the documentation.
+    A code change follows CONTRIBUTING.md: the TTHFITTER issue in the commit message, braces always, no new
+    cppcheck warnings; the CI compares the logs of test/configs with test/reference.

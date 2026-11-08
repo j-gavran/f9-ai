@@ -343,24 +343,26 @@ models:                       # what the Admin may hire agents on
 Specialists are roles for jobs that recur, which the Admin hires by name when the goal needs one. Each has, as a
 role of the config does, a description and a prompt: the description says what its agents do, in the third
 person, for the Admin to pick them and as their [profile](../swarm/members.md#profiles), which the other agents
-read to know whom to ask, tag or message; the prompt tells its agents what they are for. And the models it may
-run on. The Admin still makes up roles of its own for jobs no specialist knows.
+read to know whom to ask, tag or message; the prompt tells its agents what they are for. It may be hired on any
+model, unless `models` names fewer. The Admin still makes up roles of its own for jobs no specialist knows.
 
 ```yaml
 # specialists.yaml
 physicist:
   description: >-
     Checks physics code and results: units and normalizations, cross sections and luminosity, kinematics,
-    detector effects, and the statistics of fits and limits. Says what is wrong and why, with the numbers.
+    detector effects, and fit statistics, with the numbers.
   prompt: >-
-    You check physics code and results: units and normalizations, cross sections and luminosity, kinematics,
-    detector effects, and the statistics of fits and limits. Read the code and the numbers it produces, and
-    compare each with what the physics expects. Say what is wrong and why, with the numbers: the value, the file
-    and line it comes from, and what it should be.
-  models: [opus, local]
+    You check that physics code and results are right: units and normalizations, cross sections and
+    luminosity, kinematics, detector effects, and the statistics of fits and limits. Read the code and the
+    numbers it produces, and compare each with what the physics expects; recompute a number by hand, or with a
+    short script, before you call it wrong. Say what is wrong and why, with the numbers: the value, the file and
+    line it comes from, what it should be, and how much it changes the result. Keep apart what is wrong and what
+    is only unusual, and say what you could not check.
 tester:
   description: >-
-    Writes small tests that reproduce a bug before it is fixed, and tests the edge cases a change touches.
+    Writes small tests: one that fails before a bug is fixed and passes after, and tests for the edge cases a
+    change touches.
   models: [local]
 ```
 
@@ -371,7 +373,7 @@ their role. It must differ from the roles of the config.
 |---|---|---|
 | `description` | required | what its agents do, in a sentence or two, in the third person: the Admin's listing shows it, and it is their profile, which the other agents read |
 | `prompt` | the description | what its agents are for, added to the prompt of the role it is like, in their instructions |
-| `models` | required | the models it may be hired on: models of `models`, or `local` for every local chat model. The crew still caps the agents on each model, so a specialist is hired on the models both allow |
+| `models` | any model | the models it may be hired on, when it needs fewer than all: models of `models`, or `local` for every local chat model. Left out or empty, any model an agent runs on. The crew still caps the agents on each model, so a specialist is hired on the models both allow |
 | `like` | `worker` | the role of the config whose kind of tasks, tools and budgets it has: `inspector`, say, for a specialist that reviews |
 
 ## The skills file

@@ -228,7 +228,8 @@ def parse_crew(data: dict[str, Any], models: dict[str, Model]) -> CrewFile:
 def load_specialists(path: Path, roles: dict[str, Role], models: dict[str, Model]) -> dict[str, Specialist]:
     """Read and validate the specialists file at `path`: the specialists the Admin may hire, by name.
 
-    `local` in the models of a specialist stands for every local chat model of the config.
+    `local` in the models of a specialist stands for every local chat model of the config, and no models for every
+    model an agent runs on.
     """
     found = {}
     for name, entry in _mapping(yaml.safe_load(path.read_text()), str(path)).items():
@@ -238,6 +239,10 @@ def load_specialists(path: Path, roles: dict[str, Role], models: dict[str, Model
         if specialist.like not in roles:
             raise ValueError(f"{specialist.name}.like names {specialist.like}, which is not a role of the config.")
         allowed: list[str] = []
+        if not specialist.models:
+            for model_name, candidate in models.items():
+                if not isinstance(candidate, LocalModel) or candidate.kind == "chat":
+                    allowed.append(model_name)
         for model in specialist.models:
             if model == "local":
                 for local in models.values():

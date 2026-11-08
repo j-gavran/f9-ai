@@ -108,6 +108,8 @@ def test_the_specialists_and_the_skills_files_say_whom_the_admin_may_hire_and_wh
             "models": ["claude", "local"],
         },
         "auditor": {"description": "Audits the numbers.", "like": "reviewer", "models": ["small", "small"]},
+        "generalist": {"description": "Does anything."},
+        "anyone": {"description": "Does anything too.", "models": []},
     }
     skills = {
         "kahan": {"description": "Sum floats exactly.", "instructions": "Use math.fsum.\n", "agents": ["numerics"]}
@@ -117,6 +119,11 @@ def test_the_specialists_and_the_skills_files_say_whom_the_admin_may_hire_and_wh
     assert (numerics.like, numerics.models) == ("worker", ["claude", "m", "small"])  # local: every local chat model
     assert numerics.description == "Knows floating point: traces where a loss turns NaN."
     assert (auditor.like, auditor.models) == ("reviewer", ["small"])
+    assert config.specialists["generalist"].models == ["m", "small", "claude"]  # no models: any an agent runs on
+    assert config.specialists["anyone"].models == ["m", "small", "claude"]
+    embedding = models(small={"kind": "embedding"})
+    other = load_config(config_file(models=embedding, roles=roles, specialists={"g": {"description": "Any."}}))
+    assert other.specialists["g"].models == ["m", "claude"]  # never a model no agent runs on
     assert (config.skills["kahan"].agents, config.skills["kahan"].instructions) == (["numerics"], "Use math.fsum.")
     assert list(config.files) == ["crew", "specialists", "skills"]
 
@@ -180,8 +187,10 @@ def test_other_swarm_files_replace_those_of_the_config_and_a_bad_one_names_itsel
             {"roles": {"worker": {}}, "specialists": {"s": {"description": " ", "models": ["m"]}}},
             "s needs a description",
         ),
-        ({"roles": {"worker": {}}, "specialists": {"s": {"description": "x", "models": []}}}, "s needs models"),
-        ({"roles": {"worker": {}}, "specialists": {"s": {"description": "x"}}}, r"Invalid s: .*models"),
+        (
+            {"roles": {"worker": {}}, "specialists": {"s": {"description": "x", "models": "m"}}},
+            "models of specialist s must be a list of models, or left out for any model",
+        ),
         (
             {"roles": {"worker": {}}, "specialists": {"s": {"description": "x", "models": ["nope"]}}},
             "s.models names nope, which is not in models",
