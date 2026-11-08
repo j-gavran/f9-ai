@@ -190,7 +190,8 @@ class Pool:
     def supply(self) -> dict[str, dict[str, Any]]:
         """Return what the swarm has of each model agents run on, for picking a crew: of a model of the GPU pcs, which
         {GPU_OWNER} pledges, the agents its pcs run at once, the pcs, and whether a runner reaches them now; of a Claude or
-        CERN model, the agents at once its users pledge, who they are, and how many of those agents a runner gives now.
+        CERN model, the agents at once its users pledge, who they are, how many of those agents a runner gives now, and
+        why a runner of theirs that does not give it cannot, such as a tunnel to CERN that does not run there.
         """
         pledges = self.board.pledges()
         with self._lock:
@@ -209,6 +210,7 @@ class Pool:
                 found[name] = {
                     "backend": model.backend, "agents": sum(int(pledges[user]["models"][name]) for user in users),
                     "users": users, "online": sum(r.pledge.get(name, 0) for r in runners if r.ready.get(name) is None),
+                    "why": next((r.ready[name] for r in runners if r.pledge.get(name) and r.ready.get(name)), None),
                 }  # fmt: skip
             return found
 

@@ -638,6 +638,32 @@ def cern_hub(config_file, tmp_path, monkeypatch):
     hub.board.close()
 
 
+def test_on_the_swarm_of_every_user_the_pool_says_which_pledged_models_can_be_used(config_file, tmp_path, monkeypatch):
+    monkeypatch.delenv(gateway.KEY_ENV, raising=False)  # no key, nor a tunnel, on this machine: the daemon's
+    hub = make_swarm(
+        config_file, tmp_path, monkeypatch, ROLES, {"worker": ("glm", 2)},
+        crew={"models": ["local", "claude", {"model": "glm", "agents": 3}]},
+        models={**BASE["models"], "glm": GLM}, cern={"private_dir": str(tmp_path / "private"), "proxy": ""},
+    )  # fmt: skip
+    crew = hub.crew
+    supply = {
+        "glm": {"backend": "cern", "agents": 3, "users": ["bob"], "online": 3, "why": None},
+        "claude": {"backend": "claude", "agents": 0, "users": [], "online": 0, "why": None},
+    }
+    monkeypatch.setattr(crew.executor, "supply", lambda: supply)  # as the daemon's pool says it
+    described = crew.describe()
+    assert "- glm (CERN AI Gateway, free; family glm)" in described  # bob's runner gives it, on his tunnel
+    assert "glm 1 more agent(s)" in crew.room()
+    assert "- claude (Claude, $1 and $5 per million tokens in and out, unusable now: nobody pledges it;" in described
+    assert not any(found.startswith("claude") for found in crew.room())
+    supply["glm"].update(online=0, why="The eduVPN tunnel to CERN does not run on this machine")
+    assert "- glm (CERN AI Gateway, free, unusable now: The eduVPN tunnel to CERN does not run on" in crew.describe()
+    assert not any(found.startswith("glm") for found in crew.room())
+    supply["glm"]["why"] = None  # bob's runner is gone
+    assert "unusable now: no runner of those who pledge it runs now" in crew.describe()
+    hub.board.close()
+
+
 def test_agents_on_the_gateway_work_only_while_it_can_be_used(cern_hub, tmp_path):
     crew = cern_hub.crew
     assert not crew.free("glm", "work")

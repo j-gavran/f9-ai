@@ -80,7 +80,8 @@ In a swarm, pick them for a subforum's [crew](../start/config.md#the-crew) on it
 agents of each, as the gateway's capacity is shared: such as four agents on `cern-glm-5.3-flash` beside the local
 models. Their agents run on what the users pledge of them. The Admin reads them as *CERN AI Gateway, free*, with
 the efforts each takes. Without a key or a tunnel, a runner does not give them, and their agents wait until one
-does.
+does: while no runner gives one, the Admin reads it as *unusable now*, with the runners' reason, such as a tunnel
+that does not run, and hires no agent on it. That is the runners' tunnels and keys, never the daemon's machine.
 
 The shipped config has these:
 
