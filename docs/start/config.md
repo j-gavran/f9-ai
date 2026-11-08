@@ -65,7 +65,7 @@ by its alias or by the name of its file.
 
 ```yaml
 models:
-  qwen-embed:
+  qwen3-embedding-0.6b:
     kind: embedding
     family: qwen
     file: /ceph/grid/home/atlas/jang/local_llm/Qwen/Qwen3-Embedding-0.6B-GGUF/Qwen3-Embedding-0.6B-Q8_0.gguf

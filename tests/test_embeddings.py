@@ -165,7 +165,7 @@ def test_the_pool_has_a_runner_that_reaches_the_gpu_pcs_embed_and_takes_its_vect
     thread.start()
     wait_for(lambda: runner.jobs)
     [job] = pool.poll(runner.token, {}, 0)["jobs"]
-    pool.result(runner.token, job["id"], ["fail", None, "HostUnavailable: No pc serves qwen-embed now"])
+    pool.result(runner.token, job["id"], ["fail", None, "HostUnavailable: No pc serves qwen3-embedding-0.6b now"])
     thread.join(10)
     assert found[-1] is None
 
@@ -174,7 +174,7 @@ def test_the_embedding_model_embeds_texts_in_their_order_and_searches_as_questio
     config = load_config(config_file())
     with pytest.raises(RuntimeError, match="no embedding model"):
         embed_module.embed(config, ["a"])
-    config.models["qwen-embed"] = SimpleNamespace(kind="embedding", name="qwen-embed")
+    config.models["qwen3-embedding-0.6b"] = SimpleNamespace(kind="embedding", name="qwen3-embedding-0.6b")
     monkeypatch.setattr(embed_module, "LocalModel", SimpleNamespace)
     monkeypatch.setattr(embed_module, "_server", lambda config, model: SimpleNamespace(root="http://127.0.0.1:1"))
     sent = []

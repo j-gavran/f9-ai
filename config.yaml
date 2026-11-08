@@ -27,8 +27,9 @@ ssh:
 # `vram_mib` is the GPU memory its server needs free to start, so two small servers can share a GPU; 0 means the
 # server needs the GPU to itself. `fallbacks` are smaller contexts, each with the memory it needs: a server starts
 # with the largest the free memory holds, and its supervisor tries the next when it runs out of memory loading.
-# The 24 GB pcs serve qwen-27b, gemma-31b, gemma-26b, nanbeige-33b, glm-4.7-flash and nemotron-74b, and pc12 the two
-# glm-5.3-flash of Project Maya too, one at a time, as each takes most of a GPU:
+# The 24 GB pcs serve qwen-27b, gemma-31b, gemma-26b, nanbeige-33b, glm-4.7-flash and
+# nemotron-3.5-bolt-74b-a9b, and pc12 the two glm-5.3-flash of Project Maya too, one at a time, as each takes most
+# of a GPU:
 # a pc serves the model a run asks for, and another once that server has stopped, idle for `idle_timeout`. Each
 # model lists the pcs in another order, so runs of different models starting together load on different pcs, and
 # a pc that loads one model is not started on for another.
@@ -125,7 +126,7 @@ models:
            --temp, "0.7", --top-p, "1.0", --min-p, "0.01"]
     template_kwargs: {enable_thinking: true, clear_thinking: false}
     effort: null             # its chat template only thinks or not, and template_kwargs turns thinking on
-  nemotron-74b:
+  nemotron-3.5-bolt-74b-a9b:
     family: nemotron
     file: /ceph/grid/home/atlas/jang/local_llm/nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB-GGUF/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB.gguf
     port: 8086
@@ -175,7 +176,7 @@ models:
     ram_mib: 48000
     template_kwargs: {reasoning_effort: high}
     effort: null
-  qwen-embed:
+  qwen3-embedding-0.6b:
     kind: embedding            # no agent runs on it: the board's posts and tasks by meaning, for its search, its
     family: qwen               # news and the planners' duplicates; a runner embeds for the daemon
     file: /ceph/grid/home/atlas/jang/local_llm/Qwen/Qwen3-Embedding-0.6B-GGUF/Qwen3-Embedding-0.6B-Q8_0.gguf
