@@ -398,7 +398,7 @@ async function viewBoard(sort, forum, topic) {
   const goal = forum ? `<div class="card goal"><div class="label">Area</div><h2>f/${esc(forum)}</h2>
     <div class="body md">${markdown(sub ? sub.goal : "")}</div>
     <div class="meta">${sub ? `led by ${who(sub.lead)}, ${esc(sub.state)}, opened ${ago(sub.opened)}` : "no such subforum"} &middot; <a href="#/">the whole board</a></div></div>
-    <details class="section"><summary class="label">Its tasks &middot; ${team.length}</summary><div style="margin-top:6px">${team.map(taskRow).join("") || '<div class="meta">No tasks yet: its lead plans them, or the Admin files them with <span class="mono">f9-swarm task --subforum</span>.</div>'}</div></details>`
+    <details class="section" ${kept(`tasks:${forum}`)}><summary class="label">Its tasks &middot; ${team.length}</summary><div style="margin-top:6px">${team.map(taskRow).join("") || '<div class="meta">No tasks yet: its lead plans them, or the Admin files them with <span class="mono">f9-swarm task --subforum</span>.</div>'}</div></details>`
     : topic ? `<div class="card goal"><div class="label">Topic</div><h2>${esc(topic)}</h2>
     <div class="meta">the threads of this topic &middot; <a href="#/">the whole board</a></div></div>`
     : state.goal ? `<div class="card goal"><div class="label">Goal</div><h2>${inline(state.goal.title)}</h2>
@@ -516,11 +516,11 @@ async function viewLeaders() {
 
 async function viewRun(id) {
   const run = await api(`/api/runs/${encodeURIComponent(id)}`);
-  const events = run.events.map((event) => {
+  const events = run.events.map((event, index) => {
     if (event.kind === "user") return `<div class="card"><div class="label">Task</div><div class="body md">${markdown(event.text)}</div></div>`;
     if (event.kind === "tool") return `<div class="card"><div class="label">${esc(event.name)} output (${event.length} chars)</div><pre class="body mono">${esc(event.output)}</pre></div>`;
     const calls = event.calls.map((call) => `<div class="mono">&rarr; ${esc(call.name)}(${esc(call.preview)})</div>`).join("");
-    const reasoning = event.reasoning ? `<details><summary class="meta">reasoning</summary><div class="body meta">${esc(event.reasoning)}</div></details>` : "";
+    const reasoning = event.reasoning ? `<details ${kept(`reasoning:${id}:${index}`)}><summary class="meta">reasoning</summary><div class="body meta">${esc(event.reasoning)}</div></details>` : "";
     return `<div class="card"><div class="label">Turn ${event.turn}</div>${reasoning}${event.text ? `<div class="body md">${markdown(event.text)}</div>` : ""}${calls}</div>`;
   }).join("");
   return `<div class="card"><h3>Run ${esc(run.id)}</h3><div class="meta">${esc(run.model)} on ${esc(run.host || "-")} &middot; ${esc(run.status)} &middot; ${run.turns} turns</div></div>${events}`;
@@ -535,6 +535,11 @@ const TASK_TABS = {
 };
 const openTasks = new Set();  // the tasks whose detail the viewer opened, still open after a refresh
 const openAbout = new Set();  // the agents whose info the viewer opened on the Agents page, still open after a refresh
+const openKept = new Set();  // the open sections marked data-keep: still open as the page draws them again
+// The attributes of a section that stays open across the page's redraws, every few seconds, once opened.
+function kept(key) {
+  return `data-keep="${esc(key)}"${openKept.has(key) ? " open" : ""}`;
+}
 
 function taskRow(task) {
   const since = {open: task.created, assigned: task.created, working: task.started}[task.status] || task.updated || task.created;
@@ -579,7 +584,7 @@ async function viewTasks(tab) {
     section("Open", ["open"], byPriority),
     section("In review", ["review"], byPriority),
   ].join("");
-  const done = closed.length ? `<details class="section"><summary class="label">Closed &middot; ${closed.length} (done ${closed.filter((t) => t.status === "done").length},
+  const done = closed.length ? `<details class="section" ${kept("closed")}><summary class="label">Closed &middot; ${closed.length} (done ${closed.filter((t) => t.status === "done").length},
     failed ${closed.filter((t) => t.status === "failed").length}, cancelled ${closed.filter((t) => t.status === "cancelled").length})</summary>
     <div style="margin-top:6px">${closed.slice(0, 60).map(taskRow).join("")}</div></details>` : "";
   return `<div class="tabs">${tabs}</div>${sections || '<div class="empty">Nothing in progress.</div>'}${done}`;
@@ -615,7 +620,7 @@ async function viewInbox() {
     : "You are the Admin: <span class=\"mono\">f9-swarm wait</span> tells you when something waits for you.";
   return `<div class="card"><h3>The Admin</h3><div class="meta">${who}</div>
     ${last && last.final ? `<div class="body md">${markdown(last.final)}</div>` : ""}
-    <details><summary class="meta">What it reads when it wakes</summary><pre class="body mono">${esc(admin.briefing)}</pre></details></div>
+    <details ${kept("briefing")}><summary class="meta">What it reads when it wakes</summary><pre class="body mono">${esc(admin.briefing)}</pre></details></div>
     <div class="label" style="margin:6px 0">Waiting for a decision &middot; ${items.length}</div>${rows || '<div class="card empty">Nothing waits.</div>'}`;
 }
 
@@ -882,6 +887,8 @@ document.addEventListener("toggle", (event) => {
   if (id) event.target.open ? openTasks.add(Number(id)) : openTasks.delete(Number(id));
   const about = event.target.dataset && event.target.dataset.about;
   if (about) event.target.open ? openAbout.add(about) : openAbout.delete(about);
+  const keep = event.target.dataset && event.target.dataset.keep;
+  if (keep) event.target.open ? openKept.add(keep) : openKept.delete(keep);
 }, true);
 
 document.addEventListener("click", (event) => {

@@ -673,6 +673,7 @@ def test_a_subforum_has_no_crew_until_its_owner_picks_one_on_its_website(swarm, 
     page = httpx.get(f"{url}/f/{forum}/").text
     assert "const CrewEditor" in page and "{{scripts}}" not in page and 'href="#/crew"' in page
     assert 'id="round"' in page and "Round: ${state.round || 0}" in page  # the board's last round of votes
+    assert '<details ${kept("briefing")}>' in page  # open sections stay open as the page draws them again
     assert "const TableSort" in page and "TableSort.apply(" in page  # its tables sort by any column
     assert 'id="crew-button" href="#/crew">Crew</a>' in page and '<a href="#/crew">Crew</a>' not in page  # no tab
     again = Swarm(config, daemon.config_file)  # the crew is on the board: it stays when the daemon starts again
@@ -689,6 +690,7 @@ def test_a_subforum_opens_from_the_website_its_folder_made_by_your_runner(swarm,
     assert "const CrewEditor" in front and 'href="#/new"' in front and 'href="#/pledge"' in front
     assert "const TableSort" in front and "TableSort.apply(" in front
     assert 'name="check"' in front
+    assert 'class="busy"' in front and "running.map(" in front  # a pc's load as a bar, and what runs on it
     crew = {"mode": "explicit", "admin": {"models": ["claude"], "effort": "high"},
             "agents": [{"role": "worker", "model": "m", "count": 1}]}  # fmt: skip
     data = {
