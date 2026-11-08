@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 SITE = Path(__file__).resolve().parents[1] / "f9_swarm" / "web" / "site.html"
+FRONT = SITE.with_name("front.html")
 
 # What the board makes of texts in Markdown: every text is escaped, and links go only to the web or the board.
 CASES = [
@@ -183,3 +184,6 @@ def test_the_costs_of_a_subforum_of_the_swarm_show_its_gpu_time_by_model():
     page = SITE.read_text()
     assert '${BASE ? "Model" : "Host"}' in page  # a task's share of its model's server, not a pc's time
     assert "GPU time of its tasks, by model" in page
+    assert "<th>GPU-hours</th><th>kWh</th>" in page  # and its share of what the GPUs drew
+    front = FRONT.read_text()
+    assert "<th>GPU-hours</th><th>kWh</th>" in front and "${Number(row.kwh || 0).toFixed(2)}" in front

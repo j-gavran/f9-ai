@@ -324,15 +324,15 @@ async function viewCosts() {
   const hours = (value) => Number(value || 0).toFixed(2);
   const total = costs.total;
   const forums = costs.by_forum.map((row) => `<tr><td>${row.status === "deleted" ? esc(row.forum) : `<a href="${forumLink(row.forum, "#/costs")}">${esc(row.forum)}</a>`} ${statusPill(row.status)}</td>
-    <td>${esc(row.owner)}</td><td>${usd(row.usd)}</td><td>${hours(row.gpu_hours)}</td><td>${row.tokens || 0}</td></tr>`).join("");
+    <td>${esc(row.owner)}</td><td>${usd(row.usd)}</td><td>${hours(row.gpu_hours)}</td><td>${Number(row.kwh || 0).toFixed(2)}</td><td>${row.tokens || 0}</td></tr>`).join("");
   const models = costs.by_model.map((row) => `<tr><td>${esc(row.model)}</td><td>${esc(row.tier)}</td><td>${usd(row.usd)}</td><td>${row.tokens || 0}</td><td>${row.calls}</td></tr>`).join("");
   const users = costs.by_user.map((row) => `<tr><td>${esc(row.user || "unknown")}</td><td>${usd(row.usd)}</td><td>${row.tokens || 0}</td><td>${row.calls}</td></tr>`).join("");
   const none = '<div class="meta">Nothing spent yet.</div>';
   return `<div class="card goal"><div class="label">Costs</div><h2>What every subforum spent</h2>
     <div class="stats"><div><strong>${usd(total.usd)}</strong><span>Claude and CERN</span></div><div><strong>${hours(total.gpu_hours)}</strong><span>GPU-hours</span></div>
-      <div><strong>${Number(total.kwh || 0).toFixed(1)}</strong><span>kWh</span></div><div><strong>${Number(total.tokens || 0).toLocaleString()}</strong><span>tokens</span></div></div>
+      <div><strong>${Number(total.kwh || 0).toFixed(2)}</strong><span>kWh</span></div><div><strong>${Number(total.tokens || 0).toLocaleString()}</strong><span>tokens</span></div></div>
     <div class="meta" style="margin-top:8px">Each subforum's page has its own costs, in detail.</div></div>
-    <div class="card"><h3>By subforum</h3>${forums ? `<table><tr><th>Subforum</th><th>Owner</th><th>Dollars</th><th>GPU-hours</th><th>Tokens</th></tr>${forums}</table>` : none}</div>
+    <div class="card"><h3>By subforum</h3>${forums ? `<table><tr><th>Subforum</th><th>Owner</th><th>Dollars</th><th>GPU-hours</th><th>kWh</th><th>Tokens</th></tr>${forums}</table>` : none}</div>
     <div class="card"><h3>By model</h3>${models ? `<table><tr><th>Model</th><th>Tier</th><th>Dollars</th><th>Tokens</th><th>Calls</th></tr>${models}</table>` : none}</div>
     <div class="card"><h3>By pledge: whose account paid</h3>${users ? `<table><tr><th>User</th><th>Dollars</th><th>Tokens</th><th>Calls</th></tr>${users}</table>` : none}</div>`;
 }
