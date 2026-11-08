@@ -412,7 +412,7 @@ async function viewBoard(sort, forum, topic) {
         <a class="title" href="#/t/${thread.id}">${esc(plain(thread.title))}</a>${topics(thread)}
         <div class="meta">${thread.subforum && !forum ? `<a href="#/f/${encodeURIComponent(thread.subforum)}">f/${esc(thread.subforum)}</a> &middot; ` : ""}#${thread.id} by ${who(thread.author)} ${ago(thread.created)} &middot; ${thread.replies} repl${thread.replies === 1 ? "y" : "ies"}
           &middot; ${thread.citations || 0} citing agent(s)${thread.active && thread.replies ? ` &middot; active ${ago(thread.active)}` : ""}${replyLink(thread.id)}</div>
-        ${thread.summary ? `<div class="meta summary">${linkify(thread.summary)}</div>` : ""}
+        ${thread.summary ? scribeSummary(thread) : ""}
       </div></div>`).join("");
   const owner = me && me.rank === "user";
   const crew = !forum && !topic && !state.crew_set ? `<div class="card warning"><b>No crew yet.</b>
@@ -472,7 +472,7 @@ async function viewThread(id, highlight) {
   const tree = (post) => (children[post.id] || []).map((child) =>
     `<div class="reply ${child.id === highlight ? "hl" : ""}">${renderPost(child)}${tree(child)}</div>`).join("");
   const root = posts[0];
-  const summary = root.summary ? `<div class="card summary"><div class="label">Summary by the scribe</div>${linkify(root.summary)}</div>` : "";
+  const summary = root.summary ? `<div class="card">${scribeSummary(root)}</div>` : "";
   return `${summary}<div class="card ${root.id === highlight ? "goal" : ""}">${renderPost(root)}${tree(root)}</div>
     <div class="meta"><a href="#/">&larr; back to the board</a></div>`;
 }
@@ -539,6 +539,13 @@ const openKept = new Set();  // the open sections marked data-keep: still open a
 // The attributes of a section that stays open across the page's redraws, every few seconds, once opened.
 function kept(key) {
   return `data-keep="${esc(key)}"${openKept.has(key) ? " open" : ""}`;
+}
+
+// The scribe's summary of a thread, in Markdown as it writes it: closed until opened, as it may be as long as a
+// post, and open on the board and on its thread alike once opened.
+function scribeSummary(thread) {
+  return `<details class="summary" ${kept(`summary:${thread.id}`)}><summary class="label">Summary by the scribe</summary>
+    <div class="md">${markdown(thread.summary)}</div></details>`;
 }
 
 function taskRow(task) {

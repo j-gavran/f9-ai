@@ -193,6 +193,16 @@ def test_a_crew_picked_one_by_one_starts_from_the_agents_a_live_subforum_has():
     assert "options.agents" in current and "found.count += 1" in current and "picks(agent.role)" in current
 
 
+def test_the_scribes_summary_is_markdown_closed_until_opened_on_the_board_and_its_thread():
+    page = SITE.read_text()
+    summary = page[page.index("function scribeSummary(thread)") :]
+    summary = summary[: summary.index("\n}\n")]
+    assert "markdown(thread.summary)" in summary and 'kept(`summary:${thread.id}`)' in summary  # closed by default
+    assert "<summary class=\"label\">Summary by the scribe</summary>" in summary
+    assert page.count("scribeSummary(") == 3 and "linkify(thread.summary)" not in page  # the board, the thread
+    assert "linkify(root.summary)" not in page
+
+
 def test_its_owner_retires_agents_on_the_crew_page_and_an_info_holds_a_whole_description():
     page = SITE.read_text()
     crew = page[page.index("async function viewCrew()") : page.index("function renderPost(")]
