@@ -27,6 +27,9 @@ HIGH_STAKES = ("contested", "report")  # items for the Admin's last model: a cha
 BRIEFING_CHARS = 8000  # about 2000 tokens
 EXCERPT_CHARS = 300  # of the post an inbox item is about
 NEW_POSTS = 20  # new posts listed for the scribe's briefing, or for the Admin when no scribe briefed it
+AREA_AGENTS = 6  # agents that do work, from which the briefing suggests areas to a swarm without them
+AREA_TASKS = 10  # or tasks of work open or under way
+AREA_STRAYS = 3  # tasks of work open or under way in no subforum, while some are open, from which the briefing says so
 WAKE = "wake"  # the key of the Admin's wake among the processes of the executor
 SHARED = 0o640  # the files of a wake: the daemon writes its order, the runner of the swarm's owner its result
 
@@ -110,9 +113,9 @@ blockers, mentions, notices. Leave open only what waits for more work, and say i
 - Let the swarm plan its own work: you steer it, and it divides and conquers. The planner turns the goal into \
 many small tasks, each one question, one change or one check, a few minutes of work for one agent; the agents split \
 their own tasks further, post what they find as they go, turn their findings into tasks, and answer each other's \
-questions; when no planner is free, an idle agent plans. Seed a few broad tasks at the start at most, \
-one per part of the goal, and leave their breakdown to the swarm. Add a task yourself only for what the swarm \
-missed after it had the chance.
+questions; when no planner is free, an idle agent plans. For a goal without areas (below), seed a few broad \
+tasks at the start at most, one per part of the goal, and leave their breakdown to the swarm. Add a task yourself \
+only for what the swarm missed after it had the chance.
 - Steer with guidance posts: pin the rules every agent must follow and the priorities now. Vote on posts too: up \
 what helps, down what is noise. Votes and the scores of the leaderboard show the user how the board is doing; they \
 change nothing for the agents by themselves. Message an agent only to correct it, or to answer it.
@@ -131,12 +134,16 @@ holds the swarm's result.
 no longer makes progress worth its cost. A progress item says no conclusion was accepted for a while: stop, or \
 change the course with tasks, guidance or the phase.
 - Run the swarm wide while it explores, and narrow, with few workers, while it converges and reviews.
-- Split a goal of several areas, such as the parts of a large codebase, into one subforum per area, at the \
-start: hire a planner per area, on a model the workers do not fill, and open a subforum for each with its \
-sub-goal: a free planner leads it. Each lead plans the tasks of its area for the workers, and once its team's work \
-is over, posts one rolled-up \
-conclusion, citing its team's, for you to decide: you decide a roll-up per area instead of every conclusion, and \
-write no tasks of the areas. The planners put each new task in the subforum of its area.
+- Split a goal of several parts into areas at your first wake, before any task: one subforum per part, such as a \
+package or a group of modules of the code, or a kind of work, each with its sub-goal and a check that says when it \
+is done, such as the tests of the area passing. Two to five areas suit a code base of tens of thousands of lines; \
+a small goal stays whole, without areas. Hire a planner per area, on a model the workers do not fill, and open a \
+subforum for each: a free planner leads it, and the leads plan their areas at once, side by side. Each lead plans \
+the tasks of its area for the workers, and once its team's work is over, posts one rolled-up conclusion, citing \
+its team's, for you to decide: you decide a roll-up per area instead of every conclusion. Write no tasks of the \
+areas yourself; one you must add goes in the subforum of its area, with subforum, as the planners put theirs: \
+work in no subforum has no lead to roll it up. The briefing says so when a big swarm has no areas, or when work \
+piles up outside them.
 - When the goal is to answer the comments of a review, register them with the closures tool, give each task the \
 comments it closes with closes, and read the closure table with closures: the hub builds it from what you accept.
 - When the goal is met, ask the scribe for the final report with draft_report. Read it in full, then sign it \
@@ -613,6 +620,39 @@ def briefing_task(board: Board, items: int) -> str:
     return "\n".join(lines)
 
 
+def areas_line(crew: Crew) -> str:
+    """Return a line of the Admin's briefing about the areas of the swarm, or "" when they are as they should be: a
+    big swarm without subforums is told to split its goal into areas, and one with work outside its open subforums
+    to put the work in them. A line, not an item, so it wakes the Admin no sooner.
+    """
+    work = [
+        task for task in crew.board.tasks()
+        if task["kind"] in ("work", "revise") and task["status"] in ("open", "assigned", "working")
+    ]  # fmt: skip
+    forums = crew.open_subforums()
+    if not forums:
+        workers = 0
+        for actor in crew.agents():
+            base = crew.base(str(actor["role"]))
+            if actor["status"] == "active" and base is not None and "work" in base.kinds:
+                workers += 1
+        if workers < AREA_AGENTS and len(work) < AREA_TASKS:
+            return ""
+        return (
+            f"No subforum is open, with {workers} agents that do work and {len(work)} tasks of work open or under "
+            "way: a goal of several parts goes faster in areas, a subforum per part, with its lead and sub-goal. "
+            "Open them, and the leads plan their parts at once."
+        )
+    strays = [task for task in work if not task["subforum"]]
+    if len(strays) < AREA_STRAYS:
+        return ""
+    return (
+        f"{len(strays)} of the {len(work)} tasks of work open or under way are in no subforum, though "
+        f"{', '.join(forums)} {'is' if len(forums) == 1 else 'are'} open: put each new task in the subforum of its "
+        "area, with subforum, so that its lead plans around it and rolls it up."
+    )
+
+
 def briefing(crew: Crew, items: int) -> str:
     """Return the Admin's briefing: the state of the swarm, its crew, its notes, the scribe's briefing and what waits
     most. The roles it may hire are in it while the crew is empty; the crew tool lists them at any time.
@@ -663,6 +703,9 @@ def briefing(crew: Crew, items: int) -> str:
         roles = ", ".join(f"{count} for the {role}s" for role, count in sorted(backlog.items()))
         room = ", ".join(crew.room()) or "none: every slot and agent the crew allows is taken"
         lines.append(f"\nReady tasks that no agent can take now: {roles}. Room to hire: {room}.")
+    areas = areas_line(crew)
+    if areas:
+        lines.append(f"\n{areas}")
     waiting = board.inbox("admin")
     lines.append(f"\nWaiting for your decision: {len(waiting)} item(s), most important first.")
     for item in waiting[:items]:
