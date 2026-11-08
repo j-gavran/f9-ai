@@ -148,6 +148,18 @@ def test_a_briefing_the_clerk_does_not_finish_in_time_is_cancelled(hub):
     assert hub.board.get("brief_task") == ""
 
 
+def test_a_subforum_without_a_cap_wakes_its_admin_on_the_cap_of_a_run(hub, tmp_path):
+    hub.board.set("budget_usd", "0")  # no cap
+    hub.board.record_usage("worker-1", "claude", "claude", usd=5.0)
+    hub.post(WORKER, {"type": "blocker", "title": "No data"})
+    assert hub.desk.due(hub.desk.waiting())  # no cap to stop it
+    assert "Spend: $5 (no cap), " in briefing(hub.crew, 10)
+    hub.desk.tick()
+    hub.desk.join(10)
+    arguments = json.loads((tmp_path / "arguments.json").read_text())
+    assert arguments[arguments.index("--max-budget-usd") + 1] == "0.5"  # claude.run_usd alone
+
+
 def test_a_wake_is_a_fresh_claude_session_with_the_admins_tools(hub, tmp_path):
     challenged = hub.post(WORKER, {"type": "finding", "title": "Clamp p"})
     hub.board.raise_item("admin", "contested", "reviewer-1 challenges it", stakes=3, post=challenged)
@@ -223,8 +235,9 @@ def test_the_admin_tools_act_through_the_hub_with_its_powers(running):
     posted = tools.call("post", json.dumps({"title": "Clamp first", "pin": True}))
     assert hub.board.get_post(int(posted.removeprefix("Posted #").rstrip(".")))["pinned"] == 1
     assert tools.call("set_budget", json.dumps({"usd": 3})) == (
-        "The caps are $3 and 2 GPU-hours; the swarm is running."
+        "Caps: $3 of Claude spend and 2 GPU-hours; the swarm is running."
     )
+    assert tools.call("set_budget", json.dumps({"usd": 0, "gpu_hours": 0})) == "Caps: none; the swarm is running."
     assert tools.call("accept", json.dumps({"posts": [blocker], "reason": "ok"})) == (
         f"Error: Post {blocker} is not a conclusion."
     )

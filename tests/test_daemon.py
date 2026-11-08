@@ -281,6 +281,19 @@ def test_a_closed_subforum_keeps_its_board(swarm, runner, tmp_path):
     assert httpx.get(f"{url}/f/{forum}/api/threads", params={"token": runner.token}).status_code == 200
 
 
+def test_a_subforum_has_no_caps_unless_it_is_given_some(swarm, tmp_path):
+    daemon, config, _ = swarm
+    token = sign_in(daemon)
+    board = daemon.board.scope(join(daemon, config, token, repository(tmp_path / "proj")))
+    assert (board.get("budget_usd"), board.get("budget_gpu_hours")) == ("0.0", "0.0")
+    capped = join(
+        daemon, config, token, repository(tmp_path / "other"), "Find the bug", budget_usd=0, budget_gpu_hours=4
+    )
+    assert daemon.board.scope(capped).get("budget_gpu_hours") == "4.0"
+    with pytest.raises(HubError, match="must not be negative, 0 for none"):
+        join(daemon, config, token, repository(tmp_path / "third"), "Find the leak", budget_usd=-1)
+
+
 def test_the_daemon_takes_up_the_subforums_it_ran(swarm, tmp_path):
     daemon, config, _ = swarm
     forum = join(daemon, config, sign_in(daemon), repository(tmp_path / "proj"))
@@ -302,7 +315,7 @@ def test_the_commands_open_a_subforum_act_in_it_and_close_it(swarm, tmp_path, ca
     out = capsys.readouterr().out
     forum = forums.current(config)
     assert forum is not None and forum.startswith(f"{ME}-find-the-nan-")
-    assert f"Subforum {forum} opened on the swarm" in out and "Your runner started" in out
+    assert f"Subforum {forum} opened on the swarm" in out and "Your runner started" in out and "Caps: none." in out
     assert "No agent works until you pick its crew, on its website" in out
     assert f"/f/{forum}/?token=" in out and out.count("http://") == 1 and "#/crew\n" in out  # one link: its crew
     assert (daemon.forums / forum / "repo" / ".git").is_dir()
@@ -314,7 +327,8 @@ def test_the_commands_open_a_subforum_act_in_it_and_close_it(swarm, tmp_path, ca
     assert "From another, forward its port first: ssh -N -L" in out
     assert cli.main(["post", "guidance", "Start with the loss", *options]) == 0
     assert cli.main(["status", *options]) == 0
-    assert f"swarm    {forum}, running" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert f"swarm    {forum}, running" in out and "spend    $0 (no cap), 0 GPU-hours (no cap)" in out
     assert cli.main(["stop", "--reason", "done", *options]) == 0
     assert f"Subforum {forum} stopped" in capsys.readouterr().out
     assert cli.main(["report", *options]) == 0
@@ -598,6 +612,7 @@ def test_a_subforum_opens_from_the_website_its_folder_made_by_your_runner(swarm,
     daemon, config, url = swarm
     options = httpx.get(f"{url}/api/new", params={"token": runner.token}).json()
     assert options["runner"]["host"] == runner.host and options["crew"]["suggested"]["mode"] == "quota"
+    assert (options["budget_usd"], options["budget_gpu_hours"]) == (0.0, 0.0)  # no caps unless given
     front = httpx.get(f"{url}/").text
     assert "const CrewEditor" in front and 'href="#/new"' in front and 'href="#/pledge"' in front
     assert "const TableSort" in front and "TableSort.apply(" in front

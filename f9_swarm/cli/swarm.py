@@ -36,8 +36,8 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     start = commands.add_parser("start", parents=[common], help="start a swarm with a goal")
     start.add_argument("goal", help="the goal of the swarm, pinned on its board")
     start.add_argument("-C", "--workdir", help="the directory the swarm works on (default: the current directory)")
-    start.add_argument("--budget-usd", type=float, help="the cap of the session's API spend (default: from the config)")
-    start.add_argument("--gpu-hours", type=float, help="the cap of the session's GPU time (default: from the config)")
+    start.add_argument("--budget-usd", type=float, help="a cap of the subforum's Claude spend (default: none)")
+    start.add_argument("--gpu-hours", type=float, help="a cap of the subforum's GPU time (default: none)")
     start.add_argument(
         "--specialists", help="the specialists file: roles the Admin may hire by name (default: the config's)"
     )
@@ -211,8 +211,8 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     phase.add_argument("phase", choices=("wide", "narrow"))
     phase.add_argument("--reason", required=True, help="why, for the moderation log")
     budget = commands.add_parser("budget", parents=[which], help="change the caps of the session's spend")
-    budget.add_argument("--usd", type=float, help="the cap of the API spend")
-    budget.add_argument("--gpu-hours", type=float, help="the cap of the GPU time")
+    budget.add_argument("--usd", type=float, help="the cap of the Claude spend, 0 for none")
+    budget.add_argument("--gpu-hours", type=float, help="the cap of the GPU time, 0 for none")
 
 
 def admin_client(config: Config, directory: Path) -> HubClient:
@@ -325,7 +325,7 @@ def join(args: argparse.Namespace, config: Config, config_file: Path) -> int:
     else:
         _print(f"{workdir} is no git repository: the work runs on your runner alone, in it.")
     _print("Your runner started: it gives the swarm your pledge." if started else "Your runner runs already.")
-    _print(f"Budget: ${budget_usd:g} of API spend, {gpu_hours:g} GPU-hours.")
+    _print(f"Caps: {lifecycle.caps_text(budget_usd, gpu_hours)}.")
     if admin == "manual":
         _print(
             "You are the Admin: run `f9-swarm wait` in the background; it returns when a decision waits, such as the"
@@ -379,7 +379,7 @@ def start(args: argparse.Namespace, config: Config, config_file: Path) -> int:
     client = HubClient.admin(directory)
     goal = client.post("/api/goal", {"text": args.goal})["id"]
     _print(f"Swarm {directory.name} started, goal pinned as post {goal}.")
-    _print(f"Budget: ${budget_usd:g} of API spend, {gpu_hours:g} GPU-hours.")
+    _print(f"Caps: {lifecycle.caps_text(budget_usd, gpu_hours)}.")
     if admin == "manual":
         _print("You are the Admin. Hire the crew first: `f9-swarm agents` lists the roles and models, `f9-swarm hire`")
         _print("hires. Then run `f9-swarm wait` in the background; it returns when a decision waits.")
@@ -425,7 +425,7 @@ def status(args: argparse.Namespace, config: Config, directory: Path) -> int:
     _print(f"goal     {goal}")
     _print(f"workdir  {state['workdir']}")
     _print(
-        f"spend    ${spend['usd']:g} of ${state['budget_usd']:g}, {spend['gpu_hours']:g} of {state['budget_gpu_hours']:g} GPU-hours"
+        f"spend    {lifecycle.spend_text(spend['usd'], spend['gpu_hours'], state['budget_usd'], state['budget_gpu_hours'])}"
     )
     _print(f"tasks    {tasks}")
     _print(f"agents   {state['agents']}")
@@ -648,7 +648,7 @@ def act(args: argparse.Namespace, config: Config, directory: Path) -> int:
     elif command == "budget":
         state = client.post("/api/budget", {"budget_usd": args.usd, "budget_gpu_hours": args.gpu_hours})
         _print(
-            f"Budget: ${state['budget_usd']:g}, {state['budget_gpu_hours']:g} GPU-hours; the swarm is {state['status']}."
+            f"Caps: {lifecycle.caps_text(state['budget_usd'], state['budget_gpu_hours'])}; the swarm is {state['status']}."
         )
     return 0
 

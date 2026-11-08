@@ -158,6 +158,12 @@ class Swarm:
             admin_mode = str(data.get("admin_mode") or self.config.swarm.admin_mode)
             if admin_mode not in ADMIN_MODES:
                 raise BoardError(f"The Admin is {' or '.join(ADMIN_MODES)}, not {admin_mode}.")
+            caps: dict[str, float] = {}  # 0 for no cap, the default
+            for key in ("budget_usd", "budget_gpu_hours"):
+                given = data.get(key)
+                caps[key] = float(given) if given is not None else float(getattr(self.config.swarm, key))
+                if caps[key] < 0:
+                    raise BoardError(f"The cap {key} must not be negative, 0 for none, not {caps[key]:g}.")
             run_on = str(data.get("run_on") or "any")
             if run_on not in RUN_ON:
                 raise BoardError(f"A subforum runs its work on {' or '.join(RUN_ON)} runner, not {run_on}.")
@@ -172,8 +178,8 @@ class Swarm:
                 ("status", "starting"),
                 ("workdir", workdir),
                 ("source", str(data.get("source") or "")),
-                ("budget_usd", str(float(data.get("budget_usd") or self.config.swarm.budget_usd))),
-                ("budget_gpu_hours", str(float(data.get("budget_gpu_hours") or self.config.swarm.budget_gpu_hours))),
+                ("budget_usd", str(caps["budget_usd"])),
+                ("budget_gpu_hours", str(caps["budget_gpu_hours"])),
                 ("admin_mode", admin_mode),
                 ("phase", "wide"),
                 ("read_dirs", json.dumps([str(path) for path in data.get("read_dirs") or []])),
@@ -194,7 +200,7 @@ class Swarm:
 
     def options(self, user: str) -> dict[str, Any]:
         """Return what the website's form for a new subforum offers `user`: what its crew may be picked from, their
-        runner, which makes its folder, and the caps a subforum has unless they give others.
+        runner, which makes its folder, and the caps a subforum has unless they give others, 0 for none.
         """
         settings = self.config.swarm
         return {

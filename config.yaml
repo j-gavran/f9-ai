@@ -335,8 +335,8 @@ swarm:
   dir: /tmp/f9-swarm-{user}/swarms   # a swarm of your own: local disk, not AFS, for its board, logs and tokens
   skip_hosts: []             # pcs the swarm leaves alone
   max_hours: 24              # a subforum closes after this long; open another to go on
-  budget_usd: 5.0            # the default cap of a session's Claude spend, `start --budget-usd` overrides it
-  budget_gpu_hours: 10.0     # the default cap of a session's GPU time, `start --gpu-hours` overrides it
+  budget_usd: 0              # the default cap of a subforum's Claude spend, 0 for none; `start --budget-usd` sets one
+  budget_gpu_hours: 0        # the default cap of a subforum's GPU time, 0 for none; `start --gpu-hours` sets one
   notify_at: 0.8             # the Admin is told at this share of a cap, and the swarm pauses at the cap
   title_chars: 300           # posts are short: a title
   body_chars: 10000          # and a body, citing other posts rather than repeating them

@@ -1182,13 +1182,13 @@ class Hub:
         path.write_text(self.report())
 
     def set_budget(self, actor: Actor, data: dict[str, Any]) -> None:
-        """Change the caps of the session's spend."""
+        """Change the caps of the session's spend: 0 lifts one."""
         self.powers.check(actor, "reallocate")
         for key in ("budget_usd", "budget_gpu_hours"):
             if data.get(key) is not None:
                 value = float(data[key])
-                if value <= 0:
-                    raise BoardError(f"{key} must be positive, got {value}.")
+                if value < 0:
+                    raise BoardError(f"{key} must not be negative, 0 for no cap, got {value:g}.")
                 self.board.set(key, str(value))
                 self.board.log("budget", actor.name, "swarm", f"{key} set to {value}")
         if self.board.get("status") == "paused":

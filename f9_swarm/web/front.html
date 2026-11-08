@@ -238,8 +238,9 @@ async function viewNew() {
       <label class="field">Check <input name="check" placeholder="such as pytest -q (optional)">
         <span class="hint">A command that judges a piece of work, such as its tests: the swarm runs it on every result before its review.</span></label>
       <div class="section"><h3>Crew</h3><div id="new-crew"></div></div>
-      <div class="inline">Caps <label class="inline">$<input name="budget_usd" type="number" min="0" step="1" value="${options.budget_usd}" style="width:90px"> of Claude spend</label>
-        <label class="inline"><input name="budget_gpu_hours" type="number" min="0" step="1" value="${options.budget_gpu_hours}" style="width:80px"> GPU-hours</label></div>
+      <div class="inline">Caps <label class="inline">$<input name="budget_usd" type="number" min="0" step="1" value="${options.budget_usd || ""}" placeholder="none" style="width:90px"> of Claude spend</label>
+        <label class="inline"><input name="budget_gpu_hours" type="number" min="0" step="1" value="${options.budget_gpu_hours || ""}" placeholder="none" style="width:80px"> GPU-hours</label>
+        <span class="meta">empty for no cap</span></div>
       <label class="choice"><input type="checkbox" name="run_on"> Run its work on my runner alone, for work that needs my machine</label>
       <div><button type="submit" class="primary">Open the subforum</button> <span class="hint note"></span></div>
     </form>`;

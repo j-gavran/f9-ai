@@ -31,8 +31,8 @@ class SwarmConfig:
     skip_hosts: list[str] = field(default_factory=list)  # hosts a swarm leaves alone
     read_dirs: list[str] = field(default_factory=list)  # what Claude agents may read besides the working directory
     max_hours: float = 8.0  # a swarm stops after this long, below the lifetime of a Kerberos ticket
-    budget_usd: float = 5.0  # the default cap of a session's API spend
-    budget_gpu_hours: float = 10.0  # the default cap of a session's GPU time
+    budget_usd: float = 0.0  # the default cap of a subforum's Claude spend: 0 for none
+    budget_gpu_hours: float = 0.0  # the default cap of a subforum's GPU time: 0 for none
     notify_at: float = 0.8  # the share of a cap at which the Admin is told
     title_chars: int = 100
     body_chars: int = 1500
@@ -121,11 +121,15 @@ class SwarmConfig:
             )
         self.dir = str(self.dir)
         self.skip_hosts = [str(host) for host in self.skip_hosts]
-        positive = ("max_hours", "budget_usd", "budget_gpu_hours", "notify_at", "refresh", "meter_every")
+        positive = ("max_hours", "notify_at", "refresh", "meter_every")
         for name in positive:
             setattr(self, name, float(getattr(self, name)))
             if getattr(self, name) <= 0:
                 raise ValueError(f"swarm.{name} must be positive, got {getattr(self, name)}.")
+        for name in ("budget_usd", "budget_gpu_hours"):
+            setattr(self, name, float(getattr(self, name)))
+            if getattr(self, name) < 0:
+                raise ValueError(f"swarm.{name} must not be negative, 0 for no cap, got {getattr(self, name)}.")
         self.title_chars = int(self.title_chars)
         self.body_chars = int(self.body_chars)
         self.admin_body_chars = int(self.admin_body_chars)
@@ -145,6 +149,22 @@ def new_id(goal: str) -> str:
     """Return a new swarm id: the start time, a slug of the goal and a random suffix."""
     slug = re.sub(r"[^a-z0-9]+", "-", goal.lower()).strip("-")[:24].strip("-") or "swarm"
     return f"{dt.datetime.now().astimezone():%Y%m%d-%H%M%S}-{slug}-{secrets.token_hex(2)}"
+
+
+def caps_text(usd: float, gpu_hours: float) -> str:
+    """Return the caps of a subforum, where 0 is none: `$5 of Claude spend and 10 GPU-hours`, or `none`."""
+    found = [f"${usd:g} of Claude spend"] if usd > 0 else []
+    found += [f"{gpu_hours:g} GPU-hours"] if gpu_hours > 0 else []
+    return " and ".join(found) or "none"
+
+
+def spend_text(usd: float, gpu_hours: float, cap_usd: float, cap_gpu_hours: float) -> str:
+    """Return the spend of a subforum against its caps, where 0 is none: `$1.5 of $5, 2 GPU-hours (no cap)`."""
+    money = f"${usd:g} of ${cap_usd:g}" if cap_usd > 0 else f"${usd:g} (no cap)"
+    hours = (
+        f"{gpu_hours:g} of {cap_gpu_hours:g} GPU-hours" if cap_gpu_hours > 0 else f"{gpu_hours:g} GPU-hours (no cap)"
+    )
+    return f"{money}, {hours}"
 
 
 def create(
