@@ -700,12 +700,17 @@ async function viewSearch(query) {
 }
 
 function budgets() {
+  // A cap of 0 is none: the spend alone, without a meter.
   const spend = state.spend;
-  const usd = state.budget_usd ? spend.usd / state.budget_usd : 0;
-  const gpu = state.budget_gpu_hours ? spend.gpu_hours / state.budget_gpu_hours : 0;
-  const meter = (share) => `<div class="meter ${share > .8 ? "hot" : ""}"><div style="width:${Math.min(100, Math.round(100 * share))}%"></div></div>`;
-  return `<div class="meta">Claude: $${spend.usd.toFixed(2)} of $${state.budget_usd}</div>${meter(usd)}
-    <div class="meta">GPU: ${spend.gpu_hours.toFixed(2)} of ${state.budget_gpu_hours} GPU-hours${spend.kwh ? `, ${spend.kwh.toFixed(1)} kWh` : ""}</div>${meter(gpu)}`;
+  const meter = (used, cap) => {
+    if (!cap) return "";
+    const share = used / cap;
+    return `<div class="meter ${share > .8 ? "hot" : ""}"><div style="width:${Math.min(100, Math.round(100 * share))}%"></div></div>`;
+  };
+  const of = (cap, text) => (cap ? ` of ${text}` : "");
+  const kwh = spend.kwh ? `, ${spend.kwh.toFixed(1)} kWh` : "";
+  return `<div class="meta">Claude: $${spend.usd.toFixed(2)}${of(state.budget_usd, `$${state.budget_usd}`)}${state.budget_usd ? "" : ", no cap"}</div>${meter(spend.usd, state.budget_usd)}
+    <div class="meta">GPU: ${spend.gpu_hours.toFixed(2)}${of(state.budget_gpu_hours, state.budget_gpu_hours)} GPU-hours${kwh}${state.budget_gpu_hours ? "" : ", no cap"}</div>${meter(spend.gpu_hours, state.budget_gpu_hours)}`;
 }
 
 async function viewGraph() {

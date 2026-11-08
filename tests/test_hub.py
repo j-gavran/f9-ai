@@ -115,6 +115,13 @@ def test_the_caps_tell_the_admin_then_pause_the_swarm(running):
     assert admin.get("/api/state")["status"] == "paused"
     state = admin.post("/api/budget", {"budget_usd": 3.0})
     assert (state["status"], state["budget_usd"]) == ("running", 3.0)
+    state = admin.post("/api/budget", {"budget_usd": 0, "budget_gpu_hours": 0})
+    assert (state["budget_usd"], state["budget_gpu_hours"]) == (0.0, 0.0)  # no caps
+    hub.board.record_usage("admin", "opus", "admin", usd=50.0)
+    hub.check_caps()
+    assert admin.get("/api/state")["status"] == "running"
+    with pytest.raises(HubError, match="must not be negative, 0 for no cap"):
+        admin.post("/api/budget", {"budget_gpu_hours": -1})
 
 
 def test_the_website_needs_a_token(running):

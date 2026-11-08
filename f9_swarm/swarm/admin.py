@@ -19,6 +19,7 @@ from f9_swarm.swarm.checks import checks_lines, facts, integration_line
 from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.closures import summary
 from f9_swarm.swarm.crew import Crew
+from f9_swarm.swarm.lifecycle import caps_text, spend_text
 from f9_swarm.swarm.roles import DeskModels
 
 URGENT = 3  # items of these stakes wake the Admin at once, such as blockers, challenged conclusions, the final report
@@ -213,7 +214,8 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         ["post"],
     ),
     "set_budget": (
-        "Change the caps of the session: dollars of Claude spend, and GPU-hours. A paused swarm resumes.",
+        "Change the caps of the session: dollars of Claude spend, and GPU-hours; 0 lifts a cap. A paused swarm "
+        "resumes.",
         {"usd": {"type": "number"}, "gpu_hours": {"type": "number"}},
         [],
     ),
@@ -478,7 +480,7 @@ class AdminTools:
 
     def _set_budget(self, usd: float | None = None, gpu_hours: float | None = None) -> str:
         state = self.client.post("/api/budget", {"budget_usd": usd, "budget_gpu_hours": gpu_hours})
-        return f"The caps are ${state['budget_usd']:g} and {state['budget_gpu_hours']:g} GPU-hours; the swarm is {state['status']}."
+        return f"Caps: {caps_text(state['budget_usd'], state['budget_gpu_hours'])}; the swarm is {state['status']}."
 
     def _crew(self) -> str:
         return str(self.client.get("/api/crew")["text"])
@@ -602,11 +604,11 @@ def briefing(crew: Crew, items: int) -> str:
     tasks: dict[str, int] = {}
     for task in board.tasks():
         tasks[task["status"]] = tasks.get(task["status"], 0) + 1
+    caps = float(board.get("budget_usd", "0")), float(board.get("budget_gpu_hours", "0"))  # 0 for none
     lines = [
         f"Goal: {board.get('goal')}",
         f"Status: {board.get('status')}, {board.get('phase') or 'wide'}. "
-        f"Spend: ${spend['usd']:g} of ${float(board.get('budget_usd', '0')):g}, "
-        f"{spend['gpu_hours']:g} of {float(board.get('budget_gpu_hours', '0')):g} GPU-hours.",
+        f"Spend: {spend_text(spend['usd'], spend['gpu_hours'], *caps)}.",
         f"Tasks: {', '.join(f'{count} {name}' for name, count in sorted(tasks.items())) or 'none'}.",
         f"Established: {established(board)} conclusions accepted; epoch {board.get('epoch') or '0'}.",
         f"\n{crew.describe(roles=not crew.agents())}",
@@ -715,8 +717,9 @@ class AdminDesk:
             return False
         if self.wakes_last_hour() >= self.settings.admin_wakes_per_hour:
             return False
-        # At the cap, more money is the user's decision: a wake would spend past it.
-        return bool(self.board.spend()["usd"] < float(self.board.get("budget_usd", "0")))
+        # At the cap, more money is the user's decision: a wake would spend past it. A cap of 0 is none.
+        cap = float(self.board.get("budget_usd", "0"))
+        return cap <= 0 or self.board.spend()["usd"] < cap
 
     def briefed(self, waiting: list[dict[str, Any]]) -> bool:
         """Return whether the Admin may wake: the Clerk briefed it, or cannot in time. Queue the briefing first."""
@@ -764,8 +767,10 @@ class AdminDesk:
             self.board.set("brief_task", "")
         text = briefing(self.crew, self.settings.admin_items)
         self.board.set("clerk_note", "")
-        left = float(self.board.get("budget_usd", "0")) - self.board.spend()["usd"]
-        budget = min(self.config.claude.run_usd, left)
+        budget = self.config.claude.run_usd
+        cap = float(self.board.get("budget_usd", "0"))  # 0 for none
+        if cap > 0:
+            budget = min(budget, cap - self.board.spend()["usd"])  # what is left of it, at most
         started = time.time()
         stamp = f"{started:.6f}"
         effort = self.role.effort if self.role is not None and self.role.effort else model.effort
