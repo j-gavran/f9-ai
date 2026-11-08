@@ -171,6 +171,45 @@ def test_a_web_page_such_as_a_forum_thread_keeps_its_readable_text_and_comes_aga
     assert page_text("<title>T</title><p>a<br>b</p><pre>x  =  1</pre>") == ("T", "a\nb\n\n```\nx  =  1\n```")
 
 
+JOURNAL = (
+    b"""<html><head><title>Asymptotic formulae | The European Physical Journal C | Springer Nature Link</title>
+<meta name="citation_title" content="Asymptotic formulae for likelihood-based tests of new physics">
+<meta name="citation_author" content="Cowan, Glen"><meta name="citation_author" content="Cranmer, Kyle">
+<meta name="citation_publication_date" content="2011/02"><meta name="citation_doi" content="10.1140/epjc/s10052-011-1554-0">
+<meta name="citation_journal_title" content="The European Physical Journal C">
+<meta name="dc.description" content="We describe likelihood-based statistical tests. They use the Asimov data set.">
+<meta name="citation_pdf_url" content="https://link.springer.com/content/pdf/10.1140/epjc/s10052-011-1554-0.pdf">
+</head><body><header>Skip to main content Advertisement Log in</header><main><h1>Asymptotic formulae</h1><p>"""
+    + b"The abstract and the sections of the article. " * 20
+    + b"</p></main><footer>Springer Nature</footer></body></html>"
+)
+
+
+def test_a_journal_page_brings_its_record_and_its_open_pdf_and_is_the_document_of_its_doi(kb, web):
+    url = "https://link.springer.com/article/10.1140/epjc/s10052-011-1554-0"
+    web.pages[url] = Page(url, "text/html", JOURNAL)
+    web.pages["https://link.springer.com/content/pdf/10.1140/epjc/s10052-011-1554-0.pdf"] = b"%PDF-1.4 the article"
+    found = kb.add(url, "researcher-1")
+    doi = "10.1140/epjc/s10052-011-1554-0"
+    assert found["id"] == f"doi-{knowledge_module.slug(doi, 80)}-{knowledge_module.short_hash(doi)}"  # as by its DOI
+    assert (found["kind"], found["title"], found["authors"], found["year"], found["doi"], found["journal"]) == (
+        "doi", "Asymptotic formulae for likelihood-based tests of new physics", ["Glen Cowan", "Kyle Cranmer"], "2011",
+        doi, "The European Physical Journal C",
+    )  # fmt: skip
+    assert found["abstract"] == "We describe likelihood-based statistical tests. They use the Asimov data set."
+    assert [entry["path"] for entry in found["files"]] == ["meta.json", "page.html", "paper.pdf", "text.md"]
+    assert "The PDF text: jets and their energy." in (kb.documents_dir / found["id"] / "text.md").read_text()
+    assert kb.documents()[0]["line"] == "We describe likelihood-based statistical tests."  # from the abstract
+    # Without a public PDF, the page's own text: its <main>, without the menus around it.
+    del web.pages["https://link.springer.com/content/pdf/10.1140/epjc/s10052-011-1554-0.pdf"]
+    again = kb.add(url, "researcher-1")
+    text = (kb.documents_dir / again["id"] / "text.md").read_text()
+    assert "The abstract and the sections of the article." in text and "Advertisement" not in text
+    assert [entry["path"] for entry in again["files"]] == ["meta.json", "page.html", "text.md"]
+    plain = '<title>A guide | Some Site</title><meta property="og:title" content="A guide"><p>Words.</p>'
+    assert knowledge_module.scholarly(knowledge_module.page_info(plain)[2]) == {"title": "A guide"}
+
+
 def test_notes_summaries_and_citations_connect_the_documents(kb):
     paper = kb.add("2401.00001v2", "researcher-1")["id"]
     cited = kb.add("2301.00002", "researcher-1")["id"]
@@ -203,6 +242,12 @@ def test_search_finds_by_words_and_by_meaning_and_close_documents_connect(kb):
     pdf = kb.add("2402.00003", "researcher-1")["id"]
     [hit] = [found for found in kb.search("Yukawa") if found["id"] == paper]
     assert "«Yukawa»" in hit["passage"] and hit["section"] == "Introduction"
+    hits = kb.search("how do I find the Yukawa coupling")  # by its words that mean something, not how, do, I, the
+    assert [found["id"] for found in hits] == [paper]
+    note = kb.add("", "jang", title="Lines", text="The first line, on muons.\nThe second line, on muons too.")["id"]
+    [lines] = [found for found in kb.search("muons") if found["id"] == note]
+    assert "«muons»" in lines["passage"] and "\n" not in lines["passage"]  # on one line, for a list of results
+    kb.remove(note, "Only for the test.", "jang")
     assert kb.search("nothing-like-this") == []
     # Vectors: the passages of the two quark papers close to each other, the jets far away.
     rows = kb.unembedded(1000)
