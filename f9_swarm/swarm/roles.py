@@ -134,14 +134,21 @@ class Specialist:
         self.models = [str(model) for model in self.models]
 
 
+# The board tools a skill may give: those that search arXiv and keep the knowledge base, which every agent reads.
+SKILL_TOOLS = ("arxiv_search", "knowledge_add", "knowledge_summarize", "knowledge_remove")
+
+
 @dataclass
 class Skill:
-    """A skill of the skills file: know-how that goes into the instructions of the agents that have it."""
+    """A skill of the skills file: know-how that goes into the instructions of the agents that have it, and the board
+    tools it gives them, such as those that keep the knowledge base.
+    """
 
     name: str
     description: str  # what it is for, in a line: the Admin reads it to give the skill
     instructions: str  # the know-how itself
     agents: list[str] = field(default_factory=list)  # the roles and specialists whose agents have it
+    tools: list[str] = field(default_factory=list)  # the board tools it gives, of SKILL_TOOLS
 
     def __post_init__(self) -> None:
         self.name = str(self.name)
@@ -154,6 +161,12 @@ class Skill:
         if not isinstance(self.agents, list):
             raise ValueError(f"agents of skill {self.name} must be a list of roles and specialists.")
         self.agents = [str(agent) for agent in self.agents]
+        if not isinstance(self.tools, list):
+            raise ValueError(f"tools of skill {self.name} must be a list of tools, of {', '.join(SKILL_TOOLS)}.")
+        self.tools = [str(tool) for tool in self.tools]
+        unknown = [tool for tool in self.tools if tool not in SKILL_TOOLS]
+        if unknown:
+            raise ValueError(f"Skill {self.name} gives {', '.join(unknown)}, not of {', '.join(SKILL_TOOLS)}.")
 
 
 @dataclass

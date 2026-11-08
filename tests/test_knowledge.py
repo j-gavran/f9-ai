@@ -1,0 +1,333 @@
+import gzip
+import io
+import json
+import struct
+import tarfile
+
+import pytest
+
+from f9_swarm.swarm import knowledge as knowledge_module
+from f9_swarm.swarm.knowledge import Knowledge, KnowledgeError, Page, page_text, public, unpack
+
+API = knowledge_module.ARXIV_API
+SOURCE = knowledge_module.ARXIV_SOURCE
+
+
+def feed(*papers):
+    """Return an Atom feed of the arXiv API with `papers`: (id with version, title, abstract)."""
+    entries = "".join(
+        f"""<entry><id>http://arxiv.org/abs/{paper}</id><published>2024-01-02T00:00:00Z</published>
+        <updated>2024-01-03T00:00:00Z</updated><title>{title}</title><summary>{abstract}</summary>
+        <author><name>A. Author</name></author><author><name>B. Author</name></author>
+        <category term="hep-ex"/><arxiv:doi>10.1103/PhysRevD.1.{index}</arxiv:doi></entry>"""
+        for index, (paper, title, abstract) in enumerate(papers)
+    )
+    return (
+        '<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom" xmlns:arxiv="http://arxiv.org/schemas/atom">'
+        f"{entries}</feed>"
+    ).encode()
+
+
+def tar(members, links=()):
+    """Return a tar.gz of `members`, by name, and of symbolic links `links`."""
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w:gz") as packed:
+        for name, content in members.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(content)
+            packed.addfile(info, io.BytesIO(content))
+        for name in links:
+            info = tarfile.TarInfo(name)
+            info.type = tarfile.SYMTYPE
+            info.linkname = "/etc/passwd"
+            packed.addfile(info)
+    return data.getvalue()
+
+
+MAIN = rb"""\documentclass{article}
+\usepackage{secretmacros}
+\begin{document}
+\title{Charm at the LHC}
+\section{Introduction}
+We measure the charm Yukawa coupling. % a comment that goes
+\section{Results}
+The coupling is 1.2 times the Standard Model, at 95\% confidence.
+\end{document}
+"""
+BIB = b"@article{other, eprint = {2301.00002}, doi = {10.1000/xyz.1}}"
+FORUM = b"""<html><head><title>TTree::Draw is slow - ROOT Forum</title><script>var x = 1;</script></head>
+<body><nav>Home Categories Latest</nav><noscript><div class="post"><h1>TTree::Draw is slow</h1>
+<p>Drawing a branch of a large TTree takes minutes.</p><p>Use <code>SetCacheSize</code>, and draw with a cut first.</p>
+</div></noscript><footer>Powered by Discourse</footer></body></html>"""
+
+
+class Fake:
+    """The web of the tests: pages by address, and the addresses asked for, in order."""
+
+    def __init__(self, pages):
+        self.pages = pages
+        self.asked = []
+
+    def __call__(self, url, headers):
+        self.asked.append(url)
+        if url not in self.pages:
+            raise KnowledgeError(f"{url} answered HTTP 404.")
+        found = self.pages[url]
+        return found if isinstance(found, Page) else Page(url, "", found)
+
+
+@pytest.fixture
+def web():
+    return Fake(
+        {
+            f"{API}?id_list=2401.00001v2": feed(("2401.00001v2", "Charm at the LHC", "We measure the charm coupling.")),
+            SOURCE.format(id="2401.00001v2"): tar(
+                {"main.tex": MAIN, "refs.bib": BIB, "figure.png": b"\x89PNG....", "../evil.tex": b"x"},
+                links=("link.tex",),
+            ),
+            f"{API}?id_list=2301.00002": feed(("2301.00002v1", "Bottom quarks", "We study bottom quarks.")),
+            SOURCE.format(id="2301.00002"): gzip.compress(
+                b"\\documentclass{article}\\begin{document}Bottom.\\end{document}"
+            ),
+            f"{API}?id_list=2402.00003": feed(("2402.00003v1", "Jets", "Only a PDF.")),
+            SOURCE.format(id="2402.00003"): b"%PDF-1.4 a paper",
+            "https://root-forum.cern.ch/t/slow-draw/123": Page(
+                "https://root-forum.cern.ch/t/slow-draw/123", "text/html", FORUM
+            ),
+        }
+    )
+
+
+@pytest.fixture
+def kb(tmp_path, web, monkeypatch):
+    monkeypatch.setattr(knowledge_module, "ARXIV_GAP", 0.0)
+    monkeypatch.setattr(knowledge_module, "pdf_text", lambda path: "The PDF text: jets and their energy.")
+    base = Knowledge(tmp_path / "knowledge_base", tmp_path / "knowledge.db", web)
+    yield base
+    base.close()
+
+
+def test_an_arxiv_paper_comes_with_its_tex_and_without_its_figures(kb, web):
+    found = kb.add("arXiv:2401.00001v2", "researcher-1", "hunt")
+    folder = kb.documents_dir / "arxiv-2401.00001"
+    assert found["id"] == "arxiv-2401.00001" and found["title"] == "Charm at the LHC"
+    assert web.asked == [f"{API}?id_list=2401.00001v2", SOURCE.format(id="2401.00001v2")]
+    kept = sorted(str(path.relative_to(folder)) for path in folder.rglob("*") if path.is_file())
+    assert kept == ["meta.json", "source/main.tex", "source/refs.bib", "text.md"]  # no figure, no ../evil.tex
+    meta = json.loads((folder / "meta.json").read_text())
+    assert (meta["authors"], meta["year"], meta["doi"], meta["added_by"], meta["added_in"]) == (
+        ["A. Author", "B. Author"], "2024", "10.1103/physrevd.1.0", "researcher-1", "hunt",
+    )  # fmt: skip
+    text = (folder / "text.md").read_text()
+    assert text.startswith("# Charm at the LHC\n\nA. Author, B. Author\n\n## Abstract")
+    assert "charm Yukawa coupling." in text and "a comment" not in text and "secretmacros" not in text
+    assert folder.stat().st_mode & 0o777 == 0o755 and (folder / "text.md").stat().st_mode & 0o777 == 0o644
+    assert (
+        "[arxiv-2401.00001](documents/arxiv-2401.00001/) 2024 (arxiv) Charm at the LHC"
+        in (kb.folder / "INDEX.md").read_text()
+    )
+    [line] = [json.loads(line) for line in (kb.folder / "log.jsonl").read_text().splitlines()]
+    assert (line["action"], line["document"], line["by"], line["in"]) == (
+        "add",
+        "arxiv-2401.00001",
+        "researcher-1",
+        "hunt",
+    )
+
+
+def test_the_unsafe_members_of_a_source_stay_out():
+    packed = tar(
+        {"ok/a.tex": b"a", "../up.tex": b"b", "/abs.tex": b"c", "x/../../y.tex": b"d", "f.png": b"e"}, ["l.tex"]
+    )
+    assert unpack(packed) == {"source/ok/a.tex": b"a"}
+    assert unpack(gzip.compress(b"\\documentclass{x}")) == {"source/main.tex": b"\\documentclass{x}"}
+    assert unpack(b"%PDF-1.7 ...") == {"paper.pdf": b"%PDF-1.7 ..."}
+
+
+def test_a_source_of_one_gzipped_file_and_a_paper_with_a_pdf_alone(kb):
+    one = kb.add("2301.00002", "researcher-1")
+    assert [entry["path"] for entry in one["files"]] == ["meta.json", "source/main.tex", "text.md"]
+    pdf = kb.add("https://arxiv.org/abs/2402.00003", "researcher-1")
+    assert [entry["path"] for entry in pdf["files"]] == ["meta.json", "paper.pdf", "text.md"]
+    assert "The PDF text: jets and their energy." in (kb.documents_dir / "arxiv-2402.00003" / "text.md").read_text()
+
+
+def test_a_web_page_such_as_a_forum_thread_keeps_its_readable_text_and_comes_again(kb, web):
+    url = "https://root-forum.cern.ch/t/slow-draw/123"
+    found = kb.add(url, "worker-2", "hunt")
+    assert found["kind"] == "web" and found["title"] == "TTree::Draw is slow - ROOT Forum"
+    text = (kb.documents_dir / found["id"] / "text.md").read_text()
+    assert "Drawing a branch of a large TTree takes minutes." in text and "SetCacheSize" in text  # in <noscript>
+    assert "var x" not in text and "Categories" not in text and "Powered by" not in text
+    kb.summarize(found["id"], "Use a cache.", "- SetCacheSize helps.", "researcher-1", topics=["root"])
+    again = kb.add(url, "worker-3")
+    assert again["id"] == found["id"] and again["added_by"] == "worker-2"  # fetched again, the same document
+    assert again["summary"].startswith("# Summary\n\nUse a cache.") and again["topics"] == ["root"]  # kept
+    assert [json.loads(line)["action"] for line in (kb.folder / "log.jsonl").read_text().splitlines()] == [
+        "add",
+        "summarize",
+        "update",
+    ]
+    assert page_text("<title>T</title><p>a<br>b</p><pre>x  =  1</pre>") == ("T", "a\nb\n\n```\nx  =  1\n```")
+
+
+def test_notes_summaries_and_citations_connect_the_documents(kb):
+    paper = kb.add("2401.00001v2", "researcher-1")["id"]
+    cited = kb.add("2301.00002", "researcher-1")["id"]
+    note = kb.add("", "user", title="Charm plan", text=f"Start from [[{paper}]].")["id"]
+    assert note.startswith("note-charm-plan-")
+    kb.summarize(paper, "The charm coupling is measured.", "- 1.2 times the SM.", "researcher-1", "hunt",
+                 topics=["Charm Yukawa", "LHC", "charm yukawa"])  # fmt: skip
+    summary = (kb.documents_dir / paper / "summary.md").read_text()
+    assert summary.startswith("# Summary\n\nThe charm coupling is measured.\n\n## Conclusions\n\n- 1.2 times the SM.")
+    assert "_By researcher-1 in hunt, " in summary
+    graph = kb.graph()
+    edges = {(edge["source"], edge["target"], edge["kind"]) for edge in graph["edges"]}
+    assert (paper, cited, "cites") in edges  # by the eprint of its bibliography
+    assert (note, paper, "cites") in edges  # by the [[id]] of the note's text
+    assert (paper, "topic:charm-yukawa", "topic") in edges and (paper, "topic:lhc", "topic") in edges
+    assert {node["id"]: node["kind"] for node in graph["nodes"]}["topic:charm-yukawa"] == "topic"
+    assert {(link["id"], link["kind"]) for link in kb.get(paper)["links"]} == {(cited, "cites"), (note, "cited by")}
+    rows = {row["id"]: row for row in kb.documents()}
+    assert rows[paper]["summarized"] and rows[paper]["line"] == "The charm coupling is measured."
+    assert rows[paper]["topics"] == ["charm-yukawa", "lhc"]
+
+
+def vector(*values):
+    return struct.pack(f"{len(values)}f", *values)
+
+
+def test_search_finds_by_words_and_by_meaning_and_close_documents_connect(kb):
+    paper = kb.add("2401.00001v2", "researcher-1")["id"]
+    other = kb.add("2301.00002", "researcher-1")["id"]
+    pdf = kb.add("2402.00003", "researcher-1")["id"]
+    [hit] = [found for found in kb.search("Yukawa") if found["id"] == paper]
+    assert "«Yukawa»" in hit["passage"] and hit["section"] == "Introduction"
+    assert kb.search("nothing-like-this") == []
+    # Vectors: the passages of the two quark papers close to each other, the jets far away.
+    rows = kb.unembedded(1000)
+    assert rows and rows[0][1].startswith("Charm at the LHC")  # the heads first
+    owners = {chunk: doc for doc in (paper, other, pdf) for chunk in _chunks_of(kb, doc)}
+    directions = {paper: (1.0, 0.0, 0.0), other: (0.9, 0.1, 0.0), pdf: (0.0, 0.0, 1.0)}
+    kb.store_vectors([(chunk, vector(*directions[owners[chunk]])) for chunk, _ in rows], "embedder")
+    assert kb.unembedded(10) == []
+    found = kb.search("", vector=vector(0.0, 0.0, 1.0))
+    assert found[0]["id"] == pdf and found[0]["score"] == round(1 / 60, 4)  # ranked by its best passage, first
+    edges = {(edge["source"], edge["target"], edge["kind"]) for edge in kb.graph()["edges"]}
+    assert (*sorted((paper, other)), "similar") in edges
+    assert not any(kind == "similar" and pdf in (source, target) for source, target, kind in edges)
+    kb.keep_vectors_of("another-embedder")  # another model: everything is embedded anew
+    assert len(kb.unembedded(1000)) == len(rows)
+
+
+def _chunks_of(kb, doc):
+    return [row[0] for row in kb._db.execute("SELECT rowid FROM chunks WHERE doc = ?", (doc,))]
+
+
+def test_removal_goes_to_the_trash_and_the_index_follows_the_folder(kb, tmp_path, web, monkeypatch):
+    paper = kb.add("2401.00001v2", "researcher-1")["id"]
+    other = kb.add("2301.00002", "researcher-1")["id"]
+    with pytest.raises(KnowledgeError, match="Say why"):
+        kb.remove(paper, " ", "researcher-1")
+    said = kb.remove(paper, "A duplicate of a newer version.", "researcher-1", "hunt")
+    assert said.startswith(f"{paper} went to .trash/{paper}-") and not (kb.documents_dir / paper).exists()
+    [trashed] = [path for path in kb.trash.iterdir() if path.name.startswith(f"{paper}-")]
+    assert (trashed / "meta.json").is_file() and (trashed / "source" / "main.tex").is_file()  # to take back by hand
+    assert [found["id"] for found in kb.documents()] == [other]
+    last = json.loads((kb.folder / "log.jsonl").read_text().splitlines()[-1])
+    assert (last["action"], last["reason"]) == ("remove", "A duplicate of a newer version.")
+    # By hand: a summary written in the folder, and a folder deleted. The index follows at the next sync.
+    gone = kb.add("2402.00003", "researcher-1")["id"]
+    (kb.documents_dir / other / "summary.md").write_text("# Summary\n\nBottom, by hand.\n")
+    __import__("shutil").rmtree(kb.documents_dir / gone)
+    assert kb.sync() == 2 and kb.search("hand")[0]["id"] == other
+    assert [found["id"] for found in kb.documents()] == [other]
+    kb.close()
+    (tmp_path / "knowledge.db").unlink()  # the index is rebuilt from the folder
+    fresh = Knowledge(kb.folder, tmp_path / "knowledge.db", web)
+    try:
+        assert fresh.documents() == [] and fresh.sync() == 1 and [found["id"] for found in fresh.documents()] == [other]
+    finally:
+        fresh.close()
+
+
+def test_a_document_is_read_page_by_page_and_only_inside_its_folder(kb, monkeypatch):
+    monkeypatch.setattr(knowledge_module, "READ_CHARS", 40)
+    paper = kb.add("2401.00001v2", "researcher-1")["id"]
+    first = kb.read(paper)  # its text, without a summary
+    assert (
+        first.startswith("# Charm at the LHC") and "[" in first and "more characters: read on with offset 40]" in first
+    )
+    assert kb.read(paper, "source/main.tex").startswith("\\documentclass{article}")
+    with pytest.raises(KnowledgeError, match="has no file"):
+        kb.read(paper, "../../INDEX.md")  # there, but outside the document's folder
+    with pytest.raises(KnowledgeError, match="no document"):
+        kb.read("../etc")
+    pdf = kb.add("2402.00003", "researcher-1")["id"]
+    with pytest.raises(KnowledgeError, match="is a PDF"):
+        kb.read(pdf, "paper.pdf")
+
+
+def test_an_arxiv_search_marks_the_papers_the_base_has(kb, web):
+    query = f"{API}?search_query=ti%3Acharm&start=0&max_results=5&sortBy=relevance"
+    web.pages[query] = feed(("2401.00001v2", "Charm at the LHC", "x"), ("2501.00009v1", "More charm", "y"))
+    kb.add("2401.00001v2", "researcher-1")
+    found = kb.arxiv_search("ti:charm", 5)
+    assert [(entry["id"], entry["in_base"]) for entry in found] == [("2401.00001", True), ("2501.00009", False)]
+    with pytest.raises(KnowledgeError, match="Say what"):
+        kb.arxiv_search(" ")
+
+
+def test_a_doi_brings_its_record_and_page_and_an_arxiv_doi_its_paper(kb, web):
+    doi = "10.1000/xyz.1"
+    record = {"title": "A journal paper", "author": [{"given": "C.", "family": "Author"}],
+              "issued": {"date-parts": [[2023, 5]]}, "container-title": "Phys. Rev. D"}  # fmt: skip
+    web.pages[f"https://doi.org/{doi}"] = Page(
+        "https://journals.example.org/abs/1", "text/html", b"<title>x</title><p>The abstract page.</p>"
+    )
+    calls = []
+
+    def answer(url, headers):
+        calls.append(headers.get("Accept", ""))
+        if "csl+json" in headers.get("Accept", ""):
+            return Page(url, "application/json", json.dumps(record).encode())
+        return web(url, headers)
+
+    kb.fetch = answer
+    found = kb.add(f"https://doi.org/{doi}", "researcher-1")
+    assert (found["kind"], found["title"], found["authors"], found["year"]) == (
+        "doi", "A journal paper", ["C. Author"], "2023",
+    )  # fmt: skip
+    assert found["url"] == "https://journals.example.org/abs/1" and calls[0].startswith(
+        "application/vnd.citationstyles"
+    )
+    kb.fetch = web
+    web.pages[f"{API}?id_list=2401.00001"] = feed(("2401.00001v2", "Charm at the LHC", "x"))
+    web.pages[SOURCE.format(id="2401.00001")] = tar({"main.tex": MAIN})
+    assert kb.add("doi:10.48550/arXiv.2401.00001", "researcher-1")["id"] == "arxiv-2401.00001"
+
+
+def test_a_person_adds_a_file_and_bad_sources_are_refused(kb):
+    content = __import__("base64").b64encode(b"<html><title>Slides</title><p>The talk.</p></html>").decode()
+    found = kb.add("", "jang", content=content, filename="talk.html")
+    assert found["kind"] == "file" and found["title"] == "Slides"
+    with pytest.raises(KnowledgeError, match="Name a source"):
+        kb.add("just words", "jang")
+    with pytest.raises(KnowledgeError, match="needs a title"):
+        kb.add("", "jang", text="A note without a title.")
+
+
+def test_only_public_addresses_are_fetched():
+    for url in ("http://127.0.0.1:8480/api/front", "http://localhost/x", "ftp://example.org/x", "http://10.0.0.1/"):
+        with pytest.raises(KnowledgeError):
+            public(url)
+
+
+def test_the_requests_to_arxiv_are_spaced_out(kb, monkeypatch):
+    monkeypatch.setattr(knowledge_module, "ARXIV_GAP", 3.0)
+    now = [100.0]
+    slept = []
+    monkeypatch.setattr(knowledge_module.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(knowledge_module.time, "sleep", lambda seconds: slept.append(round(seconds, 3)))
+    kb.add("2301.00002", "researcher-1")  # its record, then its source: the second waits
+    assert slept == [0.0, 3.0]

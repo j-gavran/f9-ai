@@ -80,6 +80,8 @@ def test_the_board_tools_are_served_over_mcp(tmp_path):
         "messages",
         "profiles",
         "vote",
+        "knowledge_search",
+        "knowledge_read",
         "split_task",
         "report",
     }

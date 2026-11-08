@@ -20,11 +20,13 @@ from f9_swarm.agents.runs import Run, RunStore
 from f9_swarm.log import logger
 
 # The Claude Code tools of each permission mode, the counterparts of `tools.MODE_TOOLS`.
+# WebFetch must be named in --tools, which --restricted otherwise strips; what it may fetch is claude.web_domains.
+WEB_TOOLS = ["WebSearch", "WebFetch"]
 CLAUDE_TOOLS = {
     "none": [],
-    "read": ["Read", "Glob", "Grep"],
-    "write": ["Read", "Glob", "Grep", "Edit", "Write"],
-    "full": ["Read", "Glob", "Grep", "Edit", "Write", "Bash"],
+    "read": ["Read", "Glob", "Grep", *WEB_TOOLS],
+    "write": ["Read", "Glob", "Grep", "Edit", "Write", *WEB_TOOLS],
+    "full": ["Read", "Glob", "Grep", "Edit", "Write", "Bash", *WEB_TOOLS],
 }
 REFUSED = ["Bash(git push *)", "Bash(sudo *)"]  # a speed bump, as the bash guard of the local tools
 # The read-only git commands, which the modes without Bash may run: to see the work of others on its branch.
@@ -70,12 +72,18 @@ class ClaudeConfig:
 
     command: str = "claude"
     run_usd: float = 1.0  # the most one run of Claude Code may spend: a run, a task, a wake or a call; it stops there
+    # The sites WebFetch may read: ["*"] every one, without opening the sandbox's network to them; a list of domains,
+    # such as arxiv.org or *.cern.ch, only those, which the sandbox then opens to Bash too; [] no WebFetch.
+    web_domains: list[str] = field(default_factory=lambda: ["*"])
 
     def __post_init__(self) -> None:
         self.command = str(self.command)
         self.run_usd = float(self.run_usd)
         if self.run_usd <= 0:
             raise ValueError(f"claude.run_usd must be positive, got {self.run_usd}.")
+        if not isinstance(self.web_domains, list):
+            raise ValueError(f'claude.web_domains must be a list of domains, or ["*"], got {self.web_domains!r}.')
+        self.web_domains = [str(domain).strip() for domain in self.web_domains if str(domain).strip()]
 
 
 @dataclass
@@ -104,7 +112,12 @@ def session_command(
     """Return the `claude` command line of a headless session in permission `mode`."""
     options = options or SessionOptions()
     names = list(CLAUDE_TOOLS[mode])
-    permitted = [*names, *options.mcp_tools]
+    if not config.web_domains and "WebFetch" in names:
+        names.remove("WebFetch")
+    permitted = [name for name in names if name != "WebFetch" or "*" in config.web_domains]
+    if "WebFetch" in names and "*" not in config.web_domains:
+        permitted += [f"WebFetch(domain:{domain})" for domain in config.web_domains]
+    permitted += options.mcp_tools
     if names and "Bash" not in names:
         # Bash for the read-only git commands alone: any other command would need a prompt, which is refused.
         names.append("Bash")

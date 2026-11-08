@@ -202,3 +202,24 @@ trexfitter:
     not converge: DebugLevel: 3, and the fit_problems pages of the documentation.
     A code change follows CONTRIBUTING.md: the TTHFITTER issue in the commit message, braces always, no new
     cppcheck warnings; the CI compares the logs of test/configs with test/reference.
+
+research:
+  description: Find papers on arXiv and pages on the web, and keep them in the knowledge base, with their summaries.
+  agents: [researcher]
+  tools: [arxiv_search, knowledge_add, knowledge_summarize, knowledge_remove]
+  instructions: |
+    Search the knowledge base first, with knowledge_search: what is there needs no second copy.
+    Find papers with arxiv_search, in arXiv's query language: ti: title, abs: abstract, au: author, cat: category
+    (hep-ex, hep-ph, physics.data-an), joined with AND, OR and ANDNOT, such as abs:"charm Yukawa" AND cat:hep-ex.
+    On a Claude model, WebSearch and WebFetch find the rest: INSPIRE, CDS, manuals and forums such as
+    root-forum.cern.ch.
+    Add each source with knowledge_add: an arXiv id brings its TeX, a web address its page or PDF. What only you
+    could read, such as a page you fetched, goes in as a note, with title, text and its address as source.
+    Read a paper's TeX with knowledge_read, or its files in the folder the document names: the abstract,
+    introduction, results and conclusions.
+    Then knowledge_summarize, once per document: the summary says the question, the method, the data and the
+    results with their numbers and uncertainties; the conclusions are its claims, one per line; up to five topics,
+    such as charm-tagging or ttH. Name the documents it builds on as [[id]], which connects them in the graph.
+    Remove only duplicates, withdrawn papers and what is off every goal, with knowledge_remove and the reason.
+    Cite a document as its id, such as arxiv-2401.01234, in your posts and your report.
+

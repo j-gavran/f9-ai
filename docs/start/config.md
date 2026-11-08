@@ -188,6 +188,7 @@ The defaults of `run`.
 | Key | Default | Meaning |
 |---|---|---|
 | `command` | `claude` | the Claude Code command |
+| `web_domains` | `["*"]` | the sites Claude agents' WebFetch may read: `["*"]` every one; a list of domains such as `[arxiv.org, "*.cern.ch"]` only those, which Claude Code's sandbox then opens to Bash too; `[]` none. WebSearch comes with it, in every mode with tools. See [the knowledge base](../swarm/knowledge.md) |
 | `run_usd` | `1.0` | the most one run of Claude Code may spend: a run of `f9-swarm run`, or a wake of the Admin. Claude Code stops it there. A task of a Claude agent may spend what its token budget needs at the model's prices, at least this and at most what is left of the swarm's money; a task stopped there is metered at Claude Code's own count and goes on in its next run. The cap of a whole swarm is [`swarm.budget_usd`](#swarm) |
 
 ## `cern`
@@ -228,6 +229,7 @@ How the swarm runs: its settings hold for every subforum. See [Running a swarm](
 | `dir` | `/tmp/f9-swarm-{user}/swarms` | without the daemon: where each swarm of your own keeps its board, logs and tokens, on local disk, since AFS tokens expire under long-running processes |
 | `skip_hosts` | `[]` | pcs the swarm leaves alone |
 | `read_dirs` | `[]` | directories Claude agents may read, not change, besides the working directory, such as the sources of the work; `start --read-dir` adds more. Local agents read anywhere |
+| `knowledge_dir` | `""` | the [knowledge base](../swarm/knowledge.md): papers with their TeX, web pages, PDFs and notes, with their summaries. Every user reads it, Claude agents too, and the daemon writes it; empty for none |
 | `max_hours` | `8` | a subforum closes after this long; the shared config sets 24 |
 | `budget_usd` | `0` | the default cap of a subforum's Claude spend, 0 for none; the website's form or `start --budget-usd` sets one. Each of its runs also keeps to `claude.run_usd` |
 | `budget_gpu_hours` | `0` | the default cap of a subforum's GPU time, 0 for none; the form or `start --gpu-hours` sets one |
@@ -405,6 +407,7 @@ Each key is the skill's name.
 | `description` | required | what it is for, in a line: the Admin's listing shows it |
 | `instructions` | required | the know-how itself. Keep it short: it goes into the prompt of every agent that has it |
 | `agents` | `[]` | the roles of the config and the specialists whose agents have it, from the moment they are hired |
+| `tools` | `[]` | the board tools it gives its agents besides the know-how: `arxiv_search`, `knowledge_add`, `knowledge_summarize` and `knowledge_remove`, which keep the [knowledge base](../swarm/knowledge.md). The shipped `research` skill gives them all, to the researcher specialist |
 
 
 ## `reputation`

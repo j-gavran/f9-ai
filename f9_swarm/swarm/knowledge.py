@@ -1,0 +1,1177 @@
+"""The knowledge base of the swarm: documents and web pages of any source, where every user reads them.
+
+arXiv papers with their TeX, PDFs, web pages such as forum threads, DOIs, and notes that agents or people write,
+each in a folder of its own, on ceph. The daemon alone writes there, as the one user that may, and keeps an index
+on its own disk, rebuilt from the folder whenever they differ, that finds the documents by their words and by their
+meaning, and knows how they connect: what cites what, what a summary names, what is close in meaning, and the
+topics they share.
+"""
+
+import base64
+import gzip
+import hashlib
+import html
+import html.parser
+import io
+import ipaddress
+import json
+import os
+import re
+import shutil
+import socket
+import sqlite3
+import subprocess
+import tarfile
+import threading
+import time
+import xml.etree.ElementTree as ET
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote, urljoin, urlsplit
+
+import httpx
+
+ARXIV_API = "https://export.arxiv.org/api/query"
+ARXIV_SOURCE = "https://arxiv.org/e-print/{id}"
+USER_AGENT = "f9-swarm"  # a generic name, as arXiv asks of the clients of its API
+ARXIV_GAP = 3.0  # seconds between two requests to arXiv, as its terms ask
+FETCH_SECONDS = 60.0
+REDIRECTS = 5
+MAX_BYTES = 50_000_000  # of a download, and of a TeX source unpacked
+TEXT_CHARS = 2_000_000  # of a document's text that the index reads
+KEPT = (".tex", ".bib", ".bbl", ".bst", ".sty", ".cls", ".txt", ".md")  # of a TeX source: no figures
+CHUNK_CHARS = 1500  # a passage of the index, about 400 tokens
+CHUNKS = 600  # at most, of a document
+HITS = 60  # passages each way, by words and by meaning, before they are put together
+FUSION = 60  # the constant of reciprocal rank fusion
+READ_CHARS = 20_000  # of a file, per read
+SIMILAR = 0.6  # documents this close in meaning are connected in the graph
+NEIGHBOURS = 3  # at most, for each document
+HEAD_CHARS = 2000  # of the head of a document: its title, authors, abstract and summary
+TOPICS = 5  # of a document, at most
+ID = re.compile(r"^[a-z0-9][a-z0-9._-]{1,150}$")
+NEW_ARXIV = re.compile(r"^(?:arxiv:\s*)?(\d{4}\.\d{4,5})(v\d+)?$", re.IGNORECASE)
+OLD_ARXIV = re.compile(r"^(?:arxiv:\s*)?([a-z][a-z.-]*/\d{7})(v\d+)?$", re.IGNORECASE)
+ARXIV_LINK = re.compile(
+    r"^https?://(?:www\.|export\.)?arxiv\.org/(?:abs|pdf|e-print|html)/([^?#\s]+?)(?:\.pdf)?/?(?:[?#].*)?$",
+    re.IGNORECASE,
+)
+DOI = re.compile(r"^(?:doi:\s*|https?://(?:dx\.)?doi\.org/)?(10\.\d{4,9}/\S+)$", re.IGNORECASE)
+ARXIV_DOI = re.compile(r"^10\.48550/arxiv\.(.+)$", re.IGNORECASE)
+# What a text cites: arXiv papers in their usual spellings, DOIs, links, and [[id]], the link of a note to a document.
+ARXIV_REF = re.compile(
+    r"(?:arxiv[:\s]\s*|arxiv\.org/(?:abs|pdf)/|eprint\s*=\s*[{\"]\s*|\\eprint\{)(\d{4}\.\d{4,5}|[a-z][a-z.-]*/\d{7})",
+    re.IGNORECASE,
+)
+DOI_REF = re.compile(r"\b(10\.\d{4,9}/[^\s\"'{}<>\[\],;]+)")
+URL_REF = re.compile(r"https?://[^\s\"'<>()\[\]{}]+")
+WIKI_REF = re.compile(r"\[\[([a-z0-9][a-z0-9._-]{1,150})\]\]")
+TEX_SECTION = re.compile(r"\\(?:sub)*section\*?\{([^}]*)\}")
+MD_HEADING = re.compile(r"^#{1,6}\s+(.+?)\s*$", re.MULTILINE)
+ATOM = "{http://www.w3.org/2005/Atom}"
+ARXIV_NS = "{http://arxiv.org/schemas/atom}"
+TEXT_TYPES = ("text/plain", "text/markdown", "text/x-tex", "application/x-tex", "application/json", "text/csv")
+HTML_TYPES = ("text/html", "application/xhtml+xml")
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS documents (
+    id TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL, authors TEXT NOT NULL DEFAULT '',
+    year TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '',
+    doi TEXT NOT NULL DEFAULT '', added REAL NOT NULL, added_by TEXT NOT NULL DEFAULT '',
+    line TEXT NOT NULL DEFAULT '', summarized INTEGER NOT NULL DEFAULT 0, topics TEXT NOT NULL DEFAULT '[]',
+    head INTEGER, stamp TEXT NOT NULL DEFAULT ''
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS chunks USING fts5(doc UNINDEXED, part UNINDEXED, section, text,
+    tokenize='porter unicode61');
+CREATE TABLE IF NOT EXISTS pending (chunk INTEGER PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS refs (doc TEXT NOT NULL, ref TEXT NOT NULL, kind TEXT NOT NULL, PRIMARY KEY (doc, ref, kind));
+"""
+
+
+class KnowledgeError(ValueError):
+    """What the knowledge base cannot do, said for the agent or the person who asked."""
+
+
+@dataclass
+class Page:
+    """What a web address gave: the address it ended at, its media type and its bytes."""
+
+    url: str
+    type: str  # the media type, lowercase, without its parameters
+    body: bytes
+    charset: str = "utf-8"
+
+    def text(self) -> str:
+        """Return the body as text, in its charset."""
+        try:
+            return self.body.decode(self.charset or "utf-8", errors="replace")
+        except LookupError:
+            return self.body.decode("utf-8", errors="replace")
+
+
+Fetch = Callable[[str, dict[str, str]], Page]
+
+
+def public(url: str) -> None:
+    """Refuse `url` unless it is a web address of the public internet: never the daemon's own machine, nor the
+    pcs of the group, which an agent could otherwise reach through it.
+    """
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise KnowledgeError(f"{url} is not a web address.")
+    port = parts.port or (443 if parts.scheme == "https" else 80)
+    try:
+        found = socket.getaddrinfo(parts.hostname, port, proto=socket.IPPROTO_TCP)
+    except (socket.gaierror, UnicodeError) as e:
+        raise KnowledgeError(f"{parts.hostname} is not found: {e}.") from e
+    for info in found:
+        if not ipaddress.ip_address(str(info[4][0]).split("%")[0]).is_global:
+            raise KnowledgeError(f"{parts.hostname} is not on the public internet: only public pages are fetched.")
+
+
+def fetch(url: str, headers: dict[str, str] | None = None) -> Page:
+    """Return what `url` gives, following its redirects, each of them to the public internet; at most MAX_BYTES."""
+    with httpx.Client(timeout=FETCH_SECONDS, headers={"User-Agent": USER_AGENT, **(headers or {})}) as client:
+        for _ in range(REDIRECTS + 1):
+            public(url)
+            with client.stream("GET", url) as response:
+                if response.is_redirect and "location" in response.headers:
+                    url = urljoin(url, response.headers["location"])
+                    continue
+                if response.status_code >= 400:
+                    raise KnowledgeError(f"{url} answered HTTP {response.status_code}.")
+                body = bytearray()
+                for piece in response.iter_bytes():
+                    body += piece
+                    if len(body) > MAX_BYTES:
+                        raise KnowledgeError(f"{url} is larger than {MAX_BYTES // 1_000_000} MB.")
+                kind, _, rest = response.headers.get("content-type", "").partition(";")
+                charset = re.search(r"charset=([\w.-]+)", rest)
+                return Page(
+                    str(response.url), kind.strip().lower(), bytes(body), charset.group(1) if charset else "utf-8"
+                )
+    raise KnowledgeError(f"{url} redirects more than {REDIRECTS} times.")
+
+
+class _Reader(html.parser.HTMLParser):
+    """The readable text of a web page: its headings, paragraphs, lists and code, without its scripts, styles,
+    navigation and forms. What a page shows without JavaScript stays, such as the posts of a Discourse forum.
+    """
+
+    SKIP = frozenset({"script", "style", "svg", "template", "iframe", "nav", "footer", "form", "button", "select"})
+    BLOCK = frozenset({
+        "p", "div", "br", "tr", "pre", "blockquote", "section", "article", "table", "ul", "ol", "dd", "dt", "hr",
+        "main", "aside", "figcaption", "details", "summary",
+    })  # fmt: skip
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+        self.title = ""
+        self._skip = 0
+        self._pre = 0
+        self._in_title = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in self.SKIP:
+            self._skip += 1
+        elif tag == "title":
+            self._in_title = True
+        elif re.fullmatch(r"h[1-6]", tag):
+            self.parts.append("\n\n" + "#" * int(tag[1]) + " ")
+        elif tag == "li":
+            self.parts.append("\n- ")
+        elif tag == "pre":
+            self._pre += 1
+            self.parts.append("\n```\n")
+        elif tag in self.BLOCK:
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in self.SKIP:
+            self._skip = max(0, self._skip - 1)
+        elif tag == "title":
+            self._in_title = False
+        elif tag == "pre":
+            self._pre = max(0, self._pre - 1)
+            self.parts.append("\n```\n")
+        elif tag in self.BLOCK or re.fullmatch(r"h[1-6]", tag):
+            self.parts.append("\n")
+
+    def handle_data(self, data: str) -> None:
+        if self._in_title:
+            self.title += data
+        elif not self._skip:
+            self.parts.append(data if self._pre else re.sub(r"\s+", " ", data))
+
+
+def page_text(markup: str) -> tuple[str, str]:
+    """Return the title and the readable text of web page `markup`."""
+    reader = _Reader()
+    reader.feed(markup)
+    reader.close()
+    lines = [line.rstrip() for line in "".join(reader.parts).splitlines()]
+    text = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+    return " ".join(html.unescape(reader.title).split()), text
+
+
+def pdf_text(path: Path) -> str:
+    """Return the text of PDF `path`, with pdftotext."""
+    try:
+        done = subprocess.run(
+            ["pdftotext", "-enc", "UTF-8", "-q", str(path), "-"], capture_output=True, timeout=120, check=False
+        )
+    except FileNotFoundError as e:
+        raise KnowledgeError("pdftotext is missing on the daemon's machine: install poppler.") from e
+    except subprocess.TimeoutExpired as e:
+        raise KnowledgeError(f"{path.name} took too long to read.") from e
+    return done.stdout.decode("utf-8", errors="replace")
+
+
+def tex_text(text: str, main: bool) -> str:
+    """Return TeX `text` without its comments, and if `main`, from its \\begin{document} on."""
+    lines = [re.sub(r"(?<!\\)%.*", "", line) for line in text.splitlines()]
+    text = "\n".join(lines)
+    start = text.find("\\begin{document}")
+    return text[start:] if main and start >= 0 else text
+
+
+def arxiv_id(source: str) -> tuple[str, str] | None:
+    """Return the arXiv id of `source` without its version, and its version (or ""), or None for another source."""
+    source = source.strip()
+    link = ARXIV_LINK.match(source)
+    if link:
+        source = link.group(1)
+    for pattern in (NEW_ARXIV, OLD_ARXIV):
+        found = pattern.match(source)
+        if found:
+            return found.group(1).lower() if pattern is OLD_ARXIV else found.group(1), found.group(2) or ""
+    return None
+
+
+def doi_of(source: str) -> str | None:
+    """Return the DOI of `source`, lowercase, or None for another source."""
+    found = DOI.match(source.strip())
+    return found.group(1).rstrip(".)").lower() if found else None
+
+
+def slug(text: str, chars: int = 60) -> str:
+    """Return `text` as a part of a document's id: lowercase letters, digits, dots and dashes."""
+    return re.sub(r"-{2,}", "-", re.sub(r"[^a-z0-9.]+", "-", text.lower())).strip("-.")[:chars].strip("-.")
+
+
+def short_hash(text: str | bytes) -> str:
+    """Return 8 hex digits of the SHA-256 of `text`."""
+    data = text.encode() if isinstance(text, str) else text
+    return hashlib.sha256(data).hexdigest()[:8]
+
+
+def refs_of(text: str) -> set[str]:
+    """Return what `text` cites, as keys: arxiv:ID, doi:DOI, url:URL and doc:ID."""
+    found = {f"arxiv:{match.group(1).lower()}" for match in ARXIV_REF.finditer(text)}
+    found |= {f"doi:{match.group(1).rstrip('.)').lower()}" for match in DOI_REF.finditer(text)}
+    found |= {f"url:{match.group(0).rstrip('.,);')}" for match in URL_REF.finditer(text)}
+    found |= {f"doc:{match.group(1)}" for match in WIKI_REF.finditer(text)}
+    return found
+
+
+def passages(text: str, tex: bool) -> list[tuple[str, str]]:
+    """Return `text` cut into passages of about CHUNK_CHARS, at its sections and paragraphs, each with its section."""
+    marks = list((TEX_SECTION if tex else MD_HEADING).finditer(text))
+    pieces = []
+    start, section = 0, ""
+    for mark in marks:
+        pieces.append((section, text[start : mark.start()]))
+        section, start = mark.group(1).strip()[:200], mark.end()
+    pieces.append((section, text[start:]))
+    found: list[tuple[str, str]] = []
+    for section, body in pieces:
+        current = ""
+        for paragraph in (part.strip() for part in re.split(r"\n\s*\n", body)):
+            while len(paragraph) > CHUNK_CHARS:
+                cut = paragraph.rfind(" ", 0, CHUNK_CHARS)
+                cut = cut if cut > CHUNK_CHARS // 2 else CHUNK_CHARS
+                if current:
+                    found.append((section, current))
+                    current = ""
+                found.append((section, paragraph[:cut].strip()))
+                paragraph = paragraph[cut:].strip()
+            if not paragraph:
+                continue
+            if current and len(current) + len(paragraph) > CHUNK_CHARS:
+                found.append((section, current))
+                current = ""
+            current = f"{current}\n\n{paragraph}" if current else paragraph
+        if current:
+            found.append((section, current))
+    return found[:CHUNKS]
+
+
+def arxiv_entries(feed: bytes) -> list[dict[str, Any]]:
+    """Return the papers of an Atom feed of the arXiv API: id, version, title, authors, abstract, dates,
+    categories, DOI and journal.
+    """
+    try:
+        root = ET.fromstring(feed)  # noqa: S314  the feed of arXiv's own API
+    except ET.ParseError as e:
+        raise KnowledgeError(f"arXiv answered with no feed: {e}.") from e
+    found = []
+    for entry in root.findall(f"{ATOM}entry"):
+        link = (entry.findtext(f"{ATOM}id") or "").strip()
+        parsed = arxiv_id(link)
+        if parsed is None:
+            continue  # an error entry, such as that of a malformed id
+        published = (entry.findtext(f"{ATOM}published") or "").strip()
+        found.append(
+            {
+                "id": parsed[0],
+                "version": parsed[1],
+                "title": " ".join((entry.findtext(f"{ATOM}title") or "").split()),
+                "authors": [
+                    " ".join((author.findtext(f"{ATOM}name") or "").split())
+                    for author in entry.findall(f"{ATOM}author")
+                ],
+                "abstract": " ".join((entry.findtext(f"{ATOM}summary") or "").split()),
+                "published": published,
+                "updated": (entry.findtext(f"{ATOM}updated") or "").strip(),
+                "year": published[:4],
+                "categories": [str(tag.get("term")) for tag in entry.findall(f"{ATOM}category") if tag.get("term")],
+                "doi": (entry.findtext(f"{ARXIV_NS}doi") or "").strip().lower(),
+                "journal": " ".join((entry.findtext(f"{ARXIV_NS}journal_ref") or "").split()),
+                "url": f"https://arxiv.org/abs/{parsed[0]}",
+            }
+        )
+    return found
+
+
+def _write(path: Path, text: str | bytes) -> None:
+    """Write `path` whole, readable by everyone: through a file beside it, so no reader sees half of it."""
+    temporary = path.with_name(f".{path.name}.tmp")
+    if isinstance(text, bytes):
+        temporary.write_bytes(text)
+    else:
+        temporary.write_text(text)
+    temporary.chmod(0o644)
+    os.replace(temporary, path)
+
+
+def _folder(path: Path) -> Path:
+    """Make folder `path`, readable by everyone, and return it."""
+    path.mkdir(parents=True, exist_ok=True)
+    path.chmod(0o2755)
+    return path
+
+
+class Knowledge:
+    """The knowledge base in `folder`, with its index in `index`, the daemon's alone."""
+
+    def __init__(self, folder: Path, index: Path, fetcher: Fetch | None = None) -> None:
+        self.folder = _folder(folder)
+        self.documents_dir = _folder(folder / "documents")
+        self.trash = _folder(folder / ".trash")
+        self.fetch = fetcher or (lambda url, headers: fetch(url, headers))
+        self._lock = threading.RLock()
+        self._arxiv_lock = threading.Lock()
+        self._arxiv_next = 0.0
+        self._graph: tuple[int, dict[str, Any]] | None = None
+        self.version = 0
+        self._db = sqlite3.connect(index, check_same_thread=False, isolation_level=None)
+        self._db.row_factory = sqlite3.Row
+        index.chmod(0o600)
+        with self._lock:
+            self._db.executescript(SCHEMA)
+        self.vectors = self._load_vectors()
+
+    def _load_vectors(self) -> bool:
+        """Load sqlite-vec, and return whether it loaded: without it, the index finds by words alone."""
+        try:
+            import sqlite_vec  # here: without it, the index works on, by words
+
+            with self._lock:
+                self._db.enable_load_extension(True)
+                sqlite_vec.load(self._db)
+                self._db.enable_load_extension(False)
+        except (ImportError, AttributeError, sqlite3.Error):
+            return False
+        return True
+
+    def close(self) -> None:
+        """Close the index."""
+        with self._lock:
+            self._db.close()
+
+    # Adding, summarizing and removing: the folder first, then the index, and the log of who did what.
+
+    def add(
+        self, source: str, who: str, forum: str = "", title: str = "", text: str = "", content: str = "",
+        filename: str = "",
+    ) -> dict[str, Any]:  # fmt: skip
+        """Add the document of `source` for `who` of subforum `forum`, or fetch it again when it is there, and return
+        what it holds. A source is an arXiv id or link, a DOI, or a web address: of a page, such as a forum thread,
+        or of a PDF; or `text` with a title, a note, which a web address names where it came from; or `content`, a
+        file in base64 named `filename`, such as a PDF a person has.
+        """
+        source = " ".join(source.split())
+        if content:
+            found = self._file(filename or source or "file", base64.b64decode(content, validate=False), title)
+        elif text.strip():
+            found = self._note(source, title, text)
+        elif (paper := arxiv_id(source)) is not None:
+            found = self._arxiv(*paper)
+        elif (doi := doi_of(source)) is not None:
+            arxiv = ARXIV_DOI.match(doi)
+            found = self._arxiv(*(arxiv_id(arxiv.group(1)) or (arxiv.group(1), ""))) if arxiv else self._doi(doi)
+        elif source.startswith(("http://", "https://")):
+            found = self._url(source)
+        else:
+            raise KnowledgeError(
+                "Name a source: an arXiv id or link, a DOI, the address of a web page or of a PDF, or give text and "
+                "a title for a note."
+            )
+        meta, files = found
+        return self._store(meta, files, who, forum)
+
+    def _arxiv(self, paper: str, version: str) -> tuple[dict[str, Any], dict[str, bytes]]:
+        """Return the meta and the files of arXiv paper `paper`: its TeX source, or its PDF when it has none."""
+        entries = arxiv_entries(self._arxiv_get(f"{ARXIV_API}?id_list={quote(paper + version)}").body)
+        if not entries:
+            raise KnowledgeError(f"arXiv has no paper {paper}.")
+        meta = {**entries[0], "kind": "arxiv", "id": f"arxiv-{paper.replace('/', '_')}", "arxiv": paper}
+        meta["source"] = f"arXiv:{paper}{version}"
+        page = self._arxiv_get(ARXIV_SOURCE.format(id=paper + version))
+        files = unpack(page.body)
+        if not files:
+            raise KnowledgeError(f"arXiv:{paper} has neither a TeX source nor a PDF.")
+        return meta, files
+
+    def _arxiv_get(self, url: str) -> Page:
+        """Return what arXiv gives at `url`: one request at a time, ARXIV_GAP seconds apart, as its terms ask."""
+        with self._arxiv_lock:
+            time.sleep(max(0.0, self._arxiv_next - time.monotonic()))
+            try:
+                return self.fetch(url, {})
+            finally:
+                self._arxiv_next = time.monotonic() + ARXIV_GAP
+
+    def _doi(self, doi: str) -> tuple[dict[str, Any], dict[str, bytes]]:
+        """Return the meta and the files of DOI `doi`: its record, and the page or PDF it leads to when public."""
+        meta: dict[str, Any] = {"kind": "doi", "id": f"doi-{slug(doi, 80)}-{short_hash(doi)}", "doi": doi}
+        meta["source"] = f"doi:{doi}"
+        meta["url"] = f"https://doi.org/{doi}"
+        try:
+            record = json.loads(self.fetch(meta["url"], {"Accept": "application/vnd.citationstyles.csl+json"}).text())
+        except (KnowledgeError, ValueError):
+            record = {}
+        if isinstance(record, dict):
+            meta["title"] = " ".join(str(record.get("title") or "").split())
+            meta["authors"] = [
+                " ".join(f"{author.get('given', '')} {author.get('family', '')}".split())
+                for author in record.get("author") or []
+                if isinstance(author, dict)
+            ]
+            parts = ((record.get("issued") or {}).get("date-parts") or [[None]])[0]
+            meta["year"] = str(parts[0]) if parts and parts[0] else ""
+            meta["journal"] = " ".join(str(record.get("container-title") or "").split())
+            meta["abstract"] = page_text(str(record.get("abstract") or ""))[1]
+        files: dict[str, bytes] = {}
+        try:
+            page = self.fetch(meta["url"], {"Accept": "text/html,application/pdf"})
+            files = page_files(page)
+            meta["url"] = page.url
+        except KnowledgeError:
+            pass  # behind a paywall or a login: the record stays, and the abstract when it has one
+        if not files and not meta.get("title"):
+            raise KnowledgeError(f"Nothing was found for DOI {doi}.")
+        return meta, files
+
+    def _url(self, url: str) -> tuple[dict[str, Any], dict[str, bytes]]:
+        """Return the meta and the files of the page or PDF at `url`."""
+        page = self.fetch(url, {})
+        files = page_files(page)
+        if not files:
+            raise KnowledgeError(f"{url} is {page.type or 'of no media type'}, which the knowledge base cannot read.")
+        parts = urlsplit(url)
+        kind = "pdf" if "paper.pdf" in files else "web"
+        meta = {"kind": kind, "id": f"{kind}-{slug((parts.hostname or '') + parts.path)}-{short_hash(url)}"}
+        meta["source"] = url
+        meta["url"] = page.url
+        return meta, files
+
+    def _note(self, source: str, title: str, text: str) -> tuple[dict[str, Any], dict[str, bytes]]:
+        """Return the meta and the files of a note: `text` under `title`, from web address `source` if it is one."""
+        if not title.strip():
+            raise KnowledgeError("A note needs a title.")
+        web = source.startswith(("http://", "https://"))
+        key = source if web else f"{title}\n{text[:2000]}"
+        kind = "web" if web else "note"
+        parts = urlsplit(source)
+        name = slug((parts.hostname or "") + parts.path) if web else slug(title)
+        meta = {"kind": kind, "id": f"{kind}-{name}-{short_hash(key)}", "title": " ".join(title.split())}
+        meta["source"] = source or "note"
+        if web:
+            meta["url"] = source
+        return meta, {"text.md": text.encode()}
+
+    def _file(self, filename: str, data: bytes, title: str) -> tuple[dict[str, Any], dict[str, bytes]]:
+        """Return the meta and the files of file `filename` of a person: a PDF, a web page, TeX or text."""
+        suffix = Path(filename).suffix.lower()
+        if len(data) > MAX_BYTES:
+            raise KnowledgeError(f"{filename} is larger than {MAX_BYTES // 1_000_000} MB.")
+        page = Page(filename, "application/pdf" if data[:5] == b"%PDF-" else _type_of(suffix), data)
+        files = page_files(page)
+        if not files:
+            raise KnowledgeError(f"{filename} is not a PDF, a web page, TeX or text.")
+        meta = {"kind": "file", "id": f"file-{slug(Path(filename).stem)}-{short_hash(data)}", "source": filename}
+        if title.strip():
+            meta["title"] = " ".join(title.split())
+        return meta, files
+
+    def _store(self, meta: dict[str, Any], files: dict[str, bytes], who: str, forum: str) -> dict[str, Any]:
+        """Write document `meta` with `files` in its folder, keeping a summary it has, index it, and return it."""
+        doc = str(meta["id"])
+        if not ID.match(doc):
+            raise KnowledgeError(f"{doc} is no name for a document.")
+        with self._lock:
+            folder = self.documents_dir / doc
+            old = self._meta(doc)
+            fresh = folder.with_name(f".{doc}.new")
+            shutil.rmtree(fresh, ignore_errors=True)
+            _folder(fresh)
+            for name, data in files.items():
+                path = fresh / name
+                _folder(path.parent)
+                _write(path, data)
+            text = self._text_of(fresh, meta, files)
+            title, readable = text
+            if not meta.get("title"):
+                meta["title"] = title or Path(str(meta.get("source") or doc)).name
+            _write(fresh / "text.md", readable[:TEXT_CHARS])
+            if old is not None and (folder / "summary.md").is_file():
+                shutil.copy2(folder / "summary.md", fresh / "summary.md")
+            now = time.time()
+            meta = {
+                **{
+                    key: old[key]
+                    for key in ("added_at", "added_by", "added_in", "topics", "summarized_by", "summarized_at")
+                    if old is not None and key in old
+                },
+                **meta,
+                "files": sorted(name for name in files if name != "text.md"),
+            }
+            meta.setdefault("added_at", now)
+            meta.setdefault("added_by", who)
+            meta.setdefault("added_in", forum)
+            meta["updated_at"] = now
+            _write(fresh / "meta.json", json.dumps(meta, indent=1, sort_keys=True))
+            if folder.exists():
+                gone = self.trash / f".replaced-{doc}-{time.time_ns()}"
+                os.replace(folder, gone)
+                shutil.rmtree(gone, ignore_errors=True)
+            os.replace(fresh, folder)
+            self._log("update" if old is not None else "add", doc, who, forum)
+            self._index(doc)
+            self._write_index()
+            return self.get(doc)
+
+    def _text_of(self, folder: Path, meta: dict[str, Any], files: dict[str, bytes]) -> tuple[str, str]:
+        """Return the title found in the files of a document in `folder`, and its readable text: its TeX, the text
+        of its PDF or web page, or the text it was given, after its title, authors and abstract.
+        """
+        title = ""
+        if "text.md" in files:
+            body = files["text.md"].decode("utf-8", errors="replace")
+        elif any(name.startswith("source/") for name in files):
+            body = source_text(folder / "source")
+        elif "paper.pdf" in files:
+            body = pdf_text(folder / "paper.pdf")
+        elif "page.html" in files:
+            title, body = page_text(files["page.html"].decode("utf-8", errors="replace"))
+        else:
+            body = ""
+        head = [f"# {meta.get('title') or title}"] if meta.get("title") or title else []
+        if meta.get("authors"):
+            head.append(", ".join(meta["authors"]))
+        if meta.get("abstract"):
+            head.append(f"## Abstract\n\n{meta['abstract']}")
+        return title, "\n\n".join([*head, body.strip()]).strip() + "\n"
+
+    def summarize(
+        self, doc: str, summary: str, conclusions: str, who: str, forum: str = "", topics: list[str] | None = None
+    ) -> dict[str, Any]:
+        """Keep the summary and the conclusions that `who` wrote of document `doc`, with up to TOPICS topics."""
+        if not summary.strip() or not conclusions.strip():
+            raise KnowledgeError("Give both a summary and the conclusions.")
+        with self._lock:
+            folder = self._folder_of(doc)
+            meta = self._meta(doc) or {}
+            stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime())
+            where = f" in {forum}" if forum else ""
+            text = f"# Summary\n\n{summary.strip()}\n\n## Conclusions\n\n{conclusions.strip()}\n\n_By {who}{where}, {stamp}._\n"
+            _write(folder / "summary.md", text)
+            meta["topics"] = clean_topics(topics or meta.get("topics") or [])
+            meta["summarized_by"] = who
+            meta["summarized_at"] = time.time()
+            _write(folder / "meta.json", json.dumps(meta, indent=1, sort_keys=True))
+            self._log("summarize", doc, who, forum)
+            self._index(doc)
+            self._write_index()
+            return self.get(doc)
+
+    def remove(self, doc: str, reason: str, who: str, forum: str = "") -> str:
+        """Move document `doc` to the trash, for `reason`, and return where it went."""
+        if not reason.strip():
+            raise KnowledgeError("Say why the document goes.")
+        with self._lock:
+            folder = self._folder_of(doc)
+            gone = self.trash / f"{doc}-{time.strftime('%Y%m%d-%H%M%S')}"
+            os.replace(folder, gone)
+            self._log("remove", doc, who, forum, reason.strip())
+            self._drop(doc)
+            self._write_index()
+            return f"{doc} went to {gone.relative_to(self.folder)}, where it can be taken back by hand."
+
+    def _folder_of(self, doc: str) -> Path:
+        """Return the folder of document `doc`, which must be there."""
+        if not ID.match(doc) or not (self.documents_dir / doc / "meta.json").is_file():
+            raise KnowledgeError(f"The knowledge base has no document {doc}.")
+        return self.documents_dir / doc
+
+    def _meta(self, doc: str) -> dict[str, Any] | None:
+        """Return the meta of document `doc`, or None when there is none."""
+        path = self.documents_dir / doc / "meta.json"
+        try:
+            found = json.loads(path.read_text())
+        except (OSError, ValueError):
+            return None
+        return found if isinstance(found, dict) else None
+
+    def _log(self, action: str, doc: str, who: str, forum: str, reason: str = "") -> None:
+        """Add a line to the log of the knowledge base: who did what, when, from which subforum, and why."""
+        line = {"time": time.time(), "action": action, "document": doc, "by": who, "in": forum}
+        if reason:
+            line["reason"] = reason
+        path = self.folder / "log.jsonl"
+        with path.open("a") as log:
+            log.write(json.dumps(line) + "\n")
+        path.chmod(0o644)
+
+    # Reading.
+
+    def get(self, doc: str) -> dict[str, Any]:
+        """Return document `doc`: its meta, summary, files and what it connects to."""
+        folder = self._folder_of(doc)
+        meta = self._meta(doc) or {}
+        summary = (folder / "summary.md").read_text() if (folder / "summary.md").is_file() else ""
+        files = []
+        for path in sorted(folder.rglob("*")):
+            if path.is_file() and not path.name.startswith("."):
+                files.append({"path": str(path.relative_to(folder)), "bytes": path.stat().st_size})
+        return {**meta, "summary": summary, "folder": str(folder), "files": files, "links": self.links(doc)}
+
+    def read(self, doc: str, path: str = "", offset: int = 0) -> str:
+        """Return file `path` of document `doc` from character `offset` on, READ_CHARS of it: by default its
+        summary, or its text when it has none.
+        """
+        folder = self._folder_of(doc)
+        if not path:
+            path = "summary.md" if (folder / "summary.md").is_file() else "text.md"
+        target = (folder / path).resolve()
+        if not target.is_relative_to(folder.resolve()) or not target.is_file():
+            raise KnowledgeError(f"{doc} has no file {path}: knowledge_read without a file lists them.")
+        if target.suffix.lower() == ".pdf":
+            raise KnowledgeError(f"{path} is a PDF: read text.md, its text.")
+        text = target.read_text(errors="replace")
+        piece = text[max(0, offset) : max(0, offset) + READ_CHARS]
+        rest = len(text) - max(0, offset) - len(piece)
+        more = f"\n\n[{rest} more characters: read on with offset {max(0, offset) + len(piece)}]" if rest > 0 else ""
+        return piece + more
+
+    def documents(self) -> list[dict[str, Any]]:
+        """Return every document, the latest added first: what lists show of it."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT id, kind, title, authors, year, url, added, added_by, line, summarized, topics FROM documents "
+                "ORDER BY added DESC"
+            ).fetchall()
+        return [
+            {**dict(row), "topics": json.loads(row["topics"]), "summarized": bool(row["summarized"])} for row in rows
+        ]
+
+    # The index: kept from the folder, which it follows.
+
+    def sync(self) -> int:
+        """Index the documents of the folder that the index lacks or that changed, drop those that are gone, and
+        return how many changed: the folder is the truth, edited by hand or not.
+        """
+        changed = 0
+        with self._lock:
+            known = {row["id"]: row["stamp"] for row in self._db.execute("SELECT id, stamp FROM documents")}
+            here = set()
+            for folder in sorted(self.documents_dir.iterdir()):
+                if folder.name.startswith(".") or not (folder / "meta.json").is_file():
+                    continue
+                here.add(folder.name)
+                if known.get(folder.name) != _stamp(folder):
+                    self._index(folder.name)
+                    changed += 1
+            for doc in set(known) - here:
+                self._drop(doc)
+                changed += 1
+            if changed:
+                self._write_index()
+        return changed
+
+    def _index(self, doc: str) -> None:
+        """Index document `doc` anew from its folder: its passages, its head, what it cites and its topics."""
+        folder = self.documents_dir / doc
+        meta = self._meta(doc) or {}
+        text = (folder / "text.md").read_text(errors="replace") if (folder / "text.md").is_file() else ""
+        summary = (folder / "summary.md").read_text(errors="replace") if (folder / "summary.md").is_file() else ""
+        title = str(meta.get("title") or doc)
+        authors = ", ".join(meta.get("authors") or [])
+        line = _first_sentence(_strip_heading(summary) or str(meta.get("abstract") or "") or _strip_heading(text))
+        topics = clean_topics(meta.get("topics") or [])
+        head = "\n\n".join(
+            part for part in (title, authors, str(meta.get("abstract") or ""), _strip_heading(summary)) if part
+        )[:HEAD_CHARS]
+        tex = any(str(name).startswith("source/") for name in meta.get("files") or [])
+        with self._lock:
+            self._drop(doc, keep_document=True)
+            db = self._db
+            db.execute("BEGIN")
+            try:
+                head_id = db.execute(
+                    "INSERT INTO chunks (doc, part, section, text) VALUES (?, 'head', ?, ?)", (doc, title, head)
+                ).lastrowid
+                rows = [(doc, "summary", "Summary", piece) for _, piece in passages(summary, False)]
+                rows += [(doc, "text", section, piece) for section, piece in passages(text, tex)]
+                for row in rows:
+                    db.execute("INSERT INTO chunks (doc, part, section, text) VALUES (?, ?, ?, ?)", row)
+                db.execute(
+                    "INSERT INTO pending (chunk) SELECT rowid FROM chunks WHERE doc = ? AND rowid NOT IN "
+                    "(SELECT chunk FROM pending)",
+                    (doc,),
+                )
+                cited = refs_of(text) | _source_refs(folder)
+                named = refs_of(summary)
+                for ref in cited - {f"doc:{doc}"}:
+                    db.execute("INSERT OR IGNORE INTO refs (doc, ref, kind) VALUES (?, ?, 'cites')", (doc, ref))
+                for ref in named - {f"doc:{doc}"}:
+                    db.execute("INSERT OR IGNORE INTO refs (doc, ref, kind) VALUES (?, ?, 'links')", (doc, ref))
+                db.execute(
+                    "INSERT OR REPLACE INTO documents (id, kind, title, authors, year, source, url, doi, added, added_by,"
+                    " line, summarized, topics, head, stamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        doc, str(meta.get("kind") or ""), title, authors, str(meta.get("year") or ""),
+                        str(meta.get("source") or ""), str(meta.get("url") or ""), str(meta.get("doi") or "").lower(),
+                        float(meta.get("added_at") or time.time()), str(meta.get("added_by") or ""), line,
+                        int(bool(summary)), json.dumps(topics), head_id, _stamp(folder),
+                    ),
+                )  # fmt: skip
+                db.execute("COMMIT")
+            except BaseException:
+                db.execute("ROLLBACK")
+                raise
+            self.version += 1
+
+    def _drop(self, doc: str, keep_document: bool = False) -> None:
+        """Drop document `doc` from the index: its passages and their vectors, what it cites, and itself."""
+        with self._lock:
+            ids = [row[0] for row in self._db.execute("SELECT rowid FROM chunks WHERE doc = ?", (doc,))]
+            for chunk in ids:
+                self._db.execute("DELETE FROM pending WHERE chunk = ?", (chunk,))
+                if self._has_vectors():
+                    self._db.execute("DELETE FROM vec_chunks WHERE rowid = ?", (chunk,))
+            self._db.execute("DELETE FROM chunks WHERE doc = ?", (doc,))
+            self._db.execute("DELETE FROM refs WHERE doc = ?", (doc,))
+            if not keep_document:
+                self._db.execute("DELETE FROM documents WHERE id = ?", (doc,))
+            self.version += 1
+
+    def _write_index(self) -> None:
+        """Write INDEX.md, a line per document, for people who browse or grep the folder."""
+        lines = [
+            "# The knowledge base of the F9 Swarm",
+            "",
+            "One line per document, the latest added first: its folder, year, kind, title and first line. The daemon",
+            "writes this file; `f9-swarm knowledge search` and the website's Knowledge base find by meaning too.",
+            "",
+        ]
+        for row in self.documents():
+            year = f" {row['year']}" if row["year"] else ""
+            line = f" — {row['line']}" if row["line"] else ""
+            lines.append(f"- [{row['id']}](documents/{row['id']}/){year} ({row['kind']}) {row['title']}{line}")
+        _write(self.folder / "INDEX.md", "\n".join(lines) + "\n")
+
+    # Vectors, which the daemon's embedder makes through a runner, as for the board.
+
+    def _has_vectors(self) -> bool:
+        if not self.vectors:
+            return False
+        row = self._db.execute("SELECT 1 FROM sqlite_master WHERE name = 'vec_chunks'").fetchone()
+        return row is not None
+
+    def unembedded(self, limit: int) -> list[tuple[int, str]]:
+        """Return up to `limit` passages without a vector yet, as (id, text to embed), heads first."""
+        if not self.vectors:
+            return []
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT c.rowid AS id, c.part, c.section, c.text, d.title FROM pending p JOIN chunks c ON c.rowid = "
+                "p.chunk LEFT JOIN documents d ON d.id = c.doc ORDER BY c.part != 'head', p.chunk LIMIT ?",
+                (limit,),
+            ).fetchall()
+        found = []
+        for row in rows:
+            context = row["title"] or ""
+            if row["section"] and row["part"] != "head":
+                context = f"{context}: {row['section']}"
+            found.append((int(row["id"]), f"{context}\n\n{row['text']}" if row["part"] != "head" else row["text"]))
+        return found
+
+    def store_vectors(self, rows: list[tuple[int, bytes]], model: str) -> None:
+        """Keep the vectors of passages, given as (id, float32 bytes), that embedding model `model` made: those of
+        another model, or of another size, go first, and every passage is embedded anew.
+        """
+        if not rows or not self.vectors:
+            return
+        dims = len(rows[0][1]) // 4
+        with self._lock:
+            found = dict(self._db.execute("SELECT key, value FROM meta").fetchall())
+            if found.get("vector_model") != model or found.get("vector_dims") != str(dims):
+                self._reset_vectors()
+                self._db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('vector_model', ?)", (model,))
+                self._db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('vector_dims', ?)", (str(dims),))
+            self._db.execute(
+                f"CREATE VIRTUAL TABLE IF NOT EXISTS vec_chunks USING vec0(embedding FLOAT[{dims}] "
+                "distance_metric=cosine)"
+            )
+            for chunk, vector in rows:
+                if self._db.execute("SELECT 1 FROM chunks WHERE rowid = ?", (chunk,)).fetchone() is None:
+                    continue  # its document went while it was embedded
+                self._db.execute("DELETE FROM vec_chunks WHERE rowid = ?", (chunk,))
+                self._db.execute("INSERT INTO vec_chunks (rowid, embedding) VALUES (?, ?)", (chunk, vector))
+                self._db.execute("DELETE FROM pending WHERE chunk = ?", (chunk,))
+            self.version += 1
+
+    def keep_vectors_of(self, model: str) -> None:
+        """Drop the vectors of another embedding model than `model`: every passage is embedded anew with it."""
+        if not self.vectors:
+            return
+        with self._lock:
+            found = self._db.execute("SELECT value FROM meta WHERE key = 'vector_model'").fetchone()
+            if found is not None and found[0] != model:
+                self._reset_vectors()
+
+    def _reset_vectors(self) -> None:
+        self._db.execute("DROP TABLE IF EXISTS vec_chunks")
+        self._db.execute("DELETE FROM meta WHERE key IN ('vector_model', 'vector_dims')")
+        self._db.execute("INSERT OR IGNORE INTO pending (chunk) SELECT rowid FROM chunks")
+        self.version += 1
+
+    # Finding.
+
+    def search(self, query: str, k: int = 8, vector: bytes | None = None) -> list[dict[str, Any]]:
+        """Return the `k` documents that best match `query`, by its words and, with `vector`, the vector of the
+        query, by its meaning: each with the passage that matches best and its section. Each list ranks a document
+        by its best passage, so a long one counts no more than a short one, and the two ranks are fused.
+        """
+        words = [f'"{word}"*' for word in ("".join(c for c in part if c.isalnum()) for part in query.split()) if word]
+        lists: list[list[tuple[int, str]]] = []  # each: (passage, snippet), the best first
+        with self._lock:
+            if words:
+                rows = self._db.execute(
+                    "SELECT rowid, snippet(chunks, 3, '«', '»', '…', 24) AS snippet FROM chunks WHERE chunks MATCH ? "
+                    "ORDER BY bm25(chunks) LIMIT ?",
+                    (" OR ".join(words), HITS),
+                ).fetchall()
+                lists.append([(int(row["rowid"]), str(row["snippet"])) for row in rows])
+            if vector is not None and self._has_vectors():
+                try:
+                    near = self._db.execute(
+                        "SELECT rowid, distance FROM vec_chunks WHERE embedding MATCH ? AND k = ?", (vector, HITS)
+                    ).fetchall()
+                except sqlite3.OperationalError:
+                    near = []  # a vector of another size, from another model
+                lists.append([(int(row["rowid"]), "") for row in near])
+            ids = {chunk for found in lists for chunk, _ in found}
+            if not ids:
+                return []
+            chunks = {
+                row["rowid"]: row
+                for row in self._db.execute(
+                    f"SELECT rowid, doc, part, section, text FROM chunks WHERE rowid IN ({','.join('?' * len(ids))})",  # noqa: S608  marks only
+                    list(ids),
+                )
+            }
+            scores: dict[str, float] = {}
+            best: dict[str, tuple[int, str]] = {}  # the passage that shows the document, and its snippet
+            for found in lists:
+                ranks: dict[str, int] = {}
+                for chunk, snippet in found:
+                    if chunk not in chunks:
+                        continue
+                    doc = chunks[chunk]["doc"]
+                    if doc not in ranks:
+                        ranks[doc] = len(ranks)
+                        if doc not in best or (snippet and not best[doc][1]):
+                            best[doc] = (chunk, snippet)
+                for doc, rank in ranks.items():
+                    scores[doc] = scores.get(doc, 0.0) + 1 / (FUSION + rank)
+            ranked = sorted(scores, key=lambda doc: -scores[doc])[: max(1, k)]
+            documents = {
+                row["id"]: row
+                for row in self._db.execute(
+                    f"SELECT * FROM documents WHERE id IN ({','.join('?' * len(ranked))})",  # noqa: S608  marks only
+                    ranked,
+                )
+            }
+        results = []
+        for doc in ranked:
+            row = documents.get(doc)
+            if row is None:
+                continue
+            chunk, snippet = best[doc]
+            passage = snippet or " ".join(chunks[chunk]["text"].split())[:320]
+            part = chunks[chunk]["part"]
+            results.append(
+                {
+                    "id": doc, "kind": row["kind"], "title": row["title"], "year": row["year"],
+                    "authors": row["authors"], "url": row["url"], "line": row["line"],
+                    "topics": json.loads(row["topics"]), "score": round(scores[doc], 4),
+                    "section": chunks[chunk]["section"] if part == "text" else part, "passage": passage,
+                }
+            )  # fmt: skip
+        return results
+
+    def arxiv_search(self, query: str, most: int = 10) -> list[dict[str, Any]]:
+        """Return up to `most` papers of arXiv that match `query`, in arXiv's query language, the most relevant first:
+        each with whether the knowledge base has it.
+        """
+        if not query.strip():
+            raise KnowledgeError("Say what to search for, such as ti:charm AND cat:hep-ex.")
+        most = max(1, min(int(most), 50))
+        url = f"{ARXIV_API}?search_query={quote(query)}&start=0&max_results={most}&sortBy=relevance"
+        entries = arxiv_entries(self._arxiv_get(url).body)
+        with self._lock:
+            have = {row[0] for row in self._db.execute("SELECT id FROM documents WHERE kind = 'arxiv'")}
+        for entry in entries:
+            entry["in_base"] = f"arxiv-{entry['id'].replace('/', '_')}" in have
+            entry["abstract"] = entry["abstract"][:600]
+        return entries
+
+    def links(self, doc: str) -> list[dict[str, str]]:
+        """Return the documents that document `doc` connects to, each with how: what it cites and names, what cites
+        and names it (cited by, named by), and what is close to it in meaning (similar).
+        """
+        graph = self.graph()
+        titles = {node["id"]: node["title"] for node in graph["nodes"]}
+        found = []
+        for edge in graph["edges"]:
+            if edge["kind"] == "topic" or doc not in (edge["source"], edge["target"]):
+                continue
+            outgoing = edge["source"] == doc
+            other = edge["target"] if outgoing else edge["source"]
+            kind = (
+                edge["kind"] if outgoing else {"cites": "cited by", "links": "named by"}.get(edge["kind"], edge["kind"])
+            )
+            found.append({"id": other, "title": titles.get(other, other), "kind": kind})
+        return found
+
+    def graph(self) -> dict[str, Any]:
+        """Return the documents as a graph: a node for each, and for each topic, and edges of what cites what
+        (cites), what a summary names (links), what is close in meaning (similar), and of the topics (topic).
+        """
+        with self._lock:
+            if self._graph is not None and self._graph[0] == self.version:
+                return self._graph[1]
+            rows = self._db.execute("SELECT * FROM documents").fetchall()
+            keys: dict[str, str] = {}
+            for row in rows:
+                keys[f"doc:{row['id']}"] = row["id"]
+                if row["kind"] == "arxiv":
+                    keys[f"arxiv:{row['id'].removeprefix('arxiv-').replace('_', '/')}"] = row["id"]
+                if row["doi"]:
+                    keys[f"doi:{row['doi']}"] = row["id"]
+                for address in (row["url"], row["source"]):
+                    if address.startswith(("http://", "https://")):
+                        keys[f"url:{address}"] = row["id"]
+            edges: dict[tuple[str, str, str], float] = {}
+            for ref in self._db.execute("SELECT doc, ref, kind FROM refs"):
+                target = keys.get(ref["ref"])
+                if target is not None and target != ref["doc"]:
+                    edges[(ref["doc"], target, ref["kind"])] = 1.0
+            if self._has_vectors():
+                heads = {row["head"]: row["id"] for row in rows if row["head"] is not None}
+                for head, doc in heads.items():
+                    vector = self._db.execute("SELECT embedding FROM vec_chunks WHERE rowid = ?", (head,)).fetchone()
+                    if vector is None:
+                        continue
+                    near = self._db.execute(
+                        "SELECT rowid, distance FROM vec_chunks WHERE embedding MATCH ? AND k = ?",
+                        (vector[0], NEIGHBOURS * 8 + 1),
+                    ).fetchall()
+                    taken = 0
+                    for row in near:
+                        other = heads.get(row["rowid"])
+                        similarity = 1.0 - float(row["distance"])
+                        if other is None or other == doc or similarity < SIMILAR:
+                            continue
+                        pair = tuple(sorted((doc, other)))
+                        edges[(pair[0], pair[1], "similar")] = round(similarity, 3)
+                        taken += 1
+                        if taken >= NEIGHBOURS:
+                            break
+            nodes = []
+            topics: dict[str, int] = {}
+            for row in rows:
+                tags = json.loads(row["topics"])
+                for tag in tags:
+                    topics[tag] = topics.get(tag, 0) + 1
+                    edges[(row["id"], f"topic:{tag}", "topic")] = 1.0
+                nodes.append(
+                    {
+                        "id": row["id"], "kind": row["kind"], "title": row["title"], "year": row["year"],
+                        "authors": row["authors"][:120], "line": row["line"], "topics": tags,
+                        "summarized": bool(row["summarized"]), "url": row["url"],
+                    }
+                )  # fmt: skip
+            nodes += [
+                {"id": f"topic:{tag}", "kind": "topic", "title": tag, "count": count} for tag, count in topics.items()
+            ]
+            graph = {
+                "nodes": nodes,
+                "edges": [
+                    {"source": source, "target": target, "kind": kind, "weight": weight}
+                    for (source, target, kind), weight in edges.items()
+                ],
+                "version": self.version,
+            }
+            self._graph = (self.version, graph)
+            return graph
+
+
+def unpack(data: bytes) -> dict[str, bytes]:
+    """Return the files of an arXiv e-print, by their paths: the TeX of a tar or of a single gzipped file under
+    source/, or paper.pdf when arXiv has only the PDF. Paths that leave the folder, links, devices and figures stay
+    out, and so does whatever passes MAX_BYTES.
+    """
+    if data[:5] == b"%PDF-":
+        return {"paper.pdf": data}
+    if data[:2] == b"\x1f\x8b":
+        try:
+            with gzip.GzipFile(fileobj=io.BytesIO(data)) as packed:
+                data = packed.read(MAX_BYTES + 1)
+        except (OSError, EOFError) as e:
+            raise KnowledgeError(f"The source is a broken gzip file: {e}.") from e
+        if len(data) > MAX_BYTES:
+            raise KnowledgeError(f"The source is larger than {MAX_BYTES // 1_000_000} MB unpacked.")
+    if _is_tar(data):
+        return _untar(data)
+    if data[:5] == b"%PDF-":
+        return {"paper.pdf": data}
+    return {"source/main.tex": data} if data.strip() else {}
+
+
+def _is_tar(data: bytes) -> bool:
+    try:
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:*"):
+            return True
+    except (tarfile.TarError, EOFError, OSError):
+        return False
+
+
+def _untar(data: bytes) -> dict[str, bytes]:
+    """Return the TeX files of tar `data`, by their safe paths under source/."""
+    files: dict[str, bytes] = {}
+    total = 0
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as tar:
+        for member in tar.getmembers():
+            name = member.name.replace("\\", "/")
+            parts = [part for part in name.split("/") if part not in ("", ".")]
+            if not member.isfile() or not parts or ".." in parts or name.startswith("/"):
+                continue
+            if Path(parts[-1]).suffix.lower() not in KEPT:
+                continue
+            total += member.size
+            if total > MAX_BYTES:
+                raise KnowledgeError(f"The source is larger than {MAX_BYTES // 1_000_000} MB unpacked.")
+            found = tar.extractfile(member)
+            if found is not None:
+                files["source/" + "/".join(parts)] = found.read()
+    return files
+
+
+def source_text(folder: Path) -> str:
+    """Return the text of the TeX source in `folder`: its main file from \\begin{document} on, then the other TeX
+    files, without comments.
+    """
+    texts = {path: path.read_text(errors="replace") for path in sorted(folder.rglob("*.tex"))}
+    mains = [path for path, text in texts.items() if "\\documentclass" in text]
+    named = [path for path in mains if path.name in ("main.tex", "ms.tex", "paper.tex")]
+    ranked = named or sorted(mains, key=lambda path: -len(texts[path]))
+    main = ranked[0] if ranked else None
+    order = ([main] if main is not None else []) + [path for path in texts if path != main]
+    return "\n\n".join(tex_text(texts[path], path == main) for path in order)
+
+
+def page_files(page: Page) -> dict[str, bytes]:
+    """Return the files a fetched page or file keeps: paper.pdf, page.html, or text.md."""
+    if page.type == "application/pdf" or page.body[:5] == b"%PDF-":
+        return {"paper.pdf": page.body}
+    head = page.body[:2000].lower()
+    if page.type in HTML_TYPES or (not page.type and (b"<html" in head or b"<!doctype html" in head)):
+        return {"page.html": page.body}
+    if page.type in TEXT_TYPES or page.type.startswith("text/"):
+        return {"text.md": page.text().encode()}
+    return {}
+
+
+def _type_of(suffix: str) -> str:
+    """Return the media type of a file named with `suffix`."""
+    return {".html": "text/html", ".htm": "text/html", ".pdf": "application/pdf"}.get(suffix, "text/plain")
+
+
+def _source_refs(folder: Path) -> set[str]:
+    """Return what the bibliography of a TeX source in `folder` cites."""
+    found: set[str] = set()
+    for path in [*folder.glob("source/**/*.bbl"), *folder.glob("source/**/*.bib")]:
+        found |= refs_of(path.read_text(errors="replace"))
+    return found
+
+
+def _stamp(folder: Path) -> str:
+    """Return a mark of what document `folder` holds now, which changes when its meta, text or summary does."""
+    marks = []
+    for name in ("meta.json", "text.md", "summary.md"):
+        path = folder / name
+        if path.is_file():
+            info = path.stat()
+            marks.append(f"{name}:{info.st_size}:{info.st_mtime_ns}")
+    return short_hash("|".join(marks))
+
+
+def _strip_heading(text: str) -> str:
+    """Return `text` without its Markdown headings and the signature of a summary."""
+    lines = [line for line in text.splitlines() if not line.startswith("#") and not line.startswith("_By ")]
+    return "\n".join(lines).strip()
+
+
+def _first_sentence(text: str, chars: int = 240) -> str:
+    """Return the first sentence of `text`, on one line, at most `chars` long."""
+    flat = " ".join(text.split())
+    end = re.search(r"(?<=[.!?])\s", flat)
+    sentence = flat[: end.start()] if end else flat
+    return sentence if len(sentence) <= chars else sentence[: chars - 1].rstrip() + "…"
+
+
+def clean_topics(topics: Any) -> list[str]:
+    """Return up to TOPICS topics: short, lowercase, words joined by dashes, each once."""
+    found: list[str] = []
+    for topic in topics if isinstance(topics, list) else []:
+        name = slug(str(topic), 32)
+        if name and name not in found:
+            found.append(name)
+    return found[:TOPICS]

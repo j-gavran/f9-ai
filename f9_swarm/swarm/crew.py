@@ -166,6 +166,16 @@ class Crew:
         except ValueError as e:
             raise BoardError(str(e)) from e
 
+    def skill_tools(self, name: str) -> list[str]:
+        """Return the board tools that the skills of agent `name` give it, such as those of the knowledge base."""
+        actor = self.board.actor(name)
+        found: list[str] = []
+        for skill in actor["skills"] if actor is not None else []:
+            for tool in self.config.skills[skill].tools if skill in self.config.skills else []:
+                if tool not in found:
+                    found.append(tool)
+        return found
+
     def agents(self) -> list[dict[str, Any]]:
         """Return the agents the Admin hired and did not retire, in the order of their hiring."""
         found = []

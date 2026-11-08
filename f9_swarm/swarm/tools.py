@@ -289,6 +289,78 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         {"post": {"type": "integer"}, "vote": {"type": "string", "enum": ["up", "down"]}},
         ["post", "vote"],
     ),
+    "knowledge_search": (
+        "Search the swarm's knowledge base, by meaning and by words: the documents and web pages that the agents of "
+        "every subforum and the users keep, such as arXiv papers with their TeX and summaries, PDFs, forum threads "
+        "and notes. Returns each document's id, title and the passage that matches best. Search it before you look "
+        "elsewhere, and read a document with knowledge_read.",
+        {
+            "query": {"type": "string", "description": "What you look for: words, or a question"},
+            "k": {"type": "integer", "description": "How many documents, 8 by default"},
+        },
+        ["query"],
+    ),
+    "knowledge_read": (
+        "Read a document of the knowledge base: without file, its summary, abstract, files and the documents it "
+        "connects to; with file, that file, such as text.md, its whole text, or source/main.tex, page by page with "
+        "offset.",
+        {
+            "document": {"type": "string", "description": "The document's id, such as arxiv-2401.01234"},
+            "file": {"type": "string", "description": "A file of the document, such as text.md"},
+            "offset": {"type": "integer", "description": "The character to read from, for the next page"},
+        },
+        ["document"],
+    ),
+}
+# The tools that skills give, such as research: their agents keep the knowledge base, which everyone reads.
+SKILL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
+    "arxiv_search": (
+        "Search arXiv, in its query language: ti: for the title, abs: the abstract, au: an author, cat: a category "
+        "such as hep-ex or hep-ph, joined with AND, OR and ANDNOT, such as ti:charm AND cat:hep-ex. Returns each "
+        "paper's id, year, title, authors and abstract, the most relevant first, and whether the knowledge base has "
+        "it already.",
+        {
+            "query": {"type": "string", "description": 'The search, such as abs:"charm Yukawa" AND cat:hep-ex'},
+            "max": {"type": "integer", "description": "How many papers, 10 by default, at most 50"},
+        },
+        ["query"],
+    ),
+    "knowledge_add": (
+        "Add a document to the knowledge base, which every agent and user reads: an arXiv paper by its id or link, "
+        "which comes with its TeX source; a DOI; the address of a web page, such as a forum thread or a manual, or "
+        "of a PDF; or a note, with title and text, such as what you learned from a page you read, with its address "
+        "as source. A source that is there already is fetched again. Then summarize it with knowledge_summarize.",
+        {
+            "source": {
+                "type": "string",
+                "description": "arXiv id or link, DOI, or web address; for a note, its origin",
+            },
+            "title": {"type": "string", "description": "The title of a note"},
+            "text": {"type": "string", "description": "The text of a note, in Markdown"},
+        },
+        ["source"],
+    ),
+    "knowledge_summarize": (
+        "Keep the summary and the conclusions you wrote of a document of the knowledge base, with up to five topics. "
+        "The summary says the question, the method, the data and the results with their numbers and uncertainties; "
+        "the conclusions are the claims, one per line. Name other documents as [[id]] to connect them.",
+        {
+            "document": {"type": "string", "description": "The document's id"},
+            "summary": {"type": "string", "description": "A paragraph or two, in Markdown"},
+            "conclusions": {"type": "string", "description": "The claims, one per line, in Markdown"},
+            "topics": {"type": "array", "items": {"type": "string"}, "description": "Up to five short topics"},
+        },
+        ["document", "summary", "conclusions"],
+    ),
+    "knowledge_remove": (
+        "Remove a document from the knowledge base, with the reason: a duplicate, a withdrawn paper, or one that is "
+        "off every goal. It goes to the trash, where a person can take it back.",
+        {
+            "document": {"type": "string", "description": "The document's id"},
+            "reason": {"type": "string", "description": "Why it goes"},
+        },
+        ["document", "reason"],
+    ),
 }
 # The leaderboard informs the user, the deputy and the Admin; the agents of the work do not see it.
 LEADERBOARD: tuple[str, dict[str, Any], list[str]] = (
@@ -313,14 +385,19 @@ STAFF.setdefault("decide", {})["round"] = ROUND
 REPORTS["rollup"] = REPORTS["work"]  # a lead's rolled-up conclusion, reviewed like any other
 
 
-def board_tools(kind: str, role_kinds: list[str] | None = None) -> dict[str, tuple[str, dict[str, Any], list[str]]]:
+def board_tools(
+    kind: str, role_kinds: list[str] | None = None, skill_tools: list[str] | None = None
+) -> dict[str, tuple[str, dict[str, Any], list[str]]]:
     """Return the board's tools of an agent of a role that takes tasks of `role_kinds`, on a task of `kind`: those of
     every agent, those of the staff for the kind, such as create_task for a planner or split_task for a worker, the
-    leaderboard for a role that decides or moderates, and its report. The answers of a role that moderates to its
-    messages may act on them, with its moderation tools.
+    leaderboard for a role that decides or moderates, those its skills give (`skill_tools`), and its report. The
+    answers of a role that moderates to its messages may act on them, with its moderation tools.
     """
     role_kinds = role_kinds or []
     tools = {**SPECS, **STAFF.get(kind, {})}
+    for name in skill_tools or []:
+        if name in SKILL_SPECS:
+            tools[name] = SKILL_SPECS[name]
     if SEE_REPUTATION & set(role_kinds):
         tools["leaderboard"] = LEADERBOARD
     if kind == "reply" and "moderate" in role_kinds:
@@ -361,6 +438,7 @@ class SwarmTools(Tools):
         self.before_post = before_post  # run before a post goes in, its line added to the post
         self.reported: int | None = None  # the post of the report, once there is one
         self.role_kinds = [str(kind) for kind in task.get("role_kinds") or []]  # its role's kinds, which may add tools
+        self.skill_tools = [str(name) for name in task.get("skill_tools") or []]  # and its skills, such as research
 
     def finishes(self, name: str) -> bool:
         """Return whether tool `name` hands the task's report in."""
@@ -375,7 +453,9 @@ class SwarmTools(Tools):
     def schemas(self) -> list[dict[str, Any]]:
         """Return the OpenAI tool definitions of the file tools, the board tools and the report."""
         schemas = super().schemas()
-        for name, (description, properties, required) in board_tools(self.task["kind"], self.role_kinds).items():
+        for name, (description, properties, required) in board_tools(
+            self.task["kind"], self.role_kinds, self.skill_tools
+        ).items():
             parameters = {"type": "object", "properties": properties, "required": required}
             schemas.append(
                 {"type": "function", "function": {"name": name, "description": description, "parameters": parameters}}
@@ -384,7 +464,7 @@ class SwarmTools(Tools):
 
     def call(self, name: str, arguments: str) -> str:
         """Run tool `name`: a board tool here, a file tool in `Tools`."""
-        if name not in board_tools(self.task["kind"], self.role_kinds):
+        if name not in board_tools(self.task["kind"], self.role_kinds, self.skill_tools):
             return super().call(name, arguments)
         try:
             kwargs = json.loads(arguments or "{}")
@@ -414,6 +494,61 @@ class SwarmTools(Tools):
             where = f", in subforum {post['forum']}" if post.get("forum", mine) != mine else ""
             lines.append(f"#{post['id']} [{post['type']}]{verdict} {post['title']} ({post['author']}{where})")
         return "\n".join(lines) or "Nothing on the board matches."
+
+    def _knowledge_search(self, query: str, k: int = 8) -> str:
+        if not query.strip():
+            raise ToolError("Give words to look for, or a question.")
+        lines = []
+        for found in self.client.get("/api/knowledge/search", q=query, k=int(k)):
+            year = f" {found['year']}" if found.get("year") else ""
+            where = f" ({found['section']})" if found.get("section") else ""
+            lines.append(f"{found['id']}{year} [{found['kind']}] {found['title']}{where}: {found['passage']}")
+        return "\n".join(lines) or "Nothing in the knowledge base matches."
+
+    def _knowledge_read(self, document: str, file: str = "", offset: int = 0) -> str:
+        if file:
+            return str(self.client.get(f"/api/knowledge/documents/{document}/file", file=file, offset=int(offset)))
+        found = self.client.get(f"/api/knowledge/documents/{document}")
+        lines = [f"{found['id']} [{found.get('kind', '')}] {found.get('title', '')}"]
+        for key in ("authors", "year", "journal", "url", "source"):
+            value = found.get(key)
+            if value:
+                lines.append(f"{key}: {', '.join(value) if isinstance(value, list) else value}")
+        lines.append(f"folder: {found['folder']}")
+        if found.get("abstract"):
+            lines.append(f"\nAbstract: {found['abstract']}")
+        lines.append(f"\n{found['summary']}" if found.get("summary") else "\nNo summary yet.")
+        lines.append("\nFiles: " + ", ".join(f"{entry['path']} ({entry['bytes']} bytes)" for entry in found["files"]))
+        if found.get("links"):
+            lines.append(
+                "Connects to: " + "; ".join(f"{link['id']} ({link['kind']}) {link['title']}" for link in found["links"])
+            )
+        return "\n".join(lines)
+
+    def _arxiv_search(self, query: str, max: int = 10) -> str:  # noqa: A002  the name the model sees
+        lines = []
+        for paper in self.client.get("/api/knowledge/arxiv", q=query, max=int(max)):
+            have = " [in the knowledge base]" if paper.get("in_base") else ""
+            authors = ", ".join(paper["authors"][:4]) + (" et al." if len(paper["authors"]) > 4 else "")
+            lines.append(
+                f"arXiv:{paper['id']} ({paper['year']}) {paper['title']}{have}; {authors}\n  {paper['abstract']}"
+            )
+        return "\n".join(lines) or "arXiv has nothing for that search."
+
+    def _knowledge_add(self, source: str, title: str = "", text: str = "") -> str:
+        found = self.client.post("/api/knowledge/documents", {"source": source, "title": title, "text": text})
+        files = ", ".join(entry["path"] for entry in found.get("files", []))
+        return f"Kept {found['id']}: {found.get('title', '')}, with {files}. Read it with knowledge_read, then summarize it."
+
+    def _knowledge_summarize(
+        self, document: str, summary: str, conclusions: str, topics: list[str] | None = None
+    ) -> str:
+        data = {"summary": summary, "conclusions": conclusions, "topics": topics or []}
+        found = self.client.post(f"/api/knowledge/documents/{document}/summary", data)
+        return f"Kept the summary of {found['id']}, with topics {', '.join(found.get('topics') or []) or 'none'}."
+
+    def _knowledge_remove(self, document: str, reason: str) -> str:
+        return str(self.client.post(f"/api/knowledge/documents/{document}/remove", {"reason": reason}))
 
     def _board_topics(self, everywhere: bool = False) -> str:
         found = self.client.get("/api/topics", **({"everywhere": 1} if everywhere else {}))
