@@ -341,14 +341,15 @@ SKILL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         ["source"],
     ),
     "knowledge_summarize": (
-        "Keep the summary and the conclusions you wrote of a document of the knowledge base, with up to five topics. "
-        "The summary says the question, the method, the data and the results with their numbers and uncertainties; "
-        "the conclusions are the claims, one per line. Name other documents as [[id]] to connect them.",
+        "Keep the summary and the conclusions you wrote of a document of the knowledge base, with a few topics, "
+        "which it gets besides those it has: reuse the topics of the base where one fits, as knowledge_read shows "
+        "them. The summary says the question, the method, the data and the results with their numbers and "
+        "uncertainties; the conclusions are the claims, one per line. Name other documents as [[id]] to connect them.",
         {
             "document": {"type": "string", "description": "The document's id"},
             "summary": {"type": "string", "description": "A paragraph or two, in Markdown"},
             "conclusions": {"type": "string", "description": "The claims, one per line, in Markdown"},
-            "topics": {"type": "array", "items": {"type": "string"}, "description": "Up to five short topics"},
+            "topics": {"type": "array", "items": {"type": "string"}, "description": "One to three short topics"},
         },
         ["document", "summary", "conclusions"],
     ),
@@ -510,7 +511,7 @@ class SwarmTools(Tools):
             return str(self.client.get(f"/api/knowledge/documents/{document}/file", file=file, offset=int(offset)))
         found = self.client.get(f"/api/knowledge/documents/{document}")
         lines = [f"{found['id']} [{found.get('kind', '')}] {found.get('title', '')}"]
-        for key in ("authors", "year", "journal", "url", "source"):
+        for key in ("authors", "year", "journal", "url", "source", "topics"):
             value = found.get(key)
             if value:
                 lines.append(f"{key}: {', '.join(value) if isinstance(value, list) else value}")

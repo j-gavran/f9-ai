@@ -52,6 +52,8 @@ A document's id says what it is: `arxiv-2401.01234`, `web-root-forum.cern.ch-t-.
 - **A list**, with `f9-swarm knowledge import FILE`: every paper of a BibTeX file, by its `eprint` or else its
   DOI, or of a file of sources, one per line. Those there already are skipped, so an import that stopped goes on
   where it was; the arXiv records come 100 at a time ahead of the papers, so each paper costs arXiv one request.
+  With `--topics REVIEW.tex`, the TeX of a review that cites them, each paper is filed under the review's sections
+  that cite it, those there already too (see [Topics](#topics)).
 
 An arXiv paper and its journal's page or DOI are one document: the arXiv one, which has the TeX, takes the place
 of the journal's, with its summary, and a journal's added after it gives back the arXiv paper.
@@ -70,6 +72,21 @@ The documents connect, as in a graph: what one cites (the arXiv ids and DOIs of 
 text), what its summary names (an `[[id]]` links to a document), what is close in meaning, and the topics they
 share.
 
+## Topics
+
+A document is filed under up to eight topics: lowercase words joined by dashes, such as `anomaly-detection` or
+`h-to-bb`, at most 32 characters, cut after a whole word. A document keeps the topics it has and gets more from:
+
+- **A researcher's summary**: one to three topics with each summary, reusing those of the base where one fits.
+- **An import from a review**: `f9-swarm knowledge import papers.bib --topics review.tex` files each paper under
+  the label of the item that cites it, such as `\item \textbf{Jet images}~\cite{...}`, or else under the closest
+  heading around the citation (not Introduction, Conclusions and the like). The papers of the
+  [HEPML Living Review](https://github.com/iml-wg/HEPML-LivingReview) came in this way, with its sections:
+  `graphs`, `anomaly-detection`, `lattice-gauge-theory` and about 80 more.
+- **You**: `f9-swarm knowledge add SOURCE --topics "a, b"`.
+
+Changing the topics of a document leaves its passages and their vectors as they are: nothing is embedded again.
+
 ## Who does what
 
 | Who | What |
@@ -87,26 +104,33 @@ the skill reads, and that is all.
 The `researcher` specialist searches the knowledge base first, then arXiv and the web, adds what the goal needs,
 reads each paper's abstract, introduction, results and conclusions, and keeps a summary of it: the question, the
 method, the data and the results with their numbers and uncertainties, and its conclusions, one claim per line,
-with up to five topics. It posts what it found as findings that cite the documents by their ids.
+with a few topics, reusing those of the base. It posts what it found as findings that cite the documents by their
+ids.
 
 ## On the website
 
 The **Knowledge base** page of the front page shows every document as a graph: papers, web pages, PDFs, notes and
 topics, colored by kind, with lines of what cites what, what a summary names, what is close in meaning, and the
-topics, each kind shown or hidden with its box. Drag to move, wheel to zoom, double-click to fit. A search by words
-or meaning lights up what matches; a click on a document opens its summary, abstract, connections, figures, pages
-and files, and a file's text. A form adds an arXiv paper, a DOI or a web page.
+topics, each kind shown or hidden with its box. Drag to move, wheel to zoom, double-click to fit. Titles show where
+they fit without covering each other, the topics and the most connected documents first, so the closer you zoom,
+the more you read; the tooltip names any node. A search by words or meaning lights up what matches; a click on a
+document opens its summary, abstract, connections, figures, pages and files, and a file's text. A form adds an
+arXiv paper, a DOI or a web page.
+
+Below, the list of the documents comes 50 at a time, the newest first; a click on the head of a column sorts by it,
+and again the other way. A topic, in the list, in a document or in the box of topics beside the page, shows its
+documents in the list and lights them in the graph, and so does a click on a topic in the graph.
 
 ## Commands
 
 | Command | What it does |
 |---|---|
 | `f9-swarm knowledge search QUERY [-k N]` | the documents that match, by words and meaning, each with its best passage |
-| `f9-swarm knowledge list` | every document, the latest added first |
+| `f9-swarm knowledge list [--sort year\|added\|title\|kind] [--topic T]` | every document, the latest added first, or as sorted; of one topic alone |
 | `f9-swarm knowledge show ID [--file F] [--offset N]` | a document: its summary, files and connections; or one file, page by page |
-| `f9-swarm knowledge add SOURCE` | adds an arXiv paper, a DOI, a web page or a PDF by its address |
+| `f9-swarm knowledge add SOURCE [--topics "a, b"]` | adds an arXiv paper, a DOI, a web page or a PDF by its address, filed under topics if given |
 | `f9-swarm knowledge add --title T --note TEXT` | adds a note |
 | `f9-swarm knowledge add --file F [--title T]` | adds a file of yours |
 | `f9-swarm knowledge remove ID --reason R` | moves a document to the trash |
-| `f9-swarm knowledge import FILE [--again]` | adds every paper of a BibTeX file or a list of sources; `--again` fetches those there already again |
+| `f9-swarm knowledge import FILE [--again] [--topics REVIEW.tex]` | adds every paper of a BibTeX file or a list of sources; `--again` fetches those there already again; `--topics` files each under the sections of a review that cite it |
 | `f9-swarm knowledge arxiv QUERY [--max N]` | searches arXiv, such as `abs:"charm Yukawa" AND cat:hep-ex` |

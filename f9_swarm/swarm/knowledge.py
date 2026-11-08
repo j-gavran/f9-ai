@@ -59,7 +59,15 @@ SIMILAR = 0.6  # documents this close in meaning are connected in the graph
 NEIGHBOURS = 3  # at most, for each document
 HEAD_CHARS = 2000  # of the head of a document: its title, authors, abstract and summary
 RECORDS = 100  # arXiv records asked for at once, ahead of a list of papers
-TOPICS = 5  # of a document, at most
+TOPICS = 8  # of a document, at most: a review files a paper under one to seven of its sections
+TOPIC_CHARS = 32  # of a topic, cut after a whole word
+# How the list of documents sorts, by each column: the newest first, then titles and kinds A to Z.
+SORTS = {
+    "year": ("year = '', year {}, added DESC", "desc"),
+    "added": ("added {}", "desc"),
+    "title": ("title COLLATE NOCASE {}, added DESC", "asc"),
+    "kind": ("kind {}, year DESC, added DESC", "asc"),
+}
 MAIN_CHARS = 500  # of text in a page's <main>, from which that alone is its text, without the menus around it
 # Words too common to find anything by: a search by words leaves them out, unless it has no others.
 STOPWORDS = frozenset(
@@ -545,12 +553,13 @@ class Knowledge:
 
     def add(
         self, source: str, who: str, forum: str = "", title: str = "", text: str = "", content: str = "",
-        filename: str = "",
+        filename: str = "", topics: list[str] | None = None,
     ) -> dict[str, Any]:  # fmt: skip
         """Add the document of `source` for `who` of subforum `forum`, or fetch it again when it is there, and return
         what it holds. A source is an arXiv id or link, a DOI, or a web address: of a page, such as a forum thread,
         or of a PDF; or `text` with a title, a note, which a web address names where it came from; or `content`, a
-        file in base64 named `filename`, such as a PDF a person has.
+        file in base64 named `filename`, such as a PDF a person has. The document is filed under `topics` too,
+        besides those it has.
         """
         source = " ".join(source.split())
         if BARE_ADDRESS.match(source) and arxiv_id(source) is None:
@@ -572,7 +581,7 @@ class Knowledge:
                 "a title for a note."
             )
         meta, files = found
-        return self._store(meta, files, who, forum)
+        return self._store(meta, files, who, forum, topics or [])
 
     def _arxiv(self, paper: str, version: str) -> tuple[dict[str, Any], dict[str, bytes]]:
         """Return the meta and the files of arXiv paper `paper`: its TeX source, or its PDF when it has none."""
@@ -740,8 +749,12 @@ class Knowledge:
             meta["title"] = " ".join(title.split())
         return meta, files
 
-    def _store(self, meta: dict[str, Any], files: dict[str, bytes], who: str, forum: str) -> dict[str, Any]:
-        """Write document `meta` with `files` in its folder, keeping a summary it has, index it, and return it."""
+    def _store(
+        self, meta: dict[str, Any], files: dict[str, bytes], who: str, forum: str, topics: list[str]
+    ) -> dict[str, Any]:
+        """Write document `meta` with `files` in its folder, keeping a summary and the topics it has, with `topics`
+        besides, index it, and return it.
+        """
         doc = str(meta["id"])
         if not ID.match(doc):
             raise KnowledgeError(f"{doc} is no name for a document.")
@@ -763,6 +776,8 @@ class Knowledge:
             twin = self._twin(doc, str(meta.get("doi") or ""), meta.get("kind") == "arxiv")
             if twin is not None and meta.get("kind") != "arxiv":
                 shutil.rmtree(fresh, ignore_errors=True)  # the paper is here already, with its TeX
+                if topics:
+                    self.tag(twin, topics, who, forum)
                 return self.get(twin)
             old = self._meta(doc) or (self._meta(twin) if twin is not None else None)
             if not meta.get("title"):
@@ -786,6 +801,9 @@ class Knowledge:
             meta.setdefault("added_by", who)
             meta.setdefault("added_in", forum)
             meta["updated_at"] = now
+            merged = clean_topics([*(meta.get("topics") or []), *topics])
+            if merged:
+                meta["topics"] = merged
             _write(fresh / "meta.json", json.dumps(meta, indent=1, sort_keys=True))
             if folder.exists():
                 gone = self.trash / f".replaced-{doc}-{time.time_ns()}"
@@ -838,7 +856,9 @@ class Knowledge:
     def summarize(
         self, doc: str, summary: str, conclusions: str, who: str, forum: str = "", topics: list[str] | None = None
     ) -> dict[str, Any]:
-        """Keep the summary and the conclusions that `who` wrote of document `doc`, with up to TOPICS topics."""
+        """Keep the summary and the conclusions that `who` wrote of document `doc`, and file it under `topics` too,
+        besides those it has.
+        """
         if not summary.strip() or not conclusions.strip():
             raise KnowledgeError("Give both a summary and the conclusions.")
         with self._lock:
@@ -848,7 +868,7 @@ class Knowledge:
             where = f" in {forum}" if forum else ""
             text = f"# Summary\n\n{summary.strip()}\n\n## Conclusions\n\n{conclusions.strip()}\n\n_By {who}{where}, {stamp}._\n"
             _write(folder / "summary.md", text)
-            meta["topics"] = clean_topics(topics or meta.get("topics") or [])
+            meta["topics"] = clean_topics([*(meta.get("topics") or []), *(topics or [])])
             meta["summarized_by"] = who
             meta["summarized_at"] = time.time()
             _write(folder / "meta.json", json.dumps(meta, indent=1, sort_keys=True))
@@ -856,6 +876,24 @@ class Knowledge:
             self._index(doc)
             self._write_index()
             return self.get(doc)
+
+    def tag(self, doc: str, topics: list[str], who: str, forum: str = "") -> list[str]:
+        """File document `doc` under `topics` too, besides those it has, and return its topics. Its passages stay as
+        they are, and so do their vectors.
+        """
+        with self._lock:
+            folder = self._folder_of(doc)
+            meta = self._meta(doc) or {}
+            merged = clean_topics([*(meta.get("topics") or []), *topics])
+            if merged != meta.get("topics", []):
+                meta["topics"] = merged
+                _write(folder / "meta.json", json.dumps(meta, indent=1, sort_keys=True))
+                self._db.execute(
+                    "UPDATE documents SET topics = ?, stamp = ? WHERE id = ?", (json.dumps(merged), _stamp(folder), doc)
+                )
+                self.version += 1
+                self._log("topics", doc, who, forum, ", ".join(merged))
+            return merged
 
     def remove(self, doc: str, reason: str, who: str, forum: str = "") -> str:
         """Move document `doc` to the trash, for `reason`, and return where it went."""
@@ -942,16 +980,45 @@ class Knowledge:
         more = f"\n\n[{rest} more characters: read on with offset {max(0, offset) + len(piece)}]" if rest > 0 else ""
         return piece + more
 
-    def documents(self) -> list[dict[str, Any]]:
-        """Return every document, the latest added first: what lists show of it."""
+    def documents(
+        self, sort: str = "added", order: str = "", topic: str = "", page: int = 1, per: int = 0
+    ) -> dict[str, Any]:
+        """Return page `page` of the documents, `per` on a page or every one if 0, what lists show of each: sorted by
+        `sort`, a key of SORTS, in `order`, asc or desc, by default the newest first and titles and kinds A to Z; of
+        topic `topic` alone if given. With them, how many there are, and on how many pages.
+        """
+        if sort not in SORTS:
+            raise KnowledgeError(f"Sort by {', '.join(SORTS)}.")
+        order = order or SORTS[sort][1]
+        if order not in ("asc", "desc"):
+            raise KnowledgeError("The order is asc or desc.")
+        where, args = ("WHERE EXISTS (SELECT 1 FROM json_each(topics) WHERE value = ?)", [topic]) if topic else ("", [])
         with self._lock:
+            total = self._db.execute(f"SELECT COUNT(*) FROM documents {where}", args).fetchone()[0]  # noqa: S608  fixed texts
+            pages = max(1, -(-total // per)) if per > 0 else 1
+            page = min(max(1, page), pages)
+            limit, offset = (per, (page - 1) * per) if per > 0 else (-1, 0)
             rows = self._db.execute(
-                "SELECT id, kind, title, authors, year, url, doi, added, added_by, line, summarized, topics FROM documents "
-                "ORDER BY added DESC"
+                "SELECT id, kind, title, authors, year, url, doi, added, added_by, line, summarized, topics"  # noqa: S608  fixed texts
+                f" FROM documents {where} ORDER BY {SORTS[sort][0].format(order.upper())} LIMIT ? OFFSET ?",
+                [*args, limit, offset],
             ).fetchall()
-        return [
+        documents = [
             {**dict(row), "topics": json.loads(row["topics"]), "summarized": bool(row["summarized"])} for row in rows
         ]
+        return {
+            "documents": documents, "total": total, "page": page, "pages": pages, "per": per, "sort": sort,
+            "order": order, "topic": topic,
+        }  # fmt: skip
+
+    def topics(self) -> list[dict[str, Any]]:
+        """Return the topics of the documents, the most used first, with how many documents each has."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT t.value AS topic, COUNT(*) AS documents FROM documents d, json_each(d.topics) t"
+                " GROUP BY t.value ORDER BY documents DESC, topic"
+            ).fetchall()
+        return [dict(row) for row in rows]
 
     # The index: kept from the folder, which it follows.
 
@@ -1056,7 +1123,7 @@ class Knowledge:
             "writes this file; `f9-swarm knowledge search` and the website's Knowledge base find by meaning too.",
             "",
         ]
-        for row in self.documents():
+        for row in self.documents()["documents"]:
             year = f" {row['year']}" if row["year"] else ""
             line = f" — {row['line']}" if row["line"] else ""
             lines.append(f"- [{row['id']}](documents/{row['id']}/){year} ({row['kind']}) {row['title']}{line}")
@@ -1320,8 +1387,7 @@ class Knowledge:
                 nodes.append(
                     {
                         "id": row["id"], "kind": row["kind"], "title": row["title"], "year": row["year"],
-                        "authors": row["authors"][:120], "line": row["line"], "topics": tags,
-                        "summarized": bool(row["summarized"]), "url": row["url"],
+                        "line": row["line"], "topics": tags,
                     }
                 )  # fmt: skip
             nodes += [
@@ -1490,10 +1556,25 @@ def _first_sentence(text: str, chars: int = 240) -> str:
 
 
 def clean_topics(topics: Any) -> list[str]:
-    """Return up to TOPICS topics: short, lowercase, words joined by dashes, each once."""
+    """Return up to TOPICS topics, each once, as topic_name makes them."""
     found: list[str] = []
     for topic in topics if isinstance(topics, list) else []:
-        name = slug(str(topic), 32)
+        name = topic_name(str(topic))
         if name and name not in found:
             found.append(name)
     return found[:TOPICS]
+
+
+def topic_name(text: str) -> str:
+    """Return `text` as a topic: lowercase words joined by dashes, at most TOPIC_CHARS long and cut after a whole
+    word, without a little word such as "and" at its end.
+    """
+    words = [word.strip(".") for word in re.split(r"[^a-z0-9.]+", text.lower()) if word.strip(".")]
+    kept: list[str] = []
+    for word in words:
+        if len("-".join([*kept, word])) > TOPIC_CHARS:
+            break
+        kept.append(word)
+    while len(kept) > 1 and kept[-1] in STOPWORDS:
+        kept.pop()
+    return "-".join(kept) if kept else (words[0][:TOPIC_CHARS] if words else "")

@@ -1,5 +1,6 @@
 // Sortable tables: a click on the head of a column sorts the rows of its table by it, and again the other way. Each
-// table keeps its sort, by its column heads, when the page draws it again.
+// table keeps its sort, by its column heads, when the page draws it again. A table with data-sorted="server" shows
+// a page of rows that the server sorted, and sorts itself.
 const TableSort = (() => {
   const sorts = {};  // by the column heads of a table: [column, 1 up or -1 down]
   const heads = (table) => [...table.rows[0]?.cells || []].filter((cell) => cell.tagName === "TH");
@@ -27,7 +28,7 @@ const TableSort = (() => {
 
   // Sort the tables in `root` that were sorted before it was drawn again.
   function apply(root) {
-    for (const table of root.querySelectorAll("table")) {
+    for (const table of root.querySelectorAll("table:not([data-sorted=server])")) {
       const found = sorts[key(table)];
       if (found && heads(table).length) sort(table, found[0], found[1]);
     }
@@ -36,7 +37,7 @@ const TableSort = (() => {
   document.addEventListener("click", (event) => {
     const cell = event.target.closest("th");
     const table = cell && cell.closest("table");
-    if (!table || table.rows[0] !== cell.parentNode) return;
+    if (!table || table.rows[0] !== cell.parentNode || table.dataset.sorted === "server") return;
     const column = heads(table).indexOf(cell);
     const before = sorts[key(table)];
     const direction = before && before[0] === column ? -before[1] : 1;
