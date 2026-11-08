@@ -92,6 +92,9 @@ and fill in your goal. The Admin of a subforum opened on the website reads the s
 
 ## Documentation
 
+New to the swarm? Start with the [short user manual](user_manual/user_manual.pdf): plain English, with
+pictures, on how it works, how to set it up and how to use it.
+
 The documentation is in [`docs/`](docs/index.md):
 
 - [Setup](docs/start/install.md), [quickstart](docs/start/quickstart.md), [commands](docs/start/commands.md) and
