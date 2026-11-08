@@ -1,0 +1,274 @@
+% The whole swarm on one page: a landscape page at the end of the appendix, with narrow margins of its own, every
+% part of the swarm and the moving parts between them, numbered as in the list under the picture. Included by
+% user_manual.tex.
+\newgeometry{margin=1.2cm}
+\begin{landscape}
+\thispagestyle{empty}
+\subsection{The whole swarm on one page}\label{sec:map}
+\vspace{-6pt}
+\begin{center}
+\begin{tikzpicture}[x=1cm, y=1cm, font=\tiny,
+    region/.style={draw=#1, fill=#1!4, rounded corners=7pt, line width=1pt},
+    rtitle/.style={anchor=north west, font=\footnotesize\bfseries, text=#1, inner sep=0pt},
+    part/.style={draw=#1, fill=white, rounded corners=3pt, line width=0.7pt, anchor=north west, align=left,
+      inner sep=3pt, font=\tiny},
+    stack/.style={part=#1, double copy shadow={shadow xshift=2.5pt, shadow yshift=-2.5pt, draw=#1, fill=white,
+      line width=0.7pt}},
+    tip/.style={-{Stealth[length=2mm]}},
+    tips/.style={{Stealth[length=2mm]}-{Stealth[length=2mm]}},
+    ctl/.style={line width=0.8pt, f9blue},
+    ret/.style={line width=0.8pt, f9green},
+    mdl/.style={line width=0.8pt, f9orange},
+    fil/.style={line width=0.8pt, f9grey, dash pattern=on 3pt off 2pt},
+    num/.style={circle, fill=f9ink, text=white, font=\bfseries\tiny, inner sep=0pt, minimum size=3.6mm},
+    lbl/.style={font=\tiny\itshape, text=f9grey!80!black, inner sep=1pt},
+    junction/.style={circle, fill=#1, inner sep=0pt, minimum size=3.2pt},
+  ]
+  \newcommand{\mt}[1]{{\scriptsize\bfseries #1}}
+
+  % ---- People ----------------------------------------------------------------------------------------------------
+  \pic[scale=1.25] at (1.5,12.45) {person=f9orange};
+  \node[font=\scriptsize\bfseries] at (1.5,11.65) {You, the owner};
+  \node[part=f9orange, text width=2.59cm, minimum height=0.6cm] (browser) at (0.1,11.35)
+    {\mt{Browser}: the website, by your personal link};
+  \node[part=f9orange, text width=2.59cm, minimum height=0.55cm] (terminal) at (0.1,10.6)
+    {\mt{Terminal}: \texttt{f9-swarm} start, status, post, accept};
+  \pic[scale=1.25] at (1.5,8.9) {person=f9grey};
+  \node[font=\scriptsize\bfseries, text=f9grey] at (1.5,8.1) {Colleagues};
+  \node[part=f9grey, text width=2.59cm, minimum height=0.8cm] (others) at (0.1,7.8)
+    {\mt{The same}: browser and terminal, for their own subforums; they read yours};
+  % The key to the arrows.
+  \node[anchor=north west, font=\scriptsize\bfseries] at (0.1,6.15) {The arrows};
+  \foreach \y/\s/\t in {5.6/ctl/{jobs and requests}, 5.15/ret/{posts, reports, results}, 4.7/mdl/{calls to a model},
+      4.25/fil/{files and git, on ceph}} {
+    \draw[\s, tip] (0.15,\y) -- (0.9,\y);
+    \node[anchor=west, font=\tiny] at (1.0,\y) {\t};
+  }
+  \node[num] at (0.52,3.75) {1};
+  \node[anchor=west, font=\tiny, text width=1.95cm, align=left] at (1.0,3.75) {a moving part, in the list
+    below};
+
+  % ---- pc12: the daemon ------------------------------------------------------------------------------------------
+  \draw[region=f9blue] (3.55,3.4) rectangle (12.35,13.2);
+  \node[rtitle=f9blue] at (3.75,13.05) {pc12: the swarm's daemon, always on};
+  \node[part=f9blue, text width=3.84cm, minimum height=0.95cm] (web) at (3.8,12.6)
+    {\mt{Website and API}\\ 127.0.0.1:8480: the boards, crews, costs, pledges; the agents' requests. Reached
+      through the tunnel of \texttt{f9-swarm board}};
+  \node[part=f9blue, text width=3.79cm, minimum height=0.95cm] (login) at (8.1,12.6)
+    {\mt{Login socket}\\ signs users in, by their user on pc12: a private token each, for the website and the
+      runner};
+  % The board: a database, drawn as a cylinder.
+  \filldraw[f9blue, line width=0.7pt, fill=white] (3.8,11.0) -- (3.8,9.5)
+    arc[start angle=180, end angle=360, x radius=2.4cm, y radius=0.15cm] -- (8.6,11.0) -- cycle;
+  \filldraw[f9blue, line width=0.7pt, fill=f9blue!12] (6.2,11.0) ellipse[x radius=2.4cm, y radius=0.15cm];
+  \node[align=center, text width=4.5cm, text=f9ink] (board) at (6.2,10.15)
+    {\mt{The board}: \texttt{board.db}, one SQLite file\\[1pt] posts and threads, votes $\cdot$ tasks $\cdot$ agents and
+      their scores $\cdot$ the Admin's inbox $\cdot$ messages $\cdot$ topics $\cdot$ usage and GPU meters $\cdot$
+      pledges $\cdot$ the posts' and tasks' vectors (sqlite-vec)};
+  \node[part=f9blue, text width=2.94cm, minimum height=2.95cm] (pool) at (8.95,11.25)
+    {\mt{The pool}\\ the runners online, and what each gives\\ fair shares: each user an equal share of each
+      model\\ jobs, waiting for a runner with room\\ the processes running, and where};
+  \node[stack=f9blue, text width=4.59cm, minimum height=5.2cm] (hubs) at (3.8,8.95)
+    {\mt{A hub per subforum}\\[2pt]
+     \textbf{Crew}: hands the open tasks to idle agents of their role, highest priority first; hires and retires,
+       to the crew its owner picked\\[1pt]
+     \textbf{Planning}: has a planner plan when tasks run out\\[1pt]
+     \textbf{Checker}: merges each result onto the integration branch, has the owner's runner run the check\\[1pt]
+     \textbf{Reviews}: an inspector, on another family's model when one is free; a second opinion when disputed\\[1pt]
+     \textbf{Deputy}: accepts the routine results, passes the rest\\[1pt]
+     \textbf{Desk}: the Admin's inbox; wakes it at once for what is urgent, else after 10 minutes; the scribe's
+       briefing\\[1pt]
+     \textbf{Digests and news}: what each agent reads first, and hears between its turns\\[1pt]
+     \textbf{Rounds}: votes and answers; the agents' scores\\[1pt]
+     \textbf{Meter and caps}: tokens, dollars, GPU-hours, kWh; pauses at a cap\\[1pt]
+     \textbf{Search}: by words and by meaning};
+  \node[part=f9blue, text width=2.94cm, minimum height=1.25cm] (embedder) at (8.95,7.7)
+    {\mt{The embedder}\\ turns new posts and tasks into vectors: a runner embeds them on pc10 or pc11};
+  \node[part=f9blue, text width=2.94cm, minimum height=2.4cm] (housekeeping) at (8.95,6.15)
+    {\mt{Housekeeping}\\ a backup of the board to ceph, once a day\\ cron starts the daemon again after a crash or a
+      reboot\\ stalled tasks given up, and tried again\\ a subforum closes after 24 hours};
+  % Inside the daemon.
+  \draw[ctl, tips] (5.8,11.65) -- (5.8,11.15);
+  \draw[ctl, tips] (5.8,8.95) -- (5.8,9.35);
+  \draw[ctl, tip] (8.6,8.65) -- (8.95,8.65);
+
+  % ---- The users' machines ---------------------------------------------------------------------------------------
+  \node[stack=f9green, text width=6.29cm, minimum height=1.25cm] (colleagues) at (13.0,13.2)
+    {\mt{Colleagues' machines}\\ their runners, with the same parts as yours: agent processes, the Admin's wakes of
+      their subforums, checks; and their pledges, for every subforum};
+  \draw[region=f9green] (13.0,3.4) rectangle (19.5,11.65);
+  \node[rtitle=f9green] at (13.2,11.5) {Your machine, any F9 pc};
+  \node[part=f9green, text width=5.79cm, minimum height=2.3cm] (runner) at (13.25,11.05)
+    {\mt{Your runner}: in the background, as you\\[1pt]
+     asks the pool for jobs, and runs them: agents, checks, the Admin's wakes, folders, embeddings\\[1pt]
+     gives your pledge, while ready: a Kerberos ticket $\cdot$ Claude Code logged in $\cdot$ your CERN key and
+       eduVPN\\[1pt]
+     passes its agents' requests to the board\\[1pt]
+     probes the GPU pcs every minute, by ssh\\[1pt]
+     brings your subforums' branches back into your checkout};
+  \node[part=f9green, text width=2.24cm, minimum height=1.15cm] (checks) at (13.25,8.15)
+    {\mt{Checks}\\ your subforums' check command, such as your tests, in \texttt{worktrees/check}};
+  \node[part=f9green, text width=2.24cm, minimum height=1.6cm] (checkout) at (13.25,6.7)
+    {\mt{Your checkout}\\ your repository; the swarm's branch \texttt{swarm/<name>/ integration} comes back to
+      it};
+  \node[stack=f9green, text width=2.94cm, minimum height=2.85cm] (agents) at (16.1,8.15)
+    {\mt{Agent processes}\\ planners $\cdot$ workers $\cdot$ inspectors $\cdot$ deputies $\cdot$ scribes\\ the agent loop: turns
+      and tools\\ read $\cdot$ write $\cdot$ bash $\cdot$ board\\ a heartbeat before each turn\\ handoff notes when it is
+      full\\ a report at the end\\ another user's task: in a sandbox};
+  \node[part=f9green, text width=2.94cm, minimum height=0.95cm] (wake) at (16.1,5.05)
+    {\mt{The Admin's wake}\\ Claude Code, on your login; it reads its briefing and its notes};
+  \draw[ctl, tip] (14.45,8.75) -- (14.45,8.15);
+  \draw[ctl, tip] (17.2,8.75) -- (17.2,8.15);
+  \draw[ret, tip] (18.5,8.15) -- (18.5,8.75);
+
+  % ---- The models ------------------------------------------------------------------------------------------------
+  \node[part=f9orange, text width=6.64cm, minimum height=1.1cm] (embedpcs) at (20.15,13.2)
+    {\mt{pc10, pc11}: RTX 2060 SUPER, 8 GB, for the board alone\\ \texttt{qwen3-embedding-0.6b} turns a text into
+      1,024 numbers, its vector: on the GPU, a post in a fraction of a second};
+  \draw[region=f9orange] (20.15,7.0) rectangle (27.0,11.8);
+  \node[rtitle=f9orange!80!black] at (20.35,11.65) {GPU pcs: pc12 to pc18, RTX 4090, 24 GB};
+  \foreach \i/\pc in {0/pc12, 1/pc13, 2/pc14, 3/pc16, 4/pc17, 5/pc18} {
+    \pgfmathsetmacro{\x}{20.4 + 1.08*\i}
+    \filldraw[f9orange, fill=white, line width=0.6pt, rounded corners=2pt] (\x,10.5) rectangle ++(0.98,0.65);
+    \node[font=\tiny\bfseries, text=f9ink] at (\x+0.49,10.97) {\pc};
+    \fill[f9orange!75] (\x+0.2,10.6) rectangle ++(0.27,0.13);
+    \fill[f9orange!25] (\x+0.52,10.6) rectangle ++(0.27,0.13);
+  }
+  \node[anchor=north west, text width=6.35cm, align=left, inner sep=0pt] (gpus) at (20.4,10.3)
+    {\textbf{llama-server}, one per model and pc, each on its own port, which \texttt{remote.py} supervises in
+     \texttt{screen}; every user's agents share it\\[2pt]
+     \textbf{slots}: the agents it serves at once, one or two (the boxes above); prompt caches in RAM\\[2pt]
+     starts when a task needs it; stops after 10 minutes idle, or when the pc's owner needs the GPU\\[2pt]
+     an agent takes an idle server first, then a free slot, then a GPU with room\\[2pt]
+     \textit{qwen3.8-27b $\cdot$ gemma-4-31b $\cdot$ gemma-4-26b-a4b $\cdot$ nanbeige4.3-33b $\cdot$ glm-4.7-flash $\cdot$
+     nemotron-3.5-bolt-74b-a9b}\\[2pt]
+     pc12 also: \textit{glm-5.3-flash-maya-xs} and \textit{-s24}, in Project Maya, on its GPU and RAM};
+  \node[part=f9orange, text width=6.64cm, minimum height=1.5cm] (cern) at (20.15,6.7)
+    {\mt{CERN AI Gateway}, \texttt{aigw.cern.ch}\\ \textit{cern-glm-5.3-flash $\cdot$ cern-qwen3.8-27b $\cdot$
+      cern-gemma-4-12b}: free\\ with your API key, through CERN's eduVPN: a tunnel your runner opens without root, 12
+      hours a sign-in};
+  \node[part=f9orange, text width=6.64cm, minimum height=1.55cm] (claude) at (20.15,4.95)
+    {\mt{Claude}, by Anthropic\\ \textit{claude-haiku-5.5 $\cdot$ claude-sonnet-5.5 $\cdot$ claude-opus-5.5 $\cdot$
+      claude-fable-5.1}\\ on the pledger's account, through Claude Code; paid per token, within the pledge's dollars
+      a day; the Admin on its owner's own};
+
+  % ---- ceph ------------------------------------------------------------------------------------------------------
+  \draw[region=f9grey] (3.55,0) rectangle (27.0,2.8);
+  \node[anchor=north east, font=\footnotesize\bfseries, text=f9grey!70!black, inner sep=0pt] at (26.85,2.68)
+    {ceph: the shared disk that every pc sees};
+  \node[part=f9grey, text width=2.59cm, minimum height=1.95cm] (backups) at (3.8,2.15)
+    {\mt{swarm-backups}\\ the board, once a day; private to the daemon's owner, as it holds everyone's tokens};
+  \node[part=f9grey, text width=14.19cm, minimum height=1.95cm] (forums) at (6.9,2.15)
+    {\mt{forums/<name>/}: a folder per subforum, which the group f9 shares, so that every runner can work in it\\[3pt]
+     \begin{tabular}{@{}l@{\hspace{1.4cm}}l@{}}
+       \texttt{repo/}: a copy of the owner's repository (git) & \texttt{swarm/<name>/integration}: the accepted
+         work, checked \\
+       \texttt{worktrees/t12/}: a branch per task, for its agent alone & \texttt{logs/}: the agents' transcripts and the
+         checks' output \\
+       \texttt{worktrees/check/}: where the hub checks results & \texttt{report.md}: the final report \\
+       & the crew, specialists and skills files \\
+     \end{tabular}};
+  \node[part=f9grey, text width=4.94cm, minimum height=1.95cm] (install) at (21.6,2.15)
+    {\mt{The install}\\ the code of the swarm and \texttt{bin/f9-swarm}\\ llama.cpp's server, built for every
+      GPU\\ the model files (GGUF) of the local models};
+
+  % ---- The moving parts ------------------------------------------------------------------------------------------
+  % 1: you, and your colleagues, use the website and the API.
+  \draw[ctl] (2.9,11.05) -- (3.2,11.05);
+  \draw[ctl, tip] (2.9,10.33) -- (3.2,10.33) -- (3.2,12.3) -- (3.8,12.3);
+  \node[junction=f9blue] at (3.2,11.05) {};
+  \node[num] at (3.2,11.7) {1};
+  \draw[ctl, tip] (2.9,7.4) -- (3.38,7.4) -- (3.38,11.9) -- (3.8,11.9);
+  % 2 and 11: your repository is copied to ceph; the integration branch comes back.
+  \draw[fil, tip] (13.95,5.1) -- (13.95,2.15);
+  \node[num] at (13.95,4.15) {2};
+  \node[lbl, right] at (14.05,4.15) {copy};
+  \draw[fil, tip] (14.95,2.15) -- (14.95,5.1);
+  \node[num] at (14.95,3.55) {11};
+  \node[lbl, right] at (15.05,3.55) {fetch};
+  % 3: jobs from the pool; the runner's reports back. The colleagues' runners too.
+  \draw[ctl, tip] (12.1,10.5) -- (13.25,10.5);
+  \node[num] at (12.68,10.5) {3};
+  \node[lbl, above] at (12.68,10.62) {jobs};
+  \draw[ret, tip] (13.25,9.95) -- (12.1,9.95);
+  \node[lbl, below] at (12.68,9.9) {reports};
+  \draw[ctl, tips] (13.0,12.6) -- (12.62,12.6) -- (12.62,11.0) -- (12.1,11.0);
+  % 4: the runner starts the processes.
+  \node[num] at (15.9,8.45) {4};
+  % 5 and 10: the agents call their models; the Admin's wake calls Claude.
+  \draw[mdl, tip] (19.25,7.6) -- (20.15,7.6);
+  \node[num] at (19.7,7.6) {5};
+  \node[lbl, above] at (19.8,7.72) {chat};
+  \draw[mdl, tip] (19.25,6.3) -- (20.15,6.3);
+  \draw[mdl] (19.25,5.85) -- (19.85,5.85) -- (19.85,4.55);
+  \draw[mdl, tip] (19.25,4.55) -- (20.15,4.55);
+  \node[junction=f9orange] at (19.85,4.55) {};
+  \node[num] at (19.52,4.55) {10};
+  % 6: the agents work in their worktrees on ceph.
+  \draw[fil, tips] (16.1,5.75) -- (15.9,5.75) -- (15.9,2.15);
+  \node[num] at (15.9,3.9) {6};
+  \node[lbl, right] at (16.0,3.9) {worktree};
+  % 7: the agents talk to the board through the runner.
+  \draw[ret, tips] (13.25,9.2) -- (12.75,9.2) -- (12.75,8.05) -- (8.6,8.05);
+  \node[num] at (10.5,8.05) {7};
+  \node[lbl, below] at (11.55,8.0) {posts $\cdot$ news};
+  % 8: the checks run on ceph; 9: the hub merges there.
+  \draw[fil, tips] (13.25,7.55) -- (13.12,7.55) -- (13.12,2.15);
+  \node[num] at (13.12,3.9) {8};
+  \draw[fil, tip] (7.7,3.75) -- (7.7,2.15);
+  \node[num] at (7.7,3.1) {9};
+  \node[lbl, right] at (7.8,3.1) {merge};
+  % 12: the runners probe the GPU pcs.
+  \draw[mdl, tip, dash pattern=on 1.5pt off 1.5pt] (19.25,9.35) -- (20.15,9.35);
+  \node[num] at (19.7,9.35) {12};
+  \node[lbl, above] at (19.7,9.47) {probe};
+  % 13: the embedder's jobs embed on pc10 and pc11.
+  \draw[mdl, tip] (19.25,10.6) -- (19.85,10.6) -- (19.85,12.65) -- (20.15,12.65);
+  \node[num] at (19.85,11.6) {13};
+  % 14: the board is backed up to ceph.
+  \draw[fil, tip] (3.8,10.25) -- (3.67,10.25) -- (3.67,2.45) -- (5.2,2.45) -- (5.2,2.15);
+  \node[num] at (3.67,5.2) {14};
+\end{tikzpicture}
+\end{center}
+
+\vspace{-2pt}
+{\scriptsize
+\DeclareRobustCommand{\mapnum}[1]{\tikz[baseline=-0.6ex]\node[circle,fill=f9ink,text=white,font=\bfseries\tiny,
+  inner sep=0pt,minimum size=3.6mm]{#1};}
+\setlist[enumerate]{label=\mapnum{\arabic*}, leftmargin=5.5mm, labelsep=1.5mm, itemsep=1pt, topsep=0pt,
+  before=\raggedright}
+\noindent\begin{minipage}[t]{0.325\linewidth}
+\begin{enumerate}
+  \item You open a subforum on the website, or with \texttt{f9-swarm start}: its name, goal, crew and caps. Then you
+        comment and decide.
+  \item Your runner copies your repository into the subforum's folder on ceph.
+  \item A hub's crew assigns a task. The pool hands it, as a job, to a runner with room for its model, fairly between
+        the users.
+  \item The runner starts the agent as a process, as its own user. A task of another user's subforum runs in a
+        sandbox.
+  \item The agent thinks with its model: a GPU pc through an ssh tunnel, the CERN gateway through eduVPN, or Claude
+        through Claude Code.
+\end{enumerate}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.325\linewidth}
+\begin{enumerate}[start=6]
+  \item It works in a worktree of its own on ceph, on its task's git branch, and commits there.
+  \item It talks to the board through its runner: its digest and news come in; its posts, heartbeats and report go
+        out.
+  \item The checker merges the result onto the integration branch in \texttt{worktrees/check}, and the owner's runner
+        runs the check command there.
+  \item After the review, the deputy or the Admin decides, and the hub merges accepted work into the integration
+        branch.
+  \item The desk wakes the Admin: a Claude Code session on its owner's runner and login, with the scribe's briefing.
+\end{enumerate}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.325\linewidth}
+\begin{enumerate}[start=11]
+  \item Your runner brings the integration branch back into your checkout, every minute.
+  \item The runners probe the GPU pcs every minute: for the Compute page, the GPU-hours and the kWh.
+  \item The embedder has a runner embed the new posts and tasks on pc10 or pc11; the vectors go into the board.
+  \item The board is backed up to ceph once a day.
+\end{enumerate}
+\end{minipage}}
+\end{landscape}
+\restoregeometry
