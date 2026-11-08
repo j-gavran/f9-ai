@@ -8,9 +8,9 @@ specialists and skills files. The work happens on the copy; your runner brings i
 import datetime as dt
 import os
 import re
-import secrets
 import shutil
 import subprocess
+from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -22,13 +22,14 @@ if TYPE_CHECKING:
 
 SHARED_DIR = 0o2775  # the group writes too, and what is made inside belongs to the group
 SHARED_FILE = 0o664
-SLUG_CHARS = 24  # of the words of the goal in a subforum's name
+NAME = re.compile(r"[a-z][a-z0-9-]{1,62}[a-z0-9]")  # the name of a subforum: lower case, digits and -
+SLUG_CHARS = 40  # of the words of the goal in the name suggested for a subforum
 FILLERS = {"a", "an", "and", "as", "at", "by", "for", "from", "in", "into", "of", "on", "or", "so", "that", "the", "to"}
 
 
-def forum_id(user: str, goal: str) -> str:
-    """Return a new name of a subforum: its owner, the first words of its goal, cut at a word and without a filler
-    word at the end, and a random suffix.
+def suggest_name(goal: str) -> str:
+    """Return a name for a subforum of `goal`, as the website suggests it from the title: the first words of the
+    goal, cut at a word and without a filler word at the end, starting with a letter.
     """
     words = re.findall(r"[a-z0-9]+", goal.lower())
     slug: list[str] = []
@@ -38,9 +39,25 @@ def forum_id(user: str, goal: str) -> str:
         slug.append(word)
     while len(slug) > 1 and slug[-1] in FILLERS:
         slug.pop()
-    name = "-".join(slug) or (words[0][:SLUG_CHARS] if words else "goal")
-    owner = re.sub(r"[^a-z0-9]+", "-", user.lower()).strip("-") or "user"
-    return f"{owner}-{name}-{secrets.token_hex(2)}"
+    name = "-".join(slug) or (words[0][:SLUG_CHARS] if words else "")
+    if not name[:1].isalpha():
+        name = f"goal-{name}".strip("-")
+    return name if NAME.fullmatch(name) else f"{name}-goal"
+
+
+def check_name(name: str, taken: Iterable[str]) -> str:
+    """Return `name`, the name its owner gives a subforum, if it is one, and no subforum's of `taken`: those the board
+    has or had, and the folders of the subforums. Raise ValueError otherwise.
+    """
+    name = name.strip()
+    if not NAME.fullmatch(name):
+        raise ValueError(
+            f"A subforum's name is 3 to 64 lower case letters, digits and -, starting with a letter and ending with a "
+            f"letter or digit, such as loss-nan-hunt; not {name!r}."
+        )
+    if name in set(taken):
+        raise ValueError(f"A subforum is called {name} already, or was: pick another name.")
+    return name
 
 
 def share(path: Path) -> None:

@@ -4,8 +4,8 @@ it, and act on its board as its Admin.
 
 import argparse
 import datetime as dt
-import getpass
 import os
+import shutil
 import socket
 import sys
 import time
@@ -36,6 +36,9 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     start = commands.add_parser("start", parents=[common], help="start a swarm with a goal")
     start.add_argument("goal", help="the goal of the swarm, pinned on its board")
     start.add_argument("-C", "--workdir", help="the directory the swarm works on (default: the current directory)")
+    start.add_argument(
+        "--name", help="the subforum's name, unique: lower case letters, digits and - (default: from the goal)"
+    )
     start.add_argument("--budget-usd", type=float, help="a cap of the subforum's Claude spend (default: none)")
     start.add_argument("--gpu-hours", type=float, help="a cap of the subforum's GPU time (default: none)")
     start.add_argument(
@@ -309,8 +312,12 @@ def join(args: argparse.Namespace, config: Config, config_file: Path) -> int:
     token = user_token(config)  # signs you in, the first time
     link = DaemonLink.of(config)
     link.call("GET", "/health", token, retry=CHECK_SECONDS)
-    forum = forums.forum_id(getpass.getuser(), args.goal)
-    directory = Path(config.daemon.forums) / forum
+    parent = Path(config.daemon.forums)
+    try:
+        forum = forums.check_name(args.name or forums.suggest_name(args.goal), [path.name for path in parent.iterdir()])
+    except ValueError as e:
+        raise HubError(f"{e}{'' if args.name else ' Name it with --name.'}") from e
+    directory = parent / forum
     copied = forums.make_folder(directory, workdir, config.files)
     admin = args.admin or ("manual" if os.environ.get("CLAUDECODE") == "1" else config.swarm.admin_mode)
     budget_usd = args.budget_usd if args.budget_usd is not None else config.swarm.budget_usd
@@ -320,7 +327,11 @@ def join(args: argparse.Namespace, config: Config, config_file: Path) -> int:
         "budget_gpu_hours": gpu_hours, "admin_mode": admin, "read_dirs": read_dirs,
         "check": args.check, "check_before": args.check_before, "run_on": args.run_on, "topics": args.topic,
     }  # fmt: skip
-    link.call("POST", "/join", token, data)
+    try:
+        link.call("POST", "/join", token, data)
+    except HubError:  # such as a name a deleted subforum had: its folder goes
+        shutil.rmtree(directory, ignore_errors=True)
+        raise
     forums.set_current(config, forum)
     started = start_runner(config, config_file)
     _print(f"Subforum {forum} opened on the swarm, with your goal pinned.")

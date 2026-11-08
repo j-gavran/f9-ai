@@ -108,7 +108,7 @@ def join(
     """Open a subforum for `goal` with the user of `token`, its folder made as `f9-swarm start` makes it, and pick
     its `crew` on its website, unless it is None.
     """
-    forum = forums.forum_id(str(daemon.board.user_of(token)), goal)
+    forum = f"{forums.suggest_name(goal)}-{len(daemon.board.forums())}"  # unique among the test's subforums
     forums.make_folder(daemon.forums / forum, workdir, config.files)
     url = f"http://127.0.0.1:{config.daemon.port}"
     link = DaemonLink(config.daemon, [], config.state_dir, base=url)
@@ -166,7 +166,7 @@ def test_a_user_joins_with_a_subforum_whose_admin_is_theirs(swarm, tmp_path):
     assert admin.get("/api/me")["rank"] == "admin"
     assert admin.post("/api/posts", {"type": "guidance", "title": "Start with the loss"})["id"]
     assert httpx.get(f"{url}/f/{forum}/api/me", params={"token": token}).json()["rank"] == "user"
-    with pytest.raises(HubError, match="exists already"):
+    with pytest.raises(HubError, match="already, or was"):
         DaemonLink(config.daemon, [], config.state_dir, base=url).call(
             "POST", "/join", token, {"forum": forum, "goal": "Again"}
         )
@@ -381,7 +381,17 @@ def test_the_commands_open_a_subforum_act_in_it_and_close_it(swarm, tmp_path, ca
     assert cli.main(["start", "Find the NaN", "-C", str(project), "--topic", "nan", *options]) == 0
     out = capsys.readouterr().out
     forum = forums.current(config)
-    assert forum is not None and forum.startswith(f"{ME}-find-the-nan-")
+    assert forum == "find-the-nan"  # named after its goal, unless named with --name
+    folders = set(daemon.forums.iterdir())
+    assert cli.main(["start", "Find the NaN", "-C", str(project), *options]) == 1
+    assert "A subforum is called find-the-nan already, or was: pick another name. Name it with --name." in (
+        capsys.readouterr().err)  # fmt: skip
+    daemon.board.scope("gone-one").record_usage("worker-1", "m", "local", output_tokens=5, runner=ME)
+    daemon.board.delete_forum("gone-one")  # deleted: its books still name it
+    assert "gone-one" not in daemon.board.forums() and "gone-one" in daemon.board.forum_names()
+    assert cli.main(["start", "Find it", "--name", "gone-one", "-C", str(project), *options]) == 1
+    assert "already, or was" in capsys.readouterr().err and set(daemon.forums.iterdir()) == folders  # no folder left
+    forums.set_current(config, forum)
     assert f"Subforum {forum} opened on the swarm" in out and "Your runner started" in out and "Caps: none." in out
     assert "No agent works until you pick its crew, on its website" in out
     assert f"/f/{forum}/?token=" in out and out.count("http://") == 1 and "#/crew\n" in out  # one link: its crew
@@ -703,12 +713,12 @@ def test_a_subforum_opens_from_the_website_its_folder_made_by_your_runner(swarm,
     data = {
         "title": "Fix the  NaN", "description": "Find why the loss is NaN; done when a test shows it fixed.",
         "workdir": str(repository(tmp_path / "proj")), "topics": ["nan"], "crew": crew, "budget_usd": 3,
-        "check": "true",
+        "check": "true", "name": "nan-hunt",
     }  # fmt: skip
     opened = httpx.post(f"{url}/api/forums", params={"token": runner.token}, json=data, timeout=60)
     assert opened.status_code == 200, opened.text
     forum = opened.json()["forum"]
-    assert forum.startswith(f"{ME}-fix-the-nan-") and forums.current(config) == forum  # the runner made it yours
+    assert forum == "nan-hunt" and forums.current(config) == forum  # its name, and the runner made it yours
     board = daemon.board.scope(forum)
     goal = board.get_post(int(board.get("goal_post")))
     assert (goal["title"], goal["body"]) == ("Fix the NaN", data["description"])
@@ -720,7 +730,7 @@ def test_a_subforum_opens_from_the_website_its_folder_made_by_your_runner(swarm,
     assert [(agent["role"], agent["model"]) for agent in hub.crew.agents()] == [("worker", "m")]
     assert hub.config.crew.admin is not None and (hub.config.crew.admin.models, hub.config.crew.admin.effort) == (
         ["claude"], "high")  # fmt: skip
-    bare = {**data, "workdir": "", "title": "Notes"}  # without a folder: a repository of its own
+    bare = {**data, "workdir": "", "title": "Notes", "name": "notes"}  # without a folder: a repository of its own
     alone = httpx.post(f"{url}/api/forums", params={"token": runner.token}, json=bare, timeout=60).json()["forum"]
     repo = daemon.forums / alone / "repo"
     log = subprocess.run(["git", "-C", str(repo), "log", "--format=%s"], capture_output=True, text=True, check=True)
@@ -728,20 +738,27 @@ def test_a_subforum_opens_from_the_website_its_folder_made_by_your_runner(swarm,
     assert daemon.board.scope(alone).get("run_on") == "any" and daemon.board.scope(alone).get("source") == ""
     shared = subprocess.run(["git", "-C", str(repo), "config", "core.sharedRepository"], capture_output=True, text=True)
     assert shared.stdout.strip() == "group"
+    (daemon.forums / "half-0000").mkdir()  # a folder of the subforums takes its name too
     folders = set((daemon.forums).iterdir())
     for wrong, why in (
         ({"title": ""}, "a title"), ({"description": " "}, "Describe the goal"), ({"workdir": "proj"}, "full path"),
         ({"workdir": str(tmp_path / "nope")}, "is no folder"), ({"crew": {"mode": "quota", "models": ["local"]}},
-        "The Admin hires within a quota"),
+        "The Admin hires within a quota"), ({"name": ""}, "A subforum's name is 3 to 64"),
+        ({"name": "Nan Hunt"}, "A subforum's name is 3 to 64"), ({"name": "nan-hunt"}, "is called nan-hunt already"),
+        ({"name": "half-0000"}, "is called half-0000 already"),
     ):  # fmt: skip
-        refused = httpx.post(f"{url}/api/forums", params={"token": runner.token}, json={**data, **wrong}, timeout=60)
+        refused = httpx.post(
+            f"{url}/api/forums", params={"token": runner.token}, json={**data, "name": "other", **wrong}, timeout=60
+        )
         assert refused.status_code == 400 and why in refused.json()["error"]
     assert set(daemon.forums.iterdir()) == folders  # a refused one leaves no folder
     idle = Runner(config, DaemonLink(config.daemon, [], config.state_dir, base=url), runner.token)
-    half = daemon.forums / f"{ME}-half-0000"
+    half = daemon.forums / "half-0001"
     idle.folder({"id": "j1", "forum": half.name, "directory": str(half), "workdir": "", "files": {"x": "/nope.yaml"}})
     assert idle.results["j1"][0] == "fail" and not half.exists() and not idle.making  # nor does one half made
-    theirs = httpx.post(f"{url}/api/forums", params={"token": daemon.board.user_token("bob")}, json=data, timeout=60)
+    theirs = httpx.post(
+        f"{url}/api/forums", params={"token": daemon.board.user_token("bob")}, json={**data, "name": "bobs"}, timeout=60
+    )
     assert "Your runner does not run" in theirs.json()["error"]
 
 
@@ -809,17 +826,20 @@ def test_the_front_page_has_the_costs_of_every_subforum(swarm, tmp_path):
     assert httpx.get(f"{url}/api/costs", params={"token": "nope"}).status_code == 403
 
 
-def test_a_subforum_is_named_after_the_first_words_of_its_goal():
-    def name(goal):
-        return forums.forum_id("jang", goal).rsplit("-", 1)[0]
-
-    assert (
-        name("Fix add in calc.py so that it adds") == "jang-fix-add-in-calc-py"
-    )  # cut at a word, no filler at the end
-    assert name("Find why the loss turns NaN after epoch 3") == "jang-find-why-the-loss-turns"
-    assert name("Supercalifragilisticexpialidocious fix") == "jang-supercalifragilisticexpi"
-    assert name("!!!") == "jang-goal"
-    assert all(daemon_module.FORUM.fullmatch(forums.forum_id("jang", goal)) for goal in ("Fix the NaN", "x", "Ä ö"))
+def test_the_name_suggested_for_a_subforum_is_the_first_words_of_its_goal():
+    name = forums.suggest_name
+    assert name("Fix add in calc.py so that it adds") == "fix-add-in-calc-py-so-that-it-adds"
+    assert name("Find why the loss turns NaN after epoch 3 of the run") == "find-why-the-loss-turns-nan-after-epoch"
+    assert name("Find why the loss of the model turns NaN in the") == "find-why-the-loss-of-the-model-turns-nan"
+    assert name("Supercalifragilisticexpialidocious and its friends") == "supercalifragilisticexpialidocious"
+    assert name("!!!") == "goal" and name("2025 fits") == "goal-2025-fits" and name("x") == "x-goal"
+    assert all(forums.NAME.fullmatch(name(goal)) for goal in ("Fix the NaN", "x", "Ä ö", "9", "a" * 80))
+    assert forums.check_name(" loss-nan ", []) == "loss-nan"
+    for wrong in ("ab", "Loss", "loss-", "-loss", "1loss", "loss_nan", "a" * 65):
+        with pytest.raises(ValueError, match="3 to 64 lower case letters"):
+            forums.check_name(wrong, [])
+    with pytest.raises(ValueError, match="called loss-nan already"):
+        forums.check_name("loss-nan", ["loss-nan"])
 
 
 def test_the_admins_wake_runs_on_its_owners_account_without_a_pledge(tmp_path):

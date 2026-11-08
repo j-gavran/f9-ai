@@ -16,7 +16,6 @@ import json
 import logging
 import os
 import pwd
-import re
 import shutil
 import signal
 import socket
@@ -49,7 +48,6 @@ from f9_swarm.swarm.powers import Actor, Forbidden
 from f9_swarm.swarm.roles import RESERVED
 from f9_swarm.web import page
 
-FORUM = re.compile(r"[a-z][a-z0-9-]{1,62}[a-z0-9]")  # the name of a subforum: lower case, digits and -
 OPEN = ("starting", "running", "paused")  # a subforum in one of these states has its hub running
 FRONT_POSTS = 80  # posts on the front page
 FRONT_SECONDS = 2.0  # the front page is made again at most this often
@@ -149,12 +147,11 @@ class Swarm:
         """Open subforum `data["forum"]` for `user`, with its goal and settings, and return where it is. Its folder,
         with the copy of the repository and the swarm files, was made by the user's command.
         """
-        forum = str(data.get("forum", ""))
-        if not FORUM.fullmatch(forum):
-            raise BoardError(f"A subforum's name is lower case letters, digits and -, not {forum!r}.")
         with self._lock:
-            if forum in self.board.forums():
-                raise BoardError(f"Subforum {forum} exists already.")
+            try:
+                forum = folders.check_name(str(data.get("forum", "")), self.board.forum_names())
+            except ValueError as e:
+                raise BoardError(str(e)) from e
             directory = self.forums / forum
             if not directory.is_dir():
                 raise BoardError(f"The folder of subforum {forum} is missing: {directory}.")
@@ -230,7 +227,10 @@ class Swarm:
         if workdir and not workdir.startswith(("/", "~")):
             raise BoardError("Give the folder as a full path on the machine of your runner, such as ~/project.")
         settings, _ = check_crew(data.get("crew") or {}, self.config, "headless")
-        forum = folders.forum_id(user, title)
+        try:
+            forum = folders.check_name(str(data.get("name") or ""), self.taken_names())
+        except ValueError as e:
+            raise BoardError(str(e)) from e
         files = {name: str(path) for name, path in self.config.files.items()}
         job = {"kind": "folder", "forum": forum, "directory": str(self.forums / forum), "workdir": workdir,
                "files": files}  # fmt: skip
@@ -245,6 +245,15 @@ class Swarm:
         })  # fmt: skip
         self.hub_of(forum).set_crew(Actor(owner_actor(self.board.scope(forum)), "user"), settings)
         return answer
+
+    def taken_names(self) -> set[str]:
+        """Return the names no new subforum may have: those of the subforums the board has or had, and of the folders
+        of the subforums.
+        """
+        names = set(self.board.forum_names())
+        if self.forums.is_dir():
+            names.update(path.name for path in self.forums.iterdir())
+        return names
 
     def delete_forum(self, forum: str, user: str) -> dict[str, Any]:
         """Delete subforum `forum` of `user`, for good: its work stops, and its board and its folder go; what it spent
