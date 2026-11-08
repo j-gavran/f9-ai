@@ -3,9 +3,9 @@
 Every user pledges what their account brings, with `f9-swarm login` or on the website: Claude on their login and the
 CERN models on their key and tunnel, each for a number of agents at once, with a cap of dollars a day; their runner
 gives it while it runs. F9 pledges the GPU pcs: any runner reaches them, and a local model is free while its
-servers have a free slot. The pool hands the processes
-of every subforum to the runners, as fairly as it can: a subforum takes a slot that another subforum waits for
-only while it holds fewer of that model than the other does.
+servers have a free slot. The pool hands the processes of every subforum to the runners, as fairly as it can between
+the users: a subforum takes a slot of a model that another user waits for only while its owner holds fewer of that
+model, in all their subforums, than the other user does; between the subforums of one user, the same by subforum.
 """
 
 import dataclasses
@@ -101,6 +101,7 @@ class Process:
     code: int | None = None  # its exit code, once over
     delivered: bool = False  # its runner fetched the job that starts it
     own: bool = False  # on its owner's own account, such as the Admin's wake: no pledge pays for it
+    owner: str = ""  # the owner of its subforum, in whose fair share it counts
 
 
 @dataclass
@@ -143,7 +144,7 @@ class Pool:
         self.runners: dict[str, Runner] = {}  # by token
         self.processes: dict[str, Process] = {}  # by forum/key
         self.jobs: dict[str, Job] = {}  # shell commands waiting for their result, by id
-        self.demand: dict[tuple[str, str], float] = {}  # (forum, model): when it was last refused
+        self.demand: dict[tuple[str, str], tuple[float, str]] = {}  # (forum, model): when it was last refused, whose
         self.probe: tuple[float, list[dict[str, Any]], list[str]] = (0.0, [], [])  # when, states, host names
         self._spent: dict[str, tuple[float, float]] = {}  # user: (when, dollars today)
 
@@ -269,7 +270,7 @@ class Pool:
             for runner in list(self.runners.values()):
                 if now - runner.seen > SILENT_SECONDS:
                     self._drop(runner)
-            for wanted, when in list(self.demand.items()):
+            for wanted, (when, _) in list(self.demand.items()):
                 if now - when > DEMAND_SECONDS:
                     del self.demand[wanted]
             self._changed.notify_all()
@@ -339,18 +340,27 @@ class Pool:
             return not runner.ready.get(LOCAL)
         return runner.ready.get(model) is None
 
-    def _running(self, model: str, forum: str | None = None) -> int:
-        """Return how many processes on `model` run, of subforum `forum` if given, under the lock."""
+    def _running(self, model: str) -> int:
+        """Return how many processes on `model` run, under the lock."""
+        return sum(1 for process in self.processes.values() if process.model == model and process.code is None)
+
+    def _share(self, model: str, forum: str | None = None, owner: str | None = None) -> int:
+        """Return how many processes on `model` count in a fair share, under the lock: those of subforum `forum`, or of
+        every subforum of `owner`; none on an owner's own account, such as the Admin's wake, which is outside the shares.
+        """
         count = 0
         for process in self.processes.values():
-            if process.model == model and process.code is None and (forum is None or process.forum == forum):
+            if process.model != model or process.code is not None or process.own:
+                continue
+            if (forum is None or process.forum == forum) and (owner is None or process.owner == owner):
                 count += 1
         return count
 
     def admits(self, forum: str, owner: str, model: str, slots: int | None, owner_only: bool = False) -> bool:
         """Return whether subforum `forum`, of `owner`, may start a process on `model` now: a runner takes it, the
-        servers of a local model have one of their `slots` free, and no other subforum waits for the model with
-        fewer of its processes on it. A refusal counts as the subforum waiting for the model.
+        servers of a local model have one of their `slots` free, and no other user waits for the model while they
+        hold fewer of it than `owner` does, in all their subforums; nor another subforum of `owner` while it holds
+        fewer than `forum`. A refusal counts as the subforum waiting for the model.
         """
         with self._lock:
             found = self.models.get(model)
@@ -363,16 +373,20 @@ class Pool:
             if isinstance(found, LocalModel):
                 room = room and self._running(model) < (slots or 0)
             if room:
-                mine = self._running(model, forum)
-                for (other, wanted), when in self.demand.items():
-                    if wanted == model and other != forum and time.time() - when < DEMAND_SECONDS:
-                        if self._running(model, other) < mine:
-                            room = False  # it waits with fewer: its turn first
-                            break
+                mine, here, now = self._share(model, owner=owner), self._share(model, forum=forum), time.time()
+                for (other, wanted), (when, theirs) in self.demand.items():
+                    if wanted != model or other == forum or now - when >= DEMAND_SECONDS:
+                        continue
+                    if theirs != owner and self._share(model, owner=theirs) < mine:
+                        room = False  # another user waits with fewer: their turn first
+                        break
+                    if theirs == owner and self._share(model, forum=other) < here:
+                        room = False  # a subforum of the same user waits with fewer: its turn first
+                        break
             if room:
                 self.demand.pop((forum, model), None)
             else:
-                self.demand[(forum, model)] = time.time()
+                self.demand[(forum, model)] = (time.time(), owner)
             return room
 
     def start(
@@ -402,7 +416,7 @@ class Pool:
             if not candidates:
                 raise RuntimeError(f"No runner can take a process on {model or 'its model'} for {forum} now.")
             runner = min(candidates, key=lambda item: item[:3])[3]
-            self.processes[name] = Process(forum, key, model, runner.token, runner.user, own=own)
+            self.processes[name] = Process(forum, key, model, runner.token, runner.user, own=own, owner=owner)
             runner.jobs.append({
                 "kind": "start", "key": name, "forum": forum, "owner": owner, "module": module, "args": args,
                 "env": env, "log": str(log), "model": model,

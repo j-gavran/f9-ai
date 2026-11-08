@@ -114,7 +114,7 @@ accepts the routine ones, so the Admin wakes only when it matters.
 **Local first, fairly shared**
 
 Qwen models on the GPU pcs do the work, free and private. Claude and CERN models come from the users' pledges,
-and the swarm shares everything fairly between the goals.
+and the swarm shares everything fairly between its users.
 
 </div>
 
@@ -157,7 +157,7 @@ reviewer before the Admin decides. The full tour, with diagrams, is [how the swa
 
 Every user pledges what their accounts give the swarm: a few agents on their Claude login, a CERN model on their
 key; their runner gives it. F9 pledges the GPU pcs. You pick your crew from all of it, and the swarm hands it
-out fairly: a goal that waits for a model goes before one that already holds more of it. A task from someone
+out fairly: a user who waits for a model goes before one who already holds more of it. A task from someone
 else's goal runs on your runner in a sandbox that keeps your home folder and keys out of its reach.
 
 ## Every job to the cheapest tier

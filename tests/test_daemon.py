@@ -343,17 +343,29 @@ def pledged(tmp_path, agents=1, daily_usd=0.0):
     return pool, pool.hello(ME, "pc", {}, None)
 
 
-def test_the_pool_shares_a_model_fairly_between_subforums(tmp_path):
-    pool, _ = pledged(tmp_path, 2)
-    assert pool.admits("a", ME, "claude", None)
-    pool.start("a", ME, "t1", "m", [], {}, tmp_path / "log", "claude", False)
-    pool.start("a", ME, "t2", "m", [], {}, tmp_path / "log", "claude", False)
+def test_the_pool_shares_a_model_fairly_between_users_then_between_their_subforums(tmp_path):
+    pool, _ = pledged(tmp_path, 4)
+
+    def start(forum, owner, key, own=False):
+        assert own or pool.admits(forum, owner, "claude", None)
+        pool.start(forum, owner, key, "m", [], {}, tmp_path / "log", "claude", False, own=own)
+
+    for forum, key in (("a", "t1"), ("a", "t2"), ("c", "t3"), ("c", "t4")):
+        start(forum, ME, key)  # two subforums of one user
+    start("a", ME, "wake", own=True)  # its Admin's wake, on its own account: outside the shares
     assert not pool.admits("b", "bob", "claude", None)  # the pledge is taken: b waits
     pool.processes["a/t1"].code = 0
-    assert not pool.admits("a", ME, "claude", None)  # b waits with fewer: its turn first
-    assert pool.admits("b", "bob", "claude", None)
+    assert not pool.admits("c", ME, "claude", None)  # bob waits with none: his turn first
+    start("b", "bob", "t5")
+    assert not pool.admits("b", "bob", "claude", None)  # taken again: b waits, with one
+    pool.processes["a/t2"].code = 0
+    assert not pool.admits("a", ME, "claude", None)  # a holds none, but its user two, and bob one: bob first
+    start("b", "bob", "t6")
+    pool.processes["c/t3"].code = 0
+    assert not pool.admits("c", ME, "claude", None)  # a, of the same user, waits with fewer: its turn
+    start("a", ME, "t7")
     with pytest.raises(RuntimeError, match="runs already"):
-        pool.start("a", ME, "t2", "m", [], {}, tmp_path / "log", "claude", False)
+        pool.start("a", ME, "t7", "m", [], {}, tmp_path / "log", "claude", False)
 
 
 def test_a_pledge_stops_at_its_dollars_of_the_day(tmp_path):

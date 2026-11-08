@@ -39,7 +39,7 @@ Live swarms then showed where the Admin spent its time, and the swarm took that 
 ## Decisions made while planning
 
 - **One user at a time,** at first: a swarm took every GPU in its layout, so only one ran at a time. Phase 9
-  replaced it with one swarm for every user, in which the subforums share the GPUs fairly.
+  replaced it with one swarm for every user, in which the users share the GPUs fairly.
 - **Every 24 GB pc serves Qwen3.8-27B.** pc12, pc13, pc14, pc16, pc17 and pc18 serve it, for the work, the
   reviews and the staff; pc17 and pc18 served Nanbeige4.3-33B until then. pc10 and pc11 serve Qwen3.5-9B.
   Since the owner of each subforum picks its crew's models, the 24 GB pcs serve Gemma 4 31B, Gemma 4 26B-A4B
