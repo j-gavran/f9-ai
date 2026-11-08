@@ -171,6 +171,14 @@ def test_the_top_bar_shows_the_work_and_the_side_the_logs():
     assert all(f'<a href="#/{view}">' in side for view in ("inbox", "messages", "log"))
 
 
+def test_a_quota_offers_every_model_of_the_swarm_at_the_top_of_its_models():
+    editor = (SITE.parent / "crew.js").read_text()
+    assert (
+        '<option value="all"${selected === "all" ? " selected" : ""}>all: every model of the swarm</option>' in editor
+    )
+    assert "${all}${groups}</select>" in editor and 'const GROUPS = ["local", "all"];' in editor
+
+
 def test_a_crew_picked_one_by_one_starts_from_the_agents_a_live_subforum_has():
     editor = (SITE.parent / "crew.js").read_text()
     switch = editor[editor.index('if (target.name === "crew-mode")') : editor.index("} else if (target.dataset.admin)")]

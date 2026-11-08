@@ -114,6 +114,26 @@ def test_the_crew_file_offers_every_local_model_unless_an_entry_names_it(config_
     assert config.crew.admin is None
 
 
+def test_all_in_the_crew_file_offers_every_model_an_agent_runs_on_once(config_file):
+    config = load_config(config_file(crew={"models": ["all"]}))
+    assert [(offer.model, offer.agents) for offer in config.crew.models] == [
+        ("m", None),
+        ("small", None),
+        ("claude", None),
+    ]
+    crew = {"models": [{"model": "claude", "agents": 2}, "local", "all"]}  # an entry of its own holds; once each
+    config = load_config(config_file(crew=crew))
+    assert [(offer.model, offer.agents) for offer in config.crew.models] == [
+        ("claude", 2),
+        ("m", None),
+        ("small", None),
+    ]
+    other = load_config(config_file(models=models(small={"kind": "embedding"}), crew={"models": ["all"]}))
+    assert [offer.model for offer in other.crew.models] == ["m", "claude"]  # never a model no agent runs on
+    local = load_config(config_file(crew={"models": ["local"]}))
+    assert [offer.model for offer in local.crew.models] == ["m", "small"]  # local: the local models alone
+
+
 def test_the_specialists_and_the_skills_files_say_whom_the_admin_may_hire_and_what_agents_know(config_file):
     roles = {"worker": {}, "reviewer": {"kinds": ["review"]}}
     specialists = {

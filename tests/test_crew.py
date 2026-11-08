@@ -806,3 +806,18 @@ def test_the_owner_retires_an_agent_and_the_crew_keeps_one_fewer(config_file, tm
     hub.set_crew(owner, {"mode": "quota", "models": ["local"], "admin": {"models": ["claude"]}})
     answer = hub.owner_retire(owner, second)  # with a quota, the agent retires and the quota stays
     assert answer["agents"] == [] and answer["settings"]["models"] == ["local"]
+
+
+def test_a_quota_of_all_lets_the_admin_hire_on_every_model_of_the_swarm(config_file, tmp_path, monkeypatch):
+    hub = make_swarm(config_file, tmp_path, monkeypatch, ROLES, {})
+    owner = Actor(getpass.getuser(), "user")
+    answer = hub.set_crew(owner, {"mode": "quota", "models": ["all"], "admin": {"models": ["claude"]}})
+    assert [(offer["model"], offer["agents"]) for offer in answer["offers"]] == [
+        ("m", None),
+        ("small", None),
+        ("claude", None),
+    ]
+    assert answer["settings"]["models"] == ["all"]
+    [event] = [event for event in hub.board.events() if event["kind"] == "crew"]
+    assert event["reason"] == "The crew is set: a quota for the Admin to hire within: every model of the swarm."
+    hub.crew.hire("admin", "reviewer", "claude")  # a Claude model too

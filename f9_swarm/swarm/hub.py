@@ -161,7 +161,7 @@ def crew_text(settings: dict[str, Any]) -> str:
     entries = []
     for entry in settings["models"]:
         if isinstance(entry, str):
-            entries.append("the local models" if entry == "local" else entry)
+            entries.append({"local": "the local models", "all": "every model of the swarm"}.get(entry, entry))
         else:
             cap = f" x{entry['agents']}" if entry.get("agents") else ""
             entries.append(f"{entry['model']}{cap}")

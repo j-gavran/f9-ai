@@ -178,7 +178,8 @@ def load_crew(path: Path, models: dict[str, Model]) -> CrewFile:
 def parse_crew(data: dict[str, Any], models: dict[str, Model]) -> CrewFile:
     """Validate the crew `data`: the models of the Admin, and the models the Admin may hire agents on.
 
-    `local` in its models stands for every local chat model of the config, unless an entry of its own names it.
+    `local` in its models stands for every local chat model of the config, and `all` for every model an agent runs
+    on, the Claude and CERN models too, unless an entry of its own names it.
     """
     data = _mapping(data, "crew")
     if "helper" in data:
@@ -190,11 +191,11 @@ def parse_crew(data: dict[str, Any], models: dict[str, Model]) -> CrewFile:
     if not isinstance(entries, list):
         raise ValueError(f"models of the crew file must be a list of models the Admin may hire on, got {entries!r}.")
     given: dict[str, list[CrewModel]] = {}
-    order: list[CrewModel | None] = []  # None stands for `local`
+    order: list[CrewModel | str] = []  # a str stands for `local` or `all`
     for index, entry in enumerate(entries):
         where = f"models[{index}]"
-        if entry == "local":
-            order.append(None)
+        if entry in ("local", "all"):
+            order.append(entry)
             continue
         offer = _build(CrewModel, {"model": entry} if isinstance(entry, str) else _mapping(entry, where), where)
         model = models.get(offer.model)
@@ -212,12 +213,18 @@ def parse_crew(data: dict[str, Any], models: dict[str, Model]) -> CrewFile:
         if len(offers) > 1 and (None in efforts or len(efforts) < len(offers)):
             raise ValueError(f"{name} is in the crew's models {len(offers)} times: give each entry its own effort.")
     crew_models: list[CrewModel] = []
+    grouped: set[str] = set()  # the models `local` or `all` brought in, once each
     for item in order:
-        if item is not None:
+        if isinstance(item, CrewModel):
             crew_models.append(item)
             continue
         for model in models.values():
-            if isinstance(model, LocalModel) and model.kind == "chat" and model.name not in given:
+            if isinstance(model, LocalModel) and model.kind != "chat":
+                continue
+            if item == "local" and not isinstance(model, LocalModel):
+                continue
+            if model.name not in given and model.name not in grouped:
+                grouped.add(model.name)
                 crew_models.append(CrewModel(model.name))
     return CrewFile(
         admin=_desk(data.get("admin"), "admin", models),
