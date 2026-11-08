@@ -113,7 +113,8 @@ def test_an_arxiv_paper_comes_with_its_tex_and_without_its_figures(kb, web):
     assert found["id"] == "arxiv-2401.00001" and found["title"] == "Charm at the LHC"
     assert web.asked == [f"{API}?id_list=2401.00001v2", SOURCE.format(id="2401.00001v2")]
     kept = sorted(str(path.relative_to(folder)) for path in folder.rglob("*") if path.is_file())
-    assert kept == ["meta.json", "source/main.tex", "source/refs.bib", "text.md"]  # no figure, no ../evil.tex
+    assert kept == ["meta.json", "source/figure.png", "source/main.tex", "source/refs.bib", "text.md"]  # no ../evil.tex
+    assert found["images"] == ["source/figure.png"]  # its figures, for a vision model one day
     meta = json.loads((folder / "meta.json").read_text())
     assert (meta["authors"], meta["year"], meta["doi"], meta["added_by"], meta["added_in"]) == (
         ["A. Author", "B. Author"], "2024", "10.1103/physrevd.1.0", "researcher-1", "hunt",
@@ -139,9 +140,70 @@ def test_the_unsafe_members_of_a_source_stay_out():
     packed = tar(
         {"ok/a.tex": b"a", "../up.tex": b"b", "/abs.tex": b"c", "x/../../y.tex": b"d", "f.png": b"e"}, ["l.tex"]
     )
-    assert unpack(packed) == {"source/ok/a.tex": b"a"}
+    assert unpack(packed) == {"source/ok/a.tex": b"a", "source/f.png": b"e"}
     assert unpack(gzip.compress(b"\\documentclass{x}")) == {"source/main.tex": b"\\documentclass{x}"}
     assert unpack(b"%PDF-1.7 ...") == {"paper.pdf": b"%PDF-1.7 ..."}
+
+
+def test_the_figures_of_a_source_stay_while_they_fit_and_its_text_always(monkeypatch):
+    monkeypatch.setattr(knowledge_module, "FIGURE_BYTES", 10)
+    packed = tar({"main.tex": b"\\documentclass{x}", "small.png": b"12345", "big.pdf": b"0123456789ab"})
+    assert sorted(unpack(packed)) == ["source/main.tex", "source/small.png"]
+
+
+def test_a_pdf_brings_its_images_and_its_pages_and_a_source_previews_of_its_pdf_figures(kb, web, monkeypatch):
+    def images(pdf, folder):
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "image-001-000.png").write_bytes(b"x" * 5000)
+
+    def pages(pdf, folder):
+        folder.mkdir(parents=True, exist_ok=True)
+        for page in (1, 2):
+            (folder / f"page-{page}.png").write_bytes(b"p" * 100)
+
+    monkeypatch.setattr(knowledge_module, "pdf_images", images)
+    monkeypatch.setattr(knowledge_module, "pdf_pages", pages)
+    pdf = kb.add("2402.00003", "researcher-1")
+    assert pdf["images"] == ["figures/image-001-000.png", "pages/page-1.png", "pages/page-2.png"]
+    assert [entry["path"] for entry in pdf["files"]] == ["meta.json", "paper.pdf", "text.md"]  # the images apart
+    assert kb.raw(pdf["id"], "pages/page-2.png") == (b"p" * 100, "image/png")
+    for wrong in ("text.md", "../../INDEX.md", "figures/none.png"):
+        with pytest.raises(KnowledgeError, match="has no image"):
+            kb.raw(pdf["id"], wrong)
+    with pytest.raises(KnowledgeError, match="is an image"):
+        kb.read(pdf["id"], "pages/page-1.png")
+    # A TeX source keeps its figures, and those in PDF get a PNG preview.
+    monkeypatch.setattr(knowledge_module, "figure_preview", lambda figure, target: target.write_bytes(b"png"))
+    web.pages[SOURCE.format(id="2301.00002")] = tar({"main.tex": MAIN, "plots/fit.pdf": b"%PDF-1.4 a plot"})
+    paper = kb.add("2301.00002", "researcher-1")
+    assert paper["images"] == ["figures/source-plots-fit.png"]
+    assert "source/plots/fit.pdf" in [entry["path"] for entry in paper["files"]]
+
+
+def test_the_small_images_of_a_pdf_stay_out(tmp_path, monkeypatch):
+    def run(command, seconds=300):
+        folder = tmp_path / "figures"
+        (folder / "image-001-000.png").write_bytes(b"x" * 5000)
+        (folder / "image-001-001.png").write_bytes(b"x" * 10)  # a logo, or a mask
+
+    monkeypatch.setattr(knowledge_module, "_run", run)
+    knowledge_module.pdf_images(tmp_path / "paper.pdf", tmp_path / "figures")
+    assert [path.name for path in (tmp_path / "figures").iterdir()] == ["image-001-000.png"]
+
+
+def test_a_web_page_keeps_its_images_but_the_small_and_the_inline(kb, web):
+    url = "https://root-forum.cern.ch/t/plot/7"
+    markup = b'<title>A plot</title><p>See it.</p><img src="/uploads/fit.png"><img src="data:image/png;base64,AA"><img src="/icon.png">'
+    web.pages[url] = Page(url, "text/html", markup)
+    web.pages["https://root-forum.cern.ch/uploads/fit.png"] = Page(
+        "https://root-forum.cern.ch/uploads/fit.png", "image/png", b"f" * 5000
+    )
+    web.pages["https://root-forum.cern.ch/icon.png"] = Page(
+        "https://root-forum.cern.ch/icon.png", "image/png", b"i" * 10
+    )
+    found = kb.add(url, "worker-1")
+    assert found["images"] == ["figures/web-01.png"]
+    assert kb.raw(found["id"], "figures/web-01.png")[0] == b"f" * 5000
 
 
 def test_a_source_of_one_gzipped_file_and_a_paper_with_a_pdf_alone(kb):
@@ -169,6 +231,64 @@ def test_a_web_page_such_as_a_forum_thread_keeps_its_readable_text_and_comes_aga
         "update",
     ]
     assert page_text("<title>T</title><p>a<br>b</p><pre>x  =  1</pre>") == ("T", "a\nb\n\n```\nx  =  1\n```")
+
+
+JOURNAL = (
+    b"""<html><head><title>Asymptotic formulae | The European Physical Journal C | Springer Nature Link</title>
+<meta name="citation_title" content="Asymptotic formulae for likelihood-based tests of new physics">
+<meta name="citation_author" content="Cowan, Glen"><meta name="citation_author" content="Cranmer, Kyle">
+<meta name="citation_publication_date" content="2011/02"><meta name="citation_doi" content="10.1140/epjc/s10052-011-1554-0">
+<meta name="citation_journal_title" content="The European Physical Journal C">
+<meta name="dc.description" content="We describe likelihood-based statistical tests. They use the Asimov data set.">
+<meta name="citation_pdf_url" content="https://link.springer.com/content/pdf/10.1140/epjc/s10052-011-1554-0.pdf">
+</head><body><header>Skip to main content Advertisement Log in</header><main><h1>Asymptotic formulae</h1><p>"""
+    + b"The abstract and the sections of the article. " * 20
+    + b"</p></main><footer>Springer Nature</footer></body></html>"
+)
+
+
+def test_a_journal_page_brings_its_record_and_its_open_pdf_and_is_the_document_of_its_doi(kb, web):
+    url = "https://link.springer.com/article/10.1140/epjc/s10052-011-1554-0"
+    web.pages[url] = Page(url, "text/html", JOURNAL)
+    web.pages["https://link.springer.com/content/pdf/10.1140/epjc/s10052-011-1554-0.pdf"] = b"%PDF-1.4 the article"
+    found = kb.add(url, "researcher-1")
+    doi = "10.1140/epjc/s10052-011-1554-0"
+    assert found["id"] == f"doi-{knowledge_module.slug(doi, 80)}-{knowledge_module.short_hash(doi)}"  # as by its DOI
+    assert (found["kind"], found["title"], found["authors"], found["year"], found["doi"], found["journal"]) == (
+        "doi", "Asymptotic formulae for likelihood-based tests of new physics", ["Glen Cowan", "Kyle Cranmer"], "2011",
+        doi, "The European Physical Journal C",
+    )  # fmt: skip
+    assert found["abstract"] == "We describe likelihood-based statistical tests. They use the Asimov data set."
+    assert [entry["path"] for entry in found["files"]] == ["meta.json", "paper.pdf", "text.md"]  # the paper, no page
+    assert "The PDF text: jets and their energy." in (kb.documents_dir / found["id"] / "text.md").read_text()
+    assert kb.documents()[0]["line"] == "We describe likelihood-based statistical tests."  # from the abstract
+    # Without a public PDF, the page's own text: its <main>, without the menus around it.
+    del web.pages["https://link.springer.com/content/pdf/10.1140/epjc/s10052-011-1554-0.pdf"]
+    again = kb.add(url, "researcher-1")
+    text = (kb.documents_dir / again["id"] / "text.md").read_text()
+    assert "The abstract and the sections of the article." in text and "Advertisement" not in text
+    assert [entry["path"] for entry in again["files"]] == ["meta.json", "page.html", "text.md"]
+    # Its PDF by its address, which names its DOI: the same document, with the record of the DOI.
+    pdf = "https://link.springer.com/content/pdf/10.1140/epjc/s10052-011-1554-0.pdf"
+    web.pages[pdf] = b"%PDF-1.4 the article"
+    record = {
+        "title": "Asymptotic formulae",
+        "author": [{"given": "Glen", "family": "Cowan"}],
+        "issued": {"date-parts": [[2011]]},
+    }
+    web.pages[f"https://doi.org/{doi}"] = Page(
+        f"https://doi.org/{doi}", "application/json", json.dumps(record).encode()
+    )
+    by_pdf = kb.add(pdf, "researcher-1")
+    assert (by_pdf["id"], by_pdf["title"], by_pdf["authors"], by_pdf["year"]) == (
+        found["id"],
+        "Asymptotic formulae",
+        ["Glen Cowan"],
+        "2011",
+    )
+    assert [entry["path"] for entry in by_pdf["files"]] == ["meta.json", "paper.pdf", "text.md"]
+    plain = '<title>A guide | Some Site</title><meta property="og:title" content="A guide"><p>Words.</p>'
+    assert knowledge_module.scholarly(knowledge_module.page_info(plain)[2]) == {"title": "A guide"}
 
 
 def test_notes_summaries_and_citations_connect_the_documents(kb):
@@ -203,6 +323,12 @@ def test_search_finds_by_words_and_by_meaning_and_close_documents_connect(kb):
     pdf = kb.add("2402.00003", "researcher-1")["id"]
     [hit] = [found for found in kb.search("Yukawa") if found["id"] == paper]
     assert "«Yukawa»" in hit["passage"] and hit["section"] == "Introduction"
+    hits = kb.search("how do I find the Yukawa coupling")  # by its words that mean something, not how, do, I, the
+    assert [found["id"] for found in hits] == [paper]
+    note = kb.add("", "jang", title="Lines", text="The first line, on muons.\nThe second line, on muons too.")["id"]
+    [lines] = [found for found in kb.search("muons") if found["id"] == note]
+    assert "«muons»" in lines["passage"] and "\n" not in lines["passage"]  # on one line, for a list of results
+    kb.remove(note, "Only for the test.", "jang")
     assert kb.search("nothing-like-this") == []
     # Vectors: the passages of the two quark papers close to each other, the jets far away.
     rows = kb.unembedded(1000)

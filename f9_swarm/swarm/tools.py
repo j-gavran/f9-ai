@@ -519,6 +519,13 @@ class SwarmTools(Tools):
             lines.append(f"\nAbstract: {found['abstract']}")
         lines.append(f"\n{found['summary']}" if found.get("summary") else "\nNo summary yet.")
         lines.append("\nFiles: " + ", ".join(f"{entry['path']} ({entry['bytes']} bytes)" for entry in found["files"]))
+        images = found.get("images") or []
+        if images:
+            pages = sum(1 for name in images if name.startswith("pages/"))
+            lines.append(
+                f"Images: {len(images) - pages} figure(s) and {pages} page(s), such as {', '.join(images[:4])}: a "
+                "Claude agent looks at them with Read, in the folder."
+            )
         if found.get("links"):
             lines.append(
                 "Connects to: " + "; ".join(f"{link['id']} ({link['kind']}) {link['title']}" for link in found["links"])

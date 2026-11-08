@@ -16,12 +16,18 @@ knowledge_base/
   log.jsonl                 who added, summarized or removed what, when, from which subforum, and why
   documents/<id>/
     meta.json               title, authors, abstract, year, source, address, who added it, its topics
-    source/                 an arXiv paper's TeX: .tex, .bib, .bbl, .sty and .cls, no figures
+    source/                 an arXiv paper's TeX: .tex, .bib, .bbl, .sty and .cls, and its figures
     paper.pdf | page.html   a PDF, or a web page, as fetched
+    figures/                its images: those a PDF holds, PNG previews of a source's PDF figures, a page's images
+    pages/                  the pages of its PDF as PNG, for the plots a PDF draws rather than holds as images
     text.md                 its readable text, which the search reads
     summary.md              its summary and conclusions, and who wrote them
   .trash/<id>-<time>/       removed documents, which a person can move back
 ```
+
+Every image is kept, for people on the website and, one day, for a vision model that embeds them as the text is:
+`images` in `meta.json` lists them. A source keeps its figures up to 40 MB, and its text always; a web page keeps
+up to 20 images, each between 4 kB and 5 MB.
 
 A document's id says what it is: `arxiv-2401.01234`, `web-root-forum.cern.ch-t-...`, `pdf-...`, `doi-...`,
 `note-...` or `file-...`.
@@ -33,9 +39,12 @@ A document's id says what it is: `arxiv-2401.01234`, `web-root-forum.cern.ch-t-.
 - **An arXiv paper**, by its id (`2401.01234`, `arXiv:hep-ph/0101001`) or link: its record and its TeX source,
   or its PDF when it has no source. arXiv is asked once every 3 seconds at most, as its terms ask.
 - **A DOI**: its record, and the page or PDF it leads to when that is public. An arXiv DOI brings the paper.
-- **A web page**, such as a thread of root-forum.cern.ch: its readable text, without scripts, menus and forms.
-  What a forum shows without JavaScript stays, such as the posts of a Discourse thread. Adding it again fetches it
-  again, for a thread that grew.
+- **A web page**, such as a thread of root-forum.cern.ch: its readable text, without scripts, menus and forms,
+  and the text of its `<main>` alone when it has one. What a forum shows without JavaScript stays, such as the posts
+  of a Discourse thread. Adding it again fetches it again, for a thread that grew.
+- **A journal's page**, such as an article of Springer: its record, from the tags that Google Scholar reads (title,
+  authors, year, DOI, journal and abstract), and the whole text of its PDF when that is open. It is the same
+  document as its DOI's, however it was added.
 - **A PDF** by its address: its text, with `pdftotext`.
 - **A note**: a title and text in Markdown, such as what an agent learned from a page it read; with the page's
   address as its source.
@@ -48,7 +57,8 @@ Only public addresses are fetched: never the daemon's own machine or the pcs of 
 The daemon keeps an index beside the board, which it builds again from the folder whenever they differ, so the
 folder is the truth, edited by hand or not. The search finds a document by its words and by its meaning: each
 passage of about 1500 characters is embedded with the swarm's embedding model, as the board's posts are, and a
-document ranks by its best passage. Without the embedder, the words alone.
+document ranks by its best passage. Words too common to tell documents apart, such as *the* or *how*, are left out
+of the search by words. Without the embedder, the words alone.
 
 The documents connect, as in a graph: what one cites (the arXiv ids and DOIs of its TeX, its bibliography and its
 text), what its summary names (an `[[id]]` links to a document), what is close in meaning, and the topics they
@@ -78,8 +88,8 @@ with up to five topics. It posts what it found as findings that cite the documen
 The **Knowledge base** page of the front page shows every document as a graph: papers, web pages, PDFs, notes and
 topics, colored by kind, with lines of what cites what, what a summary names, what is close in meaning, and the
 topics, each kind shown or hidden with its box. Drag to move, wheel to zoom, double-click to fit. A search by words
-or meaning lights up what matches; a click on a document opens its summary, abstract, connections and files, and a
-file's text. A form adds an arXiv paper, a DOI or a web page.
+or meaning lights up what matches; a click on a document opens its summary, abstract, connections, figures, pages
+and files, and a file's text. A form adds an arXiv paper, a DOI or a web page.
 
 ## Commands
 
