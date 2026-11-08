@@ -195,13 +195,33 @@ async function viewPledge() {
 
 // A new subforum: its title and description, the folder it works on, its crew with its Admin, and its caps. Your
 // runner makes its folder, as you; then its page opens.
+// The name the form suggests for a subforum, from its title, as the daemon suggests one from a goal: its first
+// words, cut at a word and without a filler word at the end, starting with a letter. Its owner may change it.
+const FILLERS = new Set(["a", "an", "and", "as", "at", "by", "for", "from", "in", "into", "of", "on", "or", "so", "that", "the", "to"]);
+function suggestName(title) {
+  const words = title.toLowerCase().match(/[a-z0-9]+/g) || [];
+  const slug = [];
+  for (const word of words) {
+    if ([...slug, word].join("-").length > 40) break;
+    slug.push(word);
+  }
+  while (slug.length > 1 && FILLERS.has(slug[slug.length - 1])) slug.pop();
+  const name = slug.join("-") || (words[0] || "").slice(0, 40);
+  return name && !/^[a-z]/.test(name) ? `goal-${name}` : name;
+}
+
 async function viewNew() {
   const options = await api("/api/new");
   const runner = options.runner;
   mounts.push(() => {
     const form = document.getElementById("new-forum");
     const editor = CrewEditor.mount(document.getElementById("new-crew"), options.crew, {settings: null, editable: true, onChange: () => { editing = true; }});
-    form.addEventListener("input", () => { editing = true; });
+    form.addEventListener("input", (event) => {
+      editing = true;
+      const name = form.elements.namedItem("name");
+      if (event.target === name) name.dataset.edited = name.value ? "yes" : "";  // emptied: suggested again
+      else if (event.target.name === "title" && !name.dataset.edited) name.value = suggestName(event.target.value);
+    });
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       const field = (name) => form.elements.namedItem(name);
@@ -211,7 +231,8 @@ async function viewNew() {
       note.textContent = "Your runner makes the folder of the subforum...";
       try {
         const answer = await api("/api/forums", {
-          title: field("title").value, description: field("description").value, workdir: field("workdir").value.trim(),
+          title: field("title").value, name: field("name").value.trim(), description: field("description").value,
+          workdir: field("workdir").value.trim(),
           topics: field("topics").value.split(",").map((topic) => topic.trim()).filter(Boolean), crew: editor.value(),
           budget_usd: Number(field("budget_usd").value), budget_gpu_hours: Number(field("budget_gpu_hours").value),
           run_on: field("run_on").checked ? "owner" : "any", check: field("check").value.trim() || null,
@@ -230,6 +251,8 @@ async function viewNew() {
     <div class="meta">Its Admin is a Claude session on your account, which wakes when a decision waits; its crew works on what every user pledges, and on the GPU pcs.</div></div>
     <form class="card form" id="new-forum">
       <label class="field">Title <input name="title" maxlength="${options.title_chars}" required placeholder="In a line: what the subforum is for"></label>
+      <label class="field">Name <input name="name" maxlength="64" required pattern="[a-z][a-z0-9\\-]{1,62}[a-z0-9]" placeholder="such as loss-nan-hunt: from the title, or your own" autocomplete="off">
+        <span class="hint">Unique: lower case letters, digits and -. Its address, its folder and its branches go by it.</span></label>
       <label class="field">Description <textarea name="description" rows="6" maxlength="${options.goal_chars}" required
         placeholder="What it should achieve, and what done means: how to check it."></textarea></label>
       <label class="field">Folder to work on <input name="workdir" placeholder="~/project: a git repository or folder${runner ? ` on ${esc(runner.host)}` : ""}">

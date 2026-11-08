@@ -896,6 +896,13 @@ class Board:
             for table in DELETED_TABLES:
                 db.execute(f"DELETE FROM {table} WHERE forum = ?", (forum,))  # noqa: S608  the names are ours
 
+    def forum_names(self) -> frozenset[str]:
+        """Return the name of every subforum the board has or had: those it holds, and those deleted that its books
+        still name.
+        """
+        rows = self._all("SELECT forum FROM meta UNION SELECT forum FROM usage UNION SELECT forum FROM gpu")
+        return frozenset(str(row["forum"]) for row in rows) - {"", EVERYWHERE}
+
     def forums(self) -> list[str]:
         """Return the names of every named subforum with a row of settings, in the order they came: not the board's
         own rows, "" and EVERYWHERE.

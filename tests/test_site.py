@@ -171,6 +171,12 @@ def test_the_top_bar_shows_the_work_and_the_side_the_logs():
     assert all(f'<a href="#/{view}">' in side for view in ("inbox", "messages", "log"))
 
 
+def test_the_form_of_a_new_subforum_asks_its_name_and_suggests_one_from_its_title():
+    front = FRONT.read_text()
+    assert 'name="name" maxlength="64" required pattern="[a-z][a-z0-9\\\\-]{1,62}[a-z0-9]"' in front
+    assert "name.value = suggestName(event.target.value)" in front and 'name: field("name").value.trim()' in front
+
+
 def test_a_quota_offers_every_model_of_the_swarm_at_the_top_of_its_models():
     editor = (SITE.parent / "crew.js").read_text()
     assert (
