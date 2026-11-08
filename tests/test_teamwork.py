@@ -242,6 +242,29 @@ def test_a_challenged_conclusion_goes_back_to_be_fixed_once(team):
     assert team.board.teamwork()["revised"] == team.board.teamwork()["revised_accepted"] == 1
 
 
+def test_the_admin_has_a_contested_fix_fixed_again_and_its_acceptance_ends_the_whole_chain(team):
+    task = add_task(team, "Find the NaN")
+    team.crew.schedule()
+    finish(team, task, title="Blame the scheduler")
+    finish(team, working(team, "review"), "challenge", title="The scheduler is constant")
+    fix = working(team, "revise")
+    revised = finish(team, fix, title="Clamp p in the focal loss")["post"]
+    finish(team, working(team, "review"), "challenge", title="No run shows it")  # a fix goes back no more: up
+    with pytest.raises(BoardError, match="is no conclusion to fix"):
+        team.add_task(ADMIN, {"title": "Fix the goal", "fixes": team.board.latest_posts("goal")[0]["id"]})
+    again = team.add_task(ADMIN, {"title": f"Fix #{revised}: show a run", "detail": "Run 10 epochs.", "fixes": revised})
+    found = team.board.get_task(again)
+    assert (found["kind"], found["post"], found["parent"], found["role"]) == ("revise", revised, fix, "worker")
+    team.crew.schedule()
+    second = finish(team, again, title="The 10-epoch run stays finite")["post"]
+    assert team.board.get_post(revised)["verdict"] == "revised"
+    assert [item for item in team.board.inbox("admin") if item["post"] == revised] == []  # its item closed
+    team.decide(ADMIN, {"posts": [second], "verdict": "accepted", "reason": "The run is in the log"})
+    assert [team.board.get_task(number)["status"] for number in (again, fix, task)] == ["done", "done", "done"]
+    with pytest.raises(BoardError, match="is revised already"):
+        team.add_task(ADMIN, {"title": "Fix it once more", "fixes": revised})
+
+
 @pytest.mark.parametrize(
     ("outcome", "said", "status"), [("holds", "#{} holds", "done"), ("failed", "Could not fix #{}", "failed")]
 )

@@ -127,7 +127,8 @@ the last.
 - The crew works as a team: the planner plans tasks that explore in parallel, then tasks that build on their \
 results with after, which start with their work merged in, such as one that checks several fixes together. Agents \
 hear what others post on their topic between turns, a question no agent answers becomes a task for a worker, and \
-a challenged conclusion goes back to be fixed once before it comes to you.
+a challenged conclusion goes back to be fixed once before it comes to you. To have it fixed again, add the task \
+with fixes, its id: the fix replaces it once accepted, and the work it fixes ends with it.
 - What you accept, the hub merges into the swarm's integration branch, where every new task starts and the \
 agents that only read look; work that conflicts there becomes a merge task. At the end, the integration branch \
 holds the swarm's result.
@@ -202,6 +203,10 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
                 "type": "array",
                 "items": {"type": "string"},
                 "description": "The labels of the review comments it closes, such as EB1:M2",
+            },
+            "fixes": {
+                "type": "integer",
+                "description": "The conclusion it fixes, such as a contested one: once accepted, the fix replaces it",
             },
         },
         ["title", "detail"],
@@ -479,10 +484,11 @@ class AdminTools:
         after: list[int] | None = None,
         subforum: str = "",
         closes: list[str] | None = None,
+        fixes: int | None = None,
     ) -> str:
         data = {
             "title": title, "detail": detail, "role": role, "to": agent, "priority": priority, "after": after or [],
-            "subforum": subforum, "closes": closes or [],
+            "subforum": subforum, "closes": closes or [], "fixes": fixes,
         }  # fmt: skip
         return f"Added task #{self.client.post('/api/tasks', data)['id']}."
 
