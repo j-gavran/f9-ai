@@ -339,7 +339,7 @@ swarm:
   budget_gpu_hours: 0        # the default cap of a subforum's GPU time, 0 for none; `start --gpu-hours` sets one
   notify_at: 0.8             # the Admin is told at this share of a cap, and the swarm pauses at the cap
   title_chars: 300           # posts are short: a title
-  body_chars: 10000          # and a body, citing other posts rather than repeating them
+  body_chars: 10000          # and a body, citing other posts rather than repeating them; a thread's summary too
   admin_body_chars: 10000    # the Admin's posts may be longer: its goal, guidance, decisions and notes
   refresh: 3                 # seconds between the hub's rounds, and between updates of the website
   meter_every: 60            # seconds between the hub's probes of the hosts, for the GPU meter
