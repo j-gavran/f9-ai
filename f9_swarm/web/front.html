@@ -291,20 +291,21 @@ async function viewCompute() {
   const hosts = await api("/api/compute");
   const probed = hosts.filter((host) => !String(host.status).includes("no runner probed it yet"));
   const rows = probed.map((host) => {
-    // At a glance, how busy each pc is: its GPU's load, and the models that run on it; every model it may serve,
-    // with the rest, once opened.
+    // At a glance, how taken each pc is: its GPU's memory, which a model's server holds while it runs, whether it
+    // works or waits, and the models that run on it; every model it may serve, with the rest, once opened. Its load
+    // is a moment's: an idle server is at 0 %, and a desktop may load a GPU no model is on.
     const state = host.error ? "unreachable" : host.usable ? "usable" : "no room";
     const gpu = host.gpus[0];
-    const memory = gpu ? `${(gpu.used_mib / 1024).toFixed(1)} of ${Math.round(gpu.total_mib / 1024)} GB` : "";
+    const load = gpu && gpu.utilization !== null ? `, ${gpu.utilization} % load` : "";
+    const memory = gpu ? `${(gpu.used_mib / 1024).toFixed(1)} of ${Math.round(gpu.total_mib / 1024)} GB${load}` : "";
     const running = host.servers.filter((server) => server.healthy || server.supervised);
     const what = host.error ? esc(host.status) : running.length
       ? running.map((server) => `${esc(server.name)} ${server.healthy ? `${server.in_use} of ${server.capacity} slot(s)` : "starting"}`).join(", ")
       : "idle";
     let bar = "";
     if (gpu && !host.error) {
-      const load = gpu.utilization === null ? (gpu.total_mib ? gpu.used_mib / gpu.total_mib : 0) : gpu.utilization / 100;
-      const said = gpu.utilization === null ? "of its GPU memory taken" : "GPU load";
-      bar = `<span class="busy" title="${Math.round(100 * load)} % ${said}"><span class="meter ${load > .9 ? "hot" : ""}"><span style="width:${Math.round(100 * load)}%"></span></span><span class="busy-share">${Math.round(100 * load)} %</span></span>`;
+      const taken = gpu.total_mib ? gpu.used_mib / gpu.total_mib : 0;
+      bar = `<span class="busy" title="${Math.round(100 * taken)} % of its GPU memory taken${load}"><span class="meter ${taken > .9 ? "hot" : ""}"><span style="width:${Math.round(100 * taken)}%"></span></span><span class="busy-share">${Math.round(100 * taken)} %</span></span>`;
     }
     return `<details class="task" data-host="${esc(host.name)}"${openHosts.has(host.name) ? " open" : ""}>
       <summary><span class="tid">${esc(host.name)}</span><span class="pill small ${host.error ? "bad" : host.usable ? "ok" : "warn"}">${state}</span>
@@ -312,7 +313,7 @@ async function viewCompute() {
       <div class="task-body">${hostDetails(host)}</div></details>`;
   }).join("");
   return `<div class="card goal"><div class="label">Compute</div><h2>The GPU pcs</h2>
-    <div class="meta">As the runners saw them at their last probe, once a minute. F9 pledges their models, and the users share them fairly. The bar is each GPU's load. Click a pc for its GPU, processes, the models it may serve and their slots.</div></div>
+    <div class="meta">As the runners saw them at their last probe, once a minute. F9 pledges their models, and the users share them fairly. The bar is how much of each GPU's memory is taken, which a model's server holds while it runs. Click a pc for its GPU, processes, the models it may serve and their slots.</div></div>
     ${rows || '<div class="card empty">No runner has probed the GPU pcs yet: they show once a runner runs.</div>'}`;
 }
 
