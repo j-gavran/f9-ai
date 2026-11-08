@@ -1,0 +1,8 @@
+# The build files of latexmk; the PDF is kept
+*.aux
+*.fdb_latexmk
+*.fls
+*.listing
+*.log
+*.out
+*.toc

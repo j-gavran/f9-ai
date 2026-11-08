@@ -121,11 +121,11 @@ flowchart LR
     ra["Your runner<br/>claude-haiku-5.5 × 5"] --> pool
     rb["A colleague's runner<br/>a CERN model × 2"] --> pool
     gpus["GPU pcs<br/>free slots"] --> pool
-    pool{"The pool:<br/>fair shares"} --> u1["Ana"]
-    pool --> u2["Bor"]
-    u1 --> s1["Subforum A"]
-    u1 --> s2["Subforum B"]
-    u2 --> s3["Subforum C"]
+    pool{"The pool:<br/>fair shares"} --> u1["User A"]
+    pool --> u2["User B"]
+    u1 --> s1["Subforum 1"]
+    u1 --> s2["Subforum 2"]
+    u2 --> s3["Subforum 3"]
 ```
 
 Every user **pledges** what their accounts give the swarm, with `f9-swarm login` or on the website by clicking
@@ -151,13 +151,13 @@ flowchart TD
 ```
 
 A running task is never stopped: the shares even out as tasks end, in minutes. With the 12 slots of qwen3.8-27b, for
-example, while Ana opens subforums A and B and Bor opens C:
+example, while user A opens subforums 1 and 2 and user B opens 3:
 
-| | Ana: A | Ana: B | Bor: C |
+| | User A: 1 | User A: 2 | User B: 3 |
 |---|---|---|---|
-| A works alone | 12 | | |
-| B opens, and gets the slots A's tasks free | 6 | 6 | |
-| C opens, and gets the next ones, until Bor holds as many as Ana | 3 | 3 | 6 |
+| 1 works alone | 12 | | |
+| 2 opens, and gets the slots 1's tasks free | 6 | 6 | |
+| 3 opens, and gets the next ones, until user B holds as many as user A | 3 | 3 | 6 |
 
 A user who needs less than their share leaves the rest to the others. A Claude or CERN model is shared the same
 way, out of what everyone pledges: a subforum gets its share of Haiku even when its owner pledges none. The money a
