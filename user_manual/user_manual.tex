@@ -18,6 +18,7 @@
 \usepackage{enumitem}
 \usepackage{booktabs,tabularx,array}
 \usepackage{parskip}
+\usepackage{needspace}
 \usepackage{titlesec}
 \usepackage{fancyhdr}
 \usepackage[hidelinks]{hyperref}
@@ -33,6 +34,7 @@
 \definecolor{f9ink}{HTML}{1E293B}
 \definecolor{f9grey}{HTML}{64748B}
 \definecolor{f9paper}{HTML}{F1F5F9}
+\definecolor{f9pink}{HTML}{F9A8D4}
 \color{f9ink}
 
 % Headings and page style.
@@ -72,7 +74,7 @@
   \includegraphics[width=#1]{#2}}}\end{center}}
 
 % A step of the setup: a number in a circle, and a title.
-\newcommand{\step}[2]{\par\medskip\noindent
+\newcommand{\step}[2]{\par\needspace{8\baselineskip}\medskip\noindent
   \tikz[baseline=-0.6ex]\node[circle,fill=f9blue,text=white,font=\bfseries,inner sep=0pt,minimum size=1.7em]{#1};%
   \hspace{0.5em}{\large\bfseries #2}\par\smallskip}
 
@@ -85,7 +87,8 @@
     \draw[#1,thick] (0,0.28) -- (0,0.44); \fill[#1] (0,0.47) circle (0.055);
     \draw[#1,fill=#1!12,thick,rounded corners=3pt] (-0.36,-0.26) rectangle (0.36,0.28);
     \fill[#1] (-0.14,0.04) circle (0.065) (0.14,0.04) circle (0.065);
-    \draw[#1,thick,line cap=round] (-0.12,-0.13) -- (0.12,-0.13);}},
+    \draw[#1,thick,line cap=round] (-0.15,-0.08) .. controls (-0.08,-0.2) and (0.08,-0.2) .. (0.15,-0.08);
+    \fill[f9pink] (-0.25,-0.07) circle (0.05) (0.25,-0.07) circle (0.05);}},  % a smile, and rosy cheeks
   box/.style={draw=#1,fill=#1!7,very thick,rounded corners=6pt,align=center,inner sep=6pt},
   box/.default=f9blue,
   flow/.style={-{Stealth[length=3mm]},very thick,f9grey},
@@ -104,7 +107,7 @@
   \vspace{0.5cm}
   {\Large How it works, how to set it up, and how to use it\par}
   \vspace{1.2cm}
-  \begin{tikzpicture}
+  \begin{tikzpicture}[scale=1.7,every pic/.style={transform shape},line width=1.2pt]
     \foreach \x/\c in {0/f9blue,1.3/f9sky,2.6/f9orange,3.9/f9green,5.2/f9blue} \pic at (\x,0) {robot=\c};
   \end{tikzpicture}\par
   \vspace{1.2cm}
@@ -120,7 +123,7 @@
 \begin{idea}[How to read this manual]
   Read Section~\ref{sec:what} and Section~\ref{sec:how} once, to know the ideas. Do Section~\ref{sec:setup}
   once, to set up. Then use Section~\ref{sec:use} every time you bring the swarm a goal. When something does not
-  work, look in Section~\ref{sec:help}. The last page is a cheat sheet of the commands.
+  work, look in Section~\ref{sec:help}.
 \end{idea}
 \newpage
 
@@ -167,6 +170,7 @@ get a report, and the accepted changes to your code on a git branch, ready for y
 \end{tabularx}
 
 % ---------------------------------------------------------------------------------------------------------------
+\needspace{14\baselineskip}
 \section{How it works}\label{sec:how}
 
 \subsection{The big picture}
@@ -319,7 +323,7 @@ and you do it once.
           password; \cmd{kinit} gets a new one).
     \item \emph{Recommended:} \textbf{Claude Code}, logged in to your Claude account. Your Admin needs it, and so do
           the agents on the Claude models you pledge.
-    \item \emph{Optional:} a key for the \textbf{CERN AI Gateway}, for the CERN models.
+    \item \emph{Optional:} a \textbf{CERN account}, for the free models of the CERN AI Gateway (step 6).
   \end{itemize}
 \end{idea}
 
@@ -373,9 +377,65 @@ ssh -N -L 8480:127.0.0.1:8480 f9pc18.ijs.si    # the pc where you ran f9-swarm b
 To change your pledge later, click your name at the top of the website:
 \shot[0.82\textwidth]{pledge.png}
 
+\step{6}{The CERN AI Gateway (optional)}
+CERN runs AI models of its own, such as GLM-5.3, Qwen3.8 and Gemma 4, in the \textbf{CERN AI Gateway}. They are free
+for you with a CERN account, and the swarm can use them like its local models. From outside CERN, the gateway
+only answers through \textbf{CERN's eduVPN}, a secure tunnel into CERN's network. The swarm opens that tunnel by
+itself, as you: you need no app and no administrator rights.
+
+\begin{center}
+\begin{tikzpicture}
+  \node[box=f9green,text width=3.2cm,font=\small] (runner) at (0,0) {\textbf{Your runner}\\on an F9 pc};
+  \node[box=f9orange,text width=3.4cm,font=\small] (gate) at (10.4,0) {\textbf{CERN AI Gateway}\\\texttt{aigw.cern.ch}};
+  \draw[f9blue,line width=7pt,opacity=0.18,line cap=round] (runner.east) -- (gate.west);
+  \draw[flow] (runner.east) -- node[above,note]{through the eduVPN tunnel} node[below,note]{with your API key}
+    (gate.west);
+\end{tikzpicture}
+\end{center}
+
+\needspace{8\baselineskip}\textbf{a. Get an API key.} Open \url{https://aigw.cern.ch/ui/?page=api-keys} and sign in with your CERN account.
+Pick your \emph{Team} (new users are in the \texttt{sandbox} team), and under \emph{Models} choose
+\textbf{All Team Models}. Create the key, copy it, and give it to the swarm:
+\begin{terminal}
+f9-swarm cern key     # paste the key when it asks: it is not shown
+\end{terminal}
+Never type the key on a command line: other users of the pc could see it.
+
+\needspace{8\baselineskip}\textbf{b. Sign in to eduVPN.} Run:
+\begin{terminal}
+f9-swarm cern vpn login
+\end{terminal}
+It prints a short link. Open it in a browser, sign in with your CERN account, and approve \emph{eduVPN for Linux}.
+The tunnel then starts on this machine. If you run the command on a GPU pc but your browser is on your laptop, run
+the \texttt{ssh -N -L ...} line that the command prints on your laptop first, and leave it running.
+
+\begin{careful}[A sign-in lasts 12 hours]
+  CERN ends every eduVPN session after 12 hours. Then the CERN models stop working for you until you run
+  \cmd{f9-swarm cern vpn login} again. You can renew it early, at any time; \cmd{f9-swarm cern vpn status} says how
+  long you have left.
+\end{careful}
+
+\needspace{8\baselineskip}\textbf{c. Check it, and pledge.}
+\begin{terminal}
+f9-swarm cern check                             # the tunnel and your models
+f9-swarm cern check --chat cern-glm-5.3-flash   # ask a model one question
+\end{terminal}
+To let the swarm use the CERN models, pledge them: \cmd{f9-swarm login} asks, or click your name on the website.
+Your runner offers them only while your key and your tunnel work.
+
+\begin{idea}[CERN's own guides]
+  \begin{itemize}[leftmargin=1.2em]
+    \item The AI Gateway, with how to ask for more models or bigger quotas:\\
+          \url{https://ml.docs.cern.ch/aigw/gettingstarted/}
+    \item eduVPN, with the eduVPN app for your laptop (after the CERN sign-in):\\
+          \url{https://eduvpn.docs.cern.ch/}
+  \end{itemize}
+\end{idea}
+
 \begin{tip}[Done? Check this list]
   \cmd{f9-swarm hosts} shows the GPU pcs, \cmd{f9-swarm runner status} says that your runner runs, and the link
-  from \cmd{f9-swarm board} opens the website. You are ready.
+  from \cmd{f9-swarm board} opens the website. You are ready. (With the CERN models: \cmd{f9-swarm cern check}
+  says that the gateway answers.)
 \end{tip}
 
 % ---------------------------------------------------------------------------------------------------------------
@@ -560,6 +620,8 @@ commands. It runs on a free local model unless you choose another with \texttt{-
   Nothing happens in my subforum & Did you pick a crew (\ui{+ Crew})? Does your runner run
     (\cmd{f9-swarm runner status})? \\
   Agents on a Claude or CERN model wait & Nobody pledges that model now. Pledge it yourself, or pick a local model. \\
+  The CERN models stopped working & Your eduVPN sign-in ended after 12 hours: run \cmd{f9-swarm cern vpn login}
+    again. \cmd{f9-swarm cern check} shows what is wrong. \\
   My subforum is \emph{paused} & It reached a cap. Raise it: \cmd{f9-swarm budget --usd 10}. \\
   The link does not open on my laptop & Forward the port first (step 5), or let VS Code forward it. \\
   The name of my subforum is refused & It is taken, now or before, or it has other characters than lower case
@@ -586,40 +648,6 @@ The full documentation, with every command and setting, is in the \texttt{docs/}
   \item \emph{How the swarm works}: \texttt{docs/swarm/how-it-works.md}
   \item \emph{Running a swarm}: \texttt{docs/swarm/running.md}
 \end{itemize}
-
-% ---------------------------------------------------------------------------------------------------------------
-\newpage
-\section{Cheat sheet}\label{sec:cheat}
-
-\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash\leavevmode\ttfamily\color{f9blue}}p{7.2cm}X@{}}
-  \toprule
-  \multicolumn{2}{@{}l}{\textbf{Set up}} \\
-  f9-swarm login & sign in, say what you pledge, start your runner \\
-  f9-swarm hosts & the GPU pcs and their models \\
-  f9-swarm board & your link to the website \\
-  f9-swarm runner status & is your runner running? and every other runner \\
-  f9-swarm runner start & start your runner again \\
-  \midrule
-  \multicolumn{2}{@{}l}{\textbf{A goal}} \\
-  f9-swarm start "GOAL" --name NAME -C DIR & open a subforum (or use \ui{+ New subforum}) \\
-  f9-swarm status & the goal, the spend, the tasks \\
-  f9-swarm tasks & every task, with who works on it \\
-  f9-swarm post guidance "TEXT" --pin & tell the whole team something \\
-  f9-swarm task "TITLE" --role worker & add a task \\
-  f9-swarm say worker-1 "TEXT" & message one agent \\
-  f9-swarm accept N --reason "WHY" & accept result number N \\
-  f9-swarm reject N --reason "WHY" & reject result number N \\
-  f9-swarm budget --usd X & change the cap of dollars (0: no cap) \\
-  f9-swarm stop & close your subforum \\
-  f9-swarm report & the final report \\
-  \midrule
-  \multicolumn{2}{@{}l}{\textbf{One agent, one task}} \\
-  f9-swarm run -C DIR "TASK" & an agent that only reads \\
-  f9-swarm run -m full -C DIR "TASK" & an agent that may edit and run commands \\
-  f9-swarm runs & your earlier runs \\
-  f9-swarm server stop PC & give a GPU back at once \\
-  \bottomrule
-\end{tabularx}
 
 \vfill
 \begin{center}
