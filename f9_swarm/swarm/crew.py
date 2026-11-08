@@ -1945,7 +1945,7 @@ class Crew:
         elif task["kind"] == "summary":
             root = int(task["post"])
             size = len(self.board.thread(root))
-            self.board.update_post(root, summary=body.strip()[: self.settings.body_chars // 3], summarized=size)
+            self.board.update_post(root, summary=body.strip()[: self.settings.body_chars], summarized=size)
         elif task["kind"] in LONG_KINDS:
             # A draft for the Admin to sign off, or to approve: the swarm continues from a checkpoint.
             heading = "Final report" if task["kind"] == "report" else "Checkpoint"
@@ -2044,7 +2044,11 @@ class Crew:
             ):
                 return
         title = f"Summarize thread #{root['id']}: {root['title']}"[: self.settings.title_chars]
-        self.board.add_task("hub", title, role=role, priority=3, kind="summary", post=root["id"])
+        detail = (
+            f"Summarize the thread in at most {self.settings.body_chars} characters, the length of a post: as long as "
+            "it needs within that, since a longer summary is cut there."
+        )
+        self.board.add_task("hub", title, detail, role=role, priority=3, kind="summary", post=root["id"])
 
     # The digest a task starts from.
 

@@ -495,12 +495,13 @@ def test_long_threads_are_summarized_every_three_posts(swarm):
     assert len(summaries()) == 1  # one at a time
     started = swarm.crew.schedule()
     assert summaries()[0]["id"] in started
+    limit = swarm.settings.body_chars
+    assert f"in at most {limit} characters, the length of a post" in summaries()[0]["detail"]
+    summary = "NaN from log(0) in the focal term; floor 1e-7. " + "More. " * limit
     swarm.crew.report(
-        Actor("scribe-1", "member"),
-        {"task": summaries()[0]["id"], "outcome": "done", "body": "NaN from log(0) in the focal term; floor 1e-7."},
-        swarm.post,
+        Actor("scribe-1", "member"), {"task": summaries()[0]["id"], "outcome": "done", "body": summary}, swarm.post
     )
-    assert swarm.board.get_post(root)["summary"] == "NaN from log(0) in the focal term; floor 1e-7."
+    assert swarm.board.get_post(root)["summary"] == summary[:limit]  # as long as a post, more than a third of it
     assert swarm.board.get_post(root)["summarized"] == 7
     short = swarm.post(worker, {"type": "finding", "title": "The loader is slow"})
     swarm.crew.after_post(short, every=1)  # as when its thread closes
