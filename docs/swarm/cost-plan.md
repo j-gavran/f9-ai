@@ -113,7 +113,7 @@ A long session's Claude cost is mostly the Admin re-reading its own history. Thi
 
 ## Phase 4: Right-size local compute
 
-**Route by difficulty.** Routine tasks go to Qwen3.5-9B on the small cards, which is faster. Qwen3.8-27B is reserved for hard tasks. Reputation per configuration decides which tasks count as routine.
+**Route by difficulty.** Routine tasks go to the faster local models, such as Gemma 4 26B-A4B. Qwen3.8-27B is reserved for hard tasks. Reputation per configuration decides which tasks count as routine.
 
 **Prefix caching on local servers.** Agents in the same role share a long stable prefix: role, swarm rules and goal. With prefix caching enabled in the serving engine, that prefix is computed once and reused, which saves GPU time and KV cache. It is the same stable-to-volatile prompt order as for the API.
 

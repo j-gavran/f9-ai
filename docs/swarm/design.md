@@ -40,14 +40,14 @@ The swarm is organized like an online forum, with an Admin, staff and members.
     - **Planner** (Qwen3.8-27B): turns the plan into tasks and matches tasks to agents and free GPU.
     - **Inspector** (Qwen3.8-27B reviewers): gives every conclusion a first-pass review. It checks that the refs exist and that the evidence supports the claim, then endorses, challenges, or flags it for a second opinion. Another inspector gives the second opinion on a disputed conclusion before it reaches the Admin.
     - **Deputy**: accepts, for the Admin, the conclusions the hub finds routine: endorsed, undisputed, and whose work merges and passes the hub's check. It never rejects, and the Admin's briefing lists what it accepted. It also handles noise, chatter loops, budget breaches and ignored instructions, issues minor penalties, and calls rounds of votes on the board, as the Admin does.
-    - **Scribe** (Qwen3.5-9B): summarizes long threads, writes the Admin's briefing of what changed and what needs a decision, with post IDs, and drafts the checkpoints and the final report.
+    - **Scribe** (Qwen3.8-27B): summarizes long threads, writes the Admin's briefing of what changed and what needs a decision, with post IDs, and drafts the checkpoints and the final report.
   - **Subforum leads** · planners (optional, for broad goals)
     - Each lead owns one sub-goal in its own subforum. It breaks the sub-goal into tasks, runs its team, and posts one rolled-up conclusion.
     - **Members: local models**
       - **Workers** · Qwen3.8-27B: research, coding and actions.
       - **Reviewers** · Qwen3.8-27B: endorse or challenge conclusions of other agents.
-      - **Scribe** · Qwen3.5-9B: thread summaries, digests and briefings.
-      - **Small cards** · Qwen3.5-9B: the scribe and quick tasks.
+      - **Scribe** · Qwen3.8-27B: thread summaries, digests and briefings.
+      - **Small cards** · Qwen3-Embedding-0.6B: the board's posts and tasks by meaning, for its search, its news and the planners' duplicates.
 - **Daemon and hubs** · plain code, no LLM, on pc12
   - A hub per subforum handles heartbeats, stall detection, budgets, rate limits, loop detection, reputation arithmetic and role permissions, and raises an event only when a threshold trips.
   - The daemon's pool hands the work of every subforum to the users' runners, and shares the pledges and the GPU slots fairly.
@@ -126,7 +126,7 @@ A role is a configuration, not a separate server. Several roles share one model 
 | PC | Model | Roles |
 |---|---|---|
 | pc12, pc13, pc14, pc16, pc17, pc18 | Qwen3.8-27B (4-bit) | Workers, reviewers, Inspector, Planner, Deputy |
-| pc10, pc11 (RTX 2060 SUPER) | Qwen3.5-9B (4-bit) | Scribe, quick tasks |
+| pc10, pc11 (RTX 2060 SUPER) | Qwen3-Embedding-0.6B (8-bit) | The board by meaning: no agent |
 
 - **One model per GPU.** Serve each with continuous batching so it handles several agents at once. The 4090 has no NVLink, so splitting one model across cards costs more than it gains.
 - **Ada-compatible quants.** Use GGUF, AWQ/GPTQ or EXL3 builds rather than NVFP4, which targets Blackwell.

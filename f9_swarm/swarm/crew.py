@@ -33,6 +33,7 @@ SUMMARY_MIN = 6  # posts a thread has before it gets a summary: a shorter one is
 DIGEST_CHARS = 8000  # about 2000 tokens
 WORD = re.compile(r"[A-Za-z0-9_]{4,}")
 NEWS_RELATED = 3  # posts and tasks of others on its topic that a working agent hears of per turn
+NEWS_NEAR = 100  # the posts, and the tasks, closest in meaning to an agent's task, among which its news are
 TALKING_KINDS = ("work", "revise", "answer")  # tasks whose agent is told to share what it found as it goes
 DISCUSSED_TYPES = ("finding", "proposal", "question", "blocker")  # posts an idle agent votes on and answers
 ROUND_POSTS = 5  # posts in one round on the board
@@ -1655,10 +1656,14 @@ class Crew:
         mine = set()
         for own in self.board.posts_by(name, limit=200):
             mine.add(own["id"])
-        # The words of the goal are in every task: only the others tell its topic.
+        # The words of the goal are in every task: only the others tell its topic. By meaning instead, once the board
+        # has the task's vector: the posts and tasks closest to it.
         words = topic(f"{task['title']} {task['detail']}") - topic(self.board.get("goal") or "")
+        vector = self.board.vector_of("task", task["id"])
+        near = dict(self.board.nearest("post", vector, NEWS_NEAR)) if vector is not None else {}
+        near_tasks = dict(self.board.nearest("task", vector, NEWS_NEAR)) if vector is not None else {}
         about = self.board.get_post(task["post"]) if task["post"] else None
-        related: list[tuple[int, float, str]] = []  # how close, how recent, the line
+        related: list[tuple[float, float, str]] = []  # how close, how recent, the line
         heard = before = int(self.board.get(f"mentions_heard:{name}") or 0)
         for post in posts:
             cited = sorted(set(post["refs"]) & mine)
@@ -1677,12 +1682,16 @@ class Crew:
             elif post["type"] == "guidance" and post["author"] == "admin":
                 lines.append(f"[the Admin's guidance #{post['id']}] {post['title']}")
             else:
-                close = 0
+                close: float = 0
                 if (about is not None and post["thread"] == about["thread"]) or (
                     task["subforum"] and post["subforum"] == task["subforum"]
                 ):
                     close = 2  # the thread or the subforum of its task
-                close += len(words & topic(f"{post['title']} {post['body']}"))
+                if vector is not None:
+                    similarity = near.get(post["id"], 0.0)
+                    close += 2 + similarity if similarity >= self.settings.news_similarity else 0
+                else:
+                    close += len(words & topic(f"{post['title']} {post['body']}"))
                 if close >= 2:
                     line = f"[on your topic: #{post['id']} [{post['type']}] {post['title']} (by {post['author']})]"
                     related.append((close, post["created"], line))
@@ -1690,7 +1699,11 @@ class Crew:
         for other in self.board.tasks("working"):
             if other["assignee"] == name or (other["started"] or 0.0) <= since:
                 continue
-            close = len(words & topic(f"{other['title']} {other['detail']}"))
+            if vector is not None:
+                similarity = near_tasks.get(other["id"], 0.0)
+                close = 2 + similarity if similarity >= self.settings.news_similarity else 0
+            else:
+                close = len(words & topic(f"{other['title']} {other['detail']}"))
             if close >= 2:
                 line = f"[{other['assignee']} started task #{other['id']} on your topic] {other['title']}"
                 related.append((close, other["started"], line))

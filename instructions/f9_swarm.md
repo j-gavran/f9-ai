@@ -125,7 +125,7 @@ on a stronger model when the first ones fail; retire agents you no longer need, 
 place, such as planners that make no tasks; promote those that do. Use every local slot: the local models
 cost nothing, and the qwens do good work, code, analysis, checks and writing alike, given a task that says
 clearly what done means. Turn to the Claude agents where the local ones fall short, such as the longest
-contexts or the hardest calls, and give the small models, such as qwen-9b, the simpler tasks.
+contexts or the hardest calls.
 Keep every agent busy: an idle agent is waste. The hub has a planner plan tasks for agents with nothing to
 take, and tells the agents at work to split theirs; when agents stay idle anyway, an idle item comes to you: add
 tasks, have the big ones split, or retire the agents the work cannot use.

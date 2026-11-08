@@ -50,6 +50,12 @@ class Executor:
         """Return whether shell commands, such as checks, run now on the machine of the swarm's owner."""
         return True
 
+    def embed(self, texts: list[str], query: bool = False) -> list[bytes] | None:
+        """Return the vectors of `texts` from the swarm's embedding model, as a runner that reaches the GPU pcs makes
+        them; of searches if `query`. None when the work runs on the owner's machine, which embeds itself.
+        """
+        return None
+
     def supply(self) -> dict[str, dict[str, Any]] | None:
         """Return what the swarm has of each model, as its users pledged them, for picking a crew; None when the work
         runs on the accounts of the swarm's owner alone.

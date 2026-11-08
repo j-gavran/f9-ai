@@ -8,8 +8,10 @@ the users: a subforum takes a slot of a model that another user waits for only w
 model, in all their subforums, than the other user does; between the subforums of one user, the same by subforum.
 """
 
+import base64
 import dataclasses
 import datetime as dt
+import json
 import secrets
 import threading
 import time
@@ -18,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from f9_swarm.compute.hosts import GpuInfo, GpuProcess, Host, HostState, LocalModel, ServerState, SlotState
+from f9_swarm.log import logger
 from f9_swarm.swarm.board import Board
 from f9_swarm.swarm.executor import Executor
 from f9_swarm.swarm.roles import slots
@@ -31,6 +34,7 @@ UNLIMITED = 1_000_000
 MAX_PLEDGE = 20  # agents at once a user may pledge on one model
 MIN_CLAUDE = 5  # agents at once in all, on the Claude models, of a pledge of a Claude account
 GPU_OWNER = "F9"  # who pledges the GPU pcs to every subforum: they are the department's
+EMBED_SECONDS = 60.0  # how long the board waits for a runner's embeddings, its server's start included
 
 
 def state_to_json(state: HostState) -> dict[str, Any]:
@@ -477,6 +481,32 @@ class Pool:
         job = {"kind": "run", "command": command, "cwd": str(cwd), "timeout": timeout}
         return self.ask(forum, owner, job, timeout, f"No runner of {owner} runs: the check waits for it.")
 
+    def embed(self, texts: list[str], query: bool = False, timeout: float = EMBED_SECONDS) -> list[bytes] | None:
+        """Return the vectors of `texts` from the swarm's embedding model, of searches if `query`, as a runner that
+        reaches the GPU pcs makes them, whoever's it is: the pcs are everyone's. None without one, or when it fails.
+        """
+        with self._lock:
+            runner = next((found for found in self.runners.values() if not found.ready.get(LOCAL)), None)
+        if runner is None or not texts:
+            return None
+        job = {"kind": "embed", "texts": texts, "query": query}
+        status, _, output = self.ask("", runner.user, job, timeout, "No runner reaches the GPU pcs.")
+        if status != "done":
+            logger.warning(f"The runner of {runner.user} embedded nothing: {output[:300]}")
+            return None
+        vectors = [base64.b64decode(vector) for vector in json.loads(output)]
+        return vectors if len(vectors) == len(texts) else None
+
+    def result(self, token: str, job_id: str, result: list[Any]) -> None:
+        """Take in the result of job `job_id` that runner `token` sends at once, as its embeddings, before its poll."""
+        with self._changed:
+            job = self.jobs.get(job_id)
+            if job is None or job.runner != token:
+                return
+            del self.jobs[job_id]
+            job.result = (str(result[0]), None if result[1] is None else int(result[1]), str(result[2]))
+            job.done.set()
+
     def ask(
         self, forum: str, owner: str, job: dict[str, Any], timeout: float, missing: str
     ) -> tuple[str, int | None, str]:
@@ -584,3 +614,6 @@ class PoolExecutor(Executor):
 
     def supply(self) -> dict[str, dict[str, Any]] | None:
         return self.pool.supply()
+
+    def embed(self, texts: list[str], query: bool = False) -> list[bytes] | None:
+        return self.pool.embed(texts, query)
