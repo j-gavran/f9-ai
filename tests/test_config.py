@@ -13,7 +13,7 @@ from f9_swarm.swarm.roles import CrewFile
 
 def test_repo_config_loads():
     config = load_config(DEFAULT_PATH)
-    assert [host.name for host in config.hosts] == ["pc10", "pc11", "pc12", "pc13", "pc14", "pc16", "pc17", "pc18"]
+    assert [host.name for host in config.hosts] == ["pc10", "pc11", "pc12", "pc13", "pc14", "pc16", "pc18"]  # no pc17
     served = {}
     for host in config.make_hosts():
         served[host.name] = list(host.servers)
@@ -28,19 +28,20 @@ def test_repo_config_loads():
     mayas = ["glm-5.3-flash-maya-xs", "glm-5.3-flash-maya-s24"]  # Project Maya, on pc12 alone
     assert served == {
         "pc10": ["qwen3.5-9b"], "pc11": ["qwen3-embedding-0.6b"], "pc12": [*big, *mayas], "pc13": big, "pc14": big,
-        "pc16": big, "pc17": big, "pc18": big,
+        "pc16": big, "pc18": big,
     }  # fmt: skip
     caches = {}
     for host in config.make_hosts():
         command = host.servers["qwen3.8-27b"].settings()["command"] if "qwen3.8-27b" in host.servers else []
         if "--cache-ram" in command:
             caches[host.name] = command[command.index("--cache-ram") + 1]
-    assert caches == {"pc12": "16384", "pc13": "16384", "pc14": "16384", "pc16": "16384", "pc17": "0", "pc18": "16384"}
+    assert caches == {"pc12": "16384", "pc13": "16384", "pc14": "16384", "pc16": "16384", "pc18": "16384"}
     for host in config.make_hosts():  # a port of its own for each server of a pc
         ports = [server.model.port for server in host.servers.values()]
         assert len(ports) == len(set(ports)), host.name
     firsts = [config.models[name].hosts[0] for name in big]
-    assert len(set(firsts)) == len(firsts)  # runs of different models starting together load on different pcs
+    pcs = {host for name in big for host in config.models[name].hosts}
+    assert set(firsts) == pcs  # runs of different models starting together load on different pcs, as far as they go
     launcher = Path(__file__).resolve().parents[1] / "f9_swarm/compute/maya-serve.sh"
     assert os.access(launcher, os.X_OK)
     for name in mayas:
