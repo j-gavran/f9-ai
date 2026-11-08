@@ -71,6 +71,8 @@ main { max-width: 1180px; margin: 0 auto; padding: 16px; display: grid; grid-tem
 .reply.hl > .post { background: var(--accent-soft); border-radius: 8px; padding: 6px 8px; margin-left: -8px; }
 .post { padding: 4px 0; }
 .summary { border-left: 3px solid var(--accent); padding-left: 8px; margin-top: 4px; }
+details.summary > summary.label { margin-bottom: 0; }
+details.summary[open] > summary.label { margin-bottom: 6px; }
 details summary { cursor: pointer; }
 aside .card h3 { margin: 0 0 8px; font-size: 13px; }
 .meter { height: 8px; background: var(--faint); border-radius: 999px; overflow: hidden; margin: 4px 0 2px; }
