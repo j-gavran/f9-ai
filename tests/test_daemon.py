@@ -517,7 +517,7 @@ def test_a_runner_gives_the_pledge_its_user_sets_and_a_change_counts_at_once(swa
     assert httpx.get(f"{url}/api/pledge", params={"token": "nope"}).status_code == 403
     daemon.board.set_pledge("bob", {"claude": 4}, 0.0)
     supply = httpx.get(f"{url}/api/front", params={"token": runner.token}).json()["supply"]
-    assert supply["claude"] == {"backend": "claude", "agents": 10, "users": ["bob", ME], "online": 6}
+    assert supply["claude"] == {"backend": "claude", "agents": 10, "users": ["bob", ME], "online": 6, "why": None}
     assert supply["m"]["users"] == ["F9"] and supply["m"]["hosts"] == ["a", "b"] and "small" in supply
     assert supply["m"]["agents"] == 2  # one slot on each of its two pcs
 
@@ -840,6 +840,20 @@ def test_the_name_suggested_for_a_subforum_is_the_first_words_of_its_goal():
             forums.check_name(wrong, [])
     with pytest.raises(ValueError, match="called loss-nan already"):
         forums.check_name("loss-nan", ["loss-nan"])
+
+
+def test_the_pool_says_why_the_runners_of_a_pledged_model_do_not_give_it(tmp_path):
+    board = Board_(tmp_path)
+    glm = CernModel(name="glm", family="glm", id="glm-x", context=32768)
+    pool = Pool({"glm": glm}, board)
+    board.set_pledge("bob", {"glm": 2}, 0.0)
+    runner = pool.hello("bob", "pc17", {"glm": "The eduVPN tunnel to CERN does not run on this machine"}, None)
+    assert pool.supply()["glm"] == {
+        "backend": "cern", "agents": 2, "users": ["bob"], "online": 0,
+        "why": "The eduVPN tunnel to CERN does not run on this machine",
+    }  # fmt: skip
+    runner.ready["glm"] = None  # its tunnel runs now
+    assert pool.supply()["glm"]["online"] == 2 and pool.supply()["glm"]["why"] is None
 
 
 def test_the_admins_wake_runs_on_its_owners_account_without_a_pledge(tmp_path):

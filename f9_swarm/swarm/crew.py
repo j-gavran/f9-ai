@@ -426,10 +426,12 @@ class Crew:
         for offer in self.offers():
             model = self.config.models[offer.model]
             if isinstance(model, ClaudeModel):
-                where = f"Claude, ${model.input_usd:g} and ${model.output_usd:g} per million tokens in and out"
+                why = self.unusable(model)
+                where = f"Claude, ${model.input_usd:g} and ${model.output_usd:g} per million tokens in and out" + (
+                    f", unusable now: {why}" if why else "")  # fmt: skip
                 efforts = "low to max"
             elif isinstance(model, CernModel):
-                why = ready(self.config.cern, model)
+                why = self.unusable(model)
                 where = "CERN AI Gateway, free" + (f", unusable now: {why}" if why else "")
                 efforts = ", ".join(model.efforts)
             else:
@@ -505,6 +507,22 @@ class Crew:
             if task["model"] == model:
                 count += 1
         return count
+
+    def unusable(self, model: ClaudeModel | CernModel) -> str | None:
+        """Return why agents on Claude or CERN model `model` cannot work now, None when they can. On the swarm of every
+        user, its runners give the model, on their users' pledges, logins, keys and tunnels, so the pool says: not
+        this machine, the daemon's, which reaches CERN on no one's tunnel. On a swarm of your own, your accounts give
+        it: a Claude model always, a CERN one while this machine has your key and reaches the gateway.
+        """
+        supply = self.executor.supply()
+        if supply is None:
+            return ready(self.config.cern, model) if isinstance(model, CernModel) else None
+        found = supply.get(model.name) or {}
+        if found.get("online"):
+            return None
+        if not found.get("agents"):
+            return "nobody pledges it"
+        return str(found.get("why") or "no runner of those who pledge it runs now")
 
     def free(self, model: str, kind: str) -> bool:
         """Return whether a task of `kind` may start on `model` now: a Claude model, a CERN one with its key and the
@@ -1165,13 +1183,13 @@ class Crew:
 
     def room(self) -> list[str]:
         """Return where the crew has room for more agents that would work at once: the local models with
-        slots no agent fills, and the Claude models, and the CERN ones that can be used now, under their cap.
+        slots no agent fills, and the Claude and CERN models that can be used now, under their cap.
         """
         found = []
         counted: set[str] = set()
         for offer in self.offers():
             model = self.config.models[offer.model]
-            if isinstance(model, CernModel) and ready(self.config.cern, model) is not None:
+            if isinstance(model, ClaudeModel | CernModel) and self.unusable(model) is not None:
                 continue
             if isinstance(model, ClaudeModel | CernModel):
                 if offer.agents is None:
