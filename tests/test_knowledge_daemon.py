@@ -22,7 +22,8 @@ from f9_swarm.swarm.tools import SKILL_SPECS, SwarmTools, board_tools
 
 RESEARCH = Skill(
     "research", "Keep the knowledge base.", "Search it first.", tools=["arxiv_search", "knowledge_add",
-                                                                         "knowledge_summarize", "knowledge_remove"],
+                                                                         "knowledge_summarize", "knowledge_tag",
+                                                                         "knowledge_remove"],
 )  # fmt: skip
 
 
@@ -103,7 +104,7 @@ def test_agents_read_it_and_keep_it_only_with_a_skill_that_gives_them_the_tools(
     assert call(url, reader, "GET", "/api/knowledge/search", q="charm")[0] == 200  # every agent reads
     assert call(url, reader, "POST", "/api/knowledge/prefetch", {"arxiv": ["2401.00001"]})[0] == 403
     status, error = call(url, reader, "POST", "/api/knowledge/documents", {"source": "2401.00001"})
-    assert status == 403 and error["error"] == "worker-1 has no skill that gives knowledge_add, such as research."
+    assert status == 403 and error["error"] == "worker-1 has no skill that gives knowledge_add."
     status, found = call(url, keeper, "POST", "/api/knowledge/documents", {"source": "2401.00001"})
     assert status == 200 and (found["added_by"], found["added_in"], found["user"]) == (researcher, forum, ME)
     summary = {"summary": "Charm is measured.", "conclusions": "- 1.2 times the SM.", "topics": ["charm"]}
@@ -364,12 +365,32 @@ def test_the_researcher_and_the_librarian_keep_the_knowledge_base_with_its_topic
     status, found = call(url, token, "GET", "/api/knowledge/todo", topic="charm", most=5)
     assert status == 200 and [entry["id"] for entry in found["unsummarized"]] == ["arxiv-2401.00001"]
     config = load_config(Path(__file__).resolve().parents[1] / "config.yaml")
-    librarian = config.specialists["librarian"]
-    assert "cern-glm-5.3-flash" in librarian.models and "qwen3.8-27b" in librarian.models
-    assert not any(config.models[name].backend == "claude" for name in librarian.models)  # free of Claude cost
-    research = config.skills["research"]
-    assert {"researcher", "librarian"} <= set(research.agents)
-    assert {"knowledge_topics", "knowledge_todo", "knowledge_summarize"} <= set(research.tools)
+    research, sources, curate = (config.skills[name] for name in ("research", "find-sources", "curate-knowledge"))
+    assert "researcher" in research.agents and not research.tools  # research in the base, which every agent reads
+    assert "researcher" in sources.agents and {"arxiv_search", "knowledge_add", "knowledge_todo"} <= set(sources.tools)
+    assert "librarian" in curate.agents
+    assert {"knowledge_summarize", "knowledge_tag", "knowledge_add", "knowledge_list"} <= set(curate.tools)
+    for skill in config.skills.values():  # the researcher finds and adds, the librarian summarizes and files
+        assert not ("researcher" in skill.agents and {"knowledge_summarize", "knowledge_tag"} & set(skill.tools))
+    reader = SimpleNamespace(get=lambda path, **params: call(url, token, "GET", path, **params)[1])
+    listing = SwarmTools(None, "none", ToolsConfig(), reader, {"kind": "work", "skill_tools": ["knowledge_list"]})
+    assert listing.call("knowledge_list", '{"topic": "charm"}') == (
+        "Page 1 of 1, of 1 documents of topic charm:\n  arxiv-2401.00001 (2024, arxiv) Charm at the LHC [charm]: no "
+        "summary yet"
+    )
+    posted = []
+    keeper = SimpleNamespace(post=lambda path, data: posted.append((path, data)) or {"topics": ["charm", "lhc", "top"]})
+    tagging = SwarmTools(None, "none", ToolsConfig(), keeper, {"kind": "work", "skill_tools": ["knowledge_tag"]})
+    too_few = '{"document": "arxiv-2401.00001", "topics": ["top"], "replace": true}'
+    assert tagging.call("knowledge_tag", too_few) == (
+        "Error: With replace, give at least 3 topics: those it keeps and the new ones."
+    )
+    assert posted == []  # a replace that would leave a document almost without topics never reaches the base
+    three = '{"document": "arxiv-2401.00001", "topics": ["charm", "lhc", "top"], "replace": true}'
+    assert tagging.call("knowledge_tag", three) == "arxiv-2401.00001 has topics charm, lhc, top."
+    assert posted == [
+        ("/api/knowledge/documents/arxiv-2401.00001/topics", {"topics": ["charm", "lhc", "top"], "replace": True})
+    ]
     answers = {
         "/api/knowledge/topics": [{"topic": "charm", "documents": 2}, {"topic": "jets", "documents": 1}],
         "/api/knowledge/todo": {

@@ -139,8 +139,10 @@ SKILL_TOOLS = (
     "arxiv_search",
     "knowledge_add",
     "knowledge_summarize",
+    "knowledge_tag",
     "knowledge_remove",
     "knowledge_topics",
+    "knowledge_list",
     "knowledge_todo",
 )
 

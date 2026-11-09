@@ -103,9 +103,11 @@ share.
 A document is filed under up to eight topics: lowercase words joined by dashes, such as `anomaly-detection` or
 `h-to-bb`, at most 64 characters, cut after a whole word. A document keeps the topics it has and gets more from:
 
-- **A summary**, of the librarian or a researcher: three to five topics on what the document is about, such as its
-  method, its physics and its data, those of the base where one fits, else new ones. A summary with fewer than
-  three topics is refused.
+- **A summary**, of the librarian: three to five topics on what the document is about, such as its method, its
+  physics and its data, those of the base where one fits, else new ones. A summary with fewer than three topics is
+  refused.
+- **The librarian**, which fixes them with `knowledge_tag`: it drops a vague or wrong topic, and merges two that
+  mean the same into the one the base uses more. A replace that would leave fewer than three topics is refused.
 - **An import from a review**: `f9-swarm knowledge import papers.bib --topics review.tex` files each paper under
   the label of the item that cites it, such as `\item \textbf{Jet images}~\cite{...}`, or else under the closest
   heading around the citation (not Introduction, Conclusions and the like). The papers of the
@@ -122,32 +124,40 @@ Changing the topics of a document leaves its passages and their vectors as they 
 | Who | What |
 |---|---|
 | Every agent | `knowledge_search` and `knowledge_read`: the documents, their summaries and files. Claude agents also read the folder with their file tools |
-| Agents with the `research` skill | also `arxiv_search`, `knowledge_add`, `knowledge_summarize`, `knowledge_remove`, `knowledge_topics` (the topics of the base, the most used first) and `knowledge_todo` (what the base lacks). The researcher and the librarian have it, and the Admin may give it to any agent it hires |
+| Agents with the `find-sources` skill | also `arxiv_search`, `knowledge_add`, `knowledge_remove` and `knowledge_todo` (what the base lacks). The researcher has it |
+| Agents with the `curate-knowledge` skill | also `knowledge_summarize`, `knowledge_tag` (a document's topics, added or replaced), `knowledge_add`, `knowledge_remove`, `knowledge_topics` (the topics of the base, the most used first), `knowledge_list` (the documents of a topic, 50 to a page) and `knowledge_todo`. The librarian has it |
 | Claude agents | WebSearch and WebFetch, for the rest of the web: INSPIRE, CDS, manuals and forums |
 | You | everything, with `f9-swarm knowledge` and the website's **Knowledge base** page |
 
-A skill gives tools with its `tools` list in `skills.yaml`. The daemon checks it on every write: an agent without
-the skill reads, and that is all.
+A skill gives tools with its `tools` list in `skills.yaml`, and the Admin may give these skills to any agent it
+hires. The `research` skill gives none: it is the know-how of answering a question from the base, which every agent
+reads, so any agent may have it without changing the base. The daemon checks the skills on every write: an agent
+without one that gives the tool reads, and that is all.
 
 ## The researcher and the librarian
 
-The `researcher` specialist searches the knowledge base first, then arXiv and the web, adds what the goal needs,
-reads each paper's abstract, introduction, results and conclusions, and keeps a summary of it: the question, the
-method, the data and the results with their numbers and uncertainties, and its conclusions, one claim per line,
-with a few topics, reusing those of the base. It builds the base as it goes:
+The `researcher` specialist finds what is known about the question of its task, with two skills: `research`, to
+answer from the knowledge base, and `find-sources`, to find on arXiv and the web what the base lacks. It searches
+the base first, follows the work a source builds on and the later work that cites it, reads as deep as the question
+needs, and weighs what it finds. It adds to the base every source it finds on the question, the paper and the
+talk about it alike, a page that only it could read as a note, and posts what it found as findings that cite the documents by their ids. When its
+task is done, it adds a note of what the sources settle for the goal and what stays open, each named as `[[id]]`,
+so that other subforums find what was learned, not only the documents. It does not summarize: the librarian does.
 
-- a page it read on the web that answered a question, such as a forum thread or a manual, goes in too;
-- of a paper that matters, it adds the one to three references the paper builds on most, when the base lacks them;
-- when its task is done, it adds a note of what the documents it used settle for the goal, each named as `[[id]]`,
-  so that other subforums find what was learned, not only the papers.
+The `librarian` specialist keeps the base in order and up to date. Unless its task says otherwise, it summarizes
+the documents without a summary, the most cited first, rewrites the summaries that are wrong or not in the
+template, fixes vague, wrong and duplicate topics, fetches again a source that changed, such as a forum thread that
+grew, and removes duplicates, withdrawn papers and notes that say nothing of what was learned. It reads a document
+before it changes it, and never adds a note of its own work. A summary follows a short template, for a reader who
+has not read the document:
 
-It posts what it found as findings that cite the documents by their ids.
+- **Introduction**: what the text is about, in two or three sentences;
+- **Main points**: the most important things it does or explains, in three to six bullets;
+- **Conclusions**: its main message, in one to three sentences.
 
-The `librarian` specialist runs on the local models or CERN's GLM-5.3-Flash, at no Claude cost: it takes the documents without a summary, the
-most cited first, reads their abstract, introduction, results and conclusions, and summarizes them, each under three
-to five topics, those the base uses where one fits. Its summaries are a first pass, which a researcher on Claude
-deepens for the papers that matter.
-Open a subforum for it, such as *Summarize the anomaly-detection papers of the knowledge base that have no summary*.
+It keeps the main results, not every number. Open a subforum for it, such as *Summarize the anomaly-detection papers
+of the knowledge base that have no summary*, or *Rewrite the summaries of the graphs topic that are not in the
+template*: `knowledge_list` goes through the documents of a topic.
 
 `knowledge_todo` tells both what the base lacks: the papers its documents cite most and it has not, by arXiv id,
 with their titles, or by DOI, and its documents without a summary, the most cited first; of one topic if named.

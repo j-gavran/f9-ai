@@ -544,7 +544,7 @@ class Swarm:
 
         def allow(tool: str) -> None:
             if tools is not None and tool not in tools:
-                raise Forbidden(f"{who} has no skill that gives {tool}, such as research.")
+                raise Forbidden(f"{who} has no skill that gives {tool}.")
 
         base = self.knowledge
         if method == "GET":
@@ -589,7 +589,7 @@ class Swarm:
                     topics=listed(data.get("topics")),
                 )  # fmt: skip
             if len(parts) == 3 and parts[0] == "documents" and parts[2] == "topics":
-                allow("knowledge_add")
+                allow("knowledge_tag")
                 topics = listed(data.get("topics"))
                 return {"topics": base.tag(parts[1], topics, who, forum, replace=bool(data.get("replace")))}
             if len(parts) == 3 and parts[0] == "documents" and parts[2] == "remove":
