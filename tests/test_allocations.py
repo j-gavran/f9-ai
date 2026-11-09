@@ -101,7 +101,10 @@ def test_a_weight_gives_a_user_or_a_subforum_more_of_a_model_when_others_wait(po
 
 
 def test_a_pc_taken_out_of_a_model_takes_no_new_agent_of_it(pool, config_file, tmp_path, monkeypatch):
-    assert pool.supply()["m"]["hosts"] == ["a", "b"]
+    assert pool.supply()["m"]["hosts"] == ["a", "b"] and pool.supply()["m"]["free"] == 2
+    run(pool, "x", "bob", "t9")
+    assert (pool.supply()["m"]["running"], pool.supply()["m"]["free"]) == (1, 1)  # of every subforum's agents
+    pool.processes["x/t9"].code = 0
     pool.allocate(Allocations(out={"a": ["m"]}))
     assert pool.supply()["m"]["hosts"] == ["b"] and pool.supply()["small"]["hosts"] == ["b"]
     assert PoolExecutor(pool, "x", ME, pool.board).taken_out() == {"a": ["m"]}

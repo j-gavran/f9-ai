@@ -24,18 +24,47 @@ const CrewEditor = (() => {
     if (name === "all") return "every model of the swarm: those of the GPU pcs, and every Claude and CERN model, as far as the users pledge them";
     const found = options.supply[name];
     if (!found) return "";
+    const free = found.free === undefined ? "" : `, ${found.free} free`;  // of every subforum's agents on it
     if (found.backend === "local") {
       const where = `${found.agents} at once on ${found.hosts.length} pc${found.hosts.length === 1 ? "" : "s"}, pledged by ${found.users.join(", ")}`;
-      return found.online ? where : `${where}; no runner reaches them now`;
+      return found.online ? `${where}; ${found.running ?? 0} running now${free}` : `${where}; no runner reaches them now`;
     }
     if (!found.agents) return "nobody pledges it yet: agents on it wait for a pledge";
-    return `${found.agents} at once pledged by ${found.users.join(", ")}; ${found.online} online now`;
+    return `${found.agents} at once pledged by ${found.users.join(", ")}; ${found.online} online now${free}`;
+  }
+
+  // What is free now of model `name`, for its option in a list: " (3 free)", or nothing on a swarm of your own.
+  function freeOf(options, name) {
+    const found = (options.supply || {})[name];
+    return found && found.free !== undefined ? ` (${found.free} free)` : "";
+  }
+
+  // What is free now of each model, of every subforum's agents on it, so that a crew is picked where there is room;
+  // nothing on a swarm of your own.
+  function freeLine(options) {
+    const models = Object.entries(options.supply || {}).filter(([, found]) => found.free !== undefined);
+    if (!models.length) return "";
+    const free = models.filter(([, found]) => found.free > 0)
+      .map(([name, found]) => `${h(name)} ${found.free} of ${found.backend === "local" ? found.agents : found.online}`);
+    return `<div class="hint">${free.length ? `Free now: ${free.join(" &middot; ")}.` : "Nothing is free now: new agents wait for room."}</div>`;
+  }
+
+  // The largest crew: a quota of every model the swarm has, as many agents as it has of each, for the Admin to hire
+  // within; the swarm shares them fairly with the subforums of other users that want them too. On a swarm of your
+  // own, every model.
+  function maxQuota(options) {
+    const entries = [];
+    for (const item of options.models) {
+      const found = (options.supply || {})[item.name];
+      if (found && found.agents > 0) entries.push({model: item.name, agents: found.agents});
+    }
+    return entries.length ? entries : [{model: "all"}];
   }
 
   function modelSelect(options, selected, allowed, local, disabled) {
     const groups = BACKENDS.map(([backend, title]) => {
       let items = options.models.filter((item) => item.backend === backend && (!allowed || allowed.includes(item.name)))
-        .map((item) => `<option value="${h(item.name)}"${item.name === selected ? " selected" : ""}>${h(item.name)}</option>`).join("");
+        .map((item) => `<option value="${h(item.name)}"${item.name === selected ? " selected" : ""}>${h(item.name)}${h(freeOf(options, item.name))}</option>`).join("");
       if (local && backend === "local") items = `<option value="local"${selected === "local" ? " selected" : ""}>local: every model of the GPU pcs</option>${items}`;
       return items ? `<optgroup label="${title}">${items}</optgroup>` : "";
     }).join("");
@@ -207,7 +236,9 @@ const CrewEditor = (() => {
         <div class="choices">
           <label class="choice"><input type="radio" name="crew-mode" value="explicit"${explicit ? " checked" : ""}${disabled}> Pick the agents one by one</label>
           <label class="choice"><input type="radio" name="crew-mode" value="quota"${explicit ? "" : " checked"}${disabled}> Give a quota for the Admin to hire within</label>
+          ${config.editable ? `<button type="button" data-max title="A quota of every model the swarm has, as many agents as it has of each: the swarm shares them fairly with the other users' subforums that want them too">MAX crew</button>` : ""}
         </div>
+        ${freeLine(options)}
         <div class="hint">${explicit ? "The hub hires these agents, and keeps the crew so until you change it."
           : "The Admin hires the agents the goal needs on these models, at most as many as you allow, and retires them as the work changes."}</div>
         <div class="rows">${head}${rows || '<div class="hint">None yet.</div>'}</div>
@@ -295,6 +326,11 @@ const CrewEditor = (() => {
         else state.models.push({model: firstModel()});
         changed();
         render();
+      } else if (target.dataset.max !== undefined) {  // every model the swarm has, for the Admin to hire within
+        state.mode = "quota";
+        state.models = maxQuota(options);
+        changed();
+        render();
       } else if (target.dataset.save !== undefined) {
         if (!state.admin.models.length) {  // the daemon refuses it too
           note = "Pick the Admin's model: every crew has an Admin.";
@@ -315,5 +351,5 @@ const CrewEditor = (() => {
     return {value};
   }
 
-  return {mount, supply, quotaOf, agentsOf};
+  return {mount, supply, quotaOf, agentsOf, maxQuota, freeLine};
 })();

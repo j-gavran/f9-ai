@@ -14,6 +14,7 @@ from f9_swarm.swarm import executor as executor_module
 from f9_swarm.swarm import lifecycle
 from f9_swarm.swarm import wake as wake_module
 from f9_swarm.swarm.admin import BRIEFING_CHARS, SPECS, WAKE, AdminTools, briefing, order_file, write_private
+from f9_swarm.swarm.board import BoardError
 from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.hub import Hub
 from f9_swarm.swarm.powers import Actor
@@ -364,3 +365,22 @@ def test_a_wake_that_cannot_start_says_why_once_and_the_round_goes_on(hub, monke
     assert failed == [f"The Admin cannot wake on claude now: {no_runner} Nor on a pledge: {no_runner}"]
     assert not hub.desk.awake and hub.desk._wake is None
     assert hub.desk.wakes_last_hour() == 0  # a wake that never started takes none of the wakes of an hour
+
+
+def test_its_owner_or_a_master_wakes_the_admin_now_whatever_waits_but_not_past_its_cap(hub):
+    hub.desk.ask_wake("jang")
+    assert hub.board.get("wake_asked") == "jang"
+    hub.desk.tick()  # at once: no item waits long enough, and no briefing is asked for first
+    assert hub.desk.awake and hub.board.get("wake_asked") == "" and hub.board.get("brief_task") == ""
+    wakes = [event["reason"] for event in hub.board.events("swarm") if event["kind"] == "wake"]
+    assert wakes[0].startswith("The Admin wakes on claude for ") and wakes[0].endswith(", as jang asked.")
+    with pytest.raises(BoardError, match="awake now"):
+        hub.desk.ask_wake("jang")
+    hub.desk.join(10)
+    hub.board.set("budget_usd", str(hub.board.spend()["usd"]))  # at its cap
+    with pytest.raises(BoardError, match="cap of dollars"):
+        hub.desk.ask_wake("jang")
+    hub.board.set("budget_usd", "0")
+    hub.board.set("admin_mode", "manual")
+    with pytest.raises(BoardError, match="no Admin of its own"):
+        hub.desk.ask_wake("jang")

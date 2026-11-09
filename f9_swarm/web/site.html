@@ -800,6 +800,7 @@ async function refresh(force) {
     const crewButton = document.getElementById("crew-button");
     crewButton.textContent = owner ? "+ Crew" : "Crew";
     crewButton.classList.toggle("quiet", !owner);
+    document.getElementById("wake-button").hidden = !owner;  // its owner wakes the Admin now
     const goal = state.goal ? plain(state.goal.title) : "";
     const paused = state.paused_by ? `paused by the swarm's master ${state.paused_by}` : "";  // and why
     document.getElementById("forum-goal").textContent = [state.owner ? `${state.owner}'s` : "", goal, paused].filter(Boolean).join(" · ");
@@ -847,7 +848,9 @@ document.getElementById("logo").src = `/logo.png?token=${encodeURIComponent(toke
 document.getElementById("subbar").innerHTML = `<div class="bar">
   <div class="forum-head"><a class="forum-name" id="forum-name" href="#/"></a><span class="pill" id="status">...</span>
     <span class="pill" id="round" title="The rounds of votes on the board, which the Admin or the deputy calls">Round: 0</span>
-    <a class="button quiet" id="crew-button" href="#/crew">Crew</a><span class="meta forum-goal" id="forum-goal"></span></div>
+    <a class="button quiet" id="crew-button" href="#/crew">Crew</a>
+    <button class="button quiet" id="wake-button" type="button" hidden title="The Admin wakes at the next round, whatever waits for it">Wake the Admin now</button>
+    <span class="meta forum-goal" id="forum-goal"></span></div>
   <nav id="tabs"><a href="#/">Board</a><a href="#/forums">Areas</a><a href="#/tasks">Tasks</a><a href="#/graph">Graph</a><a href="#/agents">Agents</a><a href="#/leaders">Leaderboard</a>${BASE ? "" : '<a href="#/compute">Compute</a>'}<a href="#/costs">Costs</a></nav>
   <form class="search" id="search"><input id="query" type="search" placeholder="Search this subforum"></form></div>`;
 if (BASE) {
@@ -861,6 +864,17 @@ if (BASE) {
 } else {
   for (const id of ["nav", "user", "new"]) document.getElementById(id).remove();
 }
+document.getElementById("wake-button").addEventListener("click", async (event) => {
+  const button = event.target;
+  button.disabled = true;
+  try {
+    await send("/api/wake", {});
+    button.textContent = "The Admin wakes now";
+  } catch (error) {
+    alert(error.message);
+  }
+  setTimeout(() => { button.disabled = false; button.textContent = "Wake the Admin now"; }, 5000);
+});
 document.getElementById("search").addEventListener("submit", (event) => {
   event.preventDefault();
   const query = document.getElementById("query").value.trim();

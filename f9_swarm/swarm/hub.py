@@ -1912,6 +1912,11 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
             return hub.state()
         if parts == ["round"]:
             return hub.voting_round(actor)
+        if parts == ["wake"]:  # its owner wakes the Admin now, from its page
+            if actor.rank not in ("user", "admin"):
+                raise Forbidden("Only the owner of the subforum wakes its Admin.")
+            hub.desk.ask_wake(actor.name)
+            return {"asked": True}
         if parts == ["stop"]:
             hub.powers.check(actor, "stop")
             hub.board.log("stop", actor.name, "swarm", str(data.get("reason") or "stopped by the Admin"))
