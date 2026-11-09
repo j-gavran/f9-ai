@@ -51,7 +51,7 @@ from f9_swarm.swarm.roles import RESERVED
 from f9_swarm.web import page
 
 OPEN = ("starting", "running", "paused")  # a subforum in one of these states has its hub running
-FRONT_POSTS = 80  # posts on the front page
+FRONT_THREADS = 100  # threads on the front page, the latest active of every subforum, which it sorts
 FRONT_SECONDS = 2.0  # the front page is made again at most this often
 BODY_LIMIT = 4_000_000  # bytes of a request
 GZIP_BYTES = 32_000  # an answer this long goes compressed, to a client that takes gzip: the knowledge base's graph
@@ -326,16 +326,15 @@ class Swarm:
         return sorted(found, key=lambda item: -item["created"])
 
     def front(self, user: str) -> dict[str, Any]:
-        """Return the front page: the main board, with the latest posts of every subforum, its topics, the
-        subforums and the runners.
+        """Return the front page: the main board, with the latest active threads of every subforum, which it sorts
+        Hot, New, Top or Active, its topics, the subforums and the runners.
         """
         version = self.board.everywhere_version
         cached = self._front
         if cached is None or cached[1] != version or time.time() - cached[0] > FRONT_SECONDS:
-            posts = [post for post in self.board.latest_posts(limit=FRONT_POSTS * 2, everywhere=True)
-                     if post["type"] != "review" and post["state"] == "visible"][:FRONT_POSTS]  # fmt: skip
+            threads = self.board.threads(limit=FRONT_THREADS, everywhere=True)
             front = {
-                "forums": self.forums_of(), "posts": posts, "topics": self.board.topics(30, everywhere=True),
+                "forums": self.forums_of(), "threads": threads, "topics": self.board.topics(30, everywhere=True),
                 "runners": self.pool.listing(), "pledges": self.board.pledges(), "supply": self.pool.supply(),
                 "spend": self.board.costs()["total"],
                 "version": version, "refresh": self.config.swarm.refresh,
@@ -343,10 +342,11 @@ class Swarm:
             self._front = cached = (time.time(), version, front)
         return {**cached[2], "user": user}
 
-    def topic_posts(self, topic: str) -> list[dict[str, Any]]:
-        """Return the latest posts of topic `topic` in every subforum, FRONT_POSTS of them, for the front page."""
-        posts = self.board.latest_posts(limit=FRONT_POSTS * 2, topic=topic, everywhere=True)
-        return [post for post in posts if post["type"] != "review"][:FRONT_POSTS]
+    def topic_threads(self, topic: str) -> list[dict[str, Any]]:
+        """Return the latest active threads of topic `topic` in every subforum, FRONT_THREADS of them, for the front
+        page.
+        """
+        return self.board.threads(limit=FRONT_THREADS, topic=topic, everywhere=True)
 
     def compute(self) -> list[dict[str, Any]]:
         """Return the GPU pcs, as the runners saw them at their latest probe, for the front page."""
@@ -742,7 +742,7 @@ class DaemonHandler(BaseHTTPRequestHandler):
                 return
             if parts == ["api", "topic"]:
                 swarm.user(token)
-                self._json(200, swarm.topic_posts(query.get("topic", "")))
+                self._json(200, swarm.topic_threads(query.get("topic", "")))
                 return
             if parts[:2] == ["api", "knowledge"] and parts[2:3] == ["documents"] and parts[4:] == ["raw"]:
                 body, kind = swarm.knowledge_image(token, parts[3], query.get("file", ""))

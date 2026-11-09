@@ -6,12 +6,12 @@ WEB = Path(__file__).resolve().parent
 
 
 def page(name: str, **values: str) -> str:
-    """Return page `name` of the website, with the shared styles, top bar and scripts, the crew editor and the
-    sortable tables, and `values` in place of their {{key}}.
+    """Return page `name` of the website, with the shared styles, top bar and scripts, the crew editor, the
+    sortable tables and the sorts of the threads, and `values` in place of their {{key}}.
     """
     html = (WEB / name).read_text().replace("{{style}}", (WEB / "site.css").read_text())
     html = html.replace("{{header}}", (WEB / "header.html").read_text())
-    scripts = "".join((WEB / name).read_text() for name in ("crew.js", "tables.js"))
+    scripts = "".join((WEB / name).read_text() for name in ("crew.js", "tables.js", "sorts.js"))
     html = html.replace("{{scripts}}", scripts)
     for key, value in values.items():
         html = html.replace("{{" + key + "}}", value)

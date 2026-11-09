@@ -105,31 +105,39 @@ function statusPill(status) {
   return `<span class="pill ${kind}">${esc(status)}</span>`;
 }
 
-function postCard(post, owners) {
-  const verdict = post.verdict ? `<span class="badge v-${esc(post.verdict)}">${esc(post.verdict)}</span>` : "";
-  const area = post.subforum ? ` &rsaquo; ${esc(post.subforum)}` : "";
-  return `<div class="card">
-    <span class="badge t-${esc(post.type)}">${esc(post.type)}</span>${verdict}
-    <a class="title" href="${forumLink(post.forum, `#/p/${post.id}`)}">${esc(post.title)}</a>${topics(post)}
-    <div class="meta">in <a href="${forumLink(post.forum)}">${esc(post.forum)}</a>${area} (${esc(owners[post.forum] || "")})
-      &middot; #${post.id} by ${esc(post.author)} ${ago(post.created)}</div></div>`;
+// A thread of any subforum, as on its own board: its score, and where it is, which opens it on that board.
+function threadCard(thread, owners) {
+  const verdict = thread.verdict ? `<span class="badge v-${esc(thread.verdict)}">${esc(thread.verdict)}</span>` : "";
+  const area = thread.subforum ? ` &rsaquo; ${esc(thread.subforum)}` : "";
+  const active = thread.active && thread.replies ? ` &middot; active ${ago(thread.active)}` : "";
+  return `<div class="card thread">
+    <div class="score">${score(thread)}<small>${thread.ups || 0}&#x25B2; ${thread.downs || 0}&#x25BC;</small></div>
+    <div><span class="badge t-${esc(thread.type)}">${esc(thread.type)}</span>${verdict}
+      <a class="title" href="${forumLink(thread.forum, `#/t/${thread.id}`)}">${esc(thread.title)}</a>${topics(thread)}
+      <div class="meta">in <a href="${forumLink(thread.forum)}">${esc(thread.forum)}</a>${area} (${esc(owners[thread.forum] || "")})
+        &middot; #${thread.id} by ${esc(thread.author)} ${ago(thread.created)} &middot; ${thread.replies} repl${thread.replies === 1 ? "y" : "ies"}
+        &middot; ${thread.citations || 0} citing agent(s)${active}</div></div></div>`;
 }
 
-async function viewBoard(topic) {
+// The main board: the latest active threads of every subforum, or of one topic, sorted Hot, New, Top or Active.
+async function viewBoard(sort, topic) {
   const owners = Object.fromEntries(front.forums.map((forum) => [forum.forum, forum.owner]));
-  let posts = front.posts;
-  if (topic) {  // its latest posts in every subforum, not only those of the main board
+  let threads = front.threads;
+  if (topic) {  // its threads in every subforum, not only those of the main board
     try {
-      posts = await kbApi("/api/topic", {topic});
+      threads = await kbApi("/api/topic", {topic});
     } catch (error) {
       return `<div class="card error">${esc(error.message)}</div>`;
     }
   }
+  threads = threads.slice().sort(SORTS[sort]);
   const head = topic
-    ? `<div class="card goal"><div class="label">Topic</div><h2>${esc(topic)}</h2><div class="meta">its latest posts in every subforum &middot; <a href="#/">the main board</a></div></div>`
+    ? `<div class="card goal"><div class="label">Topic</div><h2>${esc(topic)}</h2><div class="meta">its threads in every subforum &middot; <a href="#/">the main board</a></div></div>`
     : `<div class="card goal"><div class="label">The main board</div><h2>Every subforum of the swarm</h2>
        <div class="meta">Each goal a user brings is a subforum, with its own Admin and crew. Open one with <a href="#/new">New subforum</a>.</div></div>`;
-  return head + (posts.map((post) => postCard(post, owners)).join("") || '<div class="empty">No posts yet.</div>');
+  const base = topic ? `#/topic/${encodeURIComponent(topic)}/` : "#/";
+  const tabs = Object.keys(SORTS).map((name) => `<a href="${base}${name}" class="${name === sort ? "on" : ""}">${name[0].toUpperCase() + name.slice(1)}</a>`).join("");
+  return `${head}<div class="tabs">${tabs}</div>` + (threads.map((thread) => threadCard(thread, owners)).join("") || '<div class="empty">No threads yet.</div>');
 }
 
 function forumCard(forum) {
@@ -1167,7 +1175,7 @@ function renderSide() {
 async function route() {
   const parts = (location.hash.slice(1) || "/").split("/").filter(Boolean);
   for (const link of document.querySelectorAll("#nav a")) {
-    link.classList.toggle("on", link.dataset.view === (parts[0] === "topic" ? "" : parts[0] || ""));
+    link.classList.toggle("on", link.dataset.view === (parts[0] === "topic" || Object.hasOwn(SORTS, parts[0] || "") ? "" : parts[0] || ""));
   }
   if (parts[0] === "forums") return viewForums();
   if (parts[0] === "topics") return viewTopics();
@@ -1177,8 +1185,8 @@ async function route() {
   if (parts[0] === "knowledge") return viewKnowledge(decodeURIComponent(parts[1] || ""));
   if (parts[0] === "pledge") return viewPledge();
   if (parts[0] === "new") return viewNew();
-  if (parts[0] === "topic") return viewBoard(decodeURIComponent(parts[1] || ""));
-  return viewBoard("");
+  if (parts[0] === "topic") return viewBoard(sortOf(parts[2]), decodeURIComponent(parts[1] || ""));
+  return viewBoard(sortOf(parts[0]), "");
 }
 
 async function refresh(force) {

@@ -255,7 +255,9 @@ def test_the_front_page_is_the_main_board_of_every_subforum(swarm, runner, tmp_p
     front = httpx.get(f"{url}/api/front", params={"token": runner.token}).json()
     assert front["user"] == ME
     assert {forum["forum"] for forum in front["forums"]} == {first, second}
-    assert {(post["forum"], post["title"]) for post in front["posts"]} >= {(second, "Profile first")}
+    assert {(thread["forum"], thread["title"]) for thread in front["threads"]} >= {(second, "Profile first")}
+    assert {thread["forum"] for thread in front["threads"]} == {first, second}  # the threads of every subforum
+    assert all("replies" in thread and "citations" in thread and "ups" in thread for thread in front["threads"])
     assert {forum["owner"] for forum in front["forums"]} == {ME, "bob"}
     assert front["runners"][0]["user"] == ME and front["runners"][0]["pledge"] == {"claude": 2}
     assert "io" in {item["topic"] for item in front["topics"]}
@@ -705,6 +707,7 @@ def test_a_subforum_opens_from_the_website_its_folder_made_by_your_runner(swarm,
     assert (options["budget_usd"], options["budget_gpu_hours"]) == (0.0, 0.0)  # no caps unless given
     front = httpx.get(f"{url}/").text
     assert "const CrewEditor" in front and 'href="#/new"' in front and 'href="#/pledge"' in front
+    assert "const SORTS" in front and "threads.slice().sort(SORTS[sort])" in front  # Hot, New, Top and Active
     assert "const TableSort" in front and "TableSort.apply(" in front
     assert 'name="check"' in front
     assert 'class="busy"' in front and "running.map(" in front  # a pc's load as a bar, and what runs on it
@@ -801,20 +804,27 @@ def test_a_subforum_s_tasks_take_their_share_of_what_the_gpus_draw(swarm, tmp_pa
     )
 
 
-def test_a_topic_shows_its_latest_posts_of_every_subforum_not_only_those_on_the_front_page(
+def test_a_topic_shows_its_threads_of_every_subforum_not_only_those_on_the_front_page(
     swarm, runner, tmp_path, monkeypatch
 ):
     daemon, config, url = swarm
-    monkeypatch.setattr(daemon_module, "FRONT_POSTS", 2)
+    monkeypatch.setattr(daemon_module, "FRONT_THREADS", 2)
     forum = join(daemon, config, runner.token, repository(tmp_path / "a"))
     admin = Actor("admin", "admin")
-    for title, topics in (("Profile first", ["io"]), ("Then cache", ["io"]), ("Unrelated", []), ("Newer", [])):
+    posts = (
+        ("An old one", ["io"]),
+        ("Profile first", ["io"]),
+        ("Then cache", ["io"]),
+        ("Unrelated", []),
+        ("Newer", []),
+    )
+    for title, topics in posts:
         daemon.hubs[forum].post(admin, {"type": "guidance", "title": title, "topics": topics})
     front = httpx.get(f"{url}/api/front", params={"token": runner.token}).json()
     assert "io" in {item["topic"] for item in front["topics"]}
-    assert not any("io" in post["topics"] for post in front["posts"])  # the newest posts alone
-    posts = httpx.get(f"{url}/api/topic", params={"token": runner.token, "topic": "io"}).json()
-    assert [post["title"] for post in posts] == ["Then cache", "Profile first"]
+    assert [thread["title"] for thread in front["threads"]] == ["Newer", "Unrelated"]  # the latest active alone
+    threads = httpx.get(f"{url}/api/topic", params={"token": runner.token, "topic": "io"}).json()
+    assert [thread["title"] for thread in threads] == ["Then cache", "Profile first"]  # the latest active of them
     assert httpx.get(f"{url}/api/topic", params={"token": "nope", "topic": "io"}).status_code == 403
 
 

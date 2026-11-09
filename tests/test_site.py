@@ -1,12 +1,14 @@
 import json
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
 
 SITE = Path(__file__).resolve().parents[1] / "f9_swarm" / "web" / "site.html"
 FRONT = SITE.with_name("front.html")
+SORTS = SITE.with_name("sorts.js")
 
 # What the board makes of texts in Markdown: every text is escaped, and links go only to the web or the board.
 CASES = [
@@ -81,6 +83,35 @@ def test_a_post_links_what_it_cites_of_another_subforum_on_that_board():
     page = SITE.read_text()
     shown = page[page.index("function renderPost(") :]
     assert "(post.elsewhere || []).map((ref) => ref.replace(ELSEWHERE," in shown[: shown.index("const extra")]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_the_boards_sort_threads_hot_new_top_and_active(tmp_path):
+    now = time.time()
+    threads = [
+        {"id": 1, "created": now - 48 * 3600, "active": now - 60, "ups": 1, "citations": 5},  # old, the top, active now
+        {"id": 2, "created": now - 600, "ups": 3, "challenges": 3},  # the newest: its challenges undo its votes
+        {"id": 3, "created": now - 5 * 3600, "active": now - 3600, "downs": 1, "endorsements": 6},  # the hot
+    ]
+    script = tmp_path / "sorts.js"
+    script.write_text(
+        f"{SORTS.read_text()}\nconst threads = {json.dumps(threads)};\n"
+        "const order = (name) => threads.slice().sort(SORTS[name]).map((thread) => thread.id);\n"
+        "process.stdout.write(JSON.stringify({hot: order('hot'), new: order('new'), top: order('top'), "
+        "active: order('active'), named: ['top', '', undefined, 'constructor', 'active'].map(sortOf)}));\n"
+    )
+    done = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60)
+    assert json.loads(done.stdout) == {
+        "hot": [3, 2, 1],  # the score, fading with the hours since the thread began
+        "new": [2, 3, 1],
+        "top": [1, 3, 2],
+        "active": [1, 2, 3],
+        "named": ["top", "hot", "hot", "hot", "active"],
+    }
+    for page in (SITE.read_text(), FRONT.read_text()):  # both boards sort with them, as the address names
+        assert "SORTS[sort]" in page and "const SORTS" not in page
+    assert 'return viewBoard(sortOf(parts[0]), "");' in FRONT.read_text()  # #/top, and #/ for Hot
+    assert 'return viewBoard(sortOf(parts[2]), decodeURIComponent(parts[1] || ""));' in FRONT.read_text()  # a topic
 
 
 def test_the_board_has_a_page_of_its_areas():

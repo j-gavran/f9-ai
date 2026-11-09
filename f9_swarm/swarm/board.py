@@ -800,8 +800,10 @@ class Board:
     def threads(
         self, subforum: str | None = None, limit: int = 100, topic: str | None = None, everywhere: bool = False
     ) -> list[dict[str, Any]]:
-        """Return the visible threads, of one area `subforum` or topic if given, with their replies, endorsements,
-        challenges and citations counted: of this subforum, or of every one if `everywhere`.
+        """Return the visible threads, the pinned first and then the latest active, of one area `subforum` or topic
+        if given, with their replies, endorsements, challenges and citations counted: of this subforum, or the latest
+        active of every one if `everywhere`, where a pin is its subforum's. Only the `limit` threads returned are
+        counted, and their citations in one pass.
         """
         where = "p.id = p.thread AND p.state = 'visible'"
         args: list[Any] = []
@@ -814,21 +816,30 @@ class Board:
         if topic:
             where += f" AND {HAS_TOPIC}"
             args.append(topic)
+        pinned = "" if everywhere else "p.pinned DESC, "
         query = f"""
-            SELECT p.*,
+            WITH picked AS (
+              SELECT p.key, (SELECT MAX(r.created) FROM posts r WHERE r.forum = p.forum AND r.thread = p.id
+                 AND r.state = 'visible') AS active
+              FROM posts p WHERE {where} ORDER BY {pinned}active DESC LIMIT ?
+            ), cited AS (
+              SELECT root.key AS root, COUNT(DISTINCT c.author) AS citations
+              FROM posts c, json_each(c.refs) j JOIN posts t ON t.key = j.value
+                JOIN posts root ON root.forum = t.forum AND root.id = t.thread JOIN picked ON picked.key = root.key
+              WHERE c.author != root.author GROUP BY root.key
+            )
+            SELECT p.*, picked.active,
               (SELECT COUNT(*) FROM posts r WHERE r.forum = p.forum AND r.thread = p.id AND r.id != p.id
                  AND r.state = 'visible') AS replies,
-              (SELECT MAX(r.created) FROM posts r WHERE r.forum = p.forum AND r.thread = p.id AND r.state = 'visible')
-                 AS active,
               (SELECT COUNT(*) FROM posts r WHERE r.forum = p.forum AND r.thread = p.id AND r.review = 'endorse')
                  AS endorsements,
               (SELECT COUNT(*) FROM posts r WHERE r.forum = p.forum AND r.thread = p.id AND r.review = 'challenge')
                  AS challenges,
-              (SELECT COUNT(DISTINCT c.author) FROM posts c, json_each(c.refs) j WHERE j.value IN
-                 (SELECT key FROM posts WHERE forum = p.forum AND thread = p.id) AND c.author != p.author) AS citations,
+              COALESCE(cited.citations, 0) AS citations,
               {VOTES}
-            FROM posts p WHERE {where} ORDER BY p.pinned DESC, active DESC LIMIT ?
-        """  # noqa: S608  where is built from fixed text
+            FROM picked JOIN posts p ON p.key = picked.key LEFT JOIN cited ON cited.root = p.key
+            ORDER BY {pinned}picked.active DESC
+        """  # noqa: S608  where and pinned are built from fixed text
         return self._posts(query, *args, limit)
 
     def search(

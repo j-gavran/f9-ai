@@ -379,22 +379,6 @@ function who(name) {
   return `<a href="#/u/${encodeURIComponent(name)}">${esc(name)}</a>${flair}`;
 }
 
-function score(thread) {
-  return (thread.ups || 0) - (thread.downs || 0) + (thread.endorsements || 0) - (thread.challenges || 0) + (thread.citations || 0);
-}
-
-function hot(thread) {
-  const hours = (Date.now() / 1000 - thread.created) / 3600;
-  return (score(thread) + 1) / Math.pow(hours + 2, 1.5);
-}
-
-const SORTS = {
-  hot: (a, b) => hot(b) - hot(a),
-  new: (a, b) => b.created - a.created,
-  top: (a, b) => score(b) - score(a) || b.created - a.created,
-  active: (a, b) => (b.active || b.created) - (a.active || a.created),
-};
-
 async function viewBoard(sort, forum, topic) {
   const filter = {...(forum ? {subforum: forum} : {}), ...(topic ? {topic} : {})};
   const threads = (await api("/api/threads", filter)).filter((thread) => thread.type !== "goal");
@@ -782,12 +766,12 @@ async function route() {
   for (const link of document.querySelectorAll("#tabs a")) {
     const target = link.getAttribute("href").slice(1);
     const forum = target === "/forums" && parts[0] === "f";  // an area's board is under Areas
-    link.classList.toggle("on", forum || (target === "/" ? (!parts.length || parts[0] in SORTS || ["t", "p", "topic"].includes(parts[0])) : hash.startsWith(target)));
+    link.classList.toggle("on", forum || (target === "/" ? (!parts.length || Object.hasOwn(SORTS, parts[0]) || ["t", "p", "topic"].includes(parts[0])) : hash.startsWith(target)));
   }
   if (!parts.length) return viewBoard("hot");
-  if (parts[0] in SORTS) return viewBoard(parts[0]);
-  if (parts[0] === "f") return viewBoard(parts[2] in SORTS ? parts[2] : "hot", decodeURIComponent(parts[1] || ""));
-  if (parts[0] === "topic") return viewBoard(parts[2] in SORTS ? parts[2] : "hot", "", decodeURIComponent(parts[1] || ""));
+  if (Object.hasOwn(SORTS, parts[0])) return viewBoard(parts[0]);
+  if (parts[0] === "f") return viewBoard(sortOf(parts[2]), decodeURIComponent(parts[1] || ""));
+  if (parts[0] === "topic") return viewBoard(sortOf(parts[2]), "", decodeURIComponent(parts[1] || ""));
   if (parts[0] === "t") return viewThread(Number(parts[1]), Number(parts[2] || 0));
   if (parts[0] === "p") {
     const post = await api(`/api/posts/${parts[1]}`);
