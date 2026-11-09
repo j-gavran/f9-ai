@@ -461,7 +461,7 @@ class Hub:
             **crew_options(self.config, self.crew.executor.supply()),
             "settings": json.loads(self.board.get("crew") or "null"),
             "admin_mode": self.desk.mode(),
-            "admin": {"models": admin.models, "effort": admin.effort} if admin is not None else None,
+            "admin": {"models": admin.models, "effort": admin.effort, "efforts": admin.efforts} if admin else None,
             "offers": offers,
             "agents": agents,
             "owner": self.board.get("owner"),

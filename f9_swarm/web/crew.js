@@ -138,20 +138,26 @@ const CrewEditor = (() => {
         const group = models.filter((item) => item.backend === backend);
         return group.length ? `<optgroup label="${h(label)}">${group.map((item) => `<option value="${h(item.name)}"${item.name === selected ? " selected" : ""}>${h(item.name)}${item.price ? ` ($${item.price[0]} in, $${item.price[1]} out)` : ""}</option>`).join("")}</optgroup>` : "";
       }).join("");
-    // The efforts every model of the Admin takes, so that one effort suits them all.
     const chosen = models.filter((item) => admin.models.includes(item.name));
-    const efforts = (chosen.length ? chosen : models.slice(0, 1)).map((item) => item.efforts || [])
-      .reduce((common, list) => common.filter((effort) => list.includes(effort)));
-    if (admin.effort && !efforts.includes(admin.effort)) admin.effort = null;  // one its models no longer all take
-    const options_ = efforts.map((effort) => `<option${admin.effort === effort ? " selected" : ""}>${h(effort)}</option>`).join("");
+    // The effort of each of its models, beside it: those the model takes, its own at first.
+    const effortOf = (name, field) => {
+      const found = models.find((item) => item.name === name);
+      if (!found || !(found.efforts || []).length) return `<select data-field="${field}" aria-label="Effort" disabled><option>no effort levels</option></select>`;
+      const picked = (admin.efforts || {})[name] || "";
+      return `<select data-field="${field}" aria-label="Effort"${disabled}><option value="">its default${found.effort ? `: ${h(found.effort)}` : ""}</option>`
+        + found.efforts.map((effort) => `<option${effort === picked ? " selected" : ""}>${h(effort)}</option>`).join("") + "</select>";
+    };
     return `<div class="section"><h3>Admin</h3>
       <div class="hint">Every crew has an Admin: it decides what its inbox needs${quota ? ", and hires the crew within the quota" : ""}.
         On Claude it is a fresh Claude session at each wake, on your Claude account, or on another's pledge when your runner has no Claude;
         on a CERN or local model, the agents' own loop. Prices are dollars per million tokens.</div>
       <div class="choices">
         <label class="inline">Model <select data-field="admin-model"${disabled}>${choices(routine, routine ? "" : "Pick its model")}</select></label>
+        ${routine ? `<label class="inline">at effort ${effortOf(routine, "admin-effort")}</label>` : ""}
+      </div>
+      <div class="choices">
         <label class="inline">For the high-stakes wakes <select data-field="admin-high"${disabled}>${choices(high, "the same model")}</select></label>
-        <label class="inline">Effort <select data-field="admin-effort"${disabled}><option value="">each model's own</option>${options_}</select></label>
+        ${high ? `<label class="inline">at effort ${effortOf(high, "admin-high-effort")}</label>` : ""}
       </div>${chosen.some((item) => item.backend !== "claude") ? '<div class="hint error">A Claude model is recommended for the Admin role.</div>' : ""}</div>`;
   }
 
@@ -191,10 +197,24 @@ const CrewEditor = (() => {
     const start = config.settings || options.suggested;
     const state = {
       mode: start.mode || "quota",
-      admin: {models: start.admin ? [...start.admin.models] : [], effort: start.admin ? start.admin.effort || null : null},
+      admin: {models: start.admin ? [...start.admin.models] : [], effort: start.admin ? start.admin.effort || null : null,
+        efforts: start.admin ? {...(start.admin.efforts || {})} : {}},
       agents: (start.agents || []).map((agent) => ({...agent})),
       models: (start.models || []).map((entry) => (typeof entry === "string" ? {model: entry} : {...entry})),
     };
+    // Each model of the Admin at its effort: the one picked for it, else the one of all of them when the model takes it,
+    // else its own. So a model picked anew starts at its own, and the efforts are kept for each model alone.
+    const settle = () => {
+      const efforts = {};
+      for (const name of state.admin.models) {
+        const found = options.models.find((item) => item.name === name);
+        const effort = state.admin.efforts[name] || state.admin.effort;
+        if (effort && found && (found.efforts || []).includes(effort)) efforts[name] = effort;
+      }
+      state.admin.efforts = efforts;
+      state.admin.effort = null;
+    };
+    settle();
     let note = "";
     const firstRole = () => ((options.roles.find((role) => (role.kinds || []).includes("work")) || options.roles[0] || {}).name || "");
     const firstModel = () => ((options.models[0] || {}).name || "");
@@ -216,7 +236,7 @@ const CrewEditor = (() => {
     }
 
     function value() {
-      const admin = state.admin.models.length ? {models: [...state.admin.models], effort: state.admin.effort} : null;  // as picked
+      const admin = state.admin.models.length ? {models: [...state.admin.models], efforts: {...state.admin.efforts}} : null;  // as picked
       if (state.mode === "explicit") {
         const agents = state.agents.map((agent) => ({role: agent.role, model: agent.model, effort: agent.effort || null, count: Number(agent.count) || 1}));
         return {mode: "explicit", admin, agents, models: []};
@@ -299,10 +319,14 @@ const CrewEditor = (() => {
         const routine = target.dataset.field === "admin-model" ? target.value : models[0] || "";
         const high = target.dataset.field === "admin-high" ? target.value : (models.length > 1 ? models[models.length - 1] : "");
         state.admin.models = [routine, high].filter((name, index, both) => name && both.indexOf(name) === index);
+        settle();  // a model picked anew at its own effort
         changed();
-        render();  // the efforts its models take together
-      } else if (target.dataset.field === "admin-effort") {
-        state.admin.effort = target.value || null;
+        render();  // the efforts its models take
+      } else if (target.dataset.field === "admin-effort" || target.dataset.field === "admin-high-effort") {
+        const models = state.admin.models;
+        const model = target.dataset.field === "admin-effort" ? models[0] : models[models.length - 1];
+        if (target.value) state.admin.efforts[model] = target.value;
+        else delete state.admin.efforts[model];
         changed();
       } else if (target.type !== "number") {
         update(target, false);

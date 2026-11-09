@@ -151,7 +151,7 @@ def test_the_crew_editor_offers_every_model_for_the_admin_and_saves_no_crew_with
     assert 'item.backend === "claude"' not in admin and "const models = [...options.models]" in admin
     assert '<select data-field="admin-model"' in admin and '<select data-field="admin-high"' in admin  # lists
     assert '<div class="hint error">A Claude model is recommended for the Admin role.</div>' in admin
-    assert "{models: [...state.admin.models], effort: state.admin.effort}" in editor  # in the order picked
+    assert "{models: [...state.admin.models], efforts: {...state.admin.efforts}}" in editor  # in the order picked
     assert "With none, you are the Admin" not in editor and "Every crew has an Admin" in admin
     save = editor[editor.index("} else if (target.dataset.save !== undefined) {") :]
     assert save.index("if (!state.admin.models.length) {") < save.index("await config.onSave(value());")
@@ -197,6 +197,48 @@ process.stdout.write(JSON.stringify(seen));
     assert json.loads(done.stdout) == [False, "true", True, True, True, False, True]  # a click inside keeps it open;
     # another on your name closes it
     assert ".menu[hidden], .menu a[hidden] { display: none; }" in SITE.with_name("site.css").read_text()
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_each_model_of_the_admin_has_its_effort_beside_it(tmp_path):
+    script = tmp_path / "crew.js"
+    script.write_text(
+        (SITE.parent / "crew.js").read_text()
+        + """
+const handlers = {};
+const root = {innerHTML: "", isConnected: true, addEventListener: (type, handler) => { handlers[type] = handler; }};
+const claude = ["low", "medium", "high", "xhigh", "max"];
+const options = {roles: [{name: "worker", kinds: ["work"]}], specialists: [], models: [
+  {name: "opus", backend: "claude", efforts: claude, effort: "medium", price: [4, 20]},
+  {name: "fable", backend: "claude", efforts: claude, effort: "high", price: [10, 50]},
+  {name: "glm", backend: "cern", efforts: ["none", "low", "high", "max"], effort: "high"},
+  {name: "gemma", backend: "local", efforts: [], effort: null}],
+  suggested: {mode: "quota", admin: {models: ["opus", "fable"], effort: "max"}, agents: [], models: [{model: "local"}]}};
+const editor = CrewEditor.mount(root, options, {settings: null, editable: true});
+const selects = (html, field) => (html.match(new RegExp(`<select data-field="${field}"[^]*?</select>`)) || [""])[0];
+const pick = (field, value) => handlers.change({target: {dataset: {field}, value, type: "select-one", name: ""}});
+const steps = [editor.value().admin];
+const first = [selects(root.innerHTML, "admin-effort"), selects(root.innerHTML, "admin-high-effort")];
+pick("admin-effort", "low"); pick("admin-high-effort", ""); steps.push(editor.value().admin);
+pick("admin-high", "glm"); steps.push(editor.value().admin);
+pick("admin-high-effort", "none"); steps.push(editor.value().admin);
+pick("admin-model", "gemma"); steps.push(editor.value().admin);
+process.stdout.write(JSON.stringify({steps, first, gemma: selects(root.innerHTML, "admin-effort")}));
+"""
+    )
+    done = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60)
+    found = json.loads(done.stdout)
+    assert found["steps"] == [
+        {"models": ["opus", "fable"], "efforts": {"opus": "max", "fable": "max"}},  # one effort of both, now each's
+        {"models": ["opus", "fable"], "efforts": {"opus": "low"}},  # fable at its own
+        {"models": ["opus", "glm"], "efforts": {"opus": "low"}},  # a model picked anew at its own
+        {"models": ["opus", "glm"], "efforts": {"opus": "low", "glm": "none"}},  # each from its own levels
+        {"models": ["gemma", "glm"], "efforts": {"glm": "none"}},
+    ]
+    routine, high = found["first"]
+    assert '<option value="">its default: medium</option>' in routine and "<option selected>max</option>" in routine
+    assert '<option value="">its default: high</option>' in high  # beside each model, its own default named
+    assert "disabled><option>no effort levels</option>" in found["gemma"]  # a model without effort levels
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")

@@ -136,6 +136,14 @@ async function api(path, data) {
 }
 
 // A link into a subforum's own board, which signs in with the same token.
+// The models of an Admin, each with its effort when one is set: of the model, else of every model.
+function adminText(admin) {
+  return admin.models.map((model) => {
+    const effort = (admin.efforts || {})[model] || admin.effort;
+    return `${esc(model)}${effort ? ` <span class="meta">at ${esc(effort)}</span>` : ""}`;
+  }).join(", then ");
+}
+
 function forumLink(forum, hash = "") {
   return `/f/${encodeURIComponent(forum)}/?token=${encodeURIComponent(token)}${hash}`;
 }
@@ -493,7 +501,7 @@ async function viewMaster() {
       <td>${usd(forum.usd)}${forum.budget_usd ? ` of ${usd(forum.budget_usd)}` : ""}</td>
       <td>${Number(forum.gpu_hours || 0).toFixed(2)}${forum.budget_gpu_hours ? ` of ${forum.budget_gpu_hours}` : ""}</td>
       <td>${forum.agents}</td>
-      <td>${forum.admin && forum.admin.models ? esc(forum.admin.models.join(", ")) + (forum.admin.effort ? ` <span class="meta">${esc(forum.admin.effort)}</span>` : "") : '<span class="meta">none</span>'}</td>
+      <td>${forum.admin && forum.admin.models ? adminText(forum.admin) : '<span class="meta">none</span>'}</td>
       <td class="acts">${acts}</td></tr>`;
   }).join("");
   const jobs = data.jobs.map((job) => `<tr><td><a href="${forumLink(job.forum)}">${esc(job.forum)}</a></td>
@@ -649,7 +657,7 @@ async function viewMasterCrew(forum) {
   });
   const rows = crew.agents.map((agent) => `<tr><td>${esc(agent.name)}</td><td>${esc(agent.role)}</td>
     <td>${esc(agent.model)}${agent.effort ? ` <span class="meta">${esc(agent.effort)}</span>` : ""}</td><td>${agent.task ? `task #${agent.task}` : "idle"}</td></tr>`).join("");
-  const admin = crew.settings && crew.settings.admin ? `Its Admin wakes on ${crew.settings.admin.models.map(esc).join(", then ")}${crew.settings.admin.effort ? ` at ${esc(crew.settings.admin.effort)} effort` : ""}.` : "It has no Admin yet.";
+  const admin = crew.settings && crew.settings.admin ? `Its Admin wakes on ${adminText(crew.settings.admin)}.` : "It has no Admin yet.";
   return `<div class="card goal"><div class="label">Swarm master</div><h2>The crew of <a href="${forumLink(forum, "#/crew")}">f/${esc(forum)}</a></h2>
       <div class="meta">${esc(crew.owner)}'s subforum. ${admin} A master changes its crew as its owner would. <a href="#/master">Back to the Swarm master page</a></div>
       <div class="form" style="margin-top:8px"><label>Why <input id="master-crew-reason" oninput="editing = true" placeholder="The masters' log keeps it, and the subforum hears it" style="width:100%"></label></div></div>

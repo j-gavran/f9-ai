@@ -67,16 +67,41 @@ class Role:
 
 @dataclass
 class DeskModels:
-    """The Claude models of the Admin, cheapest first, and their effort."""
+    """The models of the Admin, its first for the routine wakes and its last for the high-stakes ones, and their
+    efforts: of a model, the one `efforts` names for it, else `effort`, else the model's own.
+    """
 
     models: list[str]
     effort: str | None = None  # None: each model's own
+    efforts: dict[str, str] = field(default_factory=dict)  # of one model each, in the place of effort
 
     def __post_init__(self) -> None:
         if not isinstance(self.models, list) or not self.models:
             raise ValueError("models must be a non-empty list.")
         self.models = [str(model) for model in self.models]
         self.effort = None if self.effort is None else str(self.effort)
+        if not isinstance(self.efforts, dict):
+            raise ValueError("efforts maps models of the Admin to their efforts.")
+        self.efforts = {str(model): str(effort) for model, effort in self.efforts.items() if effort}
+        stray = sorted(set(self.efforts) - set(self.models))
+        if stray:
+            raise ValueError(f"efforts names {', '.join(stray)}, which the Admin does not wake on.")
+
+    def effort_of(self, model: str) -> str | None:
+        """Return the effort of a wake on `model`: its own, else the Admin's, else None for the model's own."""
+        return self.efforts.get(model) or self.effort
+
+
+def desk_text(admin: dict[str, Any] | None) -> str:
+    """Return the Admin of crew settings `admin` in words: its models, each at its effort when one is set."""
+    if not admin or not admin.get("models"):
+        return "nothing"
+    efforts = admin.get("efforts") or {}
+    words = []
+    for model in admin["models"]:
+        effort = efforts.get(model) or admin.get("effort")
+        words.append(f"{model} at effort {effort}" if effort else str(model))
+    return ", then ".join(words)
 
 
 @dataclass
