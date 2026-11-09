@@ -219,3 +219,41 @@ def test_the_costs_of_a_subforum_of_the_swarm_show_its_gpu_time_by_model():
     assert "<th>GPU-hours</th><th>kWh</th>" in page  # and its share of what the GPUs drew
     front = FRONT.read_text()
     assert "<th>GPU-hours</th><th>kWh</th>" in front and "${Number(row.kwh || 0).toFixed(2)}" in front
+
+
+def run_front(tmp_path: Path, code: str):
+    """Return what `code` prints as JSON, run in node after the knowledge base's part of the front page's script."""
+    page = FRONT.read_text()
+    helpers = page[page.index("const esc = ") : page.index("const BACKENDS")]
+    knowledge = page[page.index("const KB_KINDS = ") : page.index("function kbLoop() {")]
+    script = tmp_path / "front.js"
+    script.write_text(f"{helpers}\n{knowledge}\nprocess.stdout.write(JSON.stringify({code}));\n")
+    done = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60)
+    return json.loads(done.stdout)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_the_titles_of_the_knowledge_graph_show_where_they_fit_and_more_closer(tmp_path):
+    code = """(() => {
+      const drawn = [];
+      const ctx = {setTransform() {}, strokeText() {}, measureText: (text) => ({width: text.length * 6}),
+        fillText: (text) => drawn.push(text)};
+      const place = (count, k, focus) => {
+        drawn.length = 0;
+        KB.size = {w: 600, h: 400, ratio: 1};
+        KB.view = {x: -100, y: -150, k};
+        KB.nodes = Array.from({length: count}, (_, i) => ({id: `d${i}`, kind: "arxiv", title: `Paper ${i}`,
+          degree: count - i, x: (i % 9) * 4, y: Math.floor(i / 9) * 4}));
+        KB.byId = Object.fromEntries(KB.nodes.map((node) => [node.id, node]));
+        KB.order = KB.nodes.slice();
+        const chosen = focus === undefined ? null : KB.nodes[focus];
+        kbLabels(ctx, {card: "#fff", text: "#000", muted: "#888"}, chosen, new Set(), () => false);
+        return drawn.slice();
+      };
+      return {small: place(9, 1).length, crowded: place(90, 1).length, closer: place(90, 6).length,
+        focus: place(90, 1, 89).includes("Paper 89")};
+    })()"""
+    found = run_front(tmp_path, code)
+    assert found["small"] == 9  # a small graph shows every title
+    assert 0 < found["crowded"] < 90 and found["crowded"] < found["closer"]  # zoomed in, more fit
+    assert found["focus"]  # the node in focus always has its title

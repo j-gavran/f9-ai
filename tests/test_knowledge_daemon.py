@@ -11,6 +11,7 @@ from f9_swarm.cli import daemon as cli_daemon
 from f9_swarm.cli import knowledge as knowledge_cli
 from f9_swarm.cli import main as cli
 from f9_swarm.config import load_config
+from f9_swarm.swarm import daemon as daemon_module
 from f9_swarm.swarm import knowledge as knowledge_module
 from f9_swarm.swarm import member
 from f9_swarm.swarm.knowledge import Knowledge, Page
@@ -63,7 +64,8 @@ def test_a_user_keeps_and_reads_the_knowledge_base_through_the_daemon(base):
         url, token, "POST", "/api/knowledge/documents", {"source": "https://root-forum.cern.ch/t/slow-draw/123"}
     )
     assert status == 200 and page["kind"] == "web"
-    assert [row["id"] for row in call(url, token, "GET", "/api/knowledge/documents")[1]] == [page["id"], found["id"]]
+    rows = call(url, token, "GET", "/api/knowledge/documents")[1]["documents"]
+    assert [row["id"] for row in rows] == [page["id"], found["id"]]
     status, hits = call(url, token, "GET", "/api/knowledge/search", q="TTree slow")
     assert status == 200 and hits[0]["id"] == page["id"]  # by words: no runner embeds the query here
     status, graph = call(url, token, "GET", "/api/knowledge/graph")
@@ -105,12 +107,45 @@ def test_agents_read_it_and_keep_it_only_with_a_skill_that_gives_them_the_tools(
     summary = {"summary": "Charm is measured.", "conclusions": "- 1.2 times the SM.", "topics": ["charm"]}
     status, kept = call(url, keeper, "POST", f"/api/knowledge/documents/{found['id']}/summary", summary)
     assert status == 200 and kept["topics"] == ["charm"] and f"_By {researcher} in {forum}" in kept["summary"]
+    assert call(url, reader, "POST", f"/api/knowledge/documents/{found['id']}/topics", {"topics": ["x"]})[0] == 403
+    status, tagged = call(url, keeper, "POST", f"/api/knowledge/documents/{found['id']}/topics", {"topics": ["LHC"]})
+    assert status == 200 and tagged == {"topics": ["charm", "lhc"]}
     assert call(url, reader, "POST", f"/api/knowledge/documents/{found['id']}/remove", {"reason": "x"})[0] == 403
     status, said = call(url, keeper, "POST", f"/api/knowledge/documents/{found['id']}/remove", {"reason": "A test."})
     assert status == 200 and said.startswith(f"{found['id']} went to .trash/")
     task = hub.board.add_task("admin", "Read on charm", role="worker", assignee=researcher)
     hub.board.update_task(task, status="working")
     assert call(url, keeper, "GET", f"/api/tasks/{task}")[1]["skill_tools"] == RESEARCH.tools  # for its tools
+
+
+def test_the_list_comes_in_pages_and_the_documents_get_topics_through_the_daemon(base, monkeypatch):
+    daemon, _, url = base
+    token = sign_in(daemon)
+    data = {"source": "arXiv:2401.00001", "topics": ["Charm tagging"]}
+    status, found = call(url, token, "POST", "/api/knowledge/documents", data)
+    assert status == 200 and found["topics"] == ["charm-tagging"]
+    call(url, token, "POST", "/api/knowledge/documents", {"source": "", "title": "A plan", "text": "Charm first."})
+    status, page = call(url, token, "GET", "/api/knowledge/documents", sort="title", per=1, page=2)
+    assert status == 200 and (page["total"], page["pages"], page["page"], page["sort"], page["order"]) == (
+        2, 2, 2, "title", "asc",
+    )  # fmt: skip
+    assert [row["title"] for row in page["documents"]] == ["Charm at the LHC"]
+    status, page = call(url, token, "GET", "/api/knowledge/documents", topic="charm-tagging")
+    assert [row["id"] for row in page["documents"]] == [found["id"]]
+    status, tagged = call(url, token, "POST", f"/api/knowledge/documents/{found['id']}/topics", {"topics": ["LHC"]})
+    assert status == 200 and tagged == {"topics": ["charm-tagging", "lhc"]}
+    assert call(url, token, "GET", "/api/knowledge/topics")[1] == [
+        {"topic": "charm-tagging", "documents": 1}, {"topic": "lhc", "documents": 1},
+    ]  # fmt: skip
+    status, error = call(url, token, "GET", "/api/knowledge/documents", sort="authors")
+    assert status == 400 and error["error"].startswith("Sort by year")
+    # A long answer goes compressed to a client that takes gzip, and as it is to one that does not.
+    monkeypatch.setattr(daemon_module, "GZIP_BYTES", 100)
+    packed = httpx.get(f"{url}/api/knowledge/graph", params={"token": token}, headers={"Accept-Encoding": "gzip"})
+    assert packed.headers["content-encoding"] == "gzip" and len(packed.json()["nodes"]) == 4
+    plain = httpx.get(f"{url}/api/knowledge/graph", params={"token": token}, headers={"Accept-Encoding": "identity"})
+    assert "content-encoding" not in plain.headers and plain.json() == packed.json()
+    assert int(packed.headers["content-length"]) < int(plain.headers["content-length"])
 
 
 def test_the_tools_of_a_skill_are_offered_to_its_agents_alone():
@@ -211,6 +246,91 @@ def test_the_import_adds_the_papers_of_a_bibtex_file_and_skips_those_there(base,
     assert "[1/3] arxiv-2401.00001: Charm at the LHC" in out and "Added 1 of 3; 2 could not be added." in out
     assert cli.main(["knowledge", "import", str(bib), *options]) == 1
     assert capsys.readouterr().out.startswith("3 sources: 1 in the knowledge base already, 2 to add.")
-    assert knowledge_cli.sources_of("# papers\n2401.00001\n\nhttps://example.org/a\n") == [
-        "2401.00001", "https://example.org/a",
-    ]  # fmt: skip
+    review = tmp_path / "review.tex"
+    review.write_text(
+        "\\begin{itemize}\n\\item \\textbf{Classification}\n  \\begin{itemize}\n"
+        "  \\item \\textbf{$H\\rightarrow b\\bar{b}$}~\\cite{a,c}\n  \\item \\textbf{Jet images}~\\cite{e} % \\cite{b}\n"
+        "  \\end{itemize}\n\\end{itemize}\n"
+    )
+    assert cli.main(["knowledge", "import", str(bib), "--topics", str(review), *options]) == 1
+    out = capsys.readouterr().out
+    assert "Filed 1 of the papers there already under the review's topics." in out  # the paper of a and e
+    assert daemon.knowledge.get("arxiv-2401.00001")["topics"] == ["h-to-bb", "jet-images"]
+    assert cli.main(["knowledge", "import", str(bib), "--topics", str(review), *options]) == 1
+    assert "Filed" not in capsys.readouterr().out  # filed already
+    assert cli.main(["knowledge", "list", "--topic", "jet-images", *options]) == 0
+    assert capsys.readouterr().out.startswith("arxiv-2401.00001  2024  arxiv  Charm at the LHC")
+    assert knowledge_cli.sources_of("@article{a, eprint = {2401.00001}}\n@article{e, eprint={2401.00001}}\n") == {
+        "2401.00001": ["a", "e"],
+    }
+    assert knowledge_cli.sources_of("# papers\n2401.00001\n\nhttps://example.org/a\n") == {
+        "2401.00001": [], "https://example.org/a": [],
+    }  # fmt: skip
+
+
+def test_a_review_files_what_it_cites_under_its_items_and_headings():
+    tex = r"""
+\section{Introduction}
+As shown before~\cite{intro}.
+\section{Methods}
+\subsection{Graph networks}
+GNNs~\cite{gnn1, gnn2}.
+\begin{itemize}
+\item \textbf{Classification}
+  \begin{itemize}
+  \item \textbf{$H\rightarrow b\bar{b}$}~\cite{hbb,gnn1}
+  \item \textbf{top quark} tagging~\cite{top}
+  \item~\cite{bare}
+  % \item \textbf{Old}~\cite{old}
+  \item This is a long sentence and surely no label of a list, with a citation in the end~\cite{long}
+  \end{itemize}
+\end{itemize}
+\subsection{Simulation-based (`likelihood-free') inference}\cite{sbi}
+\section{Conclusions}
+As we saw~\cite{concl}.
+"""
+    assert knowledge_cli.review_topics(tex) == {
+        "gnn1": ["Graph networks", "H to bb"], "gnn2": ["Graph networks"], "hbb": ["H to bb"],
+        "top": ["top quark tagging"], "bare": ["Classification"], "long": ["Classification"],
+        "sbi": ["Simulation-based (likelihood-free) inference"],
+    }  # fmt: skip
+    assert knowledge_cli.tex_label(r"\textbf{$W/Z$ tagging}") == "W/Z tagging"
+    assert knowledge_cli.tex_label(r"\emph{\textbf{Nested}} words") == "Nested words"
+
+
+def test_an_agent_reads_the_topics_of_a_document():
+    found = {"id": "arxiv-1", "kind": "arxiv", "title": "Jets", "topics": ["graphs", "jet-images"], "folder": "/kb/x",
+             "summary": "", "files": [], "links": []}  # fmt: skip
+    client = SimpleNamespace(get=lambda path, **params: found)
+    tools = SwarmTools(None, "none", ToolsConfig(), client, {"kind": "work"})
+    assert "\ntopics: graphs, jet-images\n" in tools.call("knowledge_read", '{"document": "arxiv-1"}')
+
+
+def test_the_import_files_the_papers_under_the_topics_of_a_review(capsys):
+    calls = []
+    rows = [
+        {"id": "arxiv-2401.00001", "doi": "", "topics": []},
+        {"id": "arxiv-2402.00002", "doi": "10.1/b", "topics": ["jet-images"]},
+    ]
+
+    class Link:
+        def call(self, method, path, token, data=None, timeout=None):
+            calls.append((method, path, data))
+            if path == "/api/knowledge/documents" and method == "GET":
+                return {"documents": rows}
+            if path == "/api/knowledge/documents":
+                return {"id": f"arxiv-{data['source']}", "title": "New"}
+            return {}
+
+    bib = "@article{a, eprint={2401.00001}}\n@article{b, doi={10.1/b}}\n@article{c, eprint={2403.00003}}\n"
+    review = (
+        "\\begin{itemize}\n\\item \\textbf{Jet images}~\\cite{a,b,c}\n\\item \\textbf{Graphs}~\\cite{c}\n\\end{itemize}"
+    )
+    assert knowledge_cli._import(Link(), "token", bib, False, review) == 0
+    posts = [(path, data) for method, path, data in calls if method == "POST"]
+    assert posts == [
+        ("/api/knowledge/documents/arxiv-2401.00001/topics", {"topics": ["jet-images"]}),  # b has it already
+        ("/api/knowledge/prefetch", {"arxiv": ["2403.00003"]}),
+        ("/api/knowledge/documents", {"source": "2403.00003", "topics": ["jet-images", "graphs"]}),
+    ]
+    assert "Filed 1 of the papers there already under the review's topics." in capsys.readouterr().out

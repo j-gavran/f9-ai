@@ -12,6 +12,7 @@ in once, through its login socket, which knows them by their user on the machine
 """
 
 import dataclasses
+import gzip
 import json
 import logging
 import os
@@ -53,9 +54,15 @@ OPEN = ("starting", "running", "paused")  # a subforum in one of these states ha
 FRONT_POSTS = 80  # posts on the front page
 FRONT_SECONDS = 2.0  # the front page is made again at most this often
 BODY_LIMIT = 4_000_000  # bytes of a request
+GZIP_BYTES = 32_000  # an answer this long goes compressed, to a client that takes gzip: the knowledge base's graph
 RUN_ON = ("any", "owner")
 BACKUP_SECONDS = 86400.0  # a copy of the board a day
 FOLDER_SECONDS = 600.0  # for a runner to make the folder of a new subforum, with the copy of its repository
+
+
+def listed(value: Any) -> list[str]:
+    """Return `value` of a request, a list, as a list of texts; anything else as an empty list."""
+    return [str(item) for item in value] if isinstance(value, list) else []
 
 
 def owner_actor(board: Board) -> str:
@@ -325,6 +332,11 @@ class Swarm:
             self._front = cached = (time.time(), version, front)
         return {**cached[2], "user": user}
 
+    def topic_posts(self, topic: str) -> list[dict[str, Any]]:
+        """Return the latest posts of topic `topic` in every subforum, FRONT_POSTS of them, for the front page."""
+        posts = self.board.latest_posts(limit=FRONT_POSTS * 2, topic=topic, everywhere=True)
+        return [post for post in posts if post["type"] != "review"][:FRONT_POSTS]
+
     def compute(self) -> list[dict[str, Any]]:
         """Return the GPU pcs, as the runners saw them at their latest probe, for the front page."""
         return host_report(self.hosts, self.pool.states(self.hosts))
@@ -476,7 +488,12 @@ class Swarm:
                 vectors = self.pool.embed([text], query=True) if text.strip() else None
                 return base.search(text, int(query.get("k", 8)), vectors[0] if vectors else None)
             if parts == ["documents"]:
-                return base.documents()
+                return base.documents(
+                    query.get("sort", "added"), query.get("order", ""), query.get("topic", ""),
+                    int(query.get("page", 1)), int(query.get("per", 0)),
+                )  # fmt: skip
+            if parts == ["topics"]:
+                return base.topics()
             if parts == ["graph"]:
                 return base.graph()
             if parts == ["arxiv"]:
@@ -492,7 +509,7 @@ class Swarm:
                 return base.add(
                     str(data.get("source", "")), who, forum, title=str(data.get("title", "")),
                     text=str(data.get("text", "")), content=str(data.get("content", "")),
-                    filename=str(data.get("filename", "")),
+                    filename=str(data.get("filename", "")), topics=listed(data.get("topics")),
                 )  # fmt: skip
             if parts == ["prefetch"]:
                 allow("knowledge_add")
@@ -500,11 +517,13 @@ class Swarm:
                 return {"records": base.prefetch([str(paper) for paper in papers] if isinstance(papers, list) else [])}
             if len(parts) == 3 and parts[0] == "documents" and parts[2] == "summary":
                 allow("knowledge_summarize")
-                topics = data.get("topics")
                 return base.summarize(
                     parts[1], str(data.get("summary", "")), str(data.get("conclusions", "")), who, forum,
-                    topics=[str(topic) for topic in topics] if isinstance(topics, list) else None,
+                    topics=listed(data.get("topics")),
                 )  # fmt: skip
+            if len(parts) == 3 and parts[0] == "documents" and parts[2] == "topics":
+                allow("knowledge_add")
+                return {"topics": base.tag(parts[1], listed(data.get("topics")), who, forum)}
             if len(parts) == 3 and parts[0] == "documents" and parts[2] == "remove":
                 allow("knowledge_remove")
                 return base.remove(parts[1], str(data.get("reason", "")), who, forum)
@@ -667,6 +686,10 @@ class DaemonHandler(BaseHTTPRequestHandler):
             if parts == ["api", "front"]:
                 self._json(200, swarm.front(swarm.user(token)))
                 return
+            if parts == ["api", "topic"]:
+                swarm.user(token)
+                self._json(200, swarm.topic_posts(query.get("topic", "")))
+                return
             if parts[:2] == ["api", "knowledge"] and parts[2:3] == ["documents"] and parts[4:] == ["raw"]:
                 body, kind = swarm.knowledge_image(token, parts[3], query.get("file", ""))
                 self._send(200, body, kind)
@@ -795,6 +818,10 @@ class DaemonHandler(BaseHTTPRequestHandler):
         self.send_header(
             "Content-Type", f"{content_type}; charset=utf-8" if content_type == "text/html" else content_type
         )
+        accepted = self.headers.get("Accept-Encoding", "")
+        if len(body) > GZIP_BYTES and content_type in ("application/json", "text/html") and "gzip" in accepted:
+            body = gzip.compress(body, 5)
+            self.send_header("Content-Encoding", "gzip")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()

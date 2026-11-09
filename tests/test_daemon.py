@@ -801,6 +801,23 @@ def test_a_subforum_s_tasks_take_their_share_of_what_the_gpus_draw(swarm, tmp_pa
     )
 
 
+def test_a_topic_shows_its_latest_posts_of_every_subforum_not_only_those_on_the_front_page(
+    swarm, runner, tmp_path, monkeypatch
+):
+    daemon, config, url = swarm
+    monkeypatch.setattr(daemon_module, "FRONT_POSTS", 2)
+    forum = join(daemon, config, runner.token, repository(tmp_path / "a"))
+    admin = Actor("admin", "admin")
+    for title, topics in (("Profile first", ["io"]), ("Then cache", ["io"]), ("Unrelated", []), ("Newer", [])):
+        daemon.hubs[forum].post(admin, {"type": "guidance", "title": title, "topics": topics})
+    front = httpx.get(f"{url}/api/front", params={"token": runner.token}).json()
+    assert "io" in {item["topic"] for item in front["topics"]}
+    assert not any("io" in post["topics"] for post in front["posts"])  # the newest posts alone
+    posts = httpx.get(f"{url}/api/topic", params={"token": runner.token, "topic": "io"}).json()
+    assert [post["title"] for post in posts] == ["Then cache", "Profile first"]
+    assert httpx.get(f"{url}/api/topic", params={"token": "nope", "topic": "io"}).status_code == 403
+
+
 def test_the_front_page_has_the_costs_of_every_subforum(swarm, tmp_path):
     daemon, config, url = swarm
     token = sign_in(daemon)

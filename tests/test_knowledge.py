@@ -261,7 +261,9 @@ def test_a_journal_page_brings_its_record_and_its_open_pdf_and_is_the_document_o
     assert found["abstract"] == "We describe likelihood-based statistical tests. They use the Asimov data set."
     assert [entry["path"] for entry in found["files"]] == ["meta.json", "paper.pdf", "text.md"]  # the paper, no page
     assert "The PDF text: jets and their energy." in (kb.documents_dir / found["id"] / "text.md").read_text()
-    assert kb.documents()[0]["line"] == "We describe likelihood-based statistical tests."  # from the abstract
+    assert (
+        kb.documents()["documents"][0]["line"] == "We describe likelihood-based statistical tests."
+    )  # from the abstract
     # Without a public PDF, the page's own text: its <main>, without the menus around it.
     del web.pages["https://link.springer.com/content/pdf/10.1140/epjc/s10052-011-1554-0.pdf"]
     again = kb.add(url, "researcher-1")
@@ -312,10 +314,13 @@ def test_an_arxiv_paper_and_its_journal_are_one_document(kb, web):
     paper = kb.add("2401.00001v2", "researcher-1")  # the same paper, with its TeX: it takes the journal's place
     assert paper["id"] == "arxiv-2401.00001" and paper["summary"].startswith("# Summary\n\nCharm is measured.")
     assert paper["topics"] == ["charm"] and paper["added_by"] == "jang"
-    assert [row["id"] for row in kb.documents()] == ["arxiv-2401.00001"]
+    assert [row["id"] for row in kb.documents()["documents"]] == ["arxiv-2401.00001"]
     assert any(path.name.startswith(f"{journal}-") for path in kb.trash.iterdir())
-    again = kb.add(f"doi:{doi}", "jang")  # the journal's again: the paper is here, with its TeX
-    assert again["id"] == "arxiv-2401.00001" and [row["id"] for row in kb.documents()] == ["arxiv-2401.00001"]
+    again = kb.add(f"doi:{doi}", "jang", topics=["LHC"])  # the journal's again: the paper is here, with its TeX
+    assert again["id"] == "arxiv-2401.00001" and [row["id"] for row in kb.documents()["documents"]] == [
+        "arxiv-2401.00001"
+    ]
+    assert again["topics"] == ["charm", "lhc"]  # which takes its topics
 
 
 def test_notes_summaries_and_citations_connect_the_documents(kb):
@@ -335,9 +340,80 @@ def test_notes_summaries_and_citations_connect_the_documents(kb):
     assert (paper, "topic:charm-yukawa", "topic") in edges and (paper, "topic:lhc", "topic") in edges
     assert {node["id"]: node["kind"] for node in graph["nodes"]}["topic:charm-yukawa"] == "topic"
     assert {(link["id"], link["kind"]) for link in kb.get(paper)["links"]} == {(cited, "cites"), (note, "cited by")}
-    rows = {row["id"]: row for row in kb.documents()}
+    rows = {row["id"]: row for row in kb.documents()["documents"]}
     assert rows[paper]["summarized"] and rows[paper]["line"] == "The charm coupling is measured."
     assert rows[paper]["topics"] == ["charm-yukawa", "lhc"]
+
+
+def test_the_list_comes_a_page_at_a_time_sorted_and_of_one_topic(kb, web):
+    web.pages[f"{API}?id_list=1905.00004"] = feed(("1905.00004v1", "old jets", "From 2019.")).replace(
+        b"2024-", b"2019-"
+    )
+    web.pages[SOURCE.format(id="1905.00004")] = b"%PDF-1.4 old"
+    paper = kb.add("2401.00001v2", "researcher-1", topics=["Charm tagging"])["id"]  # 2024
+    other = kb.add("2301.00002", "researcher-1", topics=["charm tagging", "B physics"])["id"]  # 2024, added later
+    old = kb.add("1905.00004", "researcher-1")["id"]  # 2019
+    note = kb.add("", "jang", title="Plan", text="Charm first.")["id"]  # no year
+
+    def ids(**how):
+        return [row["id"] for row in kb.documents(**how)["documents"]]
+
+    assert ids() == [note, old, other, paper]  # the latest added first
+    assert ids(sort="year") == [other, paper, old, note]  # the newest first, those without a year last
+    assert ids(sort="year", order="asc") == [old, other, paper, note]
+    assert ids(sort="title") == [other, paper, old, note]  # A to Z, whatever the case: Bottom, Charm, old, Plan
+    assert ids(sort="kind") == [other, paper, old, note]  # arxiv, then note
+    assert ids(sort="kind", order="desc")[0] == note
+    page = kb.documents(sort="year", page=2, per=3)
+    assert [row["id"] for row in page["documents"]] == [note] and (page["total"], page["page"], page["pages"]) == (
+        4,
+        2,
+        2,
+    )
+    assert kb.documents(sort="year", page=9, per=3)["page"] == 2  # past the last page: the last
+    assert ids(topic="charm-tagging") == [other, paper] and kb.documents(topic="charm-tagging")["total"] == 2
+    assert kb.topics() == [{"topic": "charm-tagging", "documents": 2}, {"topic": "b-physics", "documents": 1}]
+    with pytest.raises(KnowledgeError, match="Sort by year, added, title, kind"):
+        kb.documents(sort="authors")
+    with pytest.raises(KnowledgeError, match="asc or desc"):
+        kb.documents(order="up")
+
+
+def test_a_document_is_filed_under_more_topics_and_its_passages_stay_embedded(kb):
+    paper = kb.add("2401.00001v2", "researcher-1", topics=["Graphs"])["id"]
+    kb.store_vectors([(chunk, vector(1.0, 0.0, 0.0)) for chunk, _ in kb.unembedded(1000)], "embedder")
+    chunks = _chunks_of(kb, paper)
+    assert kb.tag(paper, ["Jet images", "graphs"], "jang", "hunt") == ["graphs", "jet-images"]
+    assert _chunks_of(kb, paper) == chunks and kb.unembedded(10) == []  # nothing to embed again
+    assert kb.sync() == 0  # the index knows the folder as it is now
+    assert [row["id"] for row in kb.documents(topic="jet-images")["documents"]] == [paper]
+    assert json.loads((kb.documents_dir / paper / "meta.json").read_text())["topics"] == ["graphs", "jet-images"]
+    last = json.loads((kb.folder / "log.jsonl").read_text().splitlines()[-1])
+    assert (last["action"], last["by"], last["in"], last["reason"]) == ("topics", "jang", "hunt", "graphs, jet-images")
+    lines = len((kb.folder / "log.jsonl").read_text().splitlines())
+    assert kb.tag(paper, ["Graphs"], "jang") == ["graphs", "jet-images"]  # nothing new: nothing changes
+    assert len((kb.folder / "log.jsonl").read_text().splitlines()) == lines
+    kb.summarize(paper, "Graphs for jets.", "- They work.", "researcher-1", topics=["GNN"])
+    assert kb.get(paper)["topics"] == ["graphs", "jet-images", "gnn"]  # a summary adds its topics to those there
+    assert kb.add("2401.00001v2", "researcher-1", topics=["Tracking"])["topics"] == [
+        "graphs",
+        "jet-images",
+        "gnn",
+        "tracking",
+    ]
+    with pytest.raises(KnowledgeError, match="no document"):
+        kb.tag("arxiv-9999.99999", ["x"], "jang")
+
+
+def test_topics_are_short_lowercase_words_cut_after_a_whole_word():
+    clean = knowledge_module.clean_topics
+    assert clean(["Cosmology, Astro Particle, and Cosmic Ray physics", "H to bb", "#Graphs", "graphs", " ", 3]) == [
+        "cosmology-astro-particle", "h-to-bb", "graphs", "3",
+    ]  # fmt: skip
+    assert clean(["Parton Distribution Functions (and related)"]) == ["parton-distribution-functions"]
+    assert clean(["Supercalifragilisticexpialidocious science"]) == ["supercalifragilisticexpialidocio"]
+    assert clean([f"topic {index}" for index in range(12)]) == [f"topic-{index}" for index in range(8)]
+    assert clean("not a list") == []
 
 
 def vector(*values):
@@ -389,7 +465,7 @@ def test_removal_goes_to_the_trash_and_the_index_follows_the_folder(kb, tmp_path
     assert said.startswith(f"{paper} went to .trash/{paper}-") and not (kb.documents_dir / paper).exists()
     [trashed] = [path for path in kb.trash.iterdir() if path.name.startswith(f"{paper}-")]
     assert (trashed / "meta.json").is_file() and (trashed / "source" / "main.tex").is_file()  # to take back by hand
-    assert [found["id"] for found in kb.documents()] == [other]
+    assert [found["id"] for found in kb.documents()["documents"]] == [other]
     last = json.loads((kb.folder / "log.jsonl").read_text().splitlines()[-1])
     assert (last["action"], last["reason"]) == ("remove", "A duplicate of a newer version.")
     # By hand: a summary written in the folder, and a folder deleted. The index follows at the next sync.
@@ -397,12 +473,16 @@ def test_removal_goes_to_the_trash_and_the_index_follows_the_folder(kb, tmp_path
     (kb.documents_dir / other / "summary.md").write_text("# Summary\n\nBottom, by hand.\n")
     __import__("shutil").rmtree(kb.documents_dir / gone)
     assert kb.sync() == 2 and kb.search("hand")[0]["id"] == other
-    assert [found["id"] for found in kb.documents()] == [other]
+    assert [found["id"] for found in kb.documents()["documents"]] == [other]
     kb.close()
     (tmp_path / "knowledge.db").unlink()  # the index is rebuilt from the folder
     fresh = Knowledge(kb.folder, tmp_path / "knowledge.db", web)
     try:
-        assert fresh.documents() == [] and fresh.sync() == 1 and [found["id"] for found in fresh.documents()] == [other]
+        assert (
+            fresh.documents()["documents"] == []
+            and fresh.sync() == 1
+            and [found["id"] for found in fresh.documents()["documents"]] == [other]
+        )
     finally:
         fresh.close()
 
