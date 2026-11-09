@@ -158,7 +158,14 @@ The **Knowledge base** page of the front page shows every document as a graph: p
 topics, colored by kind, with lines of what cites what, what a summary names, what is close in meaning, and the
 topics, each kind shown or hidden with its box. The reports of the subforums are dark diamonds; the box *the
 documents closest to each subforum report* draws a line from each report to its eight closest documents and lights
-them, with their titles. Drag to move, wheel to zoom, double-click to fit. Titles show where
+them, with their titles. A graph of more than 3,000 citations starts with them hidden, so that they do not cover the
+rest; pointing at a document shows all its connections, the hidden kinds too. Drag to move, wheel to zoom,
+double-click to fit.
+
+The layout settles in a second or two, however big: each connection pulls its ends together the harder the fewer
+connections they have, so that a review that cites a thousand papers holds them around it, and far documents push as
+a group (Barnes-Hut). Your browser keeps where each document settled: the next look starts as you left it, with the
+new documents beside those they connect to. Titles show where
 they fit without covering each other, the topics and the most connected documents first, so the closer you zoom,
 the more you read; the tooltip names any node. A search by words or meaning lights up what matches; a click on a
 document opens its summary, abstract, connections, figures, pages and files, and a file's text. A form adds an

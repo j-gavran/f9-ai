@@ -1534,18 +1534,19 @@ class Knowledge:
     def graph(self) -> dict[str, Any]:
         """Return the documents as a graph: a node for each, and for each topic, and edges of what cites what
         (cites), what a summary names (links), what is close in meaning (similar, each document's NEIGHBOURS
-        closest), the CLOSEST documents to each report of a subforum (closest), and of the topics (topic).
+        closest), the CLOSEST documents to each report of a subforum (closest), and of the topics (topic). Each edge
+        is [source, target, kind, weight], its ends by their place in the nodes: tens of thousands stay small.
         """
         with self._lock:
             if self._graph is not None and self._graph[0] == self.version:
                 return self._graph[1]
             rows = self._db.execute("SELECT * FROM documents").fetchall()
             keys = self._keys(rows)
-            edges: dict[tuple[str, str, str], float] = {}
+            edges: dict[tuple[str, str, str], float | int] = {}
             for ref in self._db.execute("SELECT doc, ref, kind FROM refs"):
                 target = keys.get(ref["ref"])
                 if target is not None and target != ref["doc"]:
-                    edges[(ref["doc"], target, ref["kind"])] = 1.0
+                    edges[(ref["doc"], target, ref["kind"])] = 1
             taken: dict[str, int] = {}
             for row in self._db.execute("SELECT a, b, score FROM similar ORDER BY score DESC"):
                 if taken.get(row["a"], 0) < NEIGHBOURS or taken.get(row["b"], 0) < NEIGHBOURS:
@@ -1561,7 +1562,7 @@ class Knowledge:
                 tags = json.loads(row["topics"])
                 for tag in tags:
                     topics[tag] = topics.get(tag, 0) + 1
-                    edges[(row["id"], f"topic:{tag}", "topic")] = 1.0
+                    edges[(row["id"], f"topic:{tag}", "topic")] = 1
                 nodes.append(
                     {
                         "id": row["id"], "kind": row["kind"], "title": row["title"], "year": row["year"],
@@ -1571,11 +1572,13 @@ class Knowledge:
             nodes += [
                 {"id": f"topic:{tag}", "kind": "topic", "title": tag, "count": count} for tag, count in topics.items()
             ]
+            place = {str(node["id"]): index for index, node in enumerate(nodes)}
             graph = {
                 "nodes": nodes,
                 "edges": [
-                    {"source": source, "target": target, "kind": kind, "weight": weight}
+                    [place[source], place[target], kind, weight]
                     for (source, target, kind), weight in edges.items()
+                    if source in place and target in place
                 ],
                 "version": self.version,
             }
