@@ -83,6 +83,10 @@ OPEN_STATUSES = ("starting", "running", "paused")  # a swarm in one of these has
 DONE_KINDS = ("work", "revise", "review", "decide")  # tasks of the work, which leave the goal open while they run
 CREW_MODES = ("explicit", "quota")  # a crew picked agent by agent, or a quota the Admin hires within
 MAX_PICKED = 20  # agents of one line of a crew picked agent by agent
+# The events of a crew's history: its hires, its retirements, the changes of its crew and of its agents, and what
+# the swarm's masters did to the subforum; the latest so many.
+CREW_EVENTS = ("hire", "retire", "crew", "promote", "master")
+CREW_HISTORY = 200
 
 
 def crew_options(config: Config, supply: dict[str, dict[str, Any]] | None) -> dict[str, Any]:
@@ -1761,6 +1765,8 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
             return hub.admin()
         if parts == ["crew", "settings"]:
             return hub.crew_settings(actor)
+        if parts == ["crew", "history"]:  # who hired, retired or changed whom, and why, for everyone who reads it
+            return board.events_of(CREW_EVENTS, CREW_HISTORY)
         if parts == ["allocations"]:  # the pcs the swarm's masters took out of models, which no agent starts on
             return {"out": hub.crew.executor.taken_out()}
         if parts == ["crew"]:

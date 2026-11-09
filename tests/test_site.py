@@ -283,6 +283,18 @@ def test_its_owner_and_the_masters_wake_the_admin_now_from_the_pages():
     assert 'open ? act("Wake Admin", `forums/${name}/wake`) : ""' in front
 
 
+def test_the_crew_page_shows_the_hire_history():
+    page = SITE.read_text()
+    crew = page[page.index("async function viewCrew()") : page.index("function renderPost(")]
+    assert (
+        'Promise.all([api("/api/crew/settings"), api("/api/crew/history")])' in crew
+        and "${hireHistory(history)}" in crew
+    )
+    history = crew[crew.index("function hireHistory(events) {") :]
+    assert '(name === "admin" ? "the Admin" : name === "hub" ? "the hub" : who(name))' in history  # who did it
+    assert "<h3>Hire history</h3>" in history and "<td>${inline(event.reason)}</td>" in history  # and why
+
+
 def test_the_board_has_a_page_of_its_areas():
     page = SITE.read_text()
     assert '<a href="#/forums">Areas</a>' in page and "forums: viewForums" in page

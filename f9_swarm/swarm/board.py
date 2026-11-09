@@ -1325,6 +1325,16 @@ class Board:
             "SELECT * FROM events WHERE forum = ? AND subject = ? ORDER BY id DESC LIMIT ?", self.forum, subject, limit
         )
 
+    def events_of(self, kinds: tuple[str, ...], limit: int = 200) -> list[dict[str, Any]]:
+        """Return the latest events of `kinds`, newest first."""
+        marks = ",".join("?" * len(kinds))
+        return self._all(
+            f"SELECT * FROM events WHERE forum = ? AND kind IN ({marks}) ORDER BY id DESC LIMIT ?",  # noqa: S608  marks only
+            self.forum,
+            *kinds,
+            limit,
+        )
+
     # The inbox: what waits for a decision, by tier.
 
     def raise_item(

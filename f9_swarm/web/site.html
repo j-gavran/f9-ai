@@ -412,7 +412,7 @@ async function viewBoard(sort, forum, topic) {
 
 // The crew: its owner picks it here, agent by agent or as a quota the Admin hires within; the others read it.
 async function viewCrew() {
-  const crew = await api("/api/crew/settings");
+  const [crew, history] = await Promise.all([api("/api/crew/settings"), api("/api/crew/history")]);
   const how = crew.settings ? (crew.settings.mode === "explicit" ? "picked agent by agent" : "a quota the Admin hires within") : "";
   const status = crew.settings ? `Its crew is ${how}.${crew.editable ? " A change counts at once." : ""}`
     : crew.offers.length || crew.admin ? "Its crew comes from the crew file of its config."
@@ -440,7 +440,20 @@ async function viewCrew() {
   return `<div class="card goal"><div class="label">Crew</div><h2>Who works on this subforum</h2><div class="meta">${status} ${admin}</div></div>
     <div class="card" id="crew-editor"></div>
     <div class="card"><h3>Its agents now</h3>${rows ? `<table><tr><th>Name</th><th>Role</th><th>Model</th><th>Doing</th>${crew.editable ? "<th></th>" : ""}</tr>${rows}</table>` : '<div class="meta">None yet.</div>'}
-    ${offers ? `<div class="meta" style="margin-top:6px">The crew may run on: ${offers}.</div>` : ""}</div>`;
+    ${offers ? `<div class="meta" style="margin-top:6px">The crew may run on: ${offers}.</div>` : ""}</div>
+    ${hireHistory(history)}`;
+}
+
+// The crew's history: who hired, retired or changed whom, and why, the latest first: the Admin, the hub for a crew
+// picked agent by agent, its owner, or a master of the swarm.
+function hireHistory(events) {
+  const by = (name) => (name === "admin" ? "the Admin" : name === "hub" ? "the hub" : who(name));
+  const did = {hire: "hired", retire: "retired", crew: "set the crew", promote: "changed", master: "as master"};
+  const rows = events.map((event) => `<tr><td class="meta" title="${esc(new Date(event.created * 1000).toLocaleString())}">${ago(event.created)}</td>
+    <td>${by(event.actor)}</td><td>${did[event.kind] || esc(event.kind)}</td>
+    <td>${event.subject && event.subject !== "swarm" ? who(event.subject) : ""}</td><td>${inline(event.reason)}</td></tr>`).join("");
+  return `<div class="card"><h3>Hire history</h3>${rows ? `<table><tr><th>When</th><th>Who</th><th>Did</th><th>Agent</th><th>How or why</th></tr>${rows}</table>`
+    : '<div class="meta">Nobody was hired yet.</div>'}</div>`;
 }
 
 function renderPost(post, highlight) {

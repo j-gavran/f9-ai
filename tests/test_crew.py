@@ -904,3 +904,20 @@ def test_a_quota_of_all_lets_the_admin_hire_on_every_model_of_the_swarm(config_f
     [event] = [event for event in hub.board.events() if event["kind"] == "crew"]
     assert event["reason"] == "The crew is set: a quota for the Admin to hire within: every model of the swarm."
     hub.crew.hire("admin", "reviewer", "claude")  # a Claude model too
+
+
+def test_the_crew_history_says_who_hired_retired_or_changed_whom_and_why(config_file, tmp_path, monkeypatch):
+    hub = make_swarm(config_file, tmp_path, monkeypatch, ROLES, {})
+    owner, admin = Actor(getpass.getuser(), "user"), Actor("admin", "admin")
+    hub.crew.hire("admin", "worker", "m")
+    hub.board.log("wake", "hub", "swarm", "The Admin wakes.")  # no crew's business
+    hub.set_crew(owner, {"mode": "quota", "admin": ADMIN_PICK, "models": ["local"]})
+    hub.retire(admin, "worker-1", "No work for it.")
+    history = route(hub, Actor("viewer", "viewer"), "GET", "/api/crew/history", {}, {})  # anyone who reads the crew
+    assert [(event["kind"], event["actor"], event["subject"]) for event in history] == [
+        ("retire", "admin", "worker-1"),
+        ("crew", owner.name, "swarm"),
+        ("hire", "admin", "worker-1"),
+    ]  # the latest first
+    assert history[2]["reason"] == "Hired as worker on m." and history[0]["reason"] == "No work for it."
+    hub.board.close()
