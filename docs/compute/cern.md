@@ -53,8 +53,8 @@ them going:
   of their last sign-in, and that they ended once they have.
 - **One click.** When your browser is still signed in at CERN, the sign-in only asks you to approve eduVPN.
 
-To give the swarm a model of the gateway, pledge it: `f9-swarm login` asks, and the website changes it, by
-clicking your name, see [your pledge](../start/install.md#4-your-pledge). Your runner gives it only while your
+To give the swarm a model of the gateway, pledge it: `f9-swarm login` asks, and the website changes it, under
+your name, see [your pledge](../start/install.md#4-your-pledge). Your runner gives it only while your
 key and your tunnel are ready.
 
 ### 3. Check

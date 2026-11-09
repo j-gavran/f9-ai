@@ -9,7 +9,8 @@ concerned hears of it on its own log, so its owner sees what was done and why.
 
 ## The Master page
 
-The website's top bar has a **Master** tab, for the masters alone. It shows, and refreshes as they change:
+Your name, at the right of the website's top bar, opens a menu, which has **Swarm master** for the masters
+alone. Its page shows, and refreshes as they change:
 
 | Section | What it shows | What a master does there |
 |---|---|---|

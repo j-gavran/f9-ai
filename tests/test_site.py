@@ -117,7 +117,15 @@ def test_the_boards_sort_threads_hot_new_top_and_active(tmp_path):
 def test_the_master_page_shows_to_the_masters_alone_and_asks_why():
     header = SITE.with_name("header.html").read_text()
     front = FRONT.read_text()
-    assert '<a href="#/master" data-view="master" id="master-link" hidden>Master</a>' in header
+    nav, menu = (
+        header[header.index('<nav id="nav">') : header.index("</nav>")],
+        header[header.index('id="user-menu"') :],
+    )
+    assert "#/master" not in nav and '<button class="pill" id="who" type="button" aria-haspopup="menu"' in header
+    assert '<a href="#/pledge" role="menuitem">Your pledge</a>' in menu  # under your name, for everyone
+    assert '<a href="#/master" role="menuitem" id="master-link" hidden>Swarm master</a>' in menu  # for the masters
+    assert 'document.getElementById("master-link").hidden = !answer.master;' in SITE.read_text()  # a subforum's too
+    assert 'document.querySelectorAll("#nav a, #user-menu a, #new, #brand")' in SITE.read_text()  # to the front page
     assert 'document.getElementById("master-link").hidden = !front.master;' in front
     assert "if (!front.master) return" in front and 'if (parts[0] === "master") return viewMaster();' in front
     assert "prompt(`${link.textContent}: why?" in front and "if (!reason || !reason.trim()) return;" in front
@@ -150,6 +158,36 @@ def test_the_allocations_show_to_everyone_and_the_masters_change_them_with_a_rea
         'act("Remove", "allocations/cap", {who: key.split("|")[0], model: key.split("|")[1], agents: null})' in master
     )
     assert "for (const field of extra.ask || []) {" in front  # each asks what it needs, then why
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_the_menu_under_your_name_opens_on_a_click_and_closes_on_another_a_choice_or_escape(tmp_path):
+    header = SITE.with_name("header.html").read_text()
+    code = header[header.index("<script>") + len("<script>") : header.index("</script>")]
+    fake = """const handlers = {};
+const element = (id) => ({id, hidden: id === "user-menu", attrs: {}, handlers: {},
+  setAttribute(name, value) { this.attrs[name] = value; },
+  addEventListener(kind, handler) { this.handlers[kind] = handler; }});
+const elements = {who: element("who"), "user-menu": element("user-menu")};
+const document = {getElementById: (id) => elements[id], addEventListener: (kind, handler) => { handlers[kind] = handler; }};
+"""
+    steps = """
+const menu = elements["user-menu"], who = elements.who, seen = [];
+const open = () => who.handlers.click({stopPropagation() {}});
+open(); seen.push(menu.hidden, who.attrs["aria-expanded"]);
+handlers.click({target: {closest: () => null}}); seen.push(menu.hidden);
+open(); handlers.keydown({key: "Escape"}); seen.push(menu.hidden);
+open(); menu.handlers.click({}); seen.push(menu.hidden);
+open(); handlers.click({target: {closest: () => ({})}}); seen.push(menu.hidden);
+open(); seen.push(menu.hidden);
+process.stdout.write(JSON.stringify(seen));
+"""
+    script = tmp_path / "menu.js"
+    script.write_text(fake + code + steps)
+    done = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60)
+    assert json.loads(done.stdout) == [False, "true", True, True, True, False, True]  # a click inside keeps it open;
+    # another on your name closes it
+    assert ".menu[hidden], .menu a[hidden] { display: none; }" in SITE.with_name("site.css").read_text()
 
 
 def test_the_board_has_a_page_of_its_areas():
