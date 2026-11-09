@@ -13,6 +13,9 @@ try { const theme = localStorage.getItem("f9-swarm-theme"); if (theme === "light
 .goal-line { color: var(--text); margin: 4px 0 2px; overflow-wrap: anywhere; }
 .where { color: var(--muted); font-size: 12px; }
 #who:hover { box-shadow: 0 0 0 1px var(--accent); text-decoration: none; }
+/* The Master page: the actions of each row, and the masters' log. */
+.acts a { margin-right: 10px; font-size: 12px; white-space: nowrap; }
+.event { padding: 4px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 /* The knowledge base: its search, its graph, and the document chosen. */
 .kb-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
 .kb-tools input[type=search], .kb-tools input[type=text] { flex: 1 1 220px; padding: 6px 10px; border: 1px solid var(--line);
@@ -79,7 +82,7 @@ main.wide #side { display: none; }
 const REFRESH = {{refresh}} * 1000;
 const token = new URLSearchParams(location.search).get("token") || "";
 const FORMS = ["pledge", "new", "knowledge"];  // views with a form, which the page redraws only when asked
-const LIVE = ["compute", "costs"];  // views of what changes without a post, which the page redraws at each refresh
+const LIVE = ["compute", "costs", "master"];  // views of what changes without a post, which the page redraws at each refresh
 let front = null;
 let shown = "";
 let editing = false;  // a form is being filled in: the page does not redraw under it
@@ -425,6 +428,116 @@ async function viewCosts() {
     <div class="card"><h3>By model</h3>${models ? `<table><tr><th>Model</th><th>Tier</th><th>Dollars</th><th>Tokens</th><th>Calls</th></tr>${models}</table>` : none}</div>
     <div class="card"><h3>By pledge: whose account paid</h3>${users ? `<table><tr><th>User</th><th>Dollars</th><th>Tokens</th><th>Calls</th></tr>${users}</table>` : none}</div>`;
 }
+
+// The Master page, for the swarm's masters alone: every subforum, process, server, runner and user, with what a
+// master may do to each. Every action asks why: the masters' log keeps it, and the subforum concerned hears of it.
+async function viewMaster() {
+  if (!front.master) return '<div class="card error">The Master page is for the swarm\'s masters.</div>';
+  const data = await api("/api/master");
+  const act = (label, action, extra = {}, danger = false) => `<a href="#" class="${danger ? "danger" : ""}" data-master="${esc(action)}"
+    data-extra="${esc(JSON.stringify(extra))}">${label}</a>`;
+  const usd = (value) => `$${Number(value || 0).toFixed(2)}`;
+  const forums = data.forums.map((forum) => {
+    const name = encodeURIComponent(forum.forum);
+    const open = ["starting", "running", "paused"].includes(forum.status);
+    const acts = [
+      open ? act(forum.status === "paused" ? "Resume" : "Pause", `forums/${name}/${forum.status === "paused" ? "resume" : "pause"}`) : "",
+      open ? act("Caps", `forums/${name}/budget`, {caps: true}) : "", open ? act("Admin", `forums/${name}/crew`, {admin: true}) : "",
+      open ? act("Stop", `forums/${name}/stop`) : "",
+      act("Delete", `forums/${name}/delete`, {confirm: forum.forum}, true)].join("");
+    return `<tr><td><a href="${forumLink(forum.forum)}">${esc(forum.forum)}</a></td><td>${esc(forum.owner)}</td>
+      <td>${statusPill(forum.status)}${forum.paused_by ? `<div class="meta">by ${esc(forum.paused_by)}</div>` : ""}</td>
+      <td>${usd(forum.usd)}${forum.budget_usd ? ` of ${usd(forum.budget_usd)}` : ""}</td>
+      <td>${Number(forum.gpu_hours || 0).toFixed(2)}${forum.budget_gpu_hours ? ` of ${forum.budget_gpu_hours}` : ""}</td>
+      <td>${forum.agents}</td>
+      <td>${forum.admin && forum.admin.models ? esc(forum.admin.models.join(", ")) + (forum.admin.effort ? ` <span class="meta">${esc(forum.admin.effort)}</span>` : "") : '<span class="meta">none</span>'}</td>
+      <td class="acts">${acts}</td></tr>`;
+  }).join("");
+  const jobs = data.jobs.map((job) => `<tr><td><a href="${forumLink(job.forum)}">${esc(job.forum)}</a></td>
+      <td>${job.task ? `<a href="${forumLink(job.forum, "#/tasks/all")}">${esc(job.what)}</a>` : esc(job.what)}</td>
+      <td>${esc(job.model)}</td><td>${esc(job.user)}${job.host ? ` <span class="meta">${esc(job.host)}</span>` : ""}</td>
+      <td>${ago(job.since)}${job.delivered ? "" : ' <span class="meta">waiting for its runner</span>'}</td>
+      <td class="acts">${act("Kill", "jobs/kill", {key: job.key})}${job.task ? act("Kill and cancel", "jobs/kill", {key: job.key, cancel: true}, true) : ""}</td></tr>`).join("");
+  const servers = [];
+  for (const host of data.hosts) {
+    const swarm = (host.processes || []).filter((process) => process.swarm);
+    const others = (host.processes || []).filter((process) => !process.swarm);
+    for (const server of host.servers.filter((server) => server.healthy)) {
+      servers.push(`<tr><td>${esc(host.name)}</td><td>${esc(server.name)}</td><td>${server.port}</td><td>${server.in_use || 0} of ${server.capacity || 0}</td>
+        <td>${esc([...new Set(swarm.map((process) => process.user))].join(", ") || "?")}${others.length ? `<div class="meta">and not the swarm's: ${esc(others.map((process) => `${process.user} ${process.used_mib} MiB`).join(", "))}</div>` : ""}</td>
+        <td class="acts">${act("Stop", "servers/stop", {host: host.name, model: server.name}, true)}</td></tr>`);
+    }
+  }
+  const runners = data.runners.map((runner) => {
+    const user = encodeURIComponent(runner.user);
+    const pledge = Object.entries(runner.pledge || {}).map(([model, count]) => `${esc(model)} x${count}`).join(", ") || "the GPU pcs";
+    return `<tr><td>${esc(runner.user)}</td><td>${esc(runner.host)}</td><td>${pledge}</td><td>${runner.running}</td><td>${ago(runner.since)}</td>
+      <td>${runner.draining ? "draining" : "takes work"}</td>
+      <td class="acts">${act(runner.draining ? "Take work again" : "Drain", `runners/${user}/${runner.draining ? "undrain" : "drain"}`)}${act("Disconnect", `runners/${user}/disconnect`, {}, true)}</td></tr>`;
+  }).join("");
+  const users = data.users.map((user) => {
+    const name = encodeURIComponent(user.name);
+    const pledge = Object.entries(user.pledge || {}).map(([model, count]) => `${esc(model)} x${count}`).join(", ");
+    const acts = user.master ? '<span class="meta">a master</span>' : act("Sign out", `users/${name}/signout`)
+      + (user.blocked ? act("Unblock", `users/${name}/unblock`) : act("Block", `users/${name}/block`, {}, true));
+    return `<tr><td>${esc(user.name)}</td><td>${ago(user.created)}</td><td>${user.subforums}</td><td>${pledge || '<span class="meta">none</span>'}</td>
+      <td>${esc(user.runner || "")}</td><td>${usd(user.usd)}</td><td>${user.blocked ? `blocked by ${esc(user.blocked)}` : ""}</td><td class="acts">${acts}</td></tr>`;
+  }).join("");
+  const log = data.log.map((event) => `<div class="event"><span class="meta">${ago(event.created)}</span> ${esc(event.reason)}</div>`).join("");
+  const none = (what) => `<div class="meta">${what}</div>`;
+  return `<div class="card goal"><div class="label">Master</div><h2>The whole swarm, for its masters</h2>
+      <div class="meta">Every subforum, process, server, runner and user. Each action asks why: the masters' log keeps it, and the subforum concerned hears of it on its log.</div></div>
+    <div class="card"><h3>Subforums</h3>${forums ? `<table><tr><th>Subforum</th><th>Owner</th><th>State</th><th>Claude and CERN</th><th>GPU-hours</th><th>Agents</th><th>Admin</th><th></th></tr>${forums}</table>` : none("None yet.")}</div>
+    <div class="card"><h3>Processes on the runners</h3>${jobs ? `<table><tr><th>Subforum</th><th>What</th><th>Model</th><th>Runner</th><th>Since</th><th></th></tr>${jobs}</table>` : none("None runs now.")}
+      <div class="meta" style="margin-top:6px">A killed process's task goes to another agent; Kill and cancel ends the task too.</div></div>
+    <div class="card"><h3>Model servers on the GPU pcs</h3>${servers.length ? `<table><tr><th>Pc</th><th>Model</th><th>Port</th><th>Slots in use</th><th>Started by</th><th></th></tr>${servers.join("")}</table>` : none("None runs now, as the runners last saw the pcs.")}
+      <div class="meta" style="margin-top:6px">Stop asks the runners: the one of the user whose agent started the server stops it. The pcs' other jobs are only shown.</div></div>
+    <div class="card"><h3>Runners</h3>${runners ? `<table><tr><th>User</th><th>Machine</th><th>Pledge</th><th>Running</th><th>Since</th><th>State</th><th></th></tr>${runners}</table>` : none("None connected.")}
+      <div class="meta" style="margin-top:6px">A drained runner takes no new work, and what it runs finishes; a disconnected one stops, until its user starts it again.</div></div>
+    <div class="card"><h3>Users</h3><table><tr><th>User</th><th>Since</th><th>Subforums</th><th>Pledge</th><th>Runner on</th><th>Paid</th><th>Blocked</th><th></th></tr>${users}</table>
+      <div class="meta" style="margin-top:6px">Sign out gives a user a new token: their links and sign-in work again once they sign in. A blocked user can do nothing, and their runner stops.</div></div>
+    <div class="card"><h3>What the masters did</h3>${log || none("Nothing yet.")}</div>`;
+}
+
+// A master's action on the Master page: it asks why, and what else it needs, then asks the daemon.
+document.addEventListener("click", async (event) => {
+  const link = event.target.closest("[data-master]");
+  if (!link) return;
+  event.preventDefault();
+  const extra = JSON.parse(link.dataset.extra || "{}");
+  const data = {...extra};
+  if (extra.confirm) {
+    const typed = prompt(`Type ${extra.confirm} to delete this subforum for good: its board and its folder go, what it spent stays in the books.`);
+    if (typed === null) return;
+    data.confirm = typed.trim();
+  }
+  if (extra.admin) {
+    delete data.admin;
+    const models = prompt("The models of its Admin, the routine one first, separated by commas: any model agents run on, such as claude-haiku-5.5, cern-glm-5.3-flash or qwen3.8-27b.", "");
+    if (models === null || !models.trim()) return;
+    const effort = prompt("Its effort, such as high: empty for each model's own.", "");
+    if (effort === null) return;
+    data.admin = {models: models.split(",").map((model) => model.trim()).filter(Boolean), effort: effort.trim() || null};
+  }
+  if (extra.caps) {
+    delete data.caps;
+    const dollars = prompt("The cap of its Claude and CERN spend, in dollars: 0 for none, empty to keep it.", "");
+    if (dollars === null) return;
+    const hours = prompt("The cap of its GPU time, in GPU-hours: 0 for none, empty to keep it.", "");
+    if (hours === null) return;
+    if (dollars.trim()) data.budget_usd = Number(dollars);
+    if (hours.trim()) data.budget_gpu_hours = Number(hours);
+  }
+  const reason = prompt(`${link.textContent}: why? The masters' log keeps it, and the subforum concerned hears it.`);
+  if (!reason || !reason.trim()) return;
+  data.reason = reason.trim();
+  try {
+    await api(`/api/master/${link.dataset.master}`, data);
+  } catch (error) {
+    alert(error.message);
+  }
+  refresh(true);
+});
 
 // The knowledge base: what the agents and the users keep, papers with their TeX, web pages, PDFs and notes. Its
 // documents are a graph, as in Obsidian: what cites what, what a summary names, what is close in meaning, and the
@@ -1312,6 +1425,7 @@ async function route() {
   if (parts[0] === "knowledge") return viewKnowledge(decodeURIComponent(parts[1] || ""));
   if (parts[0] === "pledge") return viewPledge();
   if (parts[0] === "new") return viewNew();
+  if (parts[0] === "master") return viewMaster();
   if (parts[0] === "topic") return viewBoard(sortOf(parts[2]), decodeURIComponent(parts[1] || ""));
   return viewBoard(sortOf(parts[0]), "");
 }
@@ -1322,6 +1436,7 @@ async function refresh(force) {
     const changed = !front || front.version !== answer.version;
     front = answer;
     document.getElementById("who").textContent = front.user;
+    document.getElementById("master-link").hidden = !front.master;
     const view = location.hash.slice(2).split("/")[0];
     const live = LIVE.includes(view) && shown === location.hash;
     if (!force && (editing || FORMS.includes(view) || (!changed && !live && shown === location.hash))) return;

@@ -264,7 +264,7 @@ class Runner:
             self.start_probe()
         self.sync(answer.get("sources") or [])
         if answer.get("stop"):
-            logger.info("Another runner of yours took over: this one stops.")
+            logger.info(f"This runner stops: {answer.get('why') or 'another runner of yours took over'}.")
             self.stop()
 
     def handle(self, job: dict[str, Any]) -> None:
@@ -289,6 +289,20 @@ class Runner:
             threading.Thread(target=self.folder, args=(job,), daemon=True, name=f"folder-{job['id']}").start()
         elif kind == "embed":
             threading.Thread(target=self.embed, args=(job,), daemon=True, name=f"embed-{job['id']}").start()
+        elif kind == "stop_server":
+            threading.Thread(target=self.stop_server, args=(job,), daemon=True, name="stop-server").start()
+
+    def stop_server(self, job: dict[str, Any]) -> None:
+        """Stop the server of a model on a GPU pc that a master asked to stop, when it is ours: it runs as the user
+        whose agent started it, and the others' runners find none of theirs there.
+        """
+        for host in self.config.make_hosts():
+            server = host.servers.get(str(job["model"])) if host.name == job["host"] else None
+            if server is not None:
+                try:
+                    logger.info(f"The swarm's master stops {server.name} on {host.name}: {server.stop()}")
+                except HostUnavailable as e:
+                    logger.warning(f"The server of {server.name} on {host.name} did not stop: {e}")
 
     def start(self, job: dict[str, Any]) -> None:
         """Start the process of a job: an agent's or a wake, with the API, a scratch of its own, and the sandbox

@@ -84,7 +84,7 @@ def swarm(config_file, tmp_path, monkeypatch, fake_claude):
         swarm={"dir": str(tmp_path / "swarms"), "refresh": 0.1, "admin_mode": "manual"},
         cern={"private_dir": str(tmp_path / "private")},
         daemon={"host": socket.gethostname(), "dir": str(home), "port": port, "forums": str(tmp_path / "forums"),
-                "poll_seconds": 1},
+                "poll_seconds": 1, "masters": []},  # no master but in the tests of the masters
     )  # fmt: skip
     config = load_config(path)
     daemon = Swarm(config, path)
@@ -267,7 +267,7 @@ def test_the_front_page_is_the_main_board_of_every_subforum(swarm, runner, tmp_p
     assert "function hostDetails(" in page.text and 'data-host="${esc(host.name)}"' in page.text  # a pc opens
     inside = httpx.get(f"{url}/f/{first}/").text  # a subforum has the same bar, and its own under it
     assert 'data-view="compute"' in inside and '<nav id="tabs">' in inside and "Areas</a>" in inside
-    assert httpx.get(f"{url}/api/user", params={"token": runner.token}).json() == {"user": ME}
+    assert httpx.get(f"{url}/api/user", params={"token": runner.token}).json() == {"user": ME, "master": False}
     hosts = httpx.get(f"{url}/api/compute", params={"token": runner.token}).json()
     assert [host["name"] for host in hosts] == ["a", "b"] and all(
         "no runner probed it yet" in host["status"] for host in hosts

@@ -349,6 +349,7 @@ daemon:
   poll_seconds: 20           # a runner's poll waits this long for work
   backups: /ceph/grid/home/atlas/jang/local_llm/swarm-backups   # a copy of the board a day, private: it holds tokens
   keep_backups: 14
+  masters: [jang]            # who steers the whole swarm on its Master page: every subforum, job, pc and user
 
 # The swarm: its settings hold for every subforum. Without the daemon, a swarm of your own runs in a hub process on
 # your machine.

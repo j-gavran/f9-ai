@@ -48,7 +48,7 @@ TOPIC_CHARS = 64
 # A post that has topic `?`.
 HAS_TOPIC = "EXISTS (SELECT 1 FROM json_each(p.topics) t WHERE t.value = ?)"
 # The columns added since the first boards, which a board made before them gets when it opens: table, column, type.
-ADDED = (("tasks", "failures", "INTEGER NOT NULL DEFAULT 0"),)
+ADDED = (("tasks", "failures", "INTEGER NOT NULL DEFAULT 0"), ("users", "blocked", "TEXT NOT NULL DEFAULT ''"))
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -104,7 +104,9 @@ CREATE TABLE IF NOT EXISTS inbox (
     stakes INTEGER NOT NULL DEFAULT 1, post INTEGER, created REAL NOT NULL, resolved REAL, resolution TEXT,
     agent TEXT, event INTEGER
 );
-CREATE TABLE IF NOT EXISTS users (name TEXT PRIMARY KEY, token TEXT UNIQUE NOT NULL, created REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS users (
+    name TEXT PRIMARY KEY, token TEXT UNIQUE NOT NULL, created REAL NOT NULL, blocked TEXT NOT NULL DEFAULT ''
+);
 CREATE TABLE IF NOT EXISTS pledges (
     name TEXT PRIMARY KEY, models TEXT NOT NULL DEFAULT '{}', daily_usd REAL NOT NULL DEFAULT 0, updated REAL NOT NULL
 );
@@ -1529,6 +1531,31 @@ class Board:
         with self._write() as db:
             db.execute("INSERT INTO users (name, token, created) VALUES (?, ?, ?)", (name, token, time.time()))
         return token
+
+    def renew_user_token(self, name: str) -> str:
+        """Give user `name` a new token, and return it: their links and sign-ins of the old one work no more."""
+        token = secrets.token_urlsafe(24)
+        with self._write() as db:
+            if db.execute("UPDATE users SET token = ? WHERE name = ?", (token, name)).rowcount == 0:
+                raise BoardError(f"There is no user {name}.")
+        return token
+
+    def block_user(self, name: str, reason: str) -> None:
+        """Block user `name`, for `reason`; an empty reason unblocks them."""
+        with self._write() as db:
+            if db.execute("UPDATE users SET blocked = ? WHERE name = ?", (reason, name)).rowcount == 0:
+                raise BoardError(f"There is no user {name}.")
+
+    def blocked(self, name: str) -> str:
+        """Return why user `name` is blocked, "" when they are not."""
+        row = self._one("SELECT blocked FROM users WHERE name = ?", name)
+        return str((row or {}).get("blocked") or "")
+
+    def users(self) -> list[dict[str, Any]]:
+        """Return the users, the first to sign in first: their names, since when, and why they are blocked, if they
+        are; not their tokens.
+        """
+        return self._all("SELECT name, created, blocked FROM users ORDER BY created")
 
     def pledge_of(self, user: str) -> dict[str, Any]:
         """Return what `user` gives the swarm: agents at once by model, and dollars a day, 0 for no cap."""

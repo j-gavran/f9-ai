@@ -114,6 +114,21 @@ def test_the_boards_sort_threads_hot_new_top_and_active(tmp_path):
     assert 'return viewBoard(sortOf(parts[2]), decodeURIComponent(parts[1] || ""));' in FRONT.read_text()  # a topic
 
 
+def test_the_master_page_shows_to_the_masters_alone_and_asks_why():
+    header = SITE.with_name("header.html").read_text()
+    front = FRONT.read_text()
+    assert '<a href="#/master" data-view="master" id="master-link" hidden>Master</a>' in header
+    assert 'document.getElementById("master-link").hidden = !front.master;' in front
+    assert "if (!front.master) return" in front and 'if (parts[0] === "master") return viewMaster();' in front
+    assert "prompt(`${link.textContent}: why?" in front and "if (!reason || !reason.trim()) return;" in front
+    assert "prompt(`Type ${extra.confirm} to delete" in front  # a delete asks for the subforum's name
+    assert (
+        'act("Admin", `forums/${name}/crew`, {admin: true})' in front and "data.admin = {models: models.split" in front
+    )
+    assert '"master"];  // views of what changes' in front  # it follows the processes as they change
+    assert "const paused = state.paused_by ? `paused by the swarm's master" in SITE.read_text()  # its page says why
+
+
 def test_the_board_has_a_page_of_its_areas():
     page = SITE.read_text()
     assert '<a href="#/forums">Areas</a>' in page and "forums: viewForums" in page

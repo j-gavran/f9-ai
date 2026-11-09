@@ -310,6 +310,7 @@ class Hub:
             "swarm": self.swarm,
             "owner": board.get("owner"),
             "status": board.get("status"),
+            "paused_by": board.get("paused_by"),  # a master who paused it, and why
             "created": float(board.get("created", "0")),
             "workdir": board.get("workdir"),
             "goal": board.get_post(int(goal)) if goal else None,
@@ -1362,8 +1363,26 @@ class Hub:
                     raise BoardError(f"{key} must not be negative, 0 for no cap, got {value:g}.")
                 self.board.set(key, str(value))
                 self.board.log("budget", actor.name, "swarm", f"{key} set to {value}")
-        if self.board.get("status") == "paused":
+        if self.board.get("status") == "paused" and not self.board.get("paused_by"):  # a master's pause holds
             self.board.set("status", "running")
+
+    def pause(self, by: str, reason: str) -> None:
+        """Pause the swarm for `by`, a master of the swarm, and `reason`: the tasks that run finish, and nothing new
+        starts until it resumes; a change of the budget does not resume it.
+        """
+        if self.board.get("status") not in ("running", "paused"):
+            raise BoardError(f"The swarm is {self.board.get('status') or 'not started'}: only a running one pauses.")
+        self.board.set("status", "paused")
+        self.board.set("paused_by", f"{by}: {reason}")
+        self.board.log("pause", by, "swarm", reason)
+
+    def resume(self, by: str, reason: str) -> None:
+        """Resume the swarm that `pause` or a cap paused, for `by` and `reason`: a cap still reached pauses it again."""
+        if self.board.get("status") != "paused":
+            raise BoardError(f"The swarm is {self.board.get('status') or 'not started'}, not paused.")
+        self.board.set("status", "running")
+        self.board.set("paused_by", "")
+        self.board.log("resume", by, "swarm", reason)
 
     # The meters and the caps, checked by the background loop.
 

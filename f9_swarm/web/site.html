@@ -801,7 +801,9 @@ async function refresh(force) {
     crewButton.textContent = owner ? "+ Crew" : "Crew";
     crewButton.classList.toggle("quiet", !owner);
     const goal = state.goal ? plain(state.goal.title) : "";
-    document.getElementById("forum-goal").textContent = [state.owner ? `${state.owner}'s` : "", goal].filter(Boolean).join(" · ");
+    const paused = state.paused_by ? `paused by the swarm's master ${state.paused_by}` : "";  // and why
+    document.getElementById("forum-goal").textContent = [state.owner ? `${state.owner}'s` : "", goal, paused].filter(Boolean).join(" · ");
+    status.title = paused;
     document.title = `${state.swarm} · F9 Swarm`;
     if (!force && (composing || (state.version === shownVersion && location.hash === shownRoute))) return;
     agents = {};

@@ -45,6 +45,7 @@ from f9_swarm.swarm.hub import LOGO, Hub, NotFound, check_crew, crew_options, ro
 from f9_swarm.swarm.knowledge import Knowledge, KnowledgeError
 from f9_swarm.swarm.lifecycle import ADMIN_MODES, files_of
 from f9_swarm.swarm.link import AS_HEADER, FORUM_HEADER, prepare_shared
+from f9_swarm.swarm.master import Master
 from f9_swarm.swarm.pool import MAX_PLEDGE, MIN_CLAUDE, Pool, PoolExecutor
 from f9_swarm.swarm.powers import Actor, Forbidden
 from f9_swarm.swarm.roles import RESERVED
@@ -96,6 +97,7 @@ class Swarm:
         self.pool = Pool(config.models, self.board, self.settings.poll_seconds)
         self.hosts = [host for host in config.make_hosts() if host.name not in config.swarm.skip_hosts]
         self.hubs: dict[str, Hub] = {}  # the open subforums
+        self.master = Master(self)  # what the swarm's masters see and do
         self._views: dict[str, Hub] = {}  # the hubs that show a closed subforum on the website, and run nothing
         self._lock = threading.RLock()
         self._stopping = threading.Event()
@@ -107,6 +109,13 @@ class Swarm:
         self.knowledge = (
             Knowledge(Path(folder), self.directory / "knowledge.db", owner_of=self.owner_of) if folder else None
         )
+
+    def is_master(self, user: str) -> bool:
+        """Return whether `user` is a master of the swarm, who steers every subforum, job, pc and user: one of
+        `daemon.masters`, by default the user the daemon runs as.
+        """
+        masters = self.settings.masters
+        return user in (masters if masters is not None else [pwd.getpwuid(os.getuid()).pw_name])
 
     def owner_of(self, forum: str) -> str:
         """Return the user who owns subforum `forum`, "" for one the board no longer has."""
@@ -273,14 +282,15 @@ class Swarm:
             names.update(path.name for path in self.forums.iterdir())
         return names
 
-    def delete_forum(self, forum: str, user: str) -> dict[str, Any]:
-        """Delete subforum `forum` of `user`, for good: its work stops, and its board and its folder go; what it spent
-        stays in the books, and its branches in the checkout they were brought to. Return what could not be deleted.
+    def delete_forum(self, forum: str, user: str, master: bool = False) -> dict[str, Any]:
+        """Delete subforum `forum` of `user`, or of anyone when a `master` of the swarm deletes it, for good: its work
+        stops, and its board and its folder go; what it spent stays in the books, and its branches in the checkout
+        they were brought to. Return what could not be deleted.
         """
         with self._lock:
             if forum not in self.board.forums():
                 raise NotFound(f"No subforum {forum}.")
-            if self.board.scope(forum).get("owner") != user:
+            if self.board.scope(forum).get("owner") != user and not (master and self.is_master(user)):
                 raise Forbidden(f"Subforum {forum} is not yours: only its owner deletes it.")
             hub = self.hubs.pop(forum, None)
             self._views.pop(forum, None)
@@ -340,7 +350,7 @@ class Swarm:
                 "version": version, "refresh": self.config.swarm.refresh,
             }  # fmt: skip
             self._front = cached = (time.time(), version, front)
-        return {**cached[2], "user": user}
+        return {**cached[2], "user": user, "master": self.is_master(user)}
 
     def topic_threads(self, topic: str) -> list[dict[str, Any]]:
         """Return the latest active threads of topic `topic` in every subforum, FRONT_THREADS of them, for the front
@@ -674,6 +684,9 @@ class Swarm:
         found = self.board.user_of(token)
         if found is None:
             raise Forbidden("Unknown token: sign in with `f9-swarm login`, and take your link from `f9-swarm board`.")
+        blocked = self.board.blocked(found)
+        if blocked:
+            raise Forbidden(f"The swarm's master blocked {found}: {blocked}")
         return found
 
     def as_user(self, forum: str, user: str, admin: bool) -> Actor:
@@ -682,6 +695,8 @@ class Swarm:
         """
         board = self.board.scope(forum)
         if board.get("owner") != user:
+            if admin and self.is_master(user):
+                return Actor("admin", "admin")  # a master acts as the Admin of any subforum
             if admin:
                 raise Forbidden(f"Subforum {forum} is not yours: its owner's Admin is in charge of it.")
             return Actor("viewer", "viewer")
@@ -760,7 +775,19 @@ class DaemonHandler(BaseHTTPRequestHandler):
                 self._json(200, swarm.set_pledge(user, data) if method == "POST" else swarm.pledge(user))
                 return
             if parts == ["api", "user"]:
-                self._json(200, {"user": swarm.user(token)})
+                user = swarm.user(token)
+                self._json(200, {"user": user, "master": swarm.is_master(user)})
+                return
+            if parts[:2] == ["api", "master"]:
+                user = swarm.user(token)
+                if not swarm.is_master(user):
+                    raise Forbidden("Only the swarm's masters steer the whole swarm.")
+                if method == "GET" and parts == ["api", "master"]:
+                    self._json(200, swarm.master.overview())
+                elif method == "POST":
+                    self._json(200, swarm.master.act(user, parts[2:], data))
+                else:
+                    raise NotFound(f"No {method} {url.path}.")
                 return
             if parts == ["api", "compute"]:
                 swarm.user(token)
@@ -825,7 +852,12 @@ class DaemonHandler(BaseHTTPRequestHandler):
         forum = self.headers.get(FORUM_HEADER, "")
         if not forum:
             raise BoardError("Say which subforum you act in.")
-        return swarm.hub_of(forum), swarm.as_user(forum, user, self.headers.get(AS_HEADER) == "admin")
+        hub = swarm.hub_of(forum)
+        acting = swarm.as_user(forum, user, self.headers.get(AS_HEADER) == "admin")
+        if acting.rank == "admin" and self.command == "POST" and swarm.owner_of(forum) != user:
+            path = self.path.split("?")[0]
+            swarm.master.record(user, f"acted as the Admin of subforum {forum}: POST {path}", "as its Admin", forum)
+        return hub, acting
 
     def runner(self, swarm: Swarm, parts: list[str], token: str, data: dict[str, Any]) -> Any:
         """Answer a runner: its hello, its polls and its goodbye."""
