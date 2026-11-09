@@ -168,6 +168,8 @@ def _desk(entry: Any, where: str, models: dict[str, Model]) -> DeskModels | None
         if isinstance(found, LocalModel) and found.kind != "chat":
             raise ValueError(f"{where} runs on models agents run on, and {model} is not one.")
     check_effort(desk.effort, desk.models, models, where)
+    for model, effort in desk.efforts.items():
+        check_effort(effort, [model], models, f"{where}.efforts")
     return desk
 
 

@@ -9,7 +9,8 @@ from test_long_runs import FakeProcess
 from test_teamwork import Direct
 
 from f9_swarm.agents.model import Reply, ToolCall
-from f9_swarm.config import load_config
+from f9_swarm.config import load_config, parse_crew
+from f9_swarm.swarm import admin as admin_module
 from f9_swarm.swarm import executor as executor_module
 from f9_swarm.swarm import lifecycle
 from f9_swarm.swarm import wake as wake_module
@@ -18,6 +19,7 @@ from f9_swarm.swarm.board import BoardError
 from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.hub import Hub
 from f9_swarm.swarm.powers import Actor
+from f9_swarm.swarm.roles import DeskModels, desk_text
 
 MODELS = {**BASE["models"], "big": {"backend": "claude", "family": "c", "id": "claude-big", "effort": "high"}}
 ROLES = {
@@ -112,6 +114,31 @@ def test_the_admin_wakes_at_once_for_high_stakes_and_waits_for_the_rest(hub):
     hub.board.set("budget_usd", "5")
     hub.desk.tick()
     assert not hub.desk.awake  # you are the Admin
+
+
+def test_each_model_of_the_admin_wakes_at_its_own_effort(hub, monkeypatch):
+    orders = []
+    monkeypatch.setattr(admin_module, "write_private", lambda path, text, *mode: orders.append(json.loads(text)))
+    monkeypatch.setattr(hub.crew.executor, "start", lambda *args, **kwargs: None)
+    hub.config.crew.admin = DeskModels(["claude", "big"], effort="low", efforts={"big": "max"})
+    hub.desk.wake([{"kind": "question"}])
+    hub.desk.wake([{"kind": "report"}])  # high stakes: its last model
+    hub.config.crew.admin = DeskModels(["claude", "big"])
+    hub.desk.wake([{"kind": "report"}])
+    assert [(order["model"], order["effort"]) for order in orders] == [
+        ("claude", "low"), ("big", "max"), ("big", "high")  # its own effort, else the Admin's, else the model's
+    ]  # fmt: skip
+    models = hub.config.models
+    crew = parse_crew({"admin": {"models": ["claude", "big"], "efforts": {"big": "xhigh", "claude": ""}}}, models)
+    assert crew.admin.efforts == {"big": "xhigh"} and crew.admin.effort_of("claude") is None
+    with pytest.raises(ValueError, match="does not wake on"):
+        parse_crew({"admin": {"models": ["claude"], "efforts": {"big": "max"}}}, models)
+    with pytest.raises(ValueError, match="does not suit m"):
+        parse_crew({"admin": {"models": ["claude", "m"], "efforts": {"m": "max"}}}, models)  # a local model's
+    assert desk_text({"models": ["claude", "big"], "effort": "low", "efforts": {"big": "max"}}) == (
+        "claude at effort low, then big at effort max"
+    )
+    assert desk_text({"models": ["claude"]}) == "claude" and desk_text(None) == "nothing"
 
 
 def test_a_swarm_with_nothing_at_work_wakes_its_admin_at_once(hub):

@@ -880,7 +880,7 @@ class AdminDesk:
             budget = min(budget, cap - self.board.spend()["usd"])  # what is left of it, at most
         started = time.time()
         stamp = f"{started:.6f}"
-        effort = self.role.effort if self.role is not None and self.role.effort else model.effort
+        effort = (self.role.effort_of(model.name) if self.role is not None else None) or model.effort
         order = {
             "briefing": text, "model": model.name, "effort": effort, "budget": budget,
             "config": str(self.crew.config_file),

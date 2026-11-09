@@ -14,6 +14,7 @@ from f9_swarm.swarm.allocations import ALL, MAX_AGENTS, MAX_WEIGHT, Allocations
 from f9_swarm.swarm.board import BoardError
 from f9_swarm.swarm.hub import NotFound
 from f9_swarm.swarm.powers import Actor
+from f9_swarm.swarm.roles import desk_text
 
 if TYPE_CHECKING:
     from f9_swarm.swarm.daemon import Swarm
@@ -173,9 +174,7 @@ class Master:
         else:
             raise BoardError("Give the crew, or the models and effort of its Admin.")
         crew = hub.set_crew(Actor(owner_actor(hub.board), "user"), settings)
-        admin = crew["settings"]["admin"] or {}
-        effort = f" at effort {admin['effort']}" if admin.get("effort") else ""
-        return f"set the crew of subforum {forum}: its Admin on {', '.join(admin.get('models') or ['nothing'])}{effort}"
+        return f"set the crew of subforum {forum}: its Admin on {desk_text(crew['settings']['admin'])}"
 
     def kill(self, master: str, reason: str, data: dict[str, Any]) -> dict[str, Any]:
         """Kill, or terminate, the processes that run: one by its key, or those of a subforum or of a user's runner;
