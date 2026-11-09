@@ -29,8 +29,7 @@ ssh:
 # with the largest the free memory holds, and its supervisor tries the next when it runs out of memory loading.
 # The 24 GB pcs serve qwen3.8-27b, gemma-4-31b, gemma-4-26b-a4b, nanbeige4.3-33b, glm-4.7-flash and
 # nemotron-3.5-bolt-74b-a9b, and pc12 the two glm-5.3-flash of Project Maya too, one at a time, as each takes most
-# of a GPU; of the 8 GB cards, pc10 serves qwen3.5-9b, pc11 the embedding model, and pc02 either when its pc is
-# taken: a pc serves the model a run asks for, and another once that server has stopped, idle for `idle_timeout`. Each
+# of a GPU; of the 8 GB cards, pc10 and pc02 serve qwen3.5-9b, and pc11 the embedding model: a pc serves the model a run asks for, and another once that server has stopped, idle for `idle_timeout`. Each
 # model lists the pcs in another order, so runs of different models starting together load on different pcs, and
 # a pc that loads one model is not started on for another.
 # `family`: a review goes to an agent on a model of another family than the work's when one is free, else to any
@@ -180,7 +179,7 @@ models:
     family: qwen
     file: /ceph/grid/home/atlas/jang/local_llm/unsloth/Qwen3.5-9B-GGUF/Qwen3.5-9B-IQ4_XS.gguf
     port: 8083
-    hosts: [pc10, pc02]        # the 8 GB card of pc10, which serves it alone, else pc02's
+    hosts: [pc10, pc02]        # the 8 GB cards of pc10 and pc02, which serve it alone
     vram_mib: 6950             # measured 6.6 GB with 88k of context in two slots, and room to load
     fallbacks:                 # for a GPU with less free, such as one shared with another user's small job
       - {context: 65536, vram_mib: 6450}
@@ -197,8 +196,7 @@ models:
     family: qwen               # news and the planners' duplicates; a runner embeds for the daemon
     file: /ceph/grid/home/atlas/jang/local_llm/Qwen/Qwen3-Embedding-0.6B-GGUF/Qwen3-Embedding-0.6B-Q8_0.gguf
     port: 8087
-    hosts: [pc11, pc02]        # the 8 GB card of pc11, which serves it alone, else pc02's: one server embeds for
-                               # every user
+    hosts: [pc11]              # the 8 GB card of pc11, which serves it alone: one server embeds for every user
     vram_mib: 5600             # measured 5.3 GB on a 2060; pc11's desktop takes 1.1 GB more
     # Qwen3-Embedding-0.6B: 1024 numbers per text. Four slots of 8192 tokens, and batches as large: a whole post
     # of 10000 characters is about 3200 tokens, four of them in 1.5 s.
@@ -273,7 +271,7 @@ models:
     template_kwargs: {enable_thinking: true}
 
 # GPU hosts, tried in the order a model lists them when several are equally good. pc02, pc10 and pc11 have an
-# RTX 2060 SUPER (8 GB): pc10 serves qwen3.5-9b, pc11 the embedding model, pc02 either; pc04 and pc12 to pc18 an
+# RTX 2060 SUPER (8 GB): pc02 and pc10 serve qwen3.5-9b, pc11 the embedding model; pc04 and pc12 to pc18 an
 # RTX 4090 (24 GB), of which the swarm leaves pc17 alone. A pc joins the swarm when it is named here and in the
 # hosts of the models it should serve, and leaves when it is taken out of both; the docs name no pc for that reason.
 hosts:
