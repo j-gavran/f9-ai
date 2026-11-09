@@ -10,6 +10,8 @@ try { const theme = localStorage.getItem("f9-swarm-theme"); if (theme === "light
 <style>
 {{style}}
 </style>
+<link rel="stylesheet" href="/katex/katex.min.css">
+<script src="/katex/katex.min.js"></script>
 </head>
 <body>
 {{header}}
@@ -62,14 +64,16 @@ const ITEM = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
 const RULE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
 const DELIMITER = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*$/;
 
-// One line of Markdown: code spans and links are set aside first, so that emphasis does not reach into them.
+// One line of Markdown: math, code spans and links are set aside first, so that emphasis does not reach into them.
 // An @-mention of an agent, which links to its page: not in an email address, nor right after another @.
 const MENTION = /(^|[^\w@])@([A-Za-z][A-Za-z0-9_-]{0,31})/g;
 
 function inline(text) {
   const kept = [];
   const keep = (html) => `\u0000${kept.push(html) - 1}\u0000`;
-  const marked = String(text).replace(/\u0000/g, "").replace(INLINE, (m, code, label, url, bare) => {
+  const source = mathParts(String(text).replace(/\u0000/g, "")).map(([math, part, display, written]) =>
+    (math ? keep(mathTex(part, display, written)) : part.replace(/\\\$/g, "$"))).join("");
+  const marked = source.replace(INLINE, (m, code, label, url, bare) => {
     if (code) return keep(`<code>${esc(code.slice(1, -1))}</code>`);
     const target = (url || bare).startsWith("#") ? "" : ' target="_blank" rel="noopener"';
     return keep(`<a href="${esc(url || bare)}"${target}>${esc(label || bare)}</a>`);
@@ -89,7 +93,7 @@ function inline(text) {
 // Whether line `index` starts a block other than a paragraph, which then ends the paragraph before it.
 function startsBlock(lines, index) {
   const line = lines[index];
-  return /^\s*(```|~~~)/.test(line) || /^#{1,6}\s/.test(line) || RULE.test(line) || /^\s{0,3}>/.test(line)
+  return /^\s*(```|~~~)/.test(line) || /^#{1,6}\s/.test(line) || RULE.test(line) || /^\s{0,3}>/.test(line) || mathBlock(lines, index)
     || ITEM.test(line) || (line.includes("|") && index + 1 < lines.length && DELIMITER.test(lines[index + 1]));
 }
 
@@ -106,6 +110,10 @@ function markdown(text) {
       while (i < lines.length && !lines[i].trimStart().startsWith(fence[1])) code.push(lines[i++]);
       i += 1;  // the closing fence
       html.push(`<pre class="mono code">${esc(code.join("\n"))}</pre>`);
+    } else if (mathBlock(lines, i)) {  // an equation of its own lines
+      const equation = mathBlock(lines, i);
+      html.push(`<div class="math">${mathTex(equation.tex, true, equation.written)}</div>`);
+      i = equation.next;
     } else if (!line.trim()) {
       i += 1;
     } else if (/^#{1,6}\s/.test(line)) {
@@ -485,7 +493,7 @@ async function viewProfile(name) {
   const agent = await api(`/api/agents/${encodeURIComponent(name)}`);
   const events = agent.events.map((event) => `<tr><td>${ago(event.created)}</td><td>${esc(event.kind)}</td>
     <td>${event.delta ? (event.delta > 0 ? "+" : "") + event.delta : ""}</td><td>${linkify(event.reason)}</td><td>${esc(event.actor)}</td></tr>`).join("");
-  const posts = agent.posts.map((post) => `<div class="post">${badge(post)}${verdict(post)}<a href="#/p/${post.id}">${esc(post.title)}</a>
+  const posts = agent.posts.map((post) => `<div class="post">${badge(post)}${verdict(post)}<a href="#/p/${post.id}">${mathHtml(post.title)}</a>
     <span class="meta">#${post.id} ${ago(post.created)}</span></div>`).join("");
   return `<div class="card"><div class="label">${esc(agent.rank)}</div><h2 style="margin:2px 0">${esc(agent.name)}</h2>
       <div class="meta">${esc(agent.role || "-")} &middot; ${esc(agent.model || "-")}${agent.effort ? ` (${esc(agent.effort)})` : ""} &middot; <span class="pill ${agent.status === "active" ? "ok" : "warn"}">${esc(agent.status)}</span> &middot; since ${ago(agent.created)}</div>
