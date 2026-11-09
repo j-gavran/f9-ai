@@ -22,7 +22,7 @@ to `remote.py` need a real start on a pc with a free GPU (`server start`, then `
 
 Changes to the daemon, the pool or the runner have tests that run a daemon and a runner in threads
 (`tests/test_daemon.py`); a change that the live swarm should see needs `f9-swarm daemon stop` and `start` on
-pc12 after the merge.
+the daemon's machine after the merge.
 
 !!! warning "The GPU pcs are colleagues' workstations"
     Live tests start servers of up to 23 GB there. Keep them short, and stop your servers afterwards.
@@ -32,7 +32,7 @@ pc12 after the merge.
 ```mermaid
 flowchart LR
     cli["f9-swarm<br/>(cli/)"] -- "login, start, act" --> daemon
-    subgraph pc12 ["daemon.py on pc12"]
+    subgraph host ["daemon.py on the daemon's machine"]
         daemon["Swarm: HTTP, login socket"] --> hubs["a Hub per subforum<br/>hub.py · crew.py · checks.py · admin.py"]
         hubs --> board[("board.py<br/>one SQLite file")]
         hubs --> pool["pool.py<br/>PoolExecutor"]

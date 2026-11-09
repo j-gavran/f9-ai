@@ -71,13 +71,13 @@ process on the GPU with its user, who is logged in, and whether a run of each mo
 Starts or stops the model servers of one pc.
 
 ```bash
-f9-swarm server start pc18                    # every model of pc18
-f9-swarm server start pc11 --model qwen3-embedding-0.6b   # only one
-f9-swarm server stop pc18
+f9-swarm server start PC                      # every model of PC, by its name in hosts
+f9-swarm server start PC --model qwen3.5-9b   # only one
+f9-swarm server stop PC
 ```
 
 `start` prints the local URL of each server, through its ssh tunnel. `stop` stops only servers you
-started. A server started by hand, such as one on pc12, is never stopped.
+started. A server started by hand is never stopped.
 
 ## `f9-swarm cern`
 
@@ -96,13 +96,13 @@ PATH check`.
 
 ## The swarm, its daemon and your runner
 
-The swarm is one, for every user, always on: its daemon runs on pc12, and each goal a user brings is a subforum
+The swarm is one, for every user, always on: its daemon runs on the machine `daemon.host` names, and each goal a user brings is a subforum
 of its one board. Your runner runs work for the swarm on what you pledge. Most of it is also on the website: a new
 subforum, its crew, and your pledge, by clicking your name. See [Running a swarm](../swarm/running.md).
 
 | Command | What it does |
 |---|---|
-| `f9-swarm login` | signs you in to the swarm: its daemon knows you by your user on pc12, through its login socket, and the token goes to your private folder. In a terminal, it asks what you pledge: your Claude account, agents at once on each Claude model, at least 5 in all; your CERN models; and dollars a day. Then it starts your runner |
+| `f9-swarm login` | signs you in to the swarm: its daemon knows you by your user on its machine, through its login socket, and the token goes to your private folder. In a terminal, it asks what you pledge: your Claude account, agents at once on each Claude model, at least 5 in all; your CERN models; and dollars a day. Then it starts your runner |
 | `f9-swarm runner start` | starts your runner on this machine in the background; `login` and `start` start it too |
 | `f9-swarm runner run` | runs your runner in the foreground |
 | `f9-swarm runner stop` | stops your runner here: the processes it ran end, and their tasks go on on other runners |

@@ -5,17 +5,15 @@ ceph serves every pc, so it must run on all their CPUs and GPUs.
 
 ## Why a portable build
 
-The pcs differ:
+The pcs differ, in their CPUs and their GPUs: some CPUs have AVX-512 and some only AVX2, and the GPUs are of more
+than one CUDA architecture. `f9-swarm check` lists the GPU of each pc of `hosts`, and on a pc
+`nvidia-smi --query-gpu=name,compute_cap --format=csv` gives its compute capability: 7.5 is the architecture
+`sm_75`, 8.9 is `sm_89`.
 
-| Pcs | CPU | GPU | CUDA architecture |
-|---|---|---|---|
-| pc10, pc11 | AMD Ryzen 9 3900X (Zen 2): AVX2, no AVX-512 | RTX 2060 SUPER, 8 GB | `sm_75` (Turing) |
-| pc12 to pc18 | AMD Ryzen 9 7900X (Zen 4): AVX-512 | RTX 4090, 24 GB | `sm_89` (Ada) |
-
-A default build (`GGML_NATIVE=ON`) is tuned for the machine that compiles it. Built on pc12, it uses
-AVX-512, and on pc10 it dies at once with `Illegal instruction`; its CUDA code covers only the 4090. The
-portable build turns the native tuning off, keeps the CPU at AVX2, which every pc has, and compiles the
-CUDA kernels for both architectures. The CPU code hardly matters, because every layer of the model runs
+A default build (`GGML_NATIVE=ON`) is tuned for the machine that compiles it. Built on a pc with AVX-512, it dies
+at once with `Illegal instruction` on a pc without, and its CUDA code covers only that pc's GPU. The portable build
+turns the native tuning off, keeps the CPU at AVX2, which every pc has, and compiles the CUDA kernels for the
+architecture of every kind of GPU among the pcs. The CPU code hardly matters, because every layer of the model runs
 on the GPU (`-ngl 99`).
 
 ## Build
@@ -25,23 +23,24 @@ The build is llama.cpp release **b12189** (November 2026), from its checkout on 
 24 GB build of Nemotron 3.5 Bolt keeps a number of experts for each layer, which the build before, b10455,
 could not read (`key nemotron_h_moe.expert_used_count has wrong type arr but expected type u32`).
 
-To build another release, move the checkout to its tag, then build on any pc with the CUDA toolkit in
-`/opt/cuda` (pc18 has it), into a build directory on local disk:
+To build another release, move the checkout to its tag, then build on a pc with the CUDA toolkit in `/opt/cuda`
+(`ls /opt/cuda/bin/nvcc` tells), into a build directory on local disk, with the architectures of the pcs' GPUs:
 
 ```bash
 src=/ceph/grid/home/atlas/jang/local_llm/llama.cpp
 git -C $src fetch --tags origin && git -C $src checkout b12189    # the release to build
+archs="75;89"   # the CUDA architectures of the pcs' GPUs, by compute capability: 7.5 is 75, 8.9 is 89
 mkdir -p /data0/$USER/llama-build && cd /data0/$USER/llama-build
 cmake -S $src -B . -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_CUDA_COMPILER=/opt/cuda/bin/nvcc -DGGML_CUDA=ON -DGGML_CUDA_NCCL=OFF \
   -DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_BMI2=ON -DGGML_AVX512=OFF \
-  -DCMAKE_CUDA_ARCHITECTURES="75;89" -DBUILD_SHARED_LIBS=OFF \
+  -DCMAKE_CUDA_ARCHITECTURES="$archs" -DBUILD_SHARED_LIBS=OFF \
   -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF
 ninja -j 30 llama-server
 ```
 
-It takes about 3.5 minutes on pc18's 32 threads. The binary is static, apart from the CUDA runtime that
-every pc has in `/opt/cuda`. Check that it holds both architectures:
+It takes about 3.5 minutes on 32 threads. The binary is static, apart from the CUDA runtime that every pc has in
+`/opt/cuda`. Check that it holds every architecture:
 
 ```bash
 /opt/cuda/bin/cuobjdump --list-elf bin/llama-server | grep -o "sm_[0-9]*" | sort | uniq -c
@@ -60,11 +59,11 @@ cp bin/llama-server $dir/llama-server.new && mv $dir/llama-server.new $dir/llama
 
 `server.binary` in `config.yaml` points there. A new llama.cpp can change how a chat template, or the tool calls
 in it, is read, so run a small task on every model before you rely on it, each on a pc of its own
-(`f9-swarm run --model NAME --host PC "..."`), and read the memory each takes in `f9-swarm check`. Check it on one pc of each kind before you rely on it:
+(`f9-swarm run --model NAME --host PC "..."`), and read the memory each takes in `f9-swarm check`. Check it on one pc
+of each kind of CPU and GPU before you rely on it, by the pc's ssh name in `hosts`:
 
 ```bash
-ssh f9pc10.ijs.si /ceph/grid/home/atlas/jang/local_llm/llama.cpp/portable/llama-server --list-devices
-ssh f9pc13.ijs.si /ceph/grid/home/atlas/jang/local_llm/llama.cpp/portable/llama-server --list-devices
+ssh PC /ceph/grid/home/atlas/jang/local_llm/llama.cpp/portable/llama-server --list-devices
 ```
 
 !!! warning "Servers keep the binary they started with"

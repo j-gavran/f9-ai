@@ -5,7 +5,7 @@ This page is about the machinery under every agent: the GPU pcs, their model ser
 its user's machine, and the swarm's pool decides which runner takes which task.
 
 ```text
-this machine                                 GPU pc (f9pc12 to f9pc18)
+this machine                                 GPU pc (one of hosts in config.yaml)
 f9-swarm     -- ssh: probe, start ------->   remote.py supervisor, in screen, one per model
              -- ssh tunnel: chat -------->   llama-server on 127.0.0.1, one port per model
 tools run here, on local files               binary and models read from /ceph
@@ -38,8 +38,8 @@ tools run here, on local files               binary and models read from /ceph
 
 - **One server per model and pc.** Every model has its own port, so all users share one server per
   model and pc. A pc can serve several models, side by side when its GPU has room for them. In the shipped
-  config, the 24 GB pcs each have four models that take most of the GPU, so a pc serves one at a time, and
-  another once that server has stopped; pc10 and pc11 have one.
+  config, a pc with a 24 GB GPU has several models that each take most of it, so it serves one at a time, and
+  another once that server has stopped; a pc with an 8 GB GPU has one.
 - **Room on the GPU.** Every model declares the GPU memory its server takes (`vram_mib`). A server starts
   only when the GPU has that much free, and the jobs of other users on it take at most `others_max_mib`
   (500 MiB) together, such as an idle notebook that holds a little memory. A model with `fallbacks` also
@@ -56,8 +56,7 @@ tools run here, on local files               binary and models read from /ceph
 - **The right model.** A server is used only when it serves the expected model: its alias, set with
   `--alias {name}`, or a model file of the same name. This also covers servers started by hand, which
   report their file.
-- **Hand-started servers.** A server started by hand, such as the one on f9pc12 may be, is used but never
-  stopped.
+- **Hand-started servers.** A server started by hand, such as a review bot's, is used but never stopped.
 
 ## The agent loop
 
@@ -70,7 +69,7 @@ tools run here, on local files               binary and models read from /ceph
 - Past `compact_at` of it, the model writes handoff notes: what it did, the facts it still needs, the files
   it changed and what is left. The tool output behind them is dropped, and the run goes on from the notes,
   up to `max_compactions` times. A context full again after that ends the run with its report, as `full`.
-  The review bot on pc12 works the same way.
+  The review bot works the same way.
 - Five turns before the turn limit, the model is told to wrap up. At the limit, and when a run must stop,
   it is asked for its final report without thinking, so the whole output budget goes to the report. A tool
   call it makes then is refused, not run, and the report asked for again. After two refusals, the run is

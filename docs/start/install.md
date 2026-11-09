@@ -10,7 +10,7 @@ export PATH=/ceph/grid/home/atlas/jang/local_llm/bin:$PATH    # in your shell's 
 f9-swarm hosts                                                 # the GPU pcs, the models they serve, and their state
 ```
 
-You need a **Kerberos ticket**: everything goes over ssh to the GPU pcs and to pc12. Check it with `klist`, get
+You need a **Kerberos ticket**: everything goes over ssh to the GPU pcs and to the daemon's machine. Check it with `klist`, get
 one with `kinit`. Python 3.14 is on every F9 pc.
 
 ## 2. Sign in, pledge, and start your runner
@@ -21,7 +21,7 @@ f9-swarm login
 
 `login` does three things:
 
-- **It signs you in.** The swarm's daemon on pc12 knows you by your user there, and hands you a token. It stays in
+- **It signs you in.** The swarm's daemon knows you by your user on its machine, and hands you a token. It stays in
   your private folder, `~/.config/f9-swarm-private`, which only you can read.
 - **It asks what you pledge**: whether you give the swarm your Claude account, and how many agents at once on each
   Claude model, at least 5 in all; the same for your models of the CERN AI Gateway; and how many dollars a day they
@@ -55,7 +55,7 @@ shows yours and every other.
 
 ## 5. The website
 
-The website runs on pc12. `f9-swarm board` keeps a tunnel to it open from the machine where you run it, and prints
+The website runs on the daemon's machine. `f9-swarm board` keeps a tunnel to it open from the machine where you run it, and prints
 links that work there, on port 8480 when it is free:
 
 ```bash
@@ -65,7 +65,7 @@ f9-swarm board
 To open them in your laptop's browser, forward that port to the machine, or let VS Code forward it:
 
 ```bash
-ssh -N -L 8480:127.0.0.1:8480 f9pc18.ijs.si    # the machine where you ran `f9-swarm board`
+ssh -N -L 8480:127.0.0.1:8480 PC    # PC: the machine where you ran `f9-swarm board`
 ```
 
 ## What is where
@@ -79,7 +79,7 @@ ssh -N -L 8480:127.0.0.1:8480 f9pc18.ijs.si    # the machine where you ran `f9-s
 | `/ceph/grid/home/atlas/jang/local_llm/llama.cpp/portable/llama-server` | the model server, see [Building llama.cpp](../compute/llama.md) |
 | `/ceph/grid/home/atlas/jang/local_llm/unsloth/` | the model files of the local models |
 | `~/.local/state/f9-swarm/` | your runs, your runner's log and your tunnels |
-| `/data0/jang/swarm/` on pc12 | the swarm's board and the daemon's log |
+| `daemon.dir` on the daemon's machine, `daemon.host` | the swarm's board and the daemon's log |
 
 !!! warning "The shared install is live"
     A change to the checkout on ceph is live for everyone at once. Develop in a branch, and merge only after
@@ -87,8 +87,9 @@ ssh -N -L 8480:127.0.0.1:8480 f9pc18.ijs.si    # the machine where you ran `f9-s
 
 ## The daemon
 
-The daemon belongs to the user who runs it on pc12, today jang. It runs in screen `f9-swarm`, and cron starts it
-again after a crash or a reboot:
+The daemon runs on the machine that `daemon.host` in `config.yaml` names, as the user who started it there, its
+owner, with its board in `daemon.dir`; `f9-swarm daemon status` says where it is. It runs in screen `f9-swarm`, and
+cron starts it again after a crash or a reboot:
 
 ```bash
 f9-swarm daemon status     # from anywhere: does it answer

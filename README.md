@@ -62,7 +62,7 @@ decides what is accepted, and the accepted work comes back to your checkout on t
 `swarm/<subforum>/integration`.
 
 The link works on the machine where you ran `board`. On your laptop, forward the port to that machine first,
-`ssh -N -L 8480:127.0.0.1:8480 f9pc18.ijs.si`, or let VS Code forward it.
+`ssh -N -L 8480:127.0.0.1:8480 PC` with its name for PC, or let VS Code forward it.
 
 ### Your goal, from the terminal
 

@@ -71,7 +71,7 @@ models:
     family: qwen
     file: /ceph/grid/home/atlas/jang/local_llm/Qwen/Qwen3-Embedding-0.6B-GGUF/Qwen3-Embedding-0.6B-Q8_0.gguf
     port: 8087
-    hosts: [pc11]
+    hosts: [gpu-a]
     vram_mib: 5600
     args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
            --embedding, --pooling, last, -ngl, "99", -c, "32768", --parallel, "4",
@@ -148,11 +148,18 @@ models:
 ## `hosts`
 
 The GPU pcs, in the order used when several are equally good for a model that lists them in no
-particular order.
+particular order. A pc joins the swarm when it is named here and in the `hosts` of the models it should serve, and
+leaves when it is taken out of both; `f9-swarm hosts` shows each pc, its GPU and what it serves now.
+
+```yaml
+hosts:
+  - name: gpu-a                # the name the models' hosts use
+    ssh: gpu-a.example.org
+```
 
 | Key | Default | Meaning |
 |---|---|---|
-| `name` | required | the short name used everywhere else, such as `pc13` |
+| `name` | required | the short name used everywhere else, such as `gpu-a` |
 | `ssh` | required | the ssh destination, `host` or `user@host` |
 | `server` | `{}` | keys of the `server` section that differ on this pc |
 
@@ -211,7 +218,7 @@ own, on the machine that starts it. See [Running a swarm](../swarm/running.md#th
 
 | Key | Default | Meaning |
 |---|---|---|
-| `host` | empty | the machine of the daemon, by its ssh name, `f9pc12.ijs.si` |
+| `host` | empty | the machine of the daemon, by its ssh name, such as `daemon.example.org` |
 | `dir` | empty | its folder there: the board, the daemon's log and the login socket |
 | `port` | `8480` | it listens on 127.0.0.1 of its machine; users and runners reach it through ssh tunnels |
 | `forums` | empty | the folder of each subforum's copy of its repository and files, which every runner reaches at the same path; group f9 writes in it |

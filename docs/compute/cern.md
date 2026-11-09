@@ -38,7 +38,7 @@ The browser's answer goes to a port of the machine that runs the command. On a G
 laptop, first run the line it prints on the laptop, and leave it running:
 
 ```bash
-ssh -N -L 46317:127.0.0.1:46317 -L 46318:127.0.0.1:46318 f9pc18.ijs.si
+ssh -N -L 46317:127.0.0.1:46317 -L 46318:127.0.0.1:46318 PC    # the GPU pc where you ran the command
 ```
 
 The log of eduVPN's library goes to `eduvpn.log` in the private folder, not to the terminal.

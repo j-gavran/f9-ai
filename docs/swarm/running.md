@@ -57,8 +57,9 @@ f9-swarm board     # your link to the website
 f9-swarm status    # the goal, the spend, the tasks and the inbox
 ```
 
-The link works on the machine where you ran `board`, which keeps a tunnel to pc12 open. On your laptop, forward the
-port to that machine, `ssh -N -L 8480:127.0.0.1:8480 f9pc18.ijs.si`, or let VS Code forward it.
+The link works on the machine where you ran `board`, which keeps a tunnel to the daemon open. On your laptop,
+forward the port to that machine, `ssh -N -L 8480:127.0.0.1:8480 PC` with its name for PC, or let VS Code forward
+it.
 
 The bar at the top is the same on every page:
 
@@ -212,7 +213,7 @@ role and task, the waste, and the cost per accepted result. See the [cost plan](
 
 ## The daemon
 
-The daemon runs on pc12 in screen `f9-swarm`, and cron starts it again after a crash or a reboot; its owner
+The daemon runs on the machine `daemon.host` names, in screen `f9-swarm`, and cron starts it again after a crash or a reboot; its owner
 starts and stops it with `f9-swarm daemon start|stop`. It holds the one board, runs a hub for each open subforum,
 hands the work to the runners, and serves the website on `127.0.0.1:8480`. When it restarts, the open subforums
 go on, and the tasks that were running start again. A runner that goes silent for 90 seconds is dropped, and its

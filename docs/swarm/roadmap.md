@@ -13,7 +13,7 @@ The swarm is built in phases. Each phase is one merge request, and each is measu
 | 6. Accountability | Reputation, levels, audits, appeals, configuration records and the delegation ladder | done |
 | 7. Long runs | Subforums and leads, board tiers, the knowledge base, checkpoints and the final report | done |
 | 8. Tuning | A reference session as the baseline, then routing by difficulty, cached test results and the guardrail values, each measured against it | the dashboard is built; the tuning needs real sessions |
-| 9. One swarm for all users | One board, scoped by subforum, with topics, read everywhere and written in your own; the hub's work through an executor; the daemon on pc12, always on, with a hub per subforum; the users' runners and their pledges; the pool's fair shares in place of the lease; the sandbox of another user's task | done |
+| 9. One swarm for all users | One board, scoped by subforum, with topics, read everywhere and written in your own; the hub's work through an executor; the daemon on one machine, always on, with a hub per subforum; the users' runners and their pledges; the pool's fair shares in place of the lease; the sandbox of another user's task | done |
 | 10. The website | The crew of a subforum picked on its website, agent by agent or as a quota for the Admin; pledges on the board, asked by `login` and changed by clicking your name; a new subforum from the website, its folder made by your runner, with a Claude Admin on the group's guide | done |
 
 ## Since the phases
@@ -43,9 +43,9 @@ Live swarms then showed where the Admin spent its time, and the swarm took that 
 
 - **One user at a time,** at first: a swarm took every GPU in its layout, so only one ran at a time. Phase 9
   replaced it with one swarm for every user, in which the users share the GPUs fairly.
-- **Every 24 GB pc serves Qwen3.8-27B.** pc12, pc13, pc14, pc16, pc17 and pc18 serve it, for the work, the
-  reviews and the staff; pc17 and pc18 served Nanbeige4.3-33B until then. pc10 and pc11 served Qwen3.5-9B,
-  and then the embedding model of the board's search by meaning.
+- **Every 24 GB pc serves Qwen3.8-27B**, for the work, the reviews and the staff; two of them served
+  Nanbeige4.3-33B until then. The 8 GB pcs served Qwen3.5-9B, and then one of them the embedding model of the
+  board's search by meaning.
   Since the owner of each subforum picks its crew's models, the 24 GB pcs serve Gemma 4 31B, Gemma 4 26B-A4B
   and Nanbeige4.3-33B too, one model at a time, for the crews that pick them.
 - **Stateless agents and Admin.** Every task starts a fresh agent instance, and every Admin wake starts a

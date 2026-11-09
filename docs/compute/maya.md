@@ -10,14 +10,14 @@ accuracy. Two of them are installed:
 - **Maya-S24**, 94.7 GB, more bits, made for 24 GB cards: closer to the full model, at about half the speed, since
   more of it comes from the disk as it goes.
 
-In the swarm they are `glm-5.3-flash-maya-xs` and `glm-5.3-flash-maya-s24`, local models like the others, on pc12,
-one at a time.
+In the swarm they are `glm-5.3-flash-maya-xs` and `glm-5.3-flash-maya-s24`, local models like the others, on the pc
+their `hosts` name, one at a time.
 
 ## How the swarm runs it
 
-- **Maya's code on ceph, the weights on pc12.** `/ceph/grid/home/atlas/jang/local_llm/maya/project-maya` holds Maya's code, its compiled engine and its
-  Python environment. The models, their GGUF files with Maya's pack of them, are on pc12's own disk, in
-  `/data0/jang/models/Maya-XS-IQ1_S` and `/data0/jang/models/Maya-S24`: the experts that fit in neither the GPU nor
+- **Maya's code on ceph, the weights on the pc's own disk.** `/ceph/grid/home/atlas/jang/local_llm/maya/project-maya` holds Maya's code, its compiled engine and its
+  Python environment. The models, their GGUF files with Maya's pack of them, are on the own disk of the pc that
+  serves them, where each model's `file` in `config.yaml` points: the experts that fit in neither the GPU nor
   the RAM are read from the files as it goes, and over the 1 Gb/s link to ceph that was far too slow (below).
 - **Its own launcher.** Each entry in `config.yaml` starts `f9_swarm/compute/maya-serve.sh PORT NAME CONFIG`
   instead of llama-server (`binary`), with Maya's config of its quant, `maya-maya-xs-iq1_s.json` or
@@ -27,26 +27,26 @@ one at a time.
 - **Its engine is the swarm's.** `project-maya/build/maya` is the process on the GPU; `gpu_process` makes it one of
   the swarm's servers, so that its supervisor does not give the GPU up to it as to someone else's job.
 - **The whole GPU and most of the RAM.** It takes the GPU to itself, 23.7 GB with 128k of context, and pins all of
-  the pc's free RAM but 8 GB. So it starts only when pc12 has 48 GB of RAM available (`ram_mib`); while it runs, no
-  other model starts on pc12, nor the review bot's server.
+  the pc's free RAM but 8 GB. So it starts only when its pc has 48 GB of RAM available (`ram_mib`); while it runs,
+  no other model starts on that pc, nor a server started there by hand.
 - **llama.cpp's API.** Its `/health` answers once the engine is up, and `/v1/models`, `/props` and `/slots` tell the
   probes and the agents what llama.cpp's do. It stops after 10 minutes without a client, as the other servers do.
   Its template takes the reasoning effort `low` or `high`, any other is its maximum; the swarm sends `high`.
 
 ## Measured
 
-On pc12, started by the swarm, with the read-only bug task of the [model tests](llama.md#install):
+On its pc, started by the swarm, with the read-only bug task of the [model tests](llama.md#install):
 
 | Quant | Load | Warm speed, one agent | Bug task |
 |---|---|---|---|
 | Maya-XS | 76 to 78 s | 33 to 35 tok/s | 3 turns, 17 to 18 s, the bug found |
 | Maya-S24 | 73 to 85 s | 14 to 18 tok/s, from 11 as its expert cache warms | 4 turns, 64 s, the bug found |
 
-Either pins about 46 GB of RAM and fills the GPU. Maya's own figure for Maya-S24 on one 4090 is 16.6 tok/s.
+Either pins about 46 GB of RAM and fills the GPU. Maya's own figure for Maya-S24 on one 24 GB GPU is 16.6 tok/s.
 
-The same Maya run from ceph on pc17 and pc18, its weights on ceph too, took 12 minutes to load and ran at 1 to
-10 tok/s, rising as its expert cache warmed: the experts it reads as it goes came over the pc's 1 Gb/s link. Of
-the other pcs with 64 GB of RAM, only pc12, pc14, pc17 and pc18 have the disk space for the weights.
+The same Maya run from ceph on two other pcs, its weights on ceph too, took 12 minutes to load and ran at 1 to
+10 tok/s, rising as its expert cache warmed: the experts it reads as it goes came over the pc's 1 Gb/s link. A pc
+for Maya needs 64 GB of RAM and room on its own disk for the weights: 73 GB for Maya-XS, 95 GB for Maya-S24.
 
 ## Setup
 
@@ -54,7 +54,7 @@ This is how it was installed, in November 2026, at Maya's commit `7645ddd`. Maya
 downloads the model, about 73 GB, and builds the pack; the first time, it takes about an hour, most of it the
 download.
 
-1. On pc12, in `/data0/$USER/maya`, with a home there too, since a batch ssh session cannot read the AFS home:
+1. On the pc that will serve it, in `/data0/$USER/maya`, with a home there too, since a batch ssh session cannot read the AFS home:
 
     ```bash
     mkdir -p /data0/$USER/maya/home /data0/$USER/maya/models && cd /data0/$USER/maya
@@ -70,7 +70,7 @@ download.
     - Port 8090: 8080 is qwen3.8-27b's. The DFlash2 drafter is left out: its license is non-commercial.
     - Maya starts at the end; stop it with ++ctrl+c++.
 
-2. Put Maya's folder on ceph, and the model where it stays on pc12, then point Maya's paths at both:
+2. Put Maya's folder on ceph, and the model where it stays on that pc, then point Maya's paths at both:
 
     ```bash
     m=/ceph/grid/home/atlas/jang/local_llm/maya
@@ -85,11 +85,11 @@ download.
     Maya's config, `project-maya/maya-maya-xs-iq1_s.json`, names its engine and the model's files by their paths,
     and the pack's `compat-bf16.json` the first GGUF file; the rest are its environment's scripts.
 
-3. Run a small task on it (`f9-swarm run --model glm-5.3-flash-maya-xs --host pc12 "..."`), then delete
+3. Run a small task on it (`f9-swarm run --model glm-5.3-flash-maya-xs --host PC "..."`), then delete
    `/data0/$USER/maya`.
 
 4. Another quant, such as Maya-S24, from Maya's folder on ceph, which keeps its engine: its setup downloads the
-   model to pc12 and writes its config, `maya-maya-s24.json`, without starting it:
+   model to the pc and writes its config, `maya-maya-s24.json`, without starting it:
 
     ```bash
     cd /ceph/grid/home/atlas/jang/local_llm/maya/project-maya
@@ -99,7 +99,7 @@ download.
       --port 8091 --host-compiler g++-12 --draft mtp --drafting on --plain --no-start
     ```
 
-    Its vision encoder did not build there, since the build folder copied from pc12 names the paths of before, so
+    Its vision encoder did not build there, since the build folder copied from the pc names the paths of before, so
     it reads text only, which is all the agents send. Give it an entry like `glm-5.3-flash-maya-xs`'s, with its
     own port and its config as the launcher's third argument.
 
