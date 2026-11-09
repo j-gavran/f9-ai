@@ -154,26 +154,32 @@ with their titles, or by DOI, and its documents without a summary, the most cite
 
 ## On the website
 
-The **Knowledge base** page of the front page shows every document as a graph: papers, web pages, PDFs, notes and
-topics, colored by kind, with lines of what cites what, what a summary names, what is close in meaning, and the
-topics, each kind shown or hidden with its box. The reports of the subforums are dark diamonds; the box *the
-documents closest to each subforum report* draws a line from each report to its eight closest documents and lights
-them, with their titles. A graph of more than 3,000 citations starts with them hidden, so that they do not cover the
-rest; pointing at a document shows all its connections, the hidden kinds too. Drag to move, wheel to zoom,
-double-click to fit.
+The **Knowledge base** page of the front page is a map of what the base knows, across the whole width of the page:
 
-The layout settles in a second or two, however big: each connection pulls its ends together the harder the fewer
-connections they have, so that a review that cites a thousand papers holds them around it, and far documents push as
-a group (Barnes-Hut). Your browser keeps where each document settled: the next look starts as you left it, with the
-new documents beside those they connect to. Titles show where
-they fit without covering each other, the topics and the most connected documents first, so the closer you zoom,
-the more you read; the tooltip names any node. A search by words or meaning lights up what matches; a click on a
-document opens its summary, abstract, connections, figures, pages and files, and a file's text. A form adds an
-arXiv paper, a DOI or a web page.
+- **Close in meaning lies close.** Each document is pulled toward the five documents nearest to it in meaning (their
+  passages embedded, as for the search), and the documents push each other apart, so that documents on one subject
+  gather. Citations and topics do not move the map.
+- **Colors and sizes.** A document has the color of the first of its topics among the ten most used, the legend's,
+  and grey for the rest; the more documents of the base cite it, the bigger it is. A topic's name marks the middle
+  of its documents, in its color. A click on a topic of the legend lights its documents. The reports of the subforums
+  are dark diamonds.
+- **Lines.** What a summary names is drawn; the lines of meaning, the citations, the topics and the documents
+  closest to each report are boxes to tick. Pointing at a document draws all its lines, of every kind, and names its
+  neighbours the base cites most. The boxes change what is drawn, never where the documents lie.
+- **Titles** come where they fit: zoomed out, of the biggest topics and of the documents cited most; closer, of more.
+  A document without a neighbour yet, such as one not embedded yet, stays faint.
+- **A document opens beside the map**, in a panel the map makes room for: its summary, abstract, connections,
+  figures, pages and files, and a file's text. A search by words or meaning lights what it finds on the map and
+  lists it in the panel, where each result opens and comes back. Drag the map to move it and a document to move it
+  alone, wheel to zoom, double-click to fit.
+
+The map settles in a second or two, however big, its far documents pushing as a group (Barnes-Hut). Your browser
+keeps where each document settled: the next look starts as you left it, with the new documents beside those they
+connect to. A form below adds an arXiv paper, a DOI or a web page.
 
 Below, the list of the documents comes 50 at a time, the newest first, with the user who added each; a click on
-the head of a column sorts by it, and again the other way. A topic, in the list, in a document or in the box of topics beside the page, shows its
-documents in the list and lights them in the graph, and so does a click on a topic in the graph.
+the head of a column sorts by it, and again the other way. A topic, in the list, in a document or in the legend,
+shows its documents in the list and lights them on the map, and so does a click on a topic's name on the map.
 
 ## Commands
 

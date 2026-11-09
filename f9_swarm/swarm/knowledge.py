@@ -56,8 +56,8 @@ CHUNKS = 600  # at most, of a document
 HITS = 60  # passages each way, by words and by meaning, before they are put together
 FUSION = 60  # the constant of reciprocal rank fusion
 READ_CHARS = 20_000  # of a file, per read
-SIMILAR = 0.6  # documents this close in meaning are connected in the graph
-NEIGHBOURS = 3  # at most, for each document
+SIMILAR = 0.5  # documents this close in meaning are connected in the graph: almost every document's five nearest
+NEIGHBOURS = 5  # at most, for each document: the graph lays the documents out by them, as a map of meaning
 CLOSEST = 8  # documents shown as the closest in meaning to the report of a subforum
 HEAD_CHARS = 2000  # of the head of a document: its title, authors, abstract and summary
 RECORDS = 100  # arXiv records asked for at once, ahead of a list of papers
@@ -1251,6 +1251,8 @@ class Knowledge:
                 self._reset_vectors()
                 self._db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('vector_model', ?)", (model,))
                 self._db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('vector_dims', ?)", (str(dims),))
+                rule = f"{NEIGHBOURS}:{SIMILAR}"  # every pair from now on is found by this rule
+                self._db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('neighbours', ?)", (rule,))
             for table in (
                 "vec_chunks",
                 "vec_heads",
@@ -1291,6 +1293,30 @@ class Knowledge:
                     "INSERT OR REPLACE INTO similar (a, b, score) VALUES (?, ?, ?)", (a, b, round(similarity, 3))
                 )
 
+    def renear(self) -> int:
+        """Find again the documents close in meaning to each document, when NEIGHBOURS or SIMILAR changed since they
+        were found, and return how many documents were looked at: once, then never again until they change.
+        """
+        rule = f"{NEIGHBOURS}:{SIMILAR}"
+        with self._lock:
+            found = self._db.execute("SELECT value FROM meta WHERE key = 'neighbours'").fetchone()
+            if (found is not None and found[0] == rule) or not self._has_vectors():
+                return 0
+            heads = self._db.execute("SELECT id, head FROM documents WHERE head IS NOT NULL").fetchall()
+        looked = 0
+        with self._lock:
+            self._db.execute("DELETE FROM similar")
+        for doc, head in heads:
+            with self._lock:  # one document at a time: the others may use the index meanwhile
+                vector = self._db.execute("SELECT embedding FROM vec_heads WHERE rowid = ?", (head,)).fetchone()
+                if vector is not None:
+                    self._near(str(doc), vector[0])
+                    looked += 1
+        with self._lock:
+            self._db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('neighbours', ?)", (rule,))
+            self.version += 1
+        return looked
+
     def closest(self) -> dict[str, list[tuple[str, float]]]:
         """Return, for each report of a subforum that has its vector, the CLOSEST documents in meaning, the closest
         first, each with how close it is: what the base knows near what a subforum learned, however close.
@@ -1330,7 +1356,7 @@ class Knowledge:
         self._db.execute("DROP TABLE IF EXISTS vec_chunks")
         self._db.execute("DROP TABLE IF EXISTS vec_heads")
         self._db.execute("DELETE FROM similar")
-        self._db.execute("DELETE FROM meta WHERE key IN ('vector_model', 'vector_dims')")
+        self._db.execute("DELETE FROM meta WHERE key IN ('vector_model', 'vector_dims', 'neighbours')")
         self._db.execute("INSERT OR IGNORE INTO pending (chunk) SELECT rowid FROM chunks")
         self.version += 1
 
@@ -1535,7 +1561,8 @@ class Knowledge:
         """Return the documents as a graph: a node for each, and for each topic, and edges of what cites what
         (cites), what a summary names (links), what is close in meaning (similar, each document's NEIGHBOURS
         closest), the CLOSEST documents to each report of a subforum (closest), and of the topics (topic). Each edge
-        is [source, target, kind, weight], its ends by their place in the nodes: tens of thousands stay small.
+        is [source, target, kind, weight], its ends by their place in the nodes: tens of thousands stay small. A
+        document says how many documents of the base cite it (cited).
         """
         with self._lock:
             if self._graph is not None and self._graph[0] == self.version:
@@ -1556,6 +1583,10 @@ class Knowledge:
             for report, near in self.closest().items():
                 for other, score in near:
                     edges[(report, other, "closest")] = score
+            cited: dict[str, int] = {}
+            for _, target, kind in edges:
+                if kind == "cites":
+                    cited[target] = cited.get(target, 0) + 1
             nodes = []
             topics: dict[str, int] = {}
             for row in rows:
@@ -1566,7 +1597,7 @@ class Knowledge:
                 nodes.append(
                     {
                         "id": row["id"], "kind": row["kind"], "title": row["title"], "year": row["year"],
-                        "line": row["line"], "topics": tags, "user": row["user"],
+                        "line": row["line"], "topics": tags, "user": row["user"], "cited": cited.get(row["id"], 0),
                     }
                 )  # fmt: skip
             nodes += [

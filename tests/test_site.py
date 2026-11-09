@@ -276,21 +276,29 @@ def test_the_toggle_of_the_reports_lights_each_report_and_the_documents_closest_
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
-def test_a_big_knowledge_graph_settles_in_some_hundred_steps_and_its_hubs_hold_still(tmp_path):
-    code = """
-    (() => {
-      // A review that cites a thousand papers, two thousand papers in thirty topics, each close in meaning to the next.
+def test_a_big_knowledge_graph_lies_by_meaning_settles_quickly_and_its_hubs_hold_still(tmp_path):
+    code = """(() => {
+      // A paper close in meaning to a thousand others, two thousand papers in thirty topics, each close to the next,
+      // and citations, which are drawn and do not pull.
       const nodes = [{id: "review", kind: "arxiv"}];
       for (let i = 0; i < 2000; i++) nodes.push({id: `p${i}`, kind: "arxiv"});
       for (let t = 0; t < 30; t++) nodes.push({id: `topic:t${t}`, kind: "topic"});
+      KB.view = {x: 0, y: 0, k: 1};
       KB.nodes = nodes.map((node, index) => ({...node, x: Math.cos(index * 2.4) * 30 * Math.sqrt(index + 1),
         y: Math.sin(index * 2.4) * 30 * Math.sqrt(index + 1), vx: 0, vy: 0}));
       const at = Object.fromEntries(KB.nodes.map((node) => [node.id, node]));
       KB.edges = [];
-      for (let i = 0; i < 1000; i++) KB.edges.push({a: at.review, b: at[`p${i}`], kind: "cites", weight: 1});
+      for (let i = 0; i < 1000; i++) KB.edges.push({a: at.review, b: at[`p${i}`], kind: "similar", weight: 0.7});
       for (let i = 0; i < 2000; i++) KB.edges.push({a: at[`p${i}`], b: at[`topic:t${i % 30}`], kind: "topic", weight: 1});
       for (let i = 1; i < 2000; i++) KB.edges.push({a: at[`p${i - 1}`], b: at[`p${i}`], kind: "similar", weight: 0.7});
-      KB.shown = {cites: true, links: true, similar: true, topic: true, closest: false};
+      for (let i = 0; i < 500; i++) KB.edges.push({a: at[`p${i}`], b: at[`p${1999 - i}`], kind: "cites", weight: 1});
+      KB.docs = KB.nodes.filter((node) => node.kind !== "topic");
+      KB.members = new Map(KB.nodes.filter((node) => node.kind === "topic").map((node) => [node, []]));
+      for (const edge of KB.edges) if (edge.kind === "topic") KB.members.get(edge.b).push(edge.a);
+      KB.shown = {similar: false, links: false, cites: false, topic: false, closest: false};
+      kbSimEdges();
+      const hidden = KB.pulling.length;
+      KB.shown = {similar: true, links: true, cites: true, topic: true, closest: true};
       kbSimEdges();
       KB.alpha = 1;
       let ticks = 0, path = 0;
@@ -299,19 +307,21 @@ def test_a_big_knowledge_graph_settles_in_some_hundred_steps_and_its_hubs_hold_s
         const [x, y] = [at.review.x, at.review.y];
         kbTick();
         ticks++;
-        if (ticks > 50) path += Math.hypot(at.review.x - x, at.review.y - y);  // how much the review moves once under way
+        if (ticks > 50) path += Math.hypot(at.review.x - x, at.review.y - y);  // how much the hub moves once under way
       }
       const ms = (Date.now() - start) / ticks;
       const finite = KB.nodes.every((node) => Number.isFinite(node.x) && Number.isFinite(node.y));
-      const cited = KB.nodes.slice(1, 1001);
-      const cx = cited.reduce((s, n) => s + n.x, 0) / 1000, cy = cited.reduce((s, n) => s + n.y, 0) / 1000;
-      const spread = Math.sqrt(cited.reduce((s, n) => s + (n.x - cx) ** 2 + (n.y - cy) ** 2, 0) / 1000);
+      const near = KB.nodes.slice(1, 1001);
+      const cx = near.reduce((s, n) => s + n.x, 0) / 1000, cy = near.reduce((s, n) => s + n.y, 0) / 1000;
+      const spread = Math.sqrt(near.reduce((s, n) => s + (n.x - cx) ** 2 + (n.y - cy) ** 2, 0) / 1000);
+      const topic = at["topic:t0"], members = KB.members.get(topic);
+      const tx = members.reduce((s, n) => s + n.x, 0) / members.length, ty = members.reduce((s, n) => s + n.y, 0) / members.length;
       // Barnes-Hut against the exact pushes, on fifty nodes.
-      const root = kbQuad(KB.nodes);
+      const root = kbQuad(KB.docs);
       let error = 0, total = 0;
-      for (const node of KB.nodes.slice(0, 50)) {
+      for (const node of KB.docs.slice(0, 50)) {
         let ex = 0, ey = 0;
-        for (const other of KB.nodes) {
+        for (const other of KB.docs) {
           if (other === node) continue;
           const dx = other.x - node.x, dy = other.y - node.y;
           let d2 = dx * dx + dy * dy;
@@ -322,17 +332,24 @@ def test_a_big_knowledge_graph_settles_in_some_hundred_steps_and_its_hubs_hold_s
         kbCharge(root, node, -1);
         error += Math.hypot(node.vx - ex, node.vy - ey); total += Math.hypot(ex, ey);
       }
-      return {ticks, ms, finite, count: root.n, hub: Math.hypot(at.review.x - cx, at.review.y - cy) / spread, spread,
-        path: path / spread, error: error / total};
-    })()
-    """
+      return {ticks, ms, finite, count: root.n, pulling: KB.pulling.length, hidden, topic: Math.hypot(topic.x - tx, topic.y - ty),
+        hub: Math.hypot(at.review.x - cx, at.review.y - cy) / spread, spread, path: path / spread, error: error / total,
+        small: kbRadius({kind: "arxiv", cited: 0}) * 0.1 < kbRadius({kind: "arxiv", cited: 400}) * 0.1,
+        far: (() => { KB.view = {x: 0, y: 0, k: 0.05}; const r = kbRadius({kind: "arxiv", cited: 0}) * 0.05; KB.view.k = 1; return r; })()};
+    })()"""
     found = run_front(tmp_path, code)
-    assert found["ticks"] <= 300 and found["finite"] and found["count"] == 2031  # every node in the quadtree
+    assert found["ticks"] <= 300 and found["finite"] and found["count"] == 2001  # every document in the quadtree
+    assert (
+        found["pulling"] == found["hidden"] == 2999
+    )  # what is close in meaning pulls, whatever is shown; not the rest
+    assert found["topic"] < 1e-6  # a topic at the middle of its documents
     assert found["error"] < 0.05  # Barnes-Hut pushes within a twentieth of the exact ones
-    assert found["hub"] < 0.1  # the review sits among the papers it cites
-    assert found["path"] < 0.3  # and holds them rather than chases them: it moves little once under way
+    assert found["hub"] < 0.1  # the hub sits among the papers close to it
+    assert found["path"] < 0.2  # and holds them rather than chases them: it moves little once under way
     assert 100 < found["spread"] < 5000  # spread out, neither in a heap nor blown apart
     assert found["ms"] < 100  # a step is quick, so that thousands of documents settle in a second or two
+    assert found["small"]  # the more cited, the bigger
+    assert found["far"] >= 2.5  # and zoomed far out, a dot of a few pixels still
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
@@ -358,3 +375,28 @@ def test_hidden_connections_show_around_the_focus_and_the_layout_is_kept_for_the
     assert found["kept"] == {"a": [10, -4], "b": [100, 0]}  # where each settled, for the next look
     assert abs(found["fresh"][0] - 50) <= 10 and abs(found["fresh"][1]) <= 10  # a new one between those it connects to
     assert found["broken"] == {}  # a broken record of places is no places
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_the_map_names_the_biggest_topics_and_the_documents_cited_most_and_colors_by_topic(tmp_path):
+    code = """(() => {
+      const drawn = [];
+      const ctx = {setTransform() {}, strokeText() {}, measureText: (text) => ({width: text.length * 2}),
+        fillText: (text) => drawn.push(text)};
+      KB.size = {w: 3000, h: 3000, ratio: 1};
+      KB.nodes = Array.from({length: 90}, (_, i) => ({id: `d${i}`, kind: "arxiv", title: `P${i}`, rank: i,
+        x: (i % 9) * 400 - 1800, y: Math.floor(i / 9) * 400 - 1800}));
+      KB.byId = Object.fromEntries(KB.nodes.map((node) => [node.id, node]));
+      KB.order = KB.nodes.slice();
+      KB.lit = null; KB.selected = "";
+      const titles = (k) => { drawn.length = 0; KB.view = {x: 0, y: 0, k}; kbLabels(ctx, {card: "#fff", text: "#000", muted: "#888"}, null, new Set(), () => false); return drawn.slice(); };
+      const far = titles(0.2), near = titles(1);
+      KB.colors = new Map([["graphs", "#4e79a7"], ["gans", "#f28e2b"]]);
+      return {far: far.length, top: far.includes("P0"), near: near.length,
+        colors: [kbNodeColor({kind: "arxiv", topics: ["tests", "gans", "graphs"]}), kbNodeColor({kind: "arxiv", topics: ["tests"]}),
+          kbNodeColor({kind: "topic", title: "graphs"})]};
+    })()"""
+    found = run_front(tmp_path, code)
+    assert found["far"] <= 12 and found["top"]  # zoomed out, the documents cited most alone
+    assert found["near"] > found["far"]  # closer, more
+    assert found["colors"] == ["#f28e2b", None, "#4e79a7"]  # the first of its topics with a color; grey without
