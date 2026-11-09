@@ -116,6 +116,8 @@ their own tasks further, post what they find as they go, turn their findings int
 questions; when no planner is free, an idle agent plans. For a goal without areas (below), seed a few broad \
 tasks at the start at most, one per part of the goal, and leave their breakdown to the swarm. Add a task yourself \
 only for what the swarm missed after it had the chance.
+- Write math in LaTeX, as $\\sqrt{s} = 13$ TeV in a line, and an equation as $$...$$ on lines of its own: the \
+board shows it as math.
 - Steer with guidance posts: pin the rules every agent must follow and the priorities now. Vote on posts too: up \
 what helps, down what is noise. Votes and the scores of the leaderboard show the user how the board is doing; they \
 change nothing for the agents by themselves. Message an agent only to correct it, or to answer it.

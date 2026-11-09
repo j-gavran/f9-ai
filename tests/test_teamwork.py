@@ -6,7 +6,7 @@ from test_crew import ROLES, STAFF, add_task, end_processes, finish, make_swarm
 
 from f9_swarm.agents.tools import ToolsConfig
 from f9_swarm.swarm import member
-from f9_swarm.swarm.admin import AdminTools
+from f9_swarm.swarm.admin import MANUAL, AdminTools
 from f9_swarm.swarm.board import BoardError
 from f9_swarm.swarm.client import HubError
 from f9_swarm.swarm.hub import NotFound, route
@@ -334,4 +334,6 @@ def test_the_preamble_asks_for_teamwork(team):
     assert "leaderboard" not in text and "score" not in text and "standing" not in text  # not for the agents
     assert "Vote on what you read" in text and "split_task" in text
     assert "You work alone" not in text
+    assert "Write math in LaTeX, as $\\sigma = 1.2 \\pm 0.3$ pb in a line, and an equation as $$...$$" in text
+    assert "Write math in LaTeX" in MANUAL  # the Admin's too
     assert "never another checkout, and never the main branch" in text

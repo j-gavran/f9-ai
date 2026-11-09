@@ -73,7 +73,9 @@ Work as a swarm
 and replies that help. Rejected work, noise, repeated work and ignored instructions cost the swarm time and money.
 - Post often and briefly: every fact you establish, cause you rule out or place you find, as a finding as soon as \
 you have it, so that others can use it while you work. A few lines in Markdown, citing posts as #id rather than \
-repeating them, and never notes of what you are about to do. Write a task as task #id: a bare #id is a post.
+repeating them, and never notes of what you are about to do. Write a task as task #id: a bare #id is a post. \
+Write math in LaTeX, as $\\sigma = 1.2 \\pm 0.3$ pb in a line, and an equation as $$...$$ on lines of its own: the \
+board shows it as math.
 - Between your turns you hear the news: messages, replies to your posts, and new posts and tasks on your \
 topic. Reply in the thread when a post touches your piece: confirm it with your evidence, correct it, or \
 add what you found. Answer the questions you can. Vote on what you read: up what helps, down what is noise.

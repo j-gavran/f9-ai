@@ -58,11 +58,12 @@ CASES = [
 
 
 def render(texts: list[str], tmp_path: Path) -> list[str]:
-    """Return what the board's `markdown` makes of `texts`, run in node: the helpers of the page's script, from
-    `esc` to the first function that calls the hub.
+    """Return what the board's `markdown` makes of `texts`, run in node: the math, and the helpers of the page's
+    script, from `esc` to the first function that calls the hub.
     """
     page = SITE.read_text()
     helpers = 'const token = "a-_k_-z";\n' + page[page.index("const esc = ") : page.index("async function api(")]
+    helpers = (SITE.parent / "math.js").read_text() + "\n" + helpers  # the math, which the page has before
     script = tmp_path / "markdown.js"
     script.write_text(f"{helpers}\nprocess.stdout.write(JSON.stringify({json.dumps(texts)}.map(markdown)));\n")
     done = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60)
@@ -343,14 +344,44 @@ def test_the_board_has_a_page_of_its_areas():
     assert "No areas yet." in page  # and says how the Admin opens one
 
 
-def run_page(tmp_path: Path, code: str):
-    """Return what `code` prints as JSON, run in node after the helpers of the page's script."""
+def run_page(tmp_path: Path, code: str, prelude: str = ""):
+    """Return what `code` prints as JSON, run in node after `prelude`, the math and the helpers of the page's script."""
     page = SITE.read_text()
     helpers = 'const token = "a-_k_-z";\n' + page[page.index("const esc = ") : page.index("async function api(")]
+    math = (SITE.parent / "math.js").read_text()
     script = tmp_path / "page.js"
-    script.write_text(f"{helpers}\nprocess.stdout.write(JSON.stringify({code}));\n")
+    script.write_text(f"{prelude}\n{math}\n{helpers}\nprocess.stdout.write(JSON.stringify({code}));\n")
     done = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60)
     return json.loads(done.stdout)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_the_board_typesets_the_math_of_posts_in_a_line_and_on_lines_of_its_own(tmp_path):
+    katex = SITE.parent / "katex" / "katex.min.js"
+    code = r"""(() => {
+      const math = (html) => (html.match(/class="katex"/g) || []).length;
+      const shown = (html) => (html.match(/class="katex-display"/g) || []).length;
+      const post = markdown([
+        "The rate is $\\sigma = 1.2 \\pm 0.3$ pb, for $m_a$ and $m_b$: no *emphasis* in them.",
+        "$$",
+        "\\mathcal{L} = \\bar{\\psi}(i\\gamma^\\mu \\partial_\\mu - m)\\psi",
+        "$$",
+        "$$E = mc^2$$ within a line, and `$HOME` in code, at $5 and $10.",
+        "\\[ a^2 + b^2 = c^2 \\]",
+        "$$ not closed",
+        "",
+        "$$",
+      ].join("\n"));
+      return {math: math(post), shown: shown(post), blocks: (post.match(/<div class="math">/g) || []).length,
+        emphasis: post.includes("<em>emphasis</em>") && !post.includes("<em>a"), code: post.includes("<code>$HOME</code>"),
+        prices: post.includes("at $5 and $10."), open: post.includes("$$ not closed"), line: post.includes("within a line"), title: math(inline("Four tops, $t\\bar{t}t\\bar{t}$"))};
+    })()"""
+    found = run_page(tmp_path, code, f"globalThis.katex = require({str(katex)!r});")
+    assert found["blocks"] == 2  # the equation of three lines and the one of \[ \], each a block of its own
+    assert found["shown"] == 3 and found["math"] == 6  # and $$E = mc^2$$ displayed within its line; three in a line
+    assert found["emphasis"] and found["code"] and found["prices"]  # m_a is no emphasis; code and prices stay
+    assert found["open"] and found["line"]  # $$ closed only past a blank line, or with text after it, is no block
+    assert found["title"] == 1  # titles too
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
@@ -499,7 +530,8 @@ def run_front(tmp_path: Path, code: str, prelude: str = ""):
     helpers = page[page.index("const esc = ") : page.index("const BACKENDS")]
     knowledge = page[page.index("const KB_KINDS = ") : page.index("function kbLoop() {")]
     script = tmp_path / "front.js"
-    script.write_text(f"{prelude}\n{helpers}\n{knowledge}\nprocess.stdout.write(JSON.stringify({code}));\n")
+    math = (FRONT.parent / "math.js").read_text()
+    script.write_text(f"{prelude}\n{math}\n{helpers}\n{knowledge}\nprocess.stdout.write(JSON.stringify({code}));\n")
     done = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60)
     return json.loads(done.stdout)
 
@@ -610,18 +642,18 @@ def test_the_knowledge_page_goes_from_the_map_of_the_topics_to_a_topic_a_search_
 def test_the_math_of_titles_abstracts_and_summaries_is_typeset_and_prices_stay_prices(tmp_path):
     katex = FRONT.parent / "katex" / "katex.min.js"
     code = r"""(() => {
-      const parts = (text) => kbMathParts(text).map(([math, part]) => (math ? `[${part}]` : part)).join("");
+      const parts = (text) => mathParts(text).map(([math, part]) => (math ? `[${part}]` : part)).join("");
       const typeset = (html) => (html.match(/class="katex"/g) || []).length;
       return {
         parts: ["Four tops, $t\\bar{t}t\\bar{t}$, at $\\sqrt{s}$ = 13 TeV", "CPU O($1-10)/day, GPU O($1000)/month",
           "$2000 each, then $500", "$5 and $10", "\\(x^2\\) and $$E = mc^2$$", "a \\$5 bill and `$HOME`",
           "from $a to $ b", "costs $ 5 and $x$"].map(parts),
-        typeset: [typeset(kbMath("Four tops, $t\\bar{t}t\\bar{t}$, at $\\sqrt{s}$")), typeset(kbMath("$2000 each, then $500"))],
-        broken: kbMath("Its cost, $\\frac{a$, and <b>"),
-        prices: kbMath("a \\$5 bill"),
+        typeset: [typeset(mathHtml("Four tops, $t\\bar{t}t\\bar{t}$, at $\\sqrt{s}$")), typeset(mathHtml("$2000 each, then $500"))],
+        broken: mathHtml("Its cost, $\\frac{a$, and <b>"),
+        prices: mathHtml("a \\$5 bill"),
         summary: kbMarkdown("## Main points\n- The mass $m_a$ and the coupling $g_{a\\gamma}$, see [[arxiv-1]], **bold**"),
         plain: ["$t\\bar{t}H$ at $\\sqrt{s}$ = 13 TeV", "$e^+e^-$ and $W^+W^-$",
-          "$\\gamma\\gamma\\to W^+W^-$, $\\alpha_{S}$, $B^0_s$", "$\\mathrm{TeV}^{-1}$", "$2000 each"].map(kbPlain),
+          "$\\gamma\\gamma\\to W^+W^-$, $\\alpha_{S}$, $B^0_s$", "$\\mathrm{TeV}^{-1}$", "$2000 each"].map(mathPlain),
       };
     })()"""
     found = run_front(tmp_path, code, f"globalThis.katex = require({str(katex)!r});")
