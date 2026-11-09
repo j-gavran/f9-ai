@@ -458,6 +458,24 @@ def test_a_pledge_stops_at_its_dollars_of_the_day(tmp_path):
     assert board.spent_by(ME, 0) == 1.5 and board.spent_by("bob", 0) == 0
 
 
+def test_a_runner_lives_through_polls_that_time_out_as_the_daemon_restarts(swarm, runner, monkeypatch):
+    daemon, _, _ = swarm
+    monkeypatch.setattr(runner_module, "RETRY_SECONDS", 0.05)
+    request = runner.link.request
+    cut = []
+
+    def timing_out(method, path, *args, **kwargs):
+        if path == "/runner/poll" and len(cut) < 2:
+            cut.append(path)
+            raise httpx.ReadTimeout("timed out")  # the daemon stopped while the poll waited
+        return request(method, path, *args, **kwargs)
+
+    monkeypatch.setattr(runner.link, "request", timing_out)
+    wait_for(lambda: len(cut) == 2)
+    seen = next(iter(daemon.pool.runners.values())).seen
+    wait_for(lambda: any(found.seen > seen for found in daemon.pool.runners.values()))  # it polls on
+
+
 def test_a_runner_that_goes_silent_takes_its_processes_with_it(tmp_path):
     pool, runner = pledged(tmp_path)
     pool.start("a", ME, "t1", "m", [], {}, tmp_path / "log", "claude", False)
