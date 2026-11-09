@@ -21,17 +21,31 @@ try { const theme = localStorage.getItem("f9-swarm-theme"); if (theme === "light
 .kb-kinds label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
 .kb-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 50%; }
 .kb-line { display: inline-block; width: 16px; height: 0; border-top: 2px solid; vertical-align: middle; }
-.kb-graph { position: relative; height: 560px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden;
-  background: var(--faint); margin-top: 10px; touch-action: none; }
+main.wide { grid-template-columns: minmax(0, 1fr); max-width: 1480px; }  /* the knowledge base: the whole width */
+main.wide #side { display: none; }
+.kb-stage { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-top: 10px; }
+.kb-stage.open { grid-template-columns: minmax(0, 1fr) minmax(300px, 40%); }
+.kb-graph { position: relative; height: 600px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden;
+  background: var(--faint); touch-action: none; }
+.kb-side { height: 600px; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--card);
+  padding: 12px 14px; }
+.kb-side[hidden] { display: none; }
+.kb-side-bar { display: flex; gap: 6px; justify-content: flex-end; position: sticky; top: -12px; background: var(--card);
+  padding: 2px 0 6px; z-index: 1; }
+@media (max-width: 860px) { .kb-stage.open { grid-template-columns: minmax(0, 1fr); } .kb-side { height: auto; } }
+.kb-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--muted); margin-top: 8px; }
+.kb-legend button { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
+.kb-legend button:hover { color: var(--accent); }
 .kb-graph canvas { display: block; width: 100%; height: 100%; cursor: grab; }
 .kb-graph canvas.dragging { cursor: grabbing; }
 .kb-tip { position: absolute; pointer-events: none; background: var(--card); border: 1px solid var(--line); border-radius: 8px;
   padding: 6px 9px; font-size: 12px; max-width: 320px; box-shadow: 0 4px 14px rgba(0,0,0,.15); display: none; }
 .kb-hint { position: absolute; right: 10px; bottom: 8px; font-size: 11px; color: var(--muted); background: var(--card);
   border-radius: 6px; padding: 1px 6px; opacity: .9; }
-.kb-fit { position: absolute; right: 10px; top: 10px; border: 1px solid var(--line); background: var(--card); color: var(--muted);
+.kb-fit, .kb-button { border: 1px solid var(--line); background: var(--card); color: var(--muted);
   border-radius: 6px; font: 600 12px system-ui, sans-serif; padding: 3px 10px; cursor: pointer; }
-.kb-fit:hover { color: var(--accent); border-color: var(--accent); }
+.kb-fit { position: absolute; right: 10px; top: 10px; }
+.kb-fit:hover, .kb-button:hover { color: var(--accent); border-color: var(--accent); }
 .kb-hit { padding: 8px 0; border-top: 1px solid var(--line); cursor: pointer; }
 .kb-hit:first-child { border-top: 0; }
 .kb-hit:hover .kb-title { color: var(--accent); }
@@ -409,17 +423,25 @@ async function viewCosts() {
 // topics they share; a search by words and meaning lights up what matches, and a document opens beside it.
 const KB_KINDS = {arxiv: "arXiv paper", web: "web page", pdf: "PDF", doi: "DOI", note: "note", file: "file",
   report: "subforum report", topic: "topic"};
-const KB_EDGES = {cites: "cites", links: "names", similar: "close in meaning", topic: "topic"};
+const KB_EDGES = {similar: "close in meaning", links: "names", cites: "cites", topic: "topic"};
+// The connections that lay the graph out, and how hard each kind pulls: what is close in meaning lies close, as on a
+// map, and what a summary names or a report finds closest; citations and topics are drawn, but do not pull. A topic
+// sits at the middle of its documents.
+const KB_PULL = {similar: 1, links: 0.6, closest: 0.4};
+// The colors of the most used topics; a document takes that of the first of its topics that has one.
+const KB_TOPIC_COLORS = ["#4e79a7", "#f28e2b", "#e15759", "#59a14f", "#b07aa1", "#edc948", "#76b7b2", "#ff9da7",
+  "#9c755f", "#2f8f9d"];
 // How a document connects to another: closest, of a report of a subforum and the documents closest to it in meaning.
 const KB_LINKS = {...KB_EDGES, closest: "closest in meaning", "cited by": "cited by", "named by": "named by"};
 const KB_COLUMNS = {title: "Title", kind: "Kind", year: "Year", added: "Added", user: "Added by"};  // the list sorts by them
 const KB_PAGE = 50;  // documents on a page of the list
 const KB_ALL_TITLES = 60;  // a graph of this many nodes at most shows every title, where they fit best
 const KB_MANY_CITES = 3000;  // more citations than this, and they start hidden: they show around the node in focus
-const KB_PLACES = "f9-swarm-kb-places";  // where this browser keeps the layout, so that the next look starts settled
-const KB = {graph: null, nodes: [], edges: [], pulling: [], byId: {}, view: {x: 0, y: 0, k: 1}, alpha: 1, hover: null,
-  selected: "", lit: null, shown: {cites: null, links: true, similar: true, topic: true, closest: false}, frame: 0, drawing: 0,
-  canvas: null, order: [], topics: [], list: {sort: "year", order: "", page: 1, topic: ""}};
+const KB_PLACES = "f9-swarm-kb-places-2";  // where this browser keeps the layout, so that the next look starts settled
+const KB = {graph: null, nodes: [], docs: [], edges: [], pulling: [], members: new Map(), colors: new Map(), byId: {},
+  view: {x: 0, y: 0, k: 1}, alpha: 1, hover: null, selected: "", lit: null, hits: null,
+  shown: {similar: false, links: true, cites: null, topic: false, closest: false}, frame: 0, drawing: 0, canvas: null,
+  order: [], topics: [], list: {sort: "year", order: "", page: 1, topic: ""}};
 
 async function kbApi(path, params = {}, data) {
   const options = data === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(data)};
@@ -473,22 +495,24 @@ async function viewKnowledge(chosen) {
   for (const node of docs) counts[node.kind] = (counts[node.kind] || 0) + 1;
   const links = graph.edges.filter((edge) => edge[2] !== "topic").length;
   if (KB.shown.cites === null) KB.shown.cites = graph.edges.filter((edge) => edge[2] === "cites").length <= KB_MANY_CITES;
-  const legend = Object.entries(KB_KINDS).filter(([kind]) => kind === "topic" ? topics.length : counts[kind])
-    .map(([kind, name]) => `<span><span class="kb-swatch" style="background:${kbColor(kind)}"></span> ${name}${kind === "topic" ? "s" : ""} (${kind === "topic" ? topics.length : counts[kind]})</span>`).join("");
-  const toggles = Object.entries(KB_EDGES).map(([kind, name]) =>
+  KB.colors = new Map(topics.slice(0, KB_TOPIC_COLORS.length).map((item, index) => [item.topic, KB_TOPIC_COLORS[index]]));
+  const legend = [...KB.colors].map(([topic, color]) => `<button type="button" data-kb-topic="${esc(topic)}" title="Light its documents"><span class="kb-swatch" style="background:${color}"></span>${esc(topic)}</button>`).join("")
+    + `<span><span class="kb-swatch" style="background:${kbColor("topic")}"></span>other topics</span>`
+    + (counts.report ? `<span>&#9670; a subforum's report</span>` : "");
+  const toggles = "<span>Lines:</span>" + Object.entries(KB_EDGES).map(([kind, name]) =>
     `<label><input type="checkbox" data-edge="${kind}" ${KB.shown[kind] ? "checked" : ""}> <span class="kb-line" style="border-color:${kbEdgeColor(kind)}"></span> ${name}</label>`).join("")
-    + (counts.report ? `<label title="Each report of a subforum, the documents closest to it in meaning, and their titles"><input type="checkbox" id="kb-closest" ${KB.shown.closest ? "checked" : ""}> <span class="kb-line" style="border-color:${kbEdgeColor("closest")}"></span> the documents closest to each subforum report</label>` : "");
+    + (counts.report ? `<label title="Each report of a subforum, the documents closest to it in meaning, and their titles"><input type="checkbox" id="kb-closest" ${KB.shown.closest ? "checked" : ""}> <span class="kb-line" style="border-color:${kbEdgeColor("closest")}"></span> closest to the reports</label>` : "");
   mounts.push(() => kbMount(chosen));
   return `<div id="kb-view"><div class="card goal"><div class="label">Knowledge base</div><h2>What the swarm knows</h2>
       <div class="stats"><div><strong>${docs.length}</strong><span>documents</span></div><div><strong>${links}</strong><span>connections</span></div>
         <div><strong>${topics.length}</strong><span>topics</span></div></div>
       <div class="meta" style="margin-top:6px">Papers with their TeX, web pages such as forum threads, PDFs and notes, kept by the researchers of every subforum and by you, with their summaries. Everyone reads the folder; the daemon writes it.</div>
       <form class="kb-tools" id="kb-search"><input type="search" id="kb-query" placeholder="Search by words or by meaning: charm tagging, a slow TTree::Draw, ..."><button class="button" type="submit">Search</button></form>
-      <div class="kb-kinds">${legend}</div><div class="kb-kinds">${toggles}</div>
-      <div class="kb-graph" id="kb-graph"><canvas id="kb-canvas"></canvas><div class="kb-tip" id="kb-tip"></div>
+      <div class="kb-legend">${legend}</div><div class="kb-kinds">${toggles}</div>
+      <div class="kb-stage" id="kb-stage"><div class="kb-graph" id="kb-graph"><canvas id="kb-canvas"></canvas><div class="kb-tip" id="kb-tip"></div>
         <button class="kb-fit" id="kb-fit" type="button" title="Fit the graph to its box">Fit</button>
-        <div class="kb-hint">drag to move, wheel to zoom: the closer, the more titles; double-click to fit; point at a document for all its connections, the hidden kinds too, click it to open it</div></div></div>
-    <div id="kb-hits"></div><div id="kb-doc"></div>
+        <div class="kb-hint">documents close in meaning lie close; drag, wheel to zoom, point at a document for its lines, click to open it</div></div>
+        <aside class="kb-side" id="kb-doc" hidden></aside></div></div>
     <div class="card"><h3>Add to it</h3><form class="kb-tools" id="kb-add"><input type="text" id="kb-source" placeholder="arXiv id or link, DOI, or the address of a web page or a PDF">
       <button class="button" type="submit">Add</button></form><div class="meta" id="kb-added">Or <code>f9-swarm knowledge add</code>, which also takes files and notes.</div></div>
     <div class="card" id="kb-list"><h3>Every document</h3><div class="meta">Loading...</div></div></div>`;
@@ -568,20 +592,30 @@ function kbMount(chosen) {
       degree: 0, placed: Boolean(was)};
   });
   KB.byId = Object.fromEntries(KB.nodes.map((node) => [node.id, node]));
+  KB.docs = KB.nodes.filter((node) => node.kind !== "topic");
   KB.edges = KB.graph.edges.filter(([a, b]) => KB.nodes[a] && KB.nodes[b])
     .map(([a, b, kind, weight]) => ({a: KB.nodes[a], b: KB.nodes[b], kind, weight}));
   for (const edge of KB.edges) { edge.a.degree += 1; edge.b.degree += 1; }
-  const fresh = KB.nodes.filter((node) => !node.placed).length;
+  KB.members = new Map(KB.nodes.filter((node) => node.kind === "topic").map((node) => [node, []]));
+  for (const edge of KB.edges) if (edge.kind === "topic" && KB.members.has(edge.b)) KB.members.get(edge.b).push(edge.a);
+  for (const node of KB.nodes) node.color = kbNodeColor(node);
+  const fresh = KB.docs.filter((node) => !node.placed).length;
   kbPlaceNew();
+  kbPlaceTopics();
   kbSimEdges();
-  // Who gets a title first, where titles fit: the reports of the subforums, the topics, the most used first, then the
-  // most connected documents.
-  KB.order = KB.nodes.slice().sort((a, b) => (b.kind === "report") - (a.kind === "report") || (b.kind === "topic") - (a.kind === "topic")
-    || (b.count || 0) - (a.count || 0) || b.degree - a.degree);
+  // The rank of each topic by its documents and of each document by its citations: who gets a title at which zoom.
+  [...KB.members.keys()].sort((a, b) => (b.count || 0) - (a.count || 0)).forEach((node, rank) => { node.rank = rank; });
+  KB.docs.slice().sort((a, b) => (b.cited || 0) - (a.cited || 0)).forEach((node, rank) => { node.rank = rank; });
+  const pulled = new Set(KB.pulling.flatMap((edge) => [edge.a, edge.b]));
+  for (const node of KB.docs) node.stray = !pulled.has(node);  // no neighbour in meaning yet, such as one not embedded
+  // Who gets a title first, where titles fit: the topics, the most used first, the reports of the subforums, then the
+  // documents the base cites most.
+  KB.order = KB.nodes.slice().sort((a, b) => (b.kind === "topic") - (a.kind === "topic") || (b.count || 0) - (a.count || 0)
+    || (b.kind === "report") - (a.kind === "report") || (b.cited || 0) - (a.cited || 0) || b.degree - a.degree);
   // Settled before, it stays as it was; with new documents, it settles a little; else from the start, the view easing
   // to fit it as it goes, until you move it.
-  KB.alpha = fresh === 0 ? 0 : fresh < KB.nodes.length ? 0.3 : 1;
-  KB.autofit = old.size === 0 && fresh === KB.nodes.length;
+  KB.alpha = fresh === 0 ? 0 : fresh < KB.docs.length ? 0.3 : 1;
+  KB.autofit = old.size === 0 && fresh === KB.docs.length;
   const topic = chosen.startsWith("topic:") ? chosen.slice(6) : "";
   KB.selected = topic ? "" : chosen;
   KB.lit = topic ? kbTopicIds(topic) : KB.shown.closest ? kbClosestIds() : null;
@@ -592,19 +626,27 @@ function kbMount(chosen) {
   document.getElementById("kb-fit").addEventListener("click", () => { kbFit(); kbDraw(); });
   document.getElementById("kb-search").addEventListener("submit", (event) => { event.preventDefault(); kbSearch(); });
   document.getElementById("kb-add").addEventListener("submit", (event) => { event.preventDefault(); kbAdd(); });
+  // The lines shown change what is drawn, never where the documents lie.
   for (const box of document.querySelectorAll("[data-edge]")) {
-    box.addEventListener("change", () => { KB.shown[box.dataset.edge] = box.checked; kbSimEdges(); KB.alpha = Math.max(KB.alpha, 0.3); kbLoop(); });
+    box.addEventListener("change", () => { KB.shown[box.dataset.edge] = box.checked; kbRequestDraw(); });
   }
   const closest = document.getElementById("kb-closest");  // the reports and their closest documents, lit with their titles
   if (closest) {
     closest.addEventListener("change", () => {
       KB.shown.closest = closest.checked;
-      kbSimEdges();
       KB.lit = closest.checked ? kbClosestIds() : KB.list.topic ? kbTopicIds(KB.list.topic) : null;
-      KB.alpha = Math.max(KB.alpha, 0.3);
-      kbLoop();
+      kbRequestDraw();
     });
   }
+  for (const button of document.querySelectorAll("[data-kb-topic]")) {
+    button.addEventListener("click", () => kbTopic(button.dataset.kbTopic, false));
+  }
+  // The side panel: a document, or the results of a search, with a way back and a way out.
+  document.getElementById("kb-doc").addEventListener("click", (event) => {
+    if (event.target.closest("[data-kb-close]")) kbClose();
+    else if (event.target.closest("[data-kb-back]")) kbShowHits();
+    else if (event.target.closest(".kb-hit")) kbOpen(event.target.closest(".kb-hit").dataset.id, true);
+  });
   // A link to a document or a topic opens it here, without drawing the page again: the graph and the list stay.
   document.getElementById("kb-view").addEventListener("click", (event) => {
     const link = event.target.closest('a[href^="#/knowledge"]');
@@ -655,16 +697,16 @@ function kbFit(ease) {
     y: KB.view.y + (view.y - KB.view.y) * step};
 }
 
-// The layout, as d3-force lays out a graph: the nodes push each other apart as charges, the far ones as a group
-// (Barnes-Hut, so that thousands stay quick); each connection pulls its two ends together, the harder the fewer
-// connections they have, and the end with more of them moves less, so that a review that cites a thousand papers
-// holds them around it without shaking; and all drift a little to the middle. The kinds shown alone pull.
-const KB_SIM = {charge: -80, theta2: 0.81, near2: 1, rest: 50, topicRest: 40, center: 0.02, decay: 0.6,
+// The layout, as d3-force lays out a graph: the documents push each other apart as charges, the far ones as a group
+// (Barnes-Hut, so that thousands stay quick); the connections of KB_PULL pull their two ends together, the harder the
+// fewer connections they have, and the end with more of them moves less; and all drift a little to the middle. What is
+// close in meaning ends up close: a map of meaning, whatever lines are shown on it.
+const KB_SIM = {charge: -60, theta2: 0.81, near2: 1, far2: Infinity, rest: 30, center: 0.03, decay: 0.6,
   alphaMin: 0.002, cool: 1 - Math.pow(0.002, 1 / 300), step: 40, slice: 10};
 
 // The connections that pull, with the strength of each and the share of the move each end takes.
 function kbSimEdges() {
-  const edges = KB.edges.filter((edge) => KB.shown[edge.kind]);
+  const edges = KB.edges.filter((edge) => KB_PULL[edge.kind]);
   const degree = new Map();
   for (const edge of edges) {
     degree.set(edge.a, (degree.get(edge.a) || 0) + 1);
@@ -672,11 +714,28 @@ function kbSimEdges() {
   }
   for (const edge of edges) {
     const da = degree.get(edge.a), db = degree.get(edge.b);
-    edge.strength = (edge.kind === "similar" || edge.kind === "closest" ? edge.weight : 1) / Math.min(da, db);
+    edge.strength = KB_PULL[edge.kind] * (edge.kind === "similar" || edge.kind === "closest" ? edge.weight : 1) / Math.min(da, db);
     edge.bias = da / (da + db);  // the share of the move of its target: the end with more connections moves less
-    edge.rest = edge.kind === "topic" ? KB_SIM.topicRest : KB_SIM.rest;
+    edge.rest = KB_SIM.rest;
   }
   KB.pulling = edges;
+}
+
+// The color of a node: of a topic, its own; of a document, that of the first of its topics that has one.
+function kbNodeColor(node) {
+  const topic = node.kind === "topic" ? node.title : (node.topics || []).find((name) => KB.colors.has(name));
+  return topic && KB.colors.has(topic) ? KB.colors.get(topic) : null;
+}
+
+// Each topic at the middle of its documents, where its name marks their part of the map.
+function kbPlaceTopics() {
+  for (const [topic, docs] of KB.members) {
+    if (!docs.length) continue;
+    let x = 0, y = 0;
+    for (const doc of docs) { x += doc.x; y += doc.y; }
+    topic.x = x / docs.length;
+    topic.y = y / docs.length;
+  }
 }
 
 // A quadtree of the nodes: each cell knows how many it holds and the sum of their places.
@@ -730,6 +789,7 @@ function kbCharge(root, node, strength) {
       for (const quarter of cell.kids) if (quarter) stack.push(quarter);
       continue;
     }
+    if (d2 > KB_SIM.far2) continue;  // too far to push
     if (d2 < 1e-9) { dx = Math.random() - 0.5; dy = Math.random() - 0.5; d2 = dx * dx + dy * dy; }
     if (d2 < KB_SIM.near2) d2 = Math.sqrt(KB_SIM.near2 * d2);
     const force = strength * n / d2;
@@ -738,7 +798,7 @@ function kbCharge(root, node, strength) {
 }
 
 function kbTick() {
-  const nodes = KB.nodes, alpha = KB.alpha;
+  const nodes = KB.docs, alpha = KB.alpha;
   if (!nodes.length) return;
   const root = kbQuad(nodes);
   for (const node of nodes) kbCharge(root, node, KB_SIM.charge * alpha);
@@ -758,13 +818,21 @@ function kbTick() {
     node.x += Math.max(-KB_SIM.step, Math.min(KB_SIM.step, node.vx));
     node.y += Math.max(-KB_SIM.step, Math.min(KB_SIM.step, node.vy));
   }
+  kbPlaceTopics();
   KB.alpha -= KB.alpha * KB_SIM.cool;
 }
 
+// The size of a node: a document the bigger the more documents of the base cite it; a topic a small mark, its name
+// the label of its part of the map.
 function kbRadius(node) {
-  if (node.kind === "topic") return 5 + Math.min(12, Math.sqrt(node.count || 1) * 1.2);
-  if (node.kind === "report") return KB.nodes.length > 400 ? 8 : 10;
-  return KB.nodes.length > 400 ? 3 + Math.min(6, Math.sqrt(node.degree) * 1.2) : 5 + Math.min(10, Math.sqrt(node.degree) * 2.4);
+  return Math.max(kbBaseRadius(node), (node.kind === "topic" ? 3 : 2.5) / KB.view.k);  // at least some pixels on the screen
+}
+
+function kbBaseRadius(node) {
+  if (node.kind === "topic") return 4;
+  const big = KB.nodes.length > 400;
+  if (node.kind === "report") return big ? 8 : 10;
+  return big ? 2.5 + Math.min(8, Math.sqrt(node.cited || 0) * 1.1) : 4 + Math.min(10, Math.sqrt(node.cited || 0) * 2);
 }
 
 // The colors of the theme, read once a drawing.
@@ -796,29 +864,29 @@ function kbDraw() {
   const away = (node) => node.x < left || node.x > right || node.y < top || node.y > bottom;
   // The connections, one path for each kind, the faded ones under the others: a stroke each, however many there are.
   const paths = {};
+  let drawn = 0;
   for (const edge of KB.edges) {
     const a = edge.a, b = edge.b;
     if (!kbShows(edge, focus) || (a.x < left && b.x < left) || (a.x > right && b.x > right) || (a.y < top && b.y < top)
       || (a.y > bottom && b.y > bottom)) continue;
-    const key = `${dim(a) || dim(b) ? 0 : 1}${edge.kind}`;
+    const key = `${dim(a) || dim(b) ? 0 : KB.shown[edge.kind] ? 2 : 1}${edge.kind}`;  // 1: a hidden kind, around the focus
     (paths[key] = paths[key] || []).push(edge);
+    drawn += 1;
   }
-  const strokes = {cites: palette.arxiv, links: palette.pdf, similar: palette.web, topic: palette.topic, closest: palette.report};
+  const strokes = {cites: palette.arxiv, links: palette.pdf, similar: palette.muted, topic: palette.topic, closest: palette.report};
   // Many lines, with nothing in focus, are drawn fainter, so that they do not cover the documents.
-  const faint = focus || KB.lit ? 1 : Math.min(1, Math.sqrt(1500 / Math.max(1, KB.pulling.length)));
+  const faint = focus || KB.lit ? 1 : Math.min(1, Math.sqrt(1500 / Math.max(1, drawn)));
   for (const key of Object.keys(paths).sort()) {
     const kind = key.slice(1);
     ctx.strokeStyle = strokes[kind];
-    ctx.globalAlpha = key[0] === "0" ? 0.06 : (kind === "topic" ? 0.25 : 0.55) * faint;
-    ctx.lineWidth = (kind === "similar" ? 1 : kind === "closest" ? 1.8 : 1.4) / view.k;
-    ctx.setLineDash(kind === "similar" ? [4 / view.k, 3 / view.k] : []);
+    ctx.globalAlpha = key[0] === "0" ? 0.05 : key[0] === "1" ? 0.22 : (kind === "similar" || kind === "topic" ? 0.3 : 0.55) * faint;
+    ctx.lineWidth = (key[0] === "1" || kind === "similar" ? 0.8 : kind === "closest" ? 1.8 : 1.2) / view.k;
     ctx.beginPath();
     for (const edge of paths[key]) { ctx.moveTo(edge.a.x, edge.a.y); ctx.lineTo(edge.b.x, edge.b.y); }
     ctx.stroke();
   }
-  ctx.setLineDash([]);
-  // The nodes, documents as dots, reports of subforums as diamonds and topics as squares, a fill for each kind, the
-  // faded ones first.
+  // The nodes, documents as dots in the color of their topic, reports of subforums as diamonds and topics as small
+  // squares, the faded ones first.
   const shape = (node) => {
     const radius = kbRadius(node);
     if (node.kind === "topic") ctx.rect(node.x - radius, node.y - radius, radius * 2, radius * 2);
@@ -830,12 +898,13 @@ function kbDraw() {
   const dots = {};
   for (const node of KB.nodes) {
     if (away(node)) continue;
-    const key = `${dim(node) ? 0 : 1}${node.kind}`;
+    const fill = node.kind === "report" ? palette.report : node.color || palette.muted;
+    const key = `${dim(node) || (node.stray && node !== focus) ? 0 : 1}${fill}`;
     (dots[key] = dots[key] || []).push(node);
   }
   for (const key of Object.keys(dots).sort()) {
-    ctx.globalAlpha = key[0] === "0" ? 0.15 : 1;
-    ctx.fillStyle = palette[key.slice(1)] || palette.muted;
+    ctx.globalAlpha = key[0] === "0" ? 0.18 : 0.9;
+    ctx.fillStyle = key.slice(1);
     ctx.beginPath();
     for (const node of dots[key]) shape(node);
     ctx.fill();
@@ -870,31 +939,40 @@ function kbLabels(ctx, palette, focus, near, dim) {
   const free = (box) => cells(box, (key) => !(taken.get(key) || []).some((other) =>
     box.x0 < other.x1 && box.x1 > other.x0 && box.y0 < other.y1 && box.y1 > other.y0));
   const take = (box) => cells(box, (key) => { taken.set(key, [...(taken.get(key) || []), box]); });
-  const first = [focus, KB.byId[KB.selected], ...[...(KB.lit || [])].map((id) => KB.byId[id]), ...[...near].map((id) => KB.byId[id])];
+  // Around the focus, the titles of its neighbours cited most: a review cited by hundreds names a few of them.
+  const neighbours = [...near].map((id) => KB.byId[id]).filter(Boolean).sort((a, b) => (a.rank || 0) - (b.rank || 0)).slice(0, 15);
+  const first = [focus, KB.byId[KB.selected], ...[...(KB.lit || [])].map((id) => KB.byId[id]), ...neighbours];
+  const chosen = new Set(first);
+  // Zoomed out, the biggest topics and the documents cited most; closer, more of each.
+  const topics = view.k < 0.3 ? 12 : view.k < 0.6 ? 25 : view.k < 1.2 ? 60 : Infinity;
+  const docs = view.k < 0.4 ? 12 : view.k < 0.8 ? 40 : Infinity;
+  const all = KB.nodes.length <= KB_ALL_TITLES;
   const seen = new Set();
   for (const node of [...first, ...KB.order]) {
     if (!node || seen.has(node)) continue;
     seen.add(node);
     if (dim(node)) continue;
+    if (!all && !chosen.has(node) && node.kind !== "report" && (node.stray || (node.rank || 0) >= (node.kind === "topic" ? topics : docs))) continue;
     const x = w / 2 + view.x + node.x * view.k;
     const y = h / 2 + view.y + node.y * view.k;
     if (x < -300 || x > w || y < -10 || y > h + 10) continue;
     const topic = node.kind === "topic";
     const most = node === focus || node.id === KB.selected ? 80 : 34;
-    const text = topic ? `#${node.title}` : node.title.length > most ? `${node.title.slice(0, most - 1)}…` : node.title;
-    ctx.font = topic ? "600 11px system-ui, sans-serif" : "12px system-ui, sans-serif";
+    const text = topic ? node.title : node.title.length > most ? `${node.title.slice(0, most - 1)}…` : node.title;
+    ctx.font = topic ? "700 13px system-ui, sans-serif" : "12px system-ui, sans-serif";
     node.widths = node.widths || {};
     const width = node.widths[text] ??= ctx.measureText(text).width;
     const radius = kbRadius(node) * view.k;
-    const spots = [[x + radius + 3, y + 4], [x - radius - 3 - width, y + 4], [x - width / 2, y - radius - 5], [x - width / 2, y + radius + 14]]
-      .map(([left, base]) => ({left, base, x0: left - 1, y0: base - 10, x1: left + width + 1, y1: base + 3}));
+    const spots = (topic ? [[x - width / 2, y + 5], [x - width / 2, y - 9], [x - width / 2, y + 19]]  // a topic: on its middle
+      : [[x + radius + 3, y + 4], [x - radius - 3 - width, y + 4], [x - width / 2, y - radius - 5], [x - width / 2, y + radius + 14]])
+      .map(([left, base]) => ({left, base, x0: left - 1, y0: base - (topic ? 12 : 10), x1: left + width + 1, y1: base + 3}));
     const spot = spots.find(free) || (KB.nodes.length <= KB_ALL_TITLES ? spots[0] : null);
     if (!spot) continue;
     take(spot);
     ctx.strokeStyle = palette.card;
-    ctx.lineWidth = 3;
+    ctx.lineWidth = topic ? 4 : 3;
     ctx.strokeText(text, spot.left, spot.base);
-    ctx.fillStyle = topic ? palette.muted : palette.text;
+    ctx.fillStyle = topic ? node.color || palette.muted : palette.text;
     ctx.fillText(text, spot.left, spot.base);
   }
 }
@@ -982,8 +1060,11 @@ function kbEvents(canvas) {
     if (press) {
       const dx = event.clientX - press.sx, dy = event.clientY - press.sy;
       if (Math.abs(dx) + Math.abs(dy) > 3) press.moved = true;
-      if (press.node) { const at = kbAt(event); press.node.x = at.x; press.node.y = at.y; KB.alpha = Math.max(KB.alpha, 0.1); }
-      else { KB.view.x = press.vx + dx; KB.view.y = press.vy + dy; }
+      if (press.node && press.node.kind !== "topic") {  // the document alone moves: the map stays as it is
+        const at = kbAt(event);
+        press.node.x = at.x; press.node.y = at.y;
+        kbPlaceTopics();
+      } else if (!press.node) { KB.view.x = press.vx + dx; KB.view.y = press.vy + dy; }
       kbRequestDraw();
       return;
     }
@@ -1009,7 +1090,8 @@ function kbEvents(canvas) {
       if (press.node.kind === "topic") kbTopic(press.node.title, false);
       else kbOpen(press.node.id, true);
     }
-    if (press.node && !press.moved) press.node.fixed = false;
+    if (press.node) press.node.fixed = false;
+    if (press.node && press.moved) kbKeepPlaces();
     press = null;
     KB.dragging = false;
     canvas.classList.remove("dragging");
@@ -1039,31 +1121,76 @@ function kbLight(ids) {
   kbDraw();
 }
 
+// The side panel beside the graph, which the graph makes room for: a document, or the results of a search.
+function kbSide(html) {
+  const box = document.getElementById("kb-doc"), stage = document.getElementById("kb-stage");
+  if (!box || !stage) return null;
+  const opening = box.hidden;
+  box.hidden = false;
+  stage.classList.add("open");
+  box.innerHTML = `<div class="kb-side-bar">${KB.hits && !html.includes("data-kb-hits") ? '<button type="button" class="kb-button" data-kb-back>&lsaquo; Results</button>' : ""}
+    <button type="button" class="kb-button" data-kb-close>Close</button></div>${html}`;
+  box.scrollTop = 0;
+  if (opening) { kbResize(); kbRequestDraw(); }
+  return box;
+}
+
+// Close the side panel: the graph has its whole box again, and nothing is chosen.
+function kbClose() {
+  const box = document.getElementById("kb-doc"), stage = document.getElementById("kb-stage");
+  if (!box || !stage) return;
+  box.hidden = true;
+  stage.classList.remove("open");
+  KB.selected = "";
+  KB.hits = null;
+  history.replaceState(null, "", KB.list.topic ? `#/knowledge/topic:${encodeURIComponent(KB.list.topic)}` : "#/knowledge");
+  shown = location.hash;
+  kbResize();
+  kbRequestDraw();
+}
+
+// Bring `node` into view when it is off the screen, or behind its edge.
+function kbReveal(node) {
+  if (!node || !KB.size) return;
+  const x = KB.size.w / 2 + KB.view.x + node.x * KB.view.k, y = KB.size.h / 2 + KB.view.y + node.y * KB.view.k;
+  if (x < 40 || x > KB.size.w - 40 || y < 40 || y > KB.size.h - 40) {
+    KB.view.x = -node.x * KB.view.k;
+    KB.view.y = -node.y * KB.view.k;
+  }
+}
+
 async function kbSearch() {
   const query = document.getElementById("kb-query").value.trim();
-  const box = document.getElementById("kb-hits");
-  if (!query) { box.innerHTML = ""; kbLight(null); return; }
-  box.innerHTML = '<div class="card"><div class="meta">Searching...</div></div>';
+  if (!query) { kbLight(null); kbClose(); return; }
+  kbSide('<div class="meta">Searching...</div>');
   try {
     const hits = await kbApi("/api/knowledge/search", {q: query, k: 12});
+    KB.hits = {query, hits};
     kbLight(new Set(hits.map((hit) => hit.id)));
-    const items = hits.map((hit) => `<div class="kb-hit" data-id="${esc(hit.id)}"><div class="kb-title">${esc(hit.title)}</div>
-      <div class="meta">${esc(KB_KINDS[hit.kind] || hit.kind)}${hit.year ? `, ${esc(hit.year)}` : ""} · ${esc(hit.id)}${hit.section ? ` · ${esc(hit.section)}` : ""}</div>
-      <div class="kb-passage">${esc(hit.passage).replace(/«/g, "<mark>").replace(/»/g, "</mark>")}</div></div>`).join("");
-    box.innerHTML = `<div class="card"><h3>${hits.length} found for “${esc(query)}”</h3>${items || '<div class="meta">Nothing matches.</div>'}</div>`;
-    for (const item of box.querySelectorAll(".kb-hit")) item.addEventListener("click", () => kbOpen(item.dataset.id, true));
+    kbShowHits();
   } catch (error) {
-    box.innerHTML = `<div class="card error">${esc(error.message)}</div>`;
+    kbSide(`<div class="error">${esc(error.message)}</div>`);
   }
+}
+
+// The results of the last search, in the side panel: each opens its document there, and comes back.
+function kbShowHits() {
+  if (!KB.hits) return;
+  const {query, hits} = KB.hits;
+  const items = hits.map((hit) => `<div class="kb-hit" data-id="${esc(hit.id)}"><div class="kb-title">${esc(hit.title)}</div>
+    <div class="meta">${esc(KB_KINDS[hit.kind] || hit.kind)}${hit.year ? `, ${esc(hit.year)}` : ""} · ${esc(hit.id)}${hit.section ? ` · ${esc(hit.section)}` : ""}</div>
+    <div class="kb-passage">${esc(hit.passage).replace(/«/g, "<mark>").replace(/»/g, "</mark>")}</div></div>`).join("");
+  kbSide(`<div data-kb-hits><h3>${hits.length} found for “${esc(query)}”</h3>${items || '<div class="meta">Nothing matches.</div>'}</div>`);
 }
 
 async function kbOpen(id, push) {
   KB.selected = id;
-  kbDraw();
   if (push) history.replaceState(null, "", `#/knowledge/${encodeURIComponent(id)}`);
   shown = location.hash;
-  const box = document.getElementById("kb-doc");
+  const box = kbSide('<div class="meta">Loading...</div>');
   if (!box) return;
+  kbReveal(KB.byId[id]);
+  kbRequestDraw();
   try {
     const doc = await kbApi(`/api/knowledge/documents/${encodeURIComponent(id)}`);
     const report = doc.kind === "report";
@@ -1089,7 +1216,8 @@ async function kbOpen(id, push) {
       ? `${esc(doc.user)} (${esc(doc.added_by)}${doc.added_in ? ` in ${esc(doc.added_in)}` : ""})`
       : `${esc(doc.user || doc.added_by || "?")}${doc.added_in ? ` in ${esc(doc.added_in)}` : ""}`;
     const files = (doc.files || []).map((file) => `<a href="#" class="kb-file" data-file="${esc(file.path)}">${esc(file.path)}</a> <span class="meta">${Math.round(file.bytes / 1024) || "<1"} kB</span>`).join("<br>");
-    box.innerHTML = `<div class="card kb-doc"><div class="label">${esc(KB_KINDS[doc.kind] || doc.kind)} · ${esc(doc.id)}</div><h2>${esc(doc.title)}</h2>
+    if (KB.selected !== id) return;  // another was chosen meanwhile
+    kbSide(`<div class="kb-doc"><div class="label">${esc(KB_KINDS[doc.kind] || doc.kind)} · ${esc(doc.id)}</div><h2>${esc(doc.title)}</h2>
       <div class="meta">${facts}</div><div class="meta">${source}</div>
       ${(doc.topics || []).length ? `<div style="margin-top:6px">${kbTopics(doc.topics)}</div>` : ""}
       <div class="md" style="margin-top:8px">${doc.summary ? kbMarkdown(doc.summary) : '<p class="meta">No summary yet: a researcher writes one with knowledge_summarize.</p>'}</div>
@@ -1098,7 +1226,7 @@ async function kbOpen(id, push) {
       ${links ? `<h3>Connects to</h3>${links}` : ""}
       ${kbGallery(doc)}
       <h3>Files</h3><div class="meta">${esc(doc.folder)}</div><div>${files}</div><div id="kb-text"></div>
-      <div class="meta" style="margin-top:6px">${report ? `Filed for ${esc(doc.user || "?")} when the subforum closed` : `Added by ${by}`}, ${doc.added_at ? ago(doc.added_at) : ""}.</div></div>`;
+      <div class="meta" style="margin-top:6px">${report ? `Filed for ${esc(doc.user || "?")} when the subforum closed` : `Added by ${by}`}, ${doc.added_at ? ago(doc.added_at) : ""}.</div></div>`);
     for (const link of box.querySelectorAll("[data-file]")) {
       link.addEventListener("click", async (event) => {
         event.preventDefault();
@@ -1110,9 +1238,8 @@ async function kbOpen(id, push) {
         }
       });
     }
-    box.scrollIntoView({behavior: "smooth", block: "nearest"});
   } catch (error) {
-    box.innerHTML = `<div class="card error">${esc(error.message)}</div>`;
+    kbSide(`<div class="error">${esc(error.message)}</div>`);
   }
 }
 
@@ -1193,6 +1320,7 @@ async function refresh(force) {
     shown = location.hash;
     mounts = [];
     const html = await route();
+    document.querySelector("main").classList.toggle("wide", location.hash.startsWith("#/knowledge"));  // its graph wide
     document.getElementById("view").innerHTML = html;
     for (const mount of mounts) mount();
     TableSort.apply(document.getElementById("view"));

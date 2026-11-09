@@ -454,12 +454,16 @@ class Swarm:
 
     def keep_knowledge(self) -> None:
         """Bring the knowledge base up to date at the start: index what changed in its folder while the daemon was
-        down, name the users who added the documents from before the users were kept, and file the reports of the
-        closed subforums that have none there yet, once: a report removed by hand stays out.
+        down, find again the documents close in meaning to each when the rule of that changed, name the users who added
+        the documents from before the users were kept, and file the reports of the closed subforums that have none
+        there yet, once: a report removed by hand stays out.
         """
         if self.knowledge is None:
             return
         self.knowledge.sync()
+        looked = self.knowledge.renear()
+        if looked:
+            logger.info(f"The knowledge base found again the documents close in meaning to {looked} document(s)")
         named = self.knowledge.fill_users()
         if named:
             logger.info(f"The knowledge base names the users who added {named} document(s)")

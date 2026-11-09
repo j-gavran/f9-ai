@@ -354,10 +354,15 @@ def test_notes_summaries_and_citations_connect_the_documents(kb):
     assert (note, paper, "cites") in edges  # by the [[id]] of the note's text
     assert (paper, "topic:charm-yukawa", "topic") in edges and (paper, "topic:lhc", "topic") in edges
     assert {node["id"]: node["kind"] for node in graph["nodes"]}["topic:charm-yukawa"] == "topic"
+    cited_by = {node["id"]: node.get("cited") for node in graph["nodes"]}
+    assert (cited_by[cited], cited_by[paper], cited_by[note]) == (1, 1, 0)  # how many documents of the base cite it
     assert {(link["id"], link["kind"]) for link in kb.get(paper)["links"]} == {(cited, "cites"), (note, "cited by")}
     rows = {row["id"]: row for row in kb.documents()["documents"]}
     assert rows[paper]["summarized"] and rows[paper]["line"] == "The charm coupling is measured."
     assert rows[paper]["topics"] == ["charm-yukawa", "lhc", "higgs"]
+    kb.summarize(cited, f"Builds on [[{paper}]].", "- It does.", "researcher-1", topics=["bottom", "quarks", "lhc"])
+    renamed = {node["id"]: node.get("cited") for node in kb.graph()["nodes"]}
+    assert renamed[paper] == 1  # a summary that names it is no citation
 
 
 def test_the_list_comes_a_page_at_a_time_sorted_and_of_one_topic(kb, web):
@@ -713,3 +718,14 @@ def test_the_user_who_added_a_document_is_kept_and_named_for_the_documents_from_
         theirs["id"]: "ana",
     }
     base.close()
+
+
+def test_the_documents_close_in_meaning_are_found_again_once_when_their_rule_changes(kb):
+    paper = kb.add("2401.00001v2", "researcher-1")["id"]
+    other = kb.add("2301.00002", "researcher-1")["id"]
+    kb.store_vectors([(chunk, vector(1.0, 0.1)) for chunk, _ in kb.unembedded(1000)], "embedder")
+    assert kb.renear() == 0  # found by the rule of now already, as they were embedded
+    kb._db.execute("DELETE FROM similar")
+    kb._db.execute("UPDATE meta SET value = '3:0.6' WHERE key = 'neighbours'")  # by the rule of before
+    assert kb.renear() == 2 and kb.renear() == 0  # once, then no more
+    assert [(row[0], row[1]) for row in kb._db.execute("SELECT a, b FROM similar")] == [tuple(sorted((paper, other)))]
