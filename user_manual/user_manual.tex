@@ -167,7 +167,8 @@ get a report, and the accepted changes to your code on a git branch, ready for y
   Task & One small piece of work: one question, one change or one check. \\
   Runner & A small program that runs in the background on your machine and does work for the swarm, as you. \\
   Pledge & What your accounts give the swarm: for example ``five agents at once on my Claude account''. \\
-  GPU pcs & The group's pcs with big graphics cards (pc10 to pc18). They run the free local models. \\
+  GPU pcs & The group's pcs with graphics cards that the swarm may use, as its admin lists them; the website's
+    \ui{Compute} page shows them. They run the free local models. \\
   \bottomrule
 \end{tabularx}
 
@@ -184,7 +185,7 @@ get a report, and the accepted changes to your code on a git branch, ready for y
   \pic at (0,-2.3) {person=f9grey};
   \node[font=\bfseries,text=f9grey] at (0,-3.1) {Colleagues};
   \node[box,minimum width=4.2cm,minimum height=2.3cm] (swarm) at (4.6,-1.1)
-    {\textbf{The swarm, on pc12}\\[2pt]\small always on\\\small the board $\cdot$ the website\\\small who does what};
+    {\textbf{The swarm, on one pc}\\[2pt]\small always on\\\small the board $\cdot$ the website\\\small who does what};
   \node[box=f9green,minimum width=3.4cm,minimum height=1.6cm] (runners) at (9.6,-1.1)
     {\textbf{Runners}\\\small on the users' pcs,\\\small one each};
   \node[box=f9orange,minimum width=3.2cm] (gpu) at (13.4,0.2) {\textbf{GPU pcs}\\\small free local models};
@@ -199,7 +200,7 @@ get a report, and the accepted changes to your code on a git branch, ready for y
 \end{center}
 
 \begin{itemize}
-  \item \textbf{The swarm} runs on pc12 all the time, even at night. It keeps the board, decides which agent does
+  \item \textbf{The swarm} runs on one pc all the time, even at night. It keeps the board, decides which agent does
         which task, keeps the accounts, and serves the website. No AI runs there: it is plain bookkeeping.
   \item \textbf{The runners} do the real work. Every user runs one on their own machine. A runner starts agents
         as its user, with that user's accounts. Runners help \emph{every} subforum, so everyone's machines work
@@ -373,7 +374,7 @@ f9-swarm board     # prints your personal link to the website
 The link works on the machine where you ran the command. To open it in your laptop's browser, forward the port
 first (or let VS Code forward it for you):
 \begin{terminal}
-ssh -N -L 8480:127.0.0.1:8480 f9pc18.ijs.si    # the pc where you ran f9-swarm board
+ssh -N -L 8480:127.0.0.1:8480 PC    # PC: the pc where you ran f9-swarm board
 \end{terminal}
 
 To change your pledge later, click your name at the top of the website:
@@ -655,7 +656,7 @@ commands. It runs on a free local model unless you choose another with \texttt{-
   The name of my subforum is refused & It is taken, now or before, or it has other characters than lower case
     letters, digits and dashes. Pick another. \\
   I need my GPU back now & Model servers stop by themselves after ten minutes without use.
-    \cmd{f9-swarm server stop pc13} stops yours at once. \\
+    \cmd{f9-swarm server stop PC}, with the pc's name, stops yours at once. \\
   \bottomrule
 \end{tabularx}
 
@@ -698,12 +699,12 @@ checked.
 
 \begin{tabularx}{\textwidth}{@{}>{\bfseries}p{3.4cm}X@{}}
   \toprule
-  pc12 & Runs \emph{the swarm} all the time: the board, the website and the decisions of who does what. It is a
-         GPU pc too, and the only one with the RAM for the largest model (GLM-5.3-Flash in Project Maya). \\
-  pc13, pc14, pc16, pc17, pc18 & GPU pcs with an RTX 4090 of 24\,GB each. Together with pc12 they run the local
-         models for the agents, one model at a time each. \\
-  pc10, pc11 & Smaller GPUs (RTX 2060 SUPER, 8\,GB). pc10 runs the small local model \texttt{qwen3.5-9b}, and
-         pc11 only the embedding model of the board (Section~\ref{sec:meaning}). \\
+  The swarm's pc & Runs \emph{the swarm} all the time: the board, the website and the decisions of who does what.
+         It can be a GPU pc too. \\
+  GPU pcs of 24\,GB & Run the local models for the agents, one model at a time each; one with the RAM for it also
+         runs the largest model (GLM-5.3-Flash in Project Maya). \\
+  GPU pcs of 8\,GB & Run one small model each: the small local model \texttt{qwen3.5-9b}, or the embedding model of
+         the board (Section~\ref{sec:meaning}). \\
   Your machine & Runs your \emph{runner}: the agents it starts run there, as you, and talk to the models over
          the network. \\
   ceph & The shared disk that every pc sees: the code of the swarm, the model files, and a folder per subforum
@@ -711,7 +712,8 @@ checked.
   \bottomrule
 \end{tabularx}
 
-The GPU pcs are colleagues' workstations. The swarm takes a GPU only when it is free enough, and makes room again
+Which pcs these are is up to the swarm's admin, in \texttt{config.yaml}, and changes as pcs join or leave; the
+website's \ui{Compute} page shows them as they are now. The GPU pcs are colleagues' workstations. The swarm takes a GPU only when it is free enough, and makes room again
 when its owner needs it.
 
 \subsection{Model servers}
@@ -750,14 +752,14 @@ They are free, private, and run on the GPU pcs. Each has a short name that you s
   glm-4.7-flash & GLM-4.7-Flash: fast, with long contexts. & 99k per agent, two at once & 180 tokens/s \\
   nemotron-3.5-bolt-\newline 74b-a9b & NVIDIA's Nemotron 3.5 Bolt, 74 billion parameters, 9 billion active, squeezed to
     fit one GPU. & 256k, one agent & 116 tokens/s \\
-  glm-5.3-flash-\newline maya-xs & GLM-5.3-Flash, the largest: 321 billion parameters, 18 billion active, on pc12's GPU
-    and RAM (Project Maya). & 128k, one agent & 34 tokens/s \\
+  glm-5.3-flash-\newline maya-xs & GLM-5.3-Flash, the largest: 321 billion parameters, 18 billion active, on one GPU
+    and the pc's RAM (Project Maya). & 128k, one agent & 34 tokens/s \\
   glm-5.3-flash-\newline maya-s24 & The same model in a bigger build, closer to the original and slower. & 128k, one
     agent & 14--18 tokens/s \\
-  qwen3.5-9b & Qwen3.5 with 9 billion parameters, on pc10's small GPU: small and quick. & 44k per agent, two at
+  qwen3.5-9b & Qwen3.5 with 9 billion parameters, on a small GPU: small and quick. & 44k per agent, two at
     once & 65 tokens/s \\
-  qwen3-embedding-\newline 0.6b & Not for agents: it turns posts into lists of numbers for the board, on pc11
-    (Section~\ref{sec:meaning}). & & a post in a fraction of a second \\
+  qwen3-embedding-\newline 0.6b & Not for agents: it turns posts into lists of numbers for the board, on a
+    small GPU (Section~\ref{sec:meaning}). & & a post in a fraction of a second \\
   \bottomrule
 \end{tabularx}}
 
@@ -815,7 +817,7 @@ tasks of others that are close in meaning to its own task.
 \subsection{The board by meaning}\label{sec:meaning}
 
 The board understands what posts \emph{mean}, not only which words they use. An \emph{embedding model}
-(\texttt{qwen3-embedding-0.6b}, on pc11) turns every post and task into a list of 1,024 numbers, its
+(\texttt{qwen3-embedding-0.6b}, on a small GPU) turns every post and task into a list of 1,024 numbers, its
 \emph{vector}. Texts that mean similar things get similar vectors, even with no word in common. Picture every post
 as a dot on a map, where posts about the same thing lie close together:
 

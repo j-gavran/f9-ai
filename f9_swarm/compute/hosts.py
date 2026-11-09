@@ -639,7 +639,7 @@ class Server:
         }
 
     def yields(self) -> bool:
-        """Return whether the server holds another model's only pc, such as Maya's pc12, while its own model may run
+        """Return whether the server holds another model's only pc, such as a Maya model's, while its own model may run
         on other pcs: it gives the pc up soon when idle, or that model would wait as long as it is used now and then.
         """
         return len(self.model.hosts) > 1 and any(
@@ -806,7 +806,7 @@ def choose_server(
                     continue
                 if host.name == preferred and rank < BUSY:
                     rank = -1
-                # A server to start goes to a pc that is no other model's only one, such as Maya's pc12, when one
+                # A server to start goes to a pc that is no other model's only one, such as a Maya model's, when one
                 # has room: else that model would wait there until this server goes idle.
                 confined = rank == STARTABLE and any(
                     other.hosts == [host.name] for other in host.models if other.name != model.name

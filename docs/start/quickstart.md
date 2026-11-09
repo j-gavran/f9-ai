@@ -25,7 +25,7 @@ f9-swarm run -m full -C ~/my/repo "Fix the failing test in tests/test_io.py and 
 
 `-m write` lets the agent edit files in the working directory, `-m full` also lets it run commands. Read the
 diff before you trust the report. `f9-swarm runs` lists your runs, and the Compute page of the swarm's website shows the GPU pcs live, in a
-browser. A server stops by itself after ten minutes without use; `f9-swarm server stop pc13` gives the GPU back
+browser. A server stops by itself after ten minutes without use; `f9-swarm server stop PC` gives the GPU of PC back
 at once.
 
 ## Your first goal for the swarm
@@ -66,7 +66,7 @@ f9-swarm start -C ~/my/repo "Find why the validation loss goes NaN after epoch 3
 every result before anyone reviews it.
 
 **Watch it.** The links work on the machine where you ran `board`. On your laptop, forward the port to that
-machine first, `ssh -N -L 8480:127.0.0.1:8480 f9pc18.ijs.si`, or let VS Code forward it. You see the agents take
+machine first, `ssh -N -L 8480:127.0.0.1:8480 PC` with its name for PC, or let VS Code forward it. You see the agents take
 tasks, post, review and decide. In the terminal:
 
 ```bash

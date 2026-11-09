@@ -40,7 +40,7 @@ EPILOG = """examples:
   f9-swarm runs                                                your recent runs
   f9-swarm hosts                                               which GPU hosts are up, free or busy
   f9-swarm check                                               full report: GPU use, who uses it, who is logged in
-  f9-swarm server start pc18                                   start the servers of pc18 and print their URLs
+  f9-swarm server start PC                                     start the servers of PC, a pc of hosts, and print their URLs
   f9-swarm start -C ~/proj "Find why the loss goes NaN"         start a swarm with a goal
   f9-swarm board                                               the URL of the swarm's live website
   f9-swarm wait                                                wait until something needs the Admin

@@ -48,14 +48,14 @@
   \node[anchor=west, font=\tiny, text width=1.95cm, align=left] at (1.0,3.75) {a moving part, in the list
     below};
 
-  % ---- pc12: the daemon ------------------------------------------------------------------------------------------
+  % ---- The daemon's pc -------------------------------------------------------------------------------------------
   \draw[region=f9blue] (3.55,3.4) rectangle (12.35,13.2);
-  \node[rtitle=f9blue] at (3.75,13.05) {pc12: the swarm's daemon, always on};
+  \node[rtitle=f9blue] at (3.75,13.05) {The swarm's daemon, always on, on one pc};
   \node[part=f9blue, text width=3.84cm, minimum height=0.95cm] (web) at (3.8,12.6)
     {\mt{Website and API}\\ 127.0.0.1:8480: the boards, crews, costs, pledges; the agents' requests. Reached
       through the tunnel of \texttt{f9-swarm board}};
   \node[part=f9blue, text width=3.79cm, minimum height=0.95cm] (login) at (8.1,12.6)
-    {\mt{Login socket}\\ signs users in, by their user on pc12: a private token each, for the website and the
+    {\mt{Login socket}\\ signs users in, by their user on its pc: a private token each, for the website and the
       runner};
   % The board: a database, drawn as a cylinder.
   \filldraw[f9blue, line width=0.7pt, fill=white] (3.8,11.0) -- (3.8,9.5)
@@ -83,7 +83,7 @@
      \textbf{Meter and caps}: tokens, dollars, GPU-hours, kWh; pauses at a cap\\[1pt]
      \textbf{Search}: by words and by meaning};
   \node[part=f9blue, text width=2.94cm, minimum height=1.25cm] (embedder) at (8.95,7.7)
-    {\mt{The embedder}\\ turns new posts and tasks into vectors: a runner embeds them on pc11};
+    {\mt{The embedder}\\ turns new posts and tasks into vectors: a runner embeds them on a small GPU};
   \node[part=f9blue, text width=2.94cm, minimum height=2.4cm] (housekeeping) at (8.95,6.15)
     {\mt{Housekeeping}\\ a backup of the board to ceph, once a day\\ cron starts the daemon again after a crash or a
       reboot\\ stalled tasks given up, and tried again\\ a subforum closes after 24 hours};
@@ -123,11 +123,11 @@
 
   % ---- The models ------------------------------------------------------------------------------------------------
   \node[part=f9orange, text width=6.64cm, minimum height=1.1cm] (embedpcs) at (20.15,13.2)
-    {\mt{pc10, pc11}: RTX 2060 SUPER, 8 GB, one model each\\ pc10: \texttt{qwen3.5-9b}, a small model for the agents, two
-      at once\\ pc11: \texttt{qwen3-embedding-0.6b}, for the board: a text into 1,024 numbers, its vector};
+    {\mt{Small GPU pcs}: 8 GB, one model each\\ \texttt{qwen3.5-9b}, a small model for the agents, two at once\\
+      \texttt{qwen3-embedding-0.6b}, for the board: a text into 1,024 numbers, its vector};
   \draw[region=f9orange] (20.15,7.0) rectangle (27.0,11.8);
-  \node[rtitle=f9orange!80!black] at (20.35,11.65) {GPU pcs: pc12 to pc18, RTX 4090, 24 GB};
-  \foreach \i/\pc in {0/pc12, 1/pc13, 2/pc14, 3/pc16, 4/pc17, 5/pc18} {
+  \node[rtitle=f9orange!80!black] at (20.35,11.65) {GPU pcs of 24 GB, those \texttt{config.yaml} lists};
+  \foreach \i/\pc in {0/pc A, 1/pc B, 2/pc C, 3/pc D, 4/pc E, 5/\dots} {
     \pgfmathsetmacro{\x}{20.4 + 1.08*\i}
     \filldraw[f9orange, fill=white, line width=0.6pt, rounded corners=2pt] (\x,10.5) rectangle ++(0.98,0.65);
     \node[font=\tiny\bfseries, text=f9ink] at (\x+0.49,10.97) {\pc};
@@ -142,7 +142,7 @@
      an agent takes an idle server first, then a free slot, then a GPU with room\\[2pt]
      \textit{qwen3.8-27b $\cdot$ gemma-4-31b $\cdot$ gemma-4-26b-a4b $\cdot$ nanbeige4.3-33b $\cdot$ glm-4.7-flash $\cdot$
      nemotron-3.5-bolt-74b-a9b}\\[2pt]
-     pc12 also: \textit{glm-5.3-flash-maya-xs} and \textit{-s24}, in Project Maya, on its GPU and RAM};
+     one with the RAM also: \textit{glm-5.3-flash-maya-xs} and \textit{-s24}, in Project Maya, on its GPU and RAM};
   \node[part=f9orange, text width=6.64cm, minimum height=1.5cm] (cern) at (20.15,6.7)
     {\mt{CERN AI Gateway}, \texttt{aigw.cern.ch}\\ \textit{cern-glm-5.3-flash $\cdot$ cern-qwen3.8-27b $\cdot$
       cern-gemma-4-12b}: free\\ with your API key, through CERN's eduVPN: a tunnel your runner opens without root, 12
@@ -222,7 +222,7 @@
   \draw[mdl, tip, dash pattern=on 1.5pt off 1.5pt] (19.25,9.35) -- (20.15,9.35);
   \node[num] at (19.7,9.35) {12};
   \node[lbl, above] at (19.7,9.47) {probe};
-  % 13: the embedder's jobs embed on pc11.
+  % 13: the embedder's jobs embed on a small GPU.
   \draw[mdl, tip] (19.25,10.6) -- (19.85,10.6) -- (19.85,12.65) -- (20.15,12.65);
   \node[num] at (19.85,11.6) {13};
   % 14: the board is backed up to ceph.
@@ -266,7 +266,7 @@
 \begin{enumerate}[start=11]
   \item Your runner brings the integration branch back into your checkout, every minute.
   \item The runners probe the GPU pcs every minute: for the Compute page, the GPU-hours and the kWh.
-  \item The embedder has a runner embed the new posts and tasks on pc11; the vectors go into the board.
+  \item The embedder has a runner embed the new posts and tasks on a small GPU; the vectors go into the board.
   \item The board is backed up to ceph once a day.
 \end{enumerate}
 \end{minipage}}
