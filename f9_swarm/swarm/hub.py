@@ -487,14 +487,23 @@ class Hub:
             for agent in [agent for agent in group if agent["task"] is None][: max(0, extra)]:
                 self.retire(Actor("admin", "admin"), str(agent["name"]), "Its owner changed the crew.")
         have = _groups(self.crew.agents())
+        complete = True
         for (role, model, effort), count in wanted.items():
             missing = count - len(have.get((role, model, effort), []))
-            if missing <= 0:
-                continue
-            try:
-                self.crew.hire("admin", role, model, effort, missing)
-            except BoardError as e:  # room comes when busy agents beyond the crew are over
-                logger.debug(f"The crew of {self.swarm} waits to hire {missing} {role} on {model}: {e}")
+            for number in range(missing, 0, -1):  # as many as there is room for: the rest as busy agents end
+                try:
+                    self.crew.hire("admin", role, model, effort, number)
+                except BoardError as e:
+                    logger.debug(f"The crew of {self.swarm} waits to hire {number} {role} on {model}: {e}")
+                    continue
+                missing -= number
+                break
+            complete = complete and missing <= 0
+        if complete:  # the crew is as its owner picked it: the item that said so is done, once a wake saw it
+            handled = float(self.board.get("admin_handled") or 0)
+            for item in self.board.inbox("admin"):
+                if item["kind"] == "picked" and item["created"] <= handled:
+                    self.board.resolve(item["id"], "The hub hired the crew its owner picked.")
 
     def message(self, actor: Actor, data: dict[str, Any]) -> int:
         """Send a direct message from `actor` and return its id. A message to an agent waits for its answer, which
@@ -1765,6 +1774,11 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
             return hub.crew.report(actor, data, hub.post, hub.settle)
         if parts == ["agents"]:
             hub.powers.check(actor, "hire")
+            if hub.crew.picked():
+                raise BoardError(
+                    "The owner picked the crew agent by agent: the hub hires it and keeps it so. To change it, ask "
+                    "the owner, who changes it on the website."
+                )
             skills = data.get("skills") or []
             if not isinstance(skills, list):
                 raise BoardError(f"skills must be a list of skill names, not {skills!r}.")

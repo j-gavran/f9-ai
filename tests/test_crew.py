@@ -15,7 +15,7 @@ from f9_swarm.swarm import branches, lifecycle, member
 from f9_swarm.swarm import executor as executor_module
 from f9_swarm.swarm.board import Board, BoardError
 from f9_swarm.swarm.client import HubClient
-from f9_swarm.swarm.hub import Hub, NotFound
+from f9_swarm.swarm.hub import Hub, NotFound, route
 from f9_swarm.swarm.powers import Actor, Forbidden
 
 ROLES = {
@@ -785,6 +785,45 @@ def test_the_owner_picks_the_agents_one_by_one_and_the_hub_keeps_the_crew_so(con
             hub.set_crew(owner, data)
     with pytest.raises(Forbidden):
         hub.set_crew(Actor("admin", "admin"), picked)
+
+
+def test_a_picked_crew_is_hired_as_room_comes_and_the_admin_is_never_asked_to_hire(config_file, tmp_path, monkeypatch):
+    hub = make_swarm(config_file, tmp_path, monkeypatch, ROLES, {})
+    owner, admin = Actor(getpass.getuser(), "user"), Actor("admin", "admin")
+    hub.set_crew(owner, {"mode": "explicit", "agents": [{"role": "worker", "model": "m", "count": 3}]})
+    hub.tick()
+    assert [item["kind"] for item in hub.board.inbox("admin")] == ["picked"]  # complete, but no wake saw it yet
+    old = [agent["name"] for agent in hub.crew.agents()]
+    for number, name in enumerate(old, 1):
+        hub.board.set_task(name, number)  # all three at work
+    hub.set_crew(
+        owner, {"mode": "explicit", "agents": [{"role": "worker", "model": "m", "effort": "high", "count": 3}]}
+    )
+    assert [agent["name"] for agent in hub.crew.agents()] == old  # no room yet: they work on
+    hub.board.raise_item("admin", "hire", "3 ready task(s) wait. Room to hire: m 2 free slot(s).", stakes=2)
+    hub.board.set("admin_handled", str(time.time()))  # a wake saw the change
+    hub.board.set_task(old[0], None)
+    hub.tick()  # one ends its task and retires: its place is taken at once, not once all three are over
+    efforts = sorted(str(agent["effort"]) for agent in hub.crew.agents())
+    assert efforts == ["None", "None", "high"]
+    assert not [item for item in hub.board.inbox("admin") if item["kind"] == "hire"]  # the hub hires a picked crew
+    [picked] = [item for item in hub.board.inbox("admin") if item["kind"] == "picked"]  # open while it is not done
+    for name in old[1:]:
+        hub.board.set_task(name, None)
+    hub.tick()
+    assert sorted(str(agent["effort"]) for agent in hub.crew.agents()) == ["high", "high", "high"]
+    assert not [item for item in hub.board.inbox("admin") if item["kind"] == "picked"]  # done: the crew is as picked
+    assert hub.board.inbox_item(picked["id"])["resolution"] == "The hub hired the crew its owner picked."
+    with pytest.raises(BoardError, match="picked the crew agent by agent"):
+        route(hub, admin, "POST", "/api/agents", {}, {"role": "worker", "model": "m"})  # nor does the Admin hire
+    monkeypatch.setattr(hub.crew, "backlog", lambda: {"worker": 3})  # tasks wait, and there would be room
+    monkeypatch.setattr(hub.crew, "room", lambda: ["m 2 free slot(s)"])
+    hub.board.set("backlog_since", str(time.time() - 3600))
+    hub.crew.ask_to_hire()
+    assert not [item for item in hub.board.inbox("admin") if item["kind"] == "hire"]  # nothing for the Admin to hire
+    hub.set_crew(owner, {"mode": "quota", "models": ["local"], "admin": {"models": ["claude"]}})
+    hub.crew.ask_to_hire()
+    assert [item["kind"] for item in hub.board.inbox("admin") if item["kind"] == "hire"] == ["hire"]  # a quota's Admin
 
 
 def test_a_task_for_the_dispatcher_plans(staffed):
