@@ -36,6 +36,10 @@ MESSAGE_KINDS = ("message", "instruction", "notice")  # an instruction comes fro
 # A message that waits for its answer: a message to one agent, not an answer itself, and not answered yet.
 WAITING = "kind = 'message' AND reply_to IS NULL AND answer IS NULL AND recipient NOT IN ('all', 'admin')"
 EVERYWHERE = "*"  # the meta rows of the whole board, such as its version, under this name of no subforum
+# Progress alone, such as a task's turns and heartbeat, the spend and the GPU time, which come several times a second
+# in a busy subforum, reaches the website at most this often: every change shows it anyway.
+PROGRESS_SECONDS = 30.0
+PROGRESS_FIELDS = frozenset({"heartbeat", "turns", "tokens", "usd", "calls", "warned"})  # of a task, not its state
 # The tables of a subforum that go with it when it is deleted; its usage and GPU time stay in the books.
 DELETED_TABLES = ("meta", "actors", "posts", "messages", "votes", "tasks", "events", "inbox", "checks", "comments",
                   "closures")  # fmt: skip
@@ -236,6 +240,7 @@ class Board:
         self.admin_body_chars = admin_body_chars or body_chars  # the Admin's posts may be longer
         self._lock = threading.Lock()
         self._db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
+        self._shown: dict[str, float] = {}  # when the version of each subforum last moved, shared by its scopes
         self._db.row_factory = sqlite3.Row
         with self._lock:
             self._set_aside()
@@ -454,15 +459,21 @@ class Board:
         return bytes(row["embedding"]) if row is not None else None
 
     @contextmanager
-    def _write(self, visible: bool = True) -> Iterator[sqlite3.Connection]:
+    def _write(self, visible: bool = True, progress: bool = False) -> Iterator[sqlite3.Connection]:
         """Run one transaction, and count it in the versions of the subforum and of the whole board, so the website
-        knows when to refresh; not one that changes nothing it shows, such as the vectors, unless `visible`.
+        knows when to refresh: not one that changes no row, nor one that changes nothing it shows, such as the
+        vectors, unless `visible`; and `progress` alone at most every PROGRESS_SECONDS.
         """
         with self._lock:
+            now = time.time()
             self._db.execute("BEGIN IMMEDIATE")
             try:
+                before = self._db.total_changes
                 yield self._db
-                if visible:
+                counted = visible and self._db.total_changes > before
+                if counted and progress:
+                    counted = now - self._shown.get(self.forum, 0.0) >= PROGRESS_SECONDS
+                if counted:
                     self._db.execute(
                         "INSERT INTO meta (forum, key, value) VALUES (?, 'version', '1'), (?, 'version', '1') "
                         "ON CONFLICT(forum, key) DO UPDATE SET value = CAST(value AS INTEGER) + 1",
@@ -472,6 +483,8 @@ class Board:
                 self._db.execute("ROLLBACK")
                 raise
             self._db.execute("COMMIT")
+            if counted:
+                self._shown[self.forum] = now
 
     def _all(self, query: str, *args: Any) -> list[dict[str, Any]]:
         with self._lock:
@@ -639,7 +652,7 @@ class Board:
             name,
         )
         last_post = self._one("SELECT MAX(id) AS id FROM posts WHERE forum = ?", self.forum)
-        with self._write() as db:
+        with self._write(visible=False) as db:  # what an agent has seen is not on the website
             db.execute(
                 "UPDATE actors SET seen_message = COALESCE((SELECT MAX(id) FROM messages WHERE forum = ?), 0),"
                 " seen_post = ? WHERE forum = ? AND name = ?",
@@ -1215,7 +1228,7 @@ class Board:
         if "status" in fields and fields["status"] not in TASK_STATES:
             raise BoardError(f"Task status {fields['status']} is not one of {', '.join(TASK_STATES)}.")
         assignments = ", ".join(f"{name} = ?" for name in fields)
-        with self._write() as db:
+        with self._write(progress=set(fields) <= PROGRESS_FIELDS) as db:
             db.execute(
                 f"UPDATE tasks SET {assignments}, updated = ? WHERE id = ? AND forum = ?",  # noqa: S608  names checked above
                 (*fields.values(), time.time(), task_id, self.forum),
@@ -1453,7 +1466,7 @@ class Board:
         runner: str = "",
     ) -> None:
         """Record what one call or session used, on the pledge of user `runner` whose runner ran it, if any."""
-        with self._write() as db:
+        with self._write(progress=True) as db:
             db.execute(
                 "INSERT INTO usage (forum, runner, time, actor, role, task, model, tier, input_tokens, cached_tokens,"
                 " output_tokens, usd, seconds) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -1560,7 +1573,7 @@ class Board:
         self, host: str, seconds: float, serving: bool, utilization: int | None, power_w: float | None
     ) -> None:
         """Record one interval of a GPU: how long, and whether a swarm server ran on it."""
-        with self._write() as db:
+        with self._write(progress=True) as db:
             db.execute(
                 "INSERT INTO gpu (forum, time, host, seconds, serving, utilization, power_w) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (self.forum, time.time(), host, seconds, int(serving), utilization, power_w),

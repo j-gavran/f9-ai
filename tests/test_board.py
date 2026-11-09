@@ -3,6 +3,7 @@ import time
 
 import pytest
 
+from f9_swarm.swarm import board as board_module
 from f9_swarm.swarm.board import Board, BoardError, mentioned
 from f9_swarm.swarm.powers import ADMIN_ONLY, POWERS, Actor, Forbidden, PowersConfig
 
@@ -55,6 +56,28 @@ def test_the_admin_may_post_more(tmp_path):
         board.post("admin", "guidance", "Too long", body="x" * 501)
     with pytest.raises(BoardError, match="the limit is 200"):
         board.post("worker-1", "finding", "t", body="x" * 201)  # the agents keep theirs
+
+
+def test_the_website_hears_of_a_change_at_once_and_of_progress_alone_at_most_every_progress_seconds(board, monkeypatch):
+    board.add_actor("worker-1", "member")
+    task = board.add_task("admin", "Fix the loss")
+    other = board.scope("other")
+    other.add_task("admin", "Theirs")
+    versions = (board.version, board.everywhere_version, other.version)
+    board.update_task(task, heartbeat=time.time(), turns=3, tokens=900)
+    board.record_usage("worker-1", "claude", "claude", input_tokens=10, usd=0.01, task=task)
+    board.record_gpu("pc1", 2.0, True, None, 300.0)
+    board.unseen("worker-1")  # what an agent has seen is never on the website
+    board.expire_statuses()  # nothing to expire: no row changes
+    assert (board.version, board.everywhere_version, other.version) == versions  # progress alone, just after a change
+    assert board.get_task(task)["turns"] == 3 and board.spend()["usd"] == 0.01  # kept all the same
+    board.update_task(task, status="working")
+    assert (board.version, board.everywhere_version) == (versions[0] + 1, versions[1] + 1)  # a change, at once
+    monkeypatch.setattr(board_module, "PROGRESS_SECONDS", 0.0)
+    board.update_task(task, turns=4)
+    assert board.version == versions[0] + 2  # progress, once its time has come
+    board.unseen("worker-1")
+    assert board.version == versions[0] + 2 and other.version == versions[2]
 
 
 def test_a_locked_thread_takes_no_replies(board):
