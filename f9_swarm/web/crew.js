@@ -1,6 +1,6 @@
 // The crew editor, on a subforum's Crew page and in the form of a new subforum. Its owner picks the agents one by one,
-// which the hub hires and keeps so, or gives a quota of models for the Admin to hire within; and the Admin's Claude
-// models, with their effort. `options` says what may be picked: the roles, the specialists, the models with their
+// which the hub hires and keeps so, or gives a quota of models for the Admin to hire within; and the Admin's models,
+// with their effort. `options` says what may be picked: the roles, the specialists, the models with their
 // efforts and prices, what the swarm has of each, as its users pledged them, and the crew it suggests.
 const CrewEditor = (() => {
   const h = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
@@ -101,8 +101,14 @@ const CrewEditor = (() => {
     const order = Object.fromEntries(BACKENDS.map(([backend], index) => [backend, index]));
     const models = [...options.models].sort((a, b) => (order[a.backend] ?? 9) - (order[b.backend] ?? 9) || price(a) - price(b));
     if (!models.length) return "";
-    const boxes = models.map((item) => `<label class="choice" title="${item.price ? `$${item.price[0]} in, $${item.price[1]} out, per million tokens` : "free of Claude costs"}">
-      <input type="checkbox" data-admin="${h(item.name)}"${admin.models.includes(item.name) ? " checked" : ""}${disabled}> ${h(item.name)}</label>`).join("");
+    // A list of the models, by where they run: its first for the routine wakes, and another for the high-stakes ones.
+    const routine = admin.models[0] || "";
+    const high = admin.models.length > 1 ? admin.models[admin.models.length - 1] : "";
+    const choices = (selected, blank) => (blank ? `<option value=""${selected ? "" : " selected"}>${h(blank)}</option>` : "")
+      + BACKENDS.map(([backend, label]) => {
+        const group = models.filter((item) => item.backend === backend);
+        return group.length ? `<optgroup label="${h(label)}">${group.map((item) => `<option value="${h(item.name)}"${item.name === selected ? " selected" : ""}>${h(item.name)}${item.price ? ` ($${item.price[0]} in, $${item.price[1]} out)` : ""}</option>`).join("")}</optgroup>` : "";
+      }).join("");
     // The efforts every model of the Admin takes, so that one effort suits them all.
     const chosen = models.filter((item) => admin.models.includes(item.name));
     const efforts = (chosen.length ? chosen : models.slice(0, 1)).map((item) => item.efforts || [])
@@ -111,10 +117,41 @@ const CrewEditor = (() => {
     const options_ = efforts.map((effort) => `<option${admin.effort === effort ? " selected" : ""}>${h(effort)}</option>`).join("");
     return `<div class="section"><h3>Admin</h3>
       <div class="hint">Every crew has an Admin: it decides what its inbox needs${quota ? ", and hires the crew within the quota" : ""}.
-        Its first model takes the routine wakes, its last the high-stakes ones. On Claude it is a fresh Claude session at each wake, on your Claude account,
-        or on another's pledge when your runner has no Claude; on a CERN or local model, the agents' own loop.</div>
-      <div class="choices">${boxes}</div>
-      <label class="inline">Effort <select data-field="admin-effort"${disabled}><option value="">each model's own</option>${options_}</select></label></div>`;
+        On Claude it is a fresh Claude session at each wake, on your Claude account, or on another's pledge when your runner has no Claude;
+        on a CERN or local model, the agents' own loop. Prices are dollars per million tokens.</div>
+      <div class="choices">
+        <label class="inline">Model <select data-field="admin-model"${disabled}>${choices(routine, routine ? "" : "Pick its model")}</select></label>
+        <label class="inline">For the high-stakes wakes <select data-field="admin-high"${disabled}>${choices(high, "the same model")}</select></label>
+        <label class="inline">Effort <select data-field="admin-effort"${disabled}><option value="">each model's own</option>${options_}</select></label>
+      </div>${chosen.some((item) => item.backend !== "claude") ? '<div class="hint error">A Claude model is recommended for the Admin role.</div>' : ""}</div>`;
+  }
+
+  // The quota that the agents picked one by one make: each of their models, at most as many agents as were picked on
+  // it, and their effort when they all had the same; every local model when none was picked.
+  function quotaOf(agents) {
+    const models = new Map();
+    for (const agent of agents) {
+      const entry = models.get(agent.model) || {model: agent.model, agents: 0, efforts: new Set()};
+      entry.agents += Number(agent.count) || 1;
+      entry.efforts.add(agent.effort || null);
+      models.set(agent.model, entry);
+    }
+    if (!models.size) return [{model: "local"}];
+    return [...models.values()].map((entry) => ({model: entry.model, agents: entry.agents, effort: entry.efforts.size === 1 ? [...entry.efforts][0] : null}));
+  }
+
+  // The agents one by one that a quota makes: on each of its models, the agents `known` had on it, in their roles, as
+  // many as the quota allows when one role had it; else as many as it allows, or one, in role `role`. Every model of
+  // the GPU pcs, or of the swarm, names no one model to pick.
+  function agentsOf(models, known, role) {
+    const rows = [];
+    for (const entry of models) {
+      if (GROUPS.includes(entry.model)) continue;
+      const same = known.filter((agent) => agent.model === entry.model).map((agent) => ({...agent}));
+      if (same.length === 1 && entry.agents) same[0].count = Number(entry.agents);
+      rows.push(...(same.length ? same : [{role, model: entry.model, effort: entry.effort || null, count: Number(entry.agents) || 1}]));
+    }
+    return rows;
   }
 
   // Show the editor in `root`; `config` has the crew to show (`settings`), whether it may be changed (`editable`),
@@ -150,9 +187,7 @@ const CrewEditor = (() => {
     }
 
     function value() {
-      const admin = state.admin.models.length
-        ? {models: [...state.admin.models].sort((a, b) => price(modelOf(options, a)) - price(modelOf(options, b))), effort: state.admin.effort}
-        : null;
+      const admin = state.admin.models.length ? {models: [...state.admin.models], effort: state.admin.effort} : null;  // as picked
       if (state.mode === "explicit") {
         const agents = state.agents.map((agent) => ({role: agent.role, model: agent.model, effort: agent.effort || null, count: Number(agent.count) || 1}));
         return {mode: "explicit", admin, agents, models: []};
@@ -215,15 +250,24 @@ const CrewEditor = (() => {
     root.addEventListener("change", (event) => {
       const target = event.target;
       if (target.name === "crew-mode") {
+        // A switch keeps the models: the agents picked one by one make a quota, and a quota agents to pick, in the
+        // roles the editor or the subforum had on them.
+        const was = state.mode;
         state.mode = target.value;
+        if (was === "explicit" && state.mode === "quota") state.models = quotaOf(state.agents);
+        if (was === "quota" && state.mode === "explicit") {
+          state.agents = agentsOf(state.models, state.agents.length ? state.agents : current(), firstRole());
+        }
         if (state.mode === "explicit" && !state.agents.length) state.agents = current();
         if (state.mode === "explicit" && !state.agents.length) state.agents.push({role: firstRole(), model: firstModel(), effort: null, count: 1});
         if (state.mode === "quota" && !state.models.length) state.models.push({model: "local"});
         changed();
         render();
-      } else if (target.dataset.admin) {
-        const name = target.dataset.admin;
-        state.admin.models = target.checked ? [...state.admin.models, name] : state.admin.models.filter((found) => found !== name);
+      } else if (target.dataset.field === "admin-model" || target.dataset.field === "admin-high") {
+        const models = state.admin.models;
+        const routine = target.dataset.field === "admin-model" ? target.value : models[0] || "";
+        const high = target.dataset.field === "admin-high" ? target.value : (models.length > 1 ? models[models.length - 1] : "");
+        state.admin.models = [routine, high].filter((name, index, both) => name && both.indexOf(name) === index);
         changed();
         render();  // the efforts its models take together
       } else if (target.dataset.field === "admin-effort") {
@@ -271,5 +315,5 @@ const CrewEditor = (() => {
     return {value};
   }
 
-  return {mount, supply};
+  return {mount, supply, quotaOf, agentsOf};
 })();

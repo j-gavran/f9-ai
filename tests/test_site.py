@@ -127,12 +127,20 @@ def test_the_master_page_shows_to_the_masters_alone_and_asks_why():
     assert 'document.getElementById("master-link").hidden = !answer.master;' in SITE.read_text()  # a subforum's too
     assert 'document.querySelectorAll("#nav a, #user-menu a, #new, #brand")' in SITE.read_text()  # to the front page
     assert 'document.getElementById("master-link").hidden = !front.master;' in front
-    assert "if (!front.master) return" in front and 'if (parts[0] === "master") return viewMaster();' in front
+    assert "if (!front.master) return" in front
+    assert (
+        'if (parts[0] === "master") return parts[1] === "crew" ? viewMasterCrew(decodeURIComponent(parts[2] || "")) : viewMaster();'
+        in front
+    )
     assert "prompt(`${link.textContent}: why?" in front and "if (!reason || !reason.trim()) return;" in front
     assert "prompt(`Type ${extra.confirm} to delete" in front  # a delete asks for the subforum's name
-    assert (
-        'act("Admin", `forums/${name}/crew`, {admin: true})' in front and "data.admin = {models: models.split" in front
-    )
+    assert 'open ? `<a href="#/master/crew/${name}">Crew</a>` : ""' in front  # the crew editor of the subforum
+    crew = front[
+        front.index("async function viewMasterCrew(forum) {") : front.index("// A master's action on the Master page")
+    ]
+    assert "api(`/f/${encodeURIComponent(forum)}/api/crew/settings`)" in crew and "editable: true" in crew
+    assert "api(`/api/master/forums/${encodeURIComponent(forum)}/crew`, {crew: settings, reason})" in crew
+    assert 'location.hash.startsWith("#/master/crew/")' in front  # held still while the master edits it
     assert '"master"];  // views of what changes' in front  # it follows the processes as they change
     assert "const paused = state.paused_by ? `paused by the swarm's master" in SITE.read_text()  # its page says why
 
@@ -141,6 +149,9 @@ def test_the_crew_editor_offers_every_model_for_the_admin_and_saves_no_crew_with
     editor = (SITE.parent / "crew.js").read_text()
     admin = editor[editor.index("function adminPart(") : editor.index("// Show the editor in")]
     assert 'item.backend === "claude"' not in admin and "const models = [...options.models]" in admin
+    assert '<select data-field="admin-model"' in admin and '<select data-field="admin-high"' in admin  # lists
+    assert '<div class="hint error">A Claude model is recommended for the Admin role.</div>' in admin
+    assert "{models: [...state.admin.models], effort: state.admin.effort}" in editor  # in the order picked
     assert "With none, you are the Admin" not in editor and "Every crew has an Admin" in admin
     save = editor[editor.index("} else if (target.dataset.save !== undefined) {") :]
     assert save.index("if (!state.admin.models.length) {") < save.index("await config.onSave(value());")
@@ -150,14 +161,12 @@ def test_the_allocations_show_to_everyone_and_the_masters_change_them_with_a_rea
     front = FRONT.read_text()
     assert "<h3>What the swarm's masters allocate</h3>${allocationLines(front.allocations)" in front  # on Pledges
     master = front[front.index("async function viewMaster()") : front.index("// A master's action on the Master page")]
-    assert (
-        "allocationLines(rules)" in master
-        and 'act("+ Take a pc out", "allocations/pc", {ask: ["pc", "model"], out: true})' in master
-    )
-    assert (
-        'act("Remove", "allocations/cap", {who: key.split("|")[0], model: key.split("|")[1], agents: null})' in master
-    )
-    assert "for (const field of extra.ask || []) {" in front  # each asks what it needs, then why
+    assert "allocationLines(rules)" in master and '<form class="form alloc-form" id="alloc-form">' in master
+    assert 'undo("Remove", "cap", {who: key.split("|")[0], model: key.split("|")[1], agents: null})' in master
+    form = front[front.index("function mountAllocations(data) {") : front.index("async function viewMasterCrew(")]
+    assert 'label.hidden = !label.dataset.for.split(" ").includes(field("kind").value)' in form  # its fields
+    assert "if (!reason) {" in form and "await api(`/api/master/allocations/${kind}`, {...payload, reason});" in form
+    assert 'kind === "reserve" ? local' in form  # a reserve, on the models of the GPU pcs alone
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
@@ -188,6 +197,41 @@ process.stdout.write(JSON.stringify(seen));
     assert json.loads(done.stdout) == [False, "true", True, True, True, False, True]  # a click inside keeps it open;
     # another on your name closes it
     assert ".menu[hidden], .menu a[hidden] { display: none; }" in SITE.with_name("site.css").read_text()
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_a_switch_of_the_crew_between_one_by_one_and_a_quota_keeps_the_models(tmp_path):
+    script = tmp_path / "crew.js"
+    script.write_text(
+        (SITE.parent / "crew.js").read_text()
+        + """
+const agents = [{role: "researcher", model: "haiku", effort: "high", count: 5},
+  {role: "librarian", model: "qwen", effort: "high", count: 2}, {role: "inspector", model: "qwen", effort: null, count: 1}];
+const quota = CrewEditor.quotaOf(agents);
+process.stdout.write(JSON.stringify({quota, back: CrewEditor.agentsOf(quota, agents, "worker"),
+  fresh: CrewEditor.agentsOf([{model: "local"}, {model: "glm", agents: 3, effort: "low"}], [], "worker"),
+  capped: CrewEditor.agentsOf([{model: "haiku", agents: 2}], agents, "worker"), none: CrewEditor.quotaOf([])}));
+"""
+    )
+    done = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60)
+    found = json.loads(done.stdout)
+    assert found["quota"] == [
+        {"model": "haiku", "agents": 5, "effort": "high"},
+        {"model": "qwen", "agents": 3, "effort": None},
+    ]
+    assert found["back"] == [
+        {"role": "researcher", "model": "haiku", "effort": "high", "count": 5},
+        {"role": "librarian", "model": "qwen", "effort": "high", "count": 2},
+        {"role": "inspector", "model": "qwen", "effort": None, "count": 1},
+    ]  # their roles again
+    assert found["fresh"] == [{"role": "worker", "model": "glm", "effort": "low", "count": 3}]  # no group to pick
+    assert found["capped"] == [{"role": "researcher", "model": "haiku", "effort": "high", "count": 2}]
+    assert found["none"] == [{"model": "local"}]
+    editor = (SITE.parent / "crew.js").read_text()
+    assert 'if (was === "explicit" && state.mode === "quota") state.models = quotaOf(state.agents);' in editor
+    assert (
+        "state.agents = agentsOf(state.models, state.agents.length ? state.agents : current(), firstRole());" in editor
+    )
 
 
 def test_the_board_has_a_page_of_its_areas():
@@ -306,7 +350,11 @@ def test_a_quota_offers_every_model_of_the_swarm_at_the_top_of_its_models():
 
 def test_a_crew_picked_one_by_one_starts_from_the_agents_a_live_subforum_has():
     editor = (SITE.parent / "crew.js").read_text()
-    switch = editor[editor.index('if (target.name === "crew-mode")') : editor.index("} else if (target.dataset.admin)")]
+    switch = editor[
+        editor.index('if (target.name === "crew-mode")') : editor.index(
+            '} else if (target.dataset.field === "admin-model"'
+        )
+    ]
     assert switch.index("state.agents = current();") < switch.index("state.agents.push(")  # its agents, else one row
     current = editor[editor.index("function current()") : editor.index("function value()")]
     assert "options.agents" in current and "found.count += 1" in current and "picks(agent.role)" in current

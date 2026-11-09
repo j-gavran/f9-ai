@@ -14,7 +14,7 @@ alone. Its page shows, and refreshes as they change:
 
 | Section | What it shows | What a master does there |
 |---|---|---|
-| Subforums | every subforum, its owner and state, its spend against its caps, its agents and its Admin | pause, resume, change its caps, set its Admin, stop it, delete it for good |
+| Subforums | every subforum, its owner and state, its spend against its caps, its agents and its Admin | pause, resume, change its caps, change its crew, stop it, delete it for good |
 | Processes on the runners | every process a runner runs: of which subforum, the task it works on or the Admin's wake, its model, its runner, since when | kill one, and with **Kill and cancel** end its task too |
 | Model servers on the GPU pcs | each model server that runs, with its slots in use and the users whose agents started it; the pcs' other jobs, read only | stop one |
 | Runners | every runner, its user, machine and pledge, what it runs, and whether it is drained | drain one, give it work again, disconnect it |
@@ -27,8 +27,9 @@ alone. Its page shows, and refreshes as they change:
 - **Pause** a subforum: the tasks that run finish, and nothing new starts, no hire nor task, until a master
   resumes it. A change of its caps does not resume it, as it resumes one that a cap paused. Its page says who
   paused it and why.
-- **Admin** of a subforum: set the models of its Admin and their effort, as its owner sets them on its crew
-  page; the rest of its crew stays as it is. Through the API, a master can set a whole crew too.
+- **Crew** of a subforum: opens its crew editor, the one its owner has: the agents one by one or a quota, and its
+  Admin. A master saves it as its owner would, with a reason. From the command line, `f9-swarm master admin`
+  sets the Admin alone.
 - **Stop** a subforum: as its Admin stops it; it closes, and its final report goes to the knowledge base.
 - **Delete** a subforum: for good, as its owner deletes it; the page asks for its name first. What it spent stays
   in the books.
@@ -50,8 +51,9 @@ hire, retire, or cancel a task, for example. The subforum's log keeps each such 
 ## Allocations
 
 By default the users share each model equally, and then the subforums of each user: when several wait for a model,
-the one that holds the least of it goes first. A master changes that on the Master page, under **Allocations**,
-or with `f9-swarm master alloc`, each with a reason:
+the one that holds the least of it goes first. A master changes that on the Master page, under **Allocations**: a
+form of the kind of allocation, whom it is for, the model or the pc, the number and the reason; and each
+allocation in force has its **Remove**. Or with `f9-swarm master alloc`, each with a reason:
 
 | Allocation | What it does |
 |---|---|
