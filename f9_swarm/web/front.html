@@ -442,13 +442,16 @@ async function viewMaster() {
     const open = ["starting", "running", "paused"].includes(forum.status);
     const acts = [
       open ? act(forum.status === "paused" ? "Resume" : "Pause", `forums/${name}/${forum.status === "paused" ? "resume" : "pause"}`) : "",
-      open ? act("Caps", `forums/${name}/budget`, {caps: true}) : "", open ? act("Stop", `forums/${name}/stop`) : "",
+      open ? act("Caps", `forums/${name}/budget`, {caps: true}) : "", open ? act("Admin", `forums/${name}/crew`, {admin: true}) : "",
+      open ? act("Stop", `forums/${name}/stop`) : "",
       act("Delete", `forums/${name}/delete`, {confirm: forum.forum}, true)].join("");
     return `<tr><td><a href="${forumLink(forum.forum)}">${esc(forum.forum)}</a></td><td>${esc(forum.owner)}</td>
       <td>${statusPill(forum.status)}${forum.paused_by ? `<div class="meta">by ${esc(forum.paused_by)}</div>` : ""}</td>
       <td>${usd(forum.usd)}${forum.budget_usd ? ` of ${usd(forum.budget_usd)}` : ""}</td>
       <td>${Number(forum.gpu_hours || 0).toFixed(2)}${forum.budget_gpu_hours ? ` of ${forum.budget_gpu_hours}` : ""}</td>
-      <td>${forum.agents}</td><td class="acts">${acts}</td></tr>`;
+      <td>${forum.agents}</td>
+      <td>${forum.admin && forum.admin.models ? esc(forum.admin.models.join(", ")) + (forum.admin.effort ? ` <span class="meta">${esc(forum.admin.effort)}</span>` : "") : '<span class="meta">none</span>'}</td>
+      <td class="acts">${acts}</td></tr>`;
   }).join("");
   const jobs = data.jobs.map((job) => `<tr><td><a href="${forumLink(job.forum)}">${esc(job.forum)}</a></td>
       <td>${job.task ? `<a href="${forumLink(job.forum, "#/tasks/all")}">${esc(job.what)}</a>` : esc(job.what)}</td>
@@ -484,7 +487,7 @@ async function viewMaster() {
   const none = (what) => `<div class="meta">${what}</div>`;
   return `<div class="card goal"><div class="label">Master</div><h2>The whole swarm, for its masters</h2>
       <div class="meta">Every subforum, process, server, runner and user. Each action asks why: the masters' log keeps it, and the subforum concerned hears of it on its log.</div></div>
-    <div class="card"><h3>Subforums</h3>${forums ? `<table><tr><th>Subforum</th><th>Owner</th><th>State</th><th>Claude and CERN</th><th>GPU-hours</th><th>Agents</th><th></th></tr>${forums}</table>` : none("None yet.")}</div>
+    <div class="card"><h3>Subforums</h3>${forums ? `<table><tr><th>Subforum</th><th>Owner</th><th>State</th><th>Claude and CERN</th><th>GPU-hours</th><th>Agents</th><th>Admin</th><th></th></tr>${forums}</table>` : none("None yet.")}</div>
     <div class="card"><h3>Processes on the runners</h3>${jobs ? `<table><tr><th>Subforum</th><th>What</th><th>Model</th><th>Runner</th><th>Since</th><th></th></tr>${jobs}</table>` : none("None runs now.")}
       <div class="meta" style="margin-top:6px">A killed process's task goes to another agent; Kill and cancel ends the task too.</div></div>
     <div class="card"><h3>Model servers on the GPU pcs</h3>${servers.length ? `<table><tr><th>Pc</th><th>Model</th><th>Port</th><th>Slots in use</th><th>Started by</th><th></th></tr>${servers.join("")}</table>` : none("None runs now, as the runners last saw the pcs.")}
@@ -507,6 +510,14 @@ document.addEventListener("click", async (event) => {
     const typed = prompt(`Type ${extra.confirm} to delete this subforum for good: its board and its folder go, what it spent stays in the books.`);
     if (typed === null) return;
     data.confirm = typed.trim();
+  }
+  if (extra.admin) {
+    delete data.admin;
+    const models = prompt("The models of its Admin, the routine one first, separated by commas: any model agents run on, such as claude-haiku-5.5, cern-glm-5.3-flash or qwen3.8-27b.", "");
+    if (models === null || !models.trim()) return;
+    const effort = prompt("Its effort, such as high: empty for each model's own.", "");
+    if (effort === null) return;
+    data.admin = {models: models.split(",").map((model) => model.trim()).filter(Boolean), effort: effort.trim() || null};
   }
   if (extra.caps) {
     delete data.caps;

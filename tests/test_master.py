@@ -3,6 +3,7 @@ reason that their log keeps and the subforum concerned hears.
 """
 
 import argparse
+import json
 from types import SimpleNamespace
 
 import httpx
@@ -241,3 +242,25 @@ def test_the_command_line_of_a_master_shows_the_swarm_and_acts_with_a_reason(mas
         run(master.bob, master_command="status")
     run(master_command="delete", forum=master.forum, reason="done with it")  # its name, typed on the command line
     assert master.forum not in master.daemon.board.forums()
+
+
+def test_a_master_sets_the_admin_of_any_subforum_as_its_owner_would(master, capsys):
+    daemon, forum = master.daemon, master.forum
+    path = f"/api/master/forums/{forum}/crew"
+    set_ = call(
+        master, master.mine, path, {"admin": {"models": ["claude"], "effort": "high"}, "reason": "it needs one"}
+    )
+    assert set_.status_code == 200, set_.text
+    crew = json.loads(daemon.board.scope(forum).get("crew"))
+    assert crew["admin"] == {"models": ["claude"], "effort": "high"} and crew["mode"] == "quota"  # the rest as it was
+    assert logged(daemon.board.scope(forum)) == [
+        f"The swarm's master {ME} set the crew of subforum {forum}: its Admin on claude at effort high: it needs one"
+    ]
+    assert call(master, master.mine, "/api/master").json()["forums"][0]["admin"]["models"] == ["claude"]
+    unsaid = call(master, master.mine, path, {"reason": "x"})
+    assert unsaid.status_code == 400 and "Give the crew" in unsaid.json()["error"]
+    link = DaemonLink(master.config.daemon, [], master.config.state_dir, base=master.url)
+    args = argparse.Namespace(master_command="admin", forum=forum, models=["claude"], effort=None, reason="its own")
+    assert master_commands._act(args, link, master.mine) == 0
+    assert capsys.readouterr().out == f"The Admin of {forum} wakes on claude.\n"
+    assert json.loads(daemon.board.scope(forum).get("crew"))["admin"] == {"models": ["claude"], "effort": None}

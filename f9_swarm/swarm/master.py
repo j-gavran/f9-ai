@@ -5,6 +5,7 @@ stops a model server on a GPU pc; drains or disconnects a runner; signs a user o
 needs a reason: the master's log keeps it, and the subforum concerned hears of it on its own log.
 """
 
+import json
 from typing import TYPE_CHECKING, Any
 
 from f9_swarm.log import logger
@@ -14,10 +15,11 @@ from f9_swarm.swarm.powers import Actor
 
 if TYPE_CHECKING:
     from f9_swarm.swarm.daemon import Swarm
+    from f9_swarm.swarm.hub import Hub
 
 KIND = "master"  # the kind of the events that keep the masters' actions
 LOG = 100  # the masters' latest actions on their page
-FORUM_ACTIONS = ("pause", "resume", "stop", "budget", "delete")
+FORUM_ACTIONS = ("pause", "resume", "stop", "budget", "crew", "delete")
 RUNNER_ACTIONS = {
     "drain": "drained the runner of {user}: it takes no new work, and what it runs finishes",
     "undrain": "gave the runner of {user} new work again",
@@ -50,6 +52,7 @@ class Master:
             forum["paused_by"] = board.get("paused_by")
             forum["budget_usd"] = float(board.get("budget_usd") or 0)
             forum["budget_gpu_hours"] = float(board.get("budget_gpu_hours") or 0)
+            forum["admin"] = (json.loads(board.get("crew") or "null") or {}).get("admin")  # its models and effort
         jobs = swarm.pool.running()
         for job in jobs:
             job["what"] = process_name(job["process"])
@@ -127,6 +130,8 @@ class Master:
             board.log("stop", master, "swarm", reason)
             hub.stop()
             did = f"stopped subforum {forum} of {owner}"
+        elif action == "crew":
+            did = self.crew(forum, hub, data)
         else:
             hub.set_budget(Actor(master, "admin"), data)
             caps = ", ".join(
@@ -135,6 +140,26 @@ class Master:
             did = f"set the caps of subforum {forum} of {owner}: {caps or 'unchanged'}"
         self.record(master, did, reason, forum)
         return {"forum": forum, "status": board.get("status"), "paused_by": board.get("paused_by")}
+
+    def crew(self, forum: str, hub: "Hub", data: dict[str, Any]) -> str:
+        """Set the crew of subforum `forum` as its owner would: the whole crew, or with `admin` its Admin alone, its
+        models and effort; and return what changed.
+        """
+        from f9_swarm.swarm.daemon import owner_actor  # the daemon imports this module
+
+        settings = json.loads(hub.board.get("crew") or "null")
+        if data.get("crew") is not None:
+            settings = data["crew"]
+        elif data.get("admin") is not None:
+            if settings is None:
+                raise BoardError(f"Subforum {forum} has no crew yet: give it a whole crew, or let its owner pick one.")
+            settings = {**settings, "admin": data["admin"]}
+        else:
+            raise BoardError("Give the crew, or the models and effort of its Admin.")
+        crew = hub.set_crew(Actor(owner_actor(hub.board), "user"), settings)
+        admin = crew["settings"]["admin"] or {}
+        effort = f" at effort {admin['effort']}" if admin.get("effort") else ""
+        return f"set the crew of subforum {forum}: its Admin on {', '.join(admin.get('models') or ['nothing'])}{effort}"
 
     def kill(self, master: str, reason: str, data: dict[str, Any]) -> dict[str, Any]:
         """Kill, or terminate, the processes that run: one by its key, or those of a subforum or of a user's runner;

@@ -112,7 +112,7 @@ subforum, its crew, and your pledge, by clicking your name. See [Running a swarm
 | `f9-swarm daemon ensure` | starts the daemon unless it runs, for cron |
 | `f9-swarm daemon status` | whether the daemon answers, with its open subforums and runners |
 | `f9-swarm daemon run` | runs the daemon in the foreground, on its machine |
-| `f9-swarm master ACTION` | for the swarm's [masters](../swarm/master.md): `status`, and with `--reason R` pause, resume, stop, delete or cap any subforum, kill processes, stop a model server, drain or disconnect a runner, sign a user out or block them |
+| `f9-swarm master ACTION` | for the swarm's [masters](../swarm/master.md): `status`, and with `--reason R` pause, resume, stop, delete, cap or set the Admin of any subforum, kill processes, stop a model server, drain or disconnect a runner, sign a user out or block them |
 | `f9-swarm knowledge ACTION` | searches, lists, shows, adds to and removes from the swarm's [knowledge base](../swarm/knowledge.md): `search QUERY`, `list`, `show ID`, `add SOURCE` (an arXiv id, a DOI or a web address; or `--note` with `--title`, or `--file`), `remove ID --reason R`, `import FILE` (a BibTeX file or a list of sources), and `arxiv QUERY` |
 
 ## Swarm commands

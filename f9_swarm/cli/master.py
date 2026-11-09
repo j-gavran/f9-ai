@@ -39,6 +39,11 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     caps.add_argument("--usd", type=float, help="the cap of its Claude and CERN spend, 0 for none")
     caps.add_argument("--gpu-hours", type=float, help="the cap of its GPU time, 0 for none")
     caps.add_argument("--reason", required=True, help=REASON)
+    admin = actions.add_parser("admin", parents=[common], help="set the Admin of a subforum: its models and effort")
+    admin.add_argument("forum")
+    admin.add_argument("models", nargs="+", help="any models agents run on, the routine one first")
+    admin.add_argument("--effort", default=None, help="its effort, such as high (default: each model's own)")
+    admin.add_argument("--reason", required=True, help=REASON)
     kill = actions.add_parser(
         "kill", parents=[common], help="kill processes: one by its key, or those of a subforum or of a user's runner"
     )
@@ -107,6 +112,12 @@ def _act(args: argparse.Namespace, link: DaemonLink, token: str) -> int:
         data.update({"budget_usd": args.usd, "budget_gpu_hours": args.gpu_hours})
         link.call("POST", f"/api/master/forums/{quote(args.forum)}/budget", token, data)
         _print(f"The caps of {args.forum} are set.")
+    elif action == "admin":
+        data["admin"] = {"models": args.models, "effort": args.effort}
+        link.call("POST", f"/api/master/forums/{quote(args.forum)}/crew", token, data)
+        _print(
+            f"The Admin of {args.forum} wakes on {', '.join(args.models)}{f' at effort {args.effort}' if args.effort else ''}."
+        )
     elif action == "kill":
         data.update({"key": args.key, "forum": args.forum, "user": args.user})
         data.update({"terminate": args.terminate, "cancel": args.cancel})

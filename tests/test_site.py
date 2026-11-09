@@ -122,6 +122,9 @@ def test_the_master_page_shows_to_the_masters_alone_and_asks_why():
     assert "if (!front.master) return" in front and 'if (parts[0] === "master") return viewMaster();' in front
     assert "prompt(`${link.textContent}: why?" in front and "if (!reason || !reason.trim()) return;" in front
     assert "prompt(`Type ${extra.confirm} to delete" in front  # a delete asks for the subforum's name
+    assert (
+        'act("Admin", `forums/${name}/crew`, {admin: true})' in front and "data.admin = {models: models.split" in front
+    )
     assert '"master"];  // views of what changes' in front  # it follows the processes as they change
     assert "const paused = state.paused_by ? `paused by the swarm's master" in SITE.read_text()  # its page says why
 
