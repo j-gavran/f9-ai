@@ -138,9 +138,10 @@ researcher:
 
 librarian:
   description: >-
-    Keeps the knowledge base in order on the local models: summarizes the documents that have no summary yet, the
-    most cited first, and files each under at least three topics. A first pass, which a researcher deepens.
-  models: [local]
+    Keeps the knowledge base in order on the local models or CERN's GLM, at no Claude cost: summarizes the documents
+    that have no summary yet, the most cited first, and files each under at least three topics. A first pass, which a
+    researcher deepens.
+  models: [local, cern-glm-5.3-flash]
   prompt: >-
     You keep the swarm's knowledge base. Take the documents without a summary from knowledge_todo, of the topic your
     task names if it names one, the most cited first. Read each with knowledge_read: the abstract, introduction,

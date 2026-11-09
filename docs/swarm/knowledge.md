@@ -143,7 +143,7 @@ with a few topics, reusing those of the base. It builds the base as it goes:
 
 It posts what it found as findings that cite the documents by their ids.
 
-The `librarian` specialist runs on the local models, at no cost: it takes the documents without a summary, the
+The `librarian` specialist runs on the local models or CERN's GLM-5.3-Flash, at no Claude cost: it takes the documents without a summary, the
 most cited first, reads their abstract, introduction, results and conclusions, and summarizes them, each under three
 to five topics, those the base uses where one fits. Its summaries are a first pass, which a researcher on Claude
 deepens for the papers that matter.
