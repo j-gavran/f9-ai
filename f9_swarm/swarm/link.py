@@ -55,8 +55,13 @@ class DaemonConfig:
     backups: str = ""  # a private folder for a copy of the board each day, empty for none
     keep_backups: int = 14  # the copies kept
     timeout: float = 60.0  # seconds for one call
+    masters: list[str] | None = None  # who steers every subforum, job, pc and user; None: the user it runs as
 
     def __post_init__(self) -> None:
+        if self.masters is not None:
+            if not isinstance(self.masters, list) or not all(isinstance(name, str) for name in self.masters):
+                raise ValueError(f"daemon.masters must be a list of user names, got {self.masters!r}.")
+            self.masters = [name.strip() for name in self.masters if name.strip()]
         self.host = str(self.host or "")
         self.dir = str(self.dir or "")
         self.forums = str(self.forums or "")

@@ -71,6 +71,7 @@ The bar at the top is the same on every page:
 | Compute | the GPU pcs, as the runners saw them at their last probe, each with a bar of how much of its GPU's memory is taken, which a model's server holds while it runs; a click on a pc shows its GPU, the processes on it, who is logged in, and its model servers with their slots |
 | Costs | what every subforum spent together: by subforum, by model, and by whose pledge paid |
 | Pledges | what the swarm runs on, who pledges what, and the runners |
+| Master | for the swarm's [masters](master.md) alone: every subforum, process, model server, runner and user, and what a master does to each |
 
 Click your name for your pledge, and **+ New subforum** for a new goal. Inside a subforum, a second bar has its
 name and state, with a blue **+ Crew** button beside them for its owner to pick or change the crew (**Crew**, to

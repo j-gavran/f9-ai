@@ -1,0 +1,243 @@
+"""The swarm's masters steer the whole swarm: every subforum, process, server, runner and user, each action with a
+reason that their log keeps and the subforum concerned hears.
+"""
+
+import argparse
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from test_daemon import ME, join, repository, sign_in, swarm  # noqa: F401  the fixture
+
+from f9_swarm.cli import master as master_commands
+from f9_swarm.compute import hosts
+from f9_swarm.swarm import runner as runner_module
+from f9_swarm.swarm.client import HubClient, HubError
+from f9_swarm.swarm.link import AS_HEADER, FORUM_HEADER, DaemonConfig, DaemonLink
+from f9_swarm.swarm.pool import LOCAL, Process, Runner
+from f9_swarm.swarm.powers import Forbidden
+
+
+@pytest.fixture
+def master(swarm, tmp_path):  # noqa: F811  the fixture of test_daemon
+    """Return the daemon, its URL, the token of the user running the tests, whom the config makes its master, and
+    the token and subforum of bob, who is not.
+    """
+    daemon, config, url = swarm
+    daemon.settings.masters = [ME]
+    mine = sign_in(daemon)
+    bob = daemon.board.user_token("bob")
+    forum = join(daemon, config, bob, repository(tmp_path / "bob"))
+    return SimpleNamespace(daemon=daemon, config=config, url=url, mine=mine, bob=bob, forum=forum)
+
+
+def call(found, token, path, data=None):
+    """Return the daemon's answer to a GET, or with `data` a POST, of `path` by the user of `token`."""
+    if data is None:
+        return httpx.get(f"{found.url}{path}", params={"token": token})
+    return httpx.post(f"{found.url}{path}", params={"token": token}, json=data)
+
+
+def logged(board):
+    """Return what the masters' events on `board` say."""
+    return [event["reason"] for event in board.events(limit=50) if event["kind"] == "master"]
+
+
+def test_only_a_master_sees_and_steers_the_whole_swarm(master):
+    daemon = master.daemon
+    seen = call(master, master.mine, "/api/master").json()
+    assert {forum["forum"]: forum["owner"] for forum in seen["forums"]} == {master.forum: "bob"}
+    assert {user["name"]: user["master"] for user in seen["users"]} == {ME: True, "bob": False}
+    assert seen["jobs"] == [] and seen["runners"] == [] and len(seen["hosts"]) == 2 and seen["log"] == []
+    assert all("token" not in user for user in seen["users"])  # no master sees another's token
+    assert call(master, master.bob, "/api/master").status_code == 403
+    refused = call(master, master.bob, f"/api/master/forums/{master.forum}/pause", {"reason": "mine now"})
+    assert refused.status_code == 403 and "masters" in refused.json()["error"]
+    assert call(master, master.mine, "/api/user").json() == {"user": ME, "master": True}
+    assert call(master, master.bob, "/api/user").json() == {"user": "bob", "master": False}
+    assert call(master, master.mine, "/api/front").json()["master"] is True
+    unsaid = call(master, master.mine, f"/api/master/forums/{master.forum}/pause", {"reason": "  "})
+    assert unsaid.status_code == 400 and "Say why" in unsaid.json()["error"]
+    daemon.settings.masters = None  # by default, the user the daemon runs as
+    assert daemon.is_master(ME) and not daemon.is_master("bob")
+    daemon.settings.masters = []
+    assert not daemon.is_master(ME)
+
+
+def test_a_master_pauses_resumes_stops_and_caps_any_subforum_and_its_owner_hears_why(master):
+    daemon, forum = master.daemon, master.forum
+    board = daemon.board.scope(forum)
+    path = f"/api/master/forums/{forum}"
+    paused = call(master, master.mine, f"{path}/pause", {"reason": "pc04 is needed for a training run"}).json()
+    assert paused["status"] == "paused" and paused["paused_by"] == f"{ME}: pc04 is needed for a training run"
+    state = call(master, master.bob, f"/f/{forum}/api/state").json()
+    assert state["status"] == "paused" and state["paused_by"].endswith("training run")  # its owner sees why
+    heard = f"The swarm's master {ME} paused subforum {forum} of bob: the tasks that run finish, and nothing new starts"
+    assert logged(board) == [f"{heard}: pc04 is needed for a training run"]
+    assert logged(daemon.board) == logged(board)  # and the masters' log keeps it
+    capped = call(master, master.mine, f"{path}/budget", {"budget_usd": 5, "reason": "a day's worth"}).json()
+    assert capped["status"] == "paused" and board.get("budget_usd") == "5.0"  # a master's pause holds
+    assert "set the caps of subforum" in logged(board)[0] and "budget_usd 5" in logged(board)[0]
+    resumed = call(master, master.mine, f"{path}/resume", {"reason": "the run is over"}).json()
+    assert resumed == {"forum": forum, "status": "running", "paused_by": ""}
+    again = call(master, master.mine, f"{path}/resume", {"reason": "twice"})
+    assert again.status_code == 400 and "not paused" in again.json()["error"]
+    daemon.hubs[forum].pause("cap", "a cap")  # a pause not of a master, such as a cap's, a budget lifts
+    board.set("paused_by", "")
+    call(master, master.mine, f"{path}/budget", {"budget_usd": 9, "reason": "more"})
+    assert board.get("status") == "running"
+    call(master, master.mine, f"{path}/stop", {"reason": "it is done"})
+    assert daemon.hubs[forum].stopping or forum not in daemon.hubs
+    assert call(master, master.mine, "/api/master/forums/nope/pause", {"reason": "x"}).status_code == 404
+
+
+def test_a_master_deletes_a_subforum_of_another_user_once_its_name_is_typed(master):
+    daemon, forum = master.daemon, master.forum
+    path = f"/api/master/forums/{forum}/delete"
+    unsure = call(master, master.mine, path, {"reason": "abandoned"})
+    assert unsure.status_code == 400 and f"Type the name of the subforum, {forum}" in unsure.json()["error"]
+    assert call(master, master.mine, path, {"reason": "abandoned", "confirm": "other"}).status_code == 400
+    deleted = call(master, master.mine, path, {"reason": "abandoned", "confirm": forum}).json()
+    assert deleted["deleted"] == forum and forum not in daemon.board.forums()
+    assert logged(daemon.board) == [f"The swarm's master {ME} deleted subforum {forum} of bob: abandoned"]
+    mine = join(daemon, master.config, master.mine, repository(daemon.forums.parent / "mine"))
+    with pytest.raises(Forbidden, match="not yours"):
+        daemon.delete_forum(mine, "bob", master=True)  # no one but a master deletes another's, even asking as one
+
+
+def test_a_master_kills_the_processes_of_any_subforum_and_may_cancel_their_tasks(master):
+    daemon, forum = master.daemon, master.forum
+    pool, board = daemon.pool, daemon.board.scope(forum)
+    task = board.add_task("admin", "Fix the loss")
+    other = board.add_task("admin", "Check the scheduler")
+    runner = Runner("bob", "pc9", {"claude": 2}, 0.0, {"claude": None}, None)
+    pool.runners[runner.token] = runner
+    for number in (task, other):
+        pool.processes[f"{forum}/t{number}"] = Process(forum, f"t{number}", "claude", runner.token, "bob", owner="bob")
+    jobs = call(master, master.mine, "/api/master").json()["jobs"]
+    assert [(job["what"], job["user"], job["host"]) for job in jobs] == [
+        (f"#{task} Fix the loss", "bob", "pc9"),
+        (f"#{other} Check the scheduler", "bob", "pc9"),
+    ]
+    path = "/api/master/jobs/kill"
+    killed = call(master, master.mine, path, {"key": f"{forum}/t{task}", "reason": "it loops"}).json()
+    assert killed == {"killed": [f"{forum}/t{task}"], "cancelled": []}
+    assert runner.jobs == [{"kind": "kill", "key": f"{forum}/t{task}"}]
+    assert logged(board) == [
+        f"The swarm's master {ME} killed the process of task #{task} of subforum {forum}: it loops"
+    ]
+    runner.jobs.clear()
+    pool.processes[f"{forum}/t{task}"].code = -9
+    ended = call(master, master.mine, path, {"forum": forum, "terminate": True, "cancel": True, "reason": "wrong plan"})
+    assert ended.json() == {"killed": [f"{forum}/t{other}"], "cancelled": [f"{forum}/t{other}"]}
+    assert runner.jobs == [{"kind": "terminate", "key": f"{forum}/t{other}"}]
+    assert board.get_task(other)["status"] == "cancelled" and board.get_task(task)["status"] != "cancelled"
+    assert "terminated the process of task" in logged(board)[0] and "and cancelled its task" in logged(board)[0]
+    unnamed = call(master, master.mine, path, {"reason": "all"})
+    assert unnamed.status_code == 400 and "Name the processes" in unnamed.json()["error"]
+    assert call(master, master.mine, path, {"user": "carol", "reason": "x"}).status_code == 404
+
+
+def test_a_master_stops_a_server_through_the_runner_whose_user_started_it(master, monkeypatch):
+    daemon = master.daemon
+    reaching = Runner("bob", "pc9", {}, 0.0, {}, None)
+    away = Runner("carol", "laptop", {}, 0.0, {LOCAL: "no Kerberos ticket"}, None)
+    for runner in (reaching, away):
+        daemon.pool.runners[runner.token] = runner
+    path = "/api/master/servers/stop"
+    asked = call(master, master.mine, path, {"host": "b", "model": "small", "reason": "pc b is needed"}).json()
+    assert asked == {"asked": ["bob"]} and away.jobs == []
+    assert reaching.jobs == [{"kind": "stop_server", "host": "b", "model": "small"}]
+    assert logged(daemon.board) == [f"The swarm's master {ME} stopped the server of small on b: pc b is needed"]
+    assert call(master, master.mine, path, {"host": "a", "model": "small", "reason": "x"}).status_code == 404
+    stopped = []
+    monkeypatch.setattr(hosts.Server, "stop", lambda server: stopped.append((server.host.name, server.name)) or "ok")
+    runner_module.Runner.stop_server(SimpleNamespace(config=master.config), reaching.jobs[0])
+    runner_module.Runner.stop_server(SimpleNamespace(config=master.config), {"host": "a", "model": "m"})
+    assert stopped == [("b", "small"), ("a", "m")]  # its own server there, which only the runner of its user stops
+
+
+def test_a_master_drains_and_disconnects_a_runner(master):
+    daemon = master.daemon
+    pool = daemon.pool
+    runner = Runner("bob", "pc9", {"claude": 2}, 0.0, {"claude": None}, None)
+    pool.runners[runner.token] = runner
+    path = "/api/master/runners/bob"
+    assert call(master, master.mine, f"{path}/drain", {"reason": "pc9 reboots"}).json()["action"] == "drain"
+    with pytest.raises(RuntimeError, match="No runner can take"):
+        pool.start(master.forum, "bob", "t1", "m", [], {}, daemon.directory / "log", "claude", False)
+    with pytest.raises(RuntimeError, match="No runner can take"):  # nor a wake of its user's Admin
+        pool.start(master.forum, "bob", "wake", "m", [], {}, daemon.directory / "log", "claude", False, own=True)
+    assert not pool.admits(master.forum, "bob", "claude", None)
+    assert call(master, master.mine, "/api/master").json()["runners"][0]["draining"] is True
+    call(master, master.mine, f"{path}/undrain", {"reason": "back"})
+    assert pool.start(master.forum, "bob", "t1", "m", [], {}, daemon.directory / "log", "claude", False) == "bob"
+    call(master, master.mine, f"{path}/disconnect", {"reason": "it runs an old checkout"})
+    answer = pool.poll(runner.token, {}, 0)
+    assert answer["stop"] and answer["why"].endswith("disconnected it: it runs an old checkout")
+    assert runner.token not in pool.runners and pool.processes[f"{master.forum}/t1"].code is not None
+    assert call(master, master.mine, f"{path}/drain", {"reason": "x"}).status_code == 404  # none is connected now
+    assert [line for line in logged(daemon.board) if "runner of bob" in line][-1].endswith("pc9 reboots")
+
+
+def test_a_master_signs_a_user_out_and_blocks_them_but_no_master(master):
+    daemon = master.daemon
+    path = "/api/master/users/bob"
+    call(master, master.mine, f"{path}/signout", {"reason": "the link leaked"})
+    assert call(master, master.bob, "/api/user").status_code == 403  # the old token works no more
+    renewed = daemon.board.user_token("bob")
+    assert renewed != master.bob and call(master, renewed, "/api/user").json()["user"] == "bob"
+    runner = Runner("bob", "pc9", {}, 0.0, {}, None)
+    daemon.pool.runners[runner.token] = runner
+    blocked = call(master, master.mine, f"{path}/block", {"reason": "runs jobs on pc04 outside the swarm"}).json()
+    assert blocked == {"user": "bob", "blocked": f"{ME}: runs jobs on pc04 outside the swarm"}
+    refused = call(master, renewed, "/api/front")
+    assert refused.status_code == 403 and "blocked bob" in refused.json()["error"] and runner.stop
+    call(master, master.mine, f"{path}/unblock", {"reason": "sorted out"})
+    assert call(master, renewed, "/api/user").status_code == 200
+    mine = call(master, master.mine, f"/api/master/users/{ME}/block", {"reason": "x"})
+    assert mine.status_code == 400 and "no one blocks" in mine.json()["error"]
+    assert call(master, master.mine, "/api/master/users/carol/block", {"reason": "x"}).status_code == 404
+    users = {user["name"]: user for user in call(master, master.mine, "/api/master").json()["users"]}
+    assert users["bob"]["blocked"] == "" and users["bob"]["subforums"] == 1
+
+
+def test_a_master_acts_as_the_admin_of_any_subforum_and_the_log_keeps_it(master):
+    daemon, forum = master.daemon, master.forum
+    admin = HubClient(0, master.mine, base=master.url, headers={FORUM_HEADER: forum, AS_HEADER: "admin"})
+    assert admin.get("/api/me")["rank"] == "admin"
+    admin.post("/api/posts", {"type": "guidance", "title": "Profile first"})
+    assert logged(daemon.board.scope(forum)) == [
+        f"The swarm's master {ME} acted as the Admin of subforum {forum}: POST /api/posts: as its Admin"
+    ]
+    carol = HubClient(
+        0, daemon.board.user_token("carol"), base=master.url, headers={FORUM_HEADER: forum, AS_HEADER: "admin"}
+    )
+    with pytest.raises(HubError, match="not yours"):
+        carol.get("/api/me")
+
+
+def test_the_masters_are_a_list_of_user_names():
+    assert DaemonConfig(masters=[" jang ", ""]).masters == ["jang"] and DaemonConfig().masters is None
+    with pytest.raises(ValueError, match="a list of user names"):
+        DaemonConfig(masters="jang")
+
+
+def test_the_command_line_of_a_master_shows_the_swarm_and_acts_with_a_reason(master, capsys):
+    link = DaemonLink(master.config.daemon, [], master.config.state_dir, base=master.url)
+
+    def run(token=master.mine, **args):
+        return master_commands._act(argparse.Namespace(**args), link, token)
+
+    assert run(master_command="status") == 0
+    shown = capsys.readouterr().out
+    assert shown.startswith("Subforums\n") and master.forum in shown and "What the masters did" in shown
+    assert run(master_command="pause", forum=master.forum, reason="pc04 is needed") == 0
+    assert capsys.readouterr().out == f"Subforum {master.forum}: paused.\n"
+    assert master.daemon.board.scope(master.forum).get("paused_by") == f"{ME}: pc04 is needed"
+    run(master_command="caps", forum=master.forum, usd=4.0, gpu_hours=None, reason="enough")
+    assert master.daemon.board.scope(master.forum).get("budget_usd") == "4.0"
+    with pytest.raises(HubError, match="masters"):
+        run(master.bob, master_command="status")
+    run(master_command="delete", forum=master.forum, reason="done with it")  # its name, typed on the command line
+    assert master.forum not in master.daemon.board.forums()

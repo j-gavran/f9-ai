@@ -225,6 +225,7 @@ own, on the machine that starts it. See [Running a swarm](../swarm/running.md#th
 | `poll_seconds` | `20` | how long a runner's poll waits for work |
 | `backups` | empty | a private folder for a copy of the board each day, empty for none: it holds every token |
 | `keep_backups` | `14` | the copies kept |
+| `masters` | the user it runs as | the users who steer the whole swarm on its [Master page](../swarm/master.md): every subforum, process, model server, runner and user; `[]` for none |
 | `timeout` | `60` | seconds for one call to the daemon |
 
 ## `swarm`

@@ -23,6 +23,7 @@ from f9_swarm.cern import cli as cern_commands
 from f9_swarm.cern.gateway import CernClient, CernModel
 from f9_swarm.cli import daemon as daemon_commands
 from f9_swarm.cli import knowledge as knowledge_commands
+from f9_swarm.cli import master as master_commands
 from f9_swarm.cli import swarm as commands
 from f9_swarm.compute.hosts import Host, HostUnavailable, LocalModel, Server, choose_server, host_report, probe_all
 from f9_swarm.config import Config, Model, check_effort, config_path, load_config
@@ -107,6 +108,7 @@ def build_parser() -> argparse.ArgumentParser:
     cern_commands.add_commands(subcommands, common)
     daemon_commands.add_commands(subcommands, common)
     knowledge_commands.add_commands(subcommands, common)
+    master_commands.add_commands(subcommands, common)
     return parser
 
 
@@ -387,6 +389,8 @@ def main(argv: list[str] | None = None) -> int:
         return cern_commands.main(args, config)
     if args.command == "knowledge":
         return knowledge_commands.main(args, config)
+    if args.command == "master":
+        return master_commands.main(args, config)
     if args.command in ("login", "daemon", "runner"):
         return daemon_commands.main(args, config, path.resolve())
     if args.command == "run":

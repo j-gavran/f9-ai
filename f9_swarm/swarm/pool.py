@@ -106,6 +106,7 @@ class Process:
     delivered: bool = False  # its runner fetched the job that starts it
     own: bool = False  # on its owner's own account, such as the Admin's wake: no pledge pays for it
     owner: str = ""  # the owner of its subforum, in whose fair share it counts
+    started: float = field(default_factory=time.time)  # when the pool handed it to its runner
 
 
 @dataclass
@@ -133,7 +134,9 @@ class Runner:
     seen: float = field(default_factory=time.time)
     started: float = field(default_factory=time.time)
     jobs: list[dict[str, Any]] = field(default_factory=list)  # waiting for its next poll
-    stop: bool = False  # it was replaced, and stops
+    stop: bool = False  # it was replaced, or disconnected, and stops
+    why: str = ""  # why it stops, when a master disconnected it
+    draining: bool = False  # a master drains it: it takes no new process, and those it runs finish
 
 
 class Pool:
@@ -259,7 +262,9 @@ class Pool:
                 if started is not None:
                     started.delivered = True
             stale = time.time() - self.probe[0] > 60
-            return {"jobs": jobs, "probe": stale, "stop": runner.stop}
+            if runner.stop and self.runners.get(token) is runner:
+                self._drop(runner)  # a master disconnected it: it hears so now, and stops
+            return {"jobs": jobs, "probe": stale, "stop": runner.stop, "why": runner.why}
 
     def bye(self, token: str) -> None:
         """Forget runner `token`, which stops: the processes it ran are over."""
@@ -296,7 +301,9 @@ class Pool:
                 del self.jobs[job_id]
 
     def listing(self) -> list[dict[str, Any]]:
-        """Return the runners, for the website: whose, where, what they pledged and run."""
+        """Return the runners, for the website: whose, where, what they pledged and run, and whether a master drains
+        them.
+        """
         with self._lock:
             found = []
             for runner in self.runners.values():
@@ -304,9 +311,82 @@ class Pool:
                 found.append({
                     "user": runner.user, "host": runner.host, "pledge": runner.pledge, "daily_usd": runner.daily_usd,
                     "ready": runner.ready, "cern_ends": runner.cern_ends, "running": len(running),
-                    "since": runner.started,
+                    "since": runner.started, "draining": runner.draining,
                 })  # fmt: skip
             return found
+
+    # What the swarm's masters steer: the processes, the runners and the servers of every subforum.
+
+    def running(self) -> list[dict[str, Any]]:
+        """Return the processes that run, the oldest first: of which subforum, its key there, on what model, on whose
+        runner where, since when, and whether the runner has it yet.
+        """
+        with self._lock:
+            hosts = {runner.token: runner.host for runner in self.runners.values()}
+            found = [
+                {"key": name, "forum": process.forum, "process": process.key, "model": process.model,
+                 "user": process.user, "host": hosts.get(process.runner, ""), "owner": process.owner,
+                 "own": process.own, "delivered": process.delivered, "since": process.started}
+                for name, process in self.processes.items()
+                if process.code is None
+            ]  # fmt: skip
+        return sorted(found, key=lambda process: process["since"])
+
+    def kill(self, kind: str = "kill", key: str = "", forum: str = "", user: str = "") -> list[str]:
+        """Tell the runners to kill, or with `kind` terminate, the processes that run: process `key`, as
+        "subforum/key", or every one of subforum `forum`, or of the runner of `user`; return their keys.
+        """
+        if not key and not forum and not user:
+            raise ValueError("Name the processes: one by its key, or those of a subforum or of a user's runner.")
+        found = []
+        with self._changed:
+            for name, process in self.processes.items():
+                runner = self.runners.get(process.runner)
+                if process.code is not None or runner is None:
+                    continue
+                if (key and name != key) or (forum and process.forum != forum) or (user and process.user != user):
+                    continue
+                runner.jobs.append({"kind": kind, "key": name})
+                found.append(name)
+            self._changed.notify_all()
+        return found
+
+    def drain(self, user: str, draining: bool = True) -> bool:
+        """Drain the runner of `user`, or with `draining` false take it back: a drained runner takes no new process,
+        and those it runs finish. Return whether it is connected.
+        """
+        with self._changed:
+            for runner in self.runners.values():
+                if runner.user == user:
+                    runner.draining = draining
+                    self._changed.notify_all()
+                    return True
+        return False
+
+    def disconnect(self, user: str, why: str) -> bool:
+        """Tell the runner of `user` to stop, for `why`: its next poll stops it, and the processes it runs are over
+        then. Return whether it was connected.
+        """
+        with self._changed:
+            for runner in self.runners.values():
+                if runner.user == user:
+                    runner.stop, runner.why = True, why
+                    self._changed.notify_all()
+                    return True
+        return False
+
+    def stop_server(self, host: str, model: str) -> list[str]:
+        """Ask every runner that reaches the GPU pcs to stop its server of `model` on `host`: a server runs as the
+        user whose agent started it, so only their runner has one there to stop. Return the users asked.
+        """
+        users = []
+        with self._changed:
+            for runner in self.runners.values():
+                if not runner.ready.get(LOCAL):
+                    runner.jobs.append({"kind": "stop_server", "host": host, "model": model})
+                    users.append(runner.user)
+            self._changed.notify_all()
+        return users
 
     # What a subforum may start, and where.
 
@@ -325,6 +405,8 @@ class Pool:
         it reaches the GPU pcs, since their servers' slots limit it; else what is left of its pledge for the model,
         while the model is ready there and the day's dollars last.
         """
+        if runner.draining:
+            return 0
         if isinstance(self.models[model], LocalModel):
             return 0 if runner.ready.get(LOCAL) else UNLIMITED
         if runner.pledge.get(model, 0) <= 0 or runner.ready.get(model) is not None:
@@ -411,7 +493,7 @@ class Pool:
             found = self.models.get(model)
             candidates = []
             for runner in self.runners.values():
-                if (owner_only or own) and runner.user != owner:
+                if ((owner_only or own) and runner.user != owner) or runner.draining:
                     continue
                 if own:
                     room = 1 if self._ready(runner, model) else 0
