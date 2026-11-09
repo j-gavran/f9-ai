@@ -353,6 +353,22 @@ SKILL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         },
         ["document", "summary", "conclusions"],
     ),
+    "knowledge_topics": (
+        "List the topics of the knowledge base, the most used first, with how many documents each has: file what you "
+        "summarize under these where one fits, rather than new ones.",
+        {},
+        [],
+    ),
+    "knowledge_todo": (
+        "What the knowledge base lacks, the most needed first: the papers that many of its documents cite and it has "
+        "not, which knowledge_add brings when the goal needs them, and its documents without a summary, the most "
+        "cited first, which knowledge_summarize keeps. Of one topic alone if given.",
+        {
+            "topic": {"type": "string", "description": "Only the documents of this topic, such as anomaly-detection"},
+            "most": {"type": "integer", "description": "How many of each, 20 by default"},
+        },
+        [],
+    ),
     "knowledge_remove": (
         "Remove a document from the knowledge base, with the reason: a duplicate, a withdrawn paper, or one that is "
         "off every goal. It goes to the trash, where a person can take it back.",
@@ -554,6 +570,23 @@ class SwarmTools(Tools):
         data = {"summary": summary, "conclusions": conclusions, "topics": topics or []}
         found = self.client.post(f"/api/knowledge/documents/{document}/summary", data)
         return f"Kept the summary of {found['id']}, with topics {', '.join(found.get('topics') or []) or 'none'}."
+
+    def _knowledge_topics(self) -> str:
+        found = self.client.get("/api/knowledge/topics")
+        return ", ".join(f"{item['topic']} ({item['documents']})" for item in found) or "The base has no topics yet."
+
+    def _knowledge_todo(self, topic: str = "", most: int = 20) -> str:
+        found = self.client.get("/api/knowledge/todo", topic=topic, most=int(most))
+        of = f" of topic {topic}" if topic else ""
+        lines = [f"Papers that documents{of} cite and the base has not:"]
+        for entry in found["wanted"]:
+            title = f" {entry['title']}" if entry["title"] else ""
+            lines.append(f"  {entry['ref'].replace('arxiv:', 'arXiv:')} (cited by {entry['cited_by']}){title}")
+        lines.append(f"Documents{of} without a summary, the most cited first:")
+        for entry in found["unsummarized"]:
+            year = f"{entry['year']}, " if entry["year"] else ""
+            lines.append(f"  {entry['id']} ({year}cited by {entry['cited_by']}) {entry['title']}")
+        return "\n".join(lines)
 
     def _knowledge_remove(self, document: str, reason: str) -> str:
         return str(self.client.post(f"/api/knowledge/documents/{document}/remove", {"reason": reason}))

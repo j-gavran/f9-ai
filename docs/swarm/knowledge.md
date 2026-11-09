@@ -92,20 +92,34 @@ Changing the topics of a document leaves its passages and their vectors as they 
 | Who | What |
 |---|---|
 | Every agent | `knowledge_search` and `knowledge_read`: the documents, their summaries and files. Claude agents also read the folder with their file tools |
-| Agents with the `research` skill | also `arxiv_search`, `knowledge_add`, `knowledge_summarize` and `knowledge_remove`. The researcher specialist has it, and the Admin may give it to any agent it hires |
+| Agents with the `research` skill | also `arxiv_search`, `knowledge_add`, `knowledge_summarize`, `knowledge_remove`, `knowledge_topics` (the topics of the base, the most used first) and `knowledge_todo` (what the base lacks). The researcher and the librarian have it, and the Admin may give it to any agent it hires |
 | Claude agents | WebSearch and WebFetch, for the rest of the web: INSPIRE, CDS, manuals and forums |
 | You | everything, with `f9-swarm knowledge` and the website's **Knowledge base** page |
 
 A skill gives tools with its `tools` list in `skills.yaml`. The daemon checks it on every write: an agent without
 the skill reads, and that is all.
 
-## The researcher
+## The researcher and the librarian
 
 The `researcher` specialist searches the knowledge base first, then arXiv and the web, adds what the goal needs,
 reads each paper's abstract, introduction, results and conclusions, and keeps a summary of it: the question, the
 method, the data and the results with their numbers and uncertainties, and its conclusions, one claim per line,
-with a few topics, reusing those of the base. It posts what it found as findings that cite the documents by their
-ids.
+with a few topics, reusing those of the base. It builds the base as it goes:
+
+- a page it read on the web that answered a question, such as a forum thread or a manual, goes in too;
+- of a paper that matters, it adds the one to three references the paper builds on most, when the base lacks them;
+- when its task is done, it adds a note of what the documents it used settle for the goal, each named as `[[id]]`,
+  so that other subforums find what was learned, not only the papers.
+
+It posts what it found as findings that cite the documents by their ids.
+
+The `librarian` specialist runs on the local models, at no cost: it takes the documents without a summary, the
+most cited first, reads their abstract, introduction, results and conclusions, and summarizes them under the topics
+the base uses. Its summaries are a first pass, which a researcher on Claude deepens for the papers that matter.
+Open a subforum for it, such as *Summarize the anomaly-detection papers of the knowledge base that have no summary*.
+
+`knowledge_todo` tells both what the base lacks: the papers its documents cite most and it has not, by arXiv id,
+with their titles, or by DOI, and its documents without a summary, the most cited first; of one topic if named.
 
 ## On the website
 

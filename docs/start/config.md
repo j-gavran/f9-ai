@@ -407,7 +407,7 @@ Each key is the skill's name.
 | `description` | required | what it is for, in a line: the Admin's listing shows it |
 | `instructions` | required | the know-how itself. Keep it short: it goes into the prompt of every agent that has it |
 | `agents` | `[]` | the roles of the config and the specialists whose agents have it, from the moment they are hired |
-| `tools` | `[]` | the board tools it gives its agents besides the know-how: `arxiv_search`, `knowledge_add`, `knowledge_summarize` and `knowledge_remove`, which keep the [knowledge base](../swarm/knowledge.md). The shipped `research` skill gives them all, to the researcher specialist |
+| `tools` | `[]` | the board tools it gives its agents besides the know-how: `arxiv_search`, `knowledge_add`, `knowledge_summarize`, `knowledge_remove`, `knowledge_topics` and `knowledge_todo`, which keep the [knowledge base](../swarm/knowledge.md). The shipped `research` skill gives them all, to the researcher and the librarian specialists |
 
 
 ## `reputation`

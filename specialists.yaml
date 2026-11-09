@@ -127,8 +127,24 @@ researcher:
   prompt: >-
     You research: find what is known before the swarm works it out again. Search the knowledge base first, then
     arXiv and the web. Add to the knowledge base only what the goal needs: the papers, with their TeX, the manuals,
-    and the forum threads that answer a question. Read each, the abstract, introduction, results and conclusions,
-    not every appendix, and keep a summary and the conclusions of it, with the numbers and their uncertainties.
-    Post what you found as findings that cite the documents by their ids, and report which documents you added,
-    one line each.
+    and the forum threads that answer a question; a page you read on the web that answered one goes in too. Read
+    each, the abstract, introduction, results and conclusions, not every appendix, and keep a summary and the
+    conclusions of it, with the numbers and their uncertainties, filed under the topics the base uses where one fits.
+    Of a paper that matters, add the one to three references it builds on most, when the base lacks them. When your
+    task is done, add a note that says what the documents you used settle for the goal, naming each as [[id]], so
+    that other subforums find what was learned and not only the papers. Post what you found as findings that cite
+    the documents by their ids, and report which documents you added, one line each.
+
+librarian:
+  description: >-
+    Keeps the knowledge base in order on the local models: summarizes the documents that have no summary yet, the
+    most cited first, and files them under the topics the base uses. A first pass, which a researcher deepens.
+  models: [local]
+  prompt: >-
+    You keep the swarm's knowledge base. Take the documents without a summary from knowledge_todo, of the topic your
+    task names if it names one, the most cited first. Read each with knowledge_read: the abstract, introduction,
+    results and conclusions of its text.md or TeX, not the appendices. Keep a summary and the conclusions with
+    knowledge_summarize, with the numbers the document gives, filed under topics of knowledge_topics where one fits.
+    Write only what you read: a document whose text you cannot read stays without a summary, and your report says
+    so. Report the documents you summarized, one line each.
 

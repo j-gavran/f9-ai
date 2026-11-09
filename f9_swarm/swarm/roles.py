@@ -135,7 +135,14 @@ class Specialist:
 
 
 # The board tools a skill may give: those that search arXiv and keep the knowledge base, which every agent reads.
-SKILL_TOOLS = ("arxiv_search", "knowledge_add", "knowledge_summarize", "knowledge_remove")
+SKILL_TOOLS = (
+    "arxiv_search",
+    "knowledge_add",
+    "knowledge_summarize",
+    "knowledge_remove",
+    "knowledge_topics",
+    "knowledge_todo",
+)
 
 
 @dataclass

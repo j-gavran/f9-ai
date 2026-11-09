@@ -494,6 +494,8 @@ class Swarm:
                 )  # fmt: skip
             if parts == ["topics"]:
                 return base.topics()
+            if parts == ["todo"]:
+                return base.todo(query.get("topic", ""), int(query.get("most", 20)))
             if parts == ["graph"]:
                 return base.graph()
             if parts == ["arxiv"]:

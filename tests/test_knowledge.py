@@ -405,6 +405,28 @@ def test_a_document_is_filed_under_more_topics_and_its_passages_stay_embedded(kb
         kb.tag("arxiv-9999.99999", ["x"], "jang")
 
 
+def test_the_todo_says_what_the_base_lacks_and_what_waits_for_a_summary(kb, web):
+    paper = kb.add("2401.00001v2", "researcher-1", topics=["Charm"])["id"]  # its bibliography cites 2301.00002, a DOI
+    web.pages[f"{API}?id_list=2301.00002&max_results=1"] = feed(("2301.00002v1", "Bottom quarks", "x"))
+    found = kb.todo()
+    assert found["wanted"] == [
+        {"ref": "arxiv:2301.00002", "cited_by": 1, "title": "Bottom quarks"},  # its title, from arXiv
+        {"ref": "doi:10.1000/xyz.1", "cited_by": 1, "title": ""},
+    ]
+    assert [entry["id"] for entry in found["unsummarized"]] == [paper]
+    other = kb.add("2301.00002", "researcher-1")["id"]  # its record came with the todo: its source alone now
+    found = kb.todo()
+    assert [entry["ref"] for entry in found["wanted"]] == ["doi:10.1000/xyz.1"]
+    assert [(entry["id"], entry["cited_by"]) for entry in found["unsummarized"]] == [(other, 1), (paper, 0)]
+    kb.summarize(other, "Bottom.", "- B.", "researcher-1")
+    assert [entry["id"] for entry in kb.todo()["unsummarized"]] == [paper]
+    assert kb.todo(topic="charm")["wanted"] == [{"ref": "doi:10.1000/xyz.1", "cited_by": 1, "title": ""}]
+    assert kb.todo(topic="bottom") == {"wanted": [], "unsummarized": [], "topic": "bottom"}  # of the topic alone
+    kb.remove(other, "A test.", "jang")
+    del web.pages[f"{API}?id_list=2301.00002&max_results=1"]  # arXiv does not answer: the ids, without titles
+    assert kb.todo()["wanted"][0] == {"ref": "arxiv:2301.00002", "cited_by": 1, "title": ""}
+
+
 def test_topics_are_short_lowercase_words_cut_after_a_whole_word():
     clean = knowledge_module.clean_topics
     assert clean(["Cosmology, Astro Particle, and Cosmic Ray physics", "H to bb", "#Graphs", "graphs", " ", 3]) == [
