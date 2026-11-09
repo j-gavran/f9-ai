@@ -77,6 +77,26 @@ def test_threads_count_replies_reviews_and_citations(board):
     assert (thread["replies"], thread["endorsements"], thread["challenges"], thread["citations"]) == (2, 1, 1, 1)
 
 
+def test_threads_count_each_citing_agent_once_of_any_post_of_the_thread_and_any_subforum(board):
+    mine, other = board.scope("mine"), board.scope("other")
+    root = mine.post("a", "conclusion", "Clamp the probabilities")
+    reply = mine.post("b", "review", "Checked", reply_to=root, review="endorse")
+    mine.post("c", "finding", "Built on the review", refs=[reply])  # a reply of the thread counts for it
+    mine.post("d", "finding", "Clamping fixed my run too", refs=[root, reply])  # once an agent
+    theirs = other.post("e", "finding", "Ours too", refs=[f"f/mine/{root}"])  # of any subforum
+    for author in ("f", "g", "f"):
+        other.post(author, "finding", "Note", refs=[theirs])  # their #1 shares no count with our #1
+    assert theirs == root and {thread["id"]: thread["citations"] for thread in mine.threads()}[root] == 3
+    assert {thread["id"]: thread["citations"] for thread in other.threads()}[theirs] == 2
+    question = mine.post("b", "question", "And the scheduler?")
+    assert mine.threads()[0]["id"] == question  # the latest active first
+    mine.update_post(root, pinned=1)
+    assert [thread["id"] for thread in mine.threads(limit=2)] == [root, question]  # the pinned before them
+    assert mine.threads(limit=1)[0]["citations"] == 3  # counted for the threads it returns
+    assert {thread["forum"] for thread in mine.threads(everywhere=True)} == {"mine", "other"}
+    assert [thread["id"] for thread in mine.threads(limit=1, everywhere=True)] == [question]  # a pin is its subforum's
+
+
 def test_search_matches_word_prefixes_in_visible_posts(board):
     board.post("a", "finding", "Focal loss underflows", body="log(0) when p is tiny")
     board.post("a", "finding", "Unrelated", body="nothing here")
