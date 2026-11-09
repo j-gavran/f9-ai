@@ -342,7 +342,7 @@ def test_an_admin_on_a_local_or_cern_model_wakes_in_the_agents_loop_with_its_too
 
     hub.post(WORKER, {"type": "blocker", "title": "No data"})
     monkeypatch.setattr(
-        wake_module, "connect", lambda config, model, effort, run, store: connected.append(model) or Model()
+        wake_module, "connect", lambda config, model, effort, run, store, out: connected.append(model) or Model()
     )
     monkeypatch.setattr(wake_module, "api_client", lambda directory, token: Direct(hub, ADMIN))
     monkeypatch.setenv("F9_SWARM_TOKEN", "the Admin's")

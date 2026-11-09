@@ -44,6 +44,31 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     admin.add_argument("models", nargs="+", help="any models agents run on, the routine one first")
     admin.add_argument("--effort", default=None, help="its effort, such as high (default: each model's own)")
     admin.add_argument("--reason", required=True, help=REASON)
+    alloc = actions.add_parser(
+        "alloc",
+        parents=[common],
+        help="allocate: weigh, cap or reserve for a user or subforum, keep a subforum off "
+        "the GPU pcs, or take a pc out of a model",
+    )
+    kinds = alloc.add_subparsers(dest="alloc_command", required=True)
+    weight = kinds.add_parser("weight", parents=[common], help="weigh a user or subforum in the fair share")
+    weight.add_argument("who", help="user:NAME or forum:NAME")
+    weight.add_argument("weight", type=float, help="2 for twice the share, 0.5 for half, 1 for the default")
+    for name, text in (("cap", "the most agents at once a user or subforum runs on a model"),
+                       ("reserve", "slots of a GPU model kept for a user or subforum, while it wants them")):  # fmt: skip
+        rule = kinds.add_parser(name, parents=[common], help=text)
+        rule.add_argument("who", help="user:NAME or forum:NAME")
+        rule.add_argument("model", help="a model of the swarm" + (", or * for every one" if name == "cap" else ""))
+        rule.add_argument("agents", nargs="?", type=int, help="how many; leave it out to lift it")
+    gpu = kinds.add_parser("gpu", parents=[common], help="keep a subforum off the GPU pcs, or let it on again")
+    gpu.add_argument("forum")
+    gpu.add_argument("state", choices=["off", "on"])
+    pc = kinds.add_parser("pc", parents=[common], help="take a pc out of a model, or of every model, or put it back")
+    pc.add_argument("pc")
+    pc.add_argument("model", help="a model the pc serves, or * for every one")
+    pc.add_argument("state", choices=["out", "in"])
+    for parser in kinds.choices.values():  # weight, cap, reserve, gpu and pc
+        parser.add_argument("--reason", required=True, help=REASON)
     kill = actions.add_parser(
         "kill", parents=[common], help="kill processes: one by its key, or those of a subforum or of a user's runner"
     )
@@ -118,6 +143,20 @@ def _act(args: argparse.Namespace, link: DaemonLink, token: str) -> int:
         _print(
             f"The Admin of {args.forum} wakes on {', '.join(args.models)}{f' at effort {args.effort}' if args.effort else ''}."
         )
+    elif action == "alloc":
+        kind = args.alloc_command
+        if kind == "weight":
+            data.update({"who": args.who, "weight": args.weight})
+        elif kind in ("cap", "reserve"):
+            data.update({"who": args.who, "model": args.model, "agents": args.agents})
+        elif kind == "gpu":
+            data.update({"forum": args.forum, "allowed": args.state == "on"})
+        else:
+            data.update({"pc": args.pc, "model": args.model, "out": args.state == "out"})
+        rules = link.call("POST", f"/api/master/allocations/{kind}", token, data)
+        _print("The allocations now:" if any(rules.values()) else "No allocations now.")
+        for line in allocation_lines(rules):
+            _print(f"  {line}")
     elif action == "kill":
         data.update({"key": args.key, "forum": args.forum, "user": args.user})
         data.update({"terminate": args.terminate, "cancel": args.cancel})
@@ -138,6 +177,21 @@ def _act(args: argparse.Namespace, link: DaemonLink, token: str) -> int:
             f"{args.name}: {args.action}" + (f", blocked by {answer['blocked']}" if answer.get("blocked") else "") + "."
         )
     return 0
+
+
+def allocation_lines(rules: dict[str, Any]) -> list[str]:
+    """Return the masters' allocations `rules`, a line each."""
+    lines = [f"{who} weighs {weight:g}" for who, weight in rules["weights"].items()]
+    for key, agents in rules["caps"].items():
+        who, model = key.split("|", 1)
+        lines.append(f"{who}: at most {agents} agent(s) at once on {'every model' if model == '*' else model}")
+    for key, agents in rules["reserves"].items():
+        who, model = key.split("|", 1)
+        lines.append(f"{who}: {agents} slot(s) of {model} kept for it")
+    lines.extend(f"forum:{forum}: off the GPU pcs" for forum in rules["no_gpu"])
+    for pc, models in rules["out"].items():
+        lines.extend(f"pc {pc}: out of {'every model' if model == '*' else model}" for model in models)
+    return lines
 
 
 def status(found: dict[str, Any]) -> None:
@@ -175,6 +229,9 @@ def status(found: dict[str, Any]) -> None:
             if mark
         ]
         _print(f"  {user['name']:<12} {user['subforums']} subforum(s)  ${user['usd']:.2f} paid  {'; '.join(marks)}")
+    _print("Allocations")
+    for line in allocation_lines(found["allocations"]):
+        _print(f"  {line}")
     _print("What the masters did")
     for event in found["log"][:20]:
         _print(f"  {_ago(event['created'])} ago: {event['reason']}")

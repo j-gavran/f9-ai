@@ -8,7 +8,9 @@ needs a reason: the master's log keeps it, and the subforum concerned hears of i
 import json
 from typing import TYPE_CHECKING, Any
 
+from f9_swarm.compute.hosts import LocalModel
 from f9_swarm.log import logger
+from f9_swarm.swarm.allocations import ALL, MAX_AGENTS, MAX_WEIGHT, Allocations
 from f9_swarm.swarm.board import BoardError
 from f9_swarm.swarm.hub import NotFound
 from f9_swarm.swarm.powers import Actor
@@ -26,6 +28,15 @@ RUNNER_ACTIONS = {
     "disconnect": "disconnected the runner of {user}",
 }
 USER_ACTIONS = ("signout", "block", "unblock")
+ALLOCATION_ACTIONS = ("weight", "cap", "reserve", "gpu", "pc")
+
+
+def _number(value: Any, name: str) -> float:
+    """Return `value` as a number, or say that `name` must be one."""
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        raise BoardError(f"{name} must be a number, not {value!r}.") from None
 
 
 def process_name(process: str) -> str:
@@ -76,7 +87,7 @@ class Master:
         log = [event for event in swarm.board.events(limit=LOG * 3) if event["kind"] == KIND][:LOG]
         return {
             "forums": forums, "jobs": jobs, "hosts": swarm.compute(), "runners": list(runners.values()),
-            "users": users, "log": log,
+            "users": users, "log": log, "allocations": swarm.pool.allocations.as_dict(),
         }  # fmt: skip
 
     def record(self, master: str, did: str, reason: str, forum: str = "") -> None:
@@ -102,6 +113,8 @@ class Master:
             return self.runner(master, parts[1], parts[2], reason)
         if len(parts) == 3 and parts[0] == "users" and parts[2] in USER_ACTIONS:
             return self.user(master, parts[1], parts[2], reason)
+        if len(parts) == 2 and parts[0] == "allocations" and parts[1] in ALLOCATION_ACTIONS:
+            return self.allocate(master, parts[1], reason, data)
         raise NotFound(f"No action of the masters {'/'.join(parts)}.")
 
     def forum(self, master: str, forum: str, action: str, reason: str, data: dict[str, Any]) -> dict[str, Any]:
@@ -212,6 +225,99 @@ class Master:
             raise NotFound(f"No runner of {user} is connected.")
         self.record(master, RUNNER_ACTIONS[action].format(user=user), reason)
         return {"runner": user, "action": action}
+
+    def allocate(self, master: str, kind: str, reason: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Change what the masters allocate, by `kind`: the weight of a user or subforum, a cap or a reserve of one on
+        a model, whether a subforum runs on the GPU pcs, or whether a pc serves a model. Return the allocations.
+        """
+        swarm = self.swarm
+        old = swarm.pool.allocations
+        rules = Allocations(dict(old.weights), dict(old.caps), dict(old.reserves), list(old.no_gpu),
+                            {pc: list(models) for pc, models in old.out.items()})  # fmt: skip
+        forum = ""  # the subforum concerned, which hears of it on its log
+        if kind in ("weight", "cap", "reserve"):
+            who = self.who(str(data.get("who") or ""))
+            forum = who.removeprefix("forum:") if who.startswith("forum:") else ""
+        if kind == "weight":
+            weight = _number(data.get("weight"), "weight")
+            if not 0 < weight <= MAX_WEIGHT:
+                raise BoardError(f"A weight is more than 0 and at most {MAX_WEIGHT:g}, not {weight:g}.")
+            if weight == 1:
+                rules.weights.pop(who, None)
+            else:
+                rules.weights[who] = weight
+            did = f"weighed {who} at {weight:g} in the fair share of each model"
+        elif kind in ("cap", "reserve"):
+            model = self.model(str(data.get("model") or ""), kind)
+            table = rules.caps if kind == "cap" else rules.reserves
+            key = f"{who}|{model}"
+            agents = data.get("agents")
+            if agents is None or (kind == "reserve" and not agents):
+                table.pop(key, None)
+                did = f"lifted the {kind} of {who} on {model}"
+            else:
+                count = int(_number(agents, "agents"))
+                if not 0 <= count <= MAX_AGENTS:
+                    raise BoardError(f"A {kind} is 0 to {MAX_AGENTS} agents, not {count}.")
+                table[key] = count
+                did = (f"capped {who} at {count} agent(s) at once on {'every model' if model == ALL else model}"
+                       if kind == "cap" else f"reserved {count} slot(s) of {model} for {who}, while it wants them")  # fmt: skip
+        elif kind == "gpu":
+            forum = str(data.get("forum") or "")
+            if forum not in swarm.board.forums():
+                raise NotFound(f"No subforum {forum or 'named'}.")
+            if data.get("allowed"):
+                rules.no_gpu = [name for name in rules.no_gpu if name != forum]
+                did = f"let subforum {forum} run on the GPU pcs again"
+            else:
+                rules.no_gpu = sorted({*rules.no_gpu, forum})
+                did = f"kept subforum {forum} off the GPU pcs: it runs on Claude and CERN models"
+        else:
+            pc, model = str(data.get("pc") or ""), str(data.get("model") or ALL)
+            hosts = {host.name: host for host in swarm.hosts}
+            if pc not in hosts:
+                raise NotFound(f"No pc {pc or 'named'} of the swarm.")
+            if model != ALL and model not in hosts[pc].servers:
+                raise BoardError(f"{pc} serves no {model}: it serves {', '.join(hosts[pc].servers) or 'nothing'}.")
+            models = set(rules.out.get(pc, []))
+            what = "every model" if model == ALL else model
+            if data.get("out"):
+                models.add(model)
+                did = f"took pc {pc} out of {what}: no agent starts on it there, and its server stops once idle"
+            else:
+                models.discard(model)
+                did = f"put pc {pc} back into {what}"
+            if models:
+                rules.out[pc] = sorted(models)
+            else:
+                rules.out.pop(pc, None)
+        swarm.pool.allocate(rules)
+        self.record(master, did, reason, forum)
+        return rules.as_dict()
+
+    def who(self, text: str) -> str:
+        """Return `text` when it names a user of the swarm, user:NAME, or a subforum, forum:NAME."""
+        kind, _, name = text.partition(":")
+        if kind == "user" and name in {user["name"] for user in self.swarm.board.users()}:
+            return text
+        if kind == "forum" and name in self.swarm.board.forums():
+            return text
+        raise BoardError(f"Name a user of the swarm as user:NAME, or a subforum as forum:NAME, not {text or 'nobody'}.")
+
+    def model(self, name: str, kind: str) -> str:
+        """Return model `name` when a `kind` of the allocations may name it: any model agents run on, or every one
+        for a cap; a local model for a reserve, whose slots it keeps.
+        """
+        if kind == "cap" and name == ALL:
+            return name
+        found = self.swarm.config.models.get(name)
+        if found is None:
+            raise BoardError(
+                f"{name or 'No model'} is no model of the swarm{', nor * for every one' if kind == 'cap' else ''}."
+            )
+        if kind == "reserve" and not isinstance(found, LocalModel):
+            raise BoardError(f"A reserve keeps slots of a model of the GPU pcs, and {name} is none.")
+        return name
 
     def user(self, master: str, name: str, action: str, reason: str) -> dict[str, Any]:
         """Sign user `name` out, with a new token, or block them, or unblock them."""

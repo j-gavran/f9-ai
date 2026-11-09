@@ -569,6 +569,21 @@ class Board:
                 (self.forum, key, value, value),
             )
 
+    def swarm_setting(self, key: str) -> str:
+        """Return the setting `key` of the whole board, which no subforum has of its own, such as the masters'
+        allocations; "" when it has none.
+        """
+        row = self._one("SELECT value FROM meta WHERE forum = ? AND key = ?", EVERYWHERE, key)
+        return str((row or {}).get("value") or "")
+
+    def set_swarm_setting(self, key: str, value: str) -> None:
+        """Change the setting `key` of the whole board."""
+        with self._write() as db:
+            db.execute(
+                "INSERT INTO meta (forum, key, value) VALUES (?, ?, ?) ON CONFLICT(forum, key) DO UPDATE SET value = ?",
+                (EVERYWHERE, key, value, value),
+            )
+
     @property
     def version(self) -> int:
         """Return the number of writes to this subforum so far."""
