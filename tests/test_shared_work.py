@@ -303,7 +303,7 @@ def test_a_task_cancelled_while_its_server_loads_frees_its_agent_at_once(team, m
     hub.crew.schedule()
     agent = hub.board.get_task(task)["assignee"]
 
-    def loading(config, model_name, effort, run, store, abort):
+    def loading(config, model_name, effort, run, store, abort, out):
         assert abort() is False  # still needed while the task works
         hub.crew.cancel(task, "hub", "A review waits for its agent.")
         assert abort() is True

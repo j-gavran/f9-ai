@@ -1761,6 +1761,8 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
             return hub.admin()
         if parts == ["crew", "settings"]:
             return hub.crew_settings(actor)
+        if parts == ["allocations"]:  # the pcs the swarm's masters took out of models, which no agent starts on
+            return {"out": hub.crew.executor.taken_out()}
         if parts == ["crew"]:
             if actor.rank not in READERS:
                 raise Forbidden("Only the Admin and the viewer read what the Admin may hire.")

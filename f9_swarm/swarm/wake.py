@@ -26,7 +26,7 @@ from f9_swarm.config import Config, load_config
 from f9_swarm.swarm.admin import MANUAL, SHARED, SPECS, AdminTools, order_file, result_file, write_private
 from f9_swarm.swarm.client import api_client, api_env
 from f9_swarm.swarm.lifecycle import files_of
-from f9_swarm.swarm.member import connect
+from f9_swarm.swarm.member import connect, taken
 
 GUIDE = Path(__file__).resolve().parents[2] / "instructions" / "f9_swarm.md"  # the group's guide for Claude sessions
 
@@ -78,8 +78,9 @@ def loop(config: Config, model: str, effort: str | None, directory: Path, run: R
     """Run the wake on a CERN or local `model` at `effort`: the agent loop of the swarm's agents, with the Admin's
     tools, until the Admin's last reply, or its turns are up.
     """
-    tools = AdminTools(api_client(directory, os.environ["F9_SWARM_TOKEN"]))
-    chat = connect(config, model, effort, run, store)
+    client = api_client(directory, os.environ["F9_SWARM_TOKEN"])
+    tools = AdminTools(client)
+    chat = connect(config, model, effort, run, store, out=taken(client))
     Agent(run, chat, tools, store, dataclasses.replace(config.agent, mode="none")).execute()
 
 

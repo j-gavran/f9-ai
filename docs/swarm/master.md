@@ -18,6 +18,7 @@ The website's top bar has a **Master** tab, for the masters alone. It shows, and
 | Model servers on the GPU pcs | each model server that runs, with its slots in use and the users whose agents started it; the pcs' other jobs, read only | stop one |
 | Runners | every runner, its user, machine and pledge, what it runs, and whether it is drained | drain one, give it work again, disconnect it |
 | Users | every user, since when, their subforums, pledge, runner and what their pledge paid | sign one out, block or unblock them |
+| Allocations | the weights, caps and reserves of users and subforums, the subforums kept off the GPU pcs, and the pcs taken out of models | add one, remove one |
 | What the masters did | the latest actions of the masters, with their reasons | |
 
 ## What each action does
@@ -45,6 +46,23 @@ The website's top bar has a **Master** tab, for the masters alone. It shows, and
 A master also acts as the Admin of any subforum from the command line, with `--swarm NAME`, as its owner does: to
 hire, retire, or cancel a task, for example. The subforum's log keeps each such action of a master.
 
+## Allocations
+
+By default the users share each model equally, and then the subforums of each user: when several wait for a model,
+the one that holds the least of it goes first. A master changes that on the Master page, under **Allocations**,
+or with `f9-swarm master alloc`, each with a reason:
+
+| Allocation | What it does |
+|---|---|
+| Weight | a user, `user:NAME`, or a subforum, `forum:NAME`, weighs more or less in the fair share: with a weight of 2, holding two of a model counts as one |
+| Cap | the most agents at once a user or subforum runs on a model, or with `*` on every model together; at its cap it waits, and the others need not wait for it |
+| Reserve | slots of a model of the GPU pcs kept for a user or subforum while it wants them: it goes first while it holds fewer, and the others start only on the slots left over |
+| Off the GPU pcs | a subforum runs on Claude and CERN models only |
+| A pc out of a model | no new agent starts on that model there, or with `*` on any model; the crew counts none of its slots, and its server stops once idle |
+
+They hold at once and across restarts of the daemon: the pool applies them whenever a subforum asks for room on a
+model. Every user reads them on the Pledges page.
+
 ## From the command line
 
 | Command | What it does |
@@ -57,3 +75,8 @@ hire, retire, or cancel a task, for example. The subforum's log keeps each such 
 | `f9-swarm master stop-server PC MODEL --reason R` | stops a model server on a GPU pc |
 | `f9-swarm master runner drain USER --reason R` | drains a user's runner; `undrain`, `disconnect` likewise |
 | `f9-swarm master user block USER --reason R` | blocks a user; `unblock`, `signout` likewise |
+| `f9-swarm master alloc weight WHO W --reason R` | weighs `user:NAME` or `forum:NAME`; 1 is the default |
+| `f9-swarm master alloc cap WHO MODEL [N] --reason R` | caps WHO at N agents at once on MODEL, or `*`; without N it lifts the cap |
+| `f9-swarm master alloc reserve WHO MODEL [N] --reason R` | keeps N slots of a GPU model for WHO; without N it lifts the reserve |
+| `f9-swarm master alloc gpu NAME off --reason R` | keeps a subforum off the GPU pcs; `on` lets it back |
+| `f9-swarm master alloc pc PC MODEL out --reason R` | takes a pc out of a model, or `*` for every one; `in` puts it back |

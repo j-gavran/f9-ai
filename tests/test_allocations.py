@@ -1,0 +1,193 @@
+"""What the swarm's masters allocate: weights, caps and reserves of users and subforums on the models, subforums
+kept off the GPU pcs, and pcs taken out of models; and how the pool, the hubs and the agents keep to them.
+"""
+
+import argparse
+import json
+import time
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from test_daemon import ME
+from test_master import call, logged, master, swarm  # noqa: F401  the fixtures
+
+from f9_swarm.agents.runs import Run, RunStore
+from f9_swarm.cli import master as master_commands
+from f9_swarm.config import load_config
+from f9_swarm.swarm import member
+from f9_swarm.swarm.allocations import SETTING, Allocations, taken_out
+from f9_swarm.swarm.board import Board
+from f9_swarm.swarm.hub import route
+from f9_swarm.swarm.link import DaemonLink
+from f9_swarm.swarm.pool import Pool, PoolExecutor
+from f9_swarm.swarm.powers import Actor
+
+
+@pytest.fixture
+def pool(config_file, tmp_path):
+    """Return a pool of the test models, with a runner of the user running the tests that reaches the GPU pcs and
+    pledges four agents on Claude.
+    """
+    config = load_config(config_file())
+    board = Board(tmp_path / "board.db", 100, 1500)
+    board.set_pledge(ME, {"claude": 4}, 0.0)
+    found = Pool(config.models, board)
+    found.hello(ME, "pc", {}, None)
+    yield found
+    board.close()
+
+
+def run(pool, forum, owner, key, model="m"):
+    """Start process `key` of subforum `forum` of `owner` on `model`, as the crew does once the pool admits it."""
+    pool.start(forum, owner, key, "f9_swarm.swarm.member", [], {}, pool.board.path, model, False)
+
+
+def test_the_allocations_load_tolerantly_and_say_what_holds_for_whom():
+    rules = Allocations(
+        weights={"user:bob": 2.0}, caps={"forum:x|m": 1, "user:bob|*": 3}, reserves={"forum:y|m": 2},
+        no_gpu=["z"], out={"a": ["m"], "b": ["*"]},
+    )  # fmt: skip
+    assert Allocations.load(rules.dump()) == rules and Allocations.load("") == Allocations()
+    assert Allocations.load("not json") == Allocations() and Allocations.load("[1]") == Allocations()
+    assert rules.weight("user", "bob") == 2.0 and rules.weight("forum", "x") == 1.0
+    assert rules.caps_on("x", "bob", "m") == [("forum:x", "m", 1), ("user:bob", "*", 3)]
+    assert rules.caps_on("x", "carol", "small") == [] and rules.reserves_on("m") == [("forum:y", 2)]
+    assert rules.taken_out("a", "m") and not rules.taken_out("a", "small") and rules.taken_out("b", "small")
+    assert taken_out({"b": ["*"]}, "b", "m") and not taken_out({}, "b", "m")
+
+
+def test_a_subforum_kept_off_the_gpus_or_at_its_cap_waits_without_holding_up_the_others(pool):
+    pool.allocate(Allocations(no_gpu=["x"], caps={"forum:y|m": 1, "user:bob|*": 1}))
+    assert not pool.admits("x", ME, "m", 4) and pool.admits("x", ME, "claude", None)  # Claude and CERN alone
+    assert pool.admits("y", ME, "m", 4)
+    run(pool, "y", ME, "t1")
+    assert not pool.admits("y", ME, "m", 4) and pool.admits("y", ME, "small", 4)  # its cap is on m alone
+    assert ("y", "m") not in pool.demand  # nobody waits for it: it waits for its cap
+    assert pool.admits("w", "bob", "small", 4)
+    run(pool, "w", "bob", "t2", "small")
+    assert not pool.admits("v", "bob", "claude", None)  # bob's cap holds on every model, in all his subforums
+    assert Allocations.load(pool.board.swarm_setting(SETTING)) == pool.allocations  # kept on the board
+    assert Pool(pool.models, pool.board).allocations == pool.allocations  # and read again after a restart
+
+
+def test_a_reserve_keeps_free_slots_for_its_holder_while_it_wants_them(pool):
+    pool.allocate(Allocations(reserves={"forum:y|m": 3}))
+    assert pool.admits("x", "bob", "m", 4)  # y wants none of m yet: its reserve keeps nothing
+    run(pool, "y", ME, "t1")
+    run(pool, "y", ME, "t2")  # y holds two of its three
+    assert pool.admits("x", "bob", "m", 4)  # two slots free, one kept for y
+    run(pool, "x", "bob", "t3")
+    assert not pool.admits("x", "bob", "m", 4)  # the last one is kept for y, though bob holds less
+    assert pool.admits("y", ME, "m", 4)  # y, below its reserve, goes first, though bob waits with less
+    run(pool, "y", ME, "t4")
+    pool.processes["x/t3"].code = 0
+    assert pool.admits("x", "bob", "m", 4)  # y holds its reserve: the free slot is anyone's
+
+
+def test_a_weight_gives_a_user_or_a_subforum_more_of_a_model_when_others_wait(pool):
+    run(pool, "x", "alice", "t1")
+    run(pool, "x", "alice", "t2")
+    run(pool, "y", "bob", "t3")
+    pool.demand[("y", "m")] = (time.time(), "bob")  # bob waits, with one
+    assert not pool.admits("x", "alice", "m", 8)  # alice holds two: bob's turn first
+    pool.allocate(Allocations(weights={"user:alice": 2.0}))
+    assert pool.admits("x", "alice", "m", 8)  # for her weight, two count as one
+    run(pool, "x", "alice", "t4")
+    run(pool, "z", "alice", "t5")  # a second subforum of hers
+    pool.demand[("z", "m")] = (time.time(), "alice")
+    pool.allocate(Allocations(weights={"user:alice": 4.0, "forum:x": 3.0}))
+    assert pool.admits("x", "alice", "m", 8)  # x holds three, z one: for its weight x goes on
+
+
+def test_a_pc_taken_out_of_a_model_takes_no_new_agent_of_it(pool, config_file, tmp_path, monkeypatch):
+    assert pool.supply()["m"]["hosts"] == ["a", "b"]
+    pool.allocate(Allocations(out={"a": ["m"]}))
+    assert pool.supply()["m"]["hosts"] == ["b"] and pool.supply()["small"]["hosts"] == ["b"]
+    assert PoolExecutor(pool, "x", ME, pool.board).taken_out() == {"a": ["m"]}
+    config = load_config(config_file())
+    chosen = []
+    monkeypatch.setattr(member, "choose_server", lambda hosts, model, *args: chosen.append([h.name for h in hosts]))
+    monkeypatch.setattr(member, "ModelClient", lambda *args: "client")
+    store = RunStore(tmp_path / "runs")
+    member.connect(config, "m", None, Run.new("x", "none", tmp_path, ""), store, out={"a": ["m"]})
+    member.connect(config, "small", None, Run.new("x", "none", tmp_path, ""), store, out={"a": ["m"]})
+    member.connect(config, "m", None, Run.new("x", "none", tmp_path, ""), store, out={"b": ["*"]})
+    assert chosen == [["b"], ["a", "b"], ["a"]]  # out of m alone, or of every model; which serve small, it picks
+    client = SimpleNamespace(get=lambda path: {"out": {"a": ["m"]}})
+    assert member.taken(client) == {"a": ["m"]}
+
+
+def test_the_crew_counts_no_slot_on_a_pc_taken_out_of_a_model(config_file, tmp_path, monkeypatch):
+    from test_crew import ROLES, make_swarm
+
+    hub = make_swarm(config_file, tmp_path, monkeypatch, ROLES, {})
+    m = hub.config.models["m"]
+    assert hub.crew.capacity(m) == 2  # one slot on each of a and b, before a probe
+    monkeypatch.setattr(hub.crew.executor, "taken_out", lambda: {"a": ["m"]})
+    assert hub.crew.capacity(m) == 1 and hub.crew.free_gpus([m]) == {"b": ["m"]}
+    hub.crew.hosts_report = [
+        {"name": name, "error": None, "servers": [{"name": "m", "healthy": True, "capacity": 4, "usable": True}]}
+        for name in ("a", "b")
+    ]  # fmt: skip
+    assert hub.crew.capacity(m) == 4 and hub.crew.slots_up(m) == 4  # b alone
+    hub.board.close()
+
+
+def test_a_master_allocates_with_a_reason_and_everyone_reads_the_allocations(master, capsys):  # noqa: F811  the fixture
+    daemon, forum = master.daemon, master.forum
+    path = "/api/master/allocations"
+    weighed = call(master, master.mine, f"{path}/weight", {"who": "user:bob", "weight": 2, "reason": "a deadline"})
+    assert weighed.status_code == 200 and weighed.json()["weights"] == {"user:bob": 2.0}
+    capped = call(
+        master, master.mine, f"{path}/cap", {"who": f"forum:{forum}", "model": "m", "agents": 1, "reason": "x"}
+    )
+    assert capped.json()["caps"] == {f"forum:{forum}|m": 1}
+    assert logged(daemon.board.scope(forum)) == [
+        f"The swarm's master {ME} capped forum:{forum} at 1 agent(s) at once on m: x"
+    ]  # the subforum concerned hears of it
+    call(
+        master, master.mine, f"{path}/reserve", {"who": f"forum:{forum}", "model": "small", "agents": 2, "reason": "x"}
+    )
+    call(master, master.mine, f"{path}/gpu", {"forum": forum, "allowed": False, "reason": "it runs on Claude"})
+    taken = call(
+        master, master.mine, f"{path}/pc", {"pc": "a", "model": "m", "out": True, "reason": "a's owner trains"}
+    )
+    rules = taken.json()
+    assert (
+        rules["reserves"] == {f"forum:{forum}|small": 2} and rules["no_gpu"] == [forum] and rules["out"] == {"a": ["m"]}
+    )
+    assert daemon.pool.allocations == Allocations.load(json.dumps(rules))
+    agent = Actor("worker-1", "member")  # the agents of every subforum read the pcs taken out, and start on none
+    assert route(daemon.hubs[forum], agent, "GET", "/api/allocations", {}, {}) == {"out": {"a": ["m"]}}
+    assert call(master, master.bob, "/api/front").json()["allocations"] == rules  # every user reads them
+    assert call(master, master.mine, "/api/master").json()["allocations"] == rules
+    for wrong, why in (
+        (("weight", {"who": "user:carol", "weight": 2}), "Name a user of the swarm"),
+        (("weight", {"who": "user:bob", "weight": 0}), "more than 0"),
+        (("cap", {"who": "user:bob", "model": "nope", "agents": 1}), "nope is no model of the swarm"),
+        (("reserve", {"who": "user:bob", "model": "claude", "agents": 1}), "a model of the GPU pcs"),
+        (("cap", {"who": "user:bob", "model": "m", "agents": 101}), "0 to 100 agents"),
+        (("pc", {"pc": "a", "model": "small", "out": True}), "a serves no small"),
+    ):  # fmt: skip
+        refused = call(master, master.mine, f"{path}/{wrong[0]}", {**wrong[1], "reason": "x"})
+        assert refused.status_code == 400 and why in refused.json()["error"], refused.text
+    assert call(master, master.mine, f"{path}/pc", {"pc": "nope", "reason": "x"}).status_code == 404
+    assert (
+        call(master, master.bob, f"{path}/weight", {"who": "user:bob", "weight": 9, "reason": "me"}).status_code == 403
+    )
+    call(master, master.mine, f"{path}/cap", {"who": f"forum:{forum}", "model": "m", "agents": None, "reason": "lift"})
+    call(master, master.mine, f"{path}/weight", {"who": "user:bob", "weight": 1, "reason": "over"})
+    call(
+        master, master.mine, f"{path}/reserve", {"who": f"forum:{forum}", "model": "small", "agents": 0, "reason": "x"}
+    )
+    call(master, master.mine, f"{path}/gpu", {"forum": forum, "allowed": True, "reason": "x"})
+    back = call(master, master.mine, f"{path}/pc", {"pc": "a", "model": "m", "out": False, "reason": "done"}).json()
+    assert back == Allocations().as_dict()  # all lifted
+    link = DaemonLink(master.config.daemon, [], master.config.state_dir, base=master.url)
+    args = argparse.Namespace(master_command="alloc", alloc_command="pc", pc="b", model="*", state="out", reason="cold")
+    assert master_commands._act(args, link, master.mine) == 0
+    assert capsys.readouterr().out == "The allocations now:\n  pc b: out of every model\n"
+    assert httpx.get(f"{master.url}/api/master", params={"token": master.mine}).json()["allocations"]["out"] == {
+        "b": ["*"]
+    }

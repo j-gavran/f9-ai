@@ -16,6 +16,7 @@ from f9_swarm.agents.claude import EFFORTS, ClaudeModel
 from f9_swarm.cern.gateway import CernModel, ready
 from f9_swarm.compute.hosts import LOCAL_EFFORTS, LocalModel
 from f9_swarm.config import Config, check_effort
+from f9_swarm.swarm.allocations import taken_out
 from f9_swarm.swarm.board import Board, BoardError, mentioned
 from f9_swarm.swarm.checks import endorsed as endorsed_post
 from f9_swarm.swarm.checks import facts, hold
@@ -507,17 +508,20 @@ class Crew:
         return self.role_of_kind(task["kind"])
 
     def capacity(self, model: LocalModel) -> int:
-        """Return how many requests the servers of `model` can take at once, from the last probe."""
+        """Return how many requests the servers of `model` can take at once, from the last probe; not on the pcs the
+        swarm's masters took out of it.
+        """
         per_server = slots(model.args)
+        out = self.executor.taken_out()
         total = 0
         if not self.hosts_report:  # not probed yet: trust the config
             for host_name in model.hosts:
-                if host_name not in self.settings.skip_hosts:
+                if host_name not in self.settings.skip_hosts and not taken_out(out, host_name, model.name):
                     total += per_server
             return total
         for host in self.hosts_report:
             for server in host["servers"]:
-                if server["name"] != model.name or host["error"]:
+                if server["name"] != model.name or host["error"] or taken_out(out, host["name"], model.name):
                     continue
                 if server["healthy"]:
                     total += server["capacity"]
@@ -526,12 +530,16 @@ class Crew:
         return total
 
     def slots_up(self, model: LocalModel) -> int:
-        """Return the slots of the servers of `model` that run now, from the last probe; none before it."""
+        """Return the slots of the servers of `model` that run now, from the last probe; none before it, nor on a pc
+        the swarm's masters took out of it.
+        """
+        out = self.executor.taken_out()
         total = 0
         for host in self.hosts_report:
             for server in host["servers"]:
                 if server["name"] == model.name and server["healthy"] and not host["error"]:
-                    total += server["capacity"]
+                    if not taken_out(out, host["name"], model.name):
+                        total += server["capacity"]
         return total
 
     def free_gpus(self, models: list[LocalModel]) -> dict[str, list[str]]:
@@ -540,10 +548,11 @@ class Crew:
         each model.
         """
         found: dict[str, list[str]] = {}
+        out = self.executor.taken_out()  # the pcs the swarm's masters took out of models
         if not self.hosts_report:
             for model in models:
                 for name in model.hosts:
-                    if name not in self.settings.skip_hosts:
+                    if name not in self.settings.skip_hosts and not taken_out(out, name, model.name):
                         found.setdefault(name, []).append(model.name)
             return found
         names = {model.name for model in models}
@@ -552,7 +561,8 @@ class Crew:
                 continue
             for server in host["servers"]:
                 if server["name"] in names and server["usable"] and not server["healthy"]:
-                    found.setdefault(host["name"], []).append(server["name"])
+                    if not taken_out(out, host["name"], server["name"]):
+                        found.setdefault(host["name"], []).append(server["name"])
         return found
 
     def running(self, model: str) -> int:

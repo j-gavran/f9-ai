@@ -62,6 +62,12 @@ class Executor:
         """
         return None
 
+    def taken_out(self) -> dict[str, list[str]]:
+        """Return the pcs the swarm's masters took out of models, each with those models: none on a swarm of your
+        own.
+        """
+        return {}
+
     def start(
         self,
         key: str,

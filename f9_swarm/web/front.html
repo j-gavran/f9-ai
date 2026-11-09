@@ -209,7 +209,23 @@ function viewPledges() {
     <div class="card"><h3>Pledges and runners</h3>
     <table><tr><th>User</th><th>Pledge</th><th>Day</th><th>Runner</th><th>CERN VPN</th></tr>${rows || '<tr><td colspan="5" class="meta">Nobody pledges yet.</td></tr>'}</table>
     <div class="meta" style="margin-top:6px">A runner gives its user's pledge while it runs: <span class="mono">f9-swarm login</span> starts yours. <a href="#/pledge">Your pledge</a>.
-      The CERN models of a pledge last as long as its user's eduVPN session to CERN, 12 hours from their sign-in, which <span class="mono">f9-swarm cern vpn login</span> renews.</div></div>`;
+      The CERN models of a pledge last as long as its user's eduVPN session to CERN, 12 hours from their sign-in, which <span class="mono">f9-swarm cern vpn login</span> renews.</div></div>
+    <div class="card"><h3>What the swarm's masters allocate</h3>${allocationLines(front.allocations).map((line) => `<div class="side-link"><span>${line}</span></div>`).join("")
+      || '<div class="meta">Nothing: the users share each model equally, and then the subforums of each user.</div>'}</div>`;
+}
+
+// The masters' allocations, a line each, for everyone to read.
+function allocationLines(rules) {
+  if (!rules) return [];
+  const model = (name) => (name === "*" ? "every model" : esc(name));
+  const who = (key) => esc(key.replace(/^user:/, "user ").replace(/^forum:/, "subforum "));
+  return [
+    ...Object.entries(rules.weights).map(([key, weight]) => `${who(key)} weighs ${weight} in the fair share of each model`),
+    ...Object.entries(rules.caps).map(([key, agents]) => { const [whom, name] = key.split("|"); return `${who(whom)}: at most ${agents} agent(s) at once on ${model(name)}`; }),
+    ...Object.entries(rules.reserves).map(([key, agents]) => { const [whom, name] = key.split("|"); return `${who(whom)}: ${agents} slot(s) of ${model(name)} kept for it, while it wants them`; }),
+    ...rules.no_gpu.map((forum) => `subforum ${esc(forum)}: off the GPU pcs, on Claude and CERN models`),
+    ...Object.entries(rules.out).flatMap(([pc, models]) => models.map((name) => `pc ${esc(pc)}: out of ${model(name)}`)),
+  ];
 }
 
 // Your pledge: agents at once on each model of your Claude account and of your CERN models, and the cap of a day.
@@ -484,6 +500,19 @@ async function viewMaster() {
       <td>${esc(user.runner || "")}</td><td>${usd(user.usd)}</td><td>${user.blocked ? `blocked by ${esc(user.blocked)}` : ""}</td><td class="acts">${acts}</td></tr>`;
   }).join("");
   const log = data.log.map((event) => `<div class="event"><span class="meta">${ago(event.created)}</span> ${esc(event.reason)}</div>`).join("");
+  const rules = data.allocations;
+  const lines = allocationLines(rules);
+  const removes = [
+    ...Object.keys(rules.weights).map((who) => act("Remove", "allocations/weight", {who, weight: 1})),
+    ...Object.keys(rules.caps).map((key) => act("Remove", "allocations/cap", {who: key.split("|")[0], model: key.split("|")[1], agents: null})),
+    ...Object.keys(rules.reserves).map((key) => act("Remove", "allocations/reserve", {who: key.split("|")[0], model: key.split("|")[1], agents: 0})),
+    ...rules.no_gpu.map((forum) => act("Remove", "allocations/gpu", {forum, allowed: true})),
+    ...Object.entries(rules.out).flatMap(([pc, models]) => models.map((model) => act("Put back", "allocations/pc", {pc, model, out: false}))),
+  ];
+  const allocations = lines.map((line, index) => `<tr><td>${line}</td><td class="acts">${removes[index]}</td></tr>`).join("");
+  const adds = [act("+ Weight", "allocations/weight", {ask: ["who", "weight"]}), act("+ Cap", "allocations/cap", {ask: ["who", "model", "agents"]}),
+    act("+ Reserve", "allocations/reserve", {ask: ["who", "model", "agents"]}), act("+ Keep off the GPU pcs", "allocations/gpu", {ask: ["forum"], allowed: false}),
+    act("+ Take a pc out", "allocations/pc", {ask: ["pc", "model"], out: true})].join("");
   const none = (what) => `<div class="meta">${what}</div>`;
   return `<div class="card goal"><div class="label">Master</div><h2>The whole swarm, for its masters</h2>
       <div class="meta">Every subforum, process, server, runner and user. Each action asks why: the masters' log keeps it, and the subforum concerned hears of it on its log.</div></div>
@@ -496,6 +525,9 @@ async function viewMaster() {
       <div class="meta" style="margin-top:6px">A drained runner takes no new work, and what it runs finishes; a disconnected one stops, until its user starts it again.</div></div>
     <div class="card"><h3>Users</h3><table><tr><th>User</th><th>Since</th><th>Subforums</th><th>Pledge</th><th>Runner on</th><th>Paid</th><th>Blocked</th><th></th></tr>${users}</table>
       <div class="meta" style="margin-top:6px">Sign out gives a user a new token: their links and sign-in work again once they sign in. A blocked user can do nothing, and their runner stops.</div></div>
+    <div class="card"><h3>Allocations</h3>${allocations ? `<table>${allocations}</table>` : none("None: the users share each model equally, and then the subforums of each user.")}
+      <div class="acts" style="margin-top:8px">${adds}</div>
+      <div class="meta" style="margin-top:6px">A weight of 2 gets twice the share of a model when several want it; a cap is the most agents at once; a reserve keeps slots of a GPU model while its holder wants them. A pc taken out of a model takes no new agent of it, and its server stops once idle.</div></div>
     <div class="card"><h3>What the masters did</h3>${log || none("Nothing yet.")}</div>`;
 }
 
@@ -511,6 +543,15 @@ document.addEventListener("click", async (event) => {
     if (typed === null) return;
     data.confirm = typed.trim();
   }
+  const ASK = {who: "Who: user:NAME or forum:NAME", weight: "Its weight: 2 for twice the share of a model, 0.5 for half",
+    model: "The model, by its name in the config, or * for every model", agents: "How many agents at once",
+    forum: "The subforum", pc: "The pc, by its name in the config"};
+  for (const field of extra.ask || []) {
+    const answer = prompt(ASK[field] || field, "");
+    if (answer === null || !answer.trim()) return;
+    data[field] = ["weight", "agents"].includes(field) ? Number(answer) : answer.trim();
+  }
+  delete data.ask;
   if (extra.admin) {
     delete data.admin;
     const models = prompt("The models of its Admin, the routine one first, separated by commas: any model agents run on, such as claude-haiku-5.5, cern-glm-5.3-flash or qwen3.8-27b.", "");

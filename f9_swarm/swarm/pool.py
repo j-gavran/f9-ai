@@ -21,6 +21,7 @@ from typing import Any
 
 from f9_swarm.compute.hosts import GpuInfo, GpuProcess, Host, HostState, LocalModel, ServerState, SlotState
 from f9_swarm.log import logger
+from f9_swarm.swarm.allocations import ALL, SETTING, Allocations, who_of
 from f9_swarm.swarm.board import Board
 from f9_swarm.swarm.executor import Executor
 from f9_swarm.swarm.roles import slots
@@ -154,6 +155,14 @@ class Pool:
         self.demand: dict[tuple[str, str], tuple[float, str]] = {}  # (forum, model): when it was last refused, whose
         self.probe: tuple[float, list[dict[str, Any]], list[str]] = (0.0, [], [])  # when, states, host names
         self._spent: dict[str, tuple[float, float]] = {}  # user: (when, dollars today)
+        self.allocations = Allocations.load(board.swarm_setting(SETTING))  # what the masters allocate
+
+    def allocate(self, allocations: Allocations) -> None:
+        """Keep what the masters allocate, on the board too: it holds from the next process on."""
+        with self._changed:
+            self.allocations = allocations
+            self._changed.notify_all()
+        self.board.set_swarm_setting(SETTING, allocations.dump())
 
     # The runners.
 
@@ -204,9 +213,10 @@ class Pool:
                 if isinstance(model, LocalModel):
                     if model.kind == "chat":
                         online = any(not runner.ready.get(LOCAL) for runner in runners)
+                        hosts = [pc for pc in model.hosts if not self.allocations.taken_out(pc, name)]  # by masters
                         found[name] = {
-                            "backend": model.backend, "agents": slots(model.args) * len(model.hosts),
-                            "hosts": list(model.hosts), "users": [GPU_OWNER], "online": online,
+                            "backend": model.backend, "agents": slots(model.args) * len(hosts),
+                            "hosts": hosts, "users": [GPU_OWNER], "online": online,
                         }  # fmt: skip
                     continue
                 users = sorted(user for user, pledge in pledges.items() if pledge["models"].get(name))
@@ -447,35 +457,77 @@ class Pool:
     def admits(self, forum: str, owner: str, model: str, slots: int | None, owner_only: bool = False) -> bool:
         """Return whether subforum `forum`, of `owner`, may start a process on `model` now: a runner takes it, the
         servers of a local model have one of their `slots` free, and no other user waits for the model while they
-        hold fewer of it than `owner` does, in all their subforums; nor another subforum of `owner` while it holds
-        fewer than `forum`. A refusal counts as the subforum waiting for the model.
+        hold less of it than `owner` does, in all their subforums, for their weights; nor another subforum of
+        `owner` while it holds less than `forum`. The masters' allocations hold first: a subforum kept off the GPU
+        pcs, or at a cap, may not; the free slots of a local model are kept for those below their reserve that want
+        it, and one below its reserve goes first. A refusal for room counts as the subforum waiting for the model.
         """
         with self._lock:
             found = self.models.get(model)
             if found is None:
                 return False
+            rules, local = self.allocations, isinstance(found, LocalModel)
+            if local and forum in rules.no_gpu:
+                return False  # a master keeps it off the GPU pcs: it waits for nothing there
+            for who, capped, agents in rules.caps_on(forum, owner, model):
+                if self._held(who, capped) >= agents:
+                    return False  # at a master's cap: it waits, and the others need not wait for it
             takes = sum(
                 self._takes(runner, model) for runner in self.runners.values() if not owner_only or runner.user == owner
             )
             room = takes > 0
-            if isinstance(found, LocalModel):
-                room = room and self._running(model) < (slots or 0)
-            if room:
-                mine, here, now = self._share(model, owner=owner), self._share(model, forum=forum), time.time()
+            now = time.time()
+            short = False  # below a reserve of its own: it goes first
+            if local:
+                free = (slots or 0) - self._running(model)
+                kept = 0  # the free slots kept for the reserves of others who want them
+                for who, agents in rules.reserves_on(model):
+                    held = self._held(who, model)
+                    if who in (who_of("forum", forum), who_of("user", owner)):
+                        short = short or held < agents
+                    elif held < agents and self._wants(who, model, now):
+                        kept += agents - held
+                room = room and free > (0 if short else kept)
+            if room and not short:
+                mine = self._share(model, owner=owner) / rules.weight("user", owner)
+                here = self._share(model, forum=forum) / rules.weight("forum", forum)
                 for (other, wanted), (when, theirs) in self.demand.items():
                     if wanted != model or other == forum or now - when >= DEMAND_SECONDS:
                         continue
-                    if theirs != owner and self._share(model, owner=theirs) < mine:
-                        room = False  # another user waits with fewer: their turn first
+                    if theirs != owner and self._share(model, owner=theirs) / rules.weight("user", theirs) < mine:
+                        room = False  # another user waits with less, for their weight: their turn first
                         break
-                    if theirs == owner and self._share(model, forum=other) < here:
-                        room = False  # a subforum of the same user waits with fewer: its turn first
+                    if theirs == owner and self._share(model, forum=other) / rules.weight("forum", other) < here:
+                        room = False  # a subforum of the same user waits with less, for its weight: its turn first
                         break
             if room:
                 self.demand.pop((forum, model), None)
             else:
-                self.demand[(forum, model)] = (time.time(), owner)
+                self.demand[(forum, model)] = (now, owner)
             return room
+
+    def _held(self, who: str, model: str) -> int:
+        """Return how many processes user or subforum `who` runs on `model`, or on every model for ALL, under the
+        lock; none on an owner's own account, such as the Admin's wake.
+        """
+        count = 0
+        for process in self.processes.values():
+            if process.code is not None or process.own or model not in (process.model, ALL):
+                continue
+            if who in (who_of("forum", process.forum), who_of("user", process.owner)):
+                count += 1
+        return count
+
+    def _wants(self, who: str, model: str, now: float) -> bool:
+        """Return whether user or subforum `who` waited for `model` lately, or holds some of it, under the lock."""
+        for (forum, wanted), (when, owner) in self.demand.items():
+            if (
+                wanted == model
+                and now - when < DEMAND_SECONDS
+                and who in (who_of("forum", forum), who_of("user", owner))
+            ):
+                return True
+        return self._held(who, model) > 0
 
     def start(
         self, forum: str, owner: str, key: str, module: str, args: list[str], env: dict[str, str], log: Path,
@@ -698,6 +750,9 @@ class PoolExecutor(Executor):
 
     def supply(self) -> dict[str, dict[str, Any]] | None:
         return self.pool.supply()
+
+    def taken_out(self) -> dict[str, list[str]]:
+        return self.pool.allocations.out
 
     def embed(self, texts: list[str], query: bool = False) -> list[bytes] | None:
         return self.pool.embed(texts, query)

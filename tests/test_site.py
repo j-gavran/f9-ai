@@ -138,6 +138,20 @@ def test_the_crew_editor_offers_every_model_for_the_admin_and_saves_no_crew_with
     assert save.index("if (!state.admin.models.length) {") < save.index("await config.onSave(value());")
 
 
+def test_the_allocations_show_to_everyone_and_the_masters_change_them_with_a_reason():
+    front = FRONT.read_text()
+    assert "<h3>What the swarm's masters allocate</h3>${allocationLines(front.allocations)" in front  # on Pledges
+    master = front[front.index("async function viewMaster()") : front.index("// A master's action on the Master page")]
+    assert (
+        "allocationLines(rules)" in master
+        and 'act("+ Take a pc out", "allocations/pc", {ask: ["pc", "model"], out: true})' in master
+    )
+    assert (
+        'act("Remove", "allocations/cap", {who: key.split("|")[0], model: key.split("|")[1], agents: null})' in master
+    )
+    assert "for (const field of extra.ask || []) {" in front  # each asks what it needs, then why
+
+
 def test_the_board_has_a_page_of_its_areas():
     page = SITE.read_text()
     assert '<a href="#/forums">Areas</a>' in page and "forums: viewForums" in page

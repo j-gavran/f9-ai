@@ -25,6 +25,7 @@ from f9_swarm.cern.gateway import CernClient, CernModel, GatewayError
 from f9_swarm.compute.hosts import Aborted, LocalModel, choose_server
 from f9_swarm.config import Config, load_config
 from f9_swarm.log import logger, setup_logging
+from f9_swarm.swarm.allocations import taken_out
 from f9_swarm.swarm.board import LONG
 from f9_swarm.swarm.branches import ahead, base_of, branch_of, commit, drop, integration_tree, merge, tree_of, worktree
 from f9_swarm.swarm.branches import checkout as checkout_branch
@@ -301,9 +302,11 @@ def connect(
     run: Run,
     store: RunStore,
     abort: Callable[[], bool] | None = None,
+    out: dict[str, list[str]] | None = None,
 ) -> ChatModel:
     """Return a chat client of `model_name` at `effort`: of the CERN AI Gateway, or of a server chosen and started
-    for `run`; `abort` says while a server loads whether the run still needs it.
+    for `run`, not on the pcs `out` that the swarm's masters took out of models; `abort` says while a server loads
+    whether the run still needs it.
     """
     model = config.model(model_name)
     if isinstance(model, CernModel):
@@ -314,11 +317,19 @@ def connect(
         raise RuntimeError(f"{model_name} runs as a Claude Code session, which has no chat client.")
     hosts = []
     for host in config.make_hosts():
-        if host.name not in config.swarm.skip_hosts:
+        if host.name not in config.swarm.skip_hosts and not taken_out(out or {}, host.name, model.name):
             hosts.append(host)
     server = choose_server(hosts, model, run, store, abort)
     agent = config.agent
     return ModelClient(server, agent.max_tokens, effort, agent.request_timeout)
+
+
+def taken(client: HubClient) -> dict[str, list[str]]:
+    """Return the pcs the swarm's masters took out of models, each with those models; none from a hub before them."""
+    try:
+        return dict(client.get("/api/allocations").get("out") or {})
+    except HubError:
+        return {}
 
 
 def claude_session(
@@ -440,7 +451,7 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
             return bool(client.get(f"/api/tasks/{task_id}")["status"] != "working")
 
         try:
-            chat = connect(config, model_name, effort, run, store, cancelled)
+            chat = connect(config, model_name, effort, run, store, cancelled, taken(client))
             final = Agent(run, chat, tools, store, settings, before_turn=beat).execute()
         except Aborted as e:  # nothing to report: it goes on to the cleanup below
             logger.info(f"Task #{task_id} ended before its first turn: {e}")

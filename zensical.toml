@@ -70,6 +70,7 @@ nav = [
       { Board = "api/swarm/board.md" },
       { Knowledge = "api/swarm/knowledge.md" },
       { Master = "api/swarm/master.md" },
+      { Allocations = "api/swarm/allocations.md" },
       { Crew = "api/swarm/crew.md" },
       { Admin = "api/swarm/admin.md" },
       { Executor = "api/swarm/executor.md" },
