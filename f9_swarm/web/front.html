@@ -71,6 +71,10 @@ a.kb-button { display: inline-block; text-decoration: none; }
 .kb-pick-item { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 6px; cursor: pointer; font-size: 13px; }
 .kb-pick-item .meta { margin-left: auto; }
 .kb-pick-item.on, .kb-pick-item:hover { background: var(--accent-soft); }
+.kb-chip { display: inline-flex; align-items: center; gap: 2px; }
+.kb-chip button { all: unset; cursor: pointer; padding: 0 3px; color: var(--muted); font-weight: 700; }
+.kb-chip button:hover { color: var(--bad); }
+.kb-legend .kb-pick .kb-button { padding: 1px 8px; }
 .kb-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .kb-hit { padding: 8px 0; border-top: 1px solid var(--line); cursor: pointer; }
 .kb-hit:first-child { border-top: 0; }
@@ -704,6 +708,8 @@ const KB_PAGE = 50;  // documents on a page of the list
 const KB_ALL_TITLES = 60;  // a graph of this many nodes at most shows every title, where they fit best
 const KB_MANY_CITES = 3000;  // more citations than this, and they start hidden: they show around the node in focus
 const KB_FEW_CITES = 150;  // as many on a part of the base: a topic's papers cite each other a lot
+const KB_COLORED = "f9-swarm-kb-colored";  // where this browser keeps the topics it colors on the graph of every document
+const KB_COLORED_FIRST = 5;  // the biggest topics colored there until it chooses
 const KB_PLACES = "f9-swarm-kb-places-2";  // where this browser keeps the layout, so that the next look starts settled
 const KB_MAP_TOPICS = 120;  // topics on the map of the topics, the most used: any other is a search away
 const KB_MAP_LINKS = 2;  // lines of a topic on that map at least, to those it shares the most documents with
@@ -725,7 +731,7 @@ const KB = {graph: null, nodes: [], docs: [], edges: [], pulling: [], members: n
   view: {x: 0, y: 0, k: 1}, alpha: 1, hover: null, selected: "", lit: null, hits: null, shown: {...KB_SHOWN}, frame: 0,
   drawing: 0, canvas: null, order: [], topics: [], list: {sort: "year", order: "", page: 1, topic: ""},
   scope: {kind: "all", topic: "", query: "", id: "", open: "", trail: ["all"]}, places: new Map(), index: new Map(),
-  fetched: 0, map: false, pull: KB_PULL};
+  fetched: 0, map: false, pull: KB_PULL, colored: [], titles: true, fade: false};
 
 async function kbApi(path, params = {}, data) {
   const options = data === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(data)};
@@ -781,6 +787,10 @@ async function viewKnowledge(parts) {
   // The colors: of the biggest topics on the map and on the whole graph; on a part, of the topics it marks, so that
   // its documents show its parts. The map's topics without one take theirs, so the part is laid out after.
   KB.colors = new Map(topics.slice(0, KB_TOPIC_COLORS.length).map((item, index) => [item.topic, KB_TOPIC_COLORS[index]]));
+  if (scope.kind === "all") {  // the topics this browser chose, the five biggest at first
+    KB.colored = kbColored();
+    KB.colors = new Map(KB.colored.flatMap((topic, index) => (topic ? [[topic, KB_TOPIC_COLORS[index]]] : [])));
+  }
   KB.part = kbScopeGraph(scope);
   if (scope.kind !== "topics" && scope.kind !== "all") {
     const marks = KB.part.nodes.filter((node) => node.kind === "topic").map((node) => node.title);
@@ -792,8 +802,12 @@ async function viewKnowledge(parts) {
   const docs = graph.nodes.filter((node) => node.kind !== "topic");
   const summarized = docs.filter((node) => node.summarized).length;
   const links = graph.edges.filter((edge) => edge[2] !== "topic").length;
-  const legend = [...KB.colors].map(([topic, color]) => `<a href="${kbHashOf([`topic:${topic}`])}" title="Its documents"><span class="kb-swatch" style="background:${color}"></span>${esc(topic)}</a>`).join("")
-    + `<span><span class="kb-swatch" style="background:${kbColor("topic")}"></span>other topics</span>`;
+  const legend = scope.kind === "all"
+    ? "<span>Colored:</span>" + KB.colored.filter(Boolean).map((topic) => `<span class="kb-chip"><a href="${kbHashOf([`topic:${topic}`])}" title="Its documents"><span class="kb-swatch" style="background:${KB.colors.get(topic)}"></span>${esc(topic)}</a><button type="button" data-kb-uncolor="${esc(topic)}" title="Color it no more">&times;</button></span>`).join("")
+      + (KB.colors.size < KB_TOPIC_COLORS.length ? kbComboHtml("kb-color-pick", "+ Color a topic") : "")
+      + `<span><span class="kb-swatch" style="background:${kbColor("topic")}"></span>the others</span>`
+    : [...KB.colors].map(([topic, color]) => `<a href="${kbHashOf([`topic:${topic}`])}" title="Its documents"><span class="kb-swatch" style="background:${color}"></span>${esc(topic)}</a>`).join("")
+      + `<span><span class="kb-swatch" style="background:${kbColor("topic")}"></span>other topics</span>`;
   const map = scope.kind === "topics";
   const toggles = map
     ? `<span>The ${Math.min(KB_MAP_TOPICS, topics.length)} biggest of ${topics.length} topics, the others a search away in Pick a topic. A line joins two that share many documents, the thicker the more; a topic without a color of its own takes that of the big one it shares the most with.</span>`
@@ -808,9 +822,8 @@ async function viewKnowledge(parts) {
       <div class="kb-bar"><nav class="kb-crumbs" aria-label="Where you are">${kbCrumbs(scope)}</nav>
         <div class="kb-views"><a class="kb-button${map ? " on" : ""}" href="#/knowledge">Map of topics</a><a class="kb-button${scope.kind === "all" ? " on" : ""}" href="#/knowledge/all">Every document</a></div></div>
       <div class="kb-tools"><form class="kb-search" id="kb-search"><input type="search" id="kb-query" placeholder="${search}" value="${esc(scope.query)}" title="Press / to come here"><button class="button" type="submit">Search</button></form>
-        <div class="kb-pick" id="kb-pick"><button type="button" class="kb-button" id="kb-pick-open" aria-haspopup="listbox">${scope.topic ? `Topic: ${esc(scope.topic)}` : "Pick a topic"} &#9662;</button>
-          <div class="kb-pick-menu" id="kb-pick-menu" hidden><input type="search" id="kb-pick-query" placeholder="Find one of ${topics.length} topics" autocomplete="off"><div class="kb-pick-list" id="kb-pick-list" role="listbox"></div></div></div></div>
-      <div class="kb-legend">${legend}</div><div class="kb-kinds">${toggles}</div>
+        ${kbComboHtml("kb-pick", scope.topic ? `Topic: ${esc(scope.topic)}` : "Pick a topic")}</div>
+      <div class="kb-legend" id="kb-legend">${legend}</div><div class="kb-kinds">${toggles}</div>
       <div class="kb-stage" id="kb-stage"><div class="kb-graph" id="kb-graph"><canvas id="kb-canvas"></canvas><div class="kb-tip" id="kb-tip"></div>
         <div class="kb-controls"><button class="kb-button" id="kb-zoom-in" type="button" title="Zoom in">+</button><button class="kb-button" id="kb-zoom-out" type="button" title="Zoom out">&minus;</button><button class="kb-button" id="kb-fit" type="button" title="Fit the graph to its box">Fit</button><button class="kb-button" id="kb-reset" type="button" title="Start over: the map of the topics, nothing open, the lines as at first, everything laid out anew">Reset</button></div>
         <div class="kb-hint">${kbHint(scope)}</div></div>
@@ -893,7 +906,7 @@ function kbHint(scope) {
 // lines between them and, as marks of their parts, the topics most of them have but the one they all have.
 function kbScopeGraph(scope) {
   const graph = KB.graph;
-  if (scope.kind === "all") return graph;
+  if (scope.kind === "all") return kbEveryDocument();
   if (scope.kind === "topics") return kbTopicMap();
   const keep = new Set();
   if (scope.kind === "topic") {
@@ -916,6 +929,39 @@ function kbScopeGraph(scope) {
     nodes: [...keep].map((index) => graph.nodes[index]),
     edges: graph.edges.filter(([a, b]) => place.has(a) && place.has(b)).map(([a, b, kind, weight]) => [place.get(a), place.get(b), kind, weight]),
   };
+}
+
+// Every document, and of the topics those colored alone: the names of the others would cover the map.
+function kbEveryDocument() {
+  const graph = KB.graph;
+  const keep = [];
+  graph.nodes.forEach((node, index) => { if (node.kind !== "topic" || KB.colors.has(node.title)) keep.push(index); });
+  if (keep.length === graph.nodes.length) return graph;
+  const place = new Map(keep.map((index, at) => [index, at]));
+  return {
+    nodes: keep.map((index) => graph.nodes[index]),
+    edges: graph.edges.filter(([a, b]) => place.has(a) && place.has(b)).map(([a, b, kind, weight]) => [place.get(a), place.get(b), kind, weight]),
+  };
+}
+
+// The topics colored on the graph of every document, each in the place of its color, so that a topic keeps its color
+// when another goes: those this browser chose, of the topics there still are, or at first the KB_COLORED_FIRST biggest.
+function kbColored() {
+  let kept = null;
+  try { kept = JSON.parse(localStorage.getItem(KB_COLORED) || "null"); } catch (error) { kept = null; }
+  if (!Array.isArray(kept)) return KB.topics.slice(0, KB_COLORED_FIRST).map((item) => item.topic);
+  const names = new Set(KB.topics.map((item) => item.topic));
+  return kbRecolored(kept.slice(0, KB_TOPIC_COLORS.length).map((name) => (names.has(name) ? name : null)), "", false);
+}
+
+// Colored topics `slots`, with `topic` in the first free color, or taken out; as many as there are colors at most.
+function kbRecolored(slots, topic, on) {
+  const kept = slots.map((name) => (name === topic ? null : name));
+  const free = kept.indexOf(null);
+  if (on && free >= 0) kept[free] = topic;
+  else if (on && kept.length < KB_TOPIC_COLORS.length) kept.push(topic);
+  while (kept.length && kept[kept.length - 1] === null) kept.pop();
+  return kept;
 }
 
 // The map of the topics: the KB_MAP_TOPICS most used, each as big as its documents are many and joined to the
@@ -1019,6 +1065,8 @@ function kbMount() {
   const part = KB.part;
   KB.map = scope.kind === "topics";
   KB.pull = KB.map ? KB_PULL_MAP : whole ? KB_PULL : KB_PULL_PART;
+  KB.titles = !whole;  // every document: the names of the colored topics alone, its titles in its tooltips
+  KB.fade = whole;  // and the documents of no colored topic fainter
   const old = KB.places.get(kbHashOf(scope.trail)) || new Map();  // where each lay when this part showed before
   const kept = old.size ? {} : kbPlaces();  // or where this browser saw each settle on the whole map, a start for a part
   KB.nodes = part.nodes.map((node, index) => {
@@ -1068,7 +1116,12 @@ function kbMount() {
   on("kb-zoom-out", "click", () => kbZoom(1 / 1.5));
   on("kb-search", "submit", (event) => { event.preventDefault(); kbSearch(); });
   on("kb-add", "submit", (event) => { event.preventDefault(); kbAdd(); });
-  kbPicker();
+  kbCombo("kb-pick", kbPickMatches, (topic) => kbGo(kbHashOf([`topic:${topic}`])));
+  kbCombo("kb-color-pick", (text) => kbPickMatches(text).filter((item) => !KB.colored.includes(item.topic)), (topic) => kbColorTopic(topic, true));
+  on("kb-legend", "click", (event) => {
+    const button = event.target.closest("[data-kb-uncolor]");
+    if (button) kbColorTopic(button.dataset.kbUncolor, false);
+  });
   kbKeys();
   // The lines shown change what is drawn, never where the documents lie.
   for (const box of document.querySelectorAll("[data-edge]")) {
@@ -1132,22 +1185,24 @@ function kbZoom(factor) {
   kbRequestDraw();
 }
 
-// The topic box: every topic of the base, found by the words of its name as you type, the most used first; the
-// arrows move in the list, Enter or a click goes to the topic's documents, Escape closes it.
-function kbPicker() {
-  const open = document.getElementById("kb-pick-open"), menu = document.getElementById("kb-pick-menu");
-  const input = document.getElementById("kb-pick-query"), list = document.getElementById("kb-pick-list");
-  let items = [], at = 0;
+// A topic box: a button that opens a list of topics, `items` of the words typed, which the arrows move in and Enter or
+// a click picks, for `pick`; Escape closes it, as a click elsewhere does.
+function kbCombo(id, items, pick) {
+  const root = document.getElementById(id);
+  if (!root) return;
+  const open = root.querySelector("[data-combo-open]"), menu = root.querySelector(".kb-pick-menu");
+  const input = menu.querySelector("input"), list = menu.querySelector(".kb-pick-list");
+  let found = [], at = 0;
   const draw = () => {
-    items = kbPickMatches(input.value).slice(0, 200);
-    at = Math.max(0, Math.min(at, items.length - 1));
-    list.innerHTML = items.map((item, index) => `<div class="kb-pick-item${index === at ? " on" : ""}" role="option" data-topic="${esc(item.topic)}">
+    found = items(input.value).slice(0, 200);
+    at = Math.max(0, Math.min(at, found.length - 1));
+    list.innerHTML = found.map((item, index) => `<div class="kb-pick-item${index === at ? " on" : ""}" role="option" data-topic="${esc(item.topic)}">
       <span class="kb-swatch" style="background:${KB.colors.get(item.topic) || kbColor("topic")}"></span>${esc(item.topic)}<span class="meta">${item.documents}</span></div>`).join("")
       || '<div class="meta">No topic has those words in its name.</div>';
     const chosen = list.querySelector(".on");
     if (chosen) chosen.scrollIntoView({block: "nearest"});
   };
-  const go = (topic) => { menu.hidden = true; if (topic) kbGo(kbHashOf([`topic:${topic}`])); };
+  const go = (topic) => { menu.hidden = true; if (topic) pick(topic); };
   open.addEventListener("click", () => {
     menu.hidden = !menu.hidden;
     if (!menu.hidden) { input.value = ""; at = 0; draw(); input.focus(); }
@@ -1160,13 +1215,26 @@ function kbPicker() {
       draw();
     } else if (event.key === "Enter") {
       event.preventDefault();
-      go(items[at] && items[at].topic);
+      go(found[at] && found[at].topic);
     } else if (event.key === "Escape") {
       menu.hidden = true;
       open.focus();
     }
   });
   list.addEventListener("click", (event) => { const item = event.target.closest("[data-topic]"); if (item) go(item.dataset.topic); });
+}
+
+// The HTML of a topic box `id`, its button saying `label`.
+function kbComboHtml(id, label) {
+  return `<div class="kb-pick" id="${id}"><button type="button" class="kb-button" data-combo-open aria-haspopup="listbox">${label} &#9662;</button>
+    <div class="kb-pick-menu" hidden><input type="search" placeholder="Find one of ${KB.topics.length} topics" autocomplete="off"><div class="kb-pick-list" role="listbox"></div></div></div>`;
+}
+
+// Color topic `topic` on the graph of every document, or not: the browser keeps the choice, and the graph shows it.
+function kbColorTopic(topic, on) {
+  KB.colored = kbRecolored(KB.colored, topic, on);
+  try { localStorage.setItem(KB_COLORED, JSON.stringify(KB.colored)); } catch (error) {}
+  kbGo(location.hash);
 }
 
 // Keys, once for the page: / goes to the search; Escape closes the topic box, else the panel beside the graph. A click
@@ -1177,14 +1245,15 @@ function kbKeys() {
   document.addEventListener("keydown", (event) => {
     if (!document.getElementById("kb-view")) return;
     const typing = event.target.closest && event.target.closest("input, textarea, select");
-    const menu = document.getElementById("kb-pick-menu");
+    const open = [...document.querySelectorAll(".kb-pick-menu:not([hidden])")];
     if (event.key === "/" && !typing) { event.preventDefault(); document.getElementById("kb-query").focus(); }
-    else if (event.key === "Escape" && menu && !menu.hidden) menu.hidden = true;
+    else if (event.key === "Escape" && open.length) for (const menu of open) menu.hidden = true;
     else if (event.key === "Escape" && !typing && KB.selected) kbClose();
   });
   document.addEventListener("click", (event) => {
-    const menu = document.getElementById("kb-pick-menu");
-    if (menu && !menu.hidden && !event.target.closest("#kb-pick")) menu.hidden = true;
+    for (const menu of document.querySelectorAll(".kb-pick-menu:not([hidden])")) {
+      if (!menu.parentElement.contains(event.target)) menu.hidden = true;
+    }
   });
 }
 
@@ -1443,11 +1512,11 @@ function kbDraw() {
   for (const node of KB.nodes) {
     if (away(node)) continue;
     const fill = node.color || palette.muted;
-    const key = `${dim(node) || (node.stray && node !== focus) ? 0 : 1}${fill}`;
+    const key = `${dim(node) || (node.stray && node !== focus) ? 0 : KB.fade && !node.color ? 1 : 2}${fill}`;
     (dots[key] = dots[key] || []).push(node);
   }
   for (const key of Object.keys(dots).sort()) {
-    ctx.globalAlpha = key[0] === "0" ? 0.18 : 0.9;
+    ctx.globalAlpha = [0.18, 0.4, 0.9][Number(key[0])];
     ctx.fillStyle = key.slice(1);
     ctx.beginPath();
     for (const node of dots[key]) shape(node);
@@ -1495,7 +1564,7 @@ function kbLabels(ctx, palette, focus, near, dim) {
   for (const node of [...first, ...KB.order]) {
     if (!node || seen.has(node)) continue;
     seen.add(node);
-    if (dim(node)) continue;
+    if (dim(node) || (!KB.titles && node.kind !== "topic")) continue;
     if (!all && !chosen.has(node) && (node.stray || (node.rank || 0) >= (node.kind === "topic" ? topics : docs))) continue;
     const x = w / 2 + view.x + node.x * view.k;
     const y = h / 2 + view.y + node.y * view.k;

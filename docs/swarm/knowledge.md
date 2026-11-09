@@ -169,8 +169,11 @@ above the graph, the way there, such as *Topics › graphs › “jet tagging”
   search every topic.
 - **A document's neighbourhood**: the document at the middle, and up to 60 documents it connects to, those close
   in meaning first, then those it names or that name it, then those it cites or that cite it, the most cited first.
-- **Every document**: the whole map of meaning, which your browser keeps as it settled, so that the next look starts
-  as you left it, with the new documents beside those they connect to.
+- **Every document**: the whole map of meaning, without titles, which a document's tooltip and panel give. The
+  topics you color name their parts and color their documents, the others grey: the five biggest at first; ×
+  takes one away and **+ Color a topic** adds any, ten at most, each keeping its color. Your browser keeps your
+  choice, and the map as it settled, so that the next look starts as you left it, with the new documents beside those
+  they connect to.
 
 **Pick a topic** finds any topic by the words of its name as you type, the most used first; the arrows move in its
 list and Enter goes there. **+** and **−** zoom, **Fit** fits the graph to its box, and **Reset** starts over: the
@@ -185,7 +188,8 @@ In a graph of documents:
   meaning, the citations and the topics are boxes to tick, which hold once you change them. Pointing at a document
   draws all its lines, of every kind, and names its neighbours the base cites most. The boxes change what is drawn,
   never where the documents lie.
-- **Titles** come where they fit: zoomed out, of the biggest topics and of the documents cited most; closer, of more.
+- **Titles** come where they fit, but on the graph of every document: zoomed out, of the biggest topics and of the
+  documents cited most; closer, of more.
 - **A click opens a document beside the graph**, in a panel the graph makes room for: its summary, abstract,
   connections, figures, pages and files, a file's text, **Its neighbourhood**, **Copy its id** to cite it, and
   **Find in it**, the passages of its text that answer words or a question, a click on one reading its text from

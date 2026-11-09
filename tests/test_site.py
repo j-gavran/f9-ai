@@ -563,6 +563,50 @@ def test_the_knowledge_page_goes_from_the_map_of_the_topics_to_a_topic_a_search_
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_every_document_names_the_topics_you_color_alone_the_five_biggest_at_first(tmp_path):
+    code = """(() => {
+      const store = {};
+      globalThis.localStorage = {getItem: (key) => store[key] ?? null, setItem: (key, value) => { store[key] = String(value); }};
+      KB.topics = ["a", "b", "c", "d", "e", "f", "g"].map((topic, index) => ({topic, documents: 10 - index}));
+      const first = kbColored();
+      store[KB_COLORED] = JSON.stringify(["g", "gone", "b"]);
+      const chosen = kbColored();
+      store[KB_COLORED] = "{";
+      const broken = kbColored();
+      const many = Array.from({length: 10}, (_, i) => `t${i}`);
+      const changes = [kbRecolored(["a", "b"], "c", true), kbRecolored(["a", "b", "c"], "b", false),
+        kbRecolored(["a", null, "c"], "d", true), kbRecolored(["a", "b"], "a", true), kbRecolored(["a", null], "a", false),
+        kbRecolored(many, "x", true)];
+      KB.graph = {nodes: [{id: "d1", kind: "arxiv", title: "Paper one", topics: ["g"]}, {id: "topic:g", kind: "topic", title: "g", count: 4},
+        {id: "topic:a", kind: "topic", title: "a", count: 10}], edges: [[0, 1, "topic", 1], [0, 2, "topic", 1]]};
+      KB.colors = new Map([["g", "#111"]]);
+      const every = kbEveryDocument();
+      const drawn = [];
+      const ctx = {setTransform() {}, strokeText() {}, measureText: (text) => ({width: text.length * 6}), fillText: (text) => drawn.push(text)};
+      Object.assign(KB, {size: {w: 600, h: 400, ratio: 1}, view: {x: 0, y: 0, k: 1}, lit: null, selected: "", titles: false});
+      KB.nodes = every.nodes.map((node, index) => ({...node, x: index * 80, y: 0, rank: 0}));
+      KB.byId = Object.fromEntries(KB.nodes.map((node) => [node.id, node]));
+      KB.order = KB.nodes.slice();
+      kbLabels(ctx, {card: "#fff", text: "#000", muted: "#888"}, KB.nodes[0], new Set(), () => false);
+      return {first, chosen, broken, changes, nodes: every.nodes.map((node) => node.id), edges: every.edges, drawn};
+    })()"""
+    found = run_front(tmp_path, code)
+    assert found["first"] == ["a", "b", "c", "d", "e"]  # the five biggest, until this browser chooses
+    assert found["chosen"] == ["g", None, "b"]  # as it chose, a topic that is gone leaving its color free
+    assert found["broken"] == ["a", "b", "c", "d", "e"]  # a broken record of the choice is none
+    assert found["changes"] == [
+        ["a", "b", "c"],
+        ["a", None, "c"],
+        ["a", "d", "c"],
+        ["a", "b"],
+        [],
+        [f"t{i}" for i in range(10)],
+    ]  # each keeps its color: one taken out leaves its color free, the next takes it; ten at most
+    assert found["nodes"] == ["d1", "topic:g"] and found["edges"] == [[0, 1, "topic", 1]]  # the colored topic alone
+    assert found["drawn"] == ["g"]  # its name, and no title, even of the document in focus
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
 def test_the_map_of_the_topics_keeps_its_circles_apart_and_compact_and_groups_what_shares_documents(tmp_path):
     code = """(() => {
   // Four groups of six topics: two topics of a group share from 5 to 24 documents, two of different groups none.
