@@ -498,7 +498,7 @@ class Swarm:
                 return EMBED_BACKOFF
             pairs = zip(rows, vectors, strict=True)
             self.board.store_vectors(
-                kind, [(int(row["id"]), str(row["forum"]), vector) for row, vector in pairs], model
+                kind, [(int(row["ref"]), str(row["forum"]), vector) for row, vector in pairs], model
             )
             if len(rows) == EMBED_BATCH:
                 wait = 0.1

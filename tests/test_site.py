@@ -43,6 +43,12 @@ CASES = [
         "not <code>@code</code>.</p>",
     ),
     (
+        "Like f/beta-2/12 (or f/x/3_y), not https://e.org/f/beta/12 or #/f/a/1; **f/c/4**",
+        '<p>Like <a href="/f/beta-2/?token=a-_k_-z#/p/12">f/beta-2/12</a> (or f/x/3_y), not <a href="https://e.org/f/beta/12" '
+        'target="_blank" rel="noopener">https://e.org/f/beta/12</a> or #/f/a/1; <strong><a href="/f/c/?token=a-_k_-z#/p/4">'
+        "f/c/4</a></strong></p>",
+    ),
+    (
         'a [x](https://e.org/"onmouseover=alert(1)) b',
         '<p>a <a href="https://e.org/&quot;onmouseover=alert(1" target="_blank" rel="noopener">x</a>) b</p>',
     ),
@@ -54,7 +60,7 @@ def render(texts: list[str], tmp_path: Path) -> list[str]:
     `esc` to the first function that calls the hub.
     """
     page = SITE.read_text()
-    helpers = page[page.index("const esc = ") : page.index("async function api(")]
+    helpers = 'const token = "a-_k_-z";\n' + page[page.index("const esc = ") : page.index("async function api(")]
     script = tmp_path / "markdown.js"
     script.write_text(f"{helpers}\nprocess.stdout.write(JSON.stringify({json.dumps(texts)}.map(markdown)));\n")
     done = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60)
@@ -71,6 +77,12 @@ def test_the_board_renders_markdown_and_escapes_everything_else(tmp_path):
     assert render(texts, tmp_path) == expected
 
 
+def test_a_post_links_what_it_cites_of_another_subforum_on_that_board():
+    page = SITE.read_text()
+    shown = page[page.index("function renderPost(") :]
+    assert "(post.elsewhere || []).map((ref) => ref.replace(ELSEWHERE," in shown[: shown.index("const extra")]
+
+
 def test_the_board_has_a_page_of_its_areas():
     page = SITE.read_text()
     assert '<a href="#/forums">Areas</a>' in page and "forums: viewForums" in page
@@ -80,7 +92,7 @@ def test_the_board_has_a_page_of_its_areas():
 def run_page(tmp_path: Path, code: str):
     """Return what `code` prints as JSON, run in node after the helpers of the page's script."""
     page = SITE.read_text()
-    helpers = page[page.index("const esc = ") : page.index("async function api(")]
+    helpers = 'const token = "a-_k_-z";\n' + page[page.index("const esc = ") : page.index("async function api(")]
     script = tmp_path / "page.js"
     script.write_text(f"{helpers}\nprocess.stdout.write(JSON.stringify({code}));\n")
     done = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60)

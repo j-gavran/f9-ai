@@ -40,6 +40,7 @@ from f9_swarm.swarm.board import (
     Board,
     BoardError,
     mentioned,
+    ref_of,
     teamwork_text,
     topics_of,
 )
@@ -229,6 +230,19 @@ def _ids(values: Any, name: str) -> list[int]:
     return [_int(value, name) for value in values]
 
 
+def _refs(values: Any) -> list[int | str]:
+    """Return the posts a post cites: 12 of its subforum, "f/<subforum>/12" of another."""
+    if values is None:
+        return []
+    if not isinstance(values, list):
+        raise BoardError("refs must be a list of posts: 12 of your subforum, f/<subforum>/12 of another.")
+    found: list[int | str] = []
+    for value in values:
+        forum, number = ref_of(value)
+        found.append(number if forum is None else f"f/{forum}/{number}")
+    return found
+
+
 class Hub:
     """One swarm: its board, its powers, its lease and its meters."""
 
@@ -337,15 +351,22 @@ class Hub:
         if data.get("pin"):
             self.powers.check(actor, "pin")
         reply_to = data.get("reply_to")
+        if reply_to is not None:
+            forum, reply_to = ref_of(reply_to)
+            if forum not in (None, self.board.forum):
+                raise BoardError(
+                    f"f/{forum}/{reply_to} is in another subforum: reply to the posts of your own, and cite this one "
+                    "in refs."
+                )
         title = str(data.get("title", ""))
         body = str(data.get("body", ""))
-        refs = _ids(data.get("refs"), "refs")
+        refs = _refs(data.get("refs"))
         post_id = self.board.post(
             actor.name,
             kind,
             title,
             body,
-            reply_to=None if reply_to is None else _int(reply_to, "reply_to"),
+            reply_to=reply_to,
             refs=refs,
             disputes=_ids(data.get("disputes"), "disputes"),
             task=None if data.get("task") is None else _int(data["task"], "task"),
@@ -355,8 +376,9 @@ class Hub:
         if data.get("pin"):
             self.board.update_post(post_id, pinned=1)
         self.crew.after_post(post_id)
-        for ref in sorted(set(refs)):
-            # Building on another agent's post is the best praise it gets, once per agent and post.
+        for ref in sorted({ref for ref in refs if isinstance(ref, int)}):
+            # Building on another agent's post is the best praise it gets, once per agent and post: of this subforum,
+            # whose agents its reputation counts.
             cited = self.board.get_post(ref)
             if cited is None or cited["author"] == actor.name:
                 continue
@@ -702,15 +724,15 @@ class Hub:
         vectors = self.embed([query], query=True) if query.strip() else None
         if not vectors:
             return found
-        posts = {post["id"]: post for post in found}
+        posts = {(post["forum"], post["id"]): post for post in found}  # each subforum numbers its own posts
         score = dict.fromkeys(posts, WORDS_SCORE)
-        for ref, similarity in self.board.nearest("post", vectors[0], 2 * limit, everywhere):
-            post = posts.get(ref) or self.board.get_post(ref, everywhere=True)
-            if post is None or post["state"] != "visible" or (topic and topic not in post["topics"]):
+        for post, similarity in self.board.nearest_posts(vectors[0], 2 * limit, everywhere):
+            if post["state"] != "visible" or (topic and topic not in post["topics"]):
                 continue
-            posts[ref] = post
+            ref = (post["forum"], post["id"])
+            posts.setdefault(ref, post)
             score[ref] = score.get(ref, 0.0) + similarity
-        return sorted(posts.values(), key=lambda post: -score[post["id"]])[:limit]
+        return sorted(posts.values(), key=lambda post: -score[(post["forum"], post["id"])])[:limit]
 
     def decide(self, actor: Actor, data: dict[str, Any]) -> list[int]:
         """Accept or reject conclusions, with a reason each, and return the decision posts."""
@@ -1624,11 +1646,13 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
                 raise NotFound(f"No thread {parts[1]}.")
             base = current_base(board) if any(post["type"] == "conclusion" for post in posts) else None
             return [{**post, "check": check_text(board, post, base)} for post in posts]
-        if len(parts) == 2 and parts[0] == "posts":
-            # A post of any subforum, which agents read and cite; the hub's check of work of this one alone.
-            post = board.get_post(_int(parts[1], "post"), everywhere=True)
+        if parts[0] == "posts" and (len(parts) == 2 or (len(parts) == 4 and parts[1] == "f")):
+            # A post of any subforum, which agents read and cite: 12 of this one, f/<subforum>/12 of another; the
+            # hub's check of the work of this one alone.
+            ref = "/".join(parts[1:])
+            post = board.get_ref(ref)
             if post is None:
-                raise NotFound(f"No post {parts[1]}.")
+                raise NotFound(f"No post {ref}.")
             mine = post["forum"] == board.forum
             return {**post, "check": check_text(board, post, current_base(board)) if mine else ""}
         if parts == ["posts"]:
@@ -1718,18 +1742,19 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
             if actor.rank in ("member", "lead"):  # it informs the user, the staff and the Admin, not the work
                 raise Forbidden("The leaderboard is for the staff, the Admin and the user.")
             return board.leaderboard()
-        if len(parts) == 2 and parts[0] == "read":
+        if parts[0] == "read" and (len(parts) == 2 or (len(parts) == 4 and parts[1] == "f")):
             # What an agent reads: a closed thread is its summary, and the post asked for, with the decisions. A post
-            # of another subforum comes with its whole thread: agents read every subforum.
-            post = board.get_post(_int(parts[1], "post"), everywhere=True)
+            # of another subforum, f/<subforum>/12, comes with its whole thread: agents read every subforum.
+            ref = "/".join(parts[1:])
+            post = board.get_ref(ref)
             if post is None:
-                raise NotFound(f"No post {parts[1]}.")
+                raise NotFound(f"No post {ref}.")
             root = int(post["thread"])
             if post["forum"] != board.forum:
                 return {
                     "closed": False,
                     "summary": "",
-                    "posts": board.thread(root, everywhere=True),
+                    "posts": board.scope(post["forum"]).thread(root),
                     "forum": post["forum"],
                 }
             posts = board.thread(root)

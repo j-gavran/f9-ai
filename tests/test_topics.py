@@ -5,10 +5,11 @@ topics, and the staff of the subforums message each other.
 import pytest
 from test_subforums import make_forum
 
+from f9_swarm.agents.tools import ToolsConfig
 from f9_swarm.swarm.board import Board, BoardError, topics_of
 from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.powers import Actor, Forbidden
-from f9_swarm.swarm.tools import render
+from f9_swarm.swarm.tools import SwarmTools, render
 
 
 @pytest.fixture
@@ -64,11 +65,11 @@ def test_each_subforum_reads_and_writes_its_own_rows(boards):
     assert alpha.spend()["usd"] == 0.5 and len(alpha.tasks()) == 1
 
 
-def test_numbers_are_unique_and_versions_count_per_subforum_and_in_all(boards):
+def test_numbers_and_versions_count_per_subforum_and_versions_in_all(boards):
     alpha, beta = boards
     first = alpha.post("a", "finding", "First")
     second = beta.post("b", "finding", "Second")
-    assert second == first + 1
+    assert first == second == 1
     assert alpha.version == 1 and beta.version == 1 and alpha.everywhere_version == 2
     alpha.set("status", "running")
     assert alpha.version == 2 and beta.version == 1 and beta.everywhere_version == 3
@@ -82,25 +83,31 @@ def test_tokens_are_known_in_their_own_subforum_only(boards):
     assert beta.actor_by_token(token) is None
 
 
-def test_agents_read_every_subforum_and_cite_any_post_but_reply_in_their_own(boards):
+def test_each_subforum_numbers_its_posts_and_tasks_and_cites_those_of_another_by_name(boards):
     alpha, beta = boards
     theirs = alpha.post("worker-1", "finding", "The loader drops the last batch", topics=["data-loading"])
     alpha.post("worker-2", "question", "In every epoch?", reply_to=theirs)
-    assert beta.get_post(theirs) is None
-    assert beta.get_post(theirs, everywhere=True)["forum"] == "alpha"
-    assert len(beta.thread(theirs, everywhere=True)) == 2
-    assert [post["id"] for post in beta.search("loader", everywhere=True)] == [theirs]
-    assert [post["id"] for post in beta.threads(everywhere=True)] == [theirs]
+    assert beta.get_post(theirs) is None  # beta has no #1 yet
+    other = f"f/alpha/{theirs}"
+    assert (beta.get_ref(other)["forum"], beta.get_ref(other)["id"]) == ("alpha", theirs)
+    assert len(alpha.thread(theirs)) == 2
+    assert [(post["forum"], post["id"]) for post in beta.search("loader", everywhere=True)] == [("alpha", theirs)]
+    assert [(post["forum"], post["id"]) for post in beta.threads(everywhere=True)] == [("alpha", theirs)]
     assert beta.topics(everywhere=True)[0]["topic"] == "data-loading"
     assert [post["id"] for post in beta.latest_posts(topic="data-loading", everywhere=True)] == [theirs]
-    mine = beta.post("worker-1", "finding", "Ours drops it too", refs=[theirs])
-    assert beta.get_post(mine)["refs"] == [theirs]
-    with pytest.raises(BoardError, match="another subforum, alpha"):
-        beta.post("worker-1", "question", "Why?", reply_to=theirs)
-    with pytest.raises(BoardError, match="another subforum"):
-        beta.post("worker-1", "finding", "It holds", disputes=[theirs])
+    mine = beta.post("worker-1", "finding", "Ours drops it too", refs=[other])
+    assert mine == theirs == 1  # each subforum numbers its own posts from 1
+    assert (beta.get_post(mine)["refs"], beta.get_post(mine)["elsewhere"]) == ([], [other])  # by name, elsewhere
+    again = beta.post("worker-2", "finding", "And ours", refs=[mine, "#1", other])
+    assert (beta.get_post(again)["refs"], beta.get_post(again)["elsewhere"]) == ([mine], [other])
+    assert alpha.threads()[0]["citations"] == 1  # one agent of another subforum built on it
+    with pytest.raises(BoardError, match="not in this subforum"):
+        beta.post("worker-1", "question", "Why?", reply_to=99)
     with pytest.raises(BoardError, match="does not exist"):
-        beta.post("worker-1", "finding", "Nothing", refs=[999])
+        beta.post("worker-1", "finding", "Nothing", refs=["f/alpha/99"])
+    with pytest.raises(BoardError, match="is no post"):
+        beta.post("worker-1", "finding", "Nothing", refs=["alpha#1"])
+    assert (alpha.add_task("admin", "Fix the loader"), beta.add_task("admin", "Fix ours")) == (1, 1)  # tasks too
 
 
 def test_posts_carry_topics_that_find_them(boards):
@@ -164,15 +171,35 @@ def test_agents_read_a_post_of_another_subforum_and_search_every_subforum(runnin
     other = hub.board.scope("beta")
     theirs = other.post("worker-9", "finding", "The loader drops a batch", topics=["data-loading"])
     other.post("worker-8", "finding", "Confirmed", reply_to=theirs)
-    found = worker.get(f"/api/read/{theirs}")
+    name = f"f/beta/{theirs}"
+    found = worker.get(f"/api/read/{name}")
     assert found["forum"] == "beta" and len(found["posts"]) == 2
+    assert worker.get(f"/api/posts/{name}")["title"] == "The loader drops a batch"
     assert worker.get("/api/search", q="loader") == []
-    assert [post["id"] for post in worker.get("/api/search", q="loader", everywhere=1)] == [theirs]
+    found = worker.get("/api/search", q="loader", everywhere=1)
+    assert [(post["forum"], post["id"]) for post in found] == [("beta", theirs)]
     assert [item["topic"] for item in worker.get("/api/topics", everywhere=1)] == ["data-loading"]
     with pytest.raises(HubError, match="another subforum"):
-        worker.post("/api/posts", {"type": "question", "title": "Why?", "reply_to": theirs})
-    mine = worker.post("/api/posts", {"type": "finding", "title": "Ours too", "refs": [theirs]})["id"]
-    assert hub.board.get_post(mine)["refs"] == [theirs]
+        worker.post("/api/posts", {"type": "question", "title": "Why?", "reply_to": name})
+    mine = worker.post("/api/posts", {"type": "finding", "title": "Ours too", "refs": [name]})["id"]
+    assert (hub.board.get_post(mine)["refs"], hub.board.get_post(mine)["elsewhere"]) == ([], [name])
+    reply = worker.post("/api/posts", {"type": "question", "title": "Which batch?", "reply_to": f"#{mine}"})["id"]
+    assert hub.board.get_post(reply)["thread"] == mine
+
+
+def test_an_agent_finds_and_reads_a_post_of_another_subforum_by_its_name(running):
+    hub, admin, _ = running
+    worker = HubClient(admin.port, hub.board.add_actor("worker-1", "member", role="worker"))
+    theirs = hub.board.scope("beta").post("worker-9", "finding", "The loader drops a batch")
+    mine = hub.board.post("worker-1", "finding", "The loader is slow")
+    tools = SwarmTools(None, "none", ToolsConfig(), worker, {"kind": "work", "forum": hub.board.forum})
+    found = tools._board_search("loader", everywhere=True).splitlines()
+    assert sorted(found) == [
+        f"#{mine} [finding] The loader is slow (worker-1)",
+        f"f/beta/{theirs} [finding] The loader drops a batch (worker-9)",
+    ]
+    assert tools._board_read(f"f/beta/{theirs}") == f"f/beta/{theirs} [finding] The loader drops a batch -- by worker-9"
+    assert tools._board_read(f"#{mine}").startswith(f"#{mine} [finding] The loader is slow -- by worker-1")
 
 
 def test_only_the_staff_of_a_subforum_message_another(running):
@@ -207,7 +234,7 @@ def test_subforums_of_an_area_keep_their_topics(config_file, tmp_path, monkeypat
 def test_a_post_for_a_model_names_its_topics_and_its_subforum():
     post = {"id": 7, "type": "finding", "title": "NaN", "author": "worker-1", "body": "", "topics": ["nan"]}
     assert render(post) == "#7 [finding] NaN -- by worker-1 [topics: nan]"
-    assert (
-        render({**post, "forum": "beta"}, "alpha") == "#7 [finding] NaN -- by worker-1 in subforum beta [topics: nan]"
-    )
+    assert render({**post, "forum": "beta"}, "alpha") == "f/beta/7 [finding] NaN -- by worker-1 [topics: nan]"
     assert render({**post, "forum": "alpha"}, "alpha") == "#7 [finding] NaN -- by worker-1 [topics: nan]"
+    cites = {**post, "refs": [3], "elsewhere": ["f/beta/2"]}
+    assert render(cites) == "#7 [finding] NaN -- by worker-1 (cites #3, f/beta/2) [topics: nan]"

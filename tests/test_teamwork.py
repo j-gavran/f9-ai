@@ -109,14 +109,21 @@ class OverHttp(Direct):
 
 
 def test_a_review_reads_the_posts_its_conclusion_cites_in_any_subforum(team):
-    elsewhere = team.board.scope("other").post("worker-9", "finding", "The loader drops the last batch")
-    conclusion = team.post(Actor("worker-1", "member"), {"type": "conclusion", "title": "Fixed", "refs": [elsewhere]})
+    elsewhere = f"f/other/{team.board.scope('other').post('worker-9', 'finding', 'The loader drops the last batch')}"
+    refs = [elsewhere, 1]  # and the goal, #1 of this subforum
+    conclusion = team.post(Actor("worker-1", "member"), {"type": "conclusion", "title": "Fixed", "refs": refs})
     review = team.board.add_task("hub", f"Review #{conclusion}", role="reviewer", kind="review", post=conclusion)
     text = member.task_text(OverHttp(team, ADMIN), team.board.get_task(review))
-    assert f"#{elsewhere} [finding] The loader drops the last batch -- by worker-9 in subforum other" in text
+    cited = text.split("The posts it cites:\n")[1]
+    assert cited.startswith("#1 [goal] Find the NaN -- by admin")
+    assert f"{elsewhere} [finding] The loader drops the last batch -- by worker-9" in cited
+    decide = team.board.add_task("hub", f"Decide #{conclusion}", role="reviewer", kind="decide", post=conclusion)
+    assert cited in member.task_text(OverHttp(team, ADMIN), team.board.get_task(decide))
     team.board.delete_forum("other")
     text = member.task_text(OverHttp(team, ADMIN), team.board.get_task(review))  # no crash of the review
-    assert f"#{elsewhere}: not on the board any more" in text
+    assert "loader" not in text and "#1 [goal]" in text
+    missing = member.cited_posts(OverHttp(team, ADMIN), {"refs": [], "elsewhere": [elsewhere]}, "")
+    assert missing == f"{elsewhere}: not on the board any more"
 
 
 def test_a_task_waits_for_the_tasks_it_builds_on_and_starts_with_their_results(team):

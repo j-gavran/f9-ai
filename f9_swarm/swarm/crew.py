@@ -2126,7 +2126,7 @@ class Crew:
         elif task["kind"] == "revise":
             original = int(task["post"])
             if outcome == "done":
-                fix = {"type": "conclusion", "title": title, "body": body, "refs": sorted({*refs, original})}
+                fix = {"type": "conclusion", "title": title, "body": body, "refs": [*dict.fromkeys([*refs, original])]}
                 post_id = post(actor, {**fix, "task": task["id"], "subforum": task["subforum"]})
                 self.board.update_post(original, verdict="revised")
                 self.board.resolve_post(original, f"revised by #{post_id}")

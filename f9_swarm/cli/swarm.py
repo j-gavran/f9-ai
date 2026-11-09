@@ -91,7 +91,11 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     post.add_argument("title")
     post.add_argument("--body", default="", help="the text of the post")
     post.add_argument("--reply-to", type=int, help="the post this one answers, which puts it in its thread")
-    post.add_argument("--refs", default="", help="the posts it cites, comma-separated")
+    post.add_argument(
+        "--refs",
+        default="",
+        help="the posts it cites, comma-separated: 12 of this subforum, f/<subforum>/12 of another",
+    )
     post.add_argument("--pin", action="store_true", help="pin it to the top of the board")
 
     say = commands.add_parser(
@@ -545,7 +549,7 @@ def act(args: argparse.Namespace, config: Config, directory: Path) -> int:
     client = admin_client(config, directory)
     command = args.command
     if command == "post":
-        refs = [int(ref) for ref in args.refs.split(",") if ref.strip()]
+        refs = [ref.strip() for ref in args.refs.split(",") if ref.strip()]  # 12, or f/<subforum>/12
         data = {
             "type": args.type,
             "title": args.title,

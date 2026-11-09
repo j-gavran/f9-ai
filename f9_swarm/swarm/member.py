@@ -100,17 +100,24 @@ Digest
 {digest}"""
 
 
+def cited_posts(client: HubClient, conclusion: dict[str, Any], forum: str | None) -> str:
+    """Return the first five posts that `conclusion` cites, as text for a model: those of its subforum, then those of
+    another, named f/<subforum>/<id>.
+    """
+    cited = []
+    for ref in [*conclusion["refs"], *conclusion.get("elsewhere", [])][:5]:
+        try:
+            cited.append(render(client.get(f"/api/posts/{ref}"), forum))
+        except HubError:  # such as a post of a subforum deleted since
+            cited.append(f"{ref if isinstance(ref, str) else f'#{ref}'}: not on the board any more")
+    return "\n\n".join(cited) or "(it cites nothing)"
+
+
 def task_text(client: HubClient, task: dict[str, Any]) -> str:
     """Return the task for the model: the work itself, or the conclusion to review, or the thread to summarize."""
     if task["kind"] in ("review", "opinion"):
         conclusion = client.get(f"/api/posts/{task['post']}")
-        cited = []
-        for ref in conclusion["refs"][:5]:
-            try:
-                cited.append(render(client.get(f"/api/posts/{ref}"), task.get("forum")))
-            except HubError:  # such as a post of a subforum deleted since
-                cited.append(f"#{ref}: not on the board any more")
-        sources = "\n\n".join(cited) or "(it cites nothing)"
+        sources = cited_posts(client, conclusion, task.get("forum"))
         where = ""
         if conclusion["task"] is not None:
             where = (
@@ -130,7 +137,6 @@ def task_text(client: HubClient, task: dict[str, Any]) -> str:
         conclusion = client.get(f"/api/posts/{task['post']}")
         thread = client.get(f"/api/threads/{conclusion['thread']}")
         reviews = [render(post) for post in thread if post["type"] == "review" and post["parent"] == conclusion["id"]]
-        cited = [render(client.get(f"/api/posts/{ref}")) for ref in conclusion["refs"][:5]]
         return (
             f"Task #{task['id']}: decide conclusion #{conclusion['id']} for the Admin. A reviewer, an agent other "
             "than its author, endorsed it, and its work merges and passes the hub's check; its work is in your working "
@@ -139,7 +145,7 @@ def task_text(client: HubClient, task: dict[str, Any]) -> str:
             "it. Otherwise pass it to the Admin, with what needs its judgement. You never reject.\n\n"
             f"The hub's check of its work: it {conclusion['check'] or 'was not checked'}.\n\n"
             f"The conclusion:\n{render(conclusion)}\n\nIts reviews:\n{chr(10).join(reviews) or '(none)'}\n\n"
-            f"The posts it cites:\n{chr(10).join(cited) or '(it cites nothing)'}"
+            f"The posts it cites:\n{cited_posts(client, conclusion, task.get('forum'))}"
         )
     if task["kind"] == "summary":
         posts = client.get(f"/api/threads/{task['post']}")
