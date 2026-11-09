@@ -234,6 +234,55 @@ process.stdout.write(JSON.stringify({quota, back: CrewEditor.agentsOf(quota, age
     )
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_the_crew_page_says_what_is_free_and_max_crew_gives_the_admin_all_the_swarm_has(tmp_path):
+    script = tmp_path / "crew.js"
+    script.write_text(
+        (SITE.parent / "crew.js").read_text()
+        + """
+const options = {models: [{name: "qwen", backend: "local"}, {name: "haiku", backend: "claude"}, {name: "glm", backend: "cern"},
+    {name: "nobody", backend: "claude"}],
+  supply: {qwen: {backend: "local", agents: 12, hosts: ["a", "b"], users: ["F9"], online: true, running: 7, free: 5},
+    haiku: {backend: "claude", agents: 10, users: ["jang"], online: 10, running: 10, free: 0},
+    glm: {backend: "cern", agents: 5, users: ["jang"], online: 5, running: 2, free: 3},
+    nobody: {backend: "claude", agents: 0, users: [], online: 0, running: 0, free: 0}}};
+process.stdout.write(JSON.stringify({max: CrewEditor.maxQuota(options), line: CrewEditor.freeLine(options),
+  qwen: CrewEditor.supply(options, "qwen"), glm: CrewEditor.supply(options, "glm"),
+  own: CrewEditor.maxQuota({models: options.models, supply: null}), none: CrewEditor.freeLine({supply: null})}));
+"""
+    )
+    done = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60)
+    found = json.loads(done.stdout)
+    assert found["max"] == [
+        {"model": "qwen", "agents": 12},
+        {"model": "haiku", "agents": 10},
+        {"model": "glm", "agents": 5},
+    ]
+    assert found["line"] == '<div class="hint">Free now: qwen 5 of 12 &middot; glm 3 of 5.</div>'
+    assert found["qwen"] == "12 at once on 2 pcs, pledged by F9; 7 running now, 5 free"
+    assert found["glm"] == "5 at once pledged by jang; 5 online now, 3 free"
+    assert found["own"] == [{"model": "all"}] and found["none"] == ""  # a swarm of your own: every model
+    editor = (SITE.parent / "crew.js").read_text()
+    assert "${h(item.name)}${h(freeOf(options, item.name))}</option>" in editor  # in every list of models
+    assert '<button type="button" data-max title=' in editor and "${freeLine(options)}" in editor
+    handler = editor[editor.index("} else if (target.dataset.max !== undefined) {") :]
+    assert (
+        handler.index('state.mode = "quota";')
+        < handler.index("state.models = maxQuota(options);")
+        < handler.index("render();")
+    )
+
+
+def test_its_owner_and_the_masters_wake_the_admin_now_from_the_pages():
+    site, front = SITE.read_text(), FRONT.read_text()
+    assert (
+        'id="wake-button" type="button" hidden' in site
+        and 'document.getElementById("wake-button").hidden = !owner;' in site
+    )
+    assert 'await send("/api/wake", {});' in site
+    assert 'open ? act("Wake Admin", `forums/${name}/wake`) : ""' in front
+
+
 def test_the_board_has_a_page_of_its_areas():
     page = SITE.read_text()
     assert '<a href="#/forums">Areas</a>' in page and "forums: viewForums" in page

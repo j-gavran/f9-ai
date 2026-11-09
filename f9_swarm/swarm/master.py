@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 
 KIND = "master"  # the kind of the events that keep the masters' actions
 LOG = 100  # the masters' latest actions on their page
-FORUM_ACTIONS = ("pause", "resume", "stop", "budget", "crew", "delete")
+FORUM_ACTIONS = ("pause", "resume", "stop", "budget", "crew", "wake", "delete")
 RUNNER_ACTIONS = {
     "drain": "drained the runner of {user}: it takes no new work, and what it runs finishes",
     "undrain": "gave the runner of {user} new work again",
@@ -145,6 +145,9 @@ class Master:
             did = f"stopped subforum {forum} of {owner}"
         elif action == "crew":
             did = self.crew(forum, hub, data)
+        elif action == "wake":
+            hub.desk.ask_wake(master)
+            did = f"woke the Admin of subforum {forum}"
         else:
             hub.set_budget(Actor(master, "admin"), data)
             caps = ", ".join(

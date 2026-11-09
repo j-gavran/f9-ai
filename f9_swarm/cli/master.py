@@ -17,6 +17,7 @@ FORUM_ACTIONS = {
     "pause": "pause a subforum: what runs finishes, and nothing new starts",
     "resume": "resume a paused subforum",
     "stop": "stop a subforum",
+    "wake": "wake the Admin of a subforum now",
     "delete": "delete a subforum for good: its board and its folder go, what it spent stays in the books",
 }
 
@@ -132,7 +133,10 @@ def _act(args: argparse.Namespace, link: DaemonLink, token: str) -> int:
         if action == "delete":
             data["confirm"] = args.forum  # typed on the command line
         answer = link.call("POST", f"/api/master/forums/{quote(args.forum)}/{action}", token, data)
-        _print(f"Subforum {args.forum}: {answer.get('status') or 'deleted'}.")
+        if action == "wake":
+            _print(f"The Admin of {args.forum} wakes at the next round.")
+        else:
+            _print(f"Subforum {args.forum}: {answer.get('status') or 'deleted'}.")
     elif action == "caps":
         data.update({"budget_usd": args.usd, "budget_gpu_hours": args.gpu_hours})
         link.call("POST", f"/api/master/forums/{quote(args.forum)}/budget", token, data)

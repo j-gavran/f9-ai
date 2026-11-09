@@ -203,26 +203,30 @@ class Pool:
         """Return what the swarm has of each model agents run on, for picking a crew: of a model of the GPU pcs, which
         {GPU_OWNER} pledges, the agents its pcs run at once, the pcs, and whether a runner reaches them now; of a Claude or
         CERN model, the agents at once its users pledge, who they are, how many of those agents a runner gives now, and
-        why a runner of theirs that does not give it cannot, such as a tunnel to CERN that does not run there.
+        why a runner of theirs that does not give it cannot, such as a tunnel to CERN that does not run there. Of each,
+        too, how many agents of every subforum run on it now, and how many more could: free.
         """
         pledges = self.board.pledges()
         with self._lock:
             runners = list(self.runners.values())
             found: dict[str, dict[str, Any]] = {}
             for name, model in self.models.items():
+                running = sum(1 for p in self.processes.values() if p.model == name and p.code is None and not p.own)
                 if isinstance(model, LocalModel):
                     if model.kind == "chat":
-                        online = any(not runner.ready.get(LOCAL) for runner in runners)
+                        reached = any(not runner.ready.get(LOCAL) for runner in runners)
                         hosts = [pc for pc in model.hosts if not self.allocations.taken_out(pc, name)]  # by masters
+                        agents = slots(model.args) * len(hosts)
                         found[name] = {
-                            "backend": model.backend, "agents": slots(model.args) * len(hosts),
-                            "hosts": hosts, "users": [GPU_OWNER], "online": online,
+                            "backend": model.backend, "agents": agents, "hosts": hosts, "users": [GPU_OWNER],
+                            "online": reached, "running": running, "free": max(0, agents - running) if reached else 0,
                         }  # fmt: skip
                     continue
                 users = sorted(user for user, pledge in pledges.items() if pledge["models"].get(name))
+                online = sum(r.pledge.get(name, 0) for r in runners if r.ready.get(name) is None)
                 found[name] = {
                     "backend": model.backend, "agents": sum(int(pledges[user]["models"][name]) for user in users),
-                    "users": users, "online": sum(r.pledge.get(name, 0) for r in runners if r.ready.get(name) is None),
+                    "users": users, "online": online, "running": running, "free": max(0, online - running),
                     "why": next((r.ready[name] for r in runners if r.pledge.get(name) and r.ready.get(name)), None),
                 }  # fmt: skip
             return found

@@ -462,7 +462,7 @@ async function viewMaster() {
     const open = ["starting", "running", "paused"].includes(forum.status);
     const acts = [
       open ? act(forum.status === "paused" ? "Resume" : "Pause", `forums/${name}/${forum.status === "paused" ? "resume" : "pause"}`) : "",
-      open ? act("Caps", `forums/${name}/budget`, {caps: true}) : "", open ? `<a href="#/master/crew/${name}">Crew</a>` : "",
+      open ? act("Caps", `forums/${name}/budget`, {caps: true}) : "", open ? `<a href="#/master/crew/${name}">Crew</a>` : "", open ? act("Wake Admin", `forums/${name}/wake`) : "",
       open ? act("Stop", `forums/${name}/stop`) : "",
       act("Delete", `forums/${name}/delete`, {confirm: forum.forum}, true)].join("");
     return `<tr><td><a href="${forumLink(forum.forum)}">${esc(forum.forum)}</a></td><td>${esc(forum.owner)}</td>

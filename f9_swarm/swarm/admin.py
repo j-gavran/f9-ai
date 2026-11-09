@@ -12,7 +12,7 @@ from typing import Any
 
 from f9_swarm.config import Config, Model
 from f9_swarm.log import logger
-from f9_swarm.swarm.board import Board
+from f9_swarm.swarm.board import Board, BoardError
 from f9_swarm.swarm.branches import integration_tree
 from f9_swarm.swarm.checks import checks_lines, facts, integration_line
 from f9_swarm.swarm.client import HubClient, HubError
@@ -841,11 +841,30 @@ class AdminDesk:
         if self.mode() != "headless" or self.role is None or self.awake or not self.executor.can_run():
             return  # a wake runs on the machine of the swarm's owner, with their Claude: it waits for it
         waiting = self.waiting()
-        if self.due(waiting) and self.briefed(waiting):
+        asked = self.board.get("wake_asked")
+        if asked:  # its owner or a master asked: now, whatever waits, before the scribe's briefing
+            self.board.set("wake_asked", "")
+            self.wake(waiting, asked)
+        elif self.due(waiting) and self.briefed(waiting):
             self.wake(waiting)
 
-    def wake(self, waiting: list[dict[str, Any]]) -> None:
-        """Start a wake for `waiting` in the background, with what is left of the budget as its cap."""
+    def ask_wake(self, by: str) -> None:
+        """Have the Admin wake at the next round, for `by`, its owner or a master of the swarm: at once, whatever
+        waits or nothing, but not past the cap of dollars, which a wake would spend.
+        """
+        if self.mode() != "headless" or self.role is None:
+            raise BoardError("This subforum has no Admin of its own to wake: its owner plays it, or their Claude Code.")
+        if self.awake:
+            raise BoardError("The Admin is awake now.")
+        cap = float(self.board.get("budget_usd", "0"))
+        if cap > 0 and self.board.spend()["usd"] >= cap:
+            raise BoardError("The subforum is at its cap of dollars, which a wake would spend past: raise it first.")
+        self.board.set("wake_asked", by)
+
+    def wake(self, waiting: list[dict[str, Any]], asked: str = "") -> None:
+        """Start a wake for `waiting` in the background, with what is left of the budget as its cap; as `asked` asked,
+        if one did.
+        """
         model = self.model(waiting)
         pending = self.board.get("brief_task")
         if pending:
@@ -887,7 +906,8 @@ class AdminDesk:
             return
         self.board.set("wake_blocked", "")
         self._wake = (stamp, started, own)
-        self.board.log("wake", "hub", "swarm", f"The Admin wakes on {model.name} for {len(waiting)} new item(s).")
+        why = f", as {asked} asked" if asked else ""
+        self.board.log("wake", "hub", "swarm", f"The Admin wakes on {model.name} for {len(waiting)} new item(s){why}.")
 
     def collect(self) -> None:
         """Take in the wake that ended: what it used and how it went, and, when it went well, that the items before
