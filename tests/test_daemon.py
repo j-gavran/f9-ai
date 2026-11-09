@@ -34,7 +34,7 @@ from f9_swarm.swarm.powers import Actor
 from f9_swarm.swarm.runner import Runner
 
 ME = getpass.getuser()
-QUOTA = {"mode": "quota", "admin": None, "models": ["local", "claude"]}  # the Admin hires on every model
+QUOTA = {"mode": "quota", "admin": {"models": ["claude"]}, "models": ["local", "claude"]}  # it hires on every model
 
 
 def free_port() -> int:
@@ -746,7 +746,7 @@ def test_a_subforum_opens_from_the_website_its_folder_made_by_your_runner(swarm,
     for wrong, why in (
         ({"title": ""}, "a title"), ({"description": " "}, "Describe the goal"), ({"workdir": "proj"}, "full path"),
         ({"workdir": str(tmp_path / "nope")}, "is no folder"), ({"crew": {"mode": "quota", "models": ["local"]}},
-        "The Admin hires within a quota"), ({"name": ""}, "A subforum's name is 3 to 64"),
+        "Pick the Admin's model"), ({"name": ""}, "A subforum's name is 3 to 64"),
         ({"name": "Nan Hunt"}, "A subforum's name is 3 to 64"), ({"name": "nan-hunt"}, "is called nan-hunt already"),
         ({"name": "half-0000"}, "is called half-0000 already"),
     ):  # fmt: skip

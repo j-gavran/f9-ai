@@ -129,6 +129,15 @@ def test_the_master_page_shows_to_the_masters_alone_and_asks_why():
     assert "const paused = state.paused_by ? `paused by the swarm's master" in SITE.read_text()  # its page says why
 
 
+def test_the_crew_editor_offers_every_model_for_the_admin_and_saves_no_crew_without_one():
+    editor = (SITE.parent / "crew.js").read_text()
+    admin = editor[editor.index("function adminPart(") : editor.index("// Show the editor in")]
+    assert 'item.backend === "claude"' not in admin and "const models = [...options.models]" in admin
+    assert "With none, you are the Admin" not in editor and "Every crew has an Admin" in admin
+    save = editor[editor.index("} else if (target.dataset.save !== undefined) {") :]
+    assert save.index("if (!state.admin.models.length) {") < save.index("await config.onSave(value());")
+
+
 def test_the_board_has_a_page_of_its_areas():
     page = SITE.read_text()
     assert '<a href="#/forums">Areas</a>' in page and "forums: viewForums" in page

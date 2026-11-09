@@ -1,4 +1,4 @@
-"""The Admin's desk: its briefing, when to wake it, and the fresh Claude session of each wake.
+"""The Admin's desk: its briefing, when to wake it, and each wake, on Claude or on a CERN or local model.
 
 The Admin keeps no conversation. Each wake starts a new session from a briefing of fixed size, with the notes
 it left at its last wake, so a wake costs about the same in the eighth hour of a swarm as in the first.
@@ -10,8 +10,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from f9_swarm.agents.claude import ClaudeModel
-from f9_swarm.config import Config
+from f9_swarm.config import Config, Model
 from f9_swarm.log import logger
 from f9_swarm.swarm.board import Board
 from f9_swarm.swarm.branches import integration_tree
@@ -376,10 +375,21 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
 
 
 class AdminTools:
-    """The Admin's powers as tools, called through the hub with the Admin's token."""
+    """The Admin's powers as tools, called through the hub with the Admin's token: served to a Claude session, or
+    run in the agent loop of an Admin on a CERN or local model.
+    """
 
     def __init__(self, client: HubClient) -> None:
         self.client = client
+        self.changed: set[str] = set()  # the files a run changed: the Admin changes none
+
+    def finishes(self, name: str) -> bool:
+        """Return whether tool `name` ends the wake: none does, the Admin's last reply ends it."""
+        return False
+
+    def at_end(self, name: str) -> bool:
+        """Return whether tool `name` may run when the wake's turns are up: none, its last reply sums it up."""
+        return False
 
     def schemas(self) -> list[dict[str, Any]]:
         """Return the tool definitions, in the shape of the agents' tools."""
@@ -746,7 +756,8 @@ class AdminDesk:
         self.directory = directory
         self.crew = crew
         self.executor = crew.executor  # a wake is a process of its own, on the machine of the swarm's owner
-        self._wake: tuple[str, float] | None = None  # the stamp of the wake that runs, and when it started
+        # The stamp of the wake that runs, when it started, and whether on its owner's own account, else a pledge's.
+        self._wake: tuple[str, float, bool] | None = None
 
     @property
     def role(self) -> DeskModels | None:
@@ -814,16 +825,15 @@ class AdminDesk:
         in_flight = task["status"] in ("open", "assigned", "working")
         return not in_flight or time.time() - task["created"] >= base.task_minutes * 60
 
-    def model(self, waiting: list[dict[str, Any]]) -> ClaudeModel:
-        """Return the model of a wake for `waiting`: the Admin's last one for high stakes, else its first."""
+    def model(self, waiting: list[dict[str, Any]]) -> Model:
+        """Return the model of a wake for `waiting`: the Admin's last one for high stakes, else its first; of Claude,
+        of CERN or local.
+        """
         role = self.role
         if role is None:
             raise RuntimeError("The crew names no models for the Admin.")
         high = any(item["kind"] in HIGH_STAKES for item in waiting)
-        model = self.config.models[role.models[-1] if high else role.models[0]]
-        if not isinstance(model, ClaudeModel):
-            raise RuntimeError(f"The Admin's model {model.name} is not a Claude model.")
-        return model
+        return self.config.models[role.models[-1] if high else role.models[0]]
 
     def tick(self) -> None:
         """Take in the wake that ended, and wake the Admin when its inbox needs it, after the scribe's briefing."""
@@ -858,19 +868,25 @@ class AdminDesk:
         }  # fmt: skip
         write_private(order_file(self.directory, stamp), json.dumps(order), SHARED)
         token = self.board.token("admin")
+        args, env, log = [str(self.directory), stamp], {"F9_SWARM_TOKEN": token}, self.directory / "logs" / "wake.log"
+        own = True  # on the owner's runner and account, as the owner's Admin
         try:
-            self.executor.start(
-                WAKE, "f9_swarm.swarm.wake", [str(self.directory), stamp], {"F9_SWARM_TOKEN": token},
-                self.directory / "logs" / "wake.log", model=model.name, owner=True,
-            )  # fmt: skip
-        except RuntimeError as e:  # such as Claude Code not logged in on the owner's runner: the next round tries again
+            try:
+                self.executor.start(WAKE, "f9_swarm.swarm.wake", args, env, log, model=model.name, owner=True)
+            except RuntimeError as mine:  # such as no Claude Code on the owner's runner: on a pledge of the model
+                own = False
+                try:
+                    self.executor.start(WAKE, "f9_swarm.swarm.wake", args, env, log, model=model.name)
+                except RuntimeError as e:
+                    raise RuntimeError(f"{mine} Nor on a pledge: {e}") from e
+        except RuntimeError as e:  # the next round tries again
             why = f"The Admin cannot wake on {model.name} now: {e}"
             if self.board.get("wake_blocked") != why:
                 self.board.set("wake_blocked", why)
                 self.board.log("wake-failed", "hub", "swarm", why)  # no wake: the cap of an hour counts none
             return
         self.board.set("wake_blocked", "")
-        self._wake = (stamp, started)
+        self._wake = (stamp, started, own)
         self.board.log("wake", "hub", "swarm", f"The Admin wakes on {model.name} for {len(waiting)} new item(s).")
 
     def collect(self) -> None:
@@ -882,10 +898,11 @@ class AdminDesk:
         code = self.executor.poll(WAKE)
         if code is None:
             return
+        runner = self.executor.where(WAKE)  # whose runner ran it, whose pledge paid unless it was the owner's own
         self.executor.forget(WAKE)
         if self._wake is None:
             return
-        stamp, started = self._wake
+        stamp, started, own = self._wake
         self._wake = None
         try:
             result: dict[str, Any] = json.loads(result_file(self.directory, stamp).read_text())
@@ -901,6 +918,7 @@ class AdminDesk:
                 "admin", model, "admin", input_tokens=int(result.get("input_tokens") or 0),
                 cached_tokens=int(result.get("cached_tokens") or 0), output_tokens=int(result.get("output_tokens") or 0),
                 usd=float(result.get("usd") or 0.0), seconds=float(result.get("seconds") or 0.0), role="admin",
+                runner="" if own else runner,
             )  # fmt: skip
         if result.get("status") == "done":
             self.board.set("admin_handled", str(started))

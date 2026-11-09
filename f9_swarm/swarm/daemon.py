@@ -253,7 +253,7 @@ class Swarm:
         workdir = str(data.get("workdir") or "").strip()
         if workdir and not workdir.startswith(("/", "~")):
             raise BoardError("Give the folder as a full path on the machine of your runner, such as ~/project.")
-        settings, _ = check_crew(data.get("crew") or {}, self.config, "headless")
+        settings, _ = check_crew(data.get("crew") or {}, self.config)
         try:
             forum = folders.check_name(str(data.get("name") or ""), self.taken_names())
         except ValueError as e:

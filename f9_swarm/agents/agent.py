@@ -7,13 +7,13 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import openai
 
 from f9_swarm.agents.model import ChatModel, Reply
 from f9_swarm.agents.runs import Run, RunStore
-from f9_swarm.agents.tools import MODE_DESCRIPTIONS, MODE_TOOLS, Tools
+from f9_swarm.agents.tools import MODE_DESCRIPTIONS, MODE_TOOLS
 from f9_swarm.log import logger
 
 KEEP_RECENT = 6  # trailing messages that eliding leaves alone
@@ -216,6 +216,28 @@ def preview(arguments: str) -> str:
     return ", ".join(parts)
 
 
+class ToolSet(Protocol):
+    """What the loop needs of its tools: an agent's `Tools`, or another set, such as the Admin's."""
+
+    changed: set[str]  # the files the run changed
+
+    def schemas(self) -> list[dict[str, Any]]:
+        """Return the tool definitions."""
+        ...
+
+    def call(self, name: str, arguments: str) -> str:
+        """Run tool `name` with JSON `arguments`, and return what happened as text."""
+        ...
+
+    def finishes(self, name: str) -> bool:
+        """Return whether tool `name` hands the run's report in."""
+        ...
+
+    def at_end(self, name: str) -> bool:
+        """Return whether tool `name` may run when the final report is due."""
+        ...
+
+
 class Agent:
     """Drive one run: alternate model turns and tool calls until the model reports back."""
 
@@ -223,7 +245,7 @@ class Agent:
         self,
         run: Run,
         model: ChatModel,
-        tools: Tools,
+        tools: "ToolSet",
         store: RunStore,
         config: AgentConfig,
         before_turn: Callable[[Run], Directive] | None = None,

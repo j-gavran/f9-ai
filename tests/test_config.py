@@ -216,7 +216,10 @@ def test_other_swarm_files_replace_those_of_the_config_and_a_bad_one_names_itsel
             {"models": models(small={"kind": "embedding"}), "crew": {"models": ["small"]}},
             "names small, an embedding model, which no agent runs on",
         ),
-        ({"crew": {"admin": {"models": ["m"]}}}, "admin runs on Claude models only, and m is not one"),
+        (
+            {"models": models(small={"kind": "embedding"}), "crew": {"admin": {"models": ["small"]}}},
+            "admin runs on models agents run on, and small is not one",
+        ),
         ({"crew": {"admin": {"models": []}}}, "models must be a non-empty list"),
         ({"crew": {"admin": {"models": ["claude"], "effort": "huge"}}}, "admin.effort 'huge' does not suit claude"),
         ({"crew": {"helper": {"models": ["claude"]}}}, "helper: the swarm has no helpers any more"),

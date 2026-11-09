@@ -329,9 +329,9 @@ is one of two kinds:
   Claude and CERN models too, as far as the users pledge them. A model may come twice, each time at an effort of
   its own.
 
-Both name the Admin's Claude models, cheapest first, whose last takes the high-stakes wakes, a challenged
-conclusion and the final report; and their effort, or each model's own. Without them, only a manual Admin
-(`start --admin manual`) runs the subforum. A Claude or CERN model runs on what the users pledge, and its agents
+Both name the Admin's models, cheapest first, whose last takes the high-stakes wakes, a challenged conclusion
+and the final report; and their effort, or each model's own. They are any models agents run on: of Claude, of CERN
+or local. A crew picked on the website always has them. A Claude or CERN model runs on what the users pledge, and its agents
 wait while nobody pledges it.
 
 A swarm of your own, without the daemon, may take its crew from a crew file that the config names with `crew:`,
@@ -349,7 +349,7 @@ models:                       # what the Admin may hire agents on
 
 | Key | Default | Meaning |
 |---|---|---|
-| `admin.models` | none | the Admin's Claude models, cheapest first |
+| `admin.models` | none | the Admin's models, cheapest first: of Claude, of CERN or local |
 | `admin.effort` | `null` | their reasoning effort; `null` takes each model's own |
 | `models` | `[]` | `local`, `all`, the name of a model, or an entry of the keys below |
 | `model` | required | a model of `models` in config.yaml, not an embedding one |

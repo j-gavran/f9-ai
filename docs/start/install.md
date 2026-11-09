@@ -50,7 +50,8 @@ Code not logged in there.
 ![Your pledge on the website](../images/pledge.png)
 
 F9 pledges the GPU pcs: they need no pledge of yours, and the swarm shares them fairly between the users. Nor does
-your own Admin, which wakes on your Claude account whatever you pledge. Your runner gives your pledge while it runs; `f9-swarm runner start` starts it again, and `f9-swarm runner status`
+your own Admin, which on Claude wakes on your Claude account whatever you pledge, and on another's pledge only when
+your runner has no Claude. Your runner gives your pledge while it runs; `f9-swarm runner start` starts it again, and `f9-swarm runner status`
 shows yours and every other.
 
 ## 5. The website

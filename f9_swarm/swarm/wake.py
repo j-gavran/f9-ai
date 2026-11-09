@@ -1,7 +1,8 @@
-"""The Admin's wake as a process of its own: one fresh Claude Code session on its briefing, with the Admin's tools.
+"""The Admin's wake as a process of its own, on its briefing, with the Admin's tools: one fresh Claude Code session
+on a Claude model, or the agent loop of the swarm's agents on a CERN or local one.
 
-The hub starts it through its executor, on the machine of the swarm's owner, whose Claude login it uses, with the
-Admin's token in `$F9_SWARM_TOKEN`:
+The hub starts it through its executor, on the runner of the swarm's owner, whose Claude login it uses, or else on
+a runner whose pledge gives the model, with the Admin's token in `$F9_SWARM_TOKEN`:
 
     python -m f9_swarm.swarm.wake SWARM_DIR STAMP
 
@@ -18,12 +19,14 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from f9_swarm.agents.agent import Agent
 from f9_swarm.agents.claude import ClaudeModel, ClaudeSession, SessionOptions
 from f9_swarm.agents.runs import Run, RunStore
-from f9_swarm.config import load_config
-from f9_swarm.swarm.admin import MANUAL, SHARED, SPECS, order_file, result_file, write_private
-from f9_swarm.swarm.client import api_env
+from f9_swarm.config import Config, load_config
+from f9_swarm.swarm.admin import MANUAL, SHARED, SPECS, AdminTools, order_file, result_file, write_private
+from f9_swarm.swarm.client import api_client, api_env
 from f9_swarm.swarm.lifecycle import files_of
+from f9_swarm.swarm.member import connect
 
 GUIDE = Path(__file__).resolve().parents[2] / "instructions" / "f9_swarm.md"  # the group's guide for Claude sessions
 
@@ -48,8 +51,42 @@ def wake(directory: Path, stamp: str) -> dict[str, Any]:
     order = json.loads(order_file(directory, stamp).read_text())
     config = load_config(Path(order["config"]), files_of(directory))
     model = config.models.get(order["model"])
-    if not isinstance(model, ClaudeModel):
-        raise ValueError(f"The Admin wakes on a Claude model, not {order['model']}.")
+    if model is None:
+        raise ValueError(f"The Admin's model {order['model']} is not a model of the swarm.")
+    # The swarm's directory has no project instructions for Claude Code to load.
+    run = Run.new(f"Your briefing:\n\n{order['briefing']}", "none", directory, MANUAL)
+    run.model = model.name
+    run.client = socket.gethostname()
+    run.pid = os.getpid()
+    store = RunStore(directory / "runs")
+    try:
+        if isinstance(model, ClaudeModel):
+            session(config, model, order, directory, run, store)
+        else:
+            loop(config, model.name, order["effort"], directory, run, store)
+    except Exception as e:  # noqa: BLE001  the hub hears of a failed wake, and tries again
+        run.status = "error"
+        run.error = str(e)
+    return {
+        "run": run.id, "model": model.name, "status": run.status, "usd": run.cost_usd, "turns": run.turns,
+        "final": run.final or run.error, "error": run.error, "input_tokens": run.prompt_tokens,
+        "cached_tokens": run.cached_tokens, "output_tokens": run.completion_tokens, "seconds": run.elapsed_s,
+    }  # fmt: skip
+
+
+def loop(config: Config, model: str, effort: str | None, directory: Path, run: Run, store: RunStore) -> None:
+    """Run the wake on a CERN or local `model` at `effort`: the agent loop of the swarm's agents, with the Admin's
+    tools, until the Admin's last reply, or its turns are up.
+    """
+    tools = AdminTools(api_client(directory, os.environ["F9_SWARM_TOKEN"]))
+    chat = connect(config, model, effort, run, store)
+    Agent(run, chat, tools, store, dataclasses.replace(config.agent, mode="none")).execute()
+
+
+def session(
+    config: Config, model: ClaudeModel, order: dict[str, Any], directory: Path, run: Run, store: RunStore
+) -> None:
+    """Run the wake on Claude `model`: a fresh Claude Code session, with the Admin's tools served by MCP."""
     server = {
         "command": sys.executable,
         "args": ["-m", "f9_swarm.swarm.mcp", str(directory), "admin"],
@@ -60,23 +97,8 @@ def wake(directory: Path, stamp: str) -> dict[str, Any]:
     config_file.unlink(missing_ok=True)
     write_private(config_file, json.dumps({"mcpServers": {"admin": server}}))
     options = SessionOptions(instructions(), config_file, [f"mcp__admin__{name}" for name in SPECS])
-    # The swarm's directory has no project instructions for Claude Code to load.
-    run = Run.new(f"Your briefing:\n\n{order['briefing']}", "none", directory, MANUAL)
-    run.model = model.name
-    run.client = socket.gethostname()
-    run.pid = os.getpid()
-    store = RunStore(directory / "runs")
     claude = dataclasses.replace(config.claude, run_usd=float(order["budget"]))
-    try:
-        ClaudeSession(claude, model, order["effort"], options).execute(run, store)
-    except Exception as e:  # noqa: BLE001  the hub hears of a failed wake, and tries again
-        run.status = "error"
-        run.error = str(e)
-    return {
-        "run": run.id, "model": model.name, "status": run.status, "usd": run.cost_usd, "turns": run.turns,
-        "final": run.final or run.error, "error": run.error, "input_tokens": run.prompt_tokens,
-        "cached_tokens": run.cached_tokens, "output_tokens": run.completion_tokens, "seconds": run.elapsed_s,
-    }  # fmt: skip
+    ClaudeSession(claude, model, order["effort"], options).execute(run, store)
 
 
 def main(argv: list[str]) -> int:

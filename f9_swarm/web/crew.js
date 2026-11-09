@@ -96,17 +96,25 @@ const CrewEditor = (() => {
     </div>`;
   }
 
+  // The Admin, on any model agents run on: Claude, CERN or local. Every crew has one.
   function adminPart(options, admin, disabled, quota) {
-    const claude = options.models.filter((item) => item.backend === "claude").sort((a, b) => price(a) - price(b));
-    if (!claude.length) return "";
-    const boxes = claude.map((item) => `<label class="choice" title="${item.price ? `$${item.price[0]} in, $${item.price[1]} out, per million tokens` : ""}">
+    const order = Object.fromEntries(BACKENDS.map(([backend], index) => [backend, index]));
+    const models = [...options.models].sort((a, b) => (order[a.backend] ?? 9) - (order[b.backend] ?? 9) || price(a) - price(b));
+    if (!models.length) return "";
+    const boxes = models.map((item) => `<label class="choice" title="${item.price ? `$${item.price[0]} in, $${item.price[1]} out, per million tokens` : "free of Claude costs"}">
       <input type="checkbox" data-admin="${h(item.name)}"${admin.models.includes(item.name) ? " checked" : ""}${disabled}> ${h(item.name)}</label>`).join("");
-    const efforts = claude[0].efforts.map((effort) => `<option${admin.effort === effort ? " selected" : ""}>${h(effort)}</option>`).join("");
+    // The efforts every model of the Admin takes, so that one effort suits them all.
+    const chosen = models.filter((item) => admin.models.includes(item.name));
+    const efforts = (chosen.length ? chosen : models.slice(0, 1)).map((item) => item.efforts || [])
+      .reduce((common, list) => common.filter((effort) => list.includes(effort)));
+    if (admin.effort && !efforts.includes(admin.effort)) admin.effort = null;  // one its models no longer all take
+    const options_ = efforts.map((effort) => `<option${admin.effort === effort ? " selected" : ""}>${h(effort)}</option>`).join("");
     return `<div class="section"><h3>Admin</h3>
-      <div class="hint">A fresh Claude session at each wake, on your Claude account: it decides what its inbox needs${quota ? ", and hires the crew within the quota" : ""}.
-        Its first model takes the routine wakes, its last the high-stakes ones. With none, you are the Admin.</div>
+      <div class="hint">Every crew has an Admin: it decides what its inbox needs${quota ? ", and hires the crew within the quota" : ""}.
+        Its first model takes the routine wakes, its last the high-stakes ones. On Claude it is a fresh Claude session at each wake, on your Claude account,
+        or on another's pledge when your runner has no Claude; on a CERN or local model, the agents' own loop.</div>
       <div class="choices">${boxes}</div>
-      <label class="inline">Effort <select data-field="admin-effort"${disabled}><option value="">each model's own</option>${efforts}</select></label></div>`;
+      <label class="inline">Effort <select data-field="admin-effort"${disabled}><option value="">each model's own</option>${options_}</select></label></div>`;
   }
 
   // Show the editor in `root`; `config` has the crew to show (`settings`), whether it may be changed (`editable`),
@@ -217,6 +225,7 @@ const CrewEditor = (() => {
         const name = target.dataset.admin;
         state.admin.models = target.checked ? [...state.admin.models, name] : state.admin.models.filter((found) => found !== name);
         changed();
+        render();  // the efforts its models take together
       } else if (target.dataset.field === "admin-effort") {
         state.admin.effort = target.value || null;
         changed();
@@ -243,6 +252,11 @@ const CrewEditor = (() => {
         changed();
         render();
       } else if (target.dataset.save !== undefined) {
+        if (!state.admin.models.length) {  // the daemon refuses it too
+          note = "Pick the Admin's model: every crew has an Admin.";
+          render();
+          return;
+        }
         target.disabled = true;
         try {
           await config.onSave(value());

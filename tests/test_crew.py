@@ -53,6 +53,9 @@ class FakeProcess:
         return self.code
 
 
+ADMIN_PICK = {"models": ["claude"]}  # every crew has an Admin
+
+
 def end_processes():
     """End the fake processes of the tasks, as the process of a task ends after its report."""
     for process in FakeProcess.started:
@@ -740,7 +743,7 @@ def test_the_owner_picks_the_agents_one_by_one_and_the_hub_keeps_the_crew_so(con
     specialists = {"numerics": {"description": "Knows floating point.", "models": ["m"]}}
     hub = make_swarm(config_file, tmp_path, monkeypatch, ROLES, {}, specialists=specialists)
     owner = Actor(getpass.getuser(), "user")
-    picked = {"mode": "explicit", "agents": [
+    picked = {"mode": "explicit", "admin": ADMIN_PICK, "agents": [
         {"role": "worker", "model": "m", "count": 2}, {"role": "reviewer", "model": "claude", "effort": "low", "count": 1},
     ]}  # fmt: skip
     answer = hub.set_crew(owner, picked)
@@ -755,7 +758,9 @@ def test_the_owner_picks_the_agents_one_by_one_and_the_hub_keeps_the_crew_so(con
     first, second = [agent["name"] for agent in hub.crew.agents() if agent["role"] == "worker"]
     hub.board.set_task(first, 1)
     hub.board.set_task(second, 2)
-    hub.set_crew(owner, {"mode": "explicit", "agents": [{"role": "worker", "model": "m", "count": 1}]})
+    hub.set_crew(
+        owner, {"mode": "explicit", "admin": ADMIN_PICK, "agents": [{"role": "worker", "model": "m", "count": 1}]}
+    )
     assert [agent["name"] for agent in hub.crew.agents()] == [first, second]  # the reviewer retired; both work
     items = [item for item in hub.board.inbox("admin") if item["kind"] == "picked"]
     assert len(items) == 1 and "the agents 1 worker on m" in items[0]["subject"]  # the latest change alone
@@ -767,18 +772,32 @@ def test_the_owner_picks_the_agents_one_by_one_and_the_hub_keeps_the_crew_so(con
     hub.tick()  # the crew stays as its owner picked it
     assert [agent["role"] for agent in hub.crew.agents()] == ["worker"]
     for data, why in (
-        ({"mode": "explicit", "agents": []}, "at least one agent"),
-        ({"mode": "explicit", "agents": [{"role": "nope", "model": "m"}]}, "no role or specialist"),
-        ({"mode": "explicit", "agents": [{"role": "worker", "model": "nope"}]}, "no model agents run on"),
-        ({"mode": "explicit", "agents": [{"role": "worker", "model": "m", "count": 21}]}, "between 1 and 20"),
-        ({"mode": "explicit", "agents": [{"role": "worker", "model": "m", "effort": "max"}]}, "does not suit m"),
+        ({"mode": "explicit", "admin": ADMIN_PICK, "agents": []}, "at least one agent"),
         (
-            {"mode": "explicit", "agents": [{"role": "numerics", "model": "claude"}]},
+            {"mode": "explicit", "admin": ADMIN_PICK, "agents": [{"role": "nope", "model": "m"}]},
+            "no role or specialist",
+        ),
+        (
+            {"mode": "explicit", "admin": ADMIN_PICK, "agents": [{"role": "worker", "model": "nope"}]},
+            "no model agents run on",
+        ),
+        (
+            {"mode": "explicit", "admin": ADMIN_PICK, "agents": [{"role": "worker", "model": "m", "count": 21}]},
+            "between 1 and 20",
+        ),
+        (
+            {"mode": "explicit", "admin": ADMIN_PICK, "agents": [{"role": "worker", "model": "m", "effort": "max"}]},
+            "does not suit m",
+        ),
+        (
+            {"mode": "explicit", "admin": ADMIN_PICK, "agents": [{"role": "numerics", "model": "claude"}]},
             "a numerics works on m, not on claude",
         ),
-        ({"mode": "quota", "models": ["local"]}, "The Admin hires within a quota"),
+        ({"mode": "quota", "models": ["local"]}, "Pick the Admin's model"),
+        ({"mode": "explicit", "agents": [{"role": "worker", "model": "m"}]}, "Pick the Admin's model"),  # never none
+        ({"mode": "explicit", "admin": {"models": []}, "agents": [{"role": "worker", "model": "m"}]}, "Admin's model"),
         ({"mode": "quota", "models": [], "admin": {"models": ["claude"]}}, "at least one model"),
-        ({"mode": "quota", "models": ["local"], "admin": {"models": ["m"]}}, "Claude models only"),
+        ({"mode": "quota", "models": ["local"], "admin": {"models": ["nope"]}}, "nope, which is not in models"),
         ({"mode": "both"}, "agent by agent"),
     ):
         with pytest.raises(BoardError, match=why):
@@ -790,14 +809,21 @@ def test_the_owner_picks_the_agents_one_by_one_and_the_hub_keeps_the_crew_so(con
 def test_a_picked_crew_is_hired_as_room_comes_and_the_admin_is_never_asked_to_hire(config_file, tmp_path, monkeypatch):
     hub = make_swarm(config_file, tmp_path, monkeypatch, ROLES, {})
     owner, admin = Actor(getpass.getuser(), "user"), Actor("admin", "admin")
-    hub.set_crew(owner, {"mode": "explicit", "agents": [{"role": "worker", "model": "m", "count": 3}]})
+    hub.set_crew(
+        owner, {"mode": "explicit", "admin": ADMIN_PICK, "agents": [{"role": "worker", "model": "m", "count": 3}]}
+    )
     hub.tick()
     assert [item["kind"] for item in hub.board.inbox("admin")] == ["picked"]  # complete, but no wake saw it yet
     old = [agent["name"] for agent in hub.crew.agents()]
     for number, name in enumerate(old, 1):
         hub.board.set_task(name, number)  # all three at work
     hub.set_crew(
-        owner, {"mode": "explicit", "agents": [{"role": "worker", "model": "m", "effort": "high", "count": 3}]}
+        owner,
+        {
+            "mode": "explicit",
+            "admin": ADMIN_PICK,
+            "agents": [{"role": "worker", "model": "m", "effort": "high", "count": 3}],
+        },
     )
     assert [agent["name"] for agent in hub.crew.agents()] == old  # no room yet: they work on
     hub.board.raise_item("admin", "hire", "3 ready task(s) wait. Room to hire: m 2 free slot(s).", stakes=2)
@@ -839,7 +865,9 @@ def test_a_task_for_the_dispatcher_plans(staffed):
 def test_the_owner_retires_an_agent_and_the_crew_keeps_one_fewer(config_file, tmp_path, monkeypatch):
     hub = make_swarm(config_file, tmp_path, monkeypatch, ROLES, {})
     owner = Actor(getpass.getuser(), "user")
-    hub.set_crew(owner, {"mode": "explicit", "agents": [{"role": "worker", "model": "m", "count": 2}]})
+    hub.set_crew(
+        owner, {"mode": "explicit", "admin": ADMIN_PICK, "agents": [{"role": "worker", "model": "m", "count": 2}]}
+    )
     first, second = [agent["name"] for agent in hub.crew.agents()]
     answer = hub.owner_retire(owner, first)
     assert [agent["name"] for agent in answer["agents"]] == [second]
