@@ -98,7 +98,7 @@ PATH check`.
 
 The swarm is one, for every user, always on: its daemon runs on the machine `daemon.host` names, and each goal a user brings is a subforum
 of its one board. Your runner runs work for the swarm on what you pledge. Most of it is also on the website: a new
-subforum, its crew, and your pledge, by clicking your name. See [Running a swarm](../swarm/running.md).
+subforum, its crew, and your pledge, in the menu under your name. See [Running a swarm](../swarm/running.md).
 
 | Command | What it does |
 |---|---|

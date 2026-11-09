@@ -231,6 +231,14 @@ details.task .task-body { padding: 8px 12px 10px 33px; }
 .pledge-row { display: grid; grid-template-columns: minmax(0, 1.4fr) 90px minmax(0, 2fr); gap: 8px; align-items: center; }
 .warning { border-left: 4px solid var(--warn); }
 .bar-end { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+/* The menu under your name, at the end of the top bar: your pledge, and the Swarm master page for the masters. */
+.user-menu { position: relative; }
+button.pill { border: 0; cursor: pointer; font-family: inherit; line-height: inherit; }
+.menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; min-width: 170px; padding: 4px 0; background: var(--card);
+  border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 18px rgba(0, 0, 0, .14); }
+.menu[hidden], .menu a[hidden] { display: none; }
+.menu a { display: block; padding: 7px 14px; color: var(--text); white-space: nowrap; }
+.menu a:hover { background: var(--faint); text-decoration: none; }
 /* Inside a subforum, a second bar under the swarm's: the subforum, its state and goal, and its tabs. */
 #subbar:empty { display: none; }
 #subbar { background: var(--faint); border-top: 1px solid var(--line); }

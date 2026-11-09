@@ -13,7 +13,11 @@ try { const theme = localStorage.getItem("f9-swarm-theme"); if (theme === "light
 .goal-line { color: var(--text); margin: 4px 0 2px; overflow-wrap: anywhere; }
 .where { color: var(--muted); font-size: 12px; }
 #who:hover { box-shadow: 0 0 0 1px var(--accent); text-decoration: none; }
-/* The Master page: the actions of each row, and the masters' log. */
+/* The Master page: the actions of each row, the allocations' form, and the masters' log. */
+.alloc-form { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; margin-top: 10px; }
+.alloc-form label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
+.alloc-form label[hidden] { display: none; }
+.alloc-form label.wide { flex: 1 1 260px; }
 .acts a { margin-right: 10px; font-size: 12px; white-space: nowrap; }
 .event { padding: 4px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 /* The knowledge base: its search, its graph, and the document chosen. */
@@ -458,7 +462,7 @@ async function viewMaster() {
     const open = ["starting", "running", "paused"].includes(forum.status);
     const acts = [
       open ? act(forum.status === "paused" ? "Resume" : "Pause", `forums/${name}/${forum.status === "paused" ? "resume" : "pause"}`) : "",
-      open ? act("Caps", `forums/${name}/budget`, {caps: true}) : "", open ? act("Admin", `forums/${name}/crew`, {admin: true}) : "",
+      open ? act("Caps", `forums/${name}/budget`, {caps: true}) : "", open ? `<a href="#/master/crew/${name}">Crew</a>` : "",
       open ? act("Stop", `forums/${name}/stop`) : "",
       act("Delete", `forums/${name}/delete`, {confirm: forum.forum}, true)].join("");
     return `<tr><td><a href="${forumLink(forum.forum)}">${esc(forum.forum)}</a></td><td>${esc(forum.owner)}</td>
@@ -502,17 +506,31 @@ async function viewMaster() {
   const log = data.log.map((event) => `<div class="event"><span class="meta">${ago(event.created)}</span> ${esc(event.reason)}</div>`).join("");
   const rules = data.allocations;
   const lines = allocationLines(rules);
+  // Each allocation undone by a button, which takes the reason of the form below.
+  const undo = (label, kind, payload) => `<a href="#" data-alloc="${esc(JSON.stringify([kind, payload]))}">${label}</a>`;
   const removes = [
-    ...Object.keys(rules.weights).map((who) => act("Remove", "allocations/weight", {who, weight: 1})),
-    ...Object.keys(rules.caps).map((key) => act("Remove", "allocations/cap", {who: key.split("|")[0], model: key.split("|")[1], agents: null})),
-    ...Object.keys(rules.reserves).map((key) => act("Remove", "allocations/reserve", {who: key.split("|")[0], model: key.split("|")[1], agents: 0})),
-    ...rules.no_gpu.map((forum) => act("Remove", "allocations/gpu", {forum, allowed: true})),
-    ...Object.entries(rules.out).flatMap(([pc, models]) => models.map((model) => act("Put back", "allocations/pc", {pc, model, out: false}))),
+    ...Object.keys(rules.weights).map((who) => undo("Remove", "weight", {who, weight: 1})),
+    ...Object.keys(rules.caps).map((key) => undo("Remove", "cap", {who: key.split("|")[0], model: key.split("|")[1], agents: null})),
+    ...Object.keys(rules.reserves).map((key) => undo("Remove", "reserve", {who: key.split("|")[0], model: key.split("|")[1], agents: 0})),
+    ...rules.no_gpu.map((forum) => undo("Remove", "gpu", {forum, allowed: true})),
+    ...Object.entries(rules.out).flatMap(([pc, models]) => models.map((model) => undo("Put back", "pc", {pc, model, out: false}))),
   ];
   const allocations = lines.map((line, index) => `<tr><td>${line}</td><td class="acts">${removes[index]}</td></tr>`).join("");
-  const adds = [act("+ Weight", "allocations/weight", {ask: ["who", "weight"]}), act("+ Cap", "allocations/cap", {ask: ["who", "model", "agents"]}),
-    act("+ Reserve", "allocations/reserve", {ask: ["who", "model", "agents"]}), act("+ Keep off the GPU pcs", "allocations/gpu", {ask: ["forum"], allowed: false}),
-    act("+ Take a pc out", "allocations/pc", {ask: ["pc", "model"], out: true})].join("");
+  const options = (pairs) => pairs.map(([value, label]) => `<option value="${esc(value)}">${esc(label)}</option>`).join("");
+  const form = `<form class="form alloc-form" id="alloc-form">
+      <label>Change <select name="kind">${options([["weight", "the weight of a user or subforum"], ["cap", "a cap on a model"],
+        ["reserve", "a reserve of a GPU model"], ["gpu", "a subforum off the GPU pcs"], ["pc", "a pc out of a model"]])}</select></label>
+      <label data-for="weight cap reserve">Of <select name="who"><optgroup label="Users">${options(data.users.map((user) => [`user:${user.name}`, user.name]))}</optgroup>
+        <optgroup label="Subforums">${options(data.forums.map((forum) => [`forum:${forum.forum}`, forum.forum]))}</optgroup></select></label>
+      <label data-for="gpu">Subforum <select name="forum">${options(data.forums.map((forum) => [forum.forum, forum.forum]))}</select></label>
+      <label data-for="pc">Pc <select name="pc">${options(data.hosts.map((host) => [host.name, host.name]))}</select></label>
+      <label data-for="cap reserve pc">Model <select name="model"></select></label>
+      <label data-for="weight">Weight <input name="weight" type="number" min="0.1" max="100" step="0.1" value="2"></label>
+      <label data-for="cap reserve">Agents at once <input name="agents" type="number" min="0" max="100" step="1" value="1"></label>
+      <label class="wide">Why <input name="reason" placeholder="The masters' log keeps it, and the subforum concerned hears it"></label>
+      <button type="submit" class="primary">Allocate</button><span class="hint note" id="alloc-note"></span>
+    </form>`;
+  mounts.push(() => mountAllocations(data));
   const none = (what) => `<div class="meta">${what}</div>`;
   return `<div class="card goal"><div class="label">Master</div><h2>The whole swarm, for its masters</h2>
       <div class="meta">Every subforum, process, server, runner and user. Each action asks why: the masters' log keeps it, and the subforum concerned hears of it on its log.</div></div>
@@ -526,9 +544,94 @@ async function viewMaster() {
     <div class="card"><h3>Users</h3><table><tr><th>User</th><th>Since</th><th>Subforums</th><th>Pledge</th><th>Runner on</th><th>Paid</th><th>Blocked</th><th></th></tr>${users}</table>
       <div class="meta" style="margin-top:6px">Sign out gives a user a new token: their links and sign-in work again once they sign in. A blocked user can do nothing, and their runner stops.</div></div>
     <div class="card"><h3>Allocations</h3>${allocations ? `<table>${allocations}</table>` : none("None: the users share each model equally, and then the subforums of each user.")}
-      <div class="acts" style="margin-top:8px">${adds}</div>
+      ${form}
       <div class="meta" style="margin-top:6px">A weight of 2 gets twice the share of a model when several want it; a cap is the most agents at once; a reserve keeps slots of a GPU model while its holder wants them. A pc taken out of a model takes no new agent of it, and its server stops once idle.</div></div>
     <div class="card"><h3>What the masters did</h3>${log || none("Nothing yet.")}</div>`;
+}
+
+// The allocations' form of the Master page: its fields follow the kind of allocation, each list of models what that
+// kind may name, and the page holds still while a master fills it in.
+function mountAllocations(data) {
+  const form = document.getElementById("alloc-form");
+  if (!form) return;
+  const field = (name) => form.elements.namedItem(name);
+  const note = document.getElementById("alloc-note");
+  const supply = Object.entries(front.supply || {});
+  const local = supply.filter(([, found]) => found.backend === "local").map(([name]) => name);
+  const served = Object.fromEntries(data.hosts.map((host) => [host.name, host.servers.map((server) => server.name)]));
+  const models = () => {
+    const kind = field("kind").value;
+    const names = kind === "reserve" ? local : ["*", ...(kind === "pc" ? served[field("pc").value] || [] : supply.map(([name]) => name))];
+    field("model").innerHTML = names.map((name) => `<option value="${esc(name)}">${name === "*" ? "every model" : esc(name)}</option>`).join("");
+  };
+  const fields = () => {
+    for (const label of form.querySelectorAll("[data-for]")) label.hidden = !label.dataset.for.split(" ").includes(field("kind").value);
+    models();
+  };
+  const send = async (kind, payload) => {
+    const reason = field("reason").value.trim();
+    if (!reason) {
+      note.textContent = "Say why first: the masters' log keeps it, and the subforum concerned hears it.";
+      field("reason").focus();
+      return;
+    }
+    try {
+      await api(`/api/master/allocations/${kind}`, {...payload, reason});
+      editing = false;
+      refresh(true);
+    } catch (error) {
+      note.textContent = error.message;
+    }
+  };
+  field("kind").addEventListener("change", fields);
+  field("pc").addEventListener("change", models);
+  form.addEventListener("input", () => { editing = true; });  // the page holds still while it is filled in
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const kind = field("kind").value;
+    const who = field("who").value, model = field("model").value;
+    send(kind, {
+      weight: {who, weight: Number(field("weight").value)}, cap: {who, model, agents: Number(field("agents").value)},
+      reserve: {who, model, agents: Number(field("agents").value)}, gpu: {forum: field("forum").value, allowed: false},
+      pc: {pc: field("pc").value, model, out: true},
+    }[kind]);
+  });
+  for (const link of document.querySelectorAll("[data-alloc]")) {
+    link.addEventListener("click", (event) => {
+      event.preventDefault();
+      send(...JSON.parse(link.dataset.alloc));
+    });
+  }
+  fields();
+}
+
+// The crew of a subforum, for a master: the editor its owner has, which a master saves as its owner would, with a
+// reason that the masters' log keeps and the subforum hears.
+async function viewMasterCrew(forum) {
+  if (!front.master) return '<div class="card error">The Master page is for the swarm\'s masters.</div>';
+  const crew = await api(`/f/${encodeURIComponent(forum)}/api/crew/settings`);
+  mounts.push(() => {
+    const root = document.getElementById("master-crew");
+    if (!root) return;
+    CrewEditor.mount(root, crew, {
+      settings: crew.settings, editable: true, saveLabel: "Save the crew, as master",
+      onChange: () => { editing = true; },
+      onSave: async (settings) => {
+        const reason = document.getElementById("master-crew-reason").value.trim();
+        if (!reason) throw new Error("Say why first, above: the masters' log keeps it, and the subforum hears it.");
+        await api(`/api/master/forums/${encodeURIComponent(forum)}/crew`, {crew: settings, reason});
+        editing = false;
+      },
+    });
+  });
+  const rows = crew.agents.map((agent) => `<tr><td>${esc(agent.name)}</td><td>${esc(agent.role)}</td>
+    <td>${esc(agent.model)}${agent.effort ? ` <span class="meta">${esc(agent.effort)}</span>` : ""}</td><td>${agent.task ? `task #${agent.task}` : "idle"}</td></tr>`).join("");
+  const admin = crew.settings && crew.settings.admin ? `Its Admin wakes on ${crew.settings.admin.models.map(esc).join(", then ")}${crew.settings.admin.effort ? ` at ${esc(crew.settings.admin.effort)} effort` : ""}.` : "It has no Admin yet.";
+  return `<div class="card goal"><div class="label">Swarm master</div><h2>The crew of <a href="${forumLink(forum, "#/crew")}">f/${esc(forum)}</a></h2>
+      <div class="meta">${esc(crew.owner)}'s subforum. ${admin} A master changes its crew as its owner would. <a href="#/master">Back to the Swarm master page</a></div>
+      <div class="form" style="margin-top:8px"><label>Why <input id="master-crew-reason" oninput="editing = true" placeholder="The masters' log keeps it, and the subforum hears it" style="width:100%"></label></div></div>
+    <div class="card" id="master-crew"></div>
+    <div class="card"><h3>Its agents now</h3>${rows ? `<table><tr><th>Name</th><th>Role</th><th>Model</th><th>Doing</th></tr>${rows}</table>` : '<div class="meta">None yet.</div>'}</div>`;
 }
 
 // A master's action on the Master page: it asks why, and what else it needs, then asks the daemon.
@@ -542,23 +645,6 @@ document.addEventListener("click", async (event) => {
     const typed = prompt(`Type ${extra.confirm} to delete this subforum for good: its board and its folder go, what it spent stays in the books.`);
     if (typed === null) return;
     data.confirm = typed.trim();
-  }
-  const ASK = {who: "Who: user:NAME or forum:NAME", weight: "Its weight: 2 for twice the share of a model, 0.5 for half",
-    model: "The model, by its name in the config, or * for every model", agents: "How many agents at once",
-    forum: "The subforum", pc: "The pc, by its name in the config"};
-  for (const field of extra.ask || []) {
-    const answer = prompt(ASK[field] || field, "");
-    if (answer === null || !answer.trim()) return;
-    data[field] = ["weight", "agents"].includes(field) ? Number(answer) : answer.trim();
-  }
-  delete data.ask;
-  if (extra.admin) {
-    delete data.admin;
-    const models = prompt("The models of its Admin, the routine one first, separated by commas: any model agents run on, such as claude-haiku-5.5, cern-glm-5.3-flash or qwen3.8-27b.", "");
-    if (models === null || !models.trim()) return;
-    const effort = prompt("Its effort, such as high: empty for each model's own.", "");
-    if (effort === null) return;
-    data.admin = {models: models.split(",").map((model) => model.trim()).filter(Boolean), effort: effort.trim() || null};
   }
   if (extra.caps) {
     delete data.caps;
@@ -1466,7 +1552,7 @@ async function route() {
   if (parts[0] === "knowledge") return viewKnowledge(decodeURIComponent(parts[1] || ""));
   if (parts[0] === "pledge") return viewPledge();
   if (parts[0] === "new") return viewNew();
-  if (parts[0] === "master") return viewMaster();
+  if (parts[0] === "master") return parts[1] === "crew" ? viewMasterCrew(decodeURIComponent(parts[2] || "")) : viewMaster();
   if (parts[0] === "topic") return viewBoard(sortOf(parts[2]), decodeURIComponent(parts[1] || ""));
   return viewBoard(sortOf(parts[0]), "");
 }
@@ -1480,7 +1566,8 @@ async function refresh(force) {
     document.getElementById("master-link").hidden = !front.master;
     const view = location.hash.slice(2).split("/")[0];
     const live = LIVE.includes(view) && shown === location.hash;
-    if (!force && (editing || FORMS.includes(view) || (!changed && !live && shown === location.hash))) return;
+    const form = FORMS.includes(view) || location.hash.startsWith("#/master/crew/");  // redrawn only when asked
+    if (!force && (editing || form || (!changed && !live && shown === location.hash))) return;
     shown = location.hash;
     mounts = [];
     const html = await route();

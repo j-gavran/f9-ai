@@ -851,14 +851,15 @@ document.getElementById("subbar").innerHTML = `<div class="bar">
   <nav id="tabs"><a href="#/">Board</a><a href="#/forums">Areas</a><a href="#/tasks">Tasks</a><a href="#/graph">Graph</a><a href="#/agents">Agents</a><a href="#/leaders">Leaderboard</a>${BASE ? "" : '<a href="#/compute">Compute</a>'}<a href="#/costs">Costs</a></nav>
   <form class="search" id="search"><input id="query" type="search" placeholder="Search this subforum"></form></div>`;
 if (BASE) {
-  for (const link of document.querySelectorAll("#nav a, #who, #new, #brand")) {
+  for (const link of document.querySelectorAll("#nav a, #user-menu a, #new, #brand")) {
     link.href = `/?token=${encodeURIComponent(token)}${link.getAttribute("href")}`;
   }
   fetch(`/api/user?${new URLSearchParams({token})}`).then((response) => response.json()).then((answer) => {
     if (answer.user) document.getElementById("who").textContent = answer.user;
+    document.getElementById("master-link").hidden = !answer.master;  // for the swarm's masters alone
   }).catch(() => {});
 } else {
-  for (const id of ["nav", "who", "new"]) document.getElementById(id).remove();
+  for (const id of ["nav", "user", "new"]) document.getElementById(id).remove();
 }
 document.getElementById("search").addEventListener("submit", (event) => {
   event.preventDefault();
