@@ -157,15 +157,16 @@ def check_effort(effort: str | None, names: list[str], models: dict[str, Model],
 
 
 def _desk(entry: Any, where: str, models: dict[str, Model]) -> DeskModels | None:
-    """Build the models of the Admin, which are Claude models."""
+    """Build the models of the Admin: any models agents run on, of Claude, of CERN or local."""
     if entry is None:
         return None
     desk = _build(DeskModels, _mapping(entry, where), where)
     for model in desk.models:
         if model not in models:
             raise ValueError(f"{where}.models names {model}, which is not in models.")
-        if not isinstance(models[model], ClaudeModel):
-            raise ValueError(f"{where} runs on Claude models only, and {model} is not one.")
+        found = models[model]
+        if isinstance(found, LocalModel) and found.kind != "chat":
+            raise ValueError(f"{where} runs on models agents run on, and {model} is not one.")
     check_effort(desk.effort, desk.models, models, where)
     return desk
 

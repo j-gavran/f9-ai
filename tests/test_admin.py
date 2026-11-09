@@ -6,11 +6,14 @@ from pathlib import Path
 import pytest
 from conftest import BASE
 from test_long_runs import FakeProcess
+from test_teamwork import Direct
 
+from f9_swarm.agents.model import Reply, ToolCall
 from f9_swarm.config import load_config
 from f9_swarm.swarm import executor as executor_module
 from f9_swarm.swarm import lifecycle
-from f9_swarm.swarm.admin import BRIEFING_CHARS, SPECS, WAKE, AdminTools, briefing
+from f9_swarm.swarm import wake as wake_module
+from f9_swarm.swarm.admin import BRIEFING_CHARS, SPECS, WAKE, AdminTools, briefing, order_file, write_private
 from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.hub import Hub
 from f9_swarm.swarm.powers import Actor
@@ -294,6 +297,60 @@ def test_a_wake_waits_for_the_machine_of_the_swarms_owner(hub, monkeypatch):
     assert [event["kind"] for event in hub.board.events("swarm")][:1] != ["wake"]
 
 
+def test_a_wake_goes_to_a_pledge_of_its_model_when_the_owners_runner_cannot_run_it(hub, monkeypatch):
+    started = []
+    start = hub.crew.executor.start
+
+    def owner_has_no_claude(key, module, args, env, log, model="", owner=False):
+        if owner:
+            raise RuntimeError("no `claude` command here")
+        started.append((key, model))
+        return start(key, module, args, env, log, model=model, owner=owner)
+
+    monkeypatch.setattr(hub.crew.executor, "start", owner_has_no_claude)
+    monkeypatch.setattr(hub.crew.executor, "where", lambda key: "bob")  # whose runner took it, on his pledge
+    hub.post(WORKER, {"type": "blocker", "title": "No data"})
+    hub.desk.tick()
+    assert started == [(WAKE, "claude")] and hub.desk._wake is not None and hub.desk._wake[2] is False
+    hub.desk.join(10)
+    assert hub.board.spent_by("bob", 0) > 0  # his pledge paid the wake, and counts it in his day
+
+
+def test_an_admin_on_a_local_or_cern_model_wakes_in_the_agents_loop_with_its_tools(hub, monkeypatch):
+    stamp = "1.5"
+    order = {
+        "briefing": "1 blocker waits",
+        "model": "m",
+        "effort": None,
+        "budget": 0.5,
+        "config": str(hub.crew.config_file),
+    }
+    write_private(order_file(hub.directory, stamp), json.dumps(order))
+    connected = []
+
+    class Model:
+        n_ctx = 32768
+        turn = 0
+
+        def chat(self, messages, tools, think=True, max_tokens=None):
+            self.turn += 1
+            if self.turn == 1:
+                assert {"inbox", "accept", "post"} <= {tool["function"]["name"] for tool in tools}
+                return Reply(tool_calls=[ToolCall("c1", "inbox", "{}")], prompt_tokens=400, completion_tokens=10)
+            assert "No data" in messages[-1]["content"]  # what its inbox tool told it
+            return Reply(content="The blocker needs data: asked the worker.", prompt_tokens=500, completion_tokens=8)
+
+    hub.post(WORKER, {"type": "blocker", "title": "No data"})
+    monkeypatch.setattr(
+        wake_module, "connect", lambda config, model, effort, run, store: connected.append(model) or Model()
+    )
+    monkeypatch.setattr(wake_module, "api_client", lambda directory, token: Direct(hub, ADMIN))
+    monkeypatch.setenv("F9_SWARM_TOKEN", "the Admin's")
+    result = wake_module.wake(hub.directory, stamp)
+    assert connected == ["m"] and result["status"] == "done" and result["model"] == "m" and result["usd"] == 0
+    assert result["final"] == "The blocker needs data: asked the worker." and result["input_tokens"] == 900
+
+
 def test_a_wake_that_cannot_start_says_why_once_and_the_round_goes_on(hub, monkeypatch):
     def refused(*args, **kwargs):
         raise RuntimeError("No runner can take a process on claude for the swarm now.")
@@ -303,6 +360,7 @@ def test_a_wake_that_cannot_start_says_why_once_and_the_round_goes_on(hub, monke
     hub.desk.tick()
     hub.desk.tick()
     failed = [event["reason"] for event in hub.board.events("swarm") if event["kind"] == "wake-failed"]
-    assert failed == ["The Admin cannot wake on claude now: No runner can take a process on claude for the swarm now."]
+    no_runner = "No runner can take a process on claude for the swarm now."
+    assert failed == [f"The Admin cannot wake on claude now: {no_runner} Nor on a pledge: {no_runner}"]
     assert not hub.desk.awake and hub.desk._wake is None
     assert hub.desk.wakes_last_hour() == 0  # a wake that never started takes none of the wakes of an hour

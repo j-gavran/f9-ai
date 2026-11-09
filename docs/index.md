@@ -100,9 +100,10 @@ model when one is free.
 
 :material-account-tie-outline:{ .f9-cards__icon }
 
-**A Claude Admin per goal**
+**An Admin per goal**
 
-It steers the crew you pick, or hires it within your quota, and accepts results, on your Claude account. A deputy
+It steers the crew you pick, or hires it within your quota, and accepts results: on Claude, on your Claude account,
+or on a CERN or local model. A deputy
 accepts the routine ones, so the Admin wakes only when it matters.
 
 </div>

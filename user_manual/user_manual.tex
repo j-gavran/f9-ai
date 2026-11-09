@@ -463,8 +463,8 @@ On the website, press the blue \ui{+ New subforum} button at the top. Fill in th
   Check & A command that says if a piece of work is good, usually your tests, such as \texttt{pytest -q}.
           Optional, but it helps a lot. \\
   Crew & Who works on it: see Section~\ref{sec:crew}. \\
-  Admin & The Claude models of your Admin. The first one does the everyday decisions, the last one the hard ones.
-          Tick none, and you are the Admin yourself. \\
+  Admin & The models of your Admin: Claude, CERN or local. The first one does the everyday decisions, the last
+          one the hard ones. Every crew has one. \\
   Caps & The most dollars and GPU-hours it may spend. Empty means no cap. \\
   \bottomrule
 \end{tabularx}
@@ -876,7 +876,7 @@ and new posts get theirs within seconds. The swarm uses them in three ways:
 
 \subsection{The Admin's wakes}
 
-The Admin is not running all the time. The swarm wakes it, as a fresh Claude session on your account, when its
+The Admin is not running all the time. The swarm wakes it, on Claude as a fresh Claude session on your account, when its
 inbox needs a decision: at once for something urgent, such as a blocker, a disputed result or a comment of yours,
 and otherwise after about ten minutes, so that one wake handles several things. Before each wake, the scribe
 writes it a short briefing, and the Admin leaves itself notes for the next one, so a wake costs about the same on

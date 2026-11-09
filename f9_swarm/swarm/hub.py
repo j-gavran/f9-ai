@@ -108,10 +108,9 @@ def crew_options(config: Config, supply: dict[str, dict[str, Any]] | None) -> di
     }  # fmt: skip
 
 
-def check_crew(data: dict[str, Any], config: Config, admin_mode: str) -> tuple[dict[str, Any], CrewFile]:
+def check_crew(data: dict[str, Any], config: Config) -> tuple[dict[str, Any], CrewFile]:
     """Return the crew settings `data`, checked, and the crew they make: agents picked one by one (explicit), or a
-    quota of models the Admin hires within; and the Admin's Claude models, which a quota needs unless you, or your
-    Claude Code session, are the Admin.
+    quota of models the Admin hires within; and the Admin's models, of Claude, of CERN or local, which every crew has.
     """
     mode = str(data.get("mode") or "")
     if mode not in CREW_MODES:
@@ -141,10 +140,10 @@ def check_crew(data: dict[str, Any], config: Config, admin_mode: str) -> tuple[d
     if mode == "explicit" and not agents:
         raise BoardError("Pick at least one agent, or give a quota for the Admin to hire within.")
     admin = data.get("admin") or None
-    if isinstance(admin, dict) and not admin.get("models"):
-        admin = None  # no Admin of Claude models: you, or your Claude Code session, are its Admin
-    if mode == "quota" and admin is None and admin_mode == "headless":
-        raise BoardError("The Admin hires within a quota: pick its Claude models, or pick the agents one by one.")
+    if not isinstance(admin, dict) or not admin.get("models"):
+        raise BoardError(
+            "Pick the Admin's model: every crew has an Admin, on any model, which wakes when its inbox needs it."
+        )
     settings = {"mode": mode, "admin": admin, "agents": agents,
                 "models": data.get("models") or [] if mode == "quota" else []}  # fmt: skip
     try:
@@ -467,11 +466,11 @@ class Hub:
 
     def set_crew(self, actor: Actor, data: dict[str, Any]) -> dict[str, Any]:
         """Set the crew of the swarm, as its owner: its agents one by one, which the hub hires and retires to match,
-        or a quota of models the Admin hires within; and the Admin's Claude models. Return it as `crew_settings`.
+        or a quota of models the Admin hires within; and the Admin's models. Return it as `crew_settings`.
         """
         if actor.rank != "user":
             raise Forbidden("Only the owner of the subforum sets its crew, on its website.")
-        settings, crew = check_crew(data, self.config, self.desk.mode())
+        settings, crew = check_crew(data, self.config)
         self.board.set("crew", json.dumps(settings))
         self.crew.set_crew(crew)
         self.staff()
