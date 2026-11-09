@@ -13,6 +13,7 @@ from f9_swarm.swarm.knowledge import MIN_TOPICS, added_by, clean_topics
 POST_TYPES = [kind for kind in MEMBER_TYPES if kind != "conclusion"]  # a conclusion is a task's report
 MESSAGES = 30  # the latest messages the messages tool shows
 LIST_PER = 50  # documents on a page of knowledge_list
+TAGS = 3  # topics that knowledge_search shows of each document
 REPORTS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "work": (
         "Finish your task. outcome is done (with your conclusion: the claim in the title, the evidence and how "
@@ -308,22 +309,25 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         "Search the swarm's knowledge base, by meaning and by words: the external sources that the agents of every "
         "subforum and the users keep, such as arXiv papers with their TeX and summaries, PDFs, web pages and forum "
         "threads. What the subforums found is on the board, not here: board_search with everywhere finds it. Returns "
-        "each document's id, title and the passage that matches best. Search it before you look elsewhere, and read "
-        "a document with knowledge_read.",
+        "each document's id, year, kind, title, topics and the passage that matches best. Search it before you look "
+        "elsewhere, and read a document with knowledge_read.",
         {
             "query": {"type": "string", "description": "What you look for: words, or a question"},
             "k": {"type": "integer", "description": "How many documents, 8 by default"},
+            "topic": {"type": "string", "description": "Only the documents of this topic, such as anomaly-detection"},
         },
         ["query"],
     ),
     "knowledge_read": (
         "Read a document of the knowledge base: without file, its summary, abstract, files and the documents it "
         "connects to; with file, that file, such as text.md, its whole text, or source/main.tex, page by page with "
-        "offset.",
+        "offset; with find, the passages of it that answer find, by words and meaning, the best first, each with "
+        "where it starts in text.md: a long paper's part that you need, without reading it all.",
         {
             "document": {"type": "string", "description": "The document's id, such as arxiv-2401.01234"},
             "file": {"type": "string", "description": "A file of the document, such as text.md"},
             "offset": {"type": "integer", "description": "The character to read from, for the next page"},
+            "find": {"type": "string", "description": "Words or a question, such as the systematic uncertainties"},
         },
         ["document"],
     ),
@@ -551,17 +555,29 @@ class SwarmTools(Tools):
             lines.append(f"{name} [{post['type']}]{verdict} {post['title']} ({post['author']})")
         return "\n".join(lines) or "Nothing on the board matches."
 
-    def _knowledge_search(self, query: str, k: int = 8) -> str:
+    def _knowledge_search(self, query: str, k: int = 8, topic: str = "") -> str:
         if not query.strip():
             raise ToolError("Give words to look for, or a question.")
         lines = []
-        for found in self.client.get("/api/knowledge/search", q=query, k=int(k)):
+        for found in self.client.get("/api/knowledge/search", q=query, k=int(k), topic=topic):
             year = f" {found['year']}" if found.get("year") else ""
+            tags = "".join(f" #{tag}" for tag in (found.get("topics") or [])[:TAGS])
             where = f" ({found['section']})" if found.get("section") else ""
-            lines.append(f"{found['id']}{year} [{found['kind']}] {found['title']}{where}: {found['passage']}")
-        return "\n".join(lines) or "Nothing in the knowledge base matches."
+            lines.append(f"{found['id']}{year} [{found['kind']}] {found['title']}{tags}{where}: {found['passage']}")
+        of = f" of topic {topic}" if topic.strip() else ""
+        return "\n".join(lines) or f"Nothing in the knowledge base{of} matches."
 
-    def _knowledge_read(self, document: str, file: str = "", offset: int = 0) -> str:
+    def _knowledge_read(self, document: str, file: str = "", offset: int = 0, find: str = "") -> str:
+        if find.strip():
+            passages = self.client.get(f"/api/knowledge/documents/{document}/find", q=find)
+            if not passages:
+                return f"Nothing in {document} matches {find}."
+            lines = [f"The passages of {document} that match, the best first:"]
+            for number, found in enumerate(passages, 1):
+                at = f", at offset {found['offset']} of text.md" if found.get("offset") is not None else ""
+                lines.append(f"\n[{number}] {found['section'] or 'start'}{at}:\n{found['text']}")
+            lines.append("\nRead on from a passage with knowledge_read, file text.md and its offset.")
+            return "\n".join(lines)
         if file:
             return str(self.client.get(f"/api/knowledge/documents/{document}/file", file=file, offset=int(offset)))
         found = self.client.get(f"/api/knowledge/documents/{document}")

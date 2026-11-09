@@ -72,6 +72,11 @@ def test_a_user_keeps_and_reads_the_knowledge_base_through_the_daemon(base):
     assert [row["id"] for row in rows] == [page["id"], found["id"]]
     status, hits = call(url, token, "GET", "/api/knowledge/search", q="TTree slow")
     assert status == 200 and hits[0]["id"] == page["id"]  # by words: no runner embeds the query here
+    assert call(url, token, "GET", "/api/knowledge/search", q="TTree slow", topic="nowhere") == (200, [])
+    status, passages = call(url, token, "GET", f"/api/knowledge/documents/{page['id']}/find", q="SetCacheSize")
+    assert status == 200 and "«SetCacheSize»" in passages[0]["snippet"] and passages[0]["offset"] is not None
+    status, error = call(url, token, "GET", f"/api/knowledge/documents/{page['id']}/find", q=" ")
+    assert status == 400 and error["error"].startswith("Say what to find")
     status, graph = call(url, token, "GET", "/api/knowledge/graph")
     assert status == 200 and {node["id"] for node in graph["nodes"]} == {found["id"], page["id"]}
     status, text = call(url, token, "GET", f"/api/knowledge/documents/{found['id']}/file", file="source/main.tex")
@@ -234,6 +239,8 @@ def test_the_knowledge_commands_search_show_add_and_remove(base, capsys, monkeyp
     assert listed[1].startswith(f"arxiv-2401.00001  2024  arxiv  {ME:<8} Charm at the LHC")
     assert cli.main(["knowledge", "search", "charm coupling", *options]) == 0
     assert "arxiv-2401.00001 2024 [arxiv] Charm at the LHC" in capsys.readouterr().out
+    assert cli.main(["knowledge", "search", "charm coupling", "--topic", "nowhere", *options]) == 0
+    assert capsys.readouterr().out.strip() == "Nothing in the knowledge base matches."
     assert cli.main(["knowledge", "show", "arxiv-2401.00001", *options]) == 0
     shown = capsys.readouterr().out
     assert "No summary yet." in shown and "source/main.tex" in shown and "  cited by file-plan-" in shown  # by the file
@@ -321,6 +328,36 @@ def test_an_agent_reads_the_topics_of_a_document():
     client = SimpleNamespace(get=lambda path, **params: found)
     tools = SwarmTools(None, "none", ToolsConfig(), client, {"kind": "work"})
     assert "\ntopics: graphs, jet-images\n" in tools.call("knowledge_read", '{"document": "arxiv-1"}')
+
+
+def test_an_agent_searches_a_topic_and_finds_the_part_of_a_document_it_needs():
+    asked = []
+    hits = [{"id": "arxiv-1", "year": "2024", "kind": "arxiv", "title": "Jets", "section": "Results",
+             "topics": ["graphs", "jet-images", "gnn", "more"], "passage": "«jets» are tagged"}]  # fmt: skip
+    passages = [
+        {"section": "Results", "snippet": "x", "text": "The jets are tagged.", "offset": 120, "score": 0.03},
+        {"section": "summary", "snippet": "y", "text": "In short.", "offset": None, "score": 0.02},
+    ]
+
+    def get(path, **params):
+        asked.append((path, params))
+        return passages if path.endswith("/find") else hits
+
+    tools = SwarmTools(None, "none", ToolsConfig(), SimpleNamespace(get=get), {"kind": "work"})
+    assert tools.call("knowledge_search", '{"query": "jets", "topic": "graphs"}') == (
+        "arxiv-1 2024 [arxiv] Jets #graphs #jet-images #gnn (Results): «jets» are tagged"
+    )
+    assert asked[-1] == ("/api/knowledge/search", {"q": "jets", "k": 8, "topic": "graphs"})
+    assert tools.call("knowledge_read", '{"document": "arxiv-1", "find": "tagging"}') == (
+        "The passages of arxiv-1 that match, the best first:\n\n[1] Results, at offset 120 of text.md:\n"
+        "The jets are tagged.\n\n[2] summary:\nIn short.\n\n"
+        "Read on from a passage with knowledge_read, file text.md and its offset."
+    )
+    assert asked[-1] == ("/api/knowledge/documents/arxiv-1/find", {"q": "tagging"})
+    hits.clear()
+    assert tools.call("knowledge_search", '{"query": "jets", "topic": "graphs"}') == (
+        "Nothing in the knowledge base of topic graphs matches."
+    )
 
 
 def test_the_import_files_the_papers_under_the_topics_of_a_review(capsys):

@@ -361,6 +361,8 @@ def test_files_summaries_and_citations_connect_the_documents(kb):
     assert (paper, "topic:charm-yukawa", "topic") in edges and (paper, "topic:lhc", "topic") in edges
     assert {node["id"]: node["kind"] for node in graph["nodes"]}["topic:charm-yukawa"] == "topic"
     cited_by = {node["id"]: node.get("cited") for node in graph["nodes"]}
+    summarized = {node["id"]: node.get("summarized") for node in graph["nodes"]}
+    assert (summarized[paper], summarized[plan]) == (True, False)  # the page counts those with a summary
     assert (cited_by[cited], cited_by[paper], cited_by[plan]) == (1, 1, 0)  # how many documents of the base cite it
     assert {(link["id"], link["kind"]) for link in kb.get(paper)["links"]} == {(cited, "cites"), (plan, "cited by")}
     rows = {row["id"]: row for row in kb.documents()["documents"]}
@@ -522,6 +524,42 @@ def test_search_finds_by_words_and_by_meaning_and_close_documents_connect(kb):
     assert kb._db.execute("SELECT COUNT(*) FROM similar").fetchone()[0] == 0  # it goes with its document
     kb.keep_vectors_of("another-embedder")  # another model: everything is embedded anew
     assert len(kb.unembedded(1000)) == len(rows) - len(owners) + sum(1 for doc in owners.values() if doc != other)
+
+
+def test_a_search_keeps_to_a_topic_and_a_find_to_the_passages_of_one_document(kb, monkeypatch):
+    paper = kb.add("2401.00001v2", "researcher-1", topics=["Charm"])["id"]
+    other = kb.add("2301.00002", "researcher-1", topics=["bottom"])["id"]
+    text = (
+        "## Setup\n\nThe detector, and the muons it sees.\n\n"
+        "## Systematics\n\nThe muon tracks carry a systematic uncertainty of 2 percent.\n"
+    )
+    muons = kb.add("", "jang", title="Muon tracks", content=typed(text), filename="muons.md", topics=["charm"])["id"]
+
+    def ids(**how):
+        return [found["id"] for found in kb.search(**how)]
+
+    assert set(ids(query="charm bottom muon")) == {paper, other, muons}
+    assert set(ids(query="charm bottom muon", topic="Charm")) == {paper, muons}  # however the topic is written
+    assert ids(query="charm bottom muon", topic="bottom") == [other] and ids(query="charm", topic="nowhere") == []
+    owners = {chunk: doc for doc in (paper, other, muons) for chunk in _chunks_of(kb, doc)}
+    directions = {paper: (1.0, 0.0, 0.0), other: (0.0, 1.0, 0.0), muons: (0.0, 0.3, 1.0)}
+    kb.store_vectors([(chunk, vector(*directions[owners[chunk]])) for chunk, _ in kb.unembedded(1000)], "embedder")
+    near = vector(0.0, 1.0, 0.1)
+    assert ids(query="", vector=near)[:2] == [other, muons]
+    assert ids(query="", vector=near, topic="charm") == [muons, paper]  # of a few documents, each passage measured
+    monkeypatch.setattr(knowledge_module, "EXACT_DOCS", 0)  # of many, those among the nearest of the whole base
+    assert ids(query="", vector=near, topic="charm") == [muons, paper]
+    monkeypatch.setattr(knowledge_module, "NEAREST", len(_chunks_of(kb, other)))
+    assert ids(query="", vector=near, topic="charm") == []  # beyond the nearest of the whole base, a topic's are lost
+    found = kb.find(muons, "the systematic uncertainty of the tracks")
+    assert found[0]["section"] == "Systematics" and "«systematic»" in found[0]["snippet"]
+    whole = (kb.documents_dir / muons / "text.md").read_text()
+    assert whole[found[0]["offset"] :].startswith("The muon tracks carry")  # where to read on from
+    assert {item["text"] for item in found} <= {piece for _, piece in knowledge_module.passages(whole, False)}
+    by_meaning = kb.find(muons, "", vector=vector(0.0, 0.3, 1.0))
+    assert by_meaning and all(item["snippet"] for item in by_meaning)  # its own passages, by meaning alone
+    with pytest.raises(KnowledgeError, match="No document"):
+        kb.find("arxiv-9999.99999", "muons")
 
 
 def _chunks_of(kb, doc):

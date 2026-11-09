@@ -499,6 +499,115 @@ def test_the_knowledge_graph_shows_sources_and_the_list_says_who_added_each(tmp_
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_the_knowledge_page_goes_from_the_map_of_the_topics_to_a_topic_a_search_and_a_document(tmp_path):
+    code = """(() => {
+      // Documents a, b and c of topic jets, c and d of graphs, d alone of calo; a and b close in meaning, a cites c,
+      // and d names c.
+      KB.graph = {nodes: [
+        {id: "a", kind: "arxiv", title: "A", topics: ["jets"], cited: 0}, {id: "b", kind: "arxiv", title: "B", topics: ["jets"], cited: 2},
+        {id: "c", kind: "arxiv", title: "C", topics: ["jets", "graphs"], cited: 1}, {id: "d", kind: "arxiv", title: "D", topics: ["graphs", "calo"], cited: 0},
+        {id: "topic:jets", kind: "topic", title: "jets", count: 3}, {id: "topic:graphs", kind: "topic", title: "graphs", count: 2},
+        {id: "topic:calo", kind: "topic", title: "calo", count: 1}],
+        edges: [[0, 1, "similar", 0.8], [0, 2, "cites", 1], [3, 2, "links", 1], [0, 4, "topic", 1], [1, 4, "topic", 1],
+          [2, 4, "topic", 1], [2, 5, "topic", 1], [3, 5, "topic", 1], [3, 6, "topic", 1]]};
+      KB.index = new Map(KB.graph.nodes.map((node, index) => [node.id, index]));
+      KB.topics = [{topic: "jets", documents: 3}, {topic: "graphs", documents: 2}, {topic: "calo", documents: 1}];
+      KB.colors = new Map([["jets", "#111"]]);
+      const pages = ["", "all", "topic:jets", "topic:jets/search:cut%20flow", "near:a", "a", "topic:jets/doc:b"];
+      const scopes = pages.map((page) => kbScopeOf(page.split("/")));
+      const ids = (part) => part.nodes.map((node) => node.id);
+      const topic = kbScopeGraph(scopes[2]);
+      KB.scope = scopes[4];
+      const near = kbScopeGraph(scopes[4]);
+      KB.hits = {hits: [{id: "d"}, {id: "gone"}]};
+      const search = kbScopeGraph(kbScopeOf(["search:d"]));
+      const map = kbTopicMap();
+      return {
+        scopes: scopes.map((scope) => [scope.kind, scope.topic, scope.query, scope.id, scope.open, scope.trail]),
+        hashes: scopes.map((scope) => kbHashOf(scope.trail, scope.open)),
+        topic: ids(topic), lines: topic.edges.map(([a, b, kind]) => [topic.nodes[a].id, topic.nodes[b].id, kind]),
+        near: ids(near), search: ids(search),
+        map: map.nodes.map((node) => [node.title, node.count, node.tint || ""]), shares: map.edges,
+        picks: ["", "ra", "j s"].map((text) => kbPickMatches(text).map((item) => item.topic)),
+        crumbs: [kbCrumbs(scopes[0]), kbCrumbs(scopes[3]), kbCrumbs(scopes[4])], link: kbDocLink("c", "C <i>"),
+      };
+    })()"""
+    found = run_front(tmp_path, code)
+    assert found["scopes"] == [
+        ["topics", "", "", "", "", []],  # the map of the topics
+        ["all", "", "", "", "", ["all"]],
+        ["topic", "jets", "", "", "", ["topic:jets"]],
+        ["search", "jets", "cut flow", "", "", ["topic:jets", "search:cut flow"]],  # a search of a topic
+        ["near", "", "", "a", "a", ["near:a"]],  # a document's neighbourhood shows the document
+        ["near", "", "", "a", "a", ["near:a"]],  # as a link of before to it
+        ["topic", "jets", "", "", "b", ["topic:jets"]],  # a document open beside the documents of a topic
+    ]
+    assert found["hashes"] == [
+        "#/knowledge", "#/knowledge/all", "#/knowledge/topic:jets", "#/knowledge/topic:jets/search:cut%20flow",
+        "#/knowledge/near:a/doc:a", "#/knowledge/near:a/doc:a", "#/knowledge/topic:jets/doc:b",
+    ]  # fmt: skip
+    assert found["topic"] == ["a", "b", "c"]  # graphs, on one of them alone, marks nothing
+    assert found["lines"] == [["a", "b", "similar"], ["a", "c", "cites"]]  # between them alone: d is not shown
+    assert found["near"] == ["a", "b", "c", "topic:jets"]  # it, close in meaning first, then what it cites; its topic
+    assert found["search"] == ["d"]  # what the search found that the graph has
+    assert found["map"] == [["jets", 3, ""], ["graphs", 2, "#111"]]  # calo has one document; graphs takes jets' color
+    assert found["shares"] == [[0, 1, "shares", 1]]  # c is of both
+    assert found["picks"] == [["jets", "graphs", "calo"], ["graphs"], ["jets"]]  # by every word, the most used first
+    assert found["crumbs"] == [
+        "<b>Topics</b>",
+        '<a href="#/knowledge">Topics</a><span class="sep">&rsaquo;</span><a href="#/knowledge/topic:jets">jets</a>'
+        '<span class="sep">&rsaquo;</span><b>“cut flow”</b>',
+        '<a href="#/knowledge">Topics</a><span class="sep">&rsaquo;</span><b>A</b>',  # a document by its title
+    ]
+    assert found["link"] == '<a href="#/knowledge/near:a/near:c/doc:c" data-doc="c">C &lt;i&gt;</a>'
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_the_map_of_the_topics_keeps_its_circles_apart_and_compact_and_groups_what_shares_documents(tmp_path):
+    code = """(() => {
+  // Four groups of six topics: two topics of a group share from 5 to 24 documents, two of different groups none.
+  const nodes = [], topics = [];
+  for (let t = 0; t < 24; t++) topics.push({topic: `t${t}`, documents: 0});
+  let n = 0;
+  for (let g = 0; g < 4; g++) for (let i = 0; i < 6; i++) for (let j = i + 1; j < 6; j++) {
+    const a = g * 6 + i, b = g * 6 + j;
+    for (let c = 0; c < 5 + ((i * 7 + j * 3 + g) % 20); c++) {
+      nodes.push({id: `d${n++}`, kind: "arxiv", title: "x", topics: [`t${a}`, `t${b}`]});
+      topics[a].documents++; topics[b].documents++;
+    }
+  }
+  topics.sort((x, y) => y.documents - x.documents);
+  Object.assign(KB, {graph: {nodes, edges: []}, topics, colors: new Map(), map: true, pull: KB_PULL_MAP});
+  const part = kbTopicMap();
+  KB.nodes = part.nodes.map((node, index) => ({...node, x: Math.cos(index * 2.4) * 60 * Math.sqrt(index + 1),
+    y: Math.sin(index * 2.4) * 60 * Math.sqrt(index + 1), vx: 0, vy: 0, degree: 0}));
+  Object.assign(KB, {docs: KB.nodes, members: new Map(), alpha: 1});
+  KB.edges = part.edges.map(([a, b, kind, weight]) => ({a: KB.nodes[a], b: KB.nodes[b], kind, weight}));
+  for (const edge of KB.edges) { edge.a.degree++; edge.b.degree++; }
+  kbSimEdges();
+  while (KB.alpha > KB_SIM.alphaMin) kbTick();
+  const group = (node) => Math.floor(Number(node.title.slice(1)) / 6);
+  let overlaps = 0;
+  const same = [], other = [];
+  for (let i = 0; i < KB.nodes.length; i++) for (let j = i + 1; j < KB.nodes.length; j++) {
+    const a = KB.nodes[i], b = KB.nodes[j], d = Math.hypot(a.x - b.x, a.y - b.y);
+    if (d < kbBaseRadius(a) + kbBaseRadius(b)) overlaps++;
+    (group(a) === group(b) ? same : other).push(d);
+  }
+  const mean = (list) => list.reduce((s, x) => s + x, 0) / list.length;
+  const xs = KB.nodes.map((node) => node.x), ys = KB.nodes.map((node) => node.y);
+  const area = KB.nodes.reduce((s, node) => s + Math.PI * kbBaseRadius(node) ** 2, 0);
+  const box = (Math.max(...xs) - Math.min(...xs)) * (Math.max(...ys) - Math.min(...ys));
+  return {topics: KB.nodes.length, lines: KB.edges.length, overlaps, closer: mean(same) / mean(other), filled: area / box};
+})()"""
+    found = run_front(tmp_path, code)
+    assert (found["topics"], found["lines"]) == (24, 29)  # each joined to the two it shares the most with, at least
+    assert found["overlaps"] == 0  # no circle covers another
+    assert found["closer"] < 0.7  # topics that share documents lie closer than those that share none
+    assert found["filled"] > 0.4  # and none drifts away: the circles fill much of the box around them
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
 def test_a_big_knowledge_graph_lies_by_meaning_settles_quickly_and_its_hubs_hold_still(tmp_path):
     code = """(() => {
       // A paper close in meaning to a thousand others, two thousand papers in thirty topics, each close to the next,

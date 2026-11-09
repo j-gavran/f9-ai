@@ -42,7 +42,7 @@ from f9_swarm.swarm import forums as folders
 from f9_swarm.swarm.board import VECTOR_KINDS, Board, BoardError, topics_of
 from f9_swarm.swarm.client import HubError
 from f9_swarm.swarm.hub import LOGO, Hub, NotFound, check_crew, crew_options, route
-from f9_swarm.swarm.knowledge import Knowledge, KnowledgeError
+from f9_swarm.swarm.knowledge import FIND, Knowledge, KnowledgeError
 from f9_swarm.swarm.lifecycle import ADMIN_MODES, files_of
 from f9_swarm.swarm.link import AS_HEADER, FORUM_HEADER, prepare_shared
 from f9_swarm.swarm.master import Master
@@ -517,7 +517,8 @@ class Swarm:
             if parts == ["search"]:
                 text = query.get("q", "")
                 vectors = self.pool.embed([text], query=True) if text.strip() else None
-                return base.search(text, int(query.get("k", 8)), vectors[0] if vectors else None)
+                vector = vectors[0] if vectors else None
+                return base.search(text, int(query.get("k", 8)), vector, query.get("topic", ""))
             if parts == ["documents"]:
                 return base.documents(
                     query.get("sort", "added"), query.get("order", ""), query.get("topic", ""),
@@ -534,6 +535,12 @@ class Swarm:
                 return base.arxiv_search(query.get("q", ""), int(query.get("max", 10)))
             if len(parts) == 2 and parts[0] == "documents":
                 return base.get(parts[1])
+            if len(parts) == 3 and parts[0] == "documents" and parts[2] == "find":
+                text = query.get("q", "")
+                if not text.strip():
+                    raise KnowledgeError("Say what to find in it: words, or a question.")
+                vectors = self.pool.embed([text], query=True)
+                return base.find(parts[1], text, int(query.get("k", FIND)), vectors[0] if vectors else None)
             if len(parts) == 3 and parts[0] == "documents" and parts[2] == "file":
                 return base.read(parts[1], query.get("file", ""), int(query.get("offset", 0)))
         if method == "POST":
