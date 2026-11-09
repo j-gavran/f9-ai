@@ -415,9 +415,11 @@ const KB_LINKS = {...KB_EDGES, closest: "closest in meaning", "cited by": "cited
 const KB_COLUMNS = {title: "Title", kind: "Kind", year: "Year", added: "Added", user: "Added by"};  // the list sorts by them
 const KB_PAGE = 50;  // documents on a page of the list
 const KB_ALL_TITLES = 60;  // a graph of this many nodes at most shows every title, where they fit best
-const KB = {graph: null, nodes: [], edges: [], byId: {}, view: {x: 0, y: 0, k: 1}, alpha: 1, hover: null, selected: "",
-  lit: null, shown: {cites: true, links: true, similar: true, topic: true, closest: false}, frame: 0, canvas: null, order: [], topics: [],
-  list: {sort: "year", order: "", page: 1, topic: ""}};
+const KB_MANY_CITES = 3000;  // more citations than this, and they start hidden: they show around the node in focus
+const KB_PLACES = "f9-swarm-kb-places";  // where this browser keeps the layout, so that the next look starts settled
+const KB = {graph: null, nodes: [], edges: [], pulling: [], byId: {}, view: {x: 0, y: 0, k: 1}, alpha: 1, hover: null,
+  selected: "", lit: null, shown: {cites: null, links: true, similar: true, topic: true, closest: false}, frame: 0, drawing: 0,
+  canvas: null, order: [], topics: [], list: {sort: "year", order: "", page: 1, topic: ""}};
 
 async function kbApi(path, params = {}, data) {
   const options = data === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(data)};
@@ -469,7 +471,8 @@ async function viewKnowledge(chosen) {
   const docs = graph.nodes.filter((node) => node.kind !== "topic");
   const counts = {};
   for (const node of docs) counts[node.kind] = (counts[node.kind] || 0) + 1;
-  const links = graph.edges.filter((edge) => edge.kind !== "topic").length;
+  const links = graph.edges.filter((edge) => edge[2] !== "topic").length;
+  if (KB.shown.cites === null) KB.shown.cites = graph.edges.filter((edge) => edge[2] === "cites").length <= KB_MANY_CITES;
   const legend = Object.entries(KB_KINDS).filter(([kind]) => kind === "topic" ? topics.length : counts[kind])
     .map(([kind, name]) => `<span><span class="kb-swatch" style="background:${kbColor(kind)}"></span> ${name}${kind === "topic" ? "s" : ""} (${kind === "topic" ? topics.length : counts[kind]})</span>`).join("");
   const toggles = Object.entries(KB_EDGES).map(([kind, name]) =>
@@ -484,7 +487,7 @@ async function viewKnowledge(chosen) {
       <div class="kb-kinds">${legend}</div><div class="kb-kinds">${toggles}</div>
       <div class="kb-graph" id="kb-graph"><canvas id="kb-canvas"></canvas><div class="kb-tip" id="kb-tip"></div>
         <button class="kb-fit" id="kb-fit" type="button" title="Fit the graph to its box">Fit</button>
-        <div class="kb-hint">drag to move, wheel to zoom: the closer, the more titles; double-click to fit, click a document or a topic</div></div></div>
+        <div class="kb-hint">drag to move, wheel to zoom: the closer, the more titles; double-click to fit; point at a document for all its connections, the hidden kinds too, click it to open it</div></div></div>
     <div id="kb-hits"></div><div id="kb-doc"></div>
     <div class="card"><h3>Add to it</h3><form class="kb-tools" id="kb-add"><input type="text" id="kb-source" placeholder="arXiv id or link, DOI, or the address of a web page or a PDF">
       <button class="button" type="submit">Add</button></form><div class="meta" id="kb-added">Or <code>f9-swarm knowledge add</code>, which also takes files and notes.</div></div>
@@ -556,38 +559,47 @@ function kbMount(chosen) {
   if (!canvas || !KB.graph) return;
   KB.canvas = canvas;
   const old = new Map(KB.nodes.map((node) => [node.id, node]));  // a node keeps its place when the page redraws
+  const kept = old.size ? {} : kbPlaces();  // or where this browser last saw it settle
   KB.nodes = KB.graph.nodes.map((node, index) => {
-    const was = old.get(node.id);
+    const was = old.get(node.id) || (kept[node.id] && {x: kept[node.id][0], y: kept[node.id][1]});
     const angle = index * 2.399963;
     const radius = 30 * Math.sqrt(index + 1);
-    return {...node, x: was ? was.x : Math.cos(angle) * radius, y: was ? was.y : Math.sin(angle) * radius, vx: 0, vy: 0, degree: 0};
+    return {...node, x: was ? was.x : Math.cos(angle) * radius, y: was ? was.y : Math.sin(angle) * radius, vx: 0, vy: 0,
+      degree: 0, placed: Boolean(was)};
   });
   KB.byId = Object.fromEntries(KB.nodes.map((node) => [node.id, node]));
-  KB.edges = KB.graph.edges.filter((edge) => KB.byId[edge.source] && KB.byId[edge.target])
-    .map((edge) => ({...edge, a: KB.byId[edge.source], b: KB.byId[edge.target]}));
+  KB.edges = KB.graph.edges.filter(([a, b]) => KB.nodes[a] && KB.nodes[b])
+    .map(([a, b, kind, weight]) => ({a: KB.nodes[a], b: KB.nodes[b], kind, weight}));
   for (const edge of KB.edges) { edge.a.degree += 1; edge.b.degree += 1; }
+  const fresh = KB.nodes.filter((node) => !node.placed).length;
+  kbPlaceNew();
+  kbSimEdges();
   // Who gets a title first, where titles fit: the reports of the subforums, the topics, the most used first, then the
   // most connected documents.
   KB.order = KB.nodes.slice().sort((a, b) => (b.kind === "report") - (a.kind === "report") || (b.kind === "topic") - (a.kind === "topic")
     || (b.count || 0) - (a.count || 0) || b.degree - a.degree);
-  KB.alpha = old.size ? 0.3 : 1;
-  KB.autofit = old.size === 0;  // a first look keeps the graph fitted to its box while it settles; a redraw keeps the view
+  // Settled before, it stays as it was; with new documents, it settles a little; else from the start, the view easing
+  // to fit it as it goes, until you move it.
+  KB.alpha = fresh === 0 ? 0 : fresh < KB.nodes.length ? 0.3 : 1;
+  KB.autofit = old.size === 0 && fresh === KB.nodes.length;
   const topic = chosen.startsWith("topic:") ? chosen.slice(6) : "";
   KB.selected = topic ? "" : chosen;
   KB.lit = topic ? kbTopicIds(topic) : KB.shown.closest ? kbClosestIds() : null;
   kbResize();
+  if (old.size === 0 && !KB.autofit) kbFit();
   kbEvents(canvas);
   kbLoop();
   document.getElementById("kb-fit").addEventListener("click", () => { kbFit(); kbDraw(); });
   document.getElementById("kb-search").addEventListener("submit", (event) => { event.preventDefault(); kbSearch(); });
   document.getElementById("kb-add").addEventListener("submit", (event) => { event.preventDefault(); kbAdd(); });
   for (const box of document.querySelectorAll("[data-edge]")) {
-    box.addEventListener("change", () => { KB.shown[box.dataset.edge] = box.checked; KB.alpha = Math.max(KB.alpha, 0.3); kbLoop(); });
+    box.addEventListener("change", () => { KB.shown[box.dataset.edge] = box.checked; kbSimEdges(); KB.alpha = Math.max(KB.alpha, 0.3); kbLoop(); });
   }
   const closest = document.getElementById("kb-closest");  // the reports and their closest documents, lit with their titles
   if (closest) {
     closest.addEventListener("change", () => {
       KB.shown.closest = closest.checked;
+      kbSimEdges();
       KB.lit = closest.checked ? kbClosestIds() : KB.list.topic ? kbTopicIds(KB.list.topic) : null;
       KB.alpha = Math.max(KB.alpha, 0.3);
       kbLoop();
@@ -627,75 +639,126 @@ function kbResize() {
   KB.size = {w: box.width, h: box.height, ratio};
 }
 
-// The view that shows every node, with a margin: at most twice the size of life, at least a twenty-fifth.
-function kbFit() {
+// The view that shows every node, with a margin: at most twice the size of life, at least a twenty-fifth; or, to
+// `ease`, a step toward it, a frame at a time while the graph settles, so that the view does not jump. In a big graph,
+// the one node in a hundred farthest out on each side is left out of it, so that a few strays do not shrink the rest.
+function kbFit(ease) {
   if (!KB.nodes.length || !KB.size) return;
-  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (const node of KB.nodes) {
-    x0 = Math.min(x0, node.x); y0 = Math.min(y0, node.y); x1 = Math.max(x1, node.x); y1 = Math.max(y1, node.y);
-  }
+  const xs = KB.nodes.map((node) => node.x).sort((a, b) => a - b);
+  const ys = KB.nodes.map((node) => node.y).sort((a, b) => a - b);
+  const cut = KB.nodes.length > 200 ? Math.floor(KB.nodes.length / 100) : 0;
+  const x0 = xs[cut], x1 = xs[xs.length - 1 - cut], y0 = ys[cut], y1 = ys[ys.length - 1 - cut];
   const k = Math.max(0.04, Math.min(2, (KB.size.w - 160) / Math.max(1, x1 - x0), (KB.size.h - 80) / Math.max(1, y1 - y0)));
-  KB.view = {k, x: -((x0 + x1) / 2) * k - 40, y: -((y0 + y1) / 2) * k};
+  const view = {k, x: -((x0 + x1) / 2) * k - 40, y: -((y0 + y1) / 2) * k};
+  const step = ease ? 0.15 : 1;
+  KB.view = {k: KB.view.k + (view.k - KB.view.k) * step, x: KB.view.x + (view.x - KB.view.x) * step,
+    y: KB.view.y + (view.y - KB.view.y) * step};
 }
 
-// The forces: documents push each other apart, connections pull theirs together, and all drift to the middle.
-function kbTick() {
-  const nodes = KB.nodes;
+// The layout, as d3-force lays out a graph: the nodes push each other apart as charges, the far ones as a group
+// (Barnes-Hut, so that thousands stay quick); each connection pulls its two ends together, the harder the fewer
+// connections they have, and the end with more of them moves less, so that a review that cites a thousand papers
+// holds them around it without shaking; and all drift a little to the middle. The kinds shown alone pull.
+const KB_SIM = {charge: -80, theta2: 0.81, near2: 1, rest: 50, topicRest: 40, center: 0.02, decay: 0.6,
+  alphaMin: 0.002, cool: 1 - Math.pow(0.002, 1 / 300), step: 40, slice: 10};
+
+// The connections that pull, with the strength of each and the share of the move each end takes.
+function kbSimEdges() {
   const edges = KB.edges.filter((edge) => KB.shown[edge.kind]);
-  const push = (a, b) => {  // b pushes a away
-    let dx = a.x - b.x, dy = a.y - b.y;
-    let d2 = dx * dx + dy * dy;
-    if (d2 < 0.01) { dx = Math.random() - 0.5; dy = Math.random() - 0.5; d2 = 0.25; }
-    if (d2 > 640000) return;
-    const force = 2600 * KB.alpha / d2;
-    a.vx += dx * force; a.vy += dy * force;
-  };
-  if (nodes.length <= 400) {
-    for (const a of nodes) for (const b of nodes) if (a !== b) push(a, b);
-  } else {  // many documents: each pushes those of its cell and of the cells around, and a cell farther away pushes as one
-    const cell = 150;
-    const grid = new Map();
-    for (const node of nodes) {
-      const key = `${Math.floor(node.x / cell)},${Math.floor(node.y / cell)}`;
-      if (!grid.has(key)) grid.set(key, []);
-      grid.get(key).push(node);
-    }
-    const cells = [...grid].map(([key, members]) => {
-      const [gx, gy] = key.split(",").map(Number);
-      return {gx, gy, members, x: members.reduce((sum, node) => sum + node.x, 0) / members.length,
-        y: members.reduce((sum, node) => sum + node.y, 0) / members.length};
-    });
-    for (const here of cells) {
-      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
-        const others = grid.get(`${here.gx + dx},${here.gy + dy}`);
-        if (others) for (const a of here.members) for (const b of others) if (a !== b) push(a, b);
-      }
-      let fx = 0, fy = 0;
-      for (const there of cells) {
-        if (Math.abs(there.gx - here.gx) <= 1 && Math.abs(there.gy - here.gy) <= 1) continue;
-        const dx = here.x - there.x, dy = here.y - there.y;
-        const d2 = dx * dx + dy * dy;
-        if (d2 > 640000) continue;
-        const force = 2600 * KB.alpha * there.members.length / d2;
-        fx += dx * force; fy += dy * force;
-      }
-      for (const node of here.members) { node.vx += fx; node.vy += fy; }
-    }
+  const degree = new Map();
+  for (const edge of edges) {
+    degree.set(edge.a, (degree.get(edge.a) || 0) + 1);
+    degree.set(edge.b, (degree.get(edge.b) || 0) + 1);
   }
   for (const edge of edges) {
-    const dx = edge.b.x - edge.a.x, dy = edge.b.y - edge.a.y;
-    const d = Math.sqrt(dx * dx + dy * dy) || 1;
-    const rest = edge.kind === "topic" ? 70 : 120;
-    const pull = (d - rest) / d * 0.06 * KB.alpha * (edge.kind === "similar" || edge.kind === "closest" ? edge.weight : 1);
-    edge.a.vx += dx * pull; edge.a.vy += dy * pull; edge.b.vx -= dx * pull; edge.b.vy -= dy * pull;
+    const da = degree.get(edge.a), db = degree.get(edge.b);
+    edge.strength = (edge.kind === "similar" || edge.kind === "closest" ? edge.weight : 1) / Math.min(da, db);
+    edge.bias = da / (da + db);  // the share of the move of its target: the end with more connections moves less
+    edge.rest = edge.kind === "topic" ? KB_SIM.topicRest : KB_SIM.rest;
+  }
+  KB.pulling = edges;
+}
+
+// A quadtree of the nodes: each cell knows how many it holds and the sum of their places.
+function kbQuad(nodes) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const node of nodes) {
+    if (node.x < x0) x0 = node.x;
+    if (node.x > x1) x1 = node.x;
+    if (node.y < y0) y0 = node.y;
+    if (node.y > y1) y1 = node.y;
+  }
+  const cell = (x, y, size) => ({x, y, size, n: 0, sx: 0, sy: 0, kids: null, node: null, more: null});
+  const root = cell(x0, y0, Math.max(x1 - x0, y1 - y0, 1) * 1.001);
+  const kid = (here, x, y) => {  // the quarter of cell `here` that holds place x, y, made if it is not there yet
+    const half = here.size / 2;
+    const i = (x >= here.x + half ? 1 : 0) + (y >= here.y + half ? 2 : 0);
+    return here.kids[i] || (here.kids[i] = cell(here.x + (i & 1) * half, here.y + (i >> 1) * half, half));
+  };
+  for (const node of nodes) {
+    let here = root, depth = 0;
+    for (;;) {
+      here.n += 1; here.sx += node.x; here.sy += node.y;
+      if (!here.kids) {
+        if (!here.node && !here.more) { here.node = node; break; }
+        if (depth > 40) { (here.more = here.more || []).push(node); break; }  // on the very spot of another
+        const old = here.node;  // the leaf becomes a cell of four, and its node goes down a level
+        here.node = null;
+        here.kids = [null, null, null, null];
+        const below = kid(here, old.x, old.y);
+        below.n = 1; below.sx = old.x; below.sy = old.y; below.node = old;
+      }
+      here = kid(here, node.x, node.y);
+      depth += 1;
+    }
+  }
+  return root;
+}
+
+// The push of every other node on `node`: of a cell far enough away as one, at the middle of its nodes.
+function kbCharge(root, node, strength) {
+  const stack = [root];
+  while (stack.length) {
+    const cell = stack.pop();
+    let n = cell.n, sx = cell.sx, sy = cell.sy;
+    if (!cell.kids && (cell.node === node || (cell.more && cell.more.includes(node)))) {
+      n -= 1; sx -= node.x; sy -= node.y;  // not itself
+      if (n <= 0) continue;
+    }
+    let dx = sx / n - node.x, dy = sy / n - node.y, d2 = dx * dx + dy * dy;
+    if (cell.kids && cell.size * cell.size / KB_SIM.theta2 > d2) {  // too near to count as one: its quarters
+      for (const quarter of cell.kids) if (quarter) stack.push(quarter);
+      continue;
+    }
+    if (d2 < 1e-9) { dx = Math.random() - 0.5; dy = Math.random() - 0.5; d2 = dx * dx + dy * dy; }
+    if (d2 < KB_SIM.near2) d2 = Math.sqrt(KB_SIM.near2 * d2);
+    const force = strength * n / d2;
+    node.vx += dx * force; node.vy += dy * force;
+  }
+}
+
+function kbTick() {
+  const nodes = KB.nodes, alpha = KB.alpha;
+  if (!nodes.length) return;
+  const root = kbQuad(nodes);
+  for (const node of nodes) kbCharge(root, node, KB_SIM.charge * alpha);
+  for (const edge of KB.pulling) {
+    const a = edge.a, b = edge.b;
+    let dx = b.x + b.vx - a.x - a.vx, dy = b.y + b.vy - a.y - a.vy;
+    const d = Math.sqrt(dx * dx + dy * dy) || 1e-6;
+    const pull = (d - edge.rest) / d * alpha * edge.strength;
+    dx *= pull; dy *= pull;
+    b.vx -= dx * edge.bias; b.vy -= dy * edge.bias;
+    a.vx += dx * (1 - edge.bias); a.vy += dy * (1 - edge.bias);
   }
   for (const node of nodes) {
     if (node.fixed) { node.vx = 0; node.vy = 0; continue; }
-    node.vx -= node.x * 0.008 * KB.alpha; node.vy -= node.y * 0.008 * KB.alpha;
-    node.vx *= 0.82; node.vy *= 0.82;
-    node.x += Math.max(-30, Math.min(30, node.vx)); node.y += Math.max(-30, Math.min(30, node.vy));
+    node.vx = (node.vx - node.x * KB_SIM.center * alpha) * KB_SIM.decay;
+    node.vy = (node.vy - node.y * KB_SIM.center * alpha) * KB_SIM.decay;
+    node.x += Math.max(-KB_SIM.step, Math.min(KB_SIM.step, node.vx));
+    node.y += Math.max(-KB_SIM.step, Math.min(KB_SIM.step, node.vy));
   }
-  KB.alpha *= 0.985;
+  KB.alpha -= KB.alpha * KB_SIM.cool;
 }
 
 function kbRadius(node) {
@@ -723,20 +786,26 @@ function kbDraw() {
   ctx.clearRect(0, 0, w, h);
   ctx.translate(w / 2 + view.x, h / 2 + view.y);
   ctx.scale(view.k, view.k);
-  const focus = KB.hover || (KB.selected ? KB.byId[KB.selected] : null);
+  const focus = KB.hover || (KB.selected ? KB.byId[KB.selected] : null) || null;
   const near = new Set();
-  if (focus) for (const edge of KB.edges) if (KB.shown[edge.kind] && (edge.a === focus || edge.b === focus)) { near.add(edge.a.id); near.add(edge.b.id); }
+  if (focus) for (const edge of KB.edges) if ((edge.a === focus || edge.b === focus) && kbShows(edge, focus)) { near.add(edge.a.id); near.add(edge.b.id); }
   const dim = (node) => (KB.lit && !KB.lit.has(node.id)) || (focus && !near.has(node.id) && node !== focus);
+  // What the screen shows of the graph, with a margin: what lies beyond is not drawn.
+  const left = (-w / 2 - view.x) / view.k - 20, right = (w / 2 - view.x) / view.k + 20;
+  const top = (-h / 2 - view.y) / view.k - 20, bottom = (h / 2 - view.y) / view.k + 20;
+  const away = (node) => node.x < left || node.x > right || node.y < top || node.y > bottom;
   // The connections, one path for each kind, the faded ones under the others: a stroke each, however many there are.
   const paths = {};
   for (const edge of KB.edges) {
-    if (!KB.shown[edge.kind]) continue;
-    const key = `${dim(edge.a) || dim(edge.b) ? 0 : 1}${edge.kind}`;
+    const a = edge.a, b = edge.b;
+    if (!kbShows(edge, focus) || (a.x < left && b.x < left) || (a.x > right && b.x > right) || (a.y < top && b.y < top)
+      || (a.y > bottom && b.y > bottom)) continue;
+    const key = `${dim(a) || dim(b) ? 0 : 1}${edge.kind}`;
     (paths[key] = paths[key] || []).push(edge);
   }
   const strokes = {cites: palette.arxiv, links: palette.pdf, similar: palette.web, topic: palette.topic, closest: palette.report};
   // Many lines, with nothing in focus, are drawn fainter, so that they do not cover the documents.
-  const faint = focus || KB.lit ? 1 : Math.min(1, Math.sqrt(1500 / Math.max(1, KB.edges.length)));
+  const faint = focus || KB.lit ? 1 : Math.min(1, Math.sqrt(1500 / Math.max(1, KB.pulling.length)));
   for (const key of Object.keys(paths).sort()) {
     const kind = key.slice(1);
     ctx.strokeStyle = strokes[kind];
@@ -760,6 +829,7 @@ function kbDraw() {
   };
   const dots = {};
   for (const node of KB.nodes) {
+    if (away(node)) continue;
     const key = `${dim(node) ? 0 : 1}${node.kind}`;
     (dots[key] = dots[key] || []).push(node);
   }
@@ -774,7 +844,7 @@ function kbDraw() {
   ctx.strokeStyle = palette.text;
   ctx.lineWidth = 2 / view.k;
   ctx.beginPath();
-  for (const node of KB.nodes) if (node.id === KB.selected || (KB.lit && KB.lit.has(node.id))) shape(node);
+  for (const node of KB.nodes) if ((node.id === KB.selected || (KB.lit && KB.lit.has(node.id))) && !away(node)) shape(node);
   ctx.stroke();
   kbLabels(ctx, palette, focus, near, dim);
   return true;
@@ -829,14 +899,56 @@ function kbLabels(ctx, palette, focus, near, dim) {
   }
 }
 
+// Whether connection `edge` is drawn: a kind shown, or any kind around the node in focus.
+function kbShows(edge, focus) {
+  return KB.shown[edge.kind] || (focus !== null && (edge.a === focus || edge.b === focus));
+}
+
+// A document that has no place yet starts at the middle of those it connects to that have one.
+function kbPlaceNew() {
+  const sums = new Map();
+  for (const edge of KB.edges) {
+    for (const [node, other] of [[edge.a, edge.b], [edge.b, edge.a]]) {
+      if (node.placed || !other.placed) continue;
+      const sum = sums.get(node) || [0, 0, 0];
+      sum[0] += other.x; sum[1] += other.y; sum[2] += 1;
+      sums.set(node, sum);
+    }
+  }
+  for (const [node, [x, y, count]] of sums) {
+    node.x = x / count + Math.random() * 20 - 10;
+    node.y = y / count + Math.random() * 20 - 10;
+  }
+}
+
+// Where this browser last saw each document settle, by its id; and keeping the places of now.
+function kbPlaces() {
+  try { return JSON.parse(localStorage.getItem(KB_PLACES) || "{}") || {}; } catch (error) { return {}; }
+}
+
+function kbKeepPlaces() {
+  const places = {};
+  for (const node of KB.nodes) places[node.id] = [Math.round(node.x), Math.round(node.y)];
+  try { localStorage.setItem(KB_PLACES, JSON.stringify(places)); } catch (error) {}
+}
+
+// One drawing a frame, however many events ask for one.
+function kbRequestDraw() {
+  if (!KB.drawing) KB.drawing = requestAnimationFrame(() => { KB.drawing = 0; kbDraw(); });
+}
+
+// The animation: in each frame as many steps of the layout as a slice of it holds, then one drawing; when the layout
+// has settled, it stops, and the places are kept for the next look.
 function kbLoop() {
   cancelAnimationFrame(KB.frame);
   const step = () => {
-    if (KB.alpha > 0.005) kbTick();
-    if (KB.autofit) kbFit();
-    if (KB.alpha <= 0.005) KB.autofit = false;
+    const start = performance.now();
+    while (KB.alpha > KB_SIM.alphaMin && performance.now() - start < KB_SIM.slice) { kbTick(); KB.moved = true; }
+    if (KB.autofit) kbFit(true);
     if (!kbDraw()) return;
-    if (KB.alpha > 0.005 || KB.dragging) KB.frame = requestAnimationFrame(step);
+    if (KB.alpha > KB_SIM.alphaMin || KB.dragging) { KB.frame = requestAnimationFrame(step); return; }
+    KB.autofit = false;
+    if (KB.moved) { KB.moved = false; kbKeepPlaces(); }
   };
   KB.frame = requestAnimationFrame(step);
 }
@@ -872,11 +984,11 @@ function kbEvents(canvas) {
       if (Math.abs(dx) + Math.abs(dy) > 3) press.moved = true;
       if (press.node) { const at = kbAt(event); press.node.x = at.x; press.node.y = at.y; KB.alpha = Math.max(KB.alpha, 0.1); }
       else { KB.view.x = press.vx + dx; KB.view.y = press.vy + dy; }
-      kbDraw();
+      kbRequestDraw();
       return;
     }
     const at = kbAt(event);
-    if (at.node !== KB.hover) { KB.hover = at.node; kbDraw(); }
+    if (at.node !== KB.hover) { KB.hover = at.node; kbRequestDraw(); }
     if (at.node) {
       const node = at.node;
       const what = node.kind === "topic" ? `topic, ${node.count} document(s): click to list them`
@@ -906,7 +1018,7 @@ function kbEvents(canvas) {
   canvas.addEventListener("pointerup", release);
   canvas.addEventListener("pointercancel", release);
   canvas.addEventListener("dblclick", (event) => { if (!kbAt(event).node) { kbFit(); kbDraw(); } });
-  canvas.addEventListener("pointerleave", () => { tip.style.display = "none"; if (KB.hover) { KB.hover = null; kbDraw(); } });
+  canvas.addEventListener("pointerleave", () => { tip.style.display = "none"; if (KB.hover) { KB.hover = null; kbRequestDraw(); } });
   canvas.addEventListener("wheel", (event) => {
     event.preventDefault();
     KB.autofit = false;
@@ -916,9 +1028,9 @@ function kbEvents(canvas) {
     KB.view.x = mx - (mx - KB.view.x) * (k / KB.view.k);
     KB.view.y = my - (my - KB.view.y) * (k / KB.view.k);
     KB.view.k = k;
-    kbDraw();
+    kbRequestDraw();
   }, {passive: false});
-  if (!KB.resizing) window.addEventListener("resize", () => { if (KB.canvas && KB.canvas.isConnected) { kbResize(); kbDraw(); } });
+  if (!KB.resizing) window.addEventListener("resize", () => { if (KB.canvas && KB.canvas.isConnected) { kbResize(); kbRequestDraw(); } });
   KB.resizing = true;
 }
 

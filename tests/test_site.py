@@ -273,3 +273,88 @@ def test_the_toggle_of_the_reports_lights_each_report_and_the_documents_closest_
     assert found["lit"] == ["a", "b", "r"]  # the report and its closest, not what they cite or resemble
     assert found["report"] and found["kinds"] == "subforum report"  # a report stands out
     assert found["columns"] == ["title", "kind", "year", "added", "user"]  # the list says who added each
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_a_big_knowledge_graph_settles_in_some_hundred_steps_and_its_hubs_hold_still(tmp_path):
+    code = """
+    (() => {
+      // A review that cites a thousand papers, two thousand papers in thirty topics, each close in meaning to the next.
+      const nodes = [{id: "review", kind: "arxiv"}];
+      for (let i = 0; i < 2000; i++) nodes.push({id: `p${i}`, kind: "arxiv"});
+      for (let t = 0; t < 30; t++) nodes.push({id: `topic:t${t}`, kind: "topic"});
+      KB.nodes = nodes.map((node, index) => ({...node, x: Math.cos(index * 2.4) * 30 * Math.sqrt(index + 1),
+        y: Math.sin(index * 2.4) * 30 * Math.sqrt(index + 1), vx: 0, vy: 0}));
+      const at = Object.fromEntries(KB.nodes.map((node) => [node.id, node]));
+      KB.edges = [];
+      for (let i = 0; i < 1000; i++) KB.edges.push({a: at.review, b: at[`p${i}`], kind: "cites", weight: 1});
+      for (let i = 0; i < 2000; i++) KB.edges.push({a: at[`p${i}`], b: at[`topic:t${i % 30}`], kind: "topic", weight: 1});
+      for (let i = 1; i < 2000; i++) KB.edges.push({a: at[`p${i - 1}`], b: at[`p${i}`], kind: "similar", weight: 0.7});
+      KB.shown = {cites: true, links: true, similar: true, topic: true, closest: false};
+      kbSimEdges();
+      KB.alpha = 1;
+      let ticks = 0, path = 0;
+      const start = Date.now();
+      while (KB.alpha > KB_SIM.alphaMin) {
+        const [x, y] = [at.review.x, at.review.y];
+        kbTick();
+        ticks++;
+        if (ticks > 50) path += Math.hypot(at.review.x - x, at.review.y - y);  // how much the review moves once under way
+      }
+      const ms = (Date.now() - start) / ticks;
+      const finite = KB.nodes.every((node) => Number.isFinite(node.x) && Number.isFinite(node.y));
+      const cited = KB.nodes.slice(1, 1001);
+      const cx = cited.reduce((s, n) => s + n.x, 0) / 1000, cy = cited.reduce((s, n) => s + n.y, 0) / 1000;
+      const spread = Math.sqrt(cited.reduce((s, n) => s + (n.x - cx) ** 2 + (n.y - cy) ** 2, 0) / 1000);
+      // Barnes-Hut against the exact pushes, on fifty nodes.
+      const root = kbQuad(KB.nodes);
+      let error = 0, total = 0;
+      for (const node of KB.nodes.slice(0, 50)) {
+        let ex = 0, ey = 0;
+        for (const other of KB.nodes) {
+          if (other === node) continue;
+          const dx = other.x - node.x, dy = other.y - node.y;
+          let d2 = dx * dx + dy * dy;
+          if (d2 < KB_SIM.near2) d2 = Math.sqrt(KB_SIM.near2 * d2);
+          ex -= dx / d2; ey -= dy / d2;
+        }
+        node.vx = 0; node.vy = 0;
+        kbCharge(root, node, -1);
+        error += Math.hypot(node.vx - ex, node.vy - ey); total += Math.hypot(ex, ey);
+      }
+      return {ticks, ms, finite, count: root.n, hub: Math.hypot(at.review.x - cx, at.review.y - cy) / spread, spread,
+        path: path / spread, error: error / total};
+    })()
+    """
+    found = run_front(tmp_path, code)
+    assert found["ticks"] <= 300 and found["finite"] and found["count"] == 2031  # every node in the quadtree
+    assert found["error"] < 0.05  # Barnes-Hut pushes within a twentieth of the exact ones
+    assert found["hub"] < 0.1  # the review sits among the papers it cites
+    assert found["path"] < 0.3  # and holds them rather than chases them: it moves little once under way
+    assert 100 < found["spread"] < 5000  # spread out, neither in a heap nor blown apart
+    assert found["ms"] < 100  # a step is quick, so that thousands of documents settle in a second or two
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_hidden_connections_show_around_the_focus_and_the_layout_is_kept_for_the_next_look(tmp_path):
+    code = """(() => {
+      const store = {};
+      globalThis.localStorage = {getItem: (key) => store[key] ?? null, setItem: (key, value) => { store[key] = String(value); }};
+      KB.shown = {cites: false, links: true, similar: true, topic: true, closest: false};
+      const [a, b, c] = [{id: "a"}, {id: "b"}, {id: "c"}];
+      const cites = {a, b, kind: "cites"}, similar = {a: b, b: c, kind: "similar"};
+      const shows = [kbShows(cites, null), kbShows(cites, a), kbShows(cites, c), kbShows(similar, null)];
+      KB.nodes = [{id: "a", x: 10.4, y: -3.6}, {id: "b", x: 100, y: 0}];
+      kbKeepPlaces();
+      const kept = kbPlaces();
+      KB.nodes = [{id: "a", x: 0, y: 0, placed: true}, {id: "b", x: 100, y: 0, placed: true}, {id: "n", x: 900, y: 900}];
+      KB.edges = [{a: KB.nodes[2], b: KB.nodes[0], kind: "cites"}, {a: KB.nodes[1], b: KB.nodes[2], kind: "topic"}];
+      kbPlaceNew();
+      store[KB_PLACES] = "{";
+      return {shows, kept, fresh: [KB.nodes[2].x, KB.nodes[2].y], broken: kbPlaces()};
+    })()"""
+    found = run_front(tmp_path, code)
+    assert found["shows"] == [False, True, False, True]  # a hidden kind shows around the node in focus alone
+    assert found["kept"] == {"a": [10, -4], "b": [100, 0]}  # where each settled, for the next look
+    assert abs(found["fresh"][0] - 50) <= 10 and abs(found["fresh"][1]) <= 10  # a new one between those it connects to
+    assert found["broken"] == {}  # a broken record of places is no places

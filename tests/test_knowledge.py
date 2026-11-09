@@ -349,7 +349,7 @@ def test_notes_summaries_and_citations_connect_the_documents(kb):
     assert summary.startswith("# Summary\n\nThe charm coupling is measured.\n\n## Conclusions\n\n- 1.2 times the SM.")
     assert "_By researcher-1 in hunt, " in summary
     graph = kb.graph()
-    edges = {(edge["source"], edge["target"], edge["kind"]) for edge in graph["edges"]}
+    edges = edges_of(graph)
     assert (paper, cited, "cites") in edges  # by the eprint of its bibliography
     assert (note, paper, "cites") in edges  # by the [[id]] of the note's text
     assert (paper, "topic:charm-yukawa", "topic") in edges and (paper, "topic:lhc", "topic") in edges
@@ -474,6 +474,12 @@ def vector(*values):
     return struct.pack(f"{len(values)}f", *values)
 
 
+def edges_of(graph):
+    """Return the edges of a graph of the knowledge base by the ids of their ends and their kind, with weights."""
+    ids = [node["id"] for node in graph["nodes"]]
+    return {(ids[source], ids[target], kind): weight for source, target, kind, weight in graph["edges"]}
+
+
 def test_search_finds_by_words_and_by_meaning_and_close_documents_connect(kb):
     paper = kb.add("2401.00001v2", "researcher-1")["id"]
     other = kb.add("2301.00002", "researcher-1")["id"]
@@ -496,7 +502,7 @@ def test_search_finds_by_words_and_by_meaning_and_close_documents_connect(kb):
     assert kb.unembedded(10) == []
     found = kb.search("", vector=vector(0.0, 0.0, 1.0))
     assert found[0]["id"] == pdf and found[0]["score"] == round(1 / 60, 4)  # ranked by its best passage, first
-    edges = {(edge["source"], edge["target"], edge["kind"]) for edge in kb.graph()["edges"]}
+    edges = edges_of(kb.graph())
     assert (*sorted((paper, other)), "similar") in edges
     assert not any(kind == "similar" and pdf in (source, target) for source, target, kind in edges)
     assert (other, "similar") in {(link["id"], link["kind"]) for link in kb.links(paper)}  # its own, not the graph's
@@ -659,7 +665,7 @@ def test_the_report_of_a_subforum_is_a_document_with_its_summary_and_the_documen
     near = kb.closest()[report]
     assert [doc for doc, _ in near] == [paper, other, pdf] and near[0][1] > near[1][1] > near[2][1]  # however far
     graph = kb.graph()
-    edges = {(edge["source"], edge["target"], edge["kind"]): edge["weight"] for edge in graph["edges"]}
+    edges = edges_of(graph)
     assert edges[(report, pdf, "closest")] == near[2][1]
     assert {node["id"]: node.get("user") for node in graph["nodes"]}[report] == "ana"
     assert {"id": paper, "title": "Charm at the LHC", "kind": "closest", "score": near[0][1]} in kb.links(report)
