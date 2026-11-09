@@ -42,7 +42,7 @@ def test_posts_are_short_and_cite_real_posts(board):
         board.post("a", "finding", "x" * 41)
     with pytest.raises(BoardError, match="the limit is 200: say less, or cite posts"):
         board.post("a", "finding", "t", body="x" * 201)
-    with pytest.raises(BoardError, match="Post 99 does not exist"):
+    with pytest.raises(BoardError, match="Post #99 does not exist"):
         board.post("a", "finding", "t", refs=[99])
     assert board.post("a", "finding", "  spaces   collapse ") == 1
     assert board.get_post(1)["title"] == "spaces collapse"
@@ -168,3 +168,70 @@ def test_mentions_are_names_after_an_at_and_never_an_email():
     text = "@worker-1, @worker-10 and @admin: which loss? Mail jan@ijs.si, or @@nobody; (@scribe-1)."
     assert mentioned(text) == {"worker-1", "worker-10", "admin", "scribe-1"}
     assert mentioned("Ask @deep_inspector-2.") == {"deep_inspector-2"} and mentioned("no tags here") == set()
+
+
+OLD_TABLES = """
+CREATE TABLE posts (
+    id INTEGER PRIMARY KEY, forum TEXT NOT NULL DEFAULT '', author TEXT NOT NULL, type TEXT NOT NULL, title TEXT NOT NULL,
+    body TEXT NOT NULL DEFAULT '', thread INTEGER, parent INTEGER, refs TEXT NOT NULL DEFAULT '[]',
+    disputes TEXT NOT NULL DEFAULT '[]', task INTEGER, subforum TEXT NOT NULL DEFAULT '',
+    state TEXT NOT NULL DEFAULT 'visible', verdict TEXT NOT NULL DEFAULT '', review TEXT NOT NULL DEFAULT '',
+    pinned INTEGER NOT NULL DEFAULT 0, locked INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL,
+    summary TEXT NOT NULL DEFAULT '', summarized INTEGER NOT NULL DEFAULT 0, topics TEXT NOT NULL DEFAULT '[]'
+);
+CREATE INDEX posts_thread ON posts(thread);
+CREATE INDEX posts_forum ON posts(forum, id);
+CREATE VIRTUAL TABLE posts_fts USING fts5(title, body, topics, content='posts', content_rowid='id');
+CREATE TRIGGER posts_ai AFTER INSERT ON posts BEGIN
+    INSERT INTO posts_fts(rowid, title, body, topics) VALUES (new.id, new.title, new.body, new.topics);
+END;
+CREATE TABLE votes (
+    forum TEXT NOT NULL DEFAULT '', post INTEGER NOT NULL, voter TEXT NOT NULL, value INTEGER NOT NULL, created REAL NOT NULL,
+    PRIMARY KEY (post, voter)
+);
+CREATE TABLE tasks (
+    id INTEGER PRIMARY KEY, forum TEXT NOT NULL DEFAULT '', title TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '',
+    role TEXT NOT NULL DEFAULT '', priority INTEGER NOT NULL DEFAULT 2, status TEXT NOT NULL DEFAULT 'open', assignee TEXT,
+    created_by TEXT NOT NULL, parent INTEGER, subforum TEXT NOT NULL DEFAULT '', run TEXT, result INTEGER,
+    created REAL NOT NULL, updated REAL NOT NULL, kind TEXT NOT NULL DEFAULT 'work', post INTEGER,
+    model TEXT NOT NULL DEFAULT '', started REAL, heartbeat REAL, turns INTEGER NOT NULL DEFAULT 0,
+    tokens INTEGER NOT NULL DEFAULT 0, usd REAL NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0,
+    calls TEXT NOT NULL DEFAULT '[]', warned INTEGER NOT NULL DEFAULT 0, after TEXT NOT NULL DEFAULT '[]',
+    closes TEXT NOT NULL DEFAULT '[]'
+);
+CREATE INDEX tasks_forum ON tasks(forum, status);
+"""
+
+
+def test_a_board_from_before_keeps_the_numbers_of_its_posts_and_tasks_and_numbers_the_new_ones_per_subforum(tmp_path):
+    path = tmp_path / "board.db"
+    db = sqlite3.connect(path)
+    db.executescript(OLD_TABLES)
+    rows = [(1, "a", "The loss is NaN", 1, None, "[]"), (2, "b", "The loader is slow", 2, None, "[5]"),
+            (5, "a", "In epoch 3?", 1, 1, "[]")]  # fmt: skip  # 3 and 4 deleted with their subforum
+    for number, forum, title, thread, parent, refs in rows:
+        db.execute(
+            "INSERT INTO posts (id, forum, author, type, title, thread, parent, refs, created) VALUES (?, ?, 'w', 'finding', ?, ?, ?, ?, 1)",
+            (number, forum, title, thread, parent, refs),
+        )
+    db.execute("INSERT INTO votes (forum, post, voter, value, created) VALUES ('b', 2, 'w2', 1, 1)")
+    for number, forum in ((1, "a"), (2, "b"), (3, "b")):
+        db.execute(
+            "INSERT INTO tasks (id, forum, title, created_by, created, updated) VALUES (?, ?, 'T', 'admin', 1, 1)",
+            (number, forum),
+        )
+    db.commit()
+    db.close()
+    board = Board(path, 100, 1500)
+    a, b = board.scope("a"), board.scope("b")
+    assert [(post["id"], post["key"]) for post in reversed(a.latest_posts())] == [(1, 1), (5, 5)]  # as they were
+    assert b.get_post(2)["elsewhere"] == ["f/a/5"]  # what it cites, by its number of before
+    assert [post["id"] for post in a.thread(1)] == [1, 5] and [post["id"] for post in a.search("loss")] == [1]
+    assert b.votes_on(2) == {"up": 1, "down": 0} and [task["id"] for task in b.tasks()] == [2, 3]
+    assert a.post("w", "finding", "A new one") == 6 and b.post("w", "finding", "A new one") == 3  # on from there
+    assert board.scope("c").post("w", "finding", "The first of c") == 1 and board.scope("c").add_task("admin", "T") == 1
+    assert [post["id"] for post in a.search("new")] == [6]  # its words are found, as before
+    board.close()
+    again = Board(path, 100, 1500)  # once moved, it stays
+    assert [post["id"] for post in again.scope("a").latest_posts()] == [6, 5, 1]
+    again.close()

@@ -56,32 +56,39 @@ def test_the_board_keeps_the_vectors_of_posts_and_tasks_per_subforum(tmp_path):
     assert board.vectors  # sqlite-vec loads
     mine = board.post("worker-1", "finding", "The loss is NaN", "At epoch 3.")
     theirs = other.post("worker-2", "finding", "The loader is slow")
+    assert mine == theirs  # each subforum numbers its own posts: the vectors go by the board's keys
     hidden = board.post("worker-1", "finding", "Noise")
     board.update_post(hidden, state="hidden")
-    assert [row["id"] for row in board.unembedded("post", 10)] == [theirs, mine]  # the newest first, visible only
+    key_mine, key_theirs = board.get_post(mine)["key"], other.get_post(theirs)["key"]
+    assert [row["ref"] for row in board.unembedded("post", 10)] == [key_theirs, key_mine]  # the newest first, visible
     assert board.unembedded("post", 10)[1]["text"] == "The loss is NaN\n\nAt epoch 3."
     assert board.nearest("post", vec(1, 0, 0), 5) == [] and board.vector_of("post", mine) is None  # none yet
     version = board.everywhere_version
-    board.store_vectors("post", [(mine, "a", vec(1, 0, 0)), (theirs, "b", vec(0.9, 0.1, 0))], "small")
+    board.store_vectors("post", [(key_mine, "a", vec(1, 0, 0)), (key_theirs, "b", vec(0.9, 0.1, 0))], "small")
     assert board.everywhere_version == version  # nothing the website shows changed
     assert board.unembedded("post", 10) == []
-    assert [ref for ref, _ in board.nearest("post", vec(1, 0, 0), 5)] == [mine]  # of its subforum alone
-    near = board.nearest("post", vec(1, 0, 0), 5, everywhere=True)
-    assert [ref for ref, _ in near] == [mine, theirs] and near[0][1] == pytest.approx(1.0)
-    assert board.vector_of("post", theirs) == vec(0.9, 0.1, 0)
+    assert [ref for ref, _ in board.nearest("post", vec(1, 0, 0), 5)] == [mine]  # of its subforum alone, by its id
+    near = board.nearest_posts(vec(1, 0, 0), 5, everywhere=True)
+    assert [(post["forum"], post["id"]) for post, _ in near] == [("a", mine), ("b", theirs)]
+    assert near[0][1] == pytest.approx(1.0)
+    assert board.vector_of("post", mine) == vec(1, 0, 0) and other.vector_of("post", theirs) == vec(0.9, 0.1, 0)
     task = board.add_task("admin", "Find the NaN")
-    board.store_vectors("task", [(task, "a", vec(0, 1, 0))], "small")
+    board.store_vectors("task", [(board.get_task(task)["key"], "a", vec(0, 1, 0))], "small")
     assert board.nearest("task", vec(0, 1, 0), 5) == [(task, pytest.approx(1.0))]
-    board.store_vectors("post", [(mine, "a", vec(1, 0, 0, 0))], "large")  # another model: everything anew
-    assert board.vector_of("task", task) is None and [row["id"] for row in board.unembedded("post", 10)] == [theirs]
+    board.store_vectors("post", [(key_mine, "a", vec(1, 0, 0, 0))], "large")  # another model: everything anew
+    assert board.vector_of("task", task) is None and [row["ref"] for row in board.unembedded("post", 10)] == [
+        key_theirs
+    ]
     board.delete_forum("a")
-    assert board.nearest("post", vec(1, 0, 0, 0), 5, everywhere=True) == []  # its vectors go with it
-    other.store_vectors("post", [(theirs, "b", vec(0, 0, 1, 0))], "large")
+    assert board.nearest_posts(vec(1, 0, 0, 0), 5, everywhere=True) == []  # its vectors go with it
+    other.store_vectors("post", [(key_theirs, "b", vec(0, 0, 1, 0))], "large")
     other.keep_vectors_of("large")  # the model that made them: they stay
     assert other.vector_of("post", theirs) == vec(0, 0, 1, 0)
     other.keep_vectors_of("renamed")  # another model, with nothing new to embed: they go all the same
-    assert other.vector_of("post", theirs) is None and [row["id"] for row in other.unembedded("post", 10)] == [theirs]
-    other.store_vectors("post", [(theirs, "b", vec(0, 0, 1))], "renamed")
+    assert other.vector_of("post", theirs) is None and [row["ref"] for row in other.unembedded("post", 10)] == [
+        key_theirs
+    ]
+    other.store_vectors("post", [(key_theirs, "b", vec(0, 0, 1))], "renamed")
     assert other.nearest("post", vec(0, 0, 1), 5) == [(theirs, pytest.approx(1.0))]
 
 
@@ -91,7 +98,7 @@ def test_a_search_finds_posts_by_meaning_and_by_words(team, monkeypatch):
     slow = team.post(worker, {"type": "finding", "title": "The data loader is slow"})
     team.post(worker, {"type": "finding", "title": "The median of two values"})
     rows = team.board.unembedded("post", 10)
-    team.board.store_vectors("post", [(row["id"], row["forum"], meaning(row["text"])) for row in rows], "fake")
+    team.board.store_vectors("post", [(row["ref"], row["forum"], meaning(row["text"])) for row in rows], "fake")
     asked = []
 
     def fake(texts, query=False):
@@ -102,6 +109,13 @@ def test_a_search_finds_posts_by_meaning_and_by_words(team, monkeypatch):
     found = Direct(team, worker).get("/api/search", q="why does training blow up")
     assert found[0]["id"] == blow and asked == [True]  # no word in common, the closest in meaning first
     assert Direct(team, worker).get("/api/search", q="loader")[0]["id"] == slow
+    drops = team.post(worker, {"type": "finding", "title": "The loader drops a batch"})
+    other = team.board.scope("other")
+    for number in range(1, slow):
+        other.post("worker-9", "finding", f"Note {number}")
+    assert other.post("worker-9", "finding", "Their loader is slow") == slow  # the same number in another subforum
+    found = {(post["forum"], post["id"]) for post in Direct(team, worker).get("/api/search", q="loader", everywhere=1)}
+    assert {(team.board.forum, slow), (team.board.forum, drops), ("other", slow)} <= found  # by words and meaning
     monkeypatch.setattr(team, "embed", lambda texts, query=False: None)  # no embedding model now
     assert Direct(team, worker).get("/api/search", q="why does training blow up") == []  # by words alone
 
@@ -146,7 +160,7 @@ def test_an_agent_hears_of_the_posts_and_tasks_closest_in_meaning_to_its_task(te
     team.post(other, {"type": "finding", "title": "Another NaN in the focal term"})
     team.board.store_vectors("task", [(task, team.board.forum, meaning("training blows up"))], "fake")
     rows = team.board.unembedded("post", 10)
-    team.board.store_vectors("post", [(row["id"], row["forum"], meaning(row["text"])) for row in rows], "fake")
+    team.board.store_vectors("post", [(row["ref"], row["forum"], meaning(row["text"])) for row in rows], "fake")
     news = beat(team, me, task)
     assert len(news) == 1 and news[0].startswith("[on your topic: #") and "Another NaN in the focal term" in news[0]
     assert all("loader" not in line for line in news)

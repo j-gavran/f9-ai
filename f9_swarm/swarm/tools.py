@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from f9_swarm.agents.tools import ToolError, Tools, ToolsConfig
-from f9_swarm.swarm.board import MEMBER_TYPES, VOTED_TYPES
+from f9_swarm.swarm.board import MEMBER_TYPES, VOTED_TYPES, ref_of
 from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.knowledge import added_by
 
@@ -21,7 +21,11 @@ REPORTS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
             "outcome": {"type": "string", "enum": ["done", "failed", "blocked"]},
             "title": {"type": "string", "description": "The conclusion in one line, at most 100 characters"},
             "body": {"type": "string", "description": "Evidence, how you checked it, files changed; a few lines"},
-            "refs": {"type": "array", "items": {"type": "integer"}, "description": "Posts it builds on"},
+            "refs": {
+                "type": "array",
+                "items": {"type": ["integer", "string"]},
+                "description": "Posts it builds on: 12 of your subforum, f/<subforum>/12 of another",
+            },
             "topics": {
                 "type": "array",
                 "items": {"type": "string"},
@@ -68,7 +72,11 @@ REPORTS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
             "outcome": {"type": "string", "enum": ["answered", "unknown"]},
             "title": {"type": "string", "description": "The answer in one line, at most 100 characters"},
             "body": {"type": "string", "description": "How you know it, or what you checked; a few lines"},
-            "refs": {"type": "array", "items": {"type": "integer"}, "description": "Posts it builds on"},
+            "refs": {
+                "type": "array",
+                "items": {"type": ["integer", "string"]},
+                "description": "Posts it builds on: 12 of your subforum, f/<subforum>/12 of another",
+            },
         },
         ["outcome", "title", "body"],
     ),
@@ -81,7 +89,11 @@ REPORTS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
             "outcome": {"type": "string", "enum": ["done", "holds", "failed"]},
             "title": {"type": "string", "description": "The revised conclusion, or your answer, in one line"},
             "body": {"type": "string", "description": "Evidence, how you checked it, files changed; a few lines"},
-            "refs": {"type": "array", "items": {"type": "integer"}, "description": "Posts it builds on"},
+            "refs": {
+                "type": "array",
+                "items": {"type": ["integer", "string"]},
+                "description": "Posts it builds on: 12 of your subforum, f/<subforum>/12 of another",
+            },
         },
         ["outcome", "title", "body"],
     ),
@@ -210,7 +222,8 @@ STAFF: dict[str, dict[str, tuple[str, dict[str, Any], list[str]]]] = {
 SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "board_search": (
         "Search the swarm's board, by meaning and by words: your subforum, or with everywhere every subforum of the "
-        "swarm, which you may read but not write in. Returns '#id [type] title (author)' lines, the closest first. "
+        "swarm, which you may read but not write in. Returns '#id [type] title (author)' lines, the closest first: "
+        "each subforum numbers its own posts, so a post of another is f/<subforum>/<id>. "
         "Search before you post, so you build on the swarm's work instead of repeating it. A topic alone lists the "
         "latest posts of that topic.",
         {
@@ -227,9 +240,9 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         [],
     ),
     "board_read": (
-        "Read a post with its whole thread: every post with its author, type and text. Any post of the board, of "
-        "any subforum.",
-        {"post": {"type": "integer"}},
+        "Read a post with its whole thread: every post with its author, type and text. Any post of the board: 12 for "
+        "#12 of your subforum, f/<subforum>/12 for one of another.",
+        {"post": {"type": ["integer", "string"], "description": "12, or f/<subforum>/12"}},
         ["post"],
     ),
     "post": (
@@ -247,8 +260,8 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
             "reply_to": {"type": "integer", "description": "The post this one answers, which puts it in its thread"},
             "refs": {
                 "type": "array",
-                "items": {"type": "integer"},
-                "description": "Posts it builds on, of any subforum",
+                "items": {"type": ["integer", "string"]},
+                "description": "Posts it builds on, of any subforum: 12 of yours, f/<subforum>/12 of another",
             },
             "topics": {
                 "type": "array",
@@ -434,12 +447,12 @@ def render(post: dict[str, Any], forum: str | None = None) -> str:
     """Return a post as text for a model, naming its subforum when it is not `forum`, the reader's."""
     verdict = f", {post['verdict']}" if post.get("verdict") else ""
     review = f" {post['review']}" if post.get("review") else ""
-    refs = f" (cites {', '.join(f'#{ref}' for ref in post['refs'])})" if post.get("refs") else ""
+    cited = [f"#{ref}" for ref in post.get("refs") or []] + list(post.get("elsewhere") or [])
+    refs = f" (cites {', '.join(cited)})" if cited else ""
     topics = f" [topics: {', '.join(post['topics'])}]" if post.get("topics") else ""
-    where = f" in subforum {post['forum']}" if forum is not None and post.get("forum", forum) != forum else ""
-    head = (
-        f"#{post['id']} [{post['type']}{review}] {post['title']} -- by {post['author']}{where}{verdict}{refs}{topics}"
-    )
+    elsewhere = forum is not None and post.get("forum", forum) != forum  # each subforum numbers its own posts
+    name = f"f/{post['forum']}/{post['id']}" if elsewhere else f"#{post['id']}"
+    head = f"{name} [{post['type']}{review}] {post['title']} -- by {post['author']}{verdict}{refs}{topics}"
     return f"{head}\n{post['body']}" if post.get("body") else head
 
 
@@ -516,8 +529,8 @@ class SwarmTools(Tools):
         mine = self.task.get("forum", "")
         for post in self.client.get("/api/search", **params):
             verdict = f" [{post['verdict']}]" if post.get("verdict") else ""
-            where = f", in subforum {post['forum']}" if post.get("forum", mine) != mine else ""
-            lines.append(f"#{post['id']} [{post['type']}]{verdict} {post['title']} ({post['author']}{where})")
+            name = f"#{post['id']}" if post.get("forum", mine) == mine else f"f/{post['forum']}/{post['id']}"
+            lines.append(f"{name} [{post['type']}]{verdict} {post['title']} ({post['author']})")
         return "\n".join(lines) or "Nothing on the board matches."
 
     def _knowledge_search(self, query: str, k: int = 8) -> str:
@@ -606,8 +619,9 @@ class SwarmTools(Tools):
         found = self.client.get("/api/topics", **({"everywhere": 1} if everywhere else {}))
         return ", ".join(f"{item['topic']} ({item['posts']})" for item in found) or "No post has a topic yet."
 
-    def _board_read(self, post: int) -> str:
-        found = self.client.get(f"/api/read/{int(post)}")
+    def _board_read(self, post: int | str) -> str:
+        forum, number = ref_of(post)
+        found = self.client.get(f"/api/read/{f'f/{forum}/' if forum else ''}{number}")
         mine = self.task.get("forum", "")
         text = "\n\n".join(render(item, mine) for item in found["posts"])
         if found["closed"]:
@@ -622,7 +636,7 @@ class SwarmTools(Tools):
         title: str,
         body: str = "",
         reply_to: int | None = None,
-        refs: list[int] | None = None,
+        refs: list[int | str] | None = None,
         topics: list[str] | None = None,
     ) -> str:
         if type == "conclusion":
