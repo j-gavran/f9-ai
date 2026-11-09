@@ -300,11 +300,6 @@ class Swarm:
                 hub.crew.executor.kill(key)
                 hub.crew.executor.forget(key)
         self.board.delete_forum(forum)
-        if self.knowledge is not None:  # its report goes with it, to the trash of the knowledge base
-            try:
-                self.knowledge.remove(f"report-{forum}", f"Its subforum {forum} was deleted.", user)
-            except KnowledgeError:
-                pass  # it had none there
         left: list[str] = []
         shutil.rmtree(self.forums / forum, onexc=lambda function, path, error: left.append(str(path)))
         self._front = None
@@ -435,38 +430,16 @@ class Swarm:
                     with self._lock:
                         del self.hubs[forum]
                     # Its tasks and its wake end on the runners meanwhile: the other subforums go on.
-                    threading.Thread(target=self.close, args=(forum, hub), daemon=True, name=f"close-{forum}").start()
+                    threading.Thread(target=hub.shutdown, daemon=True, name=f"close-{forum}").start()
                     continue
                 hub.tick()
             except Exception as e:  # noqa: BLE001  one subforum's failure must not stop the others
                 logger.warning(f"The round of {forum} failed: {type(e).__name__}: {e}")
 
-    def close(self, forum: str, hub: Hub) -> None:
-        """Close subforum `forum`, whose hub stopped: shut the hub down, and keep its final report in the knowledge
-        base.
-        """
-        hub.shutdown()
-        self.file_report(forum, hub)
-
-    def file_report(self, forum: str, hub: Hub) -> None:
-        """Keep the final report of closed subforum `forum` in the knowledge base, as document report-`forum`, where
-        later subforums find what it learned; again when it closes again.
-        """
-        if self.knowledge is None:
-            return
-        try:
-            self.knowledge.add_report(forum, **hub.knowledge_entry())
-        except (KnowledgeError, OSError, sqlite3.Error) as e:
-            logger.warning(f"The report of {forum} did not go to the knowledge base: {e}")
-            return
-        hub.board.set("report_filed", str(time.time()))
-        logger.info(f"The report of {forum} is in the knowledge base, as report-{forum}")
-
     def keep_knowledge(self) -> None:
         """Bring the knowledge base up to date at the start: index what changed in its folder while the daemon was
-        down, find again the documents close in meaning to each when the rule of that changed, name the users who added
-        the documents from before the users were kept, and file the reports of the closed subforums that have none
-        there yet, once: a report removed by hand stays out.
+        down, find again the documents close in meaning to each when the rule of that changed, and name the users who
+        added the documents from before the users were kept.
         """
         if self.knowledge is None:
             return
@@ -477,13 +450,6 @@ class Swarm:
         named = self.knowledge.fill_users()
         if named:
             logger.info(f"The knowledge base names the users who added {named} document(s)")
-        for forum in self.board.forums():
-            board = self.board.scope(forum)
-            if board.get("status") == "stopped" and not board.get("report_filed") and forum not in self.hubs:
-                try:
-                    self.file_report(forum, self.hub_of(forum))
-                except (NotFound, OSError, ValueError) as e:
-                    logger.warning(f"The report of {forum} did not go to the knowledge base: {e}")
 
     def embed_forever(self) -> None:
         """Have the runners embed the board's posts and tasks without a vector yet, the newest first, so that its
@@ -575,8 +541,8 @@ class Swarm:
                 allow("knowledge_add")
                 return base.add(
                     str(data.get("source", "")), who, forum, title=str(data.get("title", "")),
-                    text=str(data.get("text", "")), content=str(data.get("content", "")),
-                    filename=str(data.get("filename", "")), topics=listed(data.get("topics")),
+                    content=str(data.get("content", "")), filename=str(data.get("filename", "")),
+                    topics=listed(data.get("topics")),
                 )  # fmt: skip
             if parts == ["prefetch"]:
                 allow("knowledge_add")

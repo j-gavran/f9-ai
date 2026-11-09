@@ -488,18 +488,13 @@ def test_the_titles_of_the_knowledge_graph_show_where_they_fit_and_more_closer(t
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
-def test_the_toggle_of_the_reports_lights_each_report_and_the_documents_closest_to_it(tmp_path):
-    code = """(() => {
-      KB.nodes = ["r", "a", "b", "c", "d"].map((id) => ({id, kind: id === "r" ? "report" : "arxiv", degree: 2}));
-      const by = Object.fromEntries(KB.nodes.map((node) => [node.id, node]));
-      KB.edges = [["r", "a", "closest"], ["r", "b", "closest"], ["a", "c", "similar"], ["c", "d", "cites"]]
-        .map(([a, b, kind]) => ({a: by[a], b: by[b], kind}));
-      return {lit: [...kbClosestIds()].sort(), report: kbRadius(by.r) > kbRadius(by.a), kinds: KB_KINDS.report,
-        columns: Object.keys(KB_COLUMNS)};
-    })()"""
+def test_the_knowledge_graph_shows_sources_and_the_list_says_who_added_each(tmp_path):
+    code = (
+        """(() => ({kinds: Object.keys(KB_KINDS), pulls: Object.keys(KB_PULL), columns: Object.keys(KB_COLUMNS)}))()"""
+    )
     found = run_front(tmp_path, code)
-    assert found["lit"] == ["a", "b", "r"]  # the report and its closest, not what they cite or resemble
-    assert found["report"] and found["kinds"] == "subforum report"  # a report stands out
+    assert found["kinds"] == ["arxiv", "web", "pdf", "doi", "file", "topic"]  # sources: no notes, no reports
+    assert found["pulls"] == ["similar", "links"]  # what is close in meaning, and what a summary names
     assert found["columns"] == ["title", "kind", "year", "added", "user"]  # the list says who added each
 
 

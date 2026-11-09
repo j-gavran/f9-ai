@@ -142,5 +142,5 @@ librarian:
     a topic to go through, a kind of fix, or the documents it names. Else, the most needed first: summarize the
     documents without a summary that knowledge_todo lists, the most cited first; rewrite the summaries that are
     wrong or not in the template of your curate-knowledge skill; fix vague, wrong and duplicate topics; and remove
-    duplicates and notes that say nothing of what was learned. Read a document before you change it. Report what you
-    changed, one line per document, and what you left as it was, and why.
+    duplicates. Read a document before you change it. Report what you changed, one line per document, and what you
+    left as it was, and why.

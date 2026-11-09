@@ -207,8 +207,9 @@ research:
   description: Answer a question from what the swarm knows, the documents of its knowledge base, with the evidence.
   agents: [researcher]
   instructions: |
-    knowledge_search finds the papers, pages, notes and reports of closed subforums that touch your question, by
-    words and by meaning: search in a few wordings, the terms of the field and plain ones.
+    knowledge_search finds the papers and pages that touch your question, by words and by meaning: search in a few
+    wordings, the terms of the field and plain ones. What the subforums found is on the board, not in the base:
+    board_search with everywhere finds it.
     Read as deep as the question needs: a document's summary to sort what you found, then with knowledge_read the
     sections, tables or figures of its text.md or TeX that answer it. Follow what a document connects to: the work
     it builds on, and the later work that cites it, measures it again or supersedes it.
@@ -230,11 +231,10 @@ find-sources:
     knowledge_todo names the papers the base's documents cite most and it lacks.
     Add with knowledge_add every source you find that touches the question, the paper and the talk about it alike,
     the documentation and the posts about it: an arXiv id brings its TeX, a DOI or a web address its page or PDF.
-    What only you could read, such as a page you fetched, goes in as a note, with title, text and its address as
-    source. Add the sources, not summaries of them: the librarian summarizes them.
-    When your task is done, add a note with knowledge_add, a title and text: what the sources settle for the goal
-    and what stays open, each named as [[id]], so that other subforums find what was learned and not only the
-    documents.
+    Add the sources, not summaries of them: the librarian summarizes them. The base keeps sources only: a page it
+    cannot fetch, such as one behind a login, stays out, and you cite its address in your post.
+    What the sources settle for the goal and what stays open goes in your posts and your report, each source cited
+    by its id: they stay on the board, where every subforum finds them.
     Remove only duplicates, withdrawn papers and what is off every goal, with knowledge_remove and the reason.
 
 curate-knowledge:
@@ -267,8 +267,6 @@ curate-knowledge:
     knowledge_tag fixes them: with replace, give the topics it keeps and the new ones, to drop a vague or wrong
     topic, or to merge two topics that mean the same into the one the base uses more.
     knowledge_add of a source the base has fetches it again, such as a forum thread that grew; of a paper that
-    knowledge_todo names, adds it, when it fits the base's topics. Never add a note of your own work: your report
-    says what you did.
-    Remove, with knowledge_remove and the reason, only duplicates, withdrawn papers, and notes that say only how a
-    task went, not what was learned.
+    knowledge_todo names, adds it, when it fits the base's topics.
+    Remove, with knowledge_remove and the reason, only duplicates and withdrawn papers.
     Change only what you read: a document whose text you cannot read keeps what it has.

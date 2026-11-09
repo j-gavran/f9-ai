@@ -88,7 +88,8 @@ def test_a_master_pauses_resumes_stops_and_caps_any_subforum_and_its_owner_hears
     call(master, master.mine, f"{path}/budget", {"budget_usd": 9, "reason": "more"})
     assert board.get("status") == "running"
     call(master, master.mine, f"{path}/stop", {"reason": "it is done"})
-    assert daemon.hubs[forum].stopping or forum not in daemon.hubs
+    hub = daemon.hubs.get(forum)  # read once: the daemon's round may close it meanwhile
+    assert hub is None or hub.stopping
     assert call(master, master.mine, "/api/master/forums/nope/pause", {"reason": "x"}).status_code == 404
 
 

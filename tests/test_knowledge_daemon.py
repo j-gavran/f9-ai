@@ -1,11 +1,12 @@
 import struct
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
 import pytest
 from test_daemon import ME, join, repository, sign_in, swarm, wait_for  # noqa: F401  the fixture
-from test_knowledge import API, FORUM, MAIN, SOURCE, Fake, feed, tar
+from test_knowledge import API, FORUM, MAIN, SOURCE, Fake, feed, tar, typed
 
 from f9_swarm.agents.tools import ToolsConfig
 from f9_swarm.cli import daemon as cli_daemon
@@ -135,7 +136,13 @@ def test_the_list_comes_in_pages_and_the_documents_get_topics_through_the_daemon
     data = {"source": "arXiv:2401.00001", "topics": ["Charm tagging"]}
     status, found = call(url, token, "POST", "/api/knowledge/documents", data)
     assert status == 200 and found["topics"] == ["charm-tagging"]
-    call(url, token, "POST", "/api/knowledge/documents", {"source": "", "title": "A plan", "text": "Charm first."})
+    call(
+        url,
+        token,
+        "POST",
+        "/api/knowledge/documents",
+        {"source": "", "title": "A plan", "content": typed("Charm first."), "filename": "plan.md"},
+    )
     status, page = call(url, token, "GET", "/api/knowledge/documents", sort="title", per=1, page=2)
     assert status == 200 and (page["total"], page["pages"], page["page"], page["sort"], page["order"]) == (
         2, 2, 2, "title", "asc",
@@ -211,7 +218,7 @@ def test_the_daemon_embeds_the_passages_after_the_board_and_searches_by_meaning(
     assert asked[-1] == (1, True)
 
 
-def test_the_knowledge_commands_search_show_add_and_remove(base, capsys, monkeypatch):
+def test_the_knowledge_commands_search_show_add_and_remove(base, capsys, monkeypatch, tmp_path):
     daemon, _, _ = base
     monkeypatch.setattr(cli_daemon, "start_runner", lambda config, config_file: True)
     options = ["--config", str(daemon.config_file)]
@@ -219,9 +226,8 @@ def test_the_knowledge_commands_search_show_add_and_remove(base, capsys, monkeyp
     capsys.readouterr()
     assert cli.main(["knowledge", "add", "2401.00001", *options]) == 0
     assert capsys.readouterr().out.startswith("Kept arxiv-2401.00001: Charm at the LHC, in ")
-    assert (
-        cli.main(["knowledge", "add", "--title", "Plan", "--note", "Start from [[arxiv-2401.00001]].", *options]) == 0
-    )
+    (tmp_path / "plan.md").write_text("Start from [[arxiv-2401.00001]].")
+    assert cli.main(["knowledge", "add", "--file", str(tmp_path / "plan.md"), "--title", "Plan", *options]) == 0
     capsys.readouterr()
     assert cli.main(["knowledge", "list", *options]) == 0
     listed = capsys.readouterr().out.splitlines()
@@ -230,7 +236,7 @@ def test_the_knowledge_commands_search_show_add_and_remove(base, capsys, monkeyp
     assert "arxiv-2401.00001 2024 [arxiv] Charm at the LHC" in capsys.readouterr().out
     assert cli.main(["knowledge", "show", "arxiv-2401.00001", *options]) == 0
     shown = capsys.readouterr().out
-    assert "No summary yet." in shown and "source/main.tex" in shown and "  cited by note-plan-" in shown  # by the note
+    assert "No summary yet." in shown and "source/main.tex" in shown and "  cited by file-plan-" in shown  # by the file
     assert cli.main(["knowledge", "arxiv", "ti:charm", *options]) == 0
     assert "arXiv:2401.00001 (2024) Charm at the LHC  [in the knowledge base]" in capsys.readouterr().out
     assert cli.main(["knowledge", "remove", "arxiv-2401.00001", "--reason", "A test.", *options]) == 0
@@ -361,7 +367,13 @@ def test_the_researcher_and_the_librarian_keep_the_knowledge_base_with_its_topic
     daemon, _, url = base
     token = sign_in(daemon)
     call(url, token, "POST", "/api/knowledge/documents", {"source": "2401.00001", "topics": ["Charm"]})
-    call(url, token, "POST", "/api/knowledge/documents", {"source": "", "title": "A plan", "text": "Charm first."})
+    call(
+        url,
+        token,
+        "POST",
+        "/api/knowledge/documents",
+        {"source": "", "title": "A plan", "content": typed("Charm first."), "filename": "plan.md"},
+    )
     status, found = call(url, token, "GET", "/api/knowledge/todo", topic="charm", most=5)
     assert status == 200 and [entry["id"] for entry in found["unsummarized"]] == ["arxiv-2401.00001"]
     config = load_config(Path(__file__).resolve().parents[1] / "config.yaml")
@@ -410,7 +422,7 @@ def test_the_researcher_and_the_librarian_keep_the_knowledge_base_with_its_topic
     )
 
 
-def test_a_closed_subforum_files_its_report_once_and_a_deleted_one_takes_it_along(base, tmp_path):
+def test_the_knowledge_base_keeps_the_sources_and_what_a_subforum_found_stays_on_the_board(base, tmp_path):
     daemon, config, url = base
     token = sign_in(daemon)
     forum = join(daemon, config, token, repository(tmp_path / "proj"), goal="Find the charm coupling", topics=["charm"])
@@ -419,28 +431,10 @@ def test_a_closed_subforum_files_its_report_once_and_a_deleted_one_takes_it_alon
     hub.sign_off(Actor("admin", "admin"), post, "It answers the goal.")
     hub.stop()
     daemon.tick()
-    wait_for(lambda: hub.board.get("report_filed"))
-    doc = daemon.knowledge.get(f"report-{forum}")
-    assert (doc["kind"], doc["title"], doc["user"], doc["owner"], doc["signed_off"]) == (
-        "report", "Find the charm coupling", ME, ME, True,
-    )  # fmt: skip
-    assert "Find the charm coupling" in doc["summary"] and "The coupling is 1.2 times the SM." in doc["summary"]
-    assert "Signed off by the Admin: It answers the goal." in doc["summary"] and "charm" in doc["topics"]
-    assert "## What it cost" in daemon.knowledge.read(doc["id"], "text.md")  # the whole report
-    rows = call(url, token, "GET", "/api/knowledge/documents", sort="user")[1]["documents"]
-    assert [(row["id"], row["kind"], row["user"]) for row in rows] == [(doc["id"], "report", ME)]
-    # Filed once: a report removed by hand stays out at the next start, and one never filed comes then.
-    daemon.knowledge.remove(doc["id"], "Only for the test.", ME)
-    other = join(daemon, config, token, repository(tmp_path / "other"), goal="Find the bottom coupling")
-    daemon.hubs[other].stop()
-    daemon.tick()
-    wait_for(lambda: daemon.board.scope(other).get("report_filed"))
-    daemon.knowledge.remove(f"report-{other}", "Only for the test.", ME)
-    daemon.board.scope(other).set("report_filed", "")  # as a subforum closed before the reports were kept
-    daemon.keep_knowledge()
-    assert [row["id"] for row in daemon.knowledge.documents()["documents"]] == [f"report-{other}"]
-    summary = daemon.knowledge.get(f"report-{other}")["summary"]
-    assert "No report was signed off, and no conclusion was accepted." in summary
-    daemon.delete_forum(other, ME)
-    assert daemon.knowledge.documents()["total"] == 0  # its report went with it, to the trash
-    assert len(list(daemon.knowledge.trash.glob(f"report-{other}-*"))) == 2
+    wait_for(lambda: not any(thread.name == f"close-{forum}" for thread in threading.enumerate()))
+    daemon.keep_knowledge()  # as at the next start
+    assert daemon.knowledge.documents()["total"] == 0  # its report stays on its board
+    note = {"source": "", "title": "What we found", "text": "The coupling is 1.2 times the SM."}
+    status, error = call(url, token, "POST", "/api/knowledge/documents", note)
+    assert status == 400 and "external sources only" in error["error"]  # no notes, of people or agents
+    assert "title" not in SKILL_SPECS["knowledge_add"][1] and "text" not in SKILL_SPECS["knowledge_add"][1]

@@ -305,9 +305,9 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         ["post", "vote"],
     ),
     "knowledge_search": (
-        "Search the swarm's knowledge base, by meaning and by words: the documents and web pages that the agents of "
-        "every subforum and the users keep, such as arXiv papers with their TeX and summaries, PDFs, forum threads "
-        "and notes, and the final report of every closed subforum, report-<its name>, with what it learned. Returns "
+        "Search the swarm's knowledge base, by meaning and by words: the external sources that the agents of every "
+        "subforum and the users keep, such as arXiv papers with their TeX and summaries, PDFs, web pages and forum "
+        "threads. What the subforums found is on the board, not here: board_search with everywhere finds it. Returns "
         "each document's id, title and the passage that matches best. Search it before you look elsewhere, and read "
         "a document with knowledge_read.",
         {
@@ -342,18 +342,11 @@ SKILL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         ["query"],
     ),
     "knowledge_add": (
-        "Add a document to the knowledge base, which every agent and user reads: an arXiv paper by its id or link, "
-        "which comes with its TeX source; a DOI; the address of a web page, such as a forum thread or a manual, or "
-        "of a PDF; or a note, with title and text, such as what you learned from a page you read, with its address "
-        "as source. A source that is there already is fetched again. The librarian summarizes it.",
-        {
-            "source": {
-                "type": "string",
-                "description": "arXiv id or link, DOI, or web address; for a note, its origin",
-            },
-            "title": {"type": "string", "description": "The title of a note"},
-            "text": {"type": "string", "description": "The text of a note, in Markdown"},
-        },
+        "Add a source to the knowledge base, which every agent and user reads: an arXiv paper by its id or link, "
+        "which comes with its TeX source; a DOI; or the address of a web page, such as a forum thread or a manual, "
+        "or of a PDF. The base keeps external sources only: what you learned goes on the board, in your posts and "
+        "your report. A source that is there already is fetched again. The librarian summarizes it.",
+        {"source": {"type": "string", "description": "arXiv id or link, DOI, or web address"}},
         ["source"],
     ),
     "knowledge_summarize": (
@@ -610,8 +603,8 @@ class SwarmTools(Tools):
             )
         return "\n".join(lines) or "arXiv has nothing for that search."
 
-    def _knowledge_add(self, source: str, title: str = "", text: str = "") -> str:
-        found = self.client.post("/api/knowledge/documents", {"source": source, "title": title, "text": text})
+    def _knowledge_add(self, source: str) -> str:
+        found = self.client.post("/api/knowledge/documents", {"source": source})
         files = ", ".join(entry["path"] for entry in found.get("files", []))
         return f"Kept {found['id']}: {found.get('title', '')}, with {files}. Read it with knowledge_read."
 
