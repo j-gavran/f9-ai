@@ -491,13 +491,15 @@ def test_the_costs_of_a_subforum_of_the_swarm_show_its_gpu_time_by_model():
     assert "<th>GPU-hours</th><th>kWh</th>" in front and "${Number(row.kwh || 0).toFixed(2)}" in front
 
 
-def run_front(tmp_path: Path, code: str):
-    """Return what `code` prints as JSON, run in node after the knowledge base's part of the front page's script."""
+def run_front(tmp_path: Path, code: str, prelude: str = ""):
+    """Return what `code` prints as JSON, run in node after `prelude` and the knowledge base's part of the front page's
+    script.
+    """
     page = FRONT.read_text()
     helpers = page[page.index("const esc = ") : page.index("const BACKENDS")]
     knowledge = page[page.index("const KB_KINDS = ") : page.index("function kbLoop() {")]
     script = tmp_path / "front.js"
-    script.write_text(f"{helpers}\n{knowledge}\nprocess.stdout.write(JSON.stringify({code}));\n")
+    script.write_text(f"{prelude}\n{helpers}\n{knowledge}\nprocess.stdout.write(JSON.stringify({code}));\n")
     done = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60)
     return json.loads(done.stdout)
 
@@ -602,6 +604,48 @@ def test_the_knowledge_page_goes_from_the_map_of_the_topics_to_a_topic_a_search_
         '<a href="#/knowledge">Topics</a><span class="sep">&rsaquo;</span><b>A</b>',  # a document by its title
     ]
     assert found["link"] == '<a href="#/knowledge/near:a/near:c/doc:c" data-doc="c">C &lt;i&gt;</a>'
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_the_math_of_titles_abstracts_and_summaries_is_typeset_and_prices_stay_prices(tmp_path):
+    katex = FRONT.parent / "katex" / "katex.min.js"
+    code = r"""(() => {
+      const parts = (text) => kbMathParts(text).map(([math, part]) => (math ? `[${part}]` : part)).join("");
+      const typeset = (html) => (html.match(/class="katex"/g) || []).length;
+      return {
+        parts: ["Four tops, $t\\bar{t}t\\bar{t}$, at $\\sqrt{s}$ = 13 TeV", "CPU O($1-10)/day, GPU O($1000)/month",
+          "$2000 each, then $500", "$5 and $10", "\\(x^2\\) and $$E = mc^2$$", "a \\$5 bill and `$HOME`",
+          "from $a to $ b", "costs $ 5 and $x$"].map(parts),
+        typeset: [typeset(kbMath("Four tops, $t\\bar{t}t\\bar{t}$, at $\\sqrt{s}$")), typeset(kbMath("$2000 each, then $500"))],
+        broken: kbMath("Its cost, $\\frac{a$, and <b>"),
+        prices: kbMath("a \\$5 bill"),
+        summary: kbMarkdown("## Main points\n- The mass $m_a$ and the coupling $g_{a\\gamma}$, see [[arxiv-1]], **bold**"),
+        plain: ["$t\\bar{t}H$ at $\\sqrt{s}$ = 13 TeV", "$e^+e^-$ and $W^+W^-$",
+          "$\\gamma\\gamma\\to W^+W^-$, $\\alpha_{S}$, $B^0_s$", "$\\mathrm{TeV}^{-1}$", "$2000 each"].map(kbPlain),
+      };
+    })()"""
+    found = run_front(tmp_path, code, f"globalThis.katex = require({str(katex)!r});")
+    assert found["parts"] == [
+        "Four tops, [t\\bar{t}t\\bar{t}], at [\\sqrt{s}] = 13 TeV",
+        "CPU O($1-10)/day, GPU O($1000)/month",  # a $ before a digit closes nothing
+        "$2000 each, then $500",  # nor one after a space
+        "$5 and $10",
+        "[x^2] and [E = mc^2]",
+        "a \\$5 bill and `$HOME`",  # an escaped $, and code
+        "from $a to $ b",  # a $ after a space closes nothing
+        "costs $ 5 and [x]",  # nor does one before a space open
+    ]
+    assert found["typeset"] == [2, 0]
+    assert found["broken"] == "Its cost, $\\frac{a$, and &lt;b&gt;"  # math KaTeX cannot read stays as written
+    assert found["prices"] == "a $5 bill"
+    summary = found["summary"]
+    assert summary.count('class="katex"') == 2 and "<em>" not in summary  # m_a and g_{a gamma} are no emphasis
+    assert 'data-doc="arxiv-1"' in summary and "<strong>bold</strong>" in summary
+    gamma, alpha, macron = chr(0x3B3), chr(0x3B1), chr(0x304)
+    assert found["plain"] == [
+        f"tt{macron}H at √s = 13 TeV", "e⁺e⁻ and W⁺W⁻",
+        f"{gamma}{gamma}→W⁺W⁻, {alpha}_S, B⁰{chr(0x209B)}", "TeV⁻¹", "$2000 each",
+    ]  # fmt: skip
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")

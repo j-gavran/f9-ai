@@ -359,7 +359,8 @@ SKILL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         "lists them, else new ones of a few words, such as the method, the physics and the data it is about. The "
         "summary has two sections, ## Introduction, what the text is about, and ## Main points, the most important "
         "things it does or explains; the conclusions are its main message. Keep to the main points, not every result "
-        "and every number. Name other documents as [[id]] to connect them.",
+        "and every number. Name other documents as [[id]] to connect them, and write math in LaTeX between $ signs, "
+        "as the paper does.",
         {
             "document": {"type": "string", "description": "The document's id"},
             "summary": {

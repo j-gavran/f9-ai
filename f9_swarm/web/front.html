@@ -95,6 +95,8 @@ a.kb-button { display: inline-block; text-decoration: none; }
 .kb-text { max-height: 420px; overflow: auto; white-space: pre-wrap; font: 12px/1.45 ui-monospace, monospace; background: var(--faint);
   border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin-top: 8px; }
 </style>
+<link rel="stylesheet" href="/katex/katex.min.css">
+<script src="/katex/katex.min.js"></script>
 </head>
 <body>
 {{header}}
@@ -755,9 +757,98 @@ function kbColor(kind) {
   return css.getPropertyValue(named[kind] || "--muted").trim() || "#888";
 }
 
-// A little Markdown for summaries: headings, lists, paragraphs, bold, code, and [[id]], a link to a document.
+// Math in LaTeX, as arXiv writes titles and abstracts: between $ and $, $$ and $$, \( and \) or \[ and \]. A $ opens
+// only before what is not a space, and closes only after what is not one and not before a digit, so that "$2000 each"
+// and "$5 and $10" stay prices; \$ is a dollar sign, and what is between backticks is code. Each part of `text` is
+// [math?, its text, display?, as written].
+function kbMathParts(text) {
+  const s = String(text || "");
+  const parts = [];
+  let plain = "", i = 0;
+  while (i < s.length) {
+    const c = s[i];
+    if (c === "\\" && s[i + 1] === "$") { plain += "\\$"; i += 2; continue; }
+    if (c === "`" && s.indexOf("`", i + 1) > i) { const end = s.indexOf("`", i + 1); plain += s.slice(i, end + 1); i = end + 1; continue; }
+    let open = 0, close = -1, display = false;
+    if (c === "\\" && (s[i + 1] === "(" || s[i + 1] === "[")) {
+      display = s[i + 1] === "[";
+      open = 2;
+      close = s.indexOf(display ? "\\]" : "\\)", i + 2);
+    } else if (c === "$" && s[i + 1] === "$") {
+      display = true;
+      open = 2;
+      close = s.indexOf("$$", i + 2);
+    } else if (c === "$" && s[i + 1] && !/\s/.test(s[i + 1])) {
+      open = 1;
+      for (let j = i + 1; j < s.length && s[j] !== "\n"; j++) {
+        if (s[j] === "\\") { j++; continue; }
+        if (s[j] === "$" && !/\s/.test(s[j - 1]) && !/[0-9]/.test(s[j + 1] || "")) { close = j; break; }
+      }
+    }
+    if (open && close > i + open) {
+      if (plain) parts.push([false, plain]);
+      parts.push([true, s.slice(i + open, close), display, s.slice(i, close + open)]);
+      plain = "";
+      i = close + open;
+    } else {
+      plain += c;
+      i += 1;
+    }
+  }
+  if (plain) parts.push([false, plain]);
+  return parts;
+}
+
+// Math as HTML, typeset by KaTeX, which the daemon serves; as written when the page has no KaTeX or it cannot read it.
+function kbTex(tex, display, written) {
+  if (typeof katex !== "undefined") {
+    try { return katex.renderToString(tex, {displayMode: Boolean(display), throwOnError: true, output: "html", strict: "ignore"}); } catch (error) {}
+  }
+  return esc(written);
+}
+
+// `text` as HTML, its math typeset.
+function kbMath(text) {
+  return kbMathParts(text).map(([math, part, display, written]) => (math ? kbTex(part, display, written) : esc(part.replace(/\\\$/g, "$")))).join("");
+}
+
+// `text` with its math in plain Unicode, for the titles that the graph's canvas draws: $t\bar{t}$ as tt̄, $\sqrt{s}$ as
+// √s, $W^+W^-$ as W⁺W⁻; a command it does not know, by its name.
+const KB_TEX = {alpha: "α", beta: "β", gamma: "γ", delta: "δ", epsilon: "ε", varepsilon: "ε", zeta: "ζ", eta: "η", theta: "θ",
+  kappa: "κ", lambda: "λ", mu: "μ", nu: "ν", xi: "ξ", pi: "π", rho: "ρ", sigma: "σ", tau: "τ", upsilon: "υ", phi: "φ",
+  varphi: "φ", chi: "χ", psi: "ψ", omega: "ω", Gamma: "Γ", Delta: "Δ", Theta: "Θ", Lambda: "Λ", Xi: "Ξ", Pi: "Π", Sigma: "Σ",
+  Upsilon: "Υ", Phi: "Φ", Psi: "Ψ", Omega: "Ω", ell: "ℓ", hbar: "ħ", to: "→", rightarrow: "→", leftarrow: "←",
+  leftrightarrow: "↔", times: "×", pm: "±", mp: "∓", sim: "∼", simeq: "≃", approx: "≈", propto: "∝", le: "≤", leq: "≤", ge: "≥",
+  geq: "≥", ne: "≠", neq: "≠", ll: "≪", gg: "≫", infty: "∞", partial: "∂", nabla: "∇", cdot: "·", circ: "∘", prime: "′",
+  ast: "∗", star: "⋆", dagger: "†", in: "∈", sum: "Σ", prod: "Π", int: "∫", langle: "⟨", rangle: "⟩", cdots: "⋯", ldots: "…", dots: "…"};
+const KB_SUP = {0: "⁰", 1: "¹", 2: "²", 3: "³", 4: "⁴", 5: "⁵", 6: "⁶", 7: "⁷", 8: "⁸", 9: "⁹", "+": "⁺", "-": "⁻", "=": "⁼", "(": "⁽",
+  ")": "⁾", n: "ⁿ", i: "ⁱ", "*": "*", "′": "′"};
+const KB_SUB = {0: "₀", 1: "₁", 2: "₂", 3: "₃", 4: "₄", 5: "₅", 6: "₆", 7: "₇", 8: "₈", 9: "₉", "+": "₊", "-": "₋", "=": "₌", "(": "₍",
+  ")": "₎", a: "ₐ", e: "ₑ", h: "ₕ", i: "ᵢ", j: "ⱼ", k: "ₖ", l: "ₗ", m: "ₘ", n: "ₙ", o: "ₒ", p: "ₚ", r: "ᵣ", s: "ₛ", t: "ₜ", u: "ᵤ",
+  v: "ᵥ", x: "ₓ"};
+function kbPlain(text) {
+  const script = (part, table, mark) => ([...part].every((ch) => table[ch]) ? [...part].map((ch) => table[ch]).join("") : mark + part);
+  const accent = (letters, mark) => [...letters].map((ch) => ch + mark).join("");
+  return kbMathParts(text).map(([math, part]) => {
+    if (!math) return part.replace(/\\\$/g, "$");
+    return part
+      .replace(/\\(?:mathrm|mathbf|mathit|mathcal|mathsf|boldsymbol|operatorname|text|textrm|textit|rm|bf|it)\s*\{([^{}]*)\}/g, "$1")
+      .replace(/\\(?:bar|overline)\s*\{([^{}]*)\}|\\bar\s*([A-Za-z])/g, (m, a, b) => accent(a || b, "̄"))
+      .replace(/\\hat\s*\{([^{}]*)\}|\\hat\s*([A-Za-z])/g, (m, a, b) => accent(a || b, "̂"))
+      .replace(/\\tilde\s*\{([^{}]*)\}|\\tilde\s*([A-Za-z])/g, (m, a, b) => accent(a || b, "̃"))
+      .replace(/\\sqrt\s*\{([^{}]*)\}/g, "√$1")
+      .replace(/\\([A-Za-z]+)\s?/g, (m, name) => KB_TEX[name] ?? name)
+      .replace(/\^\{([^{}]*)\}|\^(.)/g, (m, a, b) => script(a ?? b, KB_SUP, "^"))
+      .replace(/_\{([^{}]*)\}|_(.)/g, (m, a, b) => script(a ?? b, KB_SUB, "_"))
+      .replace(/\\[,;:! ]|~/g, " ")
+      .replace(/[{}\\]/g, "");
+  }).join("");
+}
+
+// A little Markdown for summaries: headings, lists, paragraphs, bold, code, [[id]], a link to a document, and math.
 function kbMarkdown(text) {
-  const inline = (line) => esc(line)
+  const inline = (line) => kbMathParts(line).map(([math, part, display, written]) => (math ? kbTex(part, display, written) : words(part))).join("");
+  const words = (line) => esc(line.replace(/\\\$/g, "$"))
     .replace(/`([^`]+)`/g, "<code>$1</code>")
     .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
     .replace(/(^|\W)[_*](?=\S)(.+?)(?<=\S)[_*](?!\w)/g, "$1<em>$2</em>")
@@ -876,14 +967,14 @@ function kbHashOf(trail, open = "") {
 
 // A link to document `id`: beside the graph when the graph shows it, else to its neighbourhood, a page of its own.
 function kbDocLink(id, text) {
-  return `<a href="${kbHashOf([...KB.scope.trail, `near:${id}`], id)}" data-doc="${esc(id)}">${esc(text)}</a>`;
+  return `<a href="${kbHashOf([...KB.scope.trail, `near:${id}`], id)}" data-doc="${esc(id)}">${kbMath(text)}</a>`;
 }
 
 // Where the graph is: the map of the topics, then each step of the way here, a link back to each.
 function kbCrumbs(scope) {
   const steps = [scope.trail.length ? '<a href="#/knowledge">Topics</a>' : "<b>Topics</b>"];
   scope.trail.forEach((part, index) => {
-    const name = esc(kbStepName(part));
+    const name = kbMath(kbStepName(part));
     steps.push(index === scope.trail.length - 1 ? `<b>${name}</b>` : `<a href="${kbHashOf(scope.trail.slice(0, index + 1))}">${name}</a>`);
   });
   return steps.join('<span class="sep">&rsaquo;</span>');
@@ -1579,7 +1670,8 @@ function kbLabels(ctx, palette, focus, near, dim) {
     if (x < -300 || x > w || y < -10 || y > h + 10) continue;
     const topic = node.kind === "topic";
     const most = node === focus || node.id === KB.selected ? 80 : 34;
-    const text = topic ? node.title : node.title.length > most ? `${node.title.slice(0, most - 1)}…` : node.title;
+    const title = node.plain ??= kbPlain(node.title);  // its math in Unicode: a canvas draws no KaTeX
+    const text = topic ? title : title.length > most ? `${title.slice(0, most - 1)}…` : title;
     ctx.font = topic ? "700 13px system-ui, sans-serif" : "12px system-ui, sans-serif";
     node.widths = node.widths || {};
     const width = node.widths[text] ??= ctx.measureText(text).width;
@@ -1698,7 +1790,7 @@ function kbEvents(canvas) {
       const what = node.kind === "topic" ? `topic, ${node.count} document(s)${kbShares(node)}: click for them`
         : `${KB_KINDS[node.kind] || node.kind}${node.year ? `, ${node.year}` : ""}${node.user ? `, added by ${node.user}` : ""}`;
       const tags = (node.topics || []).map((topic) => `#${topic}`).join(" ");
-      tip.innerHTML = `<b>${esc(node.title)}</b><div class="meta">${esc(what)}</div>${node.line ? `<div>${esc(node.line)}</div>` : ""}${tags ? `<div class="meta">${esc(tags)}</div>` : ""}`;
+      tip.innerHTML = `<b>${kbMath(node.title)}</b><div class="meta">${esc(what)}</div>${node.line ? `<div>${kbMath(node.line)}</div>` : ""}${tags ? `<div class="meta">${esc(tags)}</div>` : ""}`;
       const box = canvas.getBoundingClientRect();
       tip.style.left = `${Math.min(event.clientX - box.left + 12, box.width - 330)}px`;
       tip.style.top = `${event.clientY - box.top + 12}px`;
@@ -1799,9 +1891,9 @@ function kbSearch() {
 function kbShowHits() {
   if (!KB.hits) return;
   const {query, topic, hits} = KB.hits;
-  const items = hits.map((hit) => `<div class="kb-hit" data-id="${esc(hit.id)}"><div class="kb-title">${esc(hit.title)}</div>
+  const items = hits.map((hit) => `<div class="kb-hit" data-id="${esc(hit.id)}"><div class="kb-title">${kbMath(hit.title)}</div>
     <div class="meta">${esc(KB_KINDS[hit.kind] || hit.kind)}${hit.year ? `, ${esc(hit.year)}` : ""} · ${esc(hit.id)}${hit.section ? ` · ${esc(hit.section)}` : ""}</div>
-    <div class="kb-passage">${esc(hit.passage).replace(/«/g, "<mark>").replace(/»/g, "</mark>")}</div></div>`).join("");
+    <div class="kb-passage">${kbMath(hit.passage).replace(/«/g, "<mark>").replace(/»/g, "</mark>")}</div></div>`).join("");
   const where = topic ? ` in ${esc(topic)} <a class="meta" href="${kbHashOf([`search:${query}`])}">search every topic</a>` : "";
   kbSide(`<div data-kb-hits><h3>${hits.length} found for “${esc(query)}”${where}</h3>${items || '<div class="meta">Nothing matches.</div>'}</div>`);
 }
@@ -1834,11 +1926,11 @@ async function kbOpen(id, push) {
       : `${esc(doc.user || doc.added_by || "?")}${doc.added_in ? ` in ${esc(doc.added_in)}` : ""}`;
     const files = (doc.files || []).map((file) => `<a href="#" class="kb-file" data-file="${esc(file.path)}">${esc(file.path)}</a> <span class="meta">${Math.round(file.bytes / 1024) || "<1"} kB</span>`).join("<br>");
     if (KB.selected !== id) return;  // another was chosen meanwhile
-    kbSide(`<div class="kb-doc"><div class="label">${esc(KB_KINDS[doc.kind] || doc.kind)} · ${esc(doc.id)}</div><h2>${esc(doc.title)}</h2>
+    kbSide(`<div class="kb-doc"><div class="label">${esc(KB_KINDS[doc.kind] || doc.kind)} · ${esc(doc.id)}</div><h2>${kbMath(doc.title)}</h2>
       <div class="meta">${facts}</div><div class="meta">${source}</div>
       ${(doc.topics || []).length ? `<div style="margin-top:6px">${kbTopics(doc.topics)}</div>` : ""}${actions}
       <div class="md" style="margin-top:8px">${doc.summary ? kbMarkdown(doc.summary) : '<p class="meta">No summary yet: the librarian writes one with knowledge_summarize.</p>'}</div>
-      ${doc.abstract ? `<details${doc.summary ? "" : " open"}><summary class="label">Abstract</summary><p>${esc(doc.abstract)}</p></details>` : ""}
+      ${doc.abstract ? `<details${doc.summary ? "" : " open"}><summary class="label">Abstract</summary><p>${kbMath(doc.abstract)}</p></details>` : ""}
       <h3>Find in it</h3><form class="kb-tools" id="kb-find"><input type="search" placeholder="By words or meaning: what it says of ..."><button class="kb-button" type="submit">Find</button></form><div id="kb-found"></div>
       ${links ? `<h3>Connects to</h3>${links}` : ""}
       ${kbGallery(doc)}
