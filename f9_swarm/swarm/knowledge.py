@@ -55,6 +55,9 @@ CHUNK_CHARS = 1500  # a passage of the index, about 400 tokens
 CHUNKS = 600  # at most, of a document
 HITS = 60  # passages each way, by words and by meaning, before they are put together
 FUSION = 60  # the constant of reciprocal rank fusion
+NEAREST = 4096  # passages the vector index gives at most: the nearest of the whole base, of which a topic keeps its own
+EXACT_DOCS = 30  # a topic of at most this many documents has each of its passages measured against the query
+FIND = 5  # passages of one document that a find gives
 READ_CHARS = 20_000  # of a file, per read
 SIMILAR = 0.5  # documents this close in meaning are connected in the graph: almost every document's five nearest
 NEIGHBOURS = 5  # at most, for each document: the graph lays the documents out by them, as a map of meaning
@@ -424,6 +427,14 @@ def refs_of(text: str) -> set[str]:
     found |= {f"url:{match.group(0).rstrip('.,);')}" for match in URL_REF.finditer(text)}
     found |= {f"doc:{match.group(1)}" for match in WIKI_REF.finditer(text)}
     return found
+
+
+def _match(query: str) -> str:
+    """Return the FTS5 query of the words of `query` that tell documents apart, each a prefix, any of them: all of its
+    words when none does.
+    """
+    terms = [word for word in ("".join(c for c in part if c.isalnum()) for part in query.split()) if word]
+    return " OR ".join(f'"{word}"*' for word in [term for term in terms if term.lower() not in STOPWORDS] or terms)
 
 
 def passages(text: str, tex: bool) -> list[tuple[str, str]]:
@@ -1303,30 +1314,20 @@ class Knowledge:
 
     # Finding.
 
-    def search(self, query: str, k: int = 8, vector: bytes | None = None) -> list[dict[str, Any]]:
+    def search(self, query: str, k: int = 8, vector: bytes | None = None, topic: str = "") -> list[dict[str, Any]]:
         """Return the `k` documents that best match `query`, by its words and, with `vector`, the vector of the
-        query, by its meaning: each with the passage that matches best and its section. Each list ranks a document
-        by its best passage, so a long one counts no more than a short one, and the two ranks are fused.
+        query, by its meaning, of topic `topic` alone if given: each with the passage that matches best and its
+        section. Each list ranks a document by its best passage, so a long one counts no more than a short one, and
+        the two ranks are fused.
         """
-        terms = [word for word in ("".join(c for c in part if c.isalnum()) for part in query.split()) if word]
-        words = [f'"{word}"*' for word in [term for term in terms if term.lower() not in STOPWORDS] or terms]
+        words = _match(query)
         lists: list[list[tuple[int, str]]] = []  # each: (passage, snippet), the best first
         with self._lock:
+            docs = self._of_topic(topic) if topic.strip() else None
             if words:
-                rows = self._db.execute(
-                    "SELECT rowid, snippet(chunks, 3, '«', '»', '…', 24) AS snippet FROM chunks WHERE chunks MATCH ? "
-                    "ORDER BY bm25(chunks) LIMIT ?",
-                    (" OR ".join(words), HITS),
-                ).fetchall()
-                lists.append([(int(row["rowid"]), str(row["snippet"])) for row in rows])
-            if vector is not None and self._has_vectors():
-                try:
-                    near = self._db.execute(
-                        "SELECT rowid, distance FROM vec_chunks WHERE embedding MATCH ? AND k = ?", (vector, HITS)
-                    ).fetchall()
-                except sqlite3.OperationalError:
-                    near = []  # a vector of another size, from another model
-                lists.append([(int(row["rowid"]), "") for row in near])
+                lists.append(self._by_words(words, docs, HITS))
+            if vector is not None:
+                lists.append([(chunk, "") for chunk in self._by_meaning(vector, docs, HITS)])
             ids = {chunk for found in lists for chunk, _ in found}
             if not ids:
                 return []
@@ -1376,6 +1377,112 @@ class Knowledge:
                 }
             )  # fmt: skip
         return results
+
+    def find(self, doc: str, query: str, k: int = FIND, vector: bytes | None = None) -> list[dict[str, Any]]:
+        """Return the `k` passages of the text of document `doc` that best match `query`, by its words and, with
+        `vector`, by its meaning, the best first: each with its section, its words that match marked, its whole
+        text, and where it starts in the document's text.md, to read on from there. Its head and its summary, which a
+        read without a file shows, are left out.
+        """
+        words = _match(query)
+        with self._lock:
+            if self._db.execute("SELECT 1 FROM documents WHERE id = ?", (doc,)).fetchone() is None:
+                raise KnowledgeError(f"No document {doc} in the knowledge base.")
+            lists = [self._by_words(words, [doc], HITS)] if words else []
+            if vector is not None:
+                lists.append([(chunk, "") for chunk in self._by_meaning(vector, [doc], HITS)])
+            scores: dict[int, float] = {}
+            marked: dict[int, str] = {}
+            for ranked in lists:
+                for rank, (chunk, snippet) in enumerate(ranked):
+                    scores[chunk] = scores.get(chunk, 0.0) + 1 / (FUSION + rank)
+                    if snippet:
+                        marked.setdefault(chunk, snippet)
+            best = sorted(scores, key=lambda chunk: -scores[chunk])
+            rows = {
+                row["rowid"]: row
+                for row in self._db.execute(
+                    f"SELECT rowid, part, section, text FROM chunks WHERE rowid IN ({','.join('?' * len(best))})",  # noqa: S608  marks only
+                    best,
+                )
+            }
+        path = self._folder_of(doc) / "text.md"
+        whole = path.read_text(errors="replace") if path.is_file() else ""
+        found = []
+        for chunk in best:
+            row = rows.get(chunk)
+            if row is None or row["part"] != "text":
+                continue
+            text = str(row["text"])
+            start = whole.find(text.split("\n\n")[0][:200]) if whole else -1
+            found.append(
+                {
+                    "section": row["section"],
+                    "snippet": " ".join(marked.get(chunk, text[:320]).split()), "text": text,
+                    "offset": start if start >= 0 else None, "score": round(scores[chunk], 4),
+                }
+            )  # fmt: skip
+            if len(found) == max(1, k):
+                break
+        return found
+
+    def _of_topic(self, topic: str) -> list[str]:
+        """Return the ids of the documents of topic `topic`, however it is written."""
+        names = clean_topics([topic])
+        if not names:
+            return []
+        rows = self._db.execute("SELECT d.id FROM documents d, json_each(d.topics) t WHERE t.value = ?", (names[0],))
+        return [str(row["id"]) for row in rows]
+
+    def _by_words(self, match: str, docs: list[str] | None, limit: int) -> list[tuple[int, str]]:
+        """Return the `limit` passages that `match` finds, an FTS5 query, the best first, each with its words that
+        match marked: of documents `docs` alone if given.
+        """
+        if docs is not None and not docs:
+            return []
+        among = f" AND doc IN ({','.join('?' * len(docs))})" if docs is not None else ""
+        rows = self._db.execute(
+            f"SELECT rowid, snippet(chunks, 3, '«', '»', '…', 24) AS snippet FROM chunks WHERE chunks MATCH ?{among} "  # noqa: S608  marks only
+            "ORDER BY bm25(chunks) LIMIT ?",
+            (match, *(docs or []), limit),
+        ).fetchall()
+        return [(int(row["rowid"]), str(row["snippet"])) for row in rows]
+
+    def _by_meaning(self, vector: bytes, docs: list[str] | None, limit: int) -> list[int]:
+        """Return the `limit` passages nearest in meaning to `vector`, the nearest first, of documents `docs` alone if
+        given: of a few documents, each of their passages measured; of more, those among the NEAREST of the whole
+        base, which is as quick as the search of the whole base.
+        """
+        if not self._has_vectors() or (docs is not None and not docs):
+            return []
+        try:
+            if docs is not None and len(docs) <= EXACT_DOCS:
+                rows = self._db.execute(
+                    "SELECT v.rowid, vec_distance_cosine(v.embedding, ?) AS distance FROM vec_chunks v WHERE v.rowid IN "  # noqa: S608  marks only
+                    f"(SELECT rowid FROM chunks WHERE doc IN ({','.join('?' * len(docs))})) ORDER BY distance LIMIT ?",
+                    (vector, *docs, limit),
+                ).fetchall()
+                return [int(row["rowid"]) for row in rows]
+            near = [
+                int(row["rowid"])
+                for row in self._db.execute(
+                    "SELECT rowid, distance FROM vec_chunks WHERE embedding MATCH ? AND k = ?",
+                    (vector, limit if docs is None else NEAREST),
+                )
+            ]
+        except sqlite3.OperationalError:
+            return []  # a vector of another size, from another model
+        if docs is None or not near:
+            return near
+        mine = set(docs)
+        owners = {
+            int(row["rowid"]): str(row["doc"])
+            for row in self._db.execute(
+                f"SELECT rowid, doc FROM chunks WHERE rowid IN ({','.join('?' * len(near))})",  # noqa: S608  marks only
+                near,
+            )
+        }
+        return [chunk for chunk in near if owners.get(chunk) in mine][:limit]
 
     def todo(self, topic: str = "", most: int = 20) -> dict[str, Any]:
         """Return what the knowledge base lacks, the most needed first, `most` of each: the papers that its documents
@@ -1531,6 +1638,7 @@ class Knowledge:
                     {
                         "id": row["id"], "kind": row["kind"], "title": row["title"], "year": row["year"],
                         "line": row["line"], "topics": tags, "user": row["user"], "cited": cited.get(row["id"], 0),
+                        "summarized": bool(row["summarized"]),
                     }
                 )  # fmt: skip
             nodes += [

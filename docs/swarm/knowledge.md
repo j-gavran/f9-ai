@@ -77,6 +77,13 @@ passage of about 1500 characters is embedded with the swarm's embedding model, a
 document ranks by its best passage. Words too common to tell documents apart, such as *the* or *how*, are left out
 of the search by words. Without the embedder, the words alone.
 
+A search may keep to one topic. Its words search the topic's documents alone; its meaning, those of a topic of up to
+30 documents passage by passage, and of a bigger topic those among the 4096 passages of the whole base nearest the
+query, which is as quick as a search of everything.
+
+A find searches the text of one document the same way, and gives its passages that answer, each with its section and
+where it starts in `text.md`: the part of a long paper that a question needs, without reading all of it.
+
 The documents connect, as in a graph: what one cites (the arXiv ids and DOIs of its TeX, its bibliography and its
 text), what its summary names (an `[[id]]` links to a document), what is close in meaning, and the topics they
 share.
@@ -105,7 +112,7 @@ Changing the topics of a document leaves its passages and their vectors as they 
 
 | Who | What |
 |---|---|
-| Every agent | `knowledge_search` and `knowledge_read`: the documents, their summaries and files. Claude agents also read the folder with their file tools |
+| Every agent | `knowledge_search`, of one topic if named, and `knowledge_read`: the documents, their summaries and files, and with `find` the passages of one that answer a question, with where to read on. Claude agents also read the folder with their file tools |
 | Agents with the `find-sources` skill | also `arxiv_search`, `knowledge_add`, `knowledge_remove` and `knowledge_todo` (what the base lacks). The researcher has it |
 | Agents with the `curate-knowledge` skill | also `knowledge_summarize`, `knowledge_tag` (a document's topics, added or replaced), `knowledge_add`, `knowledge_remove`, `knowledge_topics` (the topics of the base, the most used first), `knowledge_list` (the documents of a topic, 50 to a page) and `knowledge_todo`. The librarian has it |
 | Claude agents | WebSearch and WebFetch, for the rest of the web: INSPIRE, CDS, manuals and forums |
@@ -146,37 +153,54 @@ with their titles, or by DOI, and its documents without a summary, the most cite
 
 ## On the website
 
-The **Knowledge base** page of the front page is a map of what the base knows, across the whole width of the page:
+The **Knowledge base** page of the front page shows the base a part at a time, across the whole width of the page.
+Each part is a page of its own, with a link you can share, and the browser's back goes back to the one before;
+above the graph, the way there, such as *Topics › graphs › “jet tagging”*, leads back to each step.
 
-- **Close in meaning lies close.** Each document is pulled toward the five documents nearest to it in meaning (their
-  passages embedded, as for the search), and the documents push each other apart, so that documents on one subject
-  gather. Citations and topics do not move the map.
-- **Colors and sizes.** A document has the color of the first of its topics among the ten most used, the legend's,
-  and grey for the rest; the more documents of the base cite it, the bigger it is. A topic's name marks the middle
-  of its documents, in its color. A click on a topic of the legend lights its documents.
-- **Lines.** What a summary names is drawn; the lines of meaning, the citations and the topics are boxes to tick.
-  Pointing at a document draws all its lines, of every kind, and names its neighbours the base cites most. The boxes
-  change what is drawn, never where the documents lie.
+- **The map of the topics**, where the page opens: the 120 biggest topics, each a circle as big as its documents
+  are many, and joined to the two it shares the most documents with, the thicker the more, so that topics close in
+  their documents lie close. A topic of the ten biggest has a color of its own; any other takes that of the big one
+  it shares the most with, so the colors mark regions. Pointing at a topic names those it shares the most with; a
+  click shows its documents.
+- **A topic**: its documents, close in meaning close together, and the twelve other topics most of them have,
+  marked by their names at the middle of their documents and in the legend's colors, which show the topic's parts.
+- **A search**, by words and by meaning: the 30 documents it finds, with the lines between them, listed beside the
+  graph with the passage of each that matches. From a topic's page it searches that topic alone, and says how to
+  search every topic.
+- **A document's neighbourhood**: the document at the middle, and up to 60 documents it connects to, those close
+  in meaning first, then those it names or that name it, then those it cites or that cite it, the most cited first.
+- **Every document**: the whole map of meaning, which your browser keeps as it settled, so that the next look starts
+  as you left it, with the new documents beside those they connect to.
+
+**Pick a topic** finds any topic by the words of its name as you type, the most used first; the arrows move in its
+list and Enter goes there. **+** and **−** zoom, **Fit** fits the graph to its box, and **Reset** starts over: the
+map of the topics, nothing open, the lines as at first, and every part laid out anew. Press `/` to search, and
+Escape to close what is open.
+
+In a graph of documents:
+
+- **Colors and sizes.** A document has the color of the first of its topics in the legend, grey for the rest; the
+  more documents of the base cite it, the bigger it is.
+- **Lines.** What a summary names is drawn, and the citations where they are not too many to see; the lines of
+  meaning, the citations and the topics are boxes to tick, which hold once you change them. Pointing at a document
+  draws all its lines, of every kind, and names its neighbours the base cites most. The boxes change what is drawn,
+  never where the documents lie.
 - **Titles** come where they fit: zoomed out, of the biggest topics and of the documents cited most; closer, of more.
-  A document without a neighbour yet, such as one not embedded yet, stays faint.
-- **A document opens beside the map**, in a panel the map makes room for: its summary, abstract, connections,
-  figures, pages and files, and a file's text. A search by words or meaning lights what it finds on the map and
-  lists it in the panel, where each result opens and comes back. Drag the map to move it and a document to move it
-  alone, wheel to zoom, double-click to fit.
+- **A click opens a document beside the graph**, in a panel the graph makes room for: its summary, abstract,
+  connections, figures, pages and files, a file's text, **Its neighbourhood**, **Copy its id** to cite it, and
+  **Find in it**, the passages of its text that answer words or a question, a click on one reading its text from
+  there. A double-click goes to the document's neighbourhood. Drag the graph to move it and a document to move it
+  alone, and wheel to zoom.
 
-The map settles in a second or two, however big, its far documents pushing as a group (Barnes-Hut). Your browser
-keeps where each document settled: the next look starts as you left it, with the new documents beside those they
-connect to. A form below adds an arXiv paper, a DOI or a web page.
-
-Below, the list of the documents comes 50 at a time, the newest first, with the user who added each; a click on
-the head of a column sorts by it, and again the other way. A topic, in the list, in a document or in the legend,
-shows its documents in the list and lights them on the map, and so does a click on a topic's name on the map.
+Below, a form adds an arXiv paper, a DOI or a web page, and the list of the documents comes 50 at a time, the newest
+first, with the user who added each, of the topic shown if any; a click on the head of a column sorts by it, and
+again the other way.
 
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `f9-swarm knowledge search QUERY [-k N]` | the documents that match, by words and meaning, each with its best passage |
+| `f9-swarm knowledge search QUERY [-k N] [--topic T]` | the documents that match, by words and meaning, each with its best passage; of one topic alone |
 | `f9-swarm knowledge list [--sort year\|added\|title\|kind\|user] [--topic T]` | every document, with the user who added it, the latest added first, or as sorted; of one topic alone |
 | `f9-swarm knowledge show ID [--file F] [--offset N]` | a document: its summary, files and connections; or one file, page by page |
 | `f9-swarm knowledge add SOURCE [--topics "a, b"]` | adds an arXiv paper, a DOI, a web page or a PDF by its address, filed under topics if given |

@@ -25,6 +25,7 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     search = actions.add_parser("search", parents=[common], help="find documents by their words and by their meaning")
     search.add_argument("query")
     search.add_argument("-k", type=int, default=8, help="how many documents (default 8)")
+    search.add_argument("--topic", default="", help="only the documents of this topic")
     listing = actions.add_parser("list", parents=[common], help="every document, the latest added first")
     listing.add_argument(
         "--sort", choices=list(SORTS), default="added", help="by what (default added, the latest first)"
@@ -92,7 +93,7 @@ def _act(args: argparse.Namespace, link: DaemonLink, token: str) -> int:
     """Do the action of `args` through `link` with your `token`."""
     action = args.knowledge_command
     if action == "search":
-        found = link.call("GET", f"/api/knowledge/search?{_query(q=args.query, k=args.k)}", token)
+        found = link.call("GET", f"/api/knowledge/search?{_query(q=args.query, k=args.k, topic=args.topic)}", token)
         for document in found:
             year = f" {document['year']}" if document["year"] else ""
             _print(f"{document['id']}{year} [{document['kind']}] {document['title']}")
