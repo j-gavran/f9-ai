@@ -29,8 +29,8 @@ ssh:
 # with the largest the free memory holds, and its supervisor tries the next when it runs out of memory loading.
 # The 24 GB pcs serve qwen3.8-27b, gemma-4-31b, gemma-4-26b-a4b, nanbeige4.3-33b, glm-4.7-flash and
 # nemotron-3.5-bolt-74b-a9b, and pc12 the two glm-5.3-flash of Project Maya too, one at a time, as each takes most
-# of a GPU; of the two small cards, pc10 serves qwen3.5-9b and pc11 the embedding model:
-# a pc serves the model a run asks for, and another once that server has stopped, idle for `idle_timeout`. Each
+# of a GPU; of the 8 GB cards, pc10 serves qwen3.5-9b, pc11 the embedding model, and pc02 either when its pc is
+# taken: a pc serves the model a run asks for, and another once that server has stopped, idle for `idle_timeout`. Each
 # model lists the pcs in another order, so runs of different models starting together load on different pcs, and
 # a pc that loads one model is not started on for another.
 # `family`: a review goes to an agent on a model of another family than the work's when one is free, else to any
@@ -44,9 +44,9 @@ models:
     family: qwen
     file: /ceph/grid/home/atlas/jang/local_llm/unsloth/Qwen3.8-27B-GGUF/Qwen3.8-27B-UD-Q4_K_XL.gguf
     port: 8080               # pc12 may serve it on 8080 from a server started by hand, with one slot
-    hosts: [pc12, pc13, pc14, pc16, pc18]
+    hosts: [pc12, pc13, pc14, pc16, pc18, pc04]
     vram_mib: 24200            # measured 24.0 GB with 160k of context in two slots, and room to load: a clean 4090
-    fallbacks:                 # for a GPU with less free, such as pc13 next to another user's small job
+    fallbacks:                 # for a GPU with less free, such as one next to another user's small job
       - {context: 131072, vram_mib: 22900}
       - {context: 98304, vram_mib: 21800}
     # Two slots of 80k each: two agents generate at once, 42 tok/s each and 82 in all against 46 for one, and
@@ -66,7 +66,7 @@ models:
     family: gemma
     file: /ceph/grid/home/atlas/jang/local_llm/unsloth/gemma-4-31B-it-qat-GGUF/gemma-4-31B-it-qat-UD-Q4_K_XL.gguf
     port: 8081
-    hosts: [pc16, pc18, pc14, pc13, pc12]
+    hosts: [pc16, pc18, pc14, pc13, pc04, pc12]
     vram_mib: 22200            # measured 21.4 GB with 64k of context, 43 tok/s
     # One slot with the whole context; agents beyond it take turns, their transcripts kept in RAM (--cache-ram).
     args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
@@ -80,7 +80,7 @@ models:
     family: gemma
     file: /ceph/grid/home/atlas/jang/local_llm/google/gemma-4-26B-A4B-it-qat-q4_0-gguf/gemma-4-26B_q4_0-it.gguf
     port: 8082
-    hosts: [pc16, pc18, pc14, pc13, pc12]
+    hosts: [pc04, pc16, pc18, pc14, pc13, pc12]
     vram_mib: 19500            # measured 18.8 GB with 256k of context, 175 tok/s
     # A mixture of experts with 4B parameters active, so the fastest; one slot, as for gemma-4-31b.
     args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
@@ -93,7 +93,7 @@ models:
     family: nanbeige
     file: /ceph/grid/home/atlas/jang/local_llm/bartowski/Nanbeige_Nanbeige4.3-33B-GGUF/Nanbeige_Nanbeige4.3-33B-IQ4_XS.gguf
     port: 8084
-    hosts: [pc18, pc14, pc16, pc13, pc12]
+    hosts: [pc18, pc14, pc16, pc13, pc04, pc12]
     vram_mib: 24200            # measured 23.9 GB with 54k of context, and room to load: a clean 4090
     fallbacks:
       - {context: 49152, vram_mib: 23500}
@@ -111,7 +111,7 @@ models:
     family: glm
     file: /ceph/grid/home/atlas/jang/local_llm/unsloth/GLM-4.7-Flash-GGUF/GLM-4.7-Flash-UD-Q4_K_XL.gguf
     port: 8085
-    hosts: [pc14, pc13, pc18, pc16, pc12]
+    hosts: [pc14, pc13, pc18, pc16, pc04, pc12]
     vram_mib: 23800            # measured 23.3 GB with its whole 198k of context in two slots, 180 tok/s
     fallbacks:
       - {context: 131072, vram_mib: 21700}
@@ -130,7 +130,7 @@ models:
     family: nemotron
     file: /ceph/grid/home/atlas/jang/local_llm/nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB-GGUF/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB.gguf
     port: 8086
-    hosts: [pc13, pc14, pc16, pc18, pc12]
+    hosts: [pc13, pc14, pc16, pc18, pc04, pc12]
     vram_mib: 23300            # measured 22.7 GB with 256k of context, 116 tok/s
     fallbacks:
       - {context: 131072, vram_mib: 22500}
@@ -180,7 +180,7 @@ models:
     family: qwen
     file: /ceph/grid/home/atlas/jang/local_llm/unsloth/Qwen3.5-9B-GGUF/Qwen3.5-9B-IQ4_XS.gguf
     port: 8083
-    hosts: [pc10]              # the small card of pc10, which serves it alone; pc11's serves the embedding model
+    hosts: [pc10, pc02]        # the 8 GB card of pc10, which serves it alone, else pc02's
     vram_mib: 6950             # measured 6.6 GB with 88k of context in two slots, and room to load
     fallbacks:                 # for a GPU with less free, such as one shared with another user's small job
       - {context: 65536, vram_mib: 6450}
@@ -197,7 +197,8 @@ models:
     family: qwen               # news and the planners' duplicates; a runner embeds for the daemon
     file: /ceph/grid/home/atlas/jang/local_llm/Qwen/Qwen3-Embedding-0.6B-GGUF/Qwen3-Embedding-0.6B-Q8_0.gguf
     port: 8087
-    hosts: [pc11]              # the small card of pc11, which serves it alone: one server embeds for every user
+    hosts: [pc11, pc02]        # the 8 GB card of pc11, which serves it alone, else pc02's: one server embeds for
+                               # every user
     vram_mib: 5600             # measured 5.3 GB on a 2060; pc11's desktop takes 1.1 GB more
     # Qwen3-Embedding-0.6B: 1024 numbers per text. Four slots of 8192 tokens, and batches as large: a whole post
     # of 10000 characters is about 3200 tokens, four of them in 1.5 s.
@@ -271,10 +272,15 @@ models:
     effort: null
     template_kwargs: {enable_thinking: true}
 
-# GPU hosts, tried in the order a model lists them when several are equally good. pc10 and pc11 have an
-# RTX 2060 SUPER (8 GB): pc10 serves qwen3.5-9b, pc11 the embedding model; pc12 to pc18 an RTX 4090 (24 GB), of
-# which the swarm leaves pc17 alone.
+# GPU hosts, tried in the order a model lists them when several are equally good. pc02, pc10 and pc11 have an
+# RTX 2060 SUPER (8 GB): pc10 serves qwen3.5-9b, pc11 the embedding model, pc02 either; pc04 and pc12 to pc18 an
+# RTX 4090 (24 GB), of which the swarm leaves pc17 alone. A pc joins the swarm when it is named here and in the
+# hosts of the models it should serve, and leaves when it is taken out of both; the docs name no pc for that reason.
 hosts:
+  - name: pc02
+    ssh: f9pc02.ijs.si
+  - name: pc04
+    ssh: f9pc04.ijs.si
   - name: pc10
     ssh: f9pc10.ijs.si
   - name: pc11
@@ -334,7 +340,7 @@ cern:
   wireproxy: ../bin/wireproxy   # the userspace WireGuard client of the tunnel, github.com/windtf/wireproxy
   request_timeout: 600       # seconds a request may take
 
-# The swarm's daemon: one swarm for every user, always on, on pc12. Each goal a user brings is a subforum of its one
+# The swarm's daemon: one swarm for every user, always on, on the machine of `host`. Each goal a user brings is a subforum of its one
 # board, with its own Admin, budget and inbox, and the runners of the users run the work. It listens on 127.0.0.1 of
 # its machine: users and runners reach it through ssh tunnels of their own.
 daemon:
