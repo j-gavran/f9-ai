@@ -35,6 +35,7 @@ import httpx
 
 ARXIV_API = "https://export.arxiv.org/api/query"
 ARXIV_SOURCE = "https://arxiv.org/e-print/{id}"
+ARXIV_PDF = "https://arxiv.org/pdf/{id}"
 USER_AGENT = "f9-swarm"  # a generic name, as arXiv asks of the clients of its API
 ARXIV_GAP = 3.0  # seconds between two requests to arXiv, as its terms ask
 FETCH_SECONDS = 60.0
@@ -608,7 +609,9 @@ class Knowledge:
         return self._store(meta, files, "the swarm", forum, topics)
 
     def _arxiv(self, paper: str, version: str) -> tuple[dict[str, Any], dict[str, bytes]]:
-        """Return the meta and the files of arXiv paper `paper`: its TeX source, or its PDF when it has none."""
+        """Return the meta and the files of arXiv paper `paper`: its TeX source, or its PDF when it has none, or one
+        too large to keep.
+        """
         known = self._records.pop(paper, None) if not version else None
         entries = (
             [known] if known else arxiv_entries(self._arxiv_get(f"{ARXIV_API}?id_list={quote(paper + version)}").body)
@@ -617,8 +620,14 @@ class Knowledge:
             raise KnowledgeError(f"arXiv has no paper {paper}.")
         meta = {**entries[0], "kind": "arxiv", "id": f"arxiv-{paper.replace('/', '_')}", "arxiv": paper}
         meta["source"] = f"arXiv:{paper}{version}"
-        page = self._arxiv_get(ARXIV_SOURCE.format(id=paper + version))
-        files = unpack(page.body)
+        try:
+            files = unpack(self._arxiv_get(ARXIV_SOURCE.format(id=paper + version)).body)
+        except KnowledgeError as e:  # no source, or one larger than MAX_BYTES: its PDF, as of a paper without TeX
+            try:
+                pdf = self._arxiv_get(ARXIV_PDF.format(id=paper + version)).body
+            except KnowledgeError:
+                raise e from None
+            files = {"paper.pdf": pdf} if pdf[:5] == b"%PDF-" else {}
         if not files:
             raise KnowledgeError(f"arXiv:{paper} has neither a TeX source nor a PDF.")
         return meta, files

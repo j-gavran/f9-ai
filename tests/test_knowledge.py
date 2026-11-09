@@ -207,12 +207,24 @@ def test_a_web_page_keeps_its_images_but_the_small_and_the_inline(kb, web):
     assert kb.raw(found["id"], "figures/web-01.png")[0] == b"f" * 5000
 
 
-def test_a_source_of_one_gzipped_file_and_a_paper_with_a_pdf_alone(kb):
+def test_a_source_of_one_gzipped_file_and_a_paper_with_a_pdf_alone(kb, web):
     one = kb.add("2301.00002", "researcher-1")
     assert [entry["path"] for entry in one["files"]] == ["meta.json", "source/main.tex", "text.md"]
     pdf = kb.add("arxiv.org/abs/2402.00003", "researcher-1")  # a link without its scheme too
     assert [entry["path"] for entry in pdf["files"]] == ["meta.json", "paper.pdf", "text.md"]
     assert "The PDF text: jets and their energy." in (kb.documents_dir / "arxiv-2402.00003" / "text.md").read_text()
+    # A source arXiv does not have, or one too large to keep: the paper comes with its PDF.
+    web.pages[f"{API}?id_list=2403.00004"] = feed(("2403.00004v1", "Big figures", "A source of 60 MB."))
+    web.pages[knowledge_module.ARXIV_PDF.format(id="2403.00004")] = b"%PDF-1.4 the paper"
+    big = kb.add("2403.00004", "researcher-1")  # its source is not there: HTTP 404
+    assert [entry["path"] for entry in big["files"]] == ["meta.json", "paper.pdf", "text.md"]
+    assert web.asked[-2:] == [SOURCE.format(id="2403.00004"), knowledge_module.ARXIV_PDF.format(id="2403.00004")]
+    web.pages[f"{API}?id_list=2404.00005"] = feed(("2404.00005v1", "Gone", "Withdrawn."))
+    with pytest.raises(KnowledgeError, match=r"e-print/2404\.00005 answered HTTP 404"):  # nor its PDF: why it failed
+        kb.add("2404.00005", "researcher-1")
+    web.pages[knowledge_module.ARXIV_PDF.format(id="2404.00005")] = b"<html>Withdrawn</html>"  # a page, not a PDF
+    with pytest.raises(KnowledgeError, match="has neither a TeX source nor a PDF"):
+        kb.add("2404.00005", "researcher-1")
 
 
 def test_a_web_page_such_as_a_forum_thread_keeps_its_readable_text_and_comes_again(kb, web):
