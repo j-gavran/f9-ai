@@ -49,12 +49,14 @@ from f9_swarm.swarm.master import Master
 from f9_swarm.swarm.pool import MAX_PLEDGE, MIN_CLAUDE, Pool, PoolExecutor
 from f9_swarm.swarm.powers import Actor, Forbidden
 from f9_swarm.swarm.roles import RESERVED
-from f9_swarm.web import page
+from f9_swarm.web import WEB, page
 
 OPEN = ("starting", "running", "paused")  # a subforum in one of these states has its hub running
 FRONT_THREADS = 100  # threads on the front page, the latest active of every subforum, which it sorts
 FRONT_SECONDS = 2.0  # the front page is made again at most this often
 BODY_LIMIT = 4_000_000  # bytes of a request
+KATEX = WEB / "katex"  # KaTeX, which typesets the knowledge base's math on the website
+STATIC = {".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2"}  # the kinds of file the daemon serves
 GZIP_BYTES = 32_000  # an answer this long goes compressed, to a client that takes gzip: the knowledge base's graph
 RUN_ON = ("any", "owner")
 BACKUP_SECONDS = 86400.0  # a copy of the board a day
@@ -720,6 +722,9 @@ class DaemonHandler(BaseHTTPRequestHandler):
             if method == "GET" and parts == ["logo.png"]:
                 self._send(200, LOGO.read_bytes(), "image/png")
                 return
+            if method == "GET" and parts[:1] == ["katex"]:
+                self._static(KATEX, parts[1:])
+                return
             if method == "GET" and parts == ["health"]:
                 self._json(200, {"ok": True, "forums": len(swarm.hubs), "runners": len(swarm.pool.runners)})
                 return
@@ -876,7 +881,17 @@ class DaemonHandler(BaseHTTPRequestHandler):
     def _json(self, status: int, data: Any) -> None:
         self._send(status, json.dumps(data).encode(), "application/json")
 
-    def _send(self, status: int, body: bytes, content_type: str) -> None:
+    def _static(self, folder: Path, parts: list[str]) -> None:
+        """Send file `parts` of `folder`, of a kind of STATIC, such as KaTeX's fonts: anyone may have them, and the
+        browser keeps them.
+        """
+        target = folder.joinpath(*parts).resolve() if parts else folder
+        kind = STATIC.get(target.suffix)
+        if kind is None or not target.is_relative_to(folder.resolve()) or not target.is_file():
+            raise NotFound(f"No file {'/'.join(parts)}.")
+        self._send(200, target.read_bytes(), kind, keep=True)
+
+    def _send(self, status: int, body: bytes, content_type: str, keep: bool = False) -> None:
         self.send_response(status)
         self.send_header(
             "Content-Type", f"{content_type}; charset=utf-8" if content_type == "text/html" else content_type
@@ -886,7 +901,7 @@ class DaemonHandler(BaseHTTPRequestHandler):
             body = gzip.compress(body, 5)
             self.send_header("Content-Encoding", "gzip")
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", "public, max-age=604800" if keep else "no-store")
         self.end_headers()
         self.wfile.write(body)
 

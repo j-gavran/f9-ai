@@ -196,6 +196,11 @@ In a graph of documents:
   there. A double-click goes to the document's neighbourhood. Drag the graph to move it and a document to move it
   alone, and wheel to zoom.
 
+Math shows as math: LaTeX between `$` signs, or `\(` and `\)`, as arXiv writes titles and abstracts and as the
+librarian writes summaries, is typeset with KaTeX, which the daemon serves itself, so the page asks no other site. A
+`$` before a space or a digit, as in a price, stays a dollar sign, and math KaTeX cannot read stays as written. The
+graph's titles show it in plain Unicode, such as tt̄ for `$t\bar{t}$` and √s for `$\sqrt{s}$`.
+
 Below, a form adds an arXiv paper, a DOI or a web page, and the list of the documents comes 50 at a time, the newest
 first, with the user who added each, of the topic shown if any; a click on the head of a column sorts by it, and
 again the other way.

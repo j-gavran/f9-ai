@@ -1,0 +1,2 @@
+KaTeX 0.16.11 (MIT, https://katex.org), from npm, sha512 checked against the registry: katex.min.js, katex.min.css and
+the woff2 fonts of its dist folder, which the daemon serves at /katex/ to the knowledge base page.

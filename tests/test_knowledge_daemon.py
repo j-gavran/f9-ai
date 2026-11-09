@@ -135,6 +135,19 @@ def test_agents_read_it_and_keep_it_only_with_a_skill_that_gives_them_the_tools(
     assert call(url, keeper, "GET", f"/api/tasks/{task}")[1]["skill_tools"] == RESEARCH.tools  # for its tools
 
 
+def test_the_daemon_serves_katex_for_the_math_of_the_knowledge_base(base):
+    _, _, url = base
+    script = httpx.get(f"{url}/katex/katex.min.js", timeout=30)
+    assert script.status_code == 200 and script.headers["content-type"] == "text/javascript"
+    assert "max-age" in script.headers["cache-control"]  # the browser keeps it: no token needed, nothing private
+    font = httpx.get(f"{url}/katex/fonts/KaTeX_Main-Regular.woff2", timeout=30)
+    assert font.status_code == 200 and font.headers["content-type"] == "font/woff2"
+    for path in ("/katex/LICENSE", "/katex/README", "/katex", "/katex/fonts/none.woff2"):
+        assert httpx.get(f"{url}{path}", timeout=30).status_code == 404, path  # its kinds of file alone
+    page = httpx.get(f"{url}/", timeout=30).text
+    assert '<script src="/katex/katex.min.js"></script>' in page
+
+
 def test_the_list_comes_in_pages_and_the_documents_get_topics_through_the_daemon(base, monkeypatch):
     daemon, _, url = base
     token = sign_in(daemon)
