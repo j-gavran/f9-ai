@@ -176,6 +176,13 @@ class Crew:
                     found.append(tool)
         return found
 
+    def picked(self) -> bool:
+        """Return whether the owner picked the crew agent by agent, which the hub hires and keeps so: no one else
+        hires.
+        """
+        settings = json.loads(self.board.get("crew") or "null")
+        return bool(settings) and settings.get("mode") == "explicit"
+
     def agents(self) -> list[dict[str, Any]]:
         """Return the agents the Admin hired and did not retire, in the order of their hiring."""
         found = []
@@ -1240,7 +1247,11 @@ class Crew:
                 self.board.raise_item(
                     "admin", "idle",
                     f"{len(idle)} agents have had nothing to do for {minutes} minutes: {names}; {self.open_work()}. "
-                    "Add tasks, have the big ones split, or retire the agents the work cannot use.",
+                    + (
+                        "Add tasks, or have the big ones split: the owner picked the crew."
+                        if self.picked()
+                        else "Add tasks, have the big ones split, or retire the agents the work cannot use."
+                    ),
                     stakes=2,
                 )  # fmt: skip
                 self.board.set("idle_since", str(now))  # the next item after as long again
@@ -1323,6 +1334,10 @@ class Crew:
         """
         waiting = self.backlog()
         open_items = [item for item in self.board.inbox("admin") if item["kind"] == "hire"]
+        if self.picked():  # the hub hires a crew its owner picked agent by agent: nothing for the Admin to hire
+            for item in open_items:
+                self.board.resolve(item["id"], "The owner picked the crew: the hub hires it.")
+            return
         if not waiting:
             self.board.set("backlog_since", "")
             for item in open_items:
