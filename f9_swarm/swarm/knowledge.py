@@ -1,10 +1,10 @@
 """The knowledge base of the swarm: documents and web pages of any source, where every user reads them.
 
-arXiv papers with their TeX, PDFs, web pages such as forum threads, DOIs, and notes that agents or people write,
-each in a folder of its own, on ceph. The daemon alone writes there, as the one user that may, and keeps an index
-on its own disk, rebuilt from the folder whenever they differ, that finds the documents by their words and by their
-meaning, and knows how they connect: what cites what, what a summary names, what is close in meaning, and the
-topics they share.
+External sources only: arXiv papers with their TeX, PDFs, web pages such as forum threads, DOIs, and the files
+people add, each in a folder of its own, on ceph. What the swarm finds itself stays on the board, where every agent
+searches and reads it. The daemon alone writes there, as the one user that may, and keeps an index on its own disk,
+rebuilt from the folder whenever they differ, that finds the documents by their words and by their meaning, and
+knows how they connect: what cites what, what a summary names, what is close in meaning, and the topics they share.
 """
 
 import base64
@@ -58,7 +58,6 @@ FUSION = 60  # the constant of reciprocal rank fusion
 READ_CHARS = 20_000  # of a file, per read
 SIMILAR = 0.5  # documents this close in meaning are connected in the graph: almost every document's five nearest
 NEIGHBOURS = 5  # at most, for each document: the graph lays the documents out by them, as a map of meaning
-CLOSEST = 8  # documents shown as the closest in meaning to the report of a subforum
 HEAD_CHARS = 2000  # of the head of a document: its title, authors, abstract and summary
 RECORDS = 100  # arXiv records asked for at once, ahead of a list of papers
 TOPICS = 8  # of a document, at most: a review files a paper under one to seven of its sections
@@ -90,7 +89,7 @@ ARXIV_LINK = re.compile(
 BARE_ADDRESS = re.compile(r"^(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?/\S*$", re.IGNORECASE)
 DOI = re.compile(r"^(?:doi:\s*|https?://(?:dx\.)?doi\.org/)?(10\.\d{4,9}/\S+)$", re.IGNORECASE)
 ARXIV_DOI = re.compile(r"^10\.48550/arxiv\.(.+)$", re.IGNORECASE)
-# What a text cites: arXiv papers in their usual spellings, DOIs, links, and [[id]], the link of a note to a document.
+# What a text cites: arXiv papers in their usual spellings, DOIs, links, and [[id]], a summary's link to a document.
 ARXIV_REF = re.compile(
     r"(?:arxiv[:\s]\s*|arxiv\.org/(?:abs|pdf)/|eprint\s*=\s*[{\"]\s*|\\eprint\{)(\d{4}\.\d{4,5}|[a-z][a-z.-]*/\d{7})",
     re.IGNORECASE,
@@ -529,7 +528,6 @@ class Knowledge:
         self._arxiv_next = 0.0
         self._graph: tuple[int, dict[str, Any]] | None = None
         self._records: dict[str, dict[str, Any]] = {}  # arXiv records asked for ahead, by id
-        self._closest: tuple[int, dict[str, list[tuple[str, float]]]] | None = None  # of the reports, by version
         self.owner_of = owner_of  # the user who owns a subforum: what its agents add, they add for that user
         self.version = 0
         self._db = sqlite3.connect(index, check_same_thread=False, isolation_level=None)
@@ -563,22 +561,20 @@ class Knowledge:
     # Adding, summarizing and removing: the folder first, then the index, and the log of who did what.
 
     def add(
-        self, source: str, who: str, forum: str = "", title: str = "", text: str = "", content: str = "",
-        filename: str = "", topics: list[str] | None = None,
+        self, source: str, who: str, forum: str = "", title: str = "", content: str = "", filename: str = "",
+        topics: list[str] | None = None,
     ) -> dict[str, Any]:  # fmt: skip
         """Add the document of `source` for `who` of subforum `forum`, or fetch it again when it is there, and return
         what it holds. A source is an arXiv id or link, a DOI, or a web address: of a page, such as a forum thread,
-        or of a PDF; or `text` with a title, a note, which a web address names where it came from; or `content`, a
-        file in base64 named `filename`, such as a PDF a person has. The document is filed under `topics` too,
-        besides those it has.
+        or of a PDF; or `content`, a file in base64 named `filename`, such as a PDF a person has, under `title` if
+        given. The document is filed under `topics` too, besides those it has. The base keeps external sources
+        only: what the swarm writes itself stays on the board.
         """
         source = " ".join(source.split())
         if BARE_ADDRESS.match(source) and arxiv_id(source) is None:
             source = f"https://{source}"
         if content:
             found = self._file(filename or source or "file", base64.b64decode(content, validate=False), title)
-        elif text.strip():
-            found = self._note(source, title, text)
         elif (paper := arxiv_id(source)) is not None:
             found = self._arxiv(*paper)
         elif (doi := doi_of(source)) is not None:
@@ -588,25 +584,11 @@ class Knowledge:
             found = self._url(source)
         else:
             raise KnowledgeError(
-                "Name a source: an arXiv id or link, a DOI, the address of a web page or of a PDF, or give text and "
-                "a title for a note."
+                "Name a source: an arXiv id or link, a DOI, or the address of a web page or of a PDF. The base keeps "
+                "external sources only: what you found goes on the board."
             )
         meta, files = found
         return self._store(meta, files, who, forum, topics or [])
-
-    def add_report(
-        self, forum: str, title: str, summary: str, text: str, topics: list[str], facts: dict[str, Any]
-    ) -> dict[str, Any]:
-        """Keep the final report of subforum `forum` as document report-`forum`, anew each time it is filed: under
-        `title`, its `summary`, what the subforum learned, and its whole `text`, filed under `topics`, with the `facts`
-        of the subforum, such as its owner, the user it counts for. Later subforums find it as any document.
-        """
-        meta = {
-            **facts, "kind": "report", "id": f"report-{forum}", "title": title, "source": f"subforum {forum}",
-            "forum": forum, "summarized_by": "the swarm", "summarized_at": time.time(),
-        }  # fmt: skip
-        files = {"text.md": text.encode(), "summary.md": summary.encode()}
-        return self._store(meta, files, "the swarm", forum, topics)
 
     def _arxiv(self, paper: str, version: str) -> tuple[dict[str, Any], dict[str, bytes]]:
         """Return the meta and the files of arXiv paper `paper`: its TeX source, or its PDF when it has none, or one
@@ -752,21 +734,6 @@ class Knowledge:
             except KnowledgeError:
                 pass  # behind a paywall or a login: the page and its abstract stay
         return files, found
-
-    def _note(self, source: str, title: str, text: str) -> tuple[dict[str, Any], dict[str, bytes]]:
-        """Return the meta and the files of a note: `text` under `title`, from web address `source` if it is one."""
-        if not title.strip():
-            raise KnowledgeError("A note needs a title.")
-        web = source.startswith(("http://", "https://"))
-        key = source if web else f"{title}\n{text[:2000]}"
-        kind = "web" if web else "note"
-        parts = urlsplit(source)
-        name = slug((parts.hostname or "") + parts.path) if web else slug(title)
-        meta = {"kind": kind, "id": f"{kind}-{name}-{short_hash(key)}", "title": " ".join(title.split())}
-        meta["source"] = source or "note"
-        if web:
-            meta["url"] = source
-        return meta, {"text.md": text.encode()}
 
     def _file(self, filename: str, data: bytes, title: str) -> tuple[dict[str, Any], dict[str, bytes]]:
         """Return the meta and the files of file `filename` of a person: a PDF, a web page, TeX or text."""
@@ -1317,32 +1284,6 @@ class Knowledge:
             self.version += 1
         return looked
 
-    def closest(self) -> dict[str, list[tuple[str, float]]]:
-        """Return, for each report of a subforum that has its vector, the CLOSEST documents in meaning, the closest
-        first, each with how close it is: what the base knows near what a subforum learned, however close.
-        """
-        with self._lock:
-            if self._closest is not None and self._closest[0] == self.version:
-                return self._closest[1]
-            found: dict[str, list[tuple[str, float]]] = {}
-            reports = self._db.execute("SELECT id, head FROM documents WHERE kind = 'report'").fetchall()
-            for report in reports if self._has_vectors() else []:
-                head = self._db.execute("SELECT embedding FROM vec_heads WHERE rowid = ?", (report["head"],)).fetchone()
-                if head is None:
-                    continue  # not embedded yet
-                near = self._db.execute(
-                    "SELECT h.distance, c.doc FROM vec_heads h JOIN chunks c ON c.rowid = h.rowid "
-                    "WHERE h.embedding MATCH ? AND k = ?",
-                    (head[0], CLOSEST + 1),  # the report itself, the nearest, and its CLOSEST
-                ).fetchall()
-                found[str(report["id"])] = [
-                    (str(row["doc"]), round(1.0 - float(row["distance"]), 3))
-                    for row in near
-                    if row["doc"] != report["id"]
-                ]
-            self._closest = (self.version, found)
-            return found
-
     def keep_vectors_of(self, model: str) -> None:
         """Drop the vectors of another embedding model than `model`: every passage is embedded anew with it."""
         if not self.vectors:
@@ -1522,8 +1463,8 @@ class Knowledge:
 
     def links(self, doc: str) -> list[dict[str, Any]]:
         """Return the documents that document `doc` connects to, each with how: what it cites and names, what cites
-        and names it (cited by, named by), what is close to it in meaning (similar), and, of a subforum's report, the
-        documents closest to it (closest), those two with how close. From its own rows, not the whole graph.
+        and names it (cited by, named by), and what is close to it in meaning (similar), with how close. From its own
+        rows, not the whole graph.
         """
         with self._lock:
             rows = self._db.execute("SELECT id, kind, title, doi, url, source FROM documents").fetchall()
@@ -1543,10 +1484,6 @@ class Knowledge:
                     found[(row["doc"], {"cites": "cited by", "links": "named by"}[row["kind"]])] = None
             for row in self._db.execute("SELECT a, b, score FROM similar WHERE a = ? OR b = ?", (doc, doc)):
                 found[(row["b"] if row["a"] == doc else row["a"], "similar")] = float(row["score"])
-            for report, near in self.closest().items():
-                for other, score in near:
-                    if doc in (report, other):
-                        found[(other if report == doc else report, "closest")] = score
         return [
             {
                 "id": other,
@@ -1560,9 +1497,8 @@ class Knowledge:
     def graph(self) -> dict[str, Any]:
         """Return the documents as a graph: a node for each, and for each topic, and edges of what cites what
         (cites), what a summary names (links), what is close in meaning (similar, each document's NEIGHBOURS
-        closest), the CLOSEST documents to each report of a subforum (closest), and of the topics (topic). Each edge
-        is [source, target, kind, weight], its ends by their place in the nodes: tens of thousands stay small. A
-        document says how many documents of the base cite it (cited).
+        closest), and of the topics (topic). Each edge is [source, target, kind, weight], its ends by their place in
+        the nodes: tens of thousands stay small. A document says how many documents of the base cite it (cited).
         """
         with self._lock:
             if self._graph is not None and self._graph[0] == self.version:
@@ -1580,9 +1516,6 @@ class Knowledge:
                     edges[(row["a"], row["b"], "similar")] = float(row["score"])
                     taken[row["a"]] = taken.get(row["a"], 0) + 1
                     taken[row["b"]] = taken.get(row["b"], 0) + 1
-            for report, near in self.closest().items():
-                for other, score in near:
-                    edges[(report, other, "closest")] = score
             cited: dict[str, int] = {}
             for _, target, kind in edges:
                 if kind == "cites":

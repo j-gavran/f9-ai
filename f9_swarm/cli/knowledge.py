@@ -19,7 +19,7 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     """Add `knowledge` and its actions to `commands`."""
     knowledge = commands.add_parser(
         "knowledge",
-        help="search, read and keep the swarm's knowledge base: papers with their TeX, web pages, PDFs and notes",
+        help="search, read and keep the swarm's knowledge base: papers with their TeX, web pages and PDFs",
     )
     actions = knowledge.add_subparsers(dest="knowledge_command", required=True)
     search = actions.add_parser("search", parents=[common], help="find documents by their words and by their meaning")
@@ -39,12 +39,11 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     add = actions.add_parser(
         "add",
         parents=[common],
-        help="add an arXiv paper, a DOI, a web page or a PDF by its address, a note, or a file of yours",
+        help="add an arXiv paper, a DOI, a web page or a PDF by its address, or a file of yours",
     )
     add.add_argument("source", nargs="?", default="", help="an arXiv id or link, a DOI, or a web address")
     add.add_argument("--file", type=Path, help="a file of yours: a PDF, a web page, TeX or text")
-    add.add_argument("--title", default="", help="the title of a note or a file")
-    add.add_argument("--note", default="", help="the text of a note, with --title")
+    add.add_argument("--title", default="", help="the title of the file")
     add.add_argument("--topics", default="", help="topics to file it under, separated by commas")
     remove = actions.add_parser("remove", parents=[common], help="move a document to the trash of the knowledge base")
     remove.add_argument("document")
@@ -118,7 +117,7 @@ def _act(args: argparse.Namespace, link: DaemonLink, token: str) -> int:
             _show(link.call("GET", f"/api/knowledge/documents/{args.document}", token))
     elif action == "add":
         topics = [topic.strip() for topic in args.topics.split(",") if topic.strip()]
-        data: dict[str, Any] = {"source": args.source, "title": args.title, "text": args.note, "topics": topics}
+        data: dict[str, Any] = {"source": args.source, "title": args.title, "topics": topics}
         if args.file is not None:
             data["content"] = base64.b64encode(args.file.read_bytes()).decode()
             data["filename"] = args.file.name

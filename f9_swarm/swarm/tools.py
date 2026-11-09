@@ -8,10 +8,11 @@ from typing import Any
 from f9_swarm.agents.tools import ToolError, Tools, ToolsConfig
 from f9_swarm.swarm.board import MEMBER_TYPES, VOTED_TYPES, ref_of
 from f9_swarm.swarm.client import HubClient, HubError
-from f9_swarm.swarm.knowledge import added_by
+from f9_swarm.swarm.knowledge import MIN_TOPICS, added_by, clean_topics
 
 POST_TYPES = [kind for kind in MEMBER_TYPES if kind != "conclusion"]  # a conclusion is a task's report
 MESSAGES = 30  # the latest messages the messages tool shows
+LIST_PER = 50  # documents on a page of knowledge_list
 REPORTS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "work": (
         "Finish your task. outcome is done (with your conclusion: the claim in the title, the evidence and how "
@@ -304,9 +305,9 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         ["post", "vote"],
     ),
     "knowledge_search": (
-        "Search the swarm's knowledge base, by meaning and by words: the documents and web pages that the agents of "
-        "every subforum and the users keep, such as arXiv papers with their TeX and summaries, PDFs, forum threads "
-        "and notes, and the final report of every closed subforum, report-<its name>, with what it learned. Returns "
+        "Search the swarm's knowledge base, by meaning and by words: the external sources that the agents of every "
+        "subforum and the users keep, such as arXiv papers with their TeX and summaries, PDFs, web pages and forum "
+        "threads. What the subforums found is on the board, not here: board_search with everywhere finds it. Returns "
         "each document's id, title and the passage that matches best. Search it before you look elsewhere, and read "
         "a document with knowledge_read.",
         {
@@ -341,30 +342,27 @@ SKILL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         ["query"],
     ),
     "knowledge_add": (
-        "Add a document to the knowledge base, which every agent and user reads: an arXiv paper by its id or link, "
-        "which comes with its TeX source; a DOI; the address of a web page, such as a forum thread or a manual, or "
-        "of a PDF; or a note, with title and text, such as what you learned from a page you read, with its address "
-        "as source. A source that is there already is fetched again. Then summarize it with knowledge_summarize.",
-        {
-            "source": {
-                "type": "string",
-                "description": "arXiv id or link, DOI, or web address; for a note, its origin",
-            },
-            "title": {"type": "string", "description": "The title of a note"},
-            "text": {"type": "string", "description": "The text of a note, in Markdown"},
-        },
+        "Add a source to the knowledge base, which every agent and user reads: an arXiv paper by its id or link, "
+        "which comes with its TeX source; a DOI; or the address of a web page, such as a forum thread or a manual, "
+        "or of a PDF. The base keeps external sources only: what you learned goes on the board, in your posts and "
+        "your report. A source that is there already is fetched again. The librarian summarizes it.",
+        {"source": {"type": "string", "description": "arXiv id or link, DOI, or web address"}},
         ["source"],
     ),
     "knowledge_summarize": (
         "Keep the summary and the conclusions you wrote of a document of the knowledge base, with three to five "
         "topics, which it gets besides those it has: the topics of the base where one fits, as knowledge_topics "
         "lists them, else new ones of a few words, such as the method, the physics and the data it is about. The "
-        "summary says the question, the method, the data and the results with their numbers and uncertainties; the "
-        "conclusions are the claims, one per line. Name other documents as [[id]] to connect them.",
+        "summary has two sections, ## Introduction, what the text is about, and ## Main points, the most important "
+        "things it does or explains; the conclusions are its main message. Keep to the main points, not every result "
+        "and every number. Name other documents as [[id]] to connect them.",
         {
             "document": {"type": "string", "description": "The document's id"},
-            "summary": {"type": "string", "description": "A paragraph or two, in Markdown"},
-            "conclusions": {"type": "string", "description": "The claims, one per line, in Markdown"},
+            "summary": {
+                "type": "string",
+                "description": "## Introduction, in two or three sentences, then ## Main points, three to six bullets",
+            },
+            "conclusions": {"type": "string", "description": "The main message, in one to three sentences"},
             "topics": {
                 "type": "array",
                 "items": {"type": "string"},
@@ -374,10 +372,30 @@ SKILL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         },
         ["document", "summary", "conclusions", "topics"],
     ),
+    "knowledge_tag": (
+        "File a document of the knowledge base under topics besides those it has, or with replace under those alone: "
+        "to drop a vague or wrong topic, or to merge two topics that mean the same into the one the base uses more.",
+        {
+            "document": {"type": "string", "description": "The document's id"},
+            "topics": {"type": "array", "items": {"type": "string"}, "description": "Topics, such as charm-tagging"},
+            "replace": {"type": "boolean", "description": "Whether they replace its topics, false by default"},
+        },
+        ["document", "topics"],
+    ),
     "knowledge_topics": (
         "List the topics of the knowledge base, the most used first, with how many documents each has: file what you "
         "summarize under these where one fits, rather than new ones.",
         {},
+        [],
+    ),
+    "knowledge_list": (
+        f"List the documents of the knowledge base, of one topic if given, the latest added first, {LIST_PER} to a "
+        "page: each one's id, year, kind, title, topics, and the first line of its summary, or that it has none. Go "
+        "through a topic with it.",
+        {
+            "topic": {"type": "string", "description": "Only the documents of this topic, such as anomaly-detection"},
+            "page": {"type": "integer", "description": "The page, 1 by default"},
+        },
         [],
     ),
     "knowledge_todo": (
@@ -585,19 +603,37 @@ class SwarmTools(Tools):
             )
         return "\n".join(lines) or "arXiv has nothing for that search."
 
-    def _knowledge_add(self, source: str, title: str = "", text: str = "") -> str:
-        found = self.client.post("/api/knowledge/documents", {"source": source, "title": title, "text": text})
+    def _knowledge_add(self, source: str) -> str:
+        found = self.client.post("/api/knowledge/documents", {"source": source})
         files = ", ".join(entry["path"] for entry in found.get("files", []))
-        return f"Kept {found['id']}: {found.get('title', '')}, with {files}. Read it with knowledge_read, then summarize it."
+        return f"Kept {found['id']}: {found.get('title', '')}, with {files}. Read it with knowledge_read."
 
     def _knowledge_summarize(self, document: str, summary: str, conclusions: str, topics: list[str]) -> str:
         data = {"summary": summary, "conclusions": conclusions, "topics": topics or []}
         found = self.client.post(f"/api/knowledge/documents/{document}/summary", data)
         return f"Kept the summary of {found['id']}, with topics {', '.join(found.get('topics') or []) or 'none'}."
 
+    def _knowledge_tag(self, document: str, topics: list[str], replace: bool = False) -> str:
+        if replace and len(clean_topics(topics)) < MIN_TOPICS:
+            raise ToolError(f"With replace, give at least {MIN_TOPICS} topics: those it keeps and the new ones.")
+        data = {"topics": topics, "replace": bool(replace)}
+        found = self.client.post(f"/api/knowledge/documents/{document}/topics", data)
+        return f"{document} has topics {', '.join(found['topics']) or 'none'}."
+
     def _knowledge_topics(self) -> str:
         found = self.client.get("/api/knowledge/topics")
         return ", ".join(f"{item['topic']} ({item['documents']})" for item in found) or "The base has no topics yet."
+
+    def _knowledge_list(self, topic: str = "", page: int = 1) -> str:
+        found = self.client.get("/api/knowledge/documents", topic=topic, page=int(page), per=LIST_PER)
+        of = f" of topic {topic}" if topic else ""
+        lines = [f"Page {found['page']} of {found['pages']}, of {found['total']} documents{of}:"]
+        for entry in found["documents"]:
+            year = f"{entry['year']}, " if entry["year"] else ""
+            topics = f" [{', '.join(entry['topics'])}]" if entry["topics"] else ""
+            summary = entry["line"] if entry["summarized"] else "no summary yet"
+            lines.append(f"  {entry['id']} ({year}{entry['kind']}) {entry['title']}{topics}: {summary}")
+        return "\n".join(lines)
 
     def _knowledge_todo(self, topic: str = "", most: int = 20) -> str:
         found = self.client.get("/api/knowledge/todo", topic=topic, most=int(most))

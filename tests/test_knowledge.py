@@ -1,3 +1,4 @@
+import base64
 import gzip
 import io
 import json
@@ -12,6 +13,11 @@ from f9_swarm.swarm.knowledge import Knowledge, KnowledgeError, Page, page_text,
 
 API = knowledge_module.ARXIV_API
 SOURCE = knowledge_module.ARXIV_SOURCE
+
+
+def typed(text):
+    """Return `text` as a file a person adds, in base64."""
+    return base64.b64encode(text.encode()).decode()
 
 
 def feed(*papers):
@@ -338,11 +344,11 @@ def test_an_arxiv_paper_and_its_journal_are_one_document(kb, web):
     assert again["topics"] == ["charm", "lhc", "yukawa", "top"]  # which takes its topics
 
 
-def test_notes_summaries_and_citations_connect_the_documents(kb):
+def test_files_summaries_and_citations_connect_the_documents(kb):
     paper = kb.add("2401.00001v2", "researcher-1")["id"]
     cited = kb.add("2301.00002", "researcher-1")["id"]
-    note = kb.add("", "user", title="Charm plan", text=f"Start from [[{paper}]].")["id"]
-    assert note.startswith("note-charm-plan-")
+    plan = kb.add("", "user", title="Charm plan", content=typed(f"Start from [[{paper}]]."), filename="plan.md")["id"]
+    assert plan.startswith("file-plan-")
     kb.summarize(paper, "The charm coupling is measured.", "- 1.2 times the SM.", "researcher-1", "hunt",
                  topics=["Charm Yukawa", "LHC", "charm yukawa", "Higgs"])  # fmt: skip
     summary = (kb.documents_dir / paper / "summary.md").read_text()
@@ -351,12 +357,12 @@ def test_notes_summaries_and_citations_connect_the_documents(kb):
     graph = kb.graph()
     edges = edges_of(graph)
     assert (paper, cited, "cites") in edges  # by the eprint of its bibliography
-    assert (note, paper, "cites") in edges  # by the [[id]] of the note's text
+    assert (plan, paper, "cites") in edges  # by the [[id]] of the file's text
     assert (paper, "topic:charm-yukawa", "topic") in edges and (paper, "topic:lhc", "topic") in edges
     assert {node["id"]: node["kind"] for node in graph["nodes"]}["topic:charm-yukawa"] == "topic"
     cited_by = {node["id"]: node.get("cited") for node in graph["nodes"]}
-    assert (cited_by[cited], cited_by[paper], cited_by[note]) == (1, 1, 0)  # how many documents of the base cite it
-    assert {(link["id"], link["kind"]) for link in kb.get(paper)["links"]} == {(cited, "cites"), (note, "cited by")}
+    assert (cited_by[cited], cited_by[paper], cited_by[plan]) == (1, 1, 0)  # how many documents of the base cite it
+    assert {(link["id"], link["kind"]) for link in kb.get(paper)["links"]} == {(cited, "cites"), (plan, "cited by")}
     rows = {row["id"]: row for row in kb.documents()["documents"]}
     assert rows[paper]["summarized"] and rows[paper]["line"] == "The charm coupling is measured."
     assert rows[paper]["topics"] == ["charm-yukawa", "lhc", "higgs"]
@@ -373,19 +379,19 @@ def test_the_list_comes_a_page_at_a_time_sorted_and_of_one_topic(kb, web):
     paper = kb.add("2401.00001v2", "researcher-1", topics=["Charm tagging"])["id"]  # 2024
     other = kb.add("2301.00002", "researcher-1", topics=["charm tagging", "B physics"])["id"]  # 2024, added later
     old = kb.add("1905.00004", "researcher-1")["id"]  # 2019
-    note = kb.add("", "jang", title="Plan", text="Charm first.")["id"]  # no year
+    plan = kb.add("", "jang", title="Plan", content=typed("Charm first."), filename="plan.md")["id"]  # no year
 
     def ids(**how):
         return [row["id"] for row in kb.documents(**how)["documents"]]
 
-    assert ids() == [note, old, other, paper]  # the latest added first
-    assert ids(sort="year") == [other, paper, old, note]  # the newest first, those without a year last
-    assert ids(sort="year", order="asc") == [old, other, paper, note]
-    assert ids(sort="title") == [other, paper, old, note]  # A to Z, whatever the case: Bottom, Charm, old, Plan
-    assert ids(sort="kind") == [other, paper, old, note]  # arxiv, then note
-    assert ids(sort="kind", order="desc")[0] == note
+    assert ids() == [plan, old, other, paper]  # the latest added first
+    assert ids(sort="year") == [other, paper, old, plan]  # the newest first, those without a year last
+    assert ids(sort="year", order="asc") == [old, other, paper, plan]
+    assert ids(sort="title") == [other, paper, old, plan]  # A to Z, whatever the case: Bottom, Charm, old, Plan
+    assert ids(sort="kind") == [other, paper, old, plan]  # arxiv, then file
+    assert ids(sort="kind", order="desc")[0] == plan
     page = kb.documents(sort="year", page=2, per=3)
-    assert [row["id"] for row in page["documents"]] == [note] and (page["total"], page["page"], page["pages"]) == (
+    assert [row["id"] for row in page["documents"]] == [plan] and (page["total"], page["page"], page["pages"]) == (
         4,
         2,
         2,
@@ -493,10 +499,11 @@ def test_search_finds_by_words_and_by_meaning_and_close_documents_connect(kb):
     assert "«Yukawa»" in hit["passage"] and hit["section"] == "Introduction"
     hits = kb.search("how do I find the Yukawa coupling")  # by its words that mean something, not how, do, I, the
     assert [found["id"] for found in hits] == [paper]
-    note = kb.add("", "jang", title="Lines", text="The first line, on muons.\nThe second line, on muons too.")["id"]
-    [lines] = [found for found in kb.search("muons") if found["id"] == note]
+    text = typed("The first line, on muons.\nThe second line, on muons too.")
+    two = kb.add("", "jang", title="Lines", content=text, filename="lines.md")["id"]
+    [lines] = [found for found in kb.search("muons") if found["id"] == two]
     assert "«muons»" in lines["passage"] and "\n" not in lines["passage"]  # on one line, for a list of results
-    kb.remove(note, "Only for the test.", "jang")
+    kb.remove(two, "Only for the test.", "jang")
     assert kb.search("nothing-like-this") == []
     # Vectors: the passages of the two quark papers close to each other, the jets far away.
     rows = kb.unembedded(1000)
@@ -533,6 +540,11 @@ def test_removal_goes_to_the_trash_and_the_index_follows_the_folder(kb, tmp_path
     assert [found["id"] for found in kb.documents()["documents"]] == [other]
     last = json.loads((kb.folder / "log.jsonl").read_text().splitlines()[-1])
     assert (last["action"], last["reason"]) == ("remove", "A duplicate of a newer version.")
+    with monkeypatch.context() as within:  # the same document removed twice within a second: each in a place of its own
+        within.setattr(knowledge_module.time, "strftime", lambda *args: "20261109-170000")
+        for _ in range(2):
+            kb.remove(kb.add("2402.00003", "researcher-1")["id"], "Twice.", "jang")
+    assert len(list(kb.trash.glob("arxiv-2402.00003-*"))) == 2
     # By hand: a summary written in the folder, and a folder deleted. The index follows at the next sync.
     gone = kb.add("2402.00003", "researcher-1")["id"]
     (kb.documents_dir / other / "summary.md").write_text("# Summary\n\nBottom, by hand.\n")
@@ -614,8 +626,8 @@ def test_a_person_adds_a_file_and_bad_sources_are_refused(kb):
     assert found["kind"] == "file" and found["title"] == "Slides"
     with pytest.raises(KnowledgeError, match="Name a source"):
         kb.add("just words", "jang")
-    with pytest.raises(KnowledgeError, match="needs a title"):
-        kb.add("", "jang", text="A note without a title.")
+    with pytest.raises(KnowledgeError, match="external sources only"):  # a title alone, as a note was, is no source
+        kb.add("", "jang", title="What we learned")
 
 
 def test_only_public_addresses_are_fetched():
@@ -632,55 +644,6 @@ def test_the_requests_to_arxiv_are_spaced_out(kb, monkeypatch):
     monkeypatch.setattr(knowledge_module.time, "sleep", lambda seconds: slept.append(round(seconds, 3)))
     kb.add("2301.00002", "researcher-1")  # its record, then its source: the second waits
     assert slept == [0.0, 3.0]
-
-
-REPORT = {
-    "owner": "ana", "user": "ana", "year": "2026", "opened_at": 1.0, "closed_at": 2.0, "signed_off": True, "usd": 0.5,
-    "gpu_hours": 1.25,
-}  # fmt: skip
-
-
-def test_the_report_of_a_subforum_is_a_document_with_its_summary_and_the_documents_closest_to_it(kb, monkeypatch):
-    paper = kb.add("2401.00001v2", "researcher-1")["id"]
-    other = kb.add("2301.00002", "researcher-1")["id"]
-    pdf = kb.add("2402.00003", "researcher-1")["id"]
-    summary = "# Summary\n\nFind the charm coupling.\n\n## Conclusions\n\nIt is 1.2 times the SM.\n\n_By the swarm._\n"
-    found = kb.add_report("charm-hunt", "Find the charm coupling", summary, "Spent $0.5.", ["Charm"], REPORT)
-    report = found["id"]
-    assert (report, found["kind"], found["title"], found["owner"]) == ("report-charm-hunt", "report", "Find the charm coupling", "ana")  # fmt: skip
-    assert (found["user"], found["added_by"], found["added_in"]) == ("ana", "the swarm", "charm-hunt")
-    assert found["summary"] == summary and found["topics"] == ["charm"] and "Spent $0.5." in kb.read(report, "text.md")
-    assert json.loads((kb.documents_dir / report / "meta.json").read_text())["files"] == []  # its text and summary
-    [row] = [row for row in kb.documents()["documents"] if row["id"] == report]
-    assert row["summarized"] and row["user"] == "ana" and row["line"] == "Find the charm coupling."
-    assert report not in [entry["id"] for entry in kb.todo()["unsummarized"]]  # nothing for a librarian to do
-    # Filed again, when the subforum closes again: its summary is the new one, and its topics add up.
-    again = kb.add_report(
-        "charm-hunt", "Find the charm coupling", summary.replace("1.2", "1.3"), "Again.", ["LHC"], REPORT
-    )
-    assert (
-        "1.3 times" in again["summary"] and "1.2 times" not in again["summary"] and again["topics"] == ["charm", "lhc"]
-    )
-    assert kb.closest() == {} and not any(link["kind"] == "closest" for link in kb.links(report))  # no vectors yet
-    # Vectors: the report close to the charm paper, then to the bottom one, the jets far away.
-    rows = kb.unembedded(1000)
-    owners = {chunk: doc for doc in (paper, other, pdf, report) for chunk in _chunks_of(kb, doc)}
-    directions = {paper: (1.0, 0.0, 0.0), other: (0.8, 0.6, 0.0), pdf: (0.0, 0.0, 1.0), report: (0.95, 0.3, 0.1)}
-    kb.store_vectors([(chunk, vector(*directions[owners[chunk]])) for chunk, _ in rows], "embedder")
-    near = kb.closest()[report]
-    assert [doc for doc, _ in near] == [paper, other, pdf] and near[0][1] > near[1][1] > near[2][1]  # however far
-    graph = kb.graph()
-    edges = edges_of(graph)
-    assert edges[(report, pdf, "closest")] == near[2][1]
-    assert {node["id"]: node.get("user") for node in graph["nodes"]}[report] == "ana"
-    assert {"id": paper, "title": "Charm at the LHC", "kind": "closest", "score": near[0][1]} in kb.links(report)
-    assert (report, "closest") in {(link["id"], link["kind"]) for link in kb.links(pdf)}  # seen from the document too
-    monkeypatch.setattr(knowledge_module, "CLOSEST", 2)
-    kb.version += 1
-    assert [doc for doc, _ in kb.closest()[report]] == [paper, other]  # CLOSEST at most
-    kb.remove(report, "A test.", "jang")
-    kb.remove(kb.add_report("charm-hunt", "Again", summary, "x", [], REPORT)["id"], "Again, within a second.", "jang")
-    assert len(list(kb.trash.glob(f"{report}-*"))) == 2  # each in a place of its own
 
 
 def test_the_user_who_added_a_document_is_kept_and_named_for_the_documents_from_before(kb, tmp_path, web):

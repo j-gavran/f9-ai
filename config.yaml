@@ -357,7 +357,7 @@ swarm:
   dir: /tmp/f9-swarm-{user}/swarms   # a swarm of your own: local disk, not AFS, for its board, logs and tokens
   skip_hosts: []             # pcs the swarm leaves alone
   knowledge_dir: /ceph/grid/home/atlas/jang/local_llm/knowledge_base  # the knowledge base: papers with their TeX,
-                             # web pages, PDFs and notes, with their summaries. Every user reads it; the daemon
+                             # web pages and PDFs, sources only, with their summaries. Every user reads it; the daemon
                              # writes it, for the agents whose skills keep it; its index is beside the board
   max_hours: 24              # a subforum closes after this long; open another to go on
   budget_usd: 0              # the default cap of a subforum's Claude spend, 0 for none; `start --budget-usd` sets one

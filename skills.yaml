@@ -204,29 +204,69 @@ trexfitter:
     cppcheck warnings; the CI compares the logs of test/configs with test/reference.
 
 research:
-  description: Find papers on arXiv and pages on the web, and keep them in the knowledge base, with their summaries.
-  agents: [researcher, librarian]
-  tools: [arxiv_search, knowledge_add, knowledge_summarize, knowledge_remove, knowledge_topics, knowledge_todo]
+  description: Answer a question from what the swarm knows, the documents of its knowledge base, with the evidence.
+  agents: [researcher]
+  instructions: |
+    knowledge_search finds the papers and pages that touch your question, by words and by meaning: search in a few
+    wordings, the terms of the field and plain ones. What the subforums found is on the board, not in the base:
+    board_search with everywhere finds it.
+    Read as deep as the question needs: a document's summary to sort what you found, then with knowledge_read the
+    sections, tables or figures of its text.md or TeX that answer it. Follow what a document connects to: the work
+    it builds on, and the later work that cites it, measures it again or supersedes it.
+    Weigh what you read: a published result over a preliminary one, a newer one over the one it supersedes, and keep
+    apart what a source shows and what it only assumes. Say where sources disagree, and why.
+    Answer with the evidence: each claim with the document it comes from, cited by its id, such as
+    arxiv-2401.01234, and the numbers that matter with their uncertainties. Say what is settled, what is open, and
+    what the base lacks to settle it.
+
+find-sources:
+  description: Find the sources a question needs that the knowledge base lacks, on arXiv and the web, and add them.
+  agents: [researcher]
+  tools: [arxiv_search, knowledge_add, knowledge_remove, knowledge_todo]
   instructions: |
     Search the knowledge base first, with knowledge_search: what is there needs no second copy.
-    Find papers with arxiv_search, in arXiv's query language: ti: title, abs: abstract, au: author, cat: category
-    (hep-ex, hep-ph, physics.data-an), joined with AND, OR and ANDNOT, such as abs:"charm Yukawa" AND cat:hep-ex.
-    On a Claude model, WebSearch and WebFetch find the rest: INSPIRE, CDS, manuals and forums such as
-    root-forum.cern.ch.
-    Add each source with knowledge_add: an arXiv id brings its TeX, a web address its page or PDF. What only you
-    could read, such as a page you fetched, goes in as a note, with title, text and its address as source.
-    Read a paper's TeX with knowledge_read, or its files in the folder the document names: the abstract,
-    introduction, results and conclusions.
-    Then knowledge_summarize, once per document: the summary says the question, the method, the data and the
-    results with their numbers and uncertainties; the conclusions are its claims, one per line; three to five
-    topics on what it is about, those of knowledge_topics where one fits, such as anomaly-detection, else new ones of
-    a few words. Name the documents it builds on as [[id]], which connects them in the graph.
-    knowledge_todo says what the base lacks: the papers its documents cite most and it has not, and its documents
-    without a summary, the most cited first, of one topic if you name it. Add the references a paper builds on most
-    from there, one to three of a paper that matters, when the goal needs them.
-    A page you read that answered a question, such as a forum thread or a manual, goes in with knowledge_add too.
-    When your task is done, add a note with knowledge_add, a title and text: what the documents you used settle for
-    the goal, each named as [[id]].
+    arxiv_search finds preprints, in arXiv's query language: ti: title, abs: abstract, au: author, cat: category,
+    joined with AND, OR and ANDNOT. On a Claude model, WebSearch and WebFetch find the rest: publications and the
+    databases that index them, theses and reports, documentation and code, and forums and issue trackers.
+    knowledge_todo names the papers the base's documents cite most and it lacks.
+    Add with knowledge_add every source you find that touches the question, the paper and the talk about it alike,
+    the documentation and the posts about it: an arXiv id brings its TeX, a DOI or a web address its page or PDF.
+    Add the sources, not summaries of them: the librarian summarizes them. The base keeps sources only: a page it
+    cannot fetch, such as one behind a login, stays out, and you cite its address in your post.
+    What the sources settle for the goal and what stays open goes in your posts and your report, each source cited
+    by its id: they stay on the board, where every subforum finds them.
     Remove only duplicates, withdrawn papers and what is off every goal, with knowledge_remove and the reason.
-    Cite a document as its id, such as arxiv-2401.01234, in your posts and your report.
 
+curate-knowledge:
+  description: Keep the knowledge base in order and up to date, with summaries in a short template and clear topics.
+  agents: [librarian]
+  tools: [knowledge_summarize, knowledge_tag, knowledge_add, knowledge_remove, knowledge_topics, knowledge_list,
+          knowledge_todo]
+  instructions: |
+    knowledge_todo lists the documents without a summary, the most cited first, and the papers the base's documents
+    cite most and it lacks. knowledge_list lists the documents of a topic, page by page, to go through them.
+    Read a document with knowledge_read: without a file, its summary, topics and files; with one, its text.md or
+    TeX. Of a paper, read the abstract, introduction, results and conclusions, not the appendices.
+    A summary tells a reader who has not read the document what it is about and whether to read it. Keep it with
+    knowledge_summarize, which replaces the summary it has, in this template. The summary is these two sections and
+    nothing else:
+
+      ## Introduction
+      What is the text about? Two or three sentences.
+
+      ## Main points
+      - What are the most important things it does or explains? Three to six bullets, one line each.
+
+    The conclusions are its main message, in one to three sentences, without a heading: the base puts them under
+    ## Conclusions, after the summary.
+    Write in plain words, and keep it short: the main points, not every result and every number. Give a number only
+    when it is a main result, such as the value a measurement finds, never the settings of a method or a table.
+    Rewrite a summary that is wrong, far longer, or not in this template.
+    A document has three to five topics on what it is about, such as its method, its physics and its data: those of
+    knowledge_topics where one fits, else new ones of a few words, never a vague one such as software or estimation.
+    knowledge_tag fixes them: with replace, give the topics it keeps and the new ones, to drop a vague or wrong
+    topic, or to merge two topics that mean the same into the one the base uses more.
+    knowledge_add of a source the base has fetches it again, such as a forum thread that grew; of a paper that
+    knowledge_todo names, adds it, when it fits the base's topics.
+    Remove, with knowledge_remove and the reason, only duplicates and withdrawn papers.
+    Change only what you read: a document whose text you cannot read keeps what it has.

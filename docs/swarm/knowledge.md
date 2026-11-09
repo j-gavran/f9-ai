@@ -1,9 +1,12 @@
 # The Knowledge Base
 
-The swarm keeps what it reads: arXiv papers with their TeX, web pages such as forum threads and manuals, PDFs,
-DOIs and notes, each with a summary and its conclusions, and the final report of every subforum that closed. Every
-agent and every user reads it, in every subforum: what one researcher found, or one subforum learned, the next
-does not look for again.
+The swarm keeps the sources it reads: arXiv papers with their TeX, web pages such as forum threads and manuals,
+PDFs and DOIs, each with a summary and its conclusions. Every agent and every user reads it, in every subforum: a
+source one researcher found, the next does not look for again.
+
+It keeps external sources only. What the swarm finds itself, its posts, conclusions and reports, stays on the
+board, where every agent searches and reads it: `board_search` with `everywhere` finds what other subforums found.
+The base keeps no second copy of it.
 
 ## Where it is
 
@@ -30,8 +33,8 @@ Every image is kept, for people on the website and, one day, for a vision model 
 `images` in `meta.json` lists them. A source keeps its figures up to 40 MB, and its text always; a web page keeps
 up to 20 images, each between 4 kB and 5 MB.
 
-A document's id says what it is: `arxiv-2401.01234`, `web-root-forum.cern.ch-t-...`, `pdf-...`, `doi-...`,
-`note-...`, `file-...`, or `report-<subforum>` for the [report of a subforum](#the-reports-of-the-subforums).
+A document's id says what it is: `arxiv-2401.01234`, `web-root-forum.cern.ch-t-...`, `pdf-...`, `doi-...` or
+`file-...`.
 
 Each document names the user who added it, such as `jang`: you, for what you add, and the owner of the subforum
 for what its agents or its Admin add, with the agent named beside, such as *jang (researcher-1 in charm-hunt)*.
@@ -51,8 +54,6 @@ for what its agents or its Admin add, with the agent named beside, such as *jang
   authors, year, DOI, journal and abstract), and the whole text of its PDF when that is open. It is the same
   document as its DOI's, however it was added.
 - **A PDF** by its address: its text, with `pdftotext`.
-- **A note**: a title and text in Markdown, such as what an agent learned from a page it read; with the page's
-  address as its source.
 - **A file** of yours, from the command line: a PDF, a web page, TeX or text.
 - **A list**, with `f9-swarm knowledge import FILE`: every paper of a BibTeX file, by its `eprint` or else its
   DOI, or of a file of sources, one per line. Those there already are skipped, so an import that stopped goes on
@@ -67,24 +68,6 @@ An arXiv paper and its journal's page or DOI are one document: the arXiv one, wh
 of the journal's, with its summary, and a journal's added after it gives back the arXiv paper.
 
 Only public addresses are fetched: never the daemon's own machine or the pcs of the group.
-
-## The reports of the subforums
-
-When a subforum closes, its final report goes in as document `report-<subforum>`, of kind *subforum report*:
-
-- its **summary**: the goal, then the report its Admin signed off, or else the conclusions the Admin accepted;
-- its **text**: the whole report, with the review comments and what it cost;
-- its **topics**: those of the subforum and the most used of its posts;
-- its **facts**: the owner, the user it counts for, when it opened and closed, whether its Admin signed it off, and
-  what it spent.
-
-A subforum that closes again files its report again, in place of the one before. The daemon filed the reports of
-the subforums closed before reports were kept, once, when it started: a report you remove stays out. Deleting a
-subforum moves its report to the trash with it.
-
-Later subforums find what earlier ones learned as they find any document, with `knowledge_search`. On the website, a
-report is a dark diamond in the graph, and its page lists the eight documents closest to it in meaning, however
-close, with how close each is.
 
 ## Finding
 
@@ -103,16 +86,17 @@ share.
 A document is filed under up to eight topics: lowercase words joined by dashes, such as `anomaly-detection` or
 `h-to-bb`, at most 64 characters, cut after a whole word. A document keeps the topics it has and gets more from:
 
-- **A summary**, of the librarian or a researcher: three to five topics on what the document is about, such as its
-  method, its physics and its data, those of the base where one fits, else new ones. A summary with fewer than
-  three topics is refused.
+- **A summary**, of the librarian: three to five topics on what the document is about, such as its method, its
+  physics and its data, those of the base where one fits, else new ones. A summary with fewer than three topics is
+  refused.
+- **The librarian**, which fixes them with `knowledge_tag`: it drops a vague or wrong topic, and merges two that
+  mean the same into the one the base uses more. A replace that would leave fewer than three topics is refused.
 - **An import from a review**: `f9-swarm knowledge import papers.bib --topics review.tex` files each paper under
   the label of the item that cites it, such as `\item \textbf{Jet images}~\cite{...}`, or else under the closest
   heading around the citation (not Introduction, Conclusions and the like). The papers of the
   [HEPML Living Review](https://github.com/iml-wg/HEPML-LivingReview) came in this way, with its sections:
   `graphs`, `anomaly-detection`, `lattice-gauge-theory` and about 80 more. Most papers fall under one or two of
   them; the librarian's summaries add the rest.
-- **The subforums**: a report gets the topics of its subforum.
 - **You**: `f9-swarm knowledge add SOURCE --topics "a, b"`.
 
 Changing the topics of a document leaves its passages and their vectors as they are: nothing is embedded again.
@@ -122,32 +106,40 @@ Changing the topics of a document leaves its passages and their vectors as they 
 | Who | What |
 |---|---|
 | Every agent | `knowledge_search` and `knowledge_read`: the documents, their summaries and files. Claude agents also read the folder with their file tools |
-| Agents with the `research` skill | also `arxiv_search`, `knowledge_add`, `knowledge_summarize`, `knowledge_remove`, `knowledge_topics` (the topics of the base, the most used first) and `knowledge_todo` (what the base lacks). The researcher and the librarian have it, and the Admin may give it to any agent it hires |
+| Agents with the `find-sources` skill | also `arxiv_search`, `knowledge_add`, `knowledge_remove` and `knowledge_todo` (what the base lacks). The researcher has it |
+| Agents with the `curate-knowledge` skill | also `knowledge_summarize`, `knowledge_tag` (a document's topics, added or replaced), `knowledge_add`, `knowledge_remove`, `knowledge_topics` (the topics of the base, the most used first), `knowledge_list` (the documents of a topic, 50 to a page) and `knowledge_todo`. The librarian has it |
 | Claude agents | WebSearch and WebFetch, for the rest of the web: INSPIRE, CDS, manuals and forums |
 | You | everything, with `f9-swarm knowledge` and the website's **Knowledge base** page |
 
-A skill gives tools with its `tools` list in `skills.yaml`. The daemon checks it on every write: an agent without
-the skill reads, and that is all.
+A skill gives tools with its `tools` list in `skills.yaml`, and the Admin may give these skills to any agent it
+hires. The `research` skill gives none: it is the know-how of answering a question from the base, which every agent
+reads, so any agent may have it without changing the base. The daemon checks the skills on every write: an agent
+without one that gives the tool reads, and that is all.
 
 ## The researcher and the librarian
 
-The `researcher` specialist searches the knowledge base first, then arXiv and the web, adds what the goal needs,
-reads each paper's abstract, introduction, results and conclusions, and keeps a summary of it: the question, the
-method, the data and the results with their numbers and uncertainties, and its conclusions, one claim per line,
-with a few topics, reusing those of the base. It builds the base as it goes:
+The `researcher` specialist finds what is known about the question of its task, with two skills: `research`, to
+answer from the knowledge base, and `find-sources`, to find on arXiv and the web what the base lacks. It searches
+the base first, follows the work a source builds on and the later work that cites it, reads as deep as the question
+needs, and weighs what it finds. It adds to the base every source it finds on the question, the paper and the
+talk about it alike, and posts what it found as findings that cite the documents by their ids. What the sources
+settle for the goal and what stays open goes in its posts and its report, on the board, where other subforums find
+it. A page the base cannot fetch, such as one behind a login, stays out: its post cites the address. It does not
+summarize: the librarian does.
 
-- a page it read on the web that answered a question, such as a forum thread or a manual, goes in too;
-- of a paper that matters, it adds the one to three references the paper builds on most, when the base lacks them;
-- when its task is done, it adds a note of what the documents it used settle for the goal, each named as `[[id]]`,
-  so that other subforums find what was learned, not only the papers.
+The `librarian` specialist keeps the base in order and up to date. Unless its task says otherwise, it summarizes
+the documents without a summary, the most cited first, rewrites the summaries that are wrong or not in the
+template, fixes vague, wrong and duplicate topics, fetches again a source that changed, such as a forum thread that
+grew, and removes duplicates and withdrawn papers. It reads a document before it changes it. A summary follows a
+short template, for a reader who has not read the document:
 
-It posts what it found as findings that cite the documents by their ids.
+- **Introduction**: what the text is about, in two or three sentences;
+- **Main points**: the most important things it does or explains, in three to six bullets;
+- **Conclusions**: its main message, in one to three sentences.
 
-The `librarian` specialist runs on the local models or CERN's GLM-5.3-Flash, at no Claude cost: it takes the documents without a summary, the
-most cited first, reads their abstract, introduction, results and conclusions, and summarizes them, each under three
-to five topics, those the base uses where one fits. Its summaries are a first pass, which a researcher on Claude
-deepens for the papers that matter.
-Open a subforum for it, such as *Summarize the anomaly-detection papers of the knowledge base that have no summary*.
+It keeps the main results, not every number. Open a subforum for it, such as *Summarize the anomaly-detection papers
+of the knowledge base that have no summary*, or *Rewrite the summaries of the graphs topic that are not in the
+template*: `knowledge_list` goes through the documents of a topic.
 
 `knowledge_todo` tells both what the base lacks: the papers its documents cite most and it has not, by arXiv id,
 with their titles, or by DOI, and its documents without a summary, the most cited first; of one topic if named.
@@ -161,11 +153,10 @@ The **Knowledge base** page of the front page is a map of what the base knows, a
   gather. Citations and topics do not move the map.
 - **Colors and sizes.** A document has the color of the first of its topics among the ten most used, the legend's,
   and grey for the rest; the more documents of the base cite it, the bigger it is. A topic's name marks the middle
-  of its documents, in its color. A click on a topic of the legend lights its documents. The reports of the subforums
-  are dark diamonds.
-- **Lines.** What a summary names is drawn; the lines of meaning, the citations, the topics and the documents
-  closest to each report are boxes to tick. Pointing at a document draws all its lines, of every kind, and names its
-  neighbours the base cites most. The boxes change what is drawn, never where the documents lie.
+  of its documents, in its color. A click on a topic of the legend lights its documents.
+- **Lines.** What a summary names is drawn; the lines of meaning, the citations and the topics are boxes to tick.
+  Pointing at a document draws all its lines, of every kind, and names its neighbours the base cites most. The boxes
+  change what is drawn, never where the documents lie.
 - **Titles** come where they fit: zoomed out, of the biggest topics and of the documents cited most; closer, of more.
   A document without a neighbour yet, such as one not embedded yet, stays faint.
 - **A document opens beside the map**, in a panel the map makes room for: its summary, abstract, connections,
@@ -189,7 +180,6 @@ shows its documents in the list and lights them on the map, and so does a click 
 | `f9-swarm knowledge list [--sort year\|added\|title\|kind\|user] [--topic T]` | every document, with the user who added it, the latest added first, or as sorted; of one topic alone |
 | `f9-swarm knowledge show ID [--file F] [--offset N]` | a document: its summary, files and connections; or one file, page by page |
 | `f9-swarm knowledge add SOURCE [--topics "a, b"]` | adds an arXiv paper, a DOI, a web page or a PDF by its address, filed under topics if given |
-| `f9-swarm knowledge add --title T --note TEXT` | adds a note |
 | `f9-swarm knowledge add --file F [--title T]` | adds a file of yours |
 | `f9-swarm knowledge remove ID --reason R` | moves a document to the trash |
 | `f9-swarm knowledge import FILE [--again] [--topics REVIEW.tex [--replace-topics]]` | adds every paper of a BibTeX file or a list of sources; `--again` fetches those there already again; `--topics` files each under the sections of a review that cite it, `--replace-topics` under those alone |
