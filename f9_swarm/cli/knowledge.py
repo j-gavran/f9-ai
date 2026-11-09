@@ -11,7 +11,7 @@ from urllib.parse import urlencode
 
 from f9_swarm.config import Config
 from f9_swarm.swarm.client import HubError
-from f9_swarm.swarm.knowledge import RECORDS, SORTS, arxiv_id, clean_topics
+from f9_swarm.swarm.knowledge import RECORDS, SORTS, added_by, arxiv_id, clean_topics
 from f9_swarm.swarm.link import DaemonLink, user_token
 
 
@@ -62,6 +62,11 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
         help="the TeX of a review that cites them, such as a living review: each paper is filed under the sections "
         "that cite it, those there already too",
     )
+    imports.add_argument(
+        "--replace-topics",
+        action="store_true",
+        help="with --topics, the review's topics replace those the papers have, such as topics of an earlier filing",
+    )
     arxiv = actions.add_parser("arxiv", parents=[common], help="search arXiv, such as 'abs:charm AND cat:hep-ex'")
     arxiv.add_argument("query")
     arxiv.add_argument("--max", type=int, default=10, help="how many papers (default 10)")
@@ -99,7 +104,10 @@ def _act(args: argparse.Namespace, link: DaemonLink, token: str) -> int:
         found = link.call("GET", f"/api/knowledge/documents?{_query(sort=args.sort, topic=args.topic)}", token)
         for document in found["documents"]:
             line = f" — {document['line']}" if document["line"] else ""
-            _print(f"{document['id']}  {document['year'] or '    '}  {document['kind']:<6} {document['title']}{line}")
+            who = document["user"] or document["added_by"] or "?"
+            _print(
+                f"{document['id']}  {document['year'] or '    '}  {document['kind']:<6} {who:<8} {document['title']}{line}"
+            )
         if not found["documents"]:
             _print(f"No document has topic {args.topic}." if args.topic else "The knowledge base is empty.")
     elif action == "show":
@@ -120,7 +128,7 @@ def _act(args: argparse.Namespace, link: DaemonLink, token: str) -> int:
         _print(link.call("POST", f"/api/knowledge/documents/{args.document}/remove", token, {"reason": args.reason}))
     elif action == "import":
         review = args.topics.read_text(errors="replace") if args.topics is not None else ""
-        return _import(link, token, args.file.read_text(errors="replace"), args.again, review)
+        return _import(link, token, args.file.read_text(errors="replace"), args.again, review, args.replace_topics)
     elif action == "arxiv":
         found = link.call("GET", f"/api/knowledge/arxiv?{_query(q=args.query, max=args.max)}", token, timeout=120)
         for paper in found:
@@ -213,10 +221,11 @@ def tex_label(text: str) -> str:
     return " ".join(words).strip(" :.,;") if len(words) <= LABEL_WORDS else ""
 
 
-def _import(link: DaemonLink, token: str, text: str, again: bool, review: str = "") -> int:
+def _import(link: DaemonLink, token: str, text: str, again: bool, review: str = "", replace: bool = False) -> int:
     """Add the papers that `text` names, those there already skipped unless `again`: their arXiv records asked
     for ahead, RECORDS at a time, then each paper. With the TeX of a `review` that cites them, each paper is filed
-    under the topics the review gives it, those there already too. Return 1 when one could not be added.
+    under the topics the review gives it, those there already too, or the review's alone if `replace`. Return 1 when
+    one could not be added.
     """
     sources = sources_of(text)
     cited = review_topics(review)
@@ -236,8 +245,11 @@ def _import(link: DaemonLink, token: str, text: str, again: bool, review: str = 
     filed = 0
     for source in sources:
         row = there(source)
-        if source not in todo and row is not None and not set(topics[source]) <= set(row["topics"]):
-            link.call("POST", f"/api/knowledge/documents/{row['id']}/topics", token, {"topics": topics[source]})
+        if source in todo or row is None or not topics[source]:  # a paper the review does not file keeps its topics
+            continue
+        if (set(topics[source]) != set(row["topics"])) if replace else not set(topics[source]) <= set(row["topics"]):
+            data = {"topics": topics[source], "replace": replace}
+            link.call("POST", f"/api/knowledge/documents/{row['id']}/topics", token, data)
             filed += 1
     if filed:
         _print(f"Filed {filed} of the papers there already under the review's topics.")
@@ -265,12 +277,14 @@ def _show(document: dict[str, Any]) -> None:
         value = document.get(key)
         if value:
             _print(f"{key + ':':<9}{', '.join(value) if isinstance(value, list) else value}")
+    _print(f"{'added:':<9}by {added_by(document)}")
     if document.get("abstract"):
         _print(f"\nAbstract: {document['abstract']}")
     _print(f"\n{document['summary'].strip()}" if document.get("summary") else "\nNo summary yet.")
     _print("\nFiles: " + ", ".join(entry["path"] for entry in document.get("files", [])))
     for link in document.get("links", []):
-        _print(f"  {link['kind']:<8} {link['id']}  {link['title']}")
+        score = f" ({link['score']:.2f})" if "score" in link else ""
+        _print(f"  {link['kind']:<8} {link['id']}  {link['title']}{score}")
 
 
 def _query(**params: Any) -> str:

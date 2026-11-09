@@ -257,3 +257,19 @@ def test_the_titles_of_the_knowledge_graph_show_where_they_fit_and_more_closer(t
     assert found["small"] == 9  # a small graph shows every title
     assert 0 < found["crowded"] < 90 and found["crowded"] < found["closer"]  # zoomed in, more fit
     assert found["focus"]  # the node in focus always has its title
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_the_toggle_of_the_reports_lights_each_report_and_the_documents_closest_to_it(tmp_path):
+    code = """(() => {
+      KB.nodes = ["r", "a", "b", "c", "d"].map((id) => ({id, kind: id === "r" ? "report" : "arxiv", degree: 2}));
+      const by = Object.fromEntries(KB.nodes.map((node) => [node.id, node]));
+      KB.edges = [["r", "a", "closest"], ["r", "b", "closest"], ["a", "c", "similar"], ["c", "d", "cites"]]
+        .map(([a, b, kind]) => ({a: by[a], b: by[b], kind}));
+      return {lit: [...kbClosestIds()].sort(), report: kbRadius(by.r) > kbRadius(by.a), kinds: KB_KINDS.report,
+        columns: Object.keys(KB_COLUMNS)};
+    })()"""
+    found = run_front(tmp_path, code)
+    assert found["lit"] == ["a", "b", "r"]  # the report and its closest, not what they cite or resemble
+    assert found["report"] and found["kinds"] == "subforum report"  # a report stands out
+    assert found["columns"] == ["title", "kind", "year", "added", "user"]  # the list says who added each

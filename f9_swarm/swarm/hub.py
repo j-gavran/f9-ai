@@ -75,6 +75,7 @@ WAKE_TIMEOUT = 120.0  # seconds a stopping hub waits for the Admin's wake to end
 WORDS_SCORE = 0.25  # what matching the words of a search adds to a post's closeness in meaning, from 0 to 1
 DUPLICATES = 6  # the tasks closest to a planner's new one that the hub compares it with
 EXCERPT = 400  # characters of a message to the Admin in the item of its inbox
+REPORT_TOPICS = 5  # of the most used topics of a subforum's posts, its report gets in the knowledge base
 
 
 OPEN_STATUSES = ("starting", "running", "paused")  # a swarm in one of these has its crew
@@ -1280,6 +1281,46 @@ class Hub:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(self.report())
 
+    def knowledge_entry(self) -> dict[str, Any]:
+        """Return the final report as a document of the knowledge base, where later subforums find what this one
+        learned: its title; a summary of its goal and of what it found, the report the Admin signed off or else the
+        conclusions accepted; the whole report; the topics of the subforum and of its posts; and its facts.
+        """
+        board = self.board
+        goal = board.get_post(int(board.get("goal_post") or 0))
+        text = goal["body"] if goal is not None else board.get("goal")
+        title = goal["title"] if goal is not None else text.split("\n")[0][: self.settings.title_chars]
+        signed = board.get_post(int(board.get("report_post") or 0))
+        if signed is not None:
+            found = f"{signed['body']}\n\nSigned off by the Admin: {board.get('report_reason')}"
+        else:
+            accepted = [
+                f"- #{post['id']} {post['title']} ({post['author']})"
+                for post in reversed(board.latest_posts("conclusion", limit=500))
+                if post["verdict"] == "accepted"
+            ]
+            found = (
+                "No report was signed off. The conclusions the Admin accepted:\n\n" + "\n".join(accepted)
+                if accepted
+                else "No report was signed off, and no conclusion was accepted."
+            )
+        newest = board.latest_posts(limit=1)
+        closed = float(board.get("closed") or 0) or (float(newest[0]["created"]) if newest else time.time())
+        stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(closed))
+        summary = (
+            f"# Summary\n\n{text}\n\n## Conclusions\n\n{found}\n\n"
+            f"_By the swarm, from the final report of subforum {self.swarm}, closed {stamp}._\n"
+        )
+        topics = [*json.loads(board.get("topics") or "[]"), *(row["topic"] for row in board.topics(REPORT_TOPICS))]
+        spend = board.spend()
+        owner = board.get("owner")
+        facts = {
+            "owner": owner, "user": owner, "year": time.strftime("%Y", time.localtime(closed)),
+            "opened_at": float(board.get("created") or 0), "closed_at": closed, "signed_off": signed is not None,
+            "usd": spend["usd"], "gpu_hours": spend["gpu_hours"],
+        }  # fmt: skip
+        return {"title": title, "summary": summary, "text": self.report(), "topics": topics, "facts": facts}
+
     def set_budget(self, actor: Actor, data: dict[str, Any]) -> None:
         """Change the caps of the session's spend: 0 lifts one."""
         self.powers.check(actor, "reallocate")
@@ -1493,6 +1534,7 @@ class Hub:
         keeps its part of the board, and the servers stay for the others, which stop when idle.
         """
         self.board.set("status", "stopped")
+        self.board.set("closed", str(time.time()))
         self.crew.stop_all()
         self.desk.join(WAKE_TIMEOUT)  # their usage goes on the board before the board closes
         self.checker.stop(WAKE_TIMEOUT)

@@ -1,8 +1,9 @@
 # The Knowledge Base
 
 The swarm keeps what it reads: arXiv papers with their TeX, web pages such as forum threads and manuals, PDFs,
-DOIs and notes, each with a summary and its conclusions. Every agent and every user reads it, in every subforum:
-what one researcher found, the next does not look for again.
+DOIs and notes, each with a summary and its conclusions, and the final report of every subforum that closed. Every
+agent and every user reads it, in every subforum: what one researcher found, or one subforum learned, the next
+does not look for again.
 
 ## Where it is
 
@@ -15,7 +16,7 @@ knowledge_base/
   INDEX.md                  one line per document: its folder, year, kind, title and first line
   log.jsonl                 who added, summarized or removed what, when, from which subforum, and why
   documents/<id>/
-    meta.json               title, authors, abstract, year, source, address, who added it, its topics
+    meta.json               title, authors, abstract, year, source, address, the user who added it, its topics
     source/                 an arXiv paper's TeX: .tex, .bib, .bbl, .sty and .cls, and its figures
     paper.pdf | page.html   a PDF, or a web page, as fetched
     figures/                its images: those a PDF holds, PNG previews of a source's PDF figures, a page's images
@@ -30,14 +31,18 @@ Every image is kept, for people on the website and, one day, for a vision model 
 up to 20 images, each between 4 kB and 5 MB.
 
 A document's id says what it is: `arxiv-2401.01234`, `web-root-forum.cern.ch-t-...`, `pdf-...`, `doi-...`,
-`note-...` or `file-...`.
+`note-...`, `file-...`, or `report-<subforum>` for the [report of a subforum](#the-reports-of-the-subforums).
+
+Each document names the user who added it, such as `jang`: you, for what you add, and the owner of the subforum
+for what its agents or its Admin add, with the agent named beside, such as *jang (researcher-1 in charm-hunt)*.
 
 ## What goes in
 
 `knowledge_add`, `f9-swarm knowledge add` or the website's form takes:
 
 - **An arXiv paper**, by its id (`2401.01234`, `arXiv:hep-ph/0101001`) or link: its record and its TeX source,
-  or its PDF when it has no source. arXiv is asked once every 3 seconds at most, as its terms ask.
+  or its PDF when it has none, or one larger than 50 MB. arXiv is asked once every 3 seconds at most, as its terms
+  ask.
 - **A DOI**: its record, and the page or PDF it leads to when that is public. An arXiv DOI brings the paper.
 - **A web page**, such as a thread of root-forum.cern.ch: its readable text, without scripts, menus and forms,
   and the text of its `<main>` alone when it has one. What a forum shows without JavaScript stays, such as the posts
@@ -55,10 +60,31 @@ A document's id says what it is: `arxiv-2401.01234`, `web-root-forum.cern.ch-t-.
   With `--topics REVIEW.tex`, the TeX of a review that cites them, each paper is filed under the review's sections
   that cite it, those there already too (see [Topics](#topics)).
 
+With `--topics REVIEW.tex --replace-topics`, the review's sections replace the topics its papers have, such as the
+names of an earlier filing; a paper the review does not file keeps its own.
+
 An arXiv paper and its journal's page or DOI are one document: the arXiv one, which has the TeX, takes the place
 of the journal's, with its summary, and a journal's added after it gives back the arXiv paper.
 
 Only public addresses are fetched: never the daemon's own machine or the pcs of the group.
+
+## The reports of the subforums
+
+When a subforum closes, its final report goes in as document `report-<subforum>`, of kind *subforum report*:
+
+- its **summary**: the goal, then the report its Admin signed off, or else the conclusions the Admin accepted;
+- its **text**: the whole report, with the review comments and what it cost;
+- its **topics**: those of the subforum and the most used of its posts;
+- its **facts**: the owner, the user it counts for, when it opened and closed, whether its Admin signed it off, and
+  what it spent.
+
+A subforum that closes again files its report again, in place of the one before. The daemon filed the reports of
+the subforums closed before reports were kept, once, when it started: a report you remove stays out. Deleting a
+subforum moves its report to the trash with it.
+
+Later subforums find what earlier ones learned as they find any document, with `knowledge_search`. On the website, a
+report is a dark diamond in the graph, and its page lists the eight documents closest to it in meaning, however
+close, with how close each is.
 
 ## Finding
 
@@ -75,14 +101,18 @@ share.
 ## Topics
 
 A document is filed under up to eight topics: lowercase words joined by dashes, such as `anomaly-detection` or
-`h-to-bb`, at most 32 characters, cut after a whole word. A document keeps the topics it has and gets more from:
+`h-to-bb`, at most 64 characters, cut after a whole word. A document keeps the topics it has and gets more from:
 
-- **A researcher's summary**: one to three topics with each summary, reusing those of the base where one fits.
+- **A summary**, of the librarian or a researcher: three to five topics on what the document is about, such as its
+  method, its physics and its data, those of the base where one fits, else new ones. A summary with fewer than
+  three topics is refused.
 - **An import from a review**: `f9-swarm knowledge import papers.bib --topics review.tex` files each paper under
   the label of the item that cites it, such as `\item \textbf{Jet images}~\cite{...}`, or else under the closest
   heading around the citation (not Introduction, Conclusions and the like). The papers of the
   [HEPML Living Review](https://github.com/iml-wg/HEPML-LivingReview) came in this way, with its sections:
-  `graphs`, `anomaly-detection`, `lattice-gauge-theory` and about 80 more.
+  `graphs`, `anomaly-detection`, `lattice-gauge-theory` and about 80 more. Most papers fall under one or two of
+  them; the librarian's summaries add the rest.
+- **The subforums**: a report gets the topics of its subforum.
 - **You**: `f9-swarm knowledge add SOURCE --topics "a, b"`.
 
 Changing the topics of a document leaves its passages and their vectors as they are: nothing is embedded again.
@@ -114,8 +144,9 @@ with a few topics, reusing those of the base. It builds the base as it goes:
 It posts what it found as findings that cite the documents by their ids.
 
 The `librarian` specialist runs on the local models, at no cost: it takes the documents without a summary, the
-most cited first, reads their abstract, introduction, results and conclusions, and summarizes them under the topics
-the base uses. Its summaries are a first pass, which a researcher on Claude deepens for the papers that matter.
+most cited first, reads their abstract, introduction, results and conclusions, and summarizes them, each under three
+to five topics, those the base uses where one fits. Its summaries are a first pass, which a researcher on Claude
+deepens for the papers that matter.
 Open a subforum for it, such as *Summarize the anomaly-detection papers of the knowledge base that have no summary*.
 
 `knowledge_todo` tells both what the base lacks: the papers its documents cite most and it has not, by arXiv id,
@@ -125,14 +156,16 @@ with their titles, or by DOI, and its documents without a summary, the most cite
 
 The **Knowledge base** page of the front page shows every document as a graph: papers, web pages, PDFs, notes and
 topics, colored by kind, with lines of what cites what, what a summary names, what is close in meaning, and the
-topics, each kind shown or hidden with its box. Drag to move, wheel to zoom, double-click to fit. Titles show where
+topics, each kind shown or hidden with its box. The reports of the subforums are dark diamonds; the box *the
+documents closest to each subforum report* draws a line from each report to its eight closest documents and lights
+them, with their titles. Drag to move, wheel to zoom, double-click to fit. Titles show where
 they fit without covering each other, the topics and the most connected documents first, so the closer you zoom,
 the more you read; the tooltip names any node. A search by words or meaning lights up what matches; a click on a
 document opens its summary, abstract, connections, figures, pages and files, and a file's text. A form adds an
 arXiv paper, a DOI or a web page.
 
-Below, the list of the documents comes 50 at a time, the newest first; a click on the head of a column sorts by it,
-and again the other way. A topic, in the list, in a document or in the box of topics beside the page, shows its
+Below, the list of the documents comes 50 at a time, the newest first, with the user who added each; a click on
+the head of a column sorts by it, and again the other way. A topic, in the list, in a document or in the box of topics beside the page, shows its
 documents in the list and lights them in the graph, and so does a click on a topic in the graph.
 
 ## Commands
@@ -140,11 +173,11 @@ documents in the list and lights them in the graph, and so does a click on a top
 | Command | What it does |
 |---|---|
 | `f9-swarm knowledge search QUERY [-k N]` | the documents that match, by words and meaning, each with its best passage |
-| `f9-swarm knowledge list [--sort year\|added\|title\|kind] [--topic T]` | every document, the latest added first, or as sorted; of one topic alone |
+| `f9-swarm knowledge list [--sort year\|added\|title\|kind\|user] [--topic T]` | every document, with the user who added it, the latest added first, or as sorted; of one topic alone |
 | `f9-swarm knowledge show ID [--file F] [--offset N]` | a document: its summary, files and connections; or one file, page by page |
 | `f9-swarm knowledge add SOURCE [--topics "a, b"]` | adds an arXiv paper, a DOI, a web page or a PDF by its address, filed under topics if given |
 | `f9-swarm knowledge add --title T --note TEXT` | adds a note |
 | `f9-swarm knowledge add --file F [--title T]` | adds a file of yours |
 | `f9-swarm knowledge remove ID --reason R` | moves a document to the trash |
-| `f9-swarm knowledge import FILE [--again] [--topics REVIEW.tex]` | adds every paper of a BibTeX file or a list of sources; `--again` fetches those there already again; `--topics` files each under the sections of a review that cite it |
+| `f9-swarm knowledge import FILE [--again] [--topics REVIEW.tex [--replace-topics]]` | adds every paper of a BibTeX file or a list of sources; `--again` fetches those there already again; `--topics` files each under the sections of a review that cite it, `--replace-topics` under those alone |
 | `f9-swarm knowledge arxiv QUERY [--max N]` | searches arXiv, such as `abs:"charm Yukawa" AND cat:hep-ex` |

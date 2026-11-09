@@ -1,6 +1,7 @@
 import gzip
 import io
 import json
+import sqlite3
 import struct
 import tarfile
 
@@ -206,12 +207,24 @@ def test_a_web_page_keeps_its_images_but_the_small_and_the_inline(kb, web):
     assert kb.raw(found["id"], "figures/web-01.png")[0] == b"f" * 5000
 
 
-def test_a_source_of_one_gzipped_file_and_a_paper_with_a_pdf_alone(kb):
+def test_a_source_of_one_gzipped_file_and_a_paper_with_a_pdf_alone(kb, web):
     one = kb.add("2301.00002", "researcher-1")
     assert [entry["path"] for entry in one["files"]] == ["meta.json", "source/main.tex", "text.md"]
     pdf = kb.add("arxiv.org/abs/2402.00003", "researcher-1")  # a link without its scheme too
     assert [entry["path"] for entry in pdf["files"]] == ["meta.json", "paper.pdf", "text.md"]
     assert "The PDF text: jets and their energy." in (kb.documents_dir / "arxiv-2402.00003" / "text.md").read_text()
+    # A source arXiv does not have, or one too large to keep: the paper comes with its PDF.
+    web.pages[f"{API}?id_list=2403.00004"] = feed(("2403.00004v1", "Big figures", "A source of 60 MB."))
+    web.pages[knowledge_module.ARXIV_PDF.format(id="2403.00004")] = b"%PDF-1.4 the paper"
+    big = kb.add("2403.00004", "researcher-1")  # its source is not there: HTTP 404
+    assert [entry["path"] for entry in big["files"]] == ["meta.json", "paper.pdf", "text.md"]
+    assert web.asked[-2:] == [SOURCE.format(id="2403.00004"), knowledge_module.ARXIV_PDF.format(id="2403.00004")]
+    web.pages[f"{API}?id_list=2404.00005"] = feed(("2404.00005v1", "Gone", "Withdrawn."))
+    with pytest.raises(KnowledgeError, match=r"e-print/2404\.00005 answered HTTP 404"):  # nor its PDF: why it failed
+        kb.add("2404.00005", "researcher-1")
+    web.pages[knowledge_module.ARXIV_PDF.format(id="2404.00005")] = b"<html>Withdrawn</html>"  # a page, not a PDF
+    with pytest.raises(KnowledgeError, match="has neither a TeX source nor a PDF"):
+        kb.add("2404.00005", "researcher-1")
 
 
 def test_a_web_page_such_as_a_forum_thread_keeps_its_readable_text_and_comes_again(kb, web):
@@ -221,10 +234,12 @@ def test_a_web_page_such_as_a_forum_thread_keeps_its_readable_text_and_comes_aga
     text = (kb.documents_dir / found["id"] / "text.md").read_text()
     assert "Drawing a branch of a large TTree takes minutes." in text and "SetCacheSize" in text  # in <noscript>
     assert "var x" not in text and "Categories" not in text and "Powered by" not in text
-    kb.summarize(found["id"], "Use a cache.", "- SetCacheSize helps.", "researcher-1", topics=["root"])
+    kb.summarize(
+        found["id"], "Use a cache.", "- SetCacheSize helps.", "researcher-1", topics=["root", "ttree", "cache"]
+    )
     again = kb.add(url.removeprefix("https://"), "worker-3")  # an address without its scheme too
     assert again["id"] == found["id"] and again["added_by"] == "worker-2"  # fetched again, the same document
-    assert again["summary"].startswith("# Summary\n\nUse a cache.") and again["topics"] == ["root"]  # kept
+    assert again["summary"].startswith("# Summary\n\nUse a cache.") and again["topics"] == ["root", "ttree", "cache"]
     assert [json.loads(line)["action"] for line in (kb.folder / "log.jsonl").read_text().splitlines()] == [
         "add",
         "summarize",
@@ -310,17 +325,17 @@ def test_an_arxiv_paper_and_its_journal_are_one_document(kb, web):
         f"https://doi.org/{doi}", "application/json", json.dumps(record).encode()
     )
     journal = kb.add(f"doi:{doi}", "jang")["id"]
-    kb.summarize(journal, "Charm is measured.", "- It is.", "researcher-1", topics=["charm"])
+    kb.summarize(journal, "Charm is measured.", "- It is.", "researcher-1", topics=["charm", "lhc", "yukawa"])
     paper = kb.add("2401.00001v2", "researcher-1")  # the same paper, with its TeX: it takes the journal's place
     assert paper["id"] == "arxiv-2401.00001" and paper["summary"].startswith("# Summary\n\nCharm is measured.")
-    assert paper["topics"] == ["charm"] and paper["added_by"] == "jang"
+    assert paper["topics"] == ["charm", "lhc", "yukawa"] and paper["added_by"] == "jang"
     assert [row["id"] for row in kb.documents()["documents"]] == ["arxiv-2401.00001"]
     assert any(path.name.startswith(f"{journal}-") for path in kb.trash.iterdir())
-    again = kb.add(f"doi:{doi}", "jang", topics=["LHC"])  # the journal's again: the paper is here, with its TeX
+    again = kb.add(f"doi:{doi}", "jang", topics=["Top"])  # the journal's again: the paper is here, with its TeX
     assert again["id"] == "arxiv-2401.00001" and [row["id"] for row in kb.documents()["documents"]] == [
         "arxiv-2401.00001"
     ]
-    assert again["topics"] == ["charm", "lhc"]  # which takes its topics
+    assert again["topics"] == ["charm", "lhc", "yukawa", "top"]  # which takes its topics
 
 
 def test_notes_summaries_and_citations_connect_the_documents(kb):
@@ -329,7 +344,7 @@ def test_notes_summaries_and_citations_connect_the_documents(kb):
     note = kb.add("", "user", title="Charm plan", text=f"Start from [[{paper}]].")["id"]
     assert note.startswith("note-charm-plan-")
     kb.summarize(paper, "The charm coupling is measured.", "- 1.2 times the SM.", "researcher-1", "hunt",
-                 topics=["Charm Yukawa", "LHC", "charm yukawa"])  # fmt: skip
+                 topics=["Charm Yukawa", "LHC", "charm yukawa", "Higgs"])  # fmt: skip
     summary = (kb.documents_dir / paper / "summary.md").read_text()
     assert summary.startswith("# Summary\n\nThe charm coupling is measured.\n\n## Conclusions\n\n- 1.2 times the SM.")
     assert "_By researcher-1 in hunt, " in summary
@@ -342,7 +357,7 @@ def test_notes_summaries_and_citations_connect_the_documents(kb):
     assert {(link["id"], link["kind"]) for link in kb.get(paper)["links"]} == {(cited, "cites"), (note, "cited by")}
     rows = {row["id"]: row for row in kb.documents()["documents"]}
     assert rows[paper]["summarized"] and rows[paper]["line"] == "The charm coupling is measured."
-    assert rows[paper]["topics"] == ["charm-yukawa", "lhc"]
+    assert rows[paper]["topics"] == ["charm-yukawa", "lhc", "higgs"]
 
 
 def test_the_list_comes_a_page_at_a_time_sorted_and_of_one_topic(kb, web):
@@ -393,13 +408,24 @@ def test_a_document_is_filed_under_more_topics_and_its_passages_stay_embedded(kb
     lines = len((kb.folder / "log.jsonl").read_text().splitlines())
     assert kb.tag(paper, ["Graphs"], "jang") == ["graphs", "jet-images"]  # nothing new: nothing changes
     assert len((kb.folder / "log.jsonl").read_text().splitlines()) == lines
-    kb.summarize(paper, "Graphs for jets.", "- They work.", "researcher-1", topics=["GNN"])
-    assert kb.get(paper)["topics"] == ["graphs", "jet-images", "gnn"]  # a summary adds its topics to those there
+    with pytest.raises(KnowledgeError, match="at least 3 topics"):  # a summary files its document under three
+        kb.summarize(paper, "Graphs for jets.", "- They work.", "researcher-1", topics=["GNN", "gnn", "graphs"])
+    kb.summarize(paper, "Graphs for jets.", "- They work.", "researcher-1", topics=["GNN", "Graphs", "jet tagging"])
+    assert kb.get(paper)["topics"] == ["graphs", "jet-images", "gnn", "jet-tagging"]  # added to those there
     assert kb.add("2401.00001v2", "researcher-1", topics=["Tracking"])["topics"] == [
         "graphs",
         "jet-images",
         "gnn",
+        "jet-tagging",
         "tracking",
+    ]
+    chunks = _chunks_of(kb, paper)
+    kb.store_vectors([(chunk, vector(1.0, 0.0, 0.0)) for chunk, _ in kb.unembedded(1000)], "embedder")
+    assert kb.tag(paper, ["B tagging", "Tracking"], "jang", replace=True) == ["b-tagging", "tracking"]  # those alone
+    assert _chunks_of(kb, paper) == chunks and kb.unembedded(10) == [] and kb.sync() == 0
+    long = "Cosmology, Astro Particle, and Cosmic Ray physics: the largest of the review's sections"
+    assert kb.tag(paper, [long], "jang", replace=True) == [
+        "cosmology-astro-particle-and-cosmic-ray-physics-the-largest"
     ]
     with pytest.raises(KnowledgeError, match="no document"):
         kb.tag("arxiv-9999.99999", ["x"], "jang")
@@ -418,7 +444,7 @@ def test_the_todo_says_what_the_base_lacks_and_what_waits_for_a_summary(kb, web)
     found = kb.todo()
     assert [entry["ref"] for entry in found["wanted"]] == ["doi:10.1000/xyz.1"]
     assert [(entry["id"], entry["cited_by"]) for entry in found["unsummarized"]] == [(other, 1), (paper, 0)]
-    kb.summarize(other, "Bottom.", "- B.", "researcher-1")
+    kb.summarize(other, "Bottom.", "- B.", "researcher-1", topics=["b-quarks", "lhc", "hadrons"])
     assert [entry["id"] for entry in kb.todo()["unsummarized"]] == [paper]
     assert kb.todo(topic="charm")["wanted"] == [{"ref": "doi:10.1000/xyz.1", "cited_by": 1, "title": ""}]
     assert kb.todo(topic="bottom") == {"wanted": [], "unsummarized": [], "topic": "bottom"}  # of the topic alone
@@ -430,10 +456,16 @@ def test_the_todo_says_what_the_base_lacks_and_what_waits_for_a_summary(kb, web)
 def test_topics_are_short_lowercase_words_cut_after_a_whole_word():
     clean = knowledge_module.clean_topics
     assert clean(["Cosmology, Astro Particle, and Cosmic Ray physics", "H to bb", "#Graphs", "graphs", " ", 3]) == [
-        "cosmology-astro-particle", "h-to-bb", "graphs", "3",
+        "cosmology-astro-particle-and-cosmic-ray-physics", "h-to-bb", "graphs", "3",
     ]  # fmt: skip
-    assert clean(["Parton Distribution Functions (and related)"]) == ["parton-distribution-functions"]
-    assert clean(["Supercalifragilisticexpialidocious science"]) == ["supercalifragilisticexpialidocio"]
+    assert clean(["Parton Distribution Functions (and related)"]) == ["parton-distribution-functions-and-related"]
+    assert clean(
+        ["Machine learning for the theory of the strong interaction and of the lattice, in four dimensions"]
+    ) == [
+        "machine-learning-for-the-theory-of-the-strong-interaction"
+    ]  # cut after a whole word, and not after a little one such as "and"
+    word = "pneumonoultramicroscopicsilicovolcanoconiosis" * 2
+    assert clean([f"{word} science"]) == [word[:64]]
     assert clean([f"topic {index}" for index in range(12)]) == [f"topic-{index}" for index in range(8)]
     assert clean("not a list") == []
 
@@ -589,3 +621,89 @@ def test_the_requests_to_arxiv_are_spaced_out(kb, monkeypatch):
     monkeypatch.setattr(knowledge_module.time, "sleep", lambda seconds: slept.append(round(seconds, 3)))
     kb.add("2301.00002", "researcher-1")  # its record, then its source: the second waits
     assert slept == [0.0, 3.0]
+
+
+REPORT = {
+    "owner": "ana", "user": "ana", "year": "2026", "opened_at": 1.0, "closed_at": 2.0, "signed_off": True, "usd": 0.5,
+    "gpu_hours": 1.25,
+}  # fmt: skip
+
+
+def test_the_report_of_a_subforum_is_a_document_with_its_summary_and_the_documents_closest_to_it(kb, monkeypatch):
+    paper = kb.add("2401.00001v2", "researcher-1")["id"]
+    other = kb.add("2301.00002", "researcher-1")["id"]
+    pdf = kb.add("2402.00003", "researcher-1")["id"]
+    summary = "# Summary\n\nFind the charm coupling.\n\n## Conclusions\n\nIt is 1.2 times the SM.\n\n_By the swarm._\n"
+    found = kb.add_report("charm-hunt", "Find the charm coupling", summary, "Spent $0.5.", ["Charm"], REPORT)
+    report = found["id"]
+    assert (report, found["kind"], found["title"], found["owner"]) == ("report-charm-hunt", "report", "Find the charm coupling", "ana")  # fmt: skip
+    assert (found["user"], found["added_by"], found["added_in"]) == ("ana", "the swarm", "charm-hunt")
+    assert found["summary"] == summary and found["topics"] == ["charm"] and "Spent $0.5." in kb.read(report, "text.md")
+    assert json.loads((kb.documents_dir / report / "meta.json").read_text())["files"] == []  # its text and summary
+    [row] = [row for row in kb.documents()["documents"] if row["id"] == report]
+    assert row["summarized"] and row["user"] == "ana" and row["line"] == "Find the charm coupling."
+    assert report not in [entry["id"] for entry in kb.todo()["unsummarized"]]  # nothing for a librarian to do
+    # Filed again, when the subforum closes again: its summary is the new one, and its topics add up.
+    again = kb.add_report(
+        "charm-hunt", "Find the charm coupling", summary.replace("1.2", "1.3"), "Again.", ["LHC"], REPORT
+    )
+    assert (
+        "1.3 times" in again["summary"] and "1.2 times" not in again["summary"] and again["topics"] == ["charm", "lhc"]
+    )
+    assert kb.closest() == {} and not any(link["kind"] == "closest" for link in kb.links(report))  # no vectors yet
+    # Vectors: the report close to the charm paper, then to the bottom one, the jets far away.
+    rows = kb.unembedded(1000)
+    owners = {chunk: doc for doc in (paper, other, pdf, report) for chunk in _chunks_of(kb, doc)}
+    directions = {paper: (1.0, 0.0, 0.0), other: (0.8, 0.6, 0.0), pdf: (0.0, 0.0, 1.0), report: (0.95, 0.3, 0.1)}
+    kb.store_vectors([(chunk, vector(*directions[owners[chunk]])) for chunk, _ in rows], "embedder")
+    near = kb.closest()[report]
+    assert [doc for doc, _ in near] == [paper, other, pdf] and near[0][1] > near[1][1] > near[2][1]  # however far
+    graph = kb.graph()
+    edges = {(edge["source"], edge["target"], edge["kind"]): edge["weight"] for edge in graph["edges"]}
+    assert edges[(report, pdf, "closest")] == near[2][1]
+    assert {node["id"]: node.get("user") for node in graph["nodes"]}[report] == "ana"
+    assert {"id": paper, "title": "Charm at the LHC", "kind": "closest", "score": near[0][1]} in kb.links(report)
+    assert (report, "closest") in {(link["id"], link["kind"]) for link in kb.links(pdf)}  # seen from the document too
+    monkeypatch.setattr(knowledge_module, "CLOSEST", 2)
+    kb.version += 1
+    assert [doc for doc, _ in kb.closest()[report]] == [paper, other]  # CLOSEST at most
+    kb.remove(report, "A test.", "jang")
+    kb.remove(kb.add_report("charm-hunt", "Again", summary, "x", [], REPORT)["id"], "Again, within a second.", "jang")
+    assert len(list(kb.trash.glob(f"{report}-*"))) == 2  # each in a place of its own
+
+
+def test_the_user_who_added_a_document_is_kept_and_named_for_the_documents_from_before(kb, tmp_path, web):
+    owners = {"charm-hunt": "ana"}
+    kb.owner_of = owners.get
+    mine = kb.add("2401.00001v2", "jang")
+    theirs = kb.add("2301.00002", "researcher-1", "charm-hunt")
+    assert (mine["user"], theirs["user"]) == ("jang", "ana")  # an agent adds for the owner of its subforum
+    assert (knowledge_module.added_by(theirs), knowledge_module.added_by(mine)) == ("ana (researcher-1 in charm-hunt)", "jang")  # fmt: skip
+    assert knowledge_module.added_by({}) == "?"
+    assert [row["user"] for row in kb.documents("user")["documents"]] == ["ana", "jang"]
+    assert [row["user"] for row in kb.documents("user", "desc")["documents"]] == ["jang", "ana"]
+    # An index from before the users were kept: the column comes, and fill_users names them, their vectors kept.
+    for doc in (mine["id"], theirs["id"]):
+        path = kb.documents_dir / doc / "meta.json"
+        path.write_text(
+            json.dumps({key: value for key, value in json.loads(path.read_text()).items() if key != "user"})
+        )
+    kb.close()
+    old = tmp_path / "old.db"
+    db = sqlite3.connect(old)
+    db.executescript(knowledge_module.SCHEMA.replace(", user TEXT NOT NULL DEFAULT ''", ""))
+    db.close()
+    base = Knowledge(kb.folder, old, web)  # without the owners of the subforums yet
+    assert "user" in {row[1] for row in base._db.execute("PRAGMA table_info(documents)")}
+    assert base.sync() == 2
+    assert {row["id"]: row["user"] for row in base.documents()["documents"]} == {mine["id"]: "jang", theirs["id"]: ""}
+    base.store_vectors([(chunk, vector(1.0, 0.0)) for chunk, _ in base.unembedded(1000)], "embedder")
+    base.owner_of = owners.get
+    assert base.fill_users() == 1 and base.fill_users() == 0
+    assert json.loads((base.documents_dir / theirs["id"] / "meta.json").read_text())["user"] == "ana"
+    assert base.sync() == 0 and base.unembedded(10) == []  # nothing indexed or embedded again
+    assert {row["id"]: row["user"] for row in base.documents()["documents"]} == {
+        mine["id"]: "jang",
+        theirs["id"]: "ana",
+    }
+    base.close()
