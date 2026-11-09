@@ -58,6 +58,7 @@ NO_ANSWER = (
 )
 SYNC_SECONDS = 60.0  # how often it brings the branches of your subforums into your checkouts
 BUSY_WAIT = 5.0  # seconds a poll waits while processes run, so their ends are told soon
+RETRY_SECONDS = 5.0  # how long the runner waits for a daemon that does not answer before it polls again
 
 
 def claude_login(command: str) -> str | None:
@@ -208,7 +209,11 @@ class Runner:
             self.state.write_text(json.dumps({"pid": os.getpid(), "api": self.api, "started": time.time()}))
         try:
             while not self._stopping.is_set():
-                self.step()
+                try:
+                    self.step()
+                except (HubError, httpx.HTTPError) as e:  # such as a poll cut off by the daemon's restart
+                    logger.warning(f"The swarm's daemon does not answer, the runner tries again: {e}")
+                    self._stopping.wait(RETRY_SECONDS)
         finally:
             self.shutdown()
 
