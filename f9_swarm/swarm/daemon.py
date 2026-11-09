@@ -104,7 +104,13 @@ class Swarm:
         self._backed_up = 0.0
         # The knowledge base: its folder for everyone to read, its index on the daemon's disk, beside the board.
         folder = config.swarm.knowledge_dir
-        self.knowledge = Knowledge(Path(folder), self.directory / "knowledge.db") if folder else None
+        self.knowledge = (
+            Knowledge(Path(folder), self.directory / "knowledge.db", owner_of=self.owner_of) if folder else None
+        )
+
+    def owner_of(self, forum: str) -> str:
+        """Return the user who owns subforum `forum`, "" for one the board no longer has."""
+        return self.board.scope(forum).get("owner")
 
     # The subforums.
 
@@ -284,6 +290,11 @@ class Swarm:
                 hub.crew.executor.kill(key)
                 hub.crew.executor.forget(key)
         self.board.delete_forum(forum)
+        if self.knowledge is not None:  # its report goes with it, to the trash of the knowledge base
+            try:
+                self.knowledge.remove(f"report-{forum}", f"Its subforum {forum} was deleted.", user)
+            except KnowledgeError:
+                pass  # it had none there
         left: list[str] = []
         shutil.rmtree(self.forums / forum, onexc=lambda function, path, error: left.append(str(path)))
         self._front = None
@@ -414,11 +425,51 @@ class Swarm:
                     with self._lock:
                         del self.hubs[forum]
                     # Its tasks and its wake end on the runners meanwhile: the other subforums go on.
-                    threading.Thread(target=hub.shutdown, daemon=True, name=f"close-{forum}").start()
+                    threading.Thread(target=self.close, args=(forum, hub), daemon=True, name=f"close-{forum}").start()
                     continue
                 hub.tick()
             except Exception as e:  # noqa: BLE001  one subforum's failure must not stop the others
                 logger.warning(f"The round of {forum} failed: {type(e).__name__}: {e}")
+
+    def close(self, forum: str, hub: Hub) -> None:
+        """Close subforum `forum`, whose hub stopped: shut the hub down, and keep its final report in the knowledge
+        base.
+        """
+        hub.shutdown()
+        self.file_report(forum, hub)
+
+    def file_report(self, forum: str, hub: Hub) -> None:
+        """Keep the final report of closed subforum `forum` in the knowledge base, as document report-`forum`, where
+        later subforums find what it learned; again when it closes again.
+        """
+        if self.knowledge is None:
+            return
+        try:
+            self.knowledge.add_report(forum, **hub.knowledge_entry())
+        except (KnowledgeError, OSError, sqlite3.Error) as e:
+            logger.warning(f"The report of {forum} did not go to the knowledge base: {e}")
+            return
+        hub.board.set("report_filed", str(time.time()))
+        logger.info(f"The report of {forum} is in the knowledge base, as report-{forum}")
+
+    def keep_knowledge(self) -> None:
+        """Bring the knowledge base up to date at the start: index what changed in its folder while the daemon was
+        down, name the users who added the documents from before the users were kept, and file the reports of the
+        closed subforums that have none there yet, once: a report removed by hand stays out.
+        """
+        if self.knowledge is None:
+            return
+        self.knowledge.sync()
+        named = self.knowledge.fill_users()
+        if named:
+            logger.info(f"The knowledge base names the users who added {named} document(s)")
+        for forum in self.board.forums():
+            board = self.board.scope(forum)
+            if board.get("status") == "stopped" and not board.get("report_filed") and forum not in self.hubs:
+                try:
+                    self.file_report(forum, self.hub_of(forum))
+                except (NotFound, OSError, ValueError) as e:
+                    logger.warning(f"The report of {forum} did not go to the knowledge base: {e}")
 
     def embed_forever(self) -> None:
         """Have the runners embed the board's posts and tasks without a vector yet, the newest first, so that its
@@ -525,7 +576,8 @@ class Swarm:
                 )  # fmt: skip
             if len(parts) == 3 and parts[0] == "documents" and parts[2] == "topics":
                 allow("knowledge_add")
-                return {"topics": base.tag(parts[1], listed(data.get("topics")), who, forum)}
+                topics = listed(data.get("topics"))
+                return {"topics": base.tag(parts[1], topics, who, forum, replace=bool(data.get("replace")))}
             if len(parts) == 3 and parts[0] == "documents" and parts[2] == "remove":
                 allow("knowledge_remove")
                 return base.remove(parts[1], str(data.get("reason", "")), who, forum)
@@ -566,7 +618,7 @@ class Swarm:
         threading.Thread(target=self.serve_logins, daemon=True, name="logins").start()
         threading.Thread(target=self.embed_forever, daemon=True, name="embedder").start()
         if self.knowledge is not None:  # the folder may have changed while the daemon was down, by hand or not
-            threading.Thread(target=self.knowledge.sync, daemon=True, name="knowledge").start()
+            threading.Thread(target=self.keep_knowledge, daemon=True, name="knowledge").start()
         info = {"pid": os.getpid(), "port": server.server_address[1], "started": time.time()}
         (self.directory / "daemon.json").write_text(json.dumps(info))
         logger.info(

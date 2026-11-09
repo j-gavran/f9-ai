@@ -57,16 +57,19 @@ FUSION = 60  # the constant of reciprocal rank fusion
 READ_CHARS = 20_000  # of a file, per read
 SIMILAR = 0.6  # documents this close in meaning are connected in the graph
 NEIGHBOURS = 3  # at most, for each document
+CLOSEST = 8  # documents shown as the closest in meaning to the report of a subforum
 HEAD_CHARS = 2000  # of the head of a document: its title, authors, abstract and summary
 RECORDS = 100  # arXiv records asked for at once, ahead of a list of papers
 TOPICS = 8  # of a document, at most: a review files a paper under one to seven of its sections
-TOPIC_CHARS = 32  # of a topic, cut after a whole word
-# How the list of documents sorts, by each column: the newest first, then titles and kinds A to Z.
+MIN_TOPICS = 3  # that a summary files its document under, at least
+TOPIC_CHARS = 64  # of a topic, cut after a whole word
+# How the list of documents sorts, by each column: the newest first, then titles, kinds and users A to Z.
 SORTS = {
     "year": ("year = '', year {}, added DESC", "desc"),
     "added": ("added {}", "desc"),
     "title": ("title COLLATE NOCASE {}, added DESC", "asc"),
     "kind": ("kind {}, year DESC, added DESC", "asc"),
+    "user": ("user = '', user COLLATE NOCASE {}, added DESC", "asc"),
 }
 MAIN_CHARS = 500  # of text in a page's <main>, from which that alone is its text, without the menus around it
 # Words too common to find anything by: a search by words leaves them out, unless it has no others.
@@ -107,7 +110,7 @@ CREATE TABLE IF NOT EXISTS documents (
     year TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '',
     doi TEXT NOT NULL DEFAULT '', added REAL NOT NULL, added_by TEXT NOT NULL DEFAULT '',
     line TEXT NOT NULL DEFAULT '', summarized INTEGER NOT NULL DEFAULT 0, topics TEXT NOT NULL DEFAULT '[]',
-    head INTEGER, stamp TEXT NOT NULL DEFAULT ''
+    head INTEGER, stamp TEXT NOT NULL DEFAULT '', user TEXT NOT NULL DEFAULT ''
 );
 CREATE VIRTUAL TABLE IF NOT EXISTS chunks USING fts5(doc UNINDEXED, part UNINDEXED, section, text,
     tokenize='porter unicode61');
@@ -513,7 +516,9 @@ def _folder(path: Path) -> Path:
 class Knowledge:
     """The knowledge base in `folder`, with its index in `index`, the daemon's alone."""
 
-    def __init__(self, folder: Path, index: Path, fetcher: Fetch | None = None) -> None:
+    def __init__(
+        self, folder: Path, index: Path, fetcher: Fetch | None = None, owner_of: Callable[[str], str] | None = None
+    ) -> None:
         self.folder = _folder(folder)
         self.documents_dir = _folder(folder / "documents")
         self.trash = _folder(folder / ".trash")
@@ -523,12 +528,17 @@ class Knowledge:
         self._arxiv_next = 0.0
         self._graph: tuple[int, dict[str, Any]] | None = None
         self._records: dict[str, dict[str, Any]] = {}  # arXiv records asked for ahead, by id
+        self._closest: tuple[int, dict[str, list[tuple[str, float]]]] | None = None  # of the reports, by version
+        self.owner_of = owner_of  # the user who owns a subforum: what its agents add, they add for that user
         self.version = 0
         self._db = sqlite3.connect(index, check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
         index.chmod(0o600)
         with self._lock:
             self._db.executescript(SCHEMA)
+            columns = {row[1] for row in self._db.execute("PRAGMA table_info(documents)")}
+            if "user" not in columns:  # an index from before the users were kept: fill_users names them
+                self._db.execute("ALTER TABLE documents ADD COLUMN user TEXT NOT NULL DEFAULT ''")
         self.vectors = self._load_vectors()
 
     def _load_vectors(self) -> bool:
@@ -582,6 +592,20 @@ class Knowledge:
             )
         meta, files = found
         return self._store(meta, files, who, forum, topics or [])
+
+    def add_report(
+        self, forum: str, title: str, summary: str, text: str, topics: list[str], facts: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Keep the final report of subforum `forum` as document report-`forum`, anew each time it is filed: under
+        `title`, its `summary`, what the subforum learned, and its whole `text`, filed under `topics`, with the `facts`
+        of the subforum, such as its owner, the user it counts for. Later subforums find it as any document.
+        """
+        meta = {
+            **facts, "kind": "report", "id": f"report-{forum}", "title": title, "source": f"subforum {forum}",
+            "forum": forum, "summarized_by": "the swarm", "summarized_at": time.time(),
+        }  # fmt: skip
+        files = {"text.md": text.encode(), "summary.md": summary.encode()}
+        return self._store(meta, files, "the swarm", forum, topics)
 
     def _arxiv(self, paper: str, version: str) -> tuple[dict[str, Any], dict[str, bytes]]:
         """Return the meta and the files of arXiv paper `paper`: its TeX source, or its PDF when it has none."""
@@ -784,22 +808,25 @@ class Knowledge:
                 meta["title"] = title or Path(str(meta.get("source") or doc)).name
             _write(fresh / "text.md", readable[:TEXT_CHARS])
             kept = folder if (folder / "summary.md").is_file() else self.documents_dir / str(twin)
-            if old is not None and (kept / "summary.md").is_file():
+            if old is not None and (kept / "summary.md").is_file() and "summary.md" not in files:
                 shutil.copy2(kept / "summary.md", fresh / "summary.md")
             now = time.time()
             meta = {
                 **{
                     key: old[key]
-                    for key in ("added_at", "added_by", "added_in", "topics", "summarized_by", "summarized_at")
+                    for key in ("added_at", "added_by", "added_in", "user", "topics", "summarized_by", "summarized_at")
                     if old is not None and key in old
                 },
                 **meta,
-                "files": sorted(name for name in files if name != "text.md"),
+                "files": sorted(name for name in files if name not in ("text.md", "summary.md")),
                 "images": images,
             }
             meta.setdefault("added_at", now)
             meta.setdefault("added_by", who)
             meta.setdefault("added_in", forum)
+            user = self._user_of(meta)
+            if user:
+                meta["user"] = user
             meta["updated_at"] = now
             merged = clean_topics([*(meta.get("topics") or []), *topics])
             if merged:
@@ -812,7 +839,7 @@ class Knowledge:
             os.replace(fresh, folder)
             self._log("update" if old is not None and twin is None else "add", doc, who, forum)
             if twin is not None:  # its journal's document, which the arXiv paper with its TeX replaces
-                os.replace(self.documents_dir / twin, self.trash / f"{twin}-{time.strftime('%Y%m%d-%H%M%S')}")
+                os.replace(self.documents_dir / twin, self._trash_of(twin))
                 self._log("remove", twin, who, forum, f"The same paper as {doc}, which has its TeX.")
                 self._drop(twin)
             self._index(doc)
@@ -857,10 +884,15 @@ class Knowledge:
         self, doc: str, summary: str, conclusions: str, who: str, forum: str = "", topics: list[str] | None = None
     ) -> dict[str, Any]:
         """Keep the summary and the conclusions that `who` wrote of document `doc`, and file it under `topics` too,
-        besides those it has.
+        at least MIN_TOPICS, besides those it has.
         """
         if not summary.strip() or not conclusions.strip():
             raise KnowledgeError("Give both a summary and the conclusions.")
+        if len(clean_topics(topics or [])) < MIN_TOPICS:
+            raise KnowledgeError(
+                f"Give at least {MIN_TOPICS} topics, each a few words on what the document is about: those of "
+                "knowledge_topics where one fits, else new ones."
+            )
         with self._lock:
             folder = self._folder_of(doc)
             meta = self._meta(doc) or {}
@@ -877,14 +909,14 @@ class Knowledge:
             self._write_index()
             return self.get(doc)
 
-    def tag(self, doc: str, topics: list[str], who: str, forum: str = "") -> list[str]:
-        """File document `doc` under `topics` too, besides those it has, and return its topics. Its passages stay as
-        they are, and so do their vectors.
+    def tag(self, doc: str, topics: list[str], who: str, forum: str = "", replace: bool = False) -> list[str]:
+        """File document `doc` under `topics` too, besides those it has, or under those alone if `replace`, and return
+        its topics. Its passages stay as they are, and so do their vectors.
         """
         with self._lock:
             folder = self._folder_of(doc)
             meta = self._meta(doc) or {}
-            merged = clean_topics([*(meta.get("topics") or []), *topics])
+            merged = clean_topics([*([] if replace else meta.get("topics") or []), *topics])
             if merged != meta.get("topics", []):
                 meta["topics"] = merged
                 _write(folder / "meta.json", json.dumps(meta, indent=1, sort_keys=True))
@@ -901,12 +933,19 @@ class Knowledge:
             raise KnowledgeError("Say why the document goes.")
         with self._lock:
             folder = self._folder_of(doc)
-            gone = self.trash / f"{doc}-{time.strftime('%Y%m%d-%H%M%S')}"
+            gone = self._trash_of(doc)
             os.replace(folder, gone)
             self._log("remove", doc, who, forum, reason.strip())
             self._drop(doc)
             self._write_index()
             return f"{doc} went to {gone.relative_to(self.folder)}, where it can be taken back by hand."
+
+    def _trash_of(self, doc: str) -> Path:
+        """Return a new place in the trash for document `doc`, named by when it went: one of its own, should the same
+        document go twice within a second.
+        """
+        gone = self.trash / f"{doc}-{time.strftime('%Y%m%d-%H%M%S')}"
+        return self.trash / f"{gone.name}-{time.time_ns()}" if gone.exists() else gone
 
     def _folder_of(self, doc: str) -> Path:
         """Return the folder of document `doc`, which must be there."""
@@ -922,6 +961,40 @@ class Knowledge:
         except (OSError, ValueError):
             return None
         return found if isinstance(found, dict) else None
+
+    def _user_of(self, meta: dict[str, Any]) -> str:
+        """Return the user who added a document, by its meta: the one it names; else, of a document an agent or an
+        Admin added, the owner of their subforum; else whoever added it, a user; "" when nobody can tell.
+        """
+        if meta.get("user"):
+            return str(meta["user"])
+        forum = str(meta.get("added_in") or "")
+        if not forum:
+            return str(meta.get("added_by") or "")
+        return str(self.owner_of(forum) or "") if self.owner_of is not None else ""
+
+    def fill_users(self) -> int:
+        """Name the user who added each document that does not say, from before the users were kept, in its meta
+        and in the index, and return how many were named. Its passages stay as they are, and so do their vectors.
+        """
+        named = 0
+        with self._lock:
+            docs = [str(row[0]) for row in self._db.execute("SELECT id FROM documents WHERE user = ''")]
+        for doc in docs:
+            with self._lock:
+                meta = self._meta(doc)
+                user = self._user_of(meta) if meta is not None else ""
+                if meta is None or not user:
+                    continue
+                folder = self.documents_dir / doc
+                meta["user"] = user
+                _write(folder / "meta.json", json.dumps(meta, indent=1, sort_keys=True))
+                self._db.execute("UPDATE documents SET user = ?, stamp = ? WHERE id = ?", (user, _stamp(folder), doc))
+                named += 1
+        if named:
+            with self._lock:
+                self.version += 1
+        return named
 
     def _log(self, action: str, doc: str, who: str, forum: str, reason: str = "") -> None:
         """Add a line to the log of the knowledge base: who did what, when, from which subforum, and why."""
@@ -999,7 +1072,7 @@ class Knowledge:
             page = min(max(1, page), pages)
             limit, offset = (per, (page - 1) * per) if per > 0 else (-1, 0)
             rows = self._db.execute(
-                "SELECT id, kind, title, authors, year, url, doi, added, added_by, line, summarized, topics"  # noqa: S608  fixed texts
+                "SELECT id, kind, title, authors, year, url, doi, added, added_by, user, line, summarized, topics"  # noqa: S608  fixed texts
                 f" FROM documents {where} ORDER BY {SORTS[sort][0].format(order.upper())} LIMIT ? OFFSET ?",
                 [*args, limit, offset],
             ).fetchall()
@@ -1058,6 +1131,7 @@ class Knowledge:
             part for part in (title, authors, str(meta.get("abstract") or ""), _strip_heading(summary)) if part
         )[:HEAD_CHARS]
         tex = any(str(name).startswith("source/") for name in meta.get("files") or [])
+        user = self._user_of(meta)
         with self._lock:
             self._drop(doc, keep_document=True)
             db = self._db
@@ -1083,12 +1157,12 @@ class Knowledge:
                     db.execute("INSERT OR IGNORE INTO refs (doc, ref, kind) VALUES (?, ?, 'links')", (doc, ref))
                 db.execute(
                     "INSERT OR REPLACE INTO documents (id, kind, title, authors, year, source, url, doi, added, added_by,"
-                    " line, summarized, topics, head, stamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    " line, summarized, topics, head, stamp, user) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         doc, str(meta.get("kind") or ""), title, authors, str(meta.get("year") or ""),
                         str(meta.get("source") or ""), str(meta.get("url") or ""), str(meta.get("doi") or "").lower(),
                         float(meta.get("added_at") or time.time()), str(meta.get("added_by") or ""), line,
-                        int(bool(summary)), json.dumps(topics), head_id, _stamp(folder),
+                        int(bool(summary)), json.dumps(topics), head_id, _stamp(folder), user,
                     ),
                 )  # fmt: skip
                 db.execute("COMMIT")
@@ -1207,6 +1281,32 @@ class Knowledge:
                 self._db.execute(
                     "INSERT OR REPLACE INTO similar (a, b, score) VALUES (?, ?, ?)", (a, b, round(similarity, 3))
                 )
+
+    def closest(self) -> dict[str, list[tuple[str, float]]]:
+        """Return, for each report of a subforum that has its vector, the CLOSEST documents in meaning, the closest
+        first, each with how close it is: what the base knows near what a subforum learned, however close.
+        """
+        with self._lock:
+            if self._closest is not None and self._closest[0] == self.version:
+                return self._closest[1]
+            found: dict[str, list[tuple[str, float]]] = {}
+            reports = self._db.execute("SELECT id, head FROM documents WHERE kind = 'report'").fetchall()
+            for report in reports if self._has_vectors() else []:
+                head = self._db.execute("SELECT embedding FROM vec_heads WHERE rowid = ?", (report["head"],)).fetchone()
+                if head is None:
+                    continue  # not embedded yet
+                near = self._db.execute(
+                    "SELECT h.distance, c.doc FROM vec_heads h JOIN chunks c ON c.rowid = h.rowid "
+                    "WHERE h.embedding MATCH ? AND k = ?",
+                    (head[0], CLOSEST + 1),  # the report itself, the nearest, and its CLOSEST
+                ).fetchall()
+                found[str(report["id"])] = [
+                    (str(row["doc"]), round(1.0 - float(row["distance"]), 3))
+                    for row in near
+                    if row["doc"] != report["id"]
+                ]
+            self._closest = (self.version, found)
+            return found
 
     def keep_vectors_of(self, model: str) -> None:
         """Drop the vectors of another embedding model than `model`: every passage is embedded anew with it."""
@@ -1385,17 +1485,17 @@ class Knowledge:
                     keys[f"url:{address}"] = row["id"]
         return keys
 
-    def links(self, doc: str) -> list[dict[str, str]]:
+    def links(self, doc: str) -> list[dict[str, Any]]:
         """Return the documents that document `doc` connects to, each with how: what it cites and names, what cites
-        and names it (cited by, named by), and what is close to it in meaning (similar). From its own rows, not the
-        whole graph.
+        and names it (cited by, named by), what is close to it in meaning (similar), and, of a subforum's report, the
+        documents closest to it (closest), those two with how close. From its own rows, not the whole graph.
         """
         with self._lock:
             rows = self._db.execute("SELECT id, kind, title, doi, url, source FROM documents").fetchall()
             titles = {row["id"]: row["title"] for row in rows}
             keys = self._keys(rows)
             mine = [key for key, owner in keys.items() if owner == doc]
-            found: dict[tuple[str, str], None] = {}
+            found: dict[tuple[str, str], float | None] = {}
             for row in self._db.execute("SELECT ref, kind FROM refs WHERE doc = ?", (doc,)):
                 target = keys.get(row["ref"])
                 if target is not None and target != doc:
@@ -1406,14 +1506,26 @@ class Knowledge:
             ):
                 if row["doc"] != doc:
                     found[(row["doc"], {"cites": "cited by", "links": "named by"}[row["kind"]])] = None
-            for row in self._db.execute("SELECT a, b FROM similar WHERE a = ? OR b = ?", (doc, doc)):
-                found[(row["b"] if row["a"] == doc else row["a"], "similar")] = None
-        return [{"id": other, "title": titles.get(other, other), "kind": kind} for other, kind in found]
+            for row in self._db.execute("SELECT a, b, score FROM similar WHERE a = ? OR b = ?", (doc, doc)):
+                found[(row["b"] if row["a"] == doc else row["a"], "similar")] = float(row["score"])
+            for report, near in self.closest().items():
+                for other, score in near:
+                    if doc in (report, other):
+                        found[(other if report == doc else report, "closest")] = score
+        return [
+            {
+                "id": other,
+                "title": titles.get(other, other),
+                "kind": kind,
+                **({} if score is None else {"score": score}),
+            }
+            for (other, kind), score in found.items()
+        ]
 
     def graph(self) -> dict[str, Any]:
         """Return the documents as a graph: a node for each, and for each topic, and edges of what cites what
         (cites), what a summary names (links), what is close in meaning (similar, each document's NEIGHBOURS
-        closest), and of the topics (topic).
+        closest), the CLOSEST documents to each report of a subforum (closest), and of the topics (topic).
         """
         with self._lock:
             if self._graph is not None and self._graph[0] == self.version:
@@ -1431,6 +1543,9 @@ class Knowledge:
                     edges[(row["a"], row["b"], "similar")] = float(row["score"])
                     taken[row["a"]] = taken.get(row["a"], 0) + 1
                     taken[row["b"]] = taken.get(row["b"], 0) + 1
+            for report, near in self.closest().items():
+                for other, score in near:
+                    edges[(report, other, "closest")] = score
             nodes = []
             topics: dict[str, int] = {}
             for row in rows:
@@ -1441,7 +1556,7 @@ class Knowledge:
                 nodes.append(
                     {
                         "id": row["id"], "kind": row["kind"], "title": row["title"], "year": row["year"],
-                        "line": row["line"], "topics": tags,
+                        "line": row["line"], "topics": tags, "user": row["user"],
                     }
                 )  # fmt: skip
             nodes += [
@@ -1607,6 +1722,15 @@ def _first_sentence(text: str, chars: int = 240) -> str:
     end = re.search(r"(?<=[.!?])\s", flat)
     sentence = flat[: end.start()] if end else flat
     return sentence if len(sentence) <= chars else sentence[: chars - 1].rstrip() + "…"
+
+
+def added_by(document: dict[str, Any]) -> str:
+    """Return who added `document`: its user, with the agent that added it for them and where, if one did."""
+    user, agent, forum = document.get("user") or "", document.get("added_by") or "", document.get("added_in") or ""
+    where = f" in {forum}" if forum else ""
+    if user and agent and agent != user:
+        return f"{user} ({agent}{where})"
+    return f"{user or agent or '?'}{where}"
 
 
 def clean_topics(topics: Any) -> list[str]:

@@ -40,7 +40,7 @@ EVERYWHERE = "*"  # the meta rows of the whole board, such as its version, under
 DELETED_TABLES = ("meta", "actors", "posts", "messages", "votes", "tasks", "events", "inbox", "checks", "comments",
                   "closures")  # fmt: skip
 MAX_TOPICS = 5  # topics of a post or a subforum
-TOPIC_CHARS = 32
+TOPIC_CHARS = 64
 # A post that has topic `?`.
 HAS_TOPIC = "EXISTS (SELECT 1 FROM json_each(p.topics) t WHERE t.value = ?)"
 # The columns added since the first boards, which a board made before them gets when it opens: table, column, type.

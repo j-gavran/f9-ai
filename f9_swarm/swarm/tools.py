@@ -8,6 +8,7 @@ from typing import Any
 from f9_swarm.agents.tools import ToolError, Tools, ToolsConfig
 from f9_swarm.swarm.board import MEMBER_TYPES, VOTED_TYPES
 from f9_swarm.swarm.client import HubClient, HubError
+from f9_swarm.swarm.knowledge import added_by
 
 POST_TYPES = [kind for kind in MEMBER_TYPES if kind != "conclusion"]  # a conclusion is a task's report
 MESSAGES = 30  # the latest messages the messages tool shows
@@ -292,8 +293,9 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "knowledge_search": (
         "Search the swarm's knowledge base, by meaning and by words: the documents and web pages that the agents of "
         "every subforum and the users keep, such as arXiv papers with their TeX and summaries, PDFs, forum threads "
-        "and notes. Returns each document's id, title and the passage that matches best. Search it before you look "
-        "elsewhere, and read a document with knowledge_read.",
+        "and notes, and the final report of every closed subforum, report-<its name>, with what it learned. Returns "
+        "each document's id, title and the passage that matches best. Search it before you look elsewhere, and read "
+        "a document with knowledge_read.",
         {
             "query": {"type": "string", "description": "What you look for: words, or a question"},
             "k": {"type": "integer", "description": "How many documents, 8 by default"},
@@ -341,17 +343,23 @@ SKILL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         ["source"],
     ),
     "knowledge_summarize": (
-        "Keep the summary and the conclusions you wrote of a document of the knowledge base, with a few topics, "
-        "which it gets besides those it has: reuse the topics of the base where one fits, as knowledge_read shows "
-        "them. The summary says the question, the method, the data and the results with their numbers and "
-        "uncertainties; the conclusions are the claims, one per line. Name other documents as [[id]] to connect them.",
+        "Keep the summary and the conclusions you wrote of a document of the knowledge base, with three to five "
+        "topics, which it gets besides those it has: the topics of the base where one fits, as knowledge_topics "
+        "lists them, else new ones of a few words, such as the method, the physics and the data it is about. The "
+        "summary says the question, the method, the data and the results with their numbers and uncertainties; the "
+        "conclusions are the claims, one per line. Name other documents as [[id]] to connect them.",
         {
             "document": {"type": "string", "description": "The document's id"},
             "summary": {"type": "string", "description": "A paragraph or two, in Markdown"},
             "conclusions": {"type": "string", "description": "The claims, one per line, in Markdown"},
-            "topics": {"type": "array", "items": {"type": "string"}, "description": "One to three short topics"},
+            "topics": {
+                "type": "array",
+                "items": {"type": "string"},
+                "minItems": 3,
+                "description": "Three to five topics, such as anomaly-detection or charm-tagging",
+            },
         },
-        ["document", "summary", "conclusions"],
+        ["document", "summary", "conclusions", "topics"],
     ),
     "knowledge_topics": (
         "List the topics of the knowledge base, the most used first, with how many documents each has: file what you "
@@ -531,6 +539,7 @@ class SwarmTools(Tools):
             value = found.get(key)
             if value:
                 lines.append(f"{key}: {', '.join(value) if isinstance(value, list) else value}")
+        lines.append(f"added by: {added_by(found)}")
         lines.append(f"folder: {found['folder']}")
         if found.get("abstract"):
             lines.append(f"\nAbstract: {found['abstract']}")
@@ -545,7 +554,11 @@ class SwarmTools(Tools):
             )
         if found.get("links"):
             lines.append(
-                "Connects to: " + "; ".join(f"{link['id']} ({link['kind']}) {link['title']}" for link in found["links"])
+                "Connects to: "
+                + "; ".join(
+                    f"{link['id']} ({link['kind']}{f', {link["score"]:.2f}' if 'score' in link else ''}) {link['title']}"
+                    for link in found["links"]
+                )
             )
         return "\n".join(lines)
 
@@ -564,9 +577,7 @@ class SwarmTools(Tools):
         files = ", ".join(entry["path"] for entry in found.get("files", []))
         return f"Kept {found['id']}: {found.get('title', '')}, with {files}. Read it with knowledge_read, then summarize it."
 
-    def _knowledge_summarize(
-        self, document: str, summary: str, conclusions: str, topics: list[str] | None = None
-    ) -> str:
+    def _knowledge_summarize(self, document: str, summary: str, conclusions: str, topics: list[str]) -> str:
         data = {"summary": summary, "conclusions": conclusions, "topics": topics or []}
         found = self.client.post(f"/api/knowledge/documents/{document}/summary", data)
         return f"Kept the summary of {found['id']}, with topics {', '.join(found.get('topics') or []) or 'none'}."
