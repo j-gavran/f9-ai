@@ -510,20 +510,22 @@ def test_the_admin_lists_the_files_of_the_repository_to_see_what_the_goal_builds
     assert "files" in SPECS and "hold" in SPECS and "finding_checks" in SPECS
 
 
-def test_the_manual_is_short_and_plain_and_starts_the_admin_on_a_wide_course():
+def test_the_manual_is_plain_and_starts_the_admin_on_a_wide_course():
     manual = admin_module.MANUAL
-    assert len(manual) < 9000 and "\\\n" not in manual  # half of what it was, and its lines are joined
+    assert "\\\n" not in manual  # its lines are joined
     parts = [manual.index(f"\n{name}\n") for name in ("How you work", "Your first wake", "Later wakes", "Rules")]
     assert parts == sorted(parts)  # how a wake goes, the start, the items, the rules
     steps = manual[parts[1] : parts[2]]
     for number, opening in enumerate(
-        ("Check the ground.", "Set the check.", "Split the goal into areas.", "Hire the whole crew now, all that the",
+        ("Check the ground.", "Set the check.", "Design the swarm.", "Hire the whole crew now, all that the",
          "Start everything that can start now.", "Pin the rules:", "Save your notes and reply"), 1,
     ):  # fmt: skip
         assert f"\n{number}. {opening}" in steps
     assert "their number has no limit" in steps and "two to five" not in manual.lower()
     assert "up to the room to hire that the briefing shows" in steps and "waves" not in manual
     assert "specialists tailored to the goal rather than generic workers" in steps  # those that do the work
+    assert "what it is for, what it delivers and what it leaves to others" in steps  # as the architect's skill has it
+    assert "with one owner for each deliverable" in steps and "Saving replaces them" in manual
     assert "Put the planners on Claude or another model that costs money, when the quota has one" in steps
     assert "in no subforum, each small, each with a name" in steps
     assert "Use hold only when nothing at all can be planned before a result is accepted." in steps
@@ -545,5 +547,10 @@ def test_the_guide_sends_every_admin_to_the_one_manual(capsys):
     out = capsys.readouterr().out
     assert out.startswith(admin_module.MANUAL) and "\nAt the terminal\n" in out
     assert "add_task: `f9-swarm task`" in out and "open_subforum: `f9-swarm subforum`" in out
-    told = wake_module.instructions()
-    assert told.startswith(admin_module.MANUAL) and "Follow your manual above" in told and guide in told
+    config = load_config(Path(__file__).resolve().parents[1] / "config.yaml")  # its skills give the Admin one
+    told = wake_module.instructions(config)
+    assert told.startswith(admin_module.manual_of(config)) and "Follow your manual above" in told and guide in told
+    architect = config.skills["swarm-architect"]
+    assert architect.agents == ["admin"] and f"swarm-architect: {architect.description}\n\n" in told
+    assert architect.instructions in out  # the manual at the terminal has the Admin's skills too
+    assert "design the swarm with them before you hire its crew" in told

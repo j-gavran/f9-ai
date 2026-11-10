@@ -17,7 +17,7 @@ from f9_swarm.cern.gateway import CernModel, ready
 from f9_swarm.cli.daemon import start_runner
 from f9_swarm.config import Config
 from f9_swarm.swarm import forums, lifecycle
-from f9_swarm.swarm.admin import MANUAL
+from f9_swarm.swarm.admin import manual_of
 from f9_swarm.swarm.board import task_number, task_ref, teamwork_text
 from f9_swarm.swarm.branches import diff_of
 from f9_swarm.swarm.checks import checks_lines
@@ -341,9 +341,11 @@ def swarm_files(args: argparse.Namespace) -> dict[str, Path]:
     return files
 
 
-def manual() -> int:
-    """Print the Admin's manual, as every Admin of a subforum has it, and the commands that stand for its tools."""
-    _print(f"{MANUAL}\n\n{AT_THE_TERMINAL}")
+def manual(config: Config) -> int:
+    """Print the Admin's manual with its skills, as every Admin of a subforum has them, and the commands that stand
+    for its tools.
+    """
+    _print(f"{manual_of(config)}\n\n{AT_THE_TERMINAL}")
     return 0
 
 

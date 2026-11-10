@@ -952,6 +952,42 @@ class Crew:
                 found.append(name)
         return found
 
+    def free_leads(self, forums: dict[str, Any]) -> list[dict[str, Any]]:
+        """Return the active agents that may lead a subforum, such as planners, and lead none of `forums` that is not
+        closed, in the order of their hiring.
+        """
+        busy = {forum["lead"] for forum in forums.values() if forum["state"] != "closed"}
+        free = []
+        for agent in self.board.actors():
+            spec = self.reputation.spec(agent["name"])
+            if spec is None or "lead" not in spec.kinds or agent["name"] in busy:
+                continue
+            if agent["status"] == "active":
+                free.append(agent)
+        return free
+
+    def hand_over(self, name: str, forum: dict[str, Any], forums: dict[str, Any]) -> bool:
+        """Give subforum `name`, whose lead is retired or gone, to a free agent that may lead it, with the tasks its
+        lead had not started; or, when none is free, tell the Admin once to hire one. Return whether `forum` changed.
+        """
+        gone = forum["lead"]
+        free = self.free_leads(forums)
+        if not free:
+            if forum.get("leadless"):
+                return False
+            forum["leadless"] = True
+            subject = f"Subforum {name} has no lead: {gone} left it. Hire a planner, and it leads the subforum."
+            self.board.raise_item("admin", "subforum", subject, stakes=2, post=forum["post"])
+            return True
+        lead = free[0]
+        forum.update(lead=lead["name"], leadless=False)
+        for task in self.board.tasks():
+            if task["subforum"] == name and task["assignee"] == gone and task["status"] in ("open", "assigned"):
+                self.board.update_task(task["id"], assignee=lead["name"], status="open")
+        why = f"Leads subforum {name} in place of {gone}, who left it: {forum['goal']}"[:300]
+        self.board.log("subforum", "hub", lead["name"], why, post=forum["post"])
+        return True
+
     def open_subforums(self) -> list[str]:
         """Return the names of the subforums that are open."""
         return [name for name, forum in self.subforums().items() if forum["state"] == "open"]
@@ -964,7 +1000,8 @@ class Crew:
             return None
         detail = (
             f"{why}\nYour sub-goal: {forum['goal']}\nBreak it into tasks for your team with create_task: small, each "
-            "with one goal and a check that says when it is done, for the role worker. Create them as soon as you "
+            "with one goal and a check that says when it is done, for the role that fits it: a specialist of the "
+            "crew for work in its field, else worker. Create them as soon as you "
             "know them, before you read more: tasks you did not create are lost when your budget runs out."
         )
         return self.board.add_task(
@@ -982,6 +1019,11 @@ class Crew:
         for name, forum in forums.items():
             if forum["state"] == "closed":
                 continue
+            lead = self.board.actor(forum["lead"])
+            if lead is None or lead["status"] == "retired":  # a subforum keeps a lead, as long as the crew has one
+                changed = self.hand_over(name, forum, forums) or changed
+                if forum.get("leadless"):
+                    continue
             tasks = [task for task in self.board.tasks() if task["subforum"] == name]
             if forum["state"] == "rolling up":
                 rollups = sorted((task for task in tasks if task["kind"] == "rollup"), key=lambda task: task["id"])

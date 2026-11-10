@@ -451,7 +451,7 @@ their role. It must differ from the roles of the config.
 
 Skills are know-how for the agents: commands, checks and pitfalls of a kind of work. A skill goes into the
 instructions of every agent of the roles and specialists it names, and the Admin may give it to any agent it
-hires, with `hire --skill`.
+hires, with `hire --skill`. A skill that names `admin` goes into the Admin's instructions, after its manual.
 
 ```yaml
 # skills.yaml
@@ -469,7 +469,7 @@ Each key is the skill's name.
 |---|---|---|
 | `description` | required | what it is for, in a line: the Admin's listing shows it |
 | `instructions` | required | the know-how itself. Keep it short: it goes into the prompt of every agent that has it |
-| `agents` | `[]` | the roles of the config and the specialists whose agents have it, from the moment they are hired |
+| `agents` | `[]` | the roles of the config and the specialists whose agents have it, from the moment they are hired; `admin` for the Admin, whose skills follow its manual at every wake, such as the shipped `swarm-architect` |
 | `tools` | `[]` | the board tools it gives its agents besides the know-how: `arxiv_search`, `knowledge_add`, `knowledge_summarize`, `knowledge_tag`, `knowledge_remove`, `knowledge_topics`, `knowledge_list` and `knowledge_todo`, which keep the [knowledge base](../swarm/knowledge.md). The shipped `find-sources` skill gives the researcher specialist those that find and add, and the `curate-knowledge` skill gives the librarian those that summarize, file and tidy |
 
 

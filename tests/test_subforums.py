@@ -272,6 +272,27 @@ def test_the_admin_files_tasks_under_an_open_subforum(forum):
         forum.add_task(ADMIN, {"title": "Check the loader", "subforum": "data"})
 
 
+def test_a_subforum_whose_lead_left_goes_to_a_free_planner_or_the_admin_hires_one(forum):
+    finish_planning(forum)
+    forum.crew.plan_subforum("loss", "Plan more.")  # a plan for its lead, not started
+    planning = lead_tasks(forum)[-1]
+    forum.retire(ADMIN, "lead-1", "Not needed")
+    forum.crew.check_subforums()
+    [item] = [item for item in forum.board.inbox("admin") if item["kind"] == "subforum"]
+    assert item["subject"] == "Subforum loss has no lead: lead-1 left it. Hire a planner, and it leads the subforum."
+    forum.crew.check_subforums()
+    assert len([item for item in forum.board.inbox("admin") if item["kind"] == "subforum"]) == 1  # once
+    forum.crew.hire("admin", "lead", "claude")
+    forum.open_subforum(ADMIN, "data", "Check the input data")  # lead-2 leads another area: it is not free
+    forum.crew.check_subforums()
+    assert forum.crew.subforums()["loss"]["lead"] == "lead-1"
+    forum.crew.hire("admin", "lead", "claude")
+    forum.crew.check_subforums()
+    assert forum.crew.subforums()["loss"]["lead"] == "lead-3"
+    assert forum.board.get_task(planning["id"])["assignee"] == "lead-3"  # with the plan its lead had not started
+    assert "Leads subforum loss in place of lead-1, who left it" in forum.board.events()[0]["reason"]
+
+
 def test_a_subforum_whose_lead_plans_nothing_is_planned_again_then_comes_to_the_admin(forum):
     finish_planning(forum)  # it created no task
     forum.crew.check_subforums()

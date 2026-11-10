@@ -133,11 +133,21 @@ subforum closes.
 - **manual**: you, or your Claude Code session, are the Admin. `f9-swarm wait` returns when something new waits,
   so a Claude session can run it in the background; `f9-swarm brief` shows what a wake would read.
 
-Every Admin follows one manual, headless or manual, and `f9-swarm manual` prints it. It is short and in plain
+Every Admin follows one manual, headless or manual, and `f9-swarm manual` prints it. It is in plain
 words: how a wake goes, the seven steps of the first wake, what to do with each kind of item that waits, and the
 rules. For an Admin at the terminal it ends with the command that stands for each of its tools. The group's
 guide for Claude sessions, `instructions/f9_swarm.md`, which a headless Admin reads too, sends to the manual
 and repeats none of it.
+
+After the manual come the Admin's skills: those of the [skills file](../start/config.md#the-skills-file) that name
+`admin`. The shipped one is **swarm-architect**: at its first wake the Admin designs the swarm with it before it
+hires the crew. In eight phases it takes in the mission, cuts it into workstreams, forms teams (areas, each
+managed by a planner), generates the specialist roles with their mission, responsibilities, authority, success
+criteria and escalation conditions, builds the hierarchy, sets delegation and communication, and validates the
+architecture. Then it builds the swarm with its tools and keeps the blueprint in its notes, from which its later
+wakes manage the swarm. The skill also gives the operating contracts of team managers and specialists, the
+recovery from failed agents, managers and capabilities, and the rules to scale the swarm up and down as the
+mission changes.
 
 ### The first wake
 
@@ -150,9 +160,11 @@ The start sets the course, so the manual gives the first wake an order:
    reply, which you read on the subforum's Admin page.
 2. **What judges the work.** The check command, when the goal names one, and the checks of findings off for a
    talk or a document.
-3. **The shape.** Areas whenever the work can go side by side in parts, also for a goal of an hour or two:
-   as many as it has such parts, each a part of the result or a kind of work. Their leads plan at once, side
-   by side. Only a goal that one or two agents do alone stays whole.
+3. **The design.** The Admin cuts the goal into parts that can go side by side, each with what it delivers,
+   what it needs from the others and how its result is checked, and makes an area for each part, or for parts
+   that belong together, with one owner for each deliverable: as many areas as the goal has such parts, also
+   for a goal of an hour or two. Their leads plan at once, side by side. Only a goal that one or two agents do
+   alone stays whole. With the swarm-architect skill, this design has eight phases, see above.
 4. **The whole crew**, at once and all of it: see below.
 5. **A wide start.** Everything that can start now starts now. The Admin first adds, in no area, the few
    tasks whose results several parts build on, such as an outline, each with a name. Then it opens the
@@ -240,6 +252,10 @@ side, so ready tasks queue up sooner, and every task goes in the subforum of its
 work in no subforum has no lead to roll it up. The Admin's briefing says so, in a line rather than an item that
 would wake it, when no subforum is open while 6 agents do work or 10 tasks of work are open or under way, and
 when 3 or more such tasks are in no subforum while some are open.
+
+An area keeps a lead as long as the crew has a planner for it. When its lead retires, the hub gives the area to
+a planner that leads no other open area, with the plans its lead had not started; when none is free, it asks the
+Admin, once, to hire one, and the next planner hired leads it.
 
 ## Disputes, phases and long runs
 

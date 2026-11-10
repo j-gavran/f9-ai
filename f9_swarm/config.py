@@ -278,14 +278,17 @@ def load_specialists(path: Path, roles: dict[str, Role], models: dict[str, Model
 
 
 def load_skills(path: Path, roles: dict[str, Role], specialists: dict[str, Specialist]) -> dict[str, Skill]:
-    """Read and validate the skills file at `path`: know-how for the agents of the roles and specialists each names."""
+    """Read and validate the skills file at `path`: know-how for the agents of the roles and specialists each names,
+    and for the Admin, when it names admin.
+    """
     found = {}
     for name, entry in _mapping(yaml.safe_load(path.read_text()), str(path)).items():
         skill = _build(Skill, {**_mapping(entry, str(name)), "name": name}, str(name))
         for agent in skill.agents:
-            if agent not in roles and agent not in specialists:
+            if agent not in roles and agent not in specialists and agent != "admin":
                 raise ValueError(
-                    f"{skill.name}.agents names {agent}, which is neither a role of the config nor a specialist."
+                    f"{skill.name}.agents names {agent}, which is neither a role of the config, nor a specialist, "
+                    "nor admin."
                 )
         found[skill.name] = skill
     return found
