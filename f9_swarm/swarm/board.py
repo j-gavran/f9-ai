@@ -239,6 +239,20 @@ def task_ref(task_id: Any) -> str:
     return f"t{task_id}"
 
 
+def plural(noun: str) -> str:
+    """Return the plural of `noun`, such as a role: workers, deputies, researchers."""
+    if noun.endswith("y") and noun[-2:-1] not in ("a", "e", "i", "o", "u"):
+        return f"{noun[:-1]}ies"
+    if noun.endswith(("s", "x", "ch", "sh")):
+        return f"{noun}es"
+    return f"{noun}s"
+
+
+def counted(count: int, noun: str) -> str:
+    """Return `count` of `noun` in words: 1 deputy, 5 deputies."""
+    return f"{count} {noun if count == 1 else plural(noun)}"
+
+
 def task_number(value: Any) -> int | None:
     """Return the task that `value` names by its number, where only a task fits: 12, "12", "t12", "#12" or
     "task 12"; None for anything else, such as the name a planner gave a task.

@@ -72,11 +72,11 @@ def test_the_hub_checks_the_work_of_a_conclusion_before_its_review(team, monkeyp
     item = Direct(hub, ADMIN).get("/api/inbox", tier="admin", facts=1)[0]
     assert (item["post"], item["check"], item["ready"]) == (conclusion, "passes its check", True)
     text = briefing(hub.crew)
-    assert "stakes 2 conclusion (ready): " in text
-    assert f"  task t{task} (work) by worker-1 on m" in text
-    assert "  its work: swarm/" in text and "1 file changed" in text
-    assert "  READY: endorsed by a reviewer, and its work merges and passes" in text
-    assert "  #" in text and "endorse by reviewer-1 on small: Holds" in text
+    assert "] conclusion (ready), stakes 2: " in text
+    assert f"\nTask t{task} (work) by worker-1 on m\n" in text
+    assert "\nIts work: swarm/" in text and "1 file changed" in text
+    assert "\nREADY: endorsed by a reviewer, and its work merges and passes\n" in text
+    assert "\nReview #" in text and ", endorse by reviewer-1 on small: Holds\n" in text
     assert "the integration branch at" in text and "passes it, 1 warnings." in text
     _print_checks(hub.checks())
     out = capsys.readouterr().out

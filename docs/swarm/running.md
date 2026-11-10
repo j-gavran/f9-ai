@@ -162,12 +162,19 @@ The start sets the course, so the manual gives the first wake an order:
    decided.
 6. **The rules** every agent needs, in one pinned post of a few lines.
 
-Nothing of the briefing is cut. After the goal and the state come all the items that wait for the Admin's
-decision, most important first: for one on a result, its post, what the hub's check found, and every review with
-what its reviewer said, also the deputy's reason when it passes a result up. Then what changed: the scribe's
-briefing, the results the deputy accepted with its reasons, and the Admin's notes. Last the room to hire and the
-crew, in a line per role and model that names each agent with its task, or idle. A first wake gets all it may
-hire from: the roles, specialists, skills and models.
+Nothing of the briefing is cut. It has a heading per part, and holds the hub's facts, which the hub writes
+itself: the goal and the state; every item that waits for the Admin's decision, most important first, with the
+items about one post together: the post, its task, what the hub's check of its work found, and the verdict and
+title of each review; what the deputy accepted; the Admin's notes; and the room to hire and the crew, a line per
+role and model with its agents at work and idle under it. Every briefing also says that the Admin may make up a
+specialist, only when the work needs know-how that no agent of the crew has. A first wake gets all it may hire
+from: the roles, specialists, skills and models.
+
+What the agents wrote, the posts and reviews of the items, the deputy's reasons and the new posts, the scribe
+sums up before every wake, an urgent one too: its task holds the texts whole, and its summary stands for them in
+the briefing. A text it did not sum up, such as a review that came after, the briefing holds whole, and all of
+them when the swarm has no scribe, or the scribe does not finish in its `task_minutes`. Your own comments the
+Admin always reads as you wrote them.
 
 ### The crew
 

@@ -143,8 +143,10 @@ REPORTS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         ["body"],
     ),
     "brief": (
-        "Finish with the briefing: what needs the Admin's decision and what changed, most important first, "
-        "citing posts as #id. At most 15 lines; the Admin reads the posts it needs.",
+        "Finish with your summary for the Admin, which stands for the texts of the agents in your task: for each "
+        "item, what bears on its decision and what the Admin must decide; then the deputy's acceptances worth a "
+        "check, and why; then what else the Admin must know. Cite posts as #id. A few lines per item, and no more "
+        "than the texts need.",
         {"body": {"type": "string"}},
         ["body"],
     ),

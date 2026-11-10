@@ -248,7 +248,7 @@ def test_the_commands_run_a_whole_swarm(config_file, tmp_path, capsys, monkeypat
         out = capsys.readouterr().out
         assert "Find the NaN" in out and "admin    manual" in out
         assert cli.main(["brief", *config]) == 0
-        assert capsys.readouterr().out.startswith("Goal: Find the NaN\n")
+        assert capsys.readouterr().out.startswith("# Goal\nFind the NaN\n\n# State\n")
         assert cli.main(["close", "99", "--note", "Nothing to do", *config]) == 1  # no such item
         assert cli.main(["checks", *config]) == 0
         assert capsys.readouterr().out.startswith("Check: `true`\n")
