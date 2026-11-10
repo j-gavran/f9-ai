@@ -18,7 +18,8 @@ REPORTS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "work": (
         "Finish your task. outcome is done (with your conclusion: the claim in the title, the evidence and how "
         "you verified it in the body), failed (what you tried and why it did not work) or blocked (what you "
-        "need). The report goes on the board, where the Admin and the reviewers judge it.",
+        "need; when it is a tool you lack, name it in tools, and an agent that has it takes the task on). The "
+        "report goes on the board, where the Admin and the reviewers judge it.",
         {
             "outcome": {"type": "string", "enum": ["done", "failed", "blocked"]},
             "title": {"type": "string", "description": "The conclusion in one line, at most 100 characters"},
@@ -32,6 +33,11 @@ REPORTS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
                 "type": "array",
                 "items": {"type": "string"},
                 "description": "1 to 3 short topics, such as pytorch or data-loading, that help others find it",
+            },
+            "tools": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "With blocked: the tools your task needs and you lack, such as knowledge_add",
             },
         },
         ["outcome", "title", "body"],
@@ -169,6 +175,12 @@ STAFF: dict[str, dict[str, tuple[str, dict[str, Any], list[str]]]] = {
                 "priority": {"type": "integer"},
                 "after": {"type": "array", "items": {"type": "integer"}, "description": "Tasks it waits for"},
                 "subforum": {"type": "string", "description": "The subforum of its area, where it has one"},
+                "tools": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "The tools it needs that not every agent has, such as bash or knowledge_add: the hub "
+                    "gives it only to an agent that has them",
+                },
                 "closes": {
                     "type": "array",
                     "items": {"type": "string"},
@@ -189,6 +201,12 @@ STAFF: dict[str, dict[str, tuple[str, dict[str, Any], list[str]]]] = {
                 "detail": {"type": "string", "description": "What done means and how to check it"},
                 "role": {"type": "string"},
                 "after": {"type": "array", "items": {"type": "integer"}, "description": "Tasks it waits for"},
+                "tools": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "The tools it needs that not every agent has, such as bash or knowledge_add: the hub "
+                    "gives it only to an agent that has them",
+                },
                 "closes": {
                     "type": "array",
                     "items": {"type": "string"},
@@ -767,12 +785,18 @@ class SwarmTools(Tools):
         return "\n".join(lines) or "The leaderboard is empty."
 
     def _split_task(
-        self, title: str, detail: str, role: str = "", after: list[int] | None = None, closes: list[str] | None = None
+        self,
+        title: str,
+        detail: str,
+        role: str = "",
+        after: list[int] | None = None,
+        closes: list[str] | None = None,
+        tools: list[str] | None = None,
     ) -> str:
         data = {
             "title": title, "detail": detail, "role": role or self.task["role"], "priority": self.task["priority"],
             "parent": self.task["id"], "subforum": self.task.get("subforum", ""), "after": after or [],
-            "closes": closes or [],
+            "closes": closes or [], "tools": tools or [],
         }  # fmt: skip
         return f"Created task #{self.client.post('/api/tasks', data)['id']}."
 
@@ -785,11 +809,12 @@ class SwarmTools(Tools):
         after: list[int] | None = None,
         closes: list[str] | None = None,
         subforum: str | None = None,
+        tools: list[str] | None = None,
     ) -> str:
         forum = self.task.get("subforum", "") if subforum is None else subforum  # a lead's stay in its subforum
         data = {
             "title": title, "detail": detail, "role": role, "priority": priority, "parent": self.task["id"],
-            "subforum": forum, "after": after or [], "closes": closes or [],
+            "subforum": forum, "after": after or [], "closes": closes or [], "tools": tools or [],
         }  # fmt: skip
         return f"Created task #{self.client.post('/api/tasks', data)['id']}."
 

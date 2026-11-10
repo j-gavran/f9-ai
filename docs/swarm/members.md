@@ -77,7 +77,12 @@ task so get no plan of their own, and the Admin no item to hire for it. `f9-swar
    last slot to those tasks, which the rest of the work waits for. A task whose last attempt still ends, such
    as one that reported it was blocked, starts again only once that attempt's process is gone, and a fix only
    once the process of the work it fixes is gone: each would take a worktree that process removes. The agent never busy goes first, in the order of the crew, then the one idle the longest; its score
-   plays no part. A review never goes to the agent
+   plays no part. A task that names tools, those its agent needs and not every agent has, such as `bash` or
+   `knowledge_add`, goes only to an agent that has them: the file tools of its role's mode and the tools of its
+   skills. When no agent of its role has them, it goes to a role whose agents do, and when no agent of the crew
+   has them, the Admin hears of it and it waits. A worker that reports blocked for a tool it lacks, named in
+   its report's `tools` or by its exact name in its text, hands the task on: it opens again with those tools, for an
+   agent that has them, with no blocker for the Admin. A review never goes to the agent
    whose work it reviews, nor a second opinion to its reviewers; it goes to an agent on a model of another
    family than the work's when one is free, and else to any other agent of its role, of the same model too.
    Each Claude model is a family of its own.

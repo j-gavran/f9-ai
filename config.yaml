@@ -435,8 +435,9 @@ swarm:
 #   description   what its agents do, in a sentence or two: their profile, which the other agents read to know
 #                 whom to ask, tag or message (default: the first sentence of the prompt)
 #
-# A task goes to the agent of its role idle the longest whose model can take it now: a local model with a free
-# slot, or a Claude model. A review never goes to the agent whose work it reviews, and goes to a model of another
+# A task goes to the agent of its role idle the longest whose model can take it now, a local model with a free
+# slot or a Claude model, and that has the tools it needs: a task that names tools no agent of its role has goes to
+# a role whose agents have them. A review never goes to the agent whose work it reviews, and goes to a model of another
 # family than the work's when one of its role is free.
 roles:
   planner:
@@ -460,7 +461,8 @@ roles:
       A task is all its agent knows besides the board, so write it for a newcomer: name the files, functions or posts
       (as #id) it starts from, what done means, and the check that shows it, such as a test to run or a value to
       compare. Give each task to the role that fits it: a specialist of the crew for work in its field, else a worker.
-      Priority 1 is for the tasks that others wait for.
+      Name in tools what it needs that not every agent has, such as knowledge_add, as the crew in your digest shows:
+      the hub gives it only to an agent that has them. Priority 1 is for the tasks that others wait for.
 
       Plan only real work. Read the board first: never create a task that exists, waits or is under way, and never
       repeat a conclusion that is accepted. The hub holds back a task that reads like one of the subforum, and names

@@ -13,6 +13,7 @@ from typing import Any
 
 from f9_swarm.agents.agent import WRAP_UP
 from f9_swarm.agents.claude import EFFORTS, ClaudeModel
+from f9_swarm.agents.tools import MODE_TOOLS
 from f9_swarm.cern.gateway import CernModel, ready
 from f9_swarm.compute.hosts import LOCAL_EFFORTS, LocalModel
 from f9_swarm.config import Config, check_effort
@@ -25,7 +26,7 @@ from f9_swarm.swarm.executor import Executor, LocalExecutor, task_key, task_of_k
 from f9_swarm.swarm.lifecycle import GONE, discard, scratch_of
 from f9_swarm.swarm.powers import Actor, Forbidden
 from f9_swarm.swarm.reputation import Reputation
-from f9_swarm.swarm.roles import NAME, RESERVED, CrewAgent, CrewFile, CrewModel, Role, slots, spec_of
+from f9_swarm.swarm.roles import NAME, RESERVED, SKILL_TOOLS, CrewAgent, CrewFile, CrewModel, Role, slots, spec_of
 
 LOOP_WARN = 3  # the same tool call this many times in a row earns a warning
 LOOP_STOP = 5  # and this many ends the task
@@ -87,6 +88,8 @@ PLAN_EVERY = 3  # turns between those reminders
 LOOSE_SCAN = 300  # the latest posts in which a planner looks for findings no task takes up
 LOOSE_FINDINGS = 10  # of those, in its digest
 ANSWER_EVERY = 5  # turns between the reminders of the messages that wait for an agent's answer
+TASK_TOOLS = (*MODE_TOOLS["full"], *SKILL_TOOLS)  # the tools a task may need, which not every agent has
+MODE_WORDS = {"none": "no files", "read": "reads files", "write": "edits files", "full": "edits files, runs commands"}
 
 
 def message_line(message: dict[str, Any]) -> str:
@@ -501,12 +504,58 @@ class Crew:
 
     # Assignment.
 
+    def tools_of(self, name: str) -> set[str]:
+        """Return the tools of agent `name` that not every agent has: the file tools of its role's mode, and those its
+        skills give.
+        """
+        return {*MODE_TOOLS.get(self.spec_of(name).mode, []), *self.skill_tools(name)}
+
+    def lacks(self, name: str, tools: list[str]) -> list[str]:
+        """Return those of `tools` that agent `name` lacks."""
+        have = self.tools_of(name)
+        return [tool for tool in tools if tool not in have]
+
     def role_for(self, task: dict[str, Any]) -> str | None:
-        """Return the role that does `task`: the one it names, else the role that takes the hub's tasks of its kind."""
+        """Return the role that does `task`: the one it names, else the role that takes the hub's tasks of its kind;
+        for a task that needs tools that no agent of that role has, a role whose agents have them and take its kind.
+        """
         role = str(task["role"])
-        if role and (role in self.config.roles or role in self.config.specialists or role in self.made_roles()):
+        if not (role and (role in self.config.roles or role in self.config.specialists or role in self.made_roles())):
+            found = self.role_of_kind(task["kind"])
+            if found is None:
+                return None
+            role = found
+        tools = task.get("tools") or []
+        if not tools:
             return role
-        return self.role_of_kind(task["kind"])
+        able = []
+        for actor in self.agents():
+            base = self.base(str(actor["role"]))
+            if actor["status"] == "active" and base is not None and task["kind"] in base.kinds:
+                if not self.lacks(str(actor["name"]), tools):
+                    able.append(str(actor["role"]))
+        return role if role in able or not able else able[0]
+
+    def need_tools(self, task: dict[str, Any]) -> None:
+        """Tell the Admin, once, when no agent of the crew has the tools that `task` needs: it waits for one."""
+        tools = task.get("tools") or []
+        if not tools:
+            return
+        for actor in self.agents():
+            if actor["status"] != "retired" and not self.lacks(str(actor["name"]), tools):
+                return
+        if any(
+            item["kind"] == "tools" and item["subject"].startswith(f"Task #{task['id']} ")
+            for item in self.board.inbox("admin")
+        ):
+            return
+        skills = [skill.name for skill in self.config.skills.values() if set(tools) & set(skill.tools)]
+        hint = f", such as one with the skill {' or '.join(skills)}" if skills else ""
+        subject = (
+            f"Task #{task['id']} needs {', '.join(tools)}, which no agent of the crew has: hire an agent that has "
+            f"them{hint}. It waits for one: {task['title']}"
+        )
+        self.board.raise_item("admin", "tools", subject[: self.settings.title_chars * 2], stakes=2)
 
     def capacity(self, model: LocalModel) -> int:
         """Return how many requests the servers of `model` can take at once, from the last probe; not on the pcs the
@@ -632,10 +681,17 @@ class Crew:
         return found
 
     def pick(
-        self, role: str, family: str | None, busy: set[str], kind: str, unpaid: bool = False
+        self,
+        role: str,
+        family: str | None,
+        busy: set[str],
+        kind: str,
+        unpaid: bool = False,
+        tools: list[str] | None = None,
     ) -> tuple[str, str] | None:
         """Return the agent of `role` idle the longest whose model can take a task of `kind` now, and that model;
-        none of `busy`, such as the agent whose work a review is about, and if `unpaid`, none on a Claude model.
+        none of `busy`, such as the agent whose work a review is about, none that lacks one of `tools`, and if
+        `unpaid`, none on a Claude model.
 
         Every agent of the crew works, whatever its model: a local one needs a free slot, a Claude one none. A
         task about the work of a model of `family`, such as a review, goes to an agent of another family when one
@@ -650,6 +706,8 @@ class Crew:
         free = []
         for actor in sorted(self.idle(role), key=rank):
             if unpaid and self.costs(actor["model"]):
+                continue
+            if tools and self.lacks(str(actor["name"]), tools):
                 continue
             if actor["name"] not in busy and self.free(actor["model"], kind):
                 free.append(actor)
@@ -1522,11 +1580,12 @@ class Crew:
                     if current is not None and current["kind"] == "discuss" and current["status"] == "working":
                         self.cancel(current["id"], "hub", f"Round #{current['id']} ends: task #{task['id']} waits.")
             else:
-                choice = self.pick(role, family, busy | self.excluded(task), task["kind"])
+                tools = task.get("tools") or []
+                choice = self.pick(role, family, busy | self.excluded(task), task["kind"], tools=tools)
                 for like in self.fallbacks(role) if choice is None and self.waited(task) else []:
                     # A specialist on a Claude model takes no routine work: it costs money.
                     unpaid = role in self.config.roles
-                    choice = self.pick(like, family, busy | self.excluded(task), task["kind"], unpaid)
+                    choice = self.pick(like, family, busy | self.excluded(task), task["kind"], unpaid, tools)
                     if choice is not None:
                         minutes = (time.time() - task["updated"]) / 60
                         why = f"Task #{task['id']} waited {minutes:.0f} minutes for a {role}: {choice[0]}, a {like}, takes it."
@@ -2143,6 +2202,9 @@ class Crew:
             last = stopped and task["attempts"] >= self.settings.max_runs
             if last:
                 outcome = "failed"
+            lacking = []  # the tools it lacks for its task, which an agent that has them takes on
+            if outcome == "blocked" and not stopped:
+                lacking = self.lacking_tools(actor.name, data.get("tools"), f"{title} {body}")
             if outcome in ("done", "failed"):
                 self.reputation.apply(
                     "done" if outcome == "done" else "fail", "hub", actor.name, f"Task #{task['id']} {outcome}: {title}"
@@ -2154,6 +2216,9 @@ class Crew:
             elif stopped:
                 kind = "finding"
                 title = f"Unfinished, its next run goes on: {title}"[: self.settings.title_chars]
+            elif lacking:
+                kind = "finding"  # no blocker: no help to ask, nothing for the Admin
+                title = f"Needs {', '.join(lacking)}: {title}"[: self.settings.title_chars]
             post_id = post(
                 actor,
                 {
@@ -2167,6 +2232,12 @@ class Crew:
                 },
             )
             status = {"done": "review", "failed": "failed", "blocked": "open"}[outcome]
+            if lacking:
+                tools = sorted({*task["tools"], *lacking})
+                self.board.update_task(task["id"], tools=tools)
+                why = f"Task #{task['id']} needs {', '.join(lacking)}, which {actor.name} lacks: an agent that has them takes it."
+                self.board.log("handoff", "hub", actor.name, why)
+                self.need_tools({**task, "tools": tools})
             if outcome == "done" and not hold(self.board, self.directory, task, post_id):
                 self.forward(task, post_id)  # else the hub's first check of its work sends it on
         elif task["kind"] == "opinion":
@@ -2284,6 +2355,16 @@ class Crew:
             self.board.update_task(task["id"], status=status, result=post_id)
         self.board.set_task(actor.name, None)
         return {"post": post_id, "status": status}
+
+    def lacking_tools(self, name: str, given: Any, text: str) -> list[str]:
+        """Return the tools that agent `name` lacks of those its blocked report names: in `given`, its tools field,
+        and in `text`, its title and body, by their exact names.
+        """
+        named = [str(tool) for tool in given or [] if str(tool) in TASK_TOOLS]
+        for tool in SKILL_TOOLS:
+            if re.search(rf"\b{tool}\b", text) and tool not in named:
+                named.append(tool)
+        return self.lacks(name, named)
 
     def escalate(self, kind: str, subject: str, stakes: int, post: int) -> None:
         """Raise a disputed conclusion for a second opinion: of another agent of a reviewing role than its author
@@ -2471,14 +2552,19 @@ class Crew:
             )
         by_role: dict[str, list[str]] = {}  # who is who, by role, the agent's own included
         abouts: dict[str, str] = {}
+        kits: dict[str, list[str]] = {}  # what the agents of a role may do: their files, and their skills' tools
         for agent in self.agents():
             by_role.setdefault(str(agent["role"]), []).append(str(agent["name"]))
             abouts.setdefault(str(agent["role"]), self.about(agent))
+            kit = kits.setdefault(str(agent["role"]), [MODE_WORDS.get(self.spec_of(str(agent["name"])).mode, "")])
+            for tool in self.skill_tools(str(agent["name"])):
+                if tool not in kit:
+                    kit.append(tool)
         if by_role:
             crew = []
             for role, names in by_role.items():
                 said = abouts[role] if len(abouts[role]) <= ABOUT_CHARS else abouts[role][: ABOUT_CHARS - 3] + "..."
-                crew.append(f"- {role} ({', '.join(names)}): {said}")
+                crew.append(f"- {role} ({', '.join(names)}; {', '.join(kits[role])}): {said}")
             sections.append(
                 "The crew, by role; read a profile with the profiles tool, and tag an agent with @name or message "
                 "it when it should know or can help:\n" + "\n".join(crew)

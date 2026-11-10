@@ -11,6 +11,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import signal
 import sys
@@ -54,12 +55,12 @@ from f9_swarm.swarm.branches import (
 )
 from f9_swarm.swarm.checks import Checker, before_of, check_text, command_of, current_base, facts, work_of
 from f9_swarm.swarm.closures import labels_of, register, status, table
-from f9_swarm.swarm.crew import PLANNING_KINDS, Crew, efforts_of
+from f9_swarm.swarm.crew import PLANNING_KINDS, TASK_TOOLS, Crew, efforts_of
 from f9_swarm.swarm.executor import Executor
 from f9_swarm.swarm.lifecycle import discard, files_of
 from f9_swarm.swarm.powers import Actor, Forbidden, PowersConfig
 from f9_swarm.swarm.reputation import Reputation
-from f9_swarm.swarm.roles import NAME, CrewFile, slots, spec_of
+from f9_swarm.swarm.roles import NAME, SKILL_TOOLS, CrewFile, slots, spec_of
 from f9_swarm.web import page
 
 LOGO = Path(__file__).resolve().parents[2] / "docs" / "images" / "f9swarm_emblem.png"
@@ -661,6 +662,14 @@ class Hub:
             role = str(parent["role"])  # the role of the work it fixes
         base = self.crew.base(role) if role else None
         planning = "dispatch" if base is not None and "dispatch" in base.kinds else "work"
+        tools = [str(tool) for tool in data.get("tools") or []]
+        unknown = [tool for tool in tools if tool not in TASK_TOOLS]
+        if unknown:
+            raise BoardError(f"{', '.join(unknown)}: no tool a task may need; name tools of {', '.join(TASK_TOOLS)}.")
+        text = f"{data.get('title', '')} {data.get('detail', '')}"
+        for tool in SKILL_TOOLS:  # a task that names a tool by its exact name needs it
+            if re.search(rf"\b{tool}\b", text) and tool not in tools:
+                tools.append(tool)
         vector = None
         if parent is not None and parent["kind"] in PLANNING_KINDS:
             vector = self.hold_duplicate(parent, str(data.get("title", "")), str(data.get("detail", "")))
@@ -677,7 +686,9 @@ class Hub:
             subforum=forum,
             after=_ids(data.get("after"), "after"),
             closes=closes,
+            tools=tools,
         )
+        self.crew.need_tools(self.board.get_task(task_id) or {})
         model = embedding_model(self.config.models)
         if vector is not None and model is not None:
             self.board.store_vectors("task", [(task_id, self.board.forum, vector)], model.name)

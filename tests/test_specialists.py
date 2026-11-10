@@ -238,8 +238,8 @@ def test_every_agent_has_a_profile_the_others_read(config_file, tmp_path, monkey
     assert tools.call("profiles", '{"agent": "nobody"}') == "No agent nobody in the crew."
     digest = hub.crew.digest(agent, task)
     assert "The crew, by role; read a profile with the profiles tool, and tag an agent with @name" in digest
-    assert "- numerics (numerics-1): Knows floating point: traces where a loss turns NaN." in digest
-    assert "- reviewer (reviewer-1): You review conclusions." in digest
+    assert "- numerics (numerics-1; reads files): Knows floating point: traces where a loss turns NaN." in digest
+    assert "- reviewer (reviewer-1; reads files): You review conclusions." in digest
     assert (
         "- worker (work, read tools, member): Does the work, with the evidence." in hub.crew.describe()
     )  # for the Admin

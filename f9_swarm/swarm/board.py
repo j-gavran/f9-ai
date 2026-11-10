@@ -48,7 +48,11 @@ TOPIC_CHARS = 64
 # A post that has topic `?`.
 HAS_TOPIC = "EXISTS (SELECT 1 FROM json_each(p.topics) t WHERE t.value = ?)"
 # The columns added since the first boards, which a board made before them gets when it opens: table, column, type.
-ADDED = (("tasks", "failures", "INTEGER NOT NULL DEFAULT 0"), ("users", "blocked", "TEXT NOT NULL DEFAULT ''"))
+ADDED = (
+    ("tasks", "failures", "INTEGER NOT NULL DEFAULT 0"),
+    ("users", "blocked", "TEXT NOT NULL DEFAULT ''"),
+    ("tasks", "tools", "TEXT NOT NULL DEFAULT '[]'"),
+)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -92,7 +96,8 @@ CREATE TABLE IF NOT EXISTS tasks (
     model TEXT NOT NULL DEFAULT '', started REAL, heartbeat REAL, turns INTEGER NOT NULL DEFAULT 0,
     tokens INTEGER NOT NULL DEFAULT 0, usd REAL NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0,
     calls TEXT NOT NULL DEFAULT '[]', warned INTEGER NOT NULL DEFAULT 0, after TEXT NOT NULL DEFAULT '[]',
-    closes TEXT NOT NULL DEFAULT '[]', failures INTEGER NOT NULL DEFAULT 0, UNIQUE (forum, id)
+    closes TEXT NOT NULL DEFAULT '[]', failures INTEGER NOT NULL DEFAULT 0, tools TEXT NOT NULL DEFAULT '[]',
+    UNIQUE (forum, id)
 );
 CREATE INDEX IF NOT EXISTS tasks_forum ON tasks(forum, status);
 CREATE TABLE IF NOT EXISTS events (
@@ -173,7 +178,19 @@ def _row(row: sqlite3.Row | None) -> dict[str, Any] | None:
     if row is None:
         return None
     data = dict(row)
-    for key in ("refs", "disputes", "calls", "after", "skills", "heads", "conflicts", "files", "closes", "topics"):
+    for key in (
+        "refs",
+        "disputes",
+        "calls",
+        "after",
+        "skills",
+        "heads",
+        "conflicts",
+        "files",
+        "closes",
+        "topics",
+        "tools",
+    ):
         if isinstance(data.get(key), str):  # JSON lists; `calls` is also the count of calls in the meters
             data[key] = json.loads(data[key])
     return data
@@ -1188,10 +1205,11 @@ class Board:
         post: int | None = None,
         after: list[int] | None = None,
         closes: list[str] | None = None,
+        tools: list[str] | None = None,
     ) -> int:
         """Add a task and return its id in this subforum, which numbers its tasks from 1. A review or summary task is
         about `post`; a task waits for the tasks of `after` to be over, and starts with their results; `closes` are the
-        labels of the review comments it closes.
+        labels of the review comments it closes; `tools` those that its agent needs and not every agent has.
         """
         title = " ".join(title.split())
         if not title:
@@ -1209,10 +1227,12 @@ class Board:
             )
             db.execute(
                 "INSERT INTO tasks (id, forum, title, detail, role, priority, status, assignee, created_by, parent, subforum,"
-                " created, updated, kind, post, after, closes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " created, updated, kind, post, after, closes, tools)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     task_id, self.forum, title, detail, role, priority, status, assignee, created_by, parent, subforum,
                     now, now, kind, post, json.dumps(sorted(set(after or []))), json.dumps(closes or []),
+                    json.dumps(sorted(set(tools or []))),
                 ),
             )  # fmt: skip
         return task_id
@@ -1236,10 +1256,11 @@ class Board:
         """Change fields of task `task_id`, such as its status, assignee or progress."""
         allowed = {
             "status", "assignee", "run", "result", "model", "started", "heartbeat", "turns", "tokens", "usd",
-            "attempts", "failures", "calls", "warned",
+            "attempts", "failures", "calls", "warned", "tools",
         }  # fmt: skip
-        if "calls" in fields:
-            fields["calls"] = json.dumps(fields["calls"])
+        for name in ("calls", "tools"):
+            if name in fields:
+                fields[name] = json.dumps(fields[name])
         if not fields or set(fields) - allowed:
             raise BoardError(f"Only {', '.join(sorted(allowed))} of a task can change.")
         if "status" in fields and fields["status"] not in TASK_STATES:

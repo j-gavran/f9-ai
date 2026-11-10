@@ -202,6 +202,11 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
                 "description": "Tasks whose results it builds on: it starts when they are over, with their results",
             },
             "subforum": {"type": "string", "description": "The subforum it belongs to, whose lead rolls it up"},
+            "tools": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "The tools it needs that not every agent has, such as bash or knowledge_add",
+            },
             "closes": {
                 "type": "array",
                 "items": {"type": "string"},
@@ -500,10 +505,11 @@ class AdminTools:
         subforum: str = "",
         closes: list[str] | None = None,
         fixes: int | None = None,
+        tools: list[str] | None = None,
     ) -> str:
         data = {
             "title": title, "detail": detail, "role": role, "to": agent, "priority": priority, "after": after or [],
-            "subforum": subforum, "closes": closes or [], "fixes": fixes,
+            "subforum": subforum, "closes": closes or [], "fixes": fixes, "tools": tools or [],
         }  # fmt: skip
         return f"Added task #{self.client.post('/api/tasks', data)['id']}."
 
