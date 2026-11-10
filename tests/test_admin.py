@@ -99,6 +99,7 @@ def test_a_long_goal_crowds_nothing_out_of_the_briefing_and_a_first_wake_reads_a
     assert len(text) > BRIEFING_CHARS and text.startswith(f"Goal: {goal}\nStatus: running")  # in full
     assert "Waiting for your decision: 1 item(s)" in text and "blocker: worker-1: No data" in text
     assert "[the briefing is cut]" not in text and "Roles you may hire" not in text  # it has a crew
+    assert "\nRoom to hire: " in text  # what the quota still has: the Admin hires all of it
     top = f"The crew works on {tmp_path}: at its top "  # at the first wake: is what the goal builds on there?
     assert top in text and "config.yaml" in text.split(top)[1].split("\n")[0]
     assert text.split(top)[1].split("\n")[0].endswith(". The files tool lists its folders.")
@@ -460,10 +461,15 @@ def test_the_manual_starts_the_admin_with_its_first_wake_and_the_whole_crew():
     assert first < crew  # before anything else it may do
     steps = manual[first:crew]
     for number, opening in enumerate(
-        ("Read the goal", "Set what judges the work", "Choose the shape", "Hire the whole crew now, not in waves",
-         "Start the work in the order the goal asks for", "Pin the rules", "Write your notes"), 1,
+        ("Read the goal", "Set what judges the work", "Choose the shape. Split the goal into areas whenever",
+         "Hire the whole crew now, not in waves, and all of it", "Start the work as wide as it goes",
+         "Pin the rules", "Write your notes"), 1,
     ):  # fmt: skip
         assert f"\n{number}. {opening}" in steps
     assert "an agent that waits for work costs nothing" in steps and "Hire in waves" not in manual
     assert "see that what the goal \\\nbuilds on is there" not in steps  # joined lines: no backslash is left
-    assert "hold: nothing is planned until its result is decided" in steps
+    assert "up to all the room the briefing shows" in steps and "each with a name" in steps
+    assert "as many areas as it has such parts" in steps and "two to five" not in manual.lower()
+    assert "nothing limits their number" in " ".join(manual.split())  # of the areas
+    assert "hold only when nothing at all can be planned before a result is decided" in steps
+    assert "The dollars a wake may spend are its own, new at every wake" in manual
