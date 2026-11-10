@@ -141,10 +141,12 @@ and repeats none of it.
 
 After the manual come the Admin's skills: those of the [skills file](../start/config.md#the-skills-file) that name
 `admin`. The shipped one is **swarm-architect**: at its first wake the Admin designs the swarm with it before it
-hires the crew, and holds the board against that design at every later wake. It cuts the goal into parts that go
-side by side, an area for each with one owner per deliverable, a role that knows each kind of work, mostly
-specialists it makes up with a prompt of what each knows, delivers and leaves to others, what waits for what, and a
-check for each result; then it checks the design, keeps it in its notes, and changes it as the work changes.
+hires the crew. In eight phases it takes in the mission, cuts it into workstreams, forms teams (areas, each
+managed by a planner), generates the specialist roles with their mission, responsibilities, authority, success
+criteria and escalation conditions, builds the hierarchy, sets delegation and communication, validates the
+architecture, and writes the blueprint: a JSON document it pins on the board as "Swarm blueprint", then builds
+with its tools. The skill also gives the operating contracts of team managers and specialists, the recovery from
+failed agents, managers and capabilities, and the rules to scale the swarm up and down as the mission changes.
 
 ### The first wake
 
