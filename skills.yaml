@@ -17,18 +17,33 @@ latex:
   description: Write LaTeX documents, Beamer talks and TikZ pictures, and check them by building them and looking at
     the pages.
   instructions: |
-    Build with the project's own script when it has one, else `latexmk -pdf -interaction=nonstopmode
-    -halt-on-error main.tex`. When the TeX of the pc lacks a package or a font, use TeX Live from cvmfs:
-    `PATH=/cvmfs/sft.cern.ch/lcg/external/texlive/2025/bin/x86_64-linux:$PATH`.
-    A build passes with no error, no overfull box and no undefined reference: grep the .log for `Error`,
-    `Overfull` and `undefined`, and fix each one, not only the first.
-    Look at what you made: `pdftoppm -png -r 50 -f N -l N main.pdf page` writes page N as a PNG. An agent that
-    can view images reads it; one that cannot asks such an agent with @name, saying what to check.
-    One file per section and per picture, each `\input` from the main file, so that parallel work merges cleanly.
-    Beamer: one point per frame, its title a short sentence that says it; few bullets, nothing smaller than
-    `\footnotesize`; `[fragile]` on a frame with verbatim text.
-    TikZ: define the styles once with `\tikzset`, in the preamble or a style file, and reuse them; place named
-    nodes with the positioning library (`right=of a`) rather than coordinates; keep a picture to about eight boxes.
+    Always use TeX Live 2025 from cvmfs, never the TeX of the pc, which lacks fonts and packages. Each command
+    starts a new shell, so begin every command that runs TeX with
+    `export PATH=/cvmfs/sft.cern.ch/lcg/external/texlive/2025/bin/x86_64-linux:$PATH`.
+    Build with the project's own script when it has one, else
+    `latexmk -pdf -interaction=nonstopmode -halt-on-error -file-line-error main.tex`, which runs as often as the
+    references need. Keep its by-products out of your commits: `latexmk -c`, or a .gitignore for *.aux, *.log,
+    *.nav, *.out, *.snm, *.toc, *.vrb, *.fls and *.fdb_latexmk.
+    Read the log after every build: `grep -n "^!\|^[^ ]*:[0-9]*: \|Overfull\|undefined" main.log`. Fix the first
+    error first, as those after it often follow from it, and build again until none is left: no error, no
+    undefined reference, no overfull box. An overfull \vbox on a Beamer frame means that the frame runs off the
+    slide: cut text or split the frame, never shrink the font.
+    Test a part by itself before the whole: a picture in a file of its own with
+    `\documentclass[tikz,border=2pt]{standalone}`, the project's style file and `\input` of the picture; a section
+    in a small file with the project's preamble and that one `\input`. Write such test files in your scratch
+    directory, not in the repository.
+    Look at what you made: `pdftoppm -png -r 60 -f N -l N main.pdf $TMPDIR/page` writes page N as a PNG. An agent
+    that can view images reads it; one that cannot asks such an agent with @name, saying what to check.
+    One file per section and per picture, each `\input` from the main file and without a preamble of its own, so
+    that parallel work merges cleanly. Colours, fonts, macros and TikZ styles live in the one style file: reuse
+    them, and add a new one there, never in your own file.
+    In text, escape _ % & # and $ with a backslash, and set commands and paths in \texttt or \verb.
+    Beamer: one point per frame, its title a short sentence that says it; at most five short bullets, nothing
+    smaller than \footnotesize; `[fragile]` on a frame with verbatim text; overlays only to build a picture step
+    by step.
+    TikZ: load the libraries once (positioning, arrows.meta, fit, calc); name the nodes and place them
+    relatively, `right=of a` with a `node distance`, rather than by coordinates; give a node with long text
+    `text width` and `align=center`; keep a picture to about eight boxes, and no wider than the page.
 
 torch-nan:
   description: Find where a PyTorch loss or gradient turns NaN or infinite.

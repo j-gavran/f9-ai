@@ -56,7 +56,6 @@ f9-swarm start -C /path/to/dir "the goal"    # prints the links of the front pag
                                   #   to the user, with the ssh command that reaches them; the user picks
                                   #   the crew on the subforum's website, + Crew
                                   # --topic T: topics of the goal; --run-on owner: work that needs this machine
-                                  # --read-dir DIR: sources outside the directory, for Claude agents to read
                                   # --check CMD: the build and tests the hub runs on each conclusion's work
                                   # --check-before CMD: runs the tests a piece of work changes ({tests}) on the
                                   #   code before it: work whose tests pass there goes back, as a fix must fail first

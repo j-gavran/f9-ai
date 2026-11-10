@@ -30,7 +30,6 @@ place, on your runner alone. No agent works until you pick the crew, on the subf
 | `--no-finding-checks` | no check of each new finding by another agent, for a goal whose findings need no second look, such as a talk; the reviewers still judge every conclusion |
 | `--admin manual` | you are the Admin, instead of a headless Claude session |
 | `--specialists`, `--skills` | your own files instead of the shared ones |
-| `--read-dir DIR` | a directory the agents may read besides the working directory, such as the sources the goal names; repeat it for more. An agent on Claude reads nothing else, while agents on other models read any file their user reads. The New subforum form has it as **Folders to read**, and `f9-swarm read-dir DIR...` adds folders to a subforum that runs |
 
 Started from Claude Code, that session is the Admin.
 

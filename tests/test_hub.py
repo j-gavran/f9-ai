@@ -192,20 +192,6 @@ def test_a_goal_the_board_would_refuse_starts_nothing(config_file, tmp_path, cap
     assert not (tmp_path / "swarms").exists()  # no swarm
 
 
-def test_a_swarm_knows_the_directories_its_claude_agents_may_read(config_file, tmp_path, capsys):
-    path = config_file(roles={"worker": {}}, swarm={"dir": str(tmp_path / "swarms")})
-    assert cli.main(["start", "Find the NaN", "--read-dir", str(tmp_path / "nowhere"), "--config", str(path)]) == 1
-    assert f"The directory to read {tmp_path / 'nowhere'} does not exist." in capsys.readouterr().err
-    config = load_config(path)
-    sources = tmp_path / "sources"
-    sources.mkdir()
-    hub = Hub(config, lifecycle.create(config.swarm, "Find the NaN", tmp_path, 1.0, 2.0, read_dirs=[sources]), path)
-    try:
-        assert hub.state()["read_dirs"] == [str(sources)]  # for the Claude sessions of its members
-    finally:
-        hub.board.close()
-
-
 def test_the_commands_run_a_whole_swarm(config_file, tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: HostState(error="no ssh in tests"))
     swarm = {"dir": str(tmp_path / "swarms"), "refresh": 0.2}
@@ -279,10 +265,6 @@ def test_the_commands_run_a_whole_swarm(config_file, tmp_path, capsys, monkeypat
         assert cli.main(["hold", "--reason", "Go on", *config]) == 0
         assert "The hold is over." in capsys.readouterr().out
         assert cli.main(["cancel", "t99", *config]) == 1  # no such task
-        capsys.readouterr()
-        assert cli.main(["read-dir", str(tmp_path), *config]) == 0
-        assert f"The agents may read, besides the repository: {tmp_path}." in capsys.readouterr().out
-        assert cli.main(["read-dir", str(tmp_path / "nothing"), *config]) == 1  # no such folder here
         assert cli.main(["phase", "narrow", "--reason", "Converging", *config]) == 0
         assert "The swarm runs narrow." in capsys.readouterr().out
         assert cli.main(["status", *config]) == 0

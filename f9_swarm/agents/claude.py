@@ -1,8 +1,8 @@
 """Run a task as a headless Claude Code session, for work given to a Claude model.
 
-The session runs with the user's Claude Code login, so no API key is needed. Its file tools are confined
-to the working directory, it loads no settings files or MCP servers, and anything that would need a
-permission prompt is refused.
+The session runs with the user's Claude Code login, so no API key is needed. Its file tools read anywhere, as
+those of an agent on a local model do, and change files only in its working directory; it loads no settings
+files or MCP servers, and anything that would need a permission prompt is refused.
 """
 
 import json
@@ -93,8 +93,7 @@ class SessionOptions:
     instructions: str = f"{DELEGATED}\n\nFinishing\n{REPORT}"  # appended to Claude Code's system prompt
     mcp_config: Path | None = None  # a JSON file of MCP servers, the only ones the session may use
     mcp_tools: list[str] = field(default_factory=list)  # the MCP tools it may call, such as mcp__swarm__post
-    read_dirs: list[str] = field(default_factory=list)  # directories it may read besides its working directory
-    write_dirs: list[str] = field(default_factory=list)  # and those it may also write in, such as its scratch
+    write_dirs: list[str] = field(default_factory=list)  # where it may write besides its working directory: its scratch
     settings: Path | None = None  # a settings file of Claude Code, such as the sandbox of another user's task
 
 
@@ -107,14 +106,32 @@ def price(model: ClaudeModel, usage: dict[str, Any]) -> float:
 
 
 def session_command(
-    config: ClaudeConfig, model: ClaudeModel, mode: str, effort: str | None, options: SessionOptions | None = None
+    config: ClaudeConfig,
+    model: ClaudeModel,
+    mode: str,
+    effort: str | None,
+    options: SessionOptions | None = None,
+    workdir: str | Path = ".",
 ) -> list[str]:
-    """Return the `claude` command line of a headless session in permission `mode`."""
+    """Return the `claude` command line of a headless session in permission `mode`, which works in `workdir`. Its
+    file tools read anywhere, as those of an agent on a local model do, and change files only in `workdir` and
+    the folders its options give it to write in.
+    """
     options = options or SessionOptions()
     names = list(CLAUDE_TOOLS[mode])
     if not config.web_domains and "WebFetch" in names:
         names.remove("WebFetch")
-    permitted = [name for name in names if name != "WebFetch" or "*" in config.web_domains]
+    # Edits by their folder: one elsewhere would need a prompt, which is refused. An Edit rule covers Write too.
+    places = [str(Path(workdir).resolve())]
+    places += [folder.rstrip("/") for folder in options.write_dirs if folder.rstrip("/")]
+    permitted = []
+    for name in names:
+        if name in ("Edit", "Write"):
+            continue
+        if name != "WebFetch" or "*" in config.web_domains:
+            permitted.append(name)
+    if "Edit" in names:
+        permitted += [f"Edit(/{place}/**)" for place in places]
     if "WebFetch" in names and "*" not in config.web_domains:
         permitted += [f"WebFetch(domain:{domain})" for domain in config.web_domains]
     permitted += options.mcp_tools
@@ -125,13 +142,8 @@ def session_command(
     tools = ",".join(names)
     allowed = ",".join(permitted)
     refused = list(REFUSED)
-    dirs = []
-    if CLAUDE_TOOLS[mode]:
-        for directory in options.read_dirs:
-            dirs.append(directory.rstrip("/") or "/")
-            # Read only: --add-dir opens a directory to every file tool, so the edits there are denied.
-            refused += [f"Edit(/{dirs[-1]}/**)", f"Write(/{dirs[-1]}/**)"]
-        dirs += [directory.rstrip("/") for directory in options.write_dirs if directory.rstrip("/")]
+    # --restricted confines the file tools to the working directories: the whole filesystem is one, to read.
+    dirs = ["/"] if CLAUDE_TOOLS[mode] else []
     command = [
         config.command, "-p",
         "--model", model.id,
@@ -189,7 +201,7 @@ class ClaudeSession:
         start = time.monotonic()
         self._base = (run.prompt_tokens, run.cached_tokens, run.completion_tokens, run.cost_usd)
         self._usage = {}
-        command = session_command(self.config, self.model, run.mode, self.effort, self.options)
+        command = session_command(self.config, self.model, run.mode, self.effort, self.options, run.workdir)
         task = str(run.messages[-1]["content"])
         logger.debug(f"Starting {self.model.name}: {' '.join(command[:4])} ...")
         # A new session lets an interrupt stop Claude Code and whatever it runs.

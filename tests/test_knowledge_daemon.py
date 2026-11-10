@@ -214,16 +214,12 @@ def test_a_claude_agent_reads_the_knowledge_base_and_calls_the_tools_of_its_skil
     config = load_config(config_file(swarm={"knowledge_dir": str(tmp_path / "knowledge_base")}))
     (tmp_path / "logs").mkdir()
     task = {"id": 3, "kind": "work", "role_kinds": ["work"], "skill_tools": ["knowledge_add", "knowledge_summarize"]}
-    (tmp_path / "data").mkdir()
-    client = SimpleNamespace(token="not-a-token", get=lambda path: {"read_dirs": [str(tmp_path / "data")]})  # noqa: S106
+    client = SimpleNamespace(token="not-a-token", get=lambda path: {})  # noqa: S106
     member.claude_session(config, config.model("claude"), None, tmp_path, client, task, None, None, None, "Work.")
     assert {"mcp__swarm__knowledge_add", "mcp__swarm__knowledge_summarize", "mcp__swarm__knowledge_search"} <= set(
         sessions[0].mcp_tools
     )
-    assert sessions[0].read_dirs == [
-        str(tmp_path / "data"),
-        str(tmp_path / "knowledge_base"),
-    ]  # to read, never to write
+    assert sessions[0].write_dirs == []  # it reads the knowledge base as any file, and never writes in it
 
 
 def test_the_daemon_embeds_the_passages_after_the_board_and_searches_by_meaning(base, monkeypatch):

@@ -233,10 +233,9 @@ def test_each_task_has_a_scratch_directory_that_goes_with_it(config_file, tmp_pa
     reading = dataclasses.replace(spec, mode="read")
     assert "$TMPDIR" not in member.preamble(agent, reading, [], "", scratch)
     model = ClaudeModel(name="claude", family="c", id="claude-test")
-    options = SessionOptions(read_dirs=["/data"], write_dirs=[str(scratch)])
-    command = session_command(ClaudeConfig(), model, "full", None, options)
-    assert command[command.index("--add-dir") + 1 : command.index("--add-dir") + 3] == ["/data", str(scratch)]
-    assert f"Write(/{scratch}/**)" not in command and "Write(//data/**)" in command
+    options = SessionOptions(write_dirs=[str(scratch)])
+    command = session_command(ClaudeConfig(), model, "full", None, options, tmp_path)
+    assert f"Edit(/{scratch}/**)" in command[command.index("--allowedTools") + 1].split(",")
 
 
 def test_a_scratch_directory_goes_in_the_background_and_one_that_stays_is_tried_again_later(tmp_path, monkeypatch):

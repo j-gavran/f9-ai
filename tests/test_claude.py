@@ -142,12 +142,27 @@ def test_a_session_stopped_before_its_result_is_metered_as_it_went(claude, tmp_p
     assert run.cost_usd == round((830 * 1.0 + 40 * 5.0) / 1e6, 6)  # at the model's prices: no result said
 
 
-def test_a_session_reads_the_swarms_directories_and_writes_only_its_own():
+def test_a_session_reads_anywhere_as_a_local_agent_does_and_writes_only_in_its_own_folders(tmp_path):
     config = ClaudeConfig()
-    write = session_command(config, MODEL, "write", None, SessionOptions(read_dirs=["/ceph/data/"]))
-    assert write[write.index("--add-dir") + 1] == "/ceph/data"
-    refused = write[write.index("--disallowedTools") + 1 :]
-    assert "Edit(//ceph/data/**)" in refused and "Write(//ceph/data/**)" in refused  # read only
-    read = session_command(config, MODEL, "read", None, SessionOptions(read_dirs=["/ceph/data"]))
-    assert read[read.index("--add-dir") + 1] == "/ceph/data"
-    assert "--add-dir" not in session_command(config, MODEL, "none", None, SessionOptions(read_dirs=["/ceph/data"]))
+    options = SessionOptions(write_dirs=["/tmp/scratch/t3/"])
+    write = session_command(config, MODEL, "write", None, options, tmp_path)
+    assert write[write.index("--add-dir") + 1] == "/"  # the file tools read the whole filesystem
+    allowed = write[write.index("--allowedTools") + 1].split(",")
+    assert f"Edit(/{tmp_path.resolve()}/**)" in allowed and "Edit(//tmp/scratch/t3/**)" in allowed  # and edit there
+    assert "Edit" not in allowed and "Write" not in allowed  # an edit elsewhere needs a prompt, which is refused
+    assert {"Edit", "Write"} <= set(write[write.index("--tools") + 1].split(","))
+    assert write[write.index("--disallowedTools") + 1 :][:2] == ["Bash(git push *)", "Bash(sudo *)"]
+    read = session_command(config, MODEL, "read", None, options, tmp_path)
+    assert read[read.index("--add-dir") + 1] == "/"
+    assert not any(name.startswith("Edit") for name in read[read.index("--allowedTools") + 1].split(","))
+    assert "--add-dir" not in session_command(config, MODEL, "none", None, options, tmp_path)  # no file tools
+
+
+def test_a_session_edits_in_the_working_directory_of_its_run_not_where_its_process_stands(claude, tmp_path):
+    config, arguments = claude
+    work = tmp_path / "worktree"
+    work.mkdir()
+    ClaudeSession(config, MODEL, "low").execute(new_run(work, "write"), RunStore(tmp_path / "runs"))
+    given = json.loads(arguments.read_text())
+    allowed = given[given.index("--allowedTools") + 1].split(",")
+    assert [name for name in allowed if name.startswith("Edit")] == [f"Edit(/{work.resolve()}/**)"]

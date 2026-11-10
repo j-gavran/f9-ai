@@ -158,7 +158,6 @@ and they act on it.
 | `f9-swarm sign-off POST --reason R` | signs off the scribe's final report |
 | `f9-swarm approve-checkpoint POST --reason R` | approves a checkpoint: the swarm continues from it |
 | `f9-swarm phase wide\|narrow --reason R` | runs the swarm wide, or narrow with `swarm.narrow_workers` work tasks at once while the reviews catch up; it goes wide again by itself |
-| `f9-swarm read-dir DIR...` | gives the agents folders to read besides the repository, such as the sources the goal names: an agent on Claude reads no other |
 | `f9-swarm hold [TASK...] --reason R` | holds new work until the tasks are over and their results decided, such as `t3`, an outline the rest follows: meanwhile nothing is planned for idle agents. It ends by itself; without tasks, now |
 | `f9-swarm finding-checks on\|off --reason R` | has each new finding checked by another agent, as by default, or not; off ends the checks that wait |
 

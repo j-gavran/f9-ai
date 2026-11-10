@@ -370,7 +370,6 @@ class Hub:
             "voted_types": list(VOTED_TYPES),
             "integration": board.get("integration") or "",
             "check": command_of(board, self.config),
-            "read_dirs": json.loads(board.get("read_dirs") or "[]"),
             "atlas": self.crew.owner_atlas(),  # whether its agents may read ATLAS Search, on a runner of a user who adds it
         }
 
@@ -1630,26 +1629,6 @@ class Hub:
         waiting = [number for number in found["tasks"] if not self.crew.settled(number)]
         return {**found, "tasks": waiting} if waiting else None
 
-    def add_read_dirs(self, actor: Actor, paths: Any) -> list[str]:
-        """Give the agents the folders `paths` to read besides the repository, such as sources the goal names, and
-        return all they may read: an agent on Claude reads no other folder. Its owner's to give, with the command.
-        """
-        self.powers.check(actor, "reallocate")
-        if not isinstance(paths, list) or not paths:
-            raise BoardError("Give the folders to read as a list of full paths.")
-        read_dirs = [str(path) for path in json.loads(self.board.get("read_dirs") or "[]")]
-        for given in paths:
-            path = str(given).strip()
-            if not path.startswith("/"):
-                raise BoardError(f"Give a folder to read as a full path, such as /data/project/docs, not {path}.")
-            if path not in read_dirs:
-                read_dirs.append(path)
-        self.board.set("read_dirs", json.dumps(read_dirs))
-        self.board.log(
-            "read", actor.name, "swarm", f"The agents may read {', '.join(read_dirs)} besides the repository."
-        )
-        return read_dirs
-
     def set_hold(self, actor: Actor, tasks: Any, reason: str) -> list[int]:
         """Hold new work until `tasks` are over and their results decided, when the rest of the work builds on
         them, such as an outline that the slides follow: meanwhile the hub plans nothing for idle agents. It ends
@@ -2082,8 +2061,6 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
         if parts == ["phase"]:
             hub.set_phase(actor, str(data.get("phase", "")), str(data.get("reason", "")))
             return hub.state()
-        if parts == ["read-dirs"]:
-            return {"read_dirs": hub.add_read_dirs(actor, data.get("add"))}
         if parts == ["hold"]:
             hub.set_hold(actor, data.get("tasks"), str(data.get("reason", "")))
             return hub.state()

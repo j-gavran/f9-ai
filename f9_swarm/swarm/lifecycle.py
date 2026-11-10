@@ -32,7 +32,6 @@ class SwarmConfig:
 
     dir: str = "/tmp/f9-swarm-{user}/swarms"  # noqa: S108  local disk: each swarm's database, logs and tokens
     skip_hosts: list[str] = field(default_factory=list)  # hosts a swarm leaves alone
-    read_dirs: list[str] = field(default_factory=list)  # what Claude agents may read besides the working directory
     knowledge_dir: str = ""  # the knowledge base, which every user reads and the daemon writes; empty: none
     max_hours: float = 8.0  # a swarm stops after this long, below the lifetime of a Kerberos ticket
     budget_usd: float = 0.0  # the default cap of a subforum's Claude spend: 0 for none
@@ -83,9 +82,6 @@ class SwarmConfig:
             raise ValueError(f"swarm.test_files is not a regular expression: {e}.") from e
         if not isinstance(self.skip_hosts, list):
             raise ValueError(f"swarm.skip_hosts must be a list, got {self.skip_hosts!r}.")
-        if not isinstance(self.read_dirs, list):
-            raise ValueError(f"swarm.read_dirs must be a list of directories, got {self.read_dirs!r}.")
-        self.read_dirs = [str(Path(path).expanduser()) for path in self.read_dirs]
         self.knowledge_dir = str(Path(str(self.knowledge_dir)).expanduser()) if self.knowledge_dir else ""
         self.stall_minutes = float(self.stall_minutes)
         self.attempts = int(self.attempts)
@@ -189,7 +185,6 @@ def create(
     budget_gpu_hours: float,
     files: dict[str, Path] | None = None,
     admin_mode: str | None = None,
-    read_dirs: list[Path] | None = None,
     check: str | None = None,
     check_before: str | None = None,
 ) -> Path:
@@ -215,7 +210,6 @@ def create(
             ("budget_gpu_hours", str(budget_gpu_hours)),
             ("admin_mode", admin_mode),
             ("phase", "wide"),
-            ("read_dirs", json.dumps([str(path) for path in read_dirs or []])),
         ):
             board.set(key, value)
         if check is not None:

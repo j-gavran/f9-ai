@@ -101,15 +101,7 @@ def test_a_long_goal_crowds_nothing_out_of_the_briefing_and_a_first_wake_reads_a
     assert "[the briefing is cut]" not in text and "Roles you may hire" not in text  # it has a crew
     top = f"The crew works on {tmp_path}: at its top "  # at the first wake: is what the goal builds on there?
     assert top in text and "config.yaml" in text.split(top)[1].split("\n")[0]
-    line = text.split(top)[1].split("\n")[0]
-    assert (
-        ". The files tool lists its folders. Besides it and the knowledge base, agents on Claude read no folder; "
-        in line
-    )
-    hub.add_read_dirs(ADMIN, ["/data/docs"])  # its owner opens one to them, with f9-swarm read-dir
-    assert "agents on Claude read /data/docs; agents on other models read any file" in briefing(hub.crew, 10)
-    with pytest.raises(BoardError, match="Give a folder to read as a full path"):
-        hub.add_read_dirs(ADMIN, ["docs"])
+    assert text.split(top)[1].split("\n")[0].endswith(". The files tool lists its folders.")
     for name in ("worker-1", "clerk-1"):
         hub.retire(ADMIN, name, "The work is over")
     hub.board.set("brief_note", "x" * 9000)

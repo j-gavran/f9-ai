@@ -62,13 +62,6 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
         "a fresh Claude session as the Admin (default: manual from Claude Code, else swarm.admin_mode)",
     )
     start.add_argument(
-        "--read-dir",
-        action="append",
-        default=[],
-        help="a directory Claude agents may read besides the working directory, such as the sources of the work; "
-        "repeat it for more (local agents read anywhere)",
-    )
-    start.add_argument(
         "--check",
         help="a shell command that checks the work of each conclusion, merged onto the integration branch, such as "
         "its build and tests; the hub runs it before the conclusion goes to review (default: swarm.check)",
@@ -242,10 +235,6 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     phase = commands.add_parser("phase", parents=[which], help="run the swarm wide, or narrow with few workers")
     phase.add_argument("phase", choices=("wide", "narrow"))
     phase.add_argument("--reason", required=True, help="why, for the moderation log")
-    read_dir = commands.add_parser(
-        "read-dir", parents=[which], help="give the agents folders to read besides the repository, such as sources"
-    )
-    read_dir.add_argument("folders", nargs="+", help="a folder: agents on Claude read no other")
     hold = commands.add_parser(
         "hold",
         parents=[which],
@@ -345,12 +334,6 @@ def join(args: argparse.Namespace, config: Config, config_file: Path) -> int:
     workdir = Path(args.workdir or os.getcwd()).expanduser().resolve()
     if not workdir.is_dir():
         raise HubError(f"Working directory {workdir} does not exist.")
-    read_dirs = []
-    for given in [*config.swarm.read_dirs, *args.read_dir]:
-        path = Path(given).expanduser().resolve()
-        if not path.is_dir():
-            raise HubError(f"The directory to read {path} does not exist.")
-        read_dirs.append(str(path))
     token = user_token(config)  # signs you in, the first time
     link = DaemonLink.of(config)
     link.call("GET", "/health", token, retry=CHECK_SECONDS)
@@ -366,7 +349,7 @@ def join(args: argparse.Namespace, config: Config, config_file: Path) -> int:
     gpu_hours = args.gpu_hours if args.gpu_hours is not None else config.swarm.budget_gpu_hours
     data = {
         "forum": forum, "goal": args.goal, "source": str(workdir), "budget_usd": budget_usd,
-        "budget_gpu_hours": gpu_hours, "admin_mode": admin, "read_dirs": read_dirs,
+        "budget_gpu_hours": gpu_hours, "admin_mode": admin,
         "check": args.check, "check_before": args.check_before, "run_on": args.run_on, "topics": args.topic,
         "finding_checks": not args.no_finding_checks,
     }  # fmt: skip
@@ -412,12 +395,6 @@ def start(args: argparse.Namespace, config: Config, config_file: Path) -> int:
     workdir = Path(args.workdir or os.getcwd()).expanduser().resolve()
     if not workdir.is_dir():
         raise HubError(f"Working directory {workdir} does not exist.")
-    read_dirs = []
-    for given in [*config.swarm.read_dirs, *args.read_dir]:
-        path = Path(given).expanduser().resolve()
-        if not path.is_dir():
-            raise HubError(f"The directory to read {path} does not exist.")
-        read_dirs.append(path)
     budget_usd = args.budget_usd if args.budget_usd is not None else config.swarm.budget_usd
     gpu_hours = args.gpu_hours if args.gpu_hours is not None else config.swarm.budget_gpu_hours
     blocked: dict[str, list[str]] = {}  # why CERN models cannot be used yet, and which
@@ -431,8 +408,7 @@ def start(args: argparse.Namespace, config: Config, config_file: Path) -> int:
     # A Claude Code session that starts a swarm is its Admin; Claude Code marks the commands it runs.
     admin = args.admin or ("manual" if os.environ.get("CLAUDECODE") == "1" else config.swarm.admin_mode)
     directory = lifecycle.create(
-        config.swarm, args.goal, workdir, budget_usd, gpu_hours, config.files, admin, read_dirs,
-        args.check, args.check_before,
+        config.swarm, args.goal, workdir, budget_usd, gpu_hours, config.files, admin, args.check, args.check_before,
     )  # fmt: skip
     lifecycle.start_hub(directory, config_file)
     lifecycle.set_current(config.swarm, directory)
@@ -718,13 +694,6 @@ def act(args: argparse.Namespace, config: Config, directory: Path) -> int:
     elif command == "phase":
         client.post("/api/phase", {"phase": args.phase, "reason": args.reason})
         _print(f"The swarm runs {args.phase}.")
-    elif command == "read-dir":
-        given = [Path(folder).expanduser().resolve() for folder in args.folders]
-        for path in given:
-            if not path.is_dir():
-                raise HubError(f"The directory to read {path} does not exist.")
-        found = client.post("/api/read-dirs", {"add": [str(path) for path in given]})["read_dirs"]
-        _print(f"The agents may read, besides the repository: {', '.join(found)}.")
     elif command == "hold":
         state = client.post("/api/hold", {"tasks": [task_ref(task) for task in args.tasks], "reason": args.reason})
         held = state["hold"]

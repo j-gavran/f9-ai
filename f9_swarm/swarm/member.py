@@ -419,11 +419,6 @@ def claude_session(
         [str(kind) for kind in task.get("role_kinds") or []],
         [str(name) for name in task.get("skill_tools") or []],
     )
-    # The folders its owner gave to read, those this machine has: one on the owner's machine alone is not here.
-    read_dirs = [str(path) for path in client.get("/api/state").get("read_dirs", []) if Path(str(path)).is_dir()]
-    knowledge = config.swarm.knowledge_dir
-    if knowledge and Path(knowledge).is_dir() and knowledge not in read_dirs:
-        read_dirs.append(knowledge)  # every agent reads the knowledge base; the daemon alone writes it
     writable = sandbox_dirs()  # a task of another user's subforum: confined, on the runner of the user it runs as
     settings = None
     if writable is not None:
@@ -436,7 +431,6 @@ def claude_session(
         instructions=prompt,
         mcp_config=config_file,
         mcp_tools=allowed,
-        read_dirs=read_dirs,
         write_dirs=[str(scratch)] if scratch is not None and scratch.is_dir() else [],
         settings=settings,
     )

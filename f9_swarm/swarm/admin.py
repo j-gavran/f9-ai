@@ -75,9 +75,8 @@ any later mistake. At your first wake, when you have no notes yet, do all of thi
 what is at the top of the repository the crew works on, and files lists any folder of it: see that what the goal \
 builds on is there, such as the sources, data or scripts it names. When it is not, do not send the crew to look \
 for it: say in a pinned post where it is or what the crew does instead, and name what is missing in your reply, \
-which your user reads. What lies outside the repository, agents on Claude read only in the folders the briefing \
-names: give the tasks that read it to agents on other models, and name the folder in your reply, which your user \
-opens to them with f9-swarm read-dir.
+which your user reads. The agents read files outside the repository too, by their full path, and change files \
+only in it.
 2. Set what judges the work: the check, with checks, when the goal names a command for it, such as its tests or \
 its build, and none is set; and finding_checks off for a goal whose findings need no second look, such as a talk \
 or a document.
@@ -794,19 +793,14 @@ def ground(board: Board, directory: Path) -> str | None:
         what = f"a copy of {source}"  # of a subforum of the swarm, whose runner brings the branches back
     else:
         what = "a repository of its own" if Path(workdir) == directory / "repo" else workdir
-    given = [str(path) for path in json.loads(board.get("read_dirs") or "[]")]
-    reading = (
-        f" Besides it and the knowledge base, agents on Claude read {', '.join(given) or 'no folder'}; agents on "
-        "other models read any file their user reads."
-    )
     if not names:
-        return f"The crew works on {what}, which has no files yet.{reading}"
+        return f"The crew works on {what}, which has no files yet."
     tracked = git(root, "ls-files")
     count = f"{len(tracked.stdout.splitlines())} file(s), " if tracked.returncode == 0 else ""
     more = f" and {len(names) - TOP_FILES} more" if len(names) > TOP_FILES else ""
     return (
         f"The crew works on {what}: {count}at its top {', '.join(names[:TOP_FILES])}{more}. The files tool lists "
-        f"its folders.{reading}"
+        "its folders."
     )
 
 

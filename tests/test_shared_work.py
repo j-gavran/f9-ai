@@ -289,14 +289,12 @@ def test_an_agent_on_claude_may_call_every_tool_its_mcp_server_offers(
     config = load_config(config_file())
     (tmp_path / "logs").mkdir()
     task = {"id": 3, "kind": kind, "role_kinds": role_kinds}  # as the hub gives it
-    (tmp_path / "data").mkdir()
-    state = {"read_dirs": [str(tmp_path / "data"), "/on/another/machine"]}
-    client = SimpleNamespace(token="not-a-token", get=lambda path: state)  # noqa: S106  the session never starts
+    client = SimpleNamespace(token="not-a-token", get=lambda path: {})  # noqa: S106  the session never starts
     member.claude_session(config, config.model("claude"), None, tmp_path, client, task, None, None, None, "Work.")
     offered = SwarmTools(tmp_path, "none", ToolsConfig(), client, task).schemas()  # what its MCP server serves
     assert sessions[0].mcp_tools == [f"mcp__swarm__{schema['function']['name']}" for schema in offered]
     assert f"mcp__swarm__{staff}" in sessions[0].mcp_tools
-    assert sessions[0].read_dirs == [str(tmp_path / "data")]  # the swarm's folders to read, those this machine has
+    assert sessions[0].write_dirs == []  # no scratch here: it writes in its working directory alone
 
 
 def test_a_task_cancelled_while_its_server_loads_frees_its_agent_at_once(team, monkeypatch):

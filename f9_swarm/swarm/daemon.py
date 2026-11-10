@@ -226,7 +226,6 @@ class Swarm:
                 ("budget_gpu_hours", str(caps["budget_gpu_hours"])),
                 ("admin_mode", admin_mode),
                 ("phase", "wide"),
-                ("read_dirs", json.dumps([str(path) for path in data.get("read_dirs") or []])),
                 ("run_on", run_on),
                 ("topics", json.dumps(topics_of(data.get("topics")))),
             ):
@@ -270,13 +269,6 @@ class Swarm:
         if workdir and not workdir.startswith(("/", "~")):
             raise BoardError("Give the folder as a full path on the machine of your runner, such as ~/project.")
         settings, _ = check_crew(data.get("crew") or {}, self.config)
-        read_dirs = [str(path) for path in self.config.swarm.read_dirs]
-        for given in data.get("read_dirs") or []:  # besides the repository, such as the sources of the work
-            path = str(given).strip()
-            if not path.startswith("/"):
-                raise BoardError(f"Give a folder to read as a full path, such as /data/project/docs, not {path}.")
-            if path not in read_dirs:
-                read_dirs.append(path)
         try:
             forum = folders.check_name(str(data.get("name") or ""), self.taken_names())
         except ValueError as e:
@@ -291,7 +283,6 @@ class Swarm:
         made = json.loads(output)
         answer = self.join(user, {
             **data, "forum": forum, "goal": goal, "title": title, "source": made["workdir"], "admin_mode": "headless",
-            "read_dirs": read_dirs,
         })  # fmt: skip
         self.hub_of(forum).set_crew(Actor(owner_actor(self.board.scope(forum)), "user"), settings)
         return answer
