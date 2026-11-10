@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from test_daemon import ME, join, repository, sign_in, swarm, wait_for  # noqa: F401  the fixture
-from test_knowledge import API, FORUM, MAIN, SOURCE, Fake, feed, tar, typed
+from test_knowledge import API, FORUM, MAIN, SOURCE, Fake, feed, png_bytes, tar, typed
 
 from f9_swarm.agents.tools import ToolsConfig
 from f9_swarm.cli import daemon as cli_daemon
@@ -498,7 +498,7 @@ def test_the_knowledge_base_keeps_the_sources_and_what_a_subforum_found_stays_on
 def test_a_runner_reads_the_pdfs_without_a_tex_source_with_docling_for_the_daemon(base, monkeypatch):
     daemon, config, url = base
     knowledge = daemon.knowledge
-    knowledge.reads_pdfs = True
+    knowledge.uses_docling = True
     monkeypatch.setattr(knowledge_module, "pdf_text", lambda path: "The PDF text: jets.")
     answers: list = []  # what Docling does next: Markdown, or what it raises
     read = []
@@ -535,6 +535,11 @@ def test_a_runner_reads_the_pdfs_without_a_tex_source_with_docling_for_the_daemo
         assert read == [b"%PDF-1.4 the slides"] * 3  # the runner reads the PDF in the daemon's folder
         text = (knowledge.documents_dir / doc / "text.md").read_text()
         assert "| 1 | 42 |" in text and "The PDF text" not in text
+        png = png_bytes()
+        plot = knowledge.add("", "jang", content=base64.b64encode(png).decode(), filename="plot.png")["id"]
+        answers[:] = ["A plot of the muon fit"]
+        assert daemon.read_round() == 0.1 and read[-1] == png  # an image, as a PDF
+        assert "A plot of the muon fit" in (knowledge.documents_dir / plot / "text.md").read_text()
         monkeypatch.setattr(daemon.pool, "ask", lambda *args: ("timeout", None, "The runner gave no result in time."))
         assert daemon.pool.convert(knowledge.documents_dir / doc / "paper.pdf", 1.0) == (
             "fail",
@@ -548,7 +553,7 @@ def test_a_runner_reads_the_pdfs_without_a_tex_source_with_docling_for_the_daemo
 def test_the_daemon_reads_no_pdf_with_a_preset_docling_does_not_have(base, caplog):
     daemon, _, _ = base
     daemon.knowledge.add("", "jang", content=base64.b64encode(b"%PDF-1.4 a talk").decode(), filename="talk.pdf")
-    daemon.knowledge.reads_pdfs = True
+    daemon.knowledge.uses_docling = True
     daemon.config.docling.enabled = True
     daemon.config.docling.preset = "granite_doclin"
     reader = threading.Thread(target=daemon.read_forever, daemon=True)

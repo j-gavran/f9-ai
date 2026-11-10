@@ -373,8 +373,9 @@ atlas:
   tools: [aos_describe, aos_search, aos_inspect, aos_aggregate]   # never the server's others, such as job submission
   timeout: 60                # seconds a request may take
 
-# Docling reads the knowledge base's PDFs that come without a TeX source: it sends each page as an image to `model`, a
-# small vision model of kind document on the 8 GB GPUs its hosts name, which writes the page with its tables and its
+# Docling writes in Markdown the text of the knowledge base's documents that come without a TeX source, and takes
+# every file it reads: web pages and office documents at once, in the daemon; PDFs and images with `model`, a small
+# vision model of kind document on the 8 GB GPUs its hosts name, which writes each page with its tables and its
 # formulas in LaTeX, where pdftotext reads the words alone. The pages of a PDF are shared among those pcs, a part
 # each, read at once. A new PDF's text is pdftotext's at once, and Docling's replaces it once a runner has read it.
 # See docs/swarm/knowledge.md.

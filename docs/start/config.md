@@ -52,7 +52,7 @@ A local model runs in llama.cpp on the pcs it lists, or in a server of its own k
 | `port` | required | the port of its server on each pc, bound to `127.0.0.1` |
 | `hosts` | required | the pcs that may serve it, best first |
 | `args` | required | the server command line after the binary, with `{model}` (the file), `{port}` and `{name}` filled in; the model's sampling (`--temp`, `--top-p`, `--top-k`, `--min-p`) goes here |
-| `kind` | `chat` | `chat`, a model for agents; `embedding`, the model of the board's [search by meaning](../swarm/members.md#the-board-by-meaning): the first of this kind embeds, on the GPU (`--embedding` in its args); or `document`, a vision model that reads the pages of PDFs for [Docling](../swarm/knowledge.md#pdfs-with-docling). No agent runs on the last two |
+| `kind` | `chat` | `chat`, a model for agents; `embedding`, the model of the board's [search by meaning](../swarm/members.md#the-board-by-meaning): the first of this kind embeds, on the GPU (`--embedding` in its args); or `document`, a vision model that reads the pages of PDFs and images for [Docling](../swarm/knowledge.md#markdown-with-docling). No agent runs on the last two |
 | `vram_mib` | `0` | the GPU memory its server needs free to start, loading included, so that two small servers can share a GPU. `0` means the server needs the GPU to itself |
 | `fallbacks` | `[]` | smaller contexts, each `{context, vram_mib}`, for a GPU with less free, such as one shared with a desktop or a small job: a server starts with the largest context the free memory holds, and its supervisor tries the next when it runs out of memory while loading. Needs `-c` in `args` |
 | `template_kwargs` | `{}` | sent to the chat template with every request, with `{effort}` filled in, such as `reasoning_effort` for Qwen3.8 or `enable_thinking` for Qwen3.5 |
@@ -247,14 +247,15 @@ Analysis Facility, for the agents of the users who add it at `f9-swarm login`.
 
 ## `docling`
 
-[Docling](../swarm/knowledge.md#pdfs-with-docling) for the knowledge base's PDFs without a TeX source, after
-`pdftotext`: a vision model of the GPU pcs reads their pages, with their tables and formulas. The pages of a PDF are
+[Docling](../swarm/knowledge.md#markdown-with-docling) for the knowledge base's documents without a TeX source: it
+writes their text in Markdown, of web pages and office documents at once, and of PDFs and images with a vision model
+of the GPU pcs, which reads their pages, with their tables and formulas. The pages of a PDF are
 shared among the pcs of the model that serve it or have room, in the order of its `hosts`: one pc for every
 `concurrency` pages, at most. Off by default; the shipped config switches it on.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `enabled` | `false` | read the PDFs without a TeX source with Docling too: the new ones, and those from before when the daemon starts |
+| `enabled` | `false` | write the text of the documents without a TeX source with Docling, and take every file it reads: the new ones, and those from before when the daemon starts |
 | `model` | none | the local model of kind `document` that reads the pages, on the pcs of its `hosts`, such as `granite-docling-258m`; needed when `enabled` |
 | `preset` | none | Docling's preset of that model, such as `granite_docling`: what it asks of a page, where a page ends, and how the model writes it, such as DocTags; needed when `enabled`. Another model takes its own, such as `smoldocling`. The daemon checks it at its start, and reads no PDF with a preset Docling does not have |
 | `scale` | `2.0` | of the page images, against 72 dots per inch |

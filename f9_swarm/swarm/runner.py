@@ -379,8 +379,8 @@ class Runner:
                 self.results[str(job["id"])] = result  # the next poll brings it
 
     def convert(self, job: dict[str, Any]) -> None:
-        """Read a PDF of the knowledge base with Docling, through the vision model of the GPU pcs, and send its
-        Markdown back at once; or why not: to wait while no pc serves the model, or that it failed.
+        """Read a PDF or an image of the knowledge base with Docling, through the vision model of the GPU pcs, and
+        send its Markdown back at once; or why not: to wait while no pc serves the model, or that it failed.
         """
         try:
             result: list[Any] = ["done", 0, markdown(self.config, Path(str(job["path"])))]

@@ -12,11 +12,23 @@ from test_daemon import ME, wait_for
 from f9_swarm.atlas.search import AtlasConfig
 from f9_swarm.compute import docling as docling_module
 from f9_swarm.compute import hosts
-from f9_swarm.compute.docling import DoclingConfig, check, markdown, servers_of
+from f9_swarm.compute.docling import (
+    DOCUMENTS,
+    IMAGES,
+    DoclingConfig,
+    by_model,
+    check,
+    document_markdown,
+    markdown,
+    page_markdown,
+    servers_of,
+    suffix_of,
+)
 from f9_swarm.compute.hosts import HostUnavailable
 from f9_swarm.config import DEFAULT_PATH, load_config
 from f9_swarm.swarm import runner as runner_module
 from f9_swarm.swarm.board import Board
+from f9_swarm.swarm.knowledge import MAIN_CHARS, _Reader
 from f9_swarm.swarm.pool import DOCLING, Pool
 
 # The model that reads the pages, of kind document, on host b.
@@ -92,6 +104,29 @@ def servers(monkeypatch):
 def page(words):
     """Return a page of `words` alone, in DocTags."""
     return f"<doctag><text><loc_50><loc_80><loc_450><loc_120>{words}</text></doctag>"
+
+
+def docx_of(path):
+    """Write a DOCX of a heading, a paragraph and a table at `path`."""
+    import docx
+
+    document = docx.Document()
+    document.add_heading("The muon fit", 1)
+    document.add_paragraph("Its residuals are flat.")
+    table = document.add_table(rows=2, cols=2)
+    for row, cells in enumerate((("bin", "events"), ("1", "42"))):
+        for column, words in enumerate(cells):
+            table.cell(row, column).text = words
+    document.save(str(path))
+    return path
+
+
+def png_of(path):
+    """Write a white PNG image at `path`."""
+    from PIL import Image
+
+    Image.new("RGB", (400, 300), "white").save(path)
+    return path
 
 
 def pdf_of(path, pages):
@@ -231,3 +266,48 @@ def test_a_runner_says_it_reads_pdfs_when_docling_is_installed(monkeypatch, tmp_
     assert runner_module.readiness(config)[DOCLING] is None
     monkeypatch.setattr(runner_module.importlib.util, "find_spec", lambda name: None)
     assert runner_module.readiness(config)[DOCLING] == "Docling is not installed: `uv sync` adds it"
+
+
+def test_docling_writes_a_web_page_as_a_reader_without_javascript_sees_it(tmp_path):
+    forum = """<html><head><title>TTree::Draw is slow</title><script>var x = 1;</script></head><body>
+    <nav>Home Categories Latest</nav><noscript><h1>TTree::Draw is slow</h1><p>Use <code>SetCacheSize</code>, see
+    <a href="/t/42">the cache</a>.</p><table><tr><th>cache</th><th>seconds</th></tr><tr><td>0</td><td>95</td></tr>
+    </table><form><button>Reply</button></form><nav>Suggested topics</nav></noscript>
+    <footer>Powered by Discourse</footer></body></html>"""
+    assert page_markdown(forum, MAIN_CHARS, _Reader.SKIP) == (
+        "# TTree::Draw is slow\n\nUse `SetCacheSize`, see the cache.\n\n| cache | seconds |\n| - | - |\n| 0 | 95 |"
+    )  # the posts in <noscript>, links as their words, tables compact; no menus, scripts or footers
+    article = "<p>" + "The abstract and the sections of the article. " * 20 + "</p>"
+    journal = (
+        f"<html><body><header>Skip to main content</header><div>Advertisement</div><main>{article}</main></body></html>"
+    )
+    assert page_markdown(journal, MAIN_CHARS, _Reader.SKIP).startswith("The abstract")  # its <main> alone
+
+
+def test_docling_reads_documents_without_the_model(tmp_path):
+    assert document_markdown(docx_of(tmp_path / "fit.docx")) == (
+        "## The muon fit\n\nIts residuals are flat.\n\n| bin | events |\n| - | - |\n| 1 | 42 |"
+    )
+    (tmp_path / "counts.csv").write_text("bin,events\n1,42\n")
+    assert document_markdown(tmp_path / "counts.csv") == "| bin | events |\n| - | - |\n| 1 | 42 |"
+    (tmp_path / "broken.docx").write_bytes(b"not a zip")
+    with pytest.raises(RuntimeError, match=r"Docling could not read broken\.docx"):
+        document_markdown(tmp_path / "broken.docx")
+
+
+def test_the_model_reads_an_image_as_a_page(config_file, servers, tmp_path):
+    start, wanted = servers
+    server = start(page("A plot of the muon fit"))
+    assert markdown(config_of(config_file), png_of(tmp_path / "plot.png")) == "A plot of the muon fit"
+    assert wanted == [1] and len(server.asked) == 1
+
+
+def test_the_files_docling_reads_by_their_names_or_media_types_as_docling_knows_them():
+    from docling.datamodel.base_models import FormatToExtensions
+
+    word = "application/vnd.openxmlformats-officedocument.wordprocessingml.document; charset=binary"
+    assert suffix_of("talk.PPTX") == ".pptx" and suffix_of("/attachments/2", word) == ".docx"
+    assert suffix_of("notes.txt") == suffix_of("paper.pdf") == suffix_of("/", "text/html") == ""  # kept as they are
+    assert by_model("paper.pdf") and by_model("document.png") and not by_model("document.docx")
+    known = {f".{suffix}" for suffixes in FormatToExtensions.values() for suffix in suffixes}
+    assert set(IMAGES + DOCUMENTS) <= known  # as Docling names them

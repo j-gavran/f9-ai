@@ -3,7 +3,7 @@
 Nine models for the agents are configured, in GGUF builds of 1.6 to 4 bits, served by the [portable llama.cpp
 build](llama.md) on ceph, and GLM-5.3-Flash in two quants by [Project Maya](maya.md); an embedding model, for
 the board's [search by meaning](../swarm/members.md#the-board-by-meaning); and a vision model that reads the
-knowledge base's PDFs for [Docling](../swarm/knowledge.md#pdfs-with-docling). The big models take a GPU of 24 GB
+knowledge base's PDFs and images for [Docling](../swarm/knowledge.md#markdown-with-docling). The big models take a GPU of 24 GB
 each, one at a time, as each takes most of it; the small Qwen3.5-9B, the embedding model and the vision model fit a
 GPU of 8 GB.
 

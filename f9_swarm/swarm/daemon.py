@@ -118,7 +118,7 @@ class Swarm:
                 Path(folder),
                 self.directory / "knowledge.db",
                 owner_of=self.owner_of,
-                reads_pdfs=config.docling.enabled,
+                uses_docling=config.docling.enabled,
             )
             if folder
             else None
@@ -466,9 +466,9 @@ class Swarm:
             logger.info(f"The knowledge base names the users who added {named} document(s)")
 
     def read_forever(self) -> None:
-        """Have the runners read the knowledge base's PDFs without a TeX source with Docling, one at a time, the
-        longest waiting first, those from before it read them too. Each keeps pdftotext's text until then, and for
-        good when Docling cannot read it.
+        """Have the runners read the knowledge base's PDFs and images without a TeX source with Docling's model, one
+        at a time, the longest waiting first, those from before it read them too. Each keeps pdftotext's text, or
+        none, until then, and for good when Docling cannot read it. Write the web pages from before in Markdown first.
         """
         if self.knowledge is None or not self.config.docling.enabled:
             return
@@ -477,25 +477,32 @@ class Swarm:
         except ValueError as e:  # else each PDF would fail, and keep pdftotext's text for good
             logger.error(f"Docling reads no PDF: {e}")
             return
+        written = self.knowledge.reread_pages()
+        if written:
+            logger.info(f"Docling wrote {written} web page(s) of the knowledge base from before in Markdown")
         queued = self.knowledge.queue_unread()
         if queued:
-            logger.info(f"Docling will read the PDFs of {queued} document(s) of the knowledge base from before")
+            logger.info(f"Docling will read the PDFs and images of {queued} document(s) of the knowledge base")
         wait = READ_EVERY
         while not self._stopping.wait(wait):
             wait = self.read_round()
 
     def read_round(self) -> float:
-        """Have a runner read the PDF that waits the longest with Docling, and return how long to wait for the next:
-        at once after one, longer when none waits or no runner could take it.
+        """Have a runner read the PDF or image that waits the longest with Docling, and return how long to wait for
+        the next: at once after one, longer when none waits or no runner could take it.
         """
         knowledge = self.knowledge
         found = knowledge.unread() if knowledge is not None else None
         if knowledge is None or found is None:
             return READ_EVERY
         doc, queued = found
+        path = knowledge.original(doc)
+        if path is None:  # its files changed by hand
+            knowledge.missed_reading(doc, queued, "It has no PDF or image to read.")
+            return 0.1
         settings = self.config.docling
         timeout = READ_START + settings.max_pages * settings.page_seconds / settings.concurrency
-        status, output = self.pool.convert(knowledge.documents_dir / doc / "paper.pdf", timeout)
+        status, output = self.pool.convert(path, timeout)
         if status == "wait":
             if output != self._read_wait:
                 logger.info(f"Docling waits to read the PDFs: {output[:300]}")
@@ -504,11 +511,11 @@ class Swarm:
         self._read_wait = ""
         if status == "done":
             if knowledge.keep_reading(doc, queued, output):
-                logger.info(f"Docling read the PDF of {doc}")
+                logger.info(f"Docling read {path.name} of {doc}")
         elif knowledge.missed_reading(doc, queued, output[:300]):
-            logger.warning(f"Docling could not read the PDF of {doc}, which keeps pdftotext's text: {output[:300]}")
+            logger.warning(f"Docling could not read {path.name} of {doc}, which keeps the text it has: {output[:300]}")
         else:
-            logger.info(f"Docling could not read the PDF of {doc}, and tries again later: {output[:300]}")
+            logger.info(f"Docling could not read {path.name} of {doc}, and tries again later: {output[:300]}")
         return 0.1
 
     def embed_forever(self) -> None:

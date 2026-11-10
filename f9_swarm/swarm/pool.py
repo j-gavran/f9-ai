@@ -667,7 +667,7 @@ class Pool:
         return vectors if len(vectors) == len(texts) else None
 
     def convert(self, path: Path, timeout: float) -> tuple[str, str]:
-        """Return how a runner that reaches the GPU pcs read PDF `path` with Docling, whoever's it is: "done" and its
+        """Return how a runner that reaches the GPU pcs read PDF or image `path` with Docling, whoever's it is: "done" and its
         Markdown; "wait" and why, when no runner with Docling reaches the pcs or no pc serves the model now; or "fail"
         and why, when it could not read it or gave no answer within `timeout` seconds. A runner of a version from
         before, which would not answer, is not asked.
