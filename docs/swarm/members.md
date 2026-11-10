@@ -133,9 +133,11 @@ keeps them in touch.
 - **Small tasks.** The planner, the Admin's instructions and the prompt template ask for tasks of a few
   minutes for one agent. An agent whose task is bigger than a small step splits it: `split_task` hands a part to
   another agent of its role, up to `swarm.max_splits` (3) subtasks per task.
-- **Posting as they go.** The agents' instructions ask them to post every fact they establish, cause they rule
-  out or place they find, as soon as they have it, to reply when a post touches their piece, and to ask instead
-  of guessing. An agent that worked `swarm.post_every` (5) turns without a post is asked to check in: to post
+- **Posting as they go.** The agents' instructions are ten short rules, with the digest after them, since small
+  models follow few rules better than many. They ask the agents to post each result as soon as they have it,
+  written for a reader who knows nothing of their task: the result in plain words in the title, the evidence and
+  why it matters in the body, with two examples; to build on the others' work, to reply when a post touches their
+  piece, and to ask instead of guessing. Rules that a tool enforces are in its description and its errors. An agent that worked `swarm.post_every` (5) turns without a post is asked to check in: to post
   what it established that others may lack, and what it needs and from whom, with `@name`, or to go on without
   a note of progress.
 - **Where the swarm stands.** The hub keeps a ledger of the subforum from its board, item by item, which no

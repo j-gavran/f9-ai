@@ -341,15 +341,17 @@ def test_an_accepted_conclusion_credits_those_it_built_on(team):
 
 def test_the_preamble_asks_for_teamwork(team):
     actor = team.board.actor("worker-1")
-    text = member.preamble(actor, spec_of(team.config.roles, actor), [], "Digest")
-    assert "Work as a swarm" in text and "The swarm does the work, not you alone" in text
-    assert "Your aim is the swarm's goal" in text and "Post each result as a finding as soon as you have it" in text
+    spec = spec_of(team.config.roles, actor)
+    text = member.preamble(actor, spec, [], "Digest")
+    rules = text.split("\nRules\n")[1].split("\n\nDigest\n")[0]
+    assert [line.split(".")[0] for line in rules.splitlines() if line[:1].isdigit()] == [str(n) for n in range(1, 11)]
+    assert "1. Post each result as a finding as soon as you have it" in rules and "Helping counts as much" in rules
+    assert len(text) - len(spec.prompt) < 3200  # a short prompt, which small models follow
     assert "leaderboard" not in text and "score" not in text and "standing" not in text  # not for the agents
-    assert "Vote on what you read" in text and "split_task" in text
-    assert "You work alone" not in text
-    assert "Write math in LaTeX, as $\\sigma = 1.2 \\pm 0.3$ pb in a line, and an equation as $$...$$" in text
+    assert "split_task" in text and "You work alone" not in text
+    assert "8. Write math in LaTeX: $\\sigma = 1.2 \\pm 0.3$ pb in a line, $$...$$ on lines of its own." in text
     assert "Write math in LaTeX" in MANUAL  # the Admin's too
-    assert "never another checkout, and never the main branch" in text
+    assert "never another checkout, never the main branch" in text
 
 
 def test_a_title_that_names_posts_by_number_goes_back_once(team):
