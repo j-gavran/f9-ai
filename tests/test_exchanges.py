@@ -112,3 +112,38 @@ def test_a_task_starts_from_the_posts_closest_to_it_in_full(team):
     assert all("(by worker-2): " in line for line in lines[:3])  # the closest three with their text, cut short
     assert sum(line.endswith("...") for line in lines[:3]) == 2
     assert lines[3].endswith("(by worker-2)")  # past them, a title
+
+
+def points(hub, name, kind):
+    return [event["reason"] for event in hub.board.events(name) if event["kind"] == kind]
+
+
+def test_help_earns_credit_when_the_asker_builds_on_it_or_a_check_held(team):
+    asker, helper = Actor("worker-1", "member"), Actor("worker-2", "member")
+    question = team.post(asker, {"type": "question", "title": "Which epoch fails first?"})
+    answer = team.post(helper, {"type": "finding", "title": "Epoch 3 fails first", "reply_to": question})
+    other = team.post(helper, {"type": "finding", "title": "The loader is slow"})
+    team.post(Actor("worker-3", "member"), {"type": "finding", "title": "So clamp at epoch 3", "refs": [answer]})
+    assert points(team, "worker-2", "helped") == []  # another than the asker built on it
+    team.post(asker, {"type": "finding", "title": "Clamping p fixes epoch 3", "refs": [answer, other]})
+    team.post(asker, {"type": "finding", "title": "And epoch 4 is fine", "refs": [answer]})
+    assert points(team, "worker-2", "helped") == [
+        f"worker-1 built on #{answer}, an answer in the thread of its #{question}, in #{answer + 3}."
+    ]  # once, and not for a post of its own thread
+    task, agent = at_work(team, "Find where the loss becomes NaN")
+    finding = team.post(agent, {"type": "finding", "title": "The focal term takes log(0)", "task": task})
+    second = team.post(agent, {"type": "finding", "title": "The scale overflows in float16", "task": task})
+    team.crew.report(agent, {"task": task, "outcome": "failed", "title": "No luck", "body": "x"}, team.post)
+    team.crew.schedule()
+    verdicts = {finding: "confirm", second: "contest"}
+    checkers = {}
+    for check in checks(team):
+        checker = Actor(team.board.get_task(check["id"])["assignee"], "member")
+        checkers[check["post"]] = checker.name
+        data = {"task": check["id"], "outcome": verdicts[check["post"]], "title": "Seen in loss.py", "body": "Line 12."}
+        team.crew.report(checker, data, team.post)
+    conclusion = team.post(asker, {"type": "conclusion", "title": "Clamp p at 1e-7", "refs": [finding, second]})
+    team.decide(ADMIN, {"posts": [conclusion], "verdict": "accepted", "reason": "It holds."})
+    held = [reason for reason in points(team, checkers[finding], "helped") if reason.startswith("Its check #")]
+    assert len(held) == 1 and held[0].endswith(f"of #{finding}, which accepted #{conclusion} built on, held.")
+    assert not any(f"of #{second}," in reason for reason in points(team, checkers[second], "helped"))  # contested

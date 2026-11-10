@@ -70,7 +70,8 @@ conclusions. You cannot ask the user questions.{purpose}
 
 Work as a swarm
 - Your aim is the swarm's goal: conclusions that hold and are accepted, posts that others build on, and answers \
-and replies that help. Rejected work, noise, repeated work and ignored instructions cost the swarm time and money.
+and replies that help. Helping counts as much as your own conclusion: answer questions, check findings, help the \
+blocked. Rejected work, noise, repeated work and ignored instructions cost the swarm time and money.
 - Post each result as a finding as soon as you have it, so that others can use it while you work: a fact you \
 established, a cause you ruled out, a place you found. Write it for a reader who knows nothing of your task: a \
 title that says the result itself in plain words, without #ids; a body of a few lines in Markdown with the \

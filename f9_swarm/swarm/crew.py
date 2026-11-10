@@ -1014,6 +1014,18 @@ class Crew:
             "hub", title, role=role, priority=3, kind="check", post=post["id"], subforum=post["subforum"]
         )  # fmt: skip
 
+    def checks_of(self, finding: int) -> list[dict[str, Any]]:
+        """Return the checks of finding `finding` that found it held: confirmed, or added to."""
+        post = self.board.get_post(finding)
+        if post is None or post["type"] != "finding":
+            return []
+        found = []
+        for reply in self.board.thread(post["thread"]):
+            task = self.board.get_task(int(reply["task"])) if reply["parent"] == finding and reply["task"] else None
+            if task is not None and task["kind"] == "check" and not reply["title"].startswith(CHECK_WORDS["contest"]):
+                found.append(reply)
+        return found
+
     def answered(self, post_id: int) -> bool:
         """Return whether post `post_id` has a reply of another than its author."""
         post = self.board.get_post(post_id)
@@ -2351,7 +2363,7 @@ class Crew:
                     "checked": True,
                 }
                 post_id = post(actor, {**answer, "task": task["id"], "subforum": task["subforum"]})
-                self.reputation.apply("done", "hub", actor.name, f"Task #{task['id']} answered #{question}.")
+                self.reputation.apply("helped", "hub", actor.name, f"Task #{task['id']} answered #{question}.")
             else:
                 asked = self.board.get_post(question)
                 if asked is not None and asked["type"] == "blocker":  # the crew could not help: the Admin, at once

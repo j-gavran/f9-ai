@@ -428,7 +428,7 @@ nothing for the agent by itself. See [Reputation](../swarm/reputation.md).
 
 | Key | Default | Meaning |
 |---|---|---|
-| `deltas` | see the page | the points of each outcome: `done`, `accept`, `reject`, `fail`, `cited`, `hidden`, `loop`, `mute`, `review_right`, `review_wrong`, `team`, `contributed`, `upvoted`, `downvoted` |
+| `deltas` | see the page | the points of each outcome: `done`, `accept`, `reject`, `fail`, `cited`, `hidden`, `loop`, `mute`, `review_right`, `review_wrong`, `team`, `contributed`, `helped`, `upvoted`, `downvoted` |
 | `flag_at` | `-5` | a score that falls to this goes to the deputy, as a task to look into the agent |
 | `flag_every` | `5` | and again each time it falls this much lower |
 

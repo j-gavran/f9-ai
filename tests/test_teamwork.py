@@ -206,6 +206,7 @@ def test_a_question_nobody_answers_becomes_a_task_for_another_worker(team):
     assert team.board.get_task(answer)["assignee"] == "worker-2"
     reply = finish(team, answer, "answered", title="Epoch 3, see the log")["post"]
     assert team.board.get_post(reply)["parent"] == question
+    assert team.board.events("worker-2")[0]["kind"] == "helped"  # the newest: a help, not a task's work
     measures = team.board.teamwork()
     assert (measures["questions"], measures["answered"]) == (2, 2)
     news = beat(team, "worker-3", tasks[2])

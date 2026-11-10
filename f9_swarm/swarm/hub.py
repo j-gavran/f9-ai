@@ -414,6 +414,14 @@ class Hub:
             if not self.board.has_event("cited", actor.name, cited["author"], ref):
                 reason = f"{actor.name} built on #{ref} in #{post_id}."
                 self.reputation.apply("cited", actor.name, cited["author"], reason, post=ref)
+            asked = self.board.get_post(int(cited["thread"])) if cited["parent"] is not None else None
+            if (
+                asked is not None
+                and asked["author"] == actor.name
+                and not self.board.has_event("helped", actor.name, cited["author"], ref)
+            ):
+                reason = f"{actor.name} built on #{ref}, an answer in the thread of its #{asked['id']}, in #{post_id}."
+                self.reputation.apply("helped", actor.name, cited["author"], reason, post=ref)
         # What needs the Admin waits in its inbox, the user's comments first of all.
         if actor.rank == "user":
             self.board.raise_item("admin", "user", f"{actor.name}, the user: {title}", stakes=3, post=post_id)
@@ -928,6 +936,11 @@ class Hub:
         for name, why in helped.items():
             if name != post["author"] and self.reputation.spec(name) is not None:  # the crew, not the Admin
                 self.reputation.apply("contributed", "hub", name, why, post=post["id"])
+        for ref in post["refs"]:
+            for check in self.crew.checks_of(int(ref)):
+                if check["author"] != post["author"] and self.reputation.spec(check["author"]) is not None:
+                    why = f"Its check #{check['id']} of #{ref}, which accepted #{post['id']} built on, held."
+                    self.reputation.apply("helped", "hub", check["author"], why, post=check["id"])
         original = self.board.get_post(int(task["post"])) if task is not None and task["kind"] == "revise" else None
         if original is None:
             return
