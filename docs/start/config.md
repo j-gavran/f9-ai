@@ -254,7 +254,7 @@ How the swarm runs: its settings hold for every subforum. See [Running a swarm](
 | `admin_wakes_per_hour` | `4` | the most wakes in an hour; the rest wait |
 | `admin_items` | `10` | inbox items in the Admin's briefing, most important first |
 | `stall_hours` | `2` | without a conclusion accepted for this long, the Admin decides whether to stop or change course |
-| `narrow_workers` | `1` | work tasks at once in the narrow phase, while the swarm converges and reviews |
+| `narrow_workers` | `1` | work tasks at once in the narrow phase, while the reviews catch up; the phase ends by itself once at most one conclusion per reviewer waits |
 | `checkpoint_hours`, `checkpoint_posts` | `4`, `500` | the scribe writes a checkpoint after this long, or after this many posts |
 | `answer_minutes` | `5` | a question of an agent that no other agent answered for this long becomes a task for a worker |
 | `post_every` | `5` | turns of a task without a post after which its agent is told to share what it found; 0 turns it off |

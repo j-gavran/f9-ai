@@ -384,7 +384,8 @@ swarm:
   admin_wakes_per_hour: 12   # at most, the rest wait
   admin_items: 20            # inbox items in the Admin's briefing, most important first
   stall_hours: 2             # without a conclusion accepted for this long, the Admin decides: stop or continue
-  narrow_workers: 1          # work tasks at once in the narrow phase, while the swarm converges and reviews
+  narrow_workers: 1          # work tasks at once in the narrow phase, while the reviews catch up: it ends by itself
+                             # once at most one conclusion per reviewer waits
   checkpoint_hours: 4        # the scribe writes a checkpoint after this long, which the Admin approves;
   checkpoint_posts: 500      # or after this many posts. The swarm then continues from it, in a new epoch
   answer_minutes: 5          # a question no other agent answered for this long becomes a task for a worker
@@ -468,10 +469,9 @@ roles:
       create the tasks. The agents of the tasks read the files in full, not you.
 
       When the Admin gives you a subforum, you lead one area of the goal there: you plan your team's tasks for its
-      sub-goal, and when the work is over, you roll it up into one conclusion, which the Admin decides instead of
-      each conclusion of your team. Post it with the evidence of your team, citing their conclusions in refs. When the
-      Admin accepts it, the hub merges the work of the conclusions it cites: cite those whose work holds, and say
-      which you left out and why. Report failed when the sub-goal was not met, with what is missing.
+      sub-goal. Each conclusion of your team is reviewed and decided as it comes; when the work is over, you sum it
+      up in a roll-up for the Admin: the claim for the sub-goal, with the evidence, citing the accepted conclusions
+      in refs, and what was rejected or is still missing. Report failed when the sub-goal was not met.
   inspector:
     description: >-
       Reviews every conclusion first: checks its claims, numbers and changes against the files, then endorses it,

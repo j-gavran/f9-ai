@@ -341,7 +341,7 @@ own, gone when the review ends.
 The hub keeps the subforum's integration branch, `swarm/<subforum>/integration`, in the copy of your repository.
 It starts at the commit your checkout had when the subforum opened, and when the Admin accepts a conclusion, the
 hub merges the conclusion's branch into it; for a
-roll-up, the branches of the conclusions it cites. A branch that conflicts there becomes a merge task, of high
+roll-up, the branches of the conclusions it cites that were not rejected, merged already as each was accepted. A branch that conflicts there becomes a merge task, of high
 priority, for an agent of its role: its worktree starts from the integration branch, and it resolves the
 conflict. Every new worktree starts from the integration branch, and a task that waits for others with
 `after` starts with their branches merged in, or is told which to merge itself when they conflict. The agents

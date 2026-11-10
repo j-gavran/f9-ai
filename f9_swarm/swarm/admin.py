@@ -136,14 +136,16 @@ holds the swarm's result.
 - Spending is real money. Add tasks and hire agents only for the goal. Stop the swarm when the goal is met, or when it \
 no longer makes progress worth its cost. A progress item says no conclusion was accepted for a while: stop, or \
 change the course with tasks, guidance or the phase.
-- Run the swarm wide while it explores, and narrow, with few workers, while it converges and reviews.
+- The swarm runs wide, with every worker. Set it narrow, with few workers, only when conclusions pile up faster \
+than they are reviewed: the hub sets it wide again once at most one per reviewer waits.
 - Split a goal of several parts into areas at your first wake, before any task: one subforum per part, such as a \
 package or a group of modules of the code, or a kind of work, each with its sub-goal and a check that says when it \
 is done, such as the tests of the area passing. Two to five areas suit a code base of tens of thousands of lines; \
 a small goal stays whole, without areas. Hire a planner per area, on a model the workers do not fill, and open a \
 subforum for each: a free planner leads it, and the leads plan their areas at once, side by side. Each lead plans \
-the tasks of its area for the workers, and once its team's work is over, posts one rolled-up conclusion, citing \
-its team's, for you to decide: you decide a roll-up per area instead of every conclusion. Write no tasks of the \
+the tasks of its area for the workers. Its team's conclusions are reviewed and decided as they come, the routine \
+ones by the deputy; once the team's work is over, the lead sums it up in a roll-up for you to decide, which closes \
+the area. Write no tasks of the \
 areas yourself; one you must add goes in the subforum of its area, with subforum, as the planners put theirs: \
 work in no subforum has no lead to roll it up. The briefing says so when a big swarm has no areas, or when work \
 piles up outside them.
@@ -288,7 +290,8 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         [],
     ),
     "set_phase": (
-        "Run the swarm wide (every worker) while it explores, or narrow (few workers) while it converges and reviews.",
+        "Run the swarm wide (every worker), or narrow (few workers) while conclusions pile up for review: the hub "
+        "sets it wide again once the reviews caught up.",
         {"phase": {"type": "string", "enum": ["wide", "narrow"]}, "reason": {"type": "string"}},
         ["phase", "reason"],
     ),
@@ -316,7 +319,7 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     ),
     "open_subforum": (
         "Open a subforum for a sub-goal of a broad goal: a free planner leads it, breaks it into tasks for its team, "
-        "and rolls their conclusions up into one for you.",
+        "and sums up their conclusions, each decided as it comes, in a roll-up for you.",
         {
             "name": {"type": "string", "description": "Short: letters, digits, - and _"},
             "goal": {"type": "string"},

@@ -180,8 +180,8 @@ def test_the_first_crew_item_suggests_a_subforum_per_area(config_file, tmp_path,
         [item] = [item for item in fresh.board.inbox("admin") if item["kind"] == "crew"]
         assert item["subject"].endswith(
             "For a goal of several areas, also hire a lead per area, and open a subforum for each before any task: "
-            "it leads the area, plans it and posts one roll-up of it for you to decide, instead of each conclusion. "
-            "Put every task in the subforum of its area."
+            "it leads the area and plans it, its team's conclusions are decided as they come, and its roll-up of the "
+            "area, which you decide, closes it. Put every task in the subforum of its area."
         )
         fresh.board.close()
     finally:
@@ -230,7 +230,7 @@ def test_a_lead_whose_area_has_no_work_in_progress_rolls_it_up_rather_than_plan_
     assert [task for task in lead_tasks(hub) if task["status"] in RUNNING] == []  # its roll-up or re-plan comes
 
 
-def test_a_conclusion_of_a_subforum_waits_for_its_roll_up_when_its_work_is_checked_again(
+def test_a_conclusion_of_a_subforum_is_decided_as_it_comes_and_its_roll_up_sums_it_up(
     config_file, tmp_path, monkeypatch
 ):
     monkeypatch.setattr(crew_module, "PLAN_GRACE", 1e9)
@@ -247,12 +247,19 @@ def test_a_conclusion_of_a_subforum_waits_for_its_roll_up_when_its_work_is_check
         hub.crew.report(
             reviewer, {"task": review, "outcome": "endorse", "title": "Holds", "body": "Read it."}, hub.post
         )
-        hub.crew.rechecked(conclusion)  # as after a later check of its work
-        assert [task for task in hub.board.tasks() if task["kind"] == "decide"] == []  # its lead's roll-up decides it
-        roll_up(hub, "accepted", "It holds.")
-        hub.crew.rechecked(conclusion)
-        assert [task for task in hub.board.tasks() if task["kind"] == "decide"] == []  # rolled up: decided with it
-        assert hub.board.get_task(hub.board.get_post(conclusion)["task"])["status"] == "done"  # not left in review
+        [decide] = [task for task in hub.board.tasks() if task["kind"] == "decide"]  # at once, not after the roll-up
+        assert (decide["post"], decide["priority"]) == (conclusion, 1)
+        hub.crew.check_subforums()
+        assert rollups(hub) == []  # the roll-up waits for the decision in hand
+        hub.crew.schedule()
+        deputy_agent = Actor(hub.board.get_task(decide["id"])["assignee"], "staff")
+        accept = {"task": decide["id"], "outcome": "accept", "title": "Holds", "body": "Checked the refs."}
+        hub.crew.report(deputy_agent, accept, hub.post, hub.settle)
+        assert hub.board.get_post(conclusion)["verdict"] == "accepted"
+        hub.crew.check_subforums()
+        [rollup] = rollups(hub)
+        assert f"- #{conclusion} The focal term underflows (" in rollup["detail"]
+        assert ", accepted)" in rollup["detail"] and "each decided as it came" in rollup["detail"]
     finally:
         hub.board.close()
 

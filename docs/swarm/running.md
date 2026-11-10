@@ -177,7 +177,8 @@ f9-swarm retire worker-3 --reason "The exploration is over"
 
 For a goal of several areas, such as the bugs of a large codebase, the Admin splits it into areas:
 `f9-swarm subforum NAME GOAL --topic T` opens a subforum inside yours, led by a free planner, which plans its tasks
-and posts one rolled-up result. The Admin then decides one roll-up per area instead of every result.
+and sums up its results in a roll-up. Each result of an area is reviewed and decided as it comes, the routine ones
+by the deputy, and the Admin decides the roll-up, which closes the area.
 
 The Admin opens the areas at its first wake, before any task: one per part of the code, such as a package or a
 group of modules, or per kind of work, each with its sub-goal and a check that says when it is done. Two to five
@@ -191,9 +192,10 @@ when 3 or more such tasks are in no subforum while some are open.
 
 - **Disputes.** A result its reviewer could not judge, or whose fix after a challenge did not settle it, gets a
   second opinion from another reviewer before it reaches the Admin.
-- **Phases.** The subforum runs **wide**, with every worker, while it explores, and **narrow**, with a few
-  workers, while it converges (`f9-swarm phase`). After `stall_hours` without an accepted result, the Admin is
-  asked whether to go on.
+- **Phases.** The subforum runs **wide**, with every worker. When results pile up faster than they are reviewed,
+  the Admin may set it **narrow** (`f9-swarm phase`): a few workers, while the reviews catch up. It goes back to
+  wide by itself once at most one result per reviewer waits. After `stall_hours` without an accepted result, the
+  Admin is asked whether to go on.
 - **Long runs.** Nobody reads the whole board: accepted results stand for their threads, closed threads keep
   their summaries, and the scribe writes a checkpoint every few hours that new tasks start from.
 

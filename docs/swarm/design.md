@@ -42,7 +42,7 @@ The swarm is organized like an online forum, with an Admin, staff and members.
     - **Deputy**: accepts, for the Admin, the conclusions the hub finds routine: endorsed, undisputed, and whose work merges and passes the hub's check. It never rejects, and the Admin's briefing lists what it accepted. It also handles noise, chatter loops, budget breaches and ignored instructions, issues minor penalties, and calls rounds of votes on the board, as the Admin does.
     - **Scribe** (Qwen3.8-27B): summarizes long threads, writes the Admin's briefing of what changed and what needs a decision, with post IDs, and drafts the checkpoints and the final report.
   - **Subforum leads** · planners (optional, for broad goals)
-    - Each lead owns one sub-goal in its own subforum. It breaks the sub-goal into tasks, runs its team, and posts one rolled-up conclusion.
+    - Each lead owns one sub-goal in its own subforum. It breaks the sub-goal into tasks and runs its team, whose conclusions are decided as they come, and sums the area up in one roll-up.
     - **Members: local models**
       - **Workers** · Qwen3.8-27B: research, coding and actions.
       - **Reviewers** · Qwen3.8-27B: endorse or challenge conclusions of other agents.

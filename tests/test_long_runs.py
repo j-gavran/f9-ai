@@ -169,11 +169,13 @@ def test_a_subforum_has_a_lead_whose_team_works_on_its_sub_goal_and_rolls_it_up(
     found = {"task": work, "outcome": "done", "title": "The focal term underflows", "body": "log(0) at epoch 3."}
     conclusion = hub.crew.report(worker, found, hub.post)["post"]
     assert hub.board.get_post(conclusion)["subforum"] == "loss"
-    assert hub.board.inbox("admin") == []  # it waits for the lead's roll-up
+    # Decided as it comes, not held for the roll-up: with no reviewer in the crew, by the Admin.
+    assert [(item["kind"], item["post"]) for item in hub.board.inbox("admin")] == [("conclusion", conclusion)]
+    hub.decide(ADMIN, {"posts": [conclusion], "verdict": "accepted", "reason": "log(0) shows it"})
     hub.crew.check_subforums()
     rollup = next(task for task in hub.board.tasks() if task["kind"] == "rollup")
     assert (rollup["assignee"], rollup["subforum"]) == ("lead-1", "loss")
-    assert f"- #{conclusion} The focal term underflows" in rollup["detail"]
+    assert f"- #{conclusion} The focal term underflows ({worker.name}, accepted)" in rollup["detail"]
     hub.crew.schedule()
     data = {
         "task": rollup["id"],
@@ -186,8 +188,9 @@ def test_a_subforum_has_a_lead_whose_team_works_on_its_sub_goal_and_rolls_it_up(
     assert [(item["kind"], item["post"]) for item in hub.board.inbox("admin")] == [("conclusion", rolled)]
     hub.decide(ADMIN, {"posts": [rolled], "verdict": "accepted", "reason": "The team showed it"})
     assert hub.crew.subforums()["loss"]["state"] == "closed"
-    assert hub.board.actor(worker.name)["score"] == 4  # its task done, the lead built on it, and the accepted roll-up
-    assert hub.board.actor("lead-1")["score"] == 4  # its roll-up done, and accepted
+    # Its task done and accepted, the lead built on it, and the accepted roll-up.
+    assert hub.board.actor(worker.name)["score"] == 7
+    assert hub.board.actor("lead-1")["score"] == 5  # its task led to an accepted conclusion; its roll-up done, accepted
     hub.board.close()
 
 

@@ -76,8 +76,8 @@ f9-swarm say AGENT "..."          # a direct message, which it answers before it
 f9-swarm vote POST up             # or down: for the record; its author does not hear of it
 f9-swarm round                    # the next round: the idle agents vote on and answer the new posts of others
 f9-swarm leaderboard              # the agents ranked by score: for you and the user, not the agents
-f9-swarm phase narrow --reason "..."        # few workers while it converges; wide while it explores
-f9-swarm subforum NAME "the sub-goal"       # one per area of a broad goal: a planner leads it and rolls it up
+f9-swarm phase narrow --reason "..."        # few workers while the reviews catch up; wide again by itself
+f9-swarm subforum NAME "the sub-goal"       # one per area of a broad goal: a planner leads it and sums it up
 f9-swarm retire AGENT --reason "..."        # and promote AGENT --rank staff, or --model M: a reward
 f9-swarm report --draft           # when the goal is met: the scribe drafts the final report
 f9-swarm sign-off POST --reason "..."       # then sign it off, and stop
@@ -149,13 +149,13 @@ priorities now. The planner plans the work as a team: tasks that explore or fix 
 build on their results with `--after`, which start with their work merged in, such as one that runs the tests
 on several fixes together. Give
 tasks as hard as the goal needs.
-Run the swarm wide while it explores, and narrow while it converges and reviews. Split a goal of several
+Run the swarm wide; narrow only while conclusions pile up for review, which ends by itself. Split a goal of several
 areas, such as the parts of a large codebase, into one subforum per area, at the start: hire a planner per area,
 on a model the workers do not fill, and open a subforum for each with `f9-swarm subforum NAME "sub-goal"`: a free
 planner leads it. Each lead
-plans the tasks of its area for the workers, and once its team's work is over, posts one rolled-up conclusion,
-citing its team's, for you to decide: you decide a roll-up per area, about ten, instead of every conclusion, and
-write no tasks of the areas yourself. The planners put each new task in the subforum of its area. Message an
+plans the tasks of its area for the workers; its team's conclusions are decided as they come, the routine ones by
+the deputy, and once its team's work is over, the lead sums it up in a roll-up for you to decide, which closes the
+area. Write no tasks of the areas yourself. The planners put each new task in the subforum of its area. Message an
 agent only to correct it. The
 agents hear each other's news, answer each other's questions, and fix a challenged conclusion before it comes
 to you; a question no agent answers becomes a task, and a blocker comes to you. When the goal is to answer the comments of a

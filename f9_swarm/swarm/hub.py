@@ -433,8 +433,8 @@ class Hub:
         leads = [name for name, role in self.config.roles.items() if "lead" in role.kinds]
         areas = (
             f" For a goal of several areas, also hire a {leads[0]} per area, and open a subforum for each before any "
-            "task: it leads the area, plans it and posts one roll-up of it for you to decide, instead of each "
-            "conclusion. Put every task in the subforum of its area."
+            "task: it leads the area and plans it, its team's conclusions are decided as they come, and its roll-up "
+            "of the area, which you decide, closes it. Put every task in the subforum of its area."
             if leads
             else ""
         )
@@ -1178,7 +1178,8 @@ class Hub:
         detail = (
             f"Your sub-goal: {goal.strip()}\nBreak it into tasks for your team with create_task: small, each with one "
             "goal and a check that says when it is done, for the role worker. They run at once, so none waits for "
-            "another. When your team's work is over, you roll its conclusions up into one."
+            "another. Each conclusion of your team is decided as it comes; when your team's work is over, you sum it "
+            "up in a roll-up for the Admin."
         )
         return self.board.add_task(
             actor.name, f"Lead subforum {name}", detail, role=lead["role"], priority=1, assignee=lead["name"],
@@ -1199,10 +1200,6 @@ class Hub:
                 why = f"The roll-up #{rollup['id']} of subforum {name}, which builds on #{ref}, was {verdict}."
                 self.reputation.apply("team", "hub", cited["author"], why, sign=sign, post=rollup["id"])
         forums[name]["state"] = "closed" if verdict == "accepted" else "open"
-        if verdict == "accepted":
-            for task in self.board.tasks("review"):
-                if task["subforum"] == name:
-                    self.board.update_task(task["id"], status="done")  # its conclusion was decided with the roll-up
         if verdict == "rejected":
             forums[name]["asked"] = 1  # the plan below is its lead's one more
         self.board.set("subforums", json.dumps(forums))

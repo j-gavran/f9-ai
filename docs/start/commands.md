@@ -157,6 +157,6 @@ and they act on it.
 | `f9-swarm report [--draft [--guidance G]]` | prints the final report, also of a closed subforum; `--draft` asks the scribe for one |
 | `f9-swarm sign-off POST --reason R` | signs off the scribe's final report |
 | `f9-swarm approve-checkpoint POST --reason R` | approves a checkpoint: the swarm continues from it |
-| `f9-swarm phase wide\|narrow --reason R` | runs the swarm wide, or narrow with `swarm.narrow_workers` work tasks at once |
+| `f9-swarm phase wide\|narrow --reason R` | runs the swarm wide, or narrow with `swarm.narrow_workers` work tasks at once while the reviews catch up; it goes wide again by itself |
 
 Every decision needs a reason, which is posted on the board and kept in the moderation log.

@@ -117,10 +117,24 @@ def test_agents_idle_for_long_come_to_the_admin(staffed):
     assert len([item for item in staffed.board.inbox("admin") if item["kind"] == "idle"]) == 1  # one at a time
 
 
-def test_the_narrow_phase_plans_nothing_for_idle_agents(staffed):
+def test_the_narrow_phase_plans_nothing_until_the_reviews_catch_up(staffed):
+    conclusions = []
+    for title in ("One", "Two"):
+        task = add_task(staffed, title)
+        staffed.crew.schedule()
+        worker = Actor(staffed.board.get_task(task)["assignee"], "member")
+        done = {"task": task, "outcome": "done", "title": title, "body": "Done."}
+        conclusions.append(staffed.crew.report(worker, done, staffed.post)["post"])
     staffed.board.set("phase", "narrow")
+    before = len(plans(staffed))
+    staffed.board.set("last_dispatch", "0")
     staffed.crew.schedule()
-    assert plans(staffed) == []
+    assert (len(plans(staffed)), staffed.board.get("phase")) == (before, "narrow")  # two wait, and no reviewer
+    staffed.decide(ADMIN, {"posts": [conclusions[0]], "verdict": "accepted", "reason": "It holds."})
+    staffed.crew.schedule()
+    assert staffed.board.get("phase") == "wide"  # one waits: the reviews caught up
+    [event] = [event for event in staffed.board.events("swarm") if event["kind"] == "phase"]
+    assert (event["actor"], event["reason"]) == ("hub", "wide: the reviews caught up, 1 conclusion(s) wait")
 
 
 def test_agents_without_a_free_slot_are_not_idle(config_file, tmp_path, monkeypatch):

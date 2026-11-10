@@ -785,7 +785,8 @@ class Crew:
             return
         post = self.board.get_post(conclusion)
         title = f"Decide #{conclusion}: {post['title'] if post else ''}"[: self.settings.title_chars]
-        self.board.add_task("hub", title, role=deputy, priority=2, kind="decide", post=conclusion)
+        # Before new work: what is accepted is merged into the integration branch, where the next tasks start.
+        self.board.add_task("hub", title, role=deputy, priority=1, kind="decide", post=conclusion)
 
     def rechecked(self, conclusion: int) -> None:
         """Send an endorsed conclusion on after a later check of its work: to the deputy when it is routine now, or
@@ -793,7 +794,7 @@ class Crew:
         again.
         """
         post = self.board.get_post(conclusion)
-        if post is None or post["verdict"] or not endorsed_post(self.board, post) or self.rolled_up(post):
+        if post is None or post["verdict"] or not endorsed_post(self.board, post):
             return
         why = self.not_routine(conclusion) if self.role_of_kind("decide") is not None else "the swarm has no deputy"
         if not why:
@@ -833,22 +834,6 @@ class Crew:
     def open_subforums(self) -> list[str]:
         """Return the names of the subforums that are open."""
         return [name for name, forum in self.subforums().items() if forum["state"] == "open"]
-
-    def rolled_up(self, post: dict[str, Any]) -> bool:
-        """Return whether conclusion `post` is its subforum's lead's to roll up, or was rolled up already: the
-        roll-up decides it, not the deputy or the Admin on its own.
-        """
-        forum = self.subforums().get(post["subforum"]) if post["subforum"] else None
-        return forum is not None and (self.awaits_rollup(post["id"]) or post["id"] in forum.get("rolled", []))
-
-    def awaits_rollup(self, post_id: int) -> bool:
-        """Return whether conclusion `post_id` belongs to an open subforum, whose lead rolls it up."""
-        post = self.board.get_post(post_id)
-        task = self.board.get_task(post["task"]) if post is not None and post["task"] else None
-        if task is None or task["kind"] not in ("work", "revise") or not task["subforum"]:
-            return False
-        forum = self.subforums().get(task["subforum"])
-        return forum is not None and forum["state"] == "open"
 
     def plan_subforum(self, name: str, why: str) -> int | None:
         """Give the lead of subforum `name` a task to plan its team's work, saying `why`, and return it."""
@@ -893,19 +878,26 @@ class Crew:
                 if post["subforum"] == name and post["author"] != forum["lead"] and post["verdict"] != "revised"
             ]  # fmt: skip
             concluded = {post["id"] for post in team}
-            # The roll-up waits for the reviews of the team's conclusions, not for decisions: the Admin decides the
-            # roll-up, not each conclusion of the team.
+            # Each conclusion of the team is reviewed and decided as it comes: the roll-up waits for those in hand.
             if any(
-                task["kind"] in ("review", "opinion") and task["post"] in concluded and task["status"] in running
+                task["kind"] in ("review", "opinion", "decide") and task["post"] in concluded
+                and task["status"] in running
                 for task in self.board.tasks()
-            ):
+            ):  # fmt: skip
                 continue
             if concluded - set(forum.get("rolled", [])):
-                lines = [f"- #{post['id']} {post['title']} ({post['author']})" for post in team]
+                lines = []
+                for post in team:
+                    state = {"accepted": "accepted", "rejected": "rejected", "contested": "challenged"}.get(
+                        post["verdict"], "not decided yet"
+                    )
+                    lines.append(f"- #{post['id']} {post['title']} ({post['author']}, {state})")
                 detail = (
-                    f"Your sub-goal: {forum['goal']}\nThe conclusions of your team:\n" + "\n".join(lines)
-                    + "\nPost one conclusion for the sub-goal with the report tool: the claim, and the evidence of your "
-                    "team, citing their conclusions in refs. Report failed if the sub-goal was not met."
+                    f"Your sub-goal: {forum['goal']}\nThe conclusions of your team, each decided as it came:\n"
+                    + "\n".join(lines)
+                    + "\nSum up for the Admin what your area established, with the report tool: the claim for the "
+                    "sub-goal, with the evidence, citing the accepted conclusions in refs, and what was rejected or is "
+                    "still missing. Report failed if the sub-goal was not met."
                 )  # fmt: skip
                 lead = self.board.actor(forum["lead"])
                 self.board.add_task(
@@ -991,10 +983,10 @@ class Crew:
         return True
 
     def forward(self, task: dict[str, Any], conclusion: int) -> None:
-        """Send conclusion `conclusion` of `task` on: to its review, else to the Admin, unless the lead of its
-        subforum rolls it up.
+        """Send conclusion `conclusion` of `task` on: to its review, else to the Admin. One of a subforum's team too:
+        each conclusion is decided as it comes, and the lead's roll-up sums up the decided work.
         """
-        if self.ask_review(task, conclusion) or self.awaits_rollup(conclusion):
+        if self.ask_review(task, conclusion):
             return
         post = self.board.get_post(conclusion)
         if post is not None:
@@ -1435,10 +1427,32 @@ class Crew:
                 )
         return "message admin with what you saw and what you propose."
 
+    def end_narrow(self) -> None:
+        """End the narrow phase once the conclusions that wait for a review or a decision are few, at most one per
+        agent that reviews: it holds new work back so that the reviews catch up, and held longer, it only idles the
+        crew.
+        """
+        if self.board.get("phase") != "narrow":
+            return
+        waiting = 0
+        for task in self.board.tasks("review"):
+            if task["kind"] in ("work", "revise", "rollup"):
+                waiting += 1
+        role = self.role_of_kind("review")
+        reviewers = 0
+        for actor in self.agents():
+            if actor["role"] == role and actor["status"] == "active":
+                reviewers += 1
+        if waiting > max(reviewers, 1):
+            return
+        self.board.set("phase", "wide")
+        self.board.log("phase", "hub", "swarm", f"wide: the reviews caught up, {waiting} conclusion(s) wait")
+
     def schedule(self) -> list[int]:
         """Give open tasks, highest priority first, to idle agents with a free model slot; return the tasks started."""
         if self.board.get("status") != "running":
             return []
+        self.end_narrow()
         started = []
         busy: set[str] = set()
         ended: set[int] = set()  # rounds on the board ended in this pass, for tasks that wait
@@ -2128,9 +2142,7 @@ class Crew:
             post_id = self.board.post(
                 actor.name, "review", title, body, reply_to=target, review=outcome, task=task["id"]
             )
-            if outcome == "endorse" and self.awaits_rollup(target):
-                self.board.log("endorse", actor.name, "swarm", f"#{target} waits for its lead's roll-up.", post=target)
-            elif outcome == "endorse":
+            if outcome == "endorse":
                 self.endorsed(target, f"{actor.name} endorses #{target}: {title}")
             elif outcome == "challenge":
                 self.board.update_post(target, verdict="contested")
