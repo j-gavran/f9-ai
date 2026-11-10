@@ -131,10 +131,11 @@ def test_an_agent_hears_of_the_scratch_directory_its_runner_gave_it(team, monkey
     monkeypatch.setenv("TMPDIR", str(local))
     heard = []
     preamble = member.preamble
-    monkeypatch.setattr(member, "preamble", lambda *args: heard.append(args[4]) or preamble(*args))
+    monkeypatch.setattr(member, "preamble", lambda *args, **kw: heard.append((args[4], kw)) or preamble(*args, **kw))
+    monkeypatch.setattr(team.config.swarm, "knowledge_dir", str(tmp_path))  # a swarm with a knowledge base
     task = add_task(team, "Make x two")
     work(team, monkeypatch, task, call("report", outcome="done", title="x is two", body="Nothing changed."))
-    assert heard == [local]
+    assert heard == [(local, {"knowledge": True})]  # and that it has one: a rule says so
 
 
 def test_a_review_reads_the_work_in_a_checkout_of_its_own(team, monkeypatch):

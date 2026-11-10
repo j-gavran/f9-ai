@@ -872,3 +872,28 @@ def test_docling_writes_the_web_pages_from_before_in_markdown_once(tmp_path, web
     meta = json.loads((base.documents_dir / app / "meta.json").read_text())
     assert meta["text_by"] == "page"  # Docling found no text in it: it keeps its own, and is not tried again
     base.close()
+
+
+def test_the_base_keeps_only_the_documents_it_added_not_what_was_written_in_its_folder_by_hand(kb, web):
+    paper = kb.add("2301.00002", "researcher-1")["id"]
+    for name, meta in (
+        (
+            "type2-theory-summary-v4",
+            {"id": "type2-theory-summary-v4", "kind": "note", "title": "Type-II seesaw in brief"},
+        ),
+        ("arxiv-2605.26487", {"id": "arxiv-2605.26487", "kind": "arxiv", "title": "Filed by hand"}),  # no files
+        ("pdf-cms-pas", {"id": "pdf-cms-pas", "kind": "report", "files": [], "title": "A note"}),
+        ("cms-pas-exo-11-073", {"id": "cms-pas-exo-11-073", "kind": "pdf", "files": [], "title": "Not its name"}),
+    ):
+        folder = kb.documents_dir / name
+        folder.mkdir()
+        (folder / "meta.json").write_text(json.dumps(meta))
+        (folder / "text.md").write_text("# Type-II seesaw in brief\n\nWhat a subforum found.")
+        with pytest.raises(KnowledgeError, match=f"no document {name}"):
+            kb.get(name)  # unseen at once
+    assert kb.sync() == 0 and [row["id"] for row in kb.documents()["documents"]] == [paper]
+    assert not any((kb.documents_dir / name).exists() for name in ("type2-theory-summary-v4", "arxiv-2605.26487"))
+    assert len(list(kb.trash.glob("type2-theory-summary-v4-*"))) == 1  # to take back by hand, if it was a mistake
+    last = json.loads((kb.folder / "log.jsonl").read_text().splitlines()[-1])
+    assert last["action"] == "remove" and "not added by the knowledge base" in last["reason"]
+    assert kb.search("seesaw") == [] and kb.get(paper)["id"] == paper
