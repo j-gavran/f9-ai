@@ -32,6 +32,7 @@ SPEND_SECONDS = 30.0  # how long the dollars a pledge paid today are reused
 GONE = -1  # the exit code of a process whose runner left
 LOCAL = "local"  # the readiness of the GPU pcs, for a runner: Kerberos to reach them
 ATLAS = "atlas-search"  # the readiness of ATLAS Search, for a runner: its user's token
+DOCLING = "docling"  # the readiness of Docling, for a runner: of a version that reads PDFs, with Docling installed
 UNLIMITED = 1_000_000
 MAX_PLEDGE = 20  # agents at once a user may pledge on one model
 MIN_CLAUDE = 5  # agents at once in all, on the Claude models, of a pledge of a Claude account
@@ -664,6 +665,27 @@ class Pool:
             return None
         vectors = [base64.b64decode(vector) for vector in json.loads(output)]
         return vectors if len(vectors) == len(texts) else None
+
+    def convert(self, path: Path, timeout: float) -> tuple[str, str]:
+        """Return how a runner that reaches the GPU pcs read PDF `path` with Docling, whoever's it is: "done" and its
+        Markdown; "wait" and why, when no runner with Docling reaches the pcs or no pc serves the model now; or "fail"
+        and why, when it could not read it or gave no answer within `timeout` seconds. A runner of a version from
+        before, which would not answer, is not asked.
+        """
+        with self._lock:
+            runner = next(
+                (
+                    found
+                    for found in self.runners.values()
+                    if not found.ready.get(LOCAL) and DOCLING in found.ready and found.ready[DOCLING] is None
+                ),
+                None,
+            )
+        if runner is None:
+            return "wait", "No runner with Docling reaches the GPU pcs."
+        job = {"kind": "convert", "path": str(path)}
+        status, _, output = self.ask("", runner.user, job, timeout, "No runner with Docling reaches the GPU pcs.")
+        return (status if status in ("done", "wait") else "fail"), output
 
     def result(self, token: str, job_id: str, result: list[Any]) -> None:
         """Take in the result of job `job_id` that runner `token` sends at once, as its embeddings, before its poll."""

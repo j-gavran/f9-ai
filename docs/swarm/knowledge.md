@@ -24,7 +24,7 @@ knowledge_base/
     paper.pdf | page.html   a PDF, or a web page, as fetched
     figures/                its images: those a PDF holds, PNG previews of a source's PDF figures, a page's images
     pages/                  the pages of its PDF as PNG, for the plots a PDF draws rather than holds as images
-    text.md                 its readable text, which the search reads
+    text.md                 its readable text, which the search reads: of a PDF alone, Docling's once read
     summary.md              its summary and conclusions, and who wrote them
   .trash/<id>-<time>/       removed documents, which a person can move back
 ```
@@ -53,7 +53,8 @@ for what its agents or its Admin add, with the agent named beside, such as *jang
 - **A journal's page**, such as an article of Springer: its record, from the tags that Google Scholar reads (title,
   authors, year, DOI, journal and abstract), and the whole text of its PDF when that is open. It is the same
   document as its DOI's, however it was added.
-- **A PDF** by its address: its text, with `pdftotext`.
+- **A PDF** by its address: its text, with `pdftotext`, then its tables and formulas too, with
+  [Docling](#pdfs-with-docling).
 - **A file** of yours, from the command line: a PDF, a web page, TeX or text.
 - **A list**, with `f9-swarm knowledge import FILE`: every paper of a BibTeX file, by its `eprint` or else its
   DOI, or of a file of sources, one per line. Those there already are skipped, so an import that stopped goes on
@@ -68,6 +69,34 @@ An arXiv paper and its journal's page or DOI are one document: the arXiv one, wh
 of the journal's, with its summary, and a journal's added after it gives back the arXiv paper.
 
 Only public addresses are fetched: never the daemon's own machine or the pcs of the group.
+
+## PDFs with Docling
+
+A PDF without a TeX source, such as a journal's paper, a talk or a file of yours, is read twice. Its text comes at
+once from `pdftotext`, which reads the words alone: a table becomes a column of numbers, a formula a line of symbols
+out of order, and a scan nothing. Then [Docling](https://docling-project.github.io/docling/) reads it again in the
+background, page by page, with a small vision model on an 8 GB GPU of the group, Granite-Docling-258M
+(`granite-docling-258m`), which writes each page with its headings, its tables in Markdown and its formulas in LaTeX,
+and reads a scan as well. Its text replaces pdftotext's, after the title, authors and abstract; the document's
+passages are indexed and embedded anew, and `meta.json` says `"text_by": "docling"`. An arXiv paper with its TeX
+needs neither: its text is the TeX.
+
+- **Who reads it.** The daemon keeps a queue of the PDFs that wait, the longest waiting first, and hands them one at a
+  time to a runner that reaches the GPU pcs and has Docling, whoever's it is, as it does the embeddings: a runner
+  started before Docling came is not asked. The runner reads the PDF in the knowledge base's folder, renders its
+  pages as images and sends them, four at once, to the model's server, which it starts on a pc with room, as for
+  any model; the server stops once idle.
+- **While it cannot.** While no such runner runs, or no pc has room for the model, the PDF waits, and the daemon
+  tries again five minutes later.
+- **When it fails.** A PDF of more than 200 pages (`max_pages`), one with a page the model could not read, or one in
+  which it found no text is tried again after the others, three times in all; then it keeps pdftotext's text for
+  good, and `meta.json` says `"text_by": "pdftotext"`. Adding it again reads it again.
+- **The documents from before** are queued when the daemon starts.
+- **The record.** `log.jsonl` has a line for each PDF that Docling read (`read`) or gave up on (`unread`), and so
+  does the daemon's log.
+
+The [`docling` section](../start/config.md#docling) of the config switches it on, and names the model and Docling's
+preset of it, which says what the model is asked of a page and how it writes.
 
 ## Finding
 

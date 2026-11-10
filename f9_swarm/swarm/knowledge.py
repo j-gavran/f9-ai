@@ -25,7 +25,7 @@ import tarfile
 import threading
 import time
 import xml.etree.ElementTree as ET
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -42,6 +42,7 @@ FETCH_SECONDS = 60.0
 REDIRECTS = 5
 MAX_BYTES = 50_000_000  # of a download, and of a TeX source unpacked
 TEXT_CHARS = 2_000_000  # of a document's text that the index reads
+READ_TRIES = 3  # times Docling tries to read a PDF, after which it keeps pdftotext's text for good
 KEPT = (".tex", ".bib", ".bbl", ".bst", ".sty", ".cls", ".txt", ".md")  # the text of a TeX source
 FIGURES = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".pdf", ".eps", ".ps")  # and its figures
 RASTERS = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp")  # images that a browser shows and a vision model reads
@@ -120,6 +121,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS chunks USING fts5(doc UNINDEXED, part UNINDEX
 CREATE TABLE IF NOT EXISTS pending (chunk INTEGER PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS refs (doc TEXT NOT NULL, ref TEXT NOT NULL, kind TEXT NOT NULL, PRIMARY KEY (doc, ref, kind));
 CREATE TABLE IF NOT EXISTS similar (a TEXT NOT NULL, b TEXT NOT NULL, score REAL NOT NULL, PRIMARY KEY (a, b));
+CREATE TABLE IF NOT EXISTS reading (doc TEXT PRIMARY KEY, queued REAL NOT NULL, tries INTEGER NOT NULL DEFAULT 0);
 """
 
 
@@ -369,6 +371,29 @@ def scholarly(tags: dict[str, list[str]]) -> dict[str, Any]:
     return found
 
 
+def document_text(meta: dict[str, Any], title: str, body: str) -> str:
+    """Return the text of a document: its title, from `meta` or `title`, its authors and its abstract, then `body`."""
+    head = [f"# {meta.get('title') or title}"] if meta.get("title") or title else []
+    if meta.get("authors"):
+        head.append(", ".join(meta["authors"]))
+    if meta.get("abstract"):
+        head.append(f"## Abstract\n\n{meta['abstract']}")
+    return "\n\n".join([*head, body.strip()]).strip() + "\n"
+
+
+def tex_of(files: Iterable[str]) -> bool:
+    """Return whether `files`, the names of those of a document, hold a TeX source."""
+    return any(name.startswith("source/") for name in files)
+
+
+def docling_reads(files: Iterable[str]) -> bool:
+    """Return whether Docling reads the PDF of a document of `files`, the names of its files: one without a TeX
+    source or a text of its own.
+    """
+    names = set(files)
+    return "paper.pdf" in names and "text.md" not in names and not tex_of(names)
+
+
 def pdf_text(path: Path) -> str:
     """Return the text of PDF `path`, with pdftotext."""
     try:
@@ -528,7 +553,12 @@ class Knowledge:
     """The knowledge base in `folder`, with its index in `index`, the daemon's alone."""
 
     def __init__(
-        self, folder: Path, index: Path, fetcher: Fetch | None = None, owner_of: Callable[[str], str] | None = None
+        self,
+        folder: Path,
+        index: Path,
+        fetcher: Fetch | None = None,
+        owner_of: Callable[[str], str] | None = None,
+        reads_pdfs: bool = False,
     ) -> None:
         self.folder = _folder(folder)
         self.documents_dir = _folder(folder / "documents")
@@ -540,6 +570,7 @@ class Knowledge:
         self._graph: tuple[int, dict[str, Any]] | None = None
         self._records: dict[str, dict[str, Any]] = {}  # arXiv records asked for ahead, by id
         self.owner_of = owner_of  # the user who owns a subforum: what its agents add, they add for that user
+        self.reads_pdfs = reads_pdfs  # whether Docling reads the PDFs without a TeX source, after pdftotext
         self.version = 0
         self._db = sqlite3.connect(index, check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
@@ -830,8 +861,92 @@ class Knowledge:
                 self._log("remove", twin, who, forum, f"The same paper as {doc}, which has its TeX.")
                 self._drop(twin)
             self._index(doc)
+            if self.reads_pdfs and docling_reads(files):
+                # Docling reads its PDF better, in the background: its text is pdftotext's until then.
+                self._db.execute(
+                    "INSERT OR REPLACE INTO reading (doc, queued, tries) VALUES (?, ?, 0)", (doc, time.time())
+                )
+            else:
+                self._db.execute("DELETE FROM reading WHERE doc = ?", (doc,))  # such as one that has its TeX now
             self._write_index()
             return self.get(doc)
+
+    # Docling, which the daemon has a runner use on the PDFs without a TeX source, after pdftotext.
+
+    def queue_unread(self) -> int:
+        """Queue for Docling the PDFs without a TeX source or a text of their own of the documents from before it
+        read them, which it has not tried, and return how many.
+        """
+        if not self.reads_pdfs:
+            return 0
+        with self._lock:
+            docs = [
+                str(row[0])
+                for row in self._db.execute("SELECT id FROM documents WHERE id NOT IN (SELECT doc FROM reading)")
+            ]
+        found = []
+        for doc in docs:  # without the lock: thousands of files
+            meta = self._meta(doc)
+            if meta is not None and not meta.get("text_by") and docling_reads(meta.get("files") or []):
+                found.append(doc)
+        with self._lock:
+            now = time.time()
+            for doc in found:
+                self._db.execute("INSERT OR IGNORE INTO reading (doc, queued) VALUES (?, ?)", (doc, now))
+        return len(found)
+
+    def unread(self) -> tuple[str, float] | None:
+        """Return the document whose PDF waits for Docling the longest, with when it was queued; None when none waits."""
+        with self._lock:
+            row = self._db.execute("SELECT doc, queued FROM reading ORDER BY queued LIMIT 1").fetchone()
+        return (str(row[0]), float(row[1])) if row is not None else None
+
+    def keep_reading(self, doc: str, queued: float, body: str) -> bool:
+        """Keep `body`, Docling's text of the PDF of document `doc` queued at `queued`, as its text after its title,
+        authors and abstract, and index it anew. Return whether it was kept: not for a document gone, or added again
+        meanwhile, whose new PDF waits its turn.
+        """
+        with self._lock:
+            row = self._db.execute("SELECT queued FROM reading WHERE doc = ?", (doc,)).fetchone()
+            if row is None or float(row[0]) != queued:
+                return False
+            self._db.execute("DELETE FROM reading WHERE doc = ?", (doc,))
+            meta = self._meta(doc)
+            folder = self.documents_dir / doc
+            if meta is None:
+                return False
+            _write(folder / "text.md", document_text(meta, "", body)[:TEXT_CHARS])
+            meta["text_by"] = "docling"
+            _write(folder / "meta.json", json.dumps(meta, indent=1, sort_keys=True))
+            self._index(doc)
+            self._write_index()
+            self._log("read", doc, "docling", "", "Docling read its PDF: its text has its tables and formulas now.")
+            return True
+
+    def missed_reading(self, doc: str, queued: float, why: str) -> bool:
+        """Count a try of Docling that could not read the PDF of document `doc`, queued at `queued`, for `why`: it
+        tries again after the others that wait, and after READ_TRIES the document keeps pdftotext's text for good.
+        Return whether it gave up.
+        """
+        with self._lock:
+            row = self._db.execute("SELECT queued, tries FROM reading WHERE doc = ?", (doc,)).fetchone()
+            if row is None or float(row[0]) != queued:
+                return False
+            if int(row[1]) + 1 < READ_TRIES:
+                self._db.execute("UPDATE reading SET queued = ?, tries = tries + 1 WHERE doc = ?", (time.time(), doc))
+                return False
+            self._db.execute("DELETE FROM reading WHERE doc = ?", (doc,))
+            meta = self._meta(doc)
+            if meta is None:
+                return True
+            folder = self.documents_dir / doc
+            meta["text_by"] = "pdftotext"  # for good: it is not tried again, unless the document is added again
+            _write(folder / "meta.json", json.dumps(meta, indent=1, sort_keys=True))
+            self._db.execute("UPDATE documents SET stamp = ? WHERE id = ?", (_stamp(folder), doc))
+            self._log(
+                "unread", doc, "docling", "", f"Docling could not read its PDF, which keeps pdftotext's text: {why}"
+            )
+            return True
 
     def _twin(self, doc: str, doi: str, arxiv: bool) -> str | None:
         """Return the other document of the same paper as document `doc`, by DOI `doi`: of an arXiv paper, its
@@ -853,19 +968,14 @@ class Knowledge:
         title = ""
         if "text.md" in files:
             body = files["text.md"].decode("utf-8", errors="replace")
-        elif any(name.startswith("source/") for name in files):
+        elif tex_of(files):
             body = source_text(folder / "source")
         else:
             body = pdf_text(folder / "paper.pdf") if "paper.pdf" in files else ""
             if "page.html" in files:
                 title, page = page_text(files["page.html"].decode("utf-8", errors="replace"))
                 body = body if body.strip() else page  # a PDF without text, such as a scan: the page's
-        head = [f"# {meta.get('title') or title}"] if meta.get("title") or title else []
-        if meta.get("authors"):
-            head.append(", ".join(meta["authors"]))
-        if meta.get("abstract"):
-            head.append(f"## Abstract\n\n{meta['abstract']}")
-        return title, "\n\n".join([*head, body.strip()]).strip() + "\n"
+        return title, document_text(meta, title, body)
 
     def summarize(
         self, doc: str, summary: str, conclusions: str, who: str, forum: str = "", topics: list[str] | None = None
@@ -1173,6 +1283,7 @@ class Knowledge:
             self._db.execute("DELETE FROM similar WHERE a = ? OR b = ?", (doc, doc))
             if not keep_document:
                 self._db.execute("DELETE FROM documents WHERE id = ?", (doc,))
+                self._db.execute("DELETE FROM reading WHERE doc = ?", (doc,))
             self.version += 1
 
     def _write_index(self) -> None:

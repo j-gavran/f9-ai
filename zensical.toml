@@ -55,6 +55,7 @@ nav = [
       { Hosts = "api/compute/hosts.md" },
       { Remote = "api/compute/remote.md" },
       { Tunnel = "api/compute/tunnel.md" },
+      { Docling = "api/compute/docling.md" },
     ] },
     { CERN = [
       { Gateway = "api/cern/gateway.md" },

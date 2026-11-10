@@ -730,3 +730,60 @@ def test_the_documents_close_in_meaning_are_found_again_once_when_their_rule_cha
     kb._db.execute("UPDATE meta SET value = '3:0.6' WHERE key = 'neighbours'")  # by the rule of before
     assert kb.renear() == 2 and kb.renear() == 0  # once, then no more
     assert [(row[0], row[1]) for row in kb._db.execute("SELECT a, b FROM similar")] == [tuple(sorted((paper, other)))]
+
+
+def test_docling_reads_a_pdf_alone_as_its_text_comes_first_from_a_text_of_its_own_then_from_its_tex():
+    assert knowledge_module.docling_reads(["paper.pdf", "page.html"])
+    assert not knowledge_module.docling_reads(["paper.pdf", "source/main.tex"])
+    assert not knowledge_module.docling_reads(["paper.pdf", "text.md"])
+    assert not knowledge_module.docling_reads(["page.html"])
+
+
+def test_docling_reads_the_pdfs_without_a_tex_source_after_pdftotext_and_tries_a_failed_one_again(
+    kb, tmp_path, web, monkeypatch
+):
+    before = kb.add("2402.00003", "researcher-1")["id"]  # a PDF alone, from before Docling read the PDFs
+    assert kb.unread() is None and kb.queue_unread() == 0  # it does not here
+    kb.close()
+    base = Knowledge(kb.folder, tmp_path / "knowledge.db", web, reads_pdfs=True)
+    assert base.queue_unread() == 1 and base.queue_unread() == 0  # once
+    base.add("2301.00002", "researcher-1")  # with its TeX: nothing to read
+    doc, queued = base.unread()
+    assert doc == before and "The PDF text" in (base.documents_dir / doc / "text.md").read_text()  # pdftotext's
+    # Added again meanwhile: Docling's text of the PDF from before is not kept, and the new one waits.
+    base.add("2402.00003", "researcher-1")
+    table = "## Results\n\n| bin | events |\n|---|---|\n| 1 | 42 |\n\n$$E_T^{miss} > 200$$ for the muon fit"
+    assert not base.keep_reading(doc, queued, table)
+    doc, queued = base.unread()
+    assert doc == before and base.keep_reading(doc, queued, table) and base.unread() is None
+    text = (base.documents_dir / doc / "text.md").read_text()
+    assert text.startswith("# Jets\n\n") and "Only a PDF." in text and "| 1 | 42 |" in text  # its head, then the table
+    assert "The PDF text" not in text
+    assert json.loads((base.documents_dir / doc / "meta.json").read_text())["text_by"] == "docling"
+    assert base.search("muon fit")[0]["id"] == doc  # indexed anew
+    assert base.sync() == 0 and base.queue_unread() == 0  # read for good
+    assert json.loads((base.folder / "log.jsonl").read_text().splitlines()[-1])["action"] == "read"
+    # A PDF a person adds that Docling cannot read: it tries again after the others, then keeps pdftotext's text.
+    pdf = base64.b64encode(b"%PDF-1.4 the slides").decode()
+    slides = base.add("", "jang", content=pdf, filename="slides.pdf")["id"]
+    for tries in range(1, knowledge_module.READ_TRIES + 1):
+        doc, queued = base.unread()
+        gave_up = base.missed_reading(doc, queued, "Docling could not read 2 of the 9 pages of paper.pdf")
+        assert doc == slides and gave_up == (tries == knowledge_module.READ_TRIES)
+    assert base.unread() is None and base.queue_unread() == 0 and base.sync() == 0  # for good, and not indexed again
+    meta = json.loads((base.documents_dir / slides / "meta.json").read_text())
+    assert meta["text_by"] == "pdftotext" and "The PDF text" in (base.documents_dir / slides / "text.md").read_text()
+    assert "2 of the 9 pages" in json.loads((base.folder / "log.jsonl").read_text().splitlines()[-1])["reason"]
+    # A new PDF is read again; one gone, or come with its TeX, is not.
+    base.add("2402.00003", "researcher-1")
+    assert base.unread()[0] == before
+    web.pages[SOURCE.format(id="2402.00003")] = gzip.compress(
+        b"\\documentclass{article}\\begin{document}J.\\end{document}"
+    )
+    base.add("2402.00003", "researcher-1")
+    assert base.unread() is None
+    base.add("", "jang", content=base64.b64encode(b"%PDF-1.4 a poster").decode(), filename="poster.pdf")
+    poster, _ = base.unread()
+    base.remove(poster, "Not a paper.", "jang")
+    assert base.unread() is None
+    base.close()

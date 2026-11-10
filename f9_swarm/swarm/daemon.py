@@ -34,6 +34,7 @@ from urllib.parse import parse_qs, urlsplit
 import yaml
 
 from f9_swarm.agents.claude import ClaudeModel
+from f9_swarm.compute import docling
 from f9_swarm.compute.embed import embedding_model
 from f9_swarm.compute.hosts import LocalModel, host_report
 from f9_swarm.config import Config, config_path, load_config
@@ -80,6 +81,9 @@ EMBED_EVERY = 3.0  # seconds between the embedder's looks for new posts and task
 EMBED_BATCH = 16  # posts or tasks a runner embeds at once
 KNOWLEDGE_BATCH = 64  # passages of the knowledge base a runner embeds at once: many, for a big import
 EMBED_BACKOFF = 60.0  # seconds it waits when no runner reaches the GPU pcs, or no pc serves the model
+READ_EVERY = 30.0  # seconds between looks for a PDF of the knowledge base that waits for Docling
+READ_BACKOFF = 300.0  # seconds it waits when no runner with Docling reaches the GPU pcs, or no pc has room
+READ_START = 600.0  # seconds a conversion may wait for the server of its model to start
 
 
 class Swarm:
@@ -103,13 +107,21 @@ class Swarm:
         self._views: dict[str, Hub] = {}  # the hubs that show a closed subforum on the website, and run nothing
         self._lock = threading.RLock()
         self._stopping = threading.Event()
+        self._read_wait = ""  # why Docling waits, said in the log once
         self._front: tuple[float, int, dict[str, Any]] | None = None
         self._turn = 0  # the subforum whose hub goes first in the next round, in turn
         self._backed_up = 0.0
         # The knowledge base: its folder for everyone to read, its index on the daemon's disk, beside the board.
         folder = config.swarm.knowledge_dir
         self.knowledge = (
-            Knowledge(Path(folder), self.directory / "knowledge.db", owner_of=self.owner_of) if folder else None
+            Knowledge(
+                Path(folder),
+                self.directory / "knowledge.db",
+                owner_of=self.owner_of,
+                reads_pdfs=config.docling.enabled,
+            )
+            if folder
+            else None
         )
 
     def is_master(self, user: str) -> bool:
@@ -453,6 +465,52 @@ class Swarm:
         if named:
             logger.info(f"The knowledge base names the users who added {named} document(s)")
 
+    def read_forever(self) -> None:
+        """Have the runners read the knowledge base's PDFs without a TeX source with Docling, one at a time, the
+        longest waiting first, those from before it read them too. Each keeps pdftotext's text until then, and for
+        good when Docling cannot read it.
+        """
+        if self.knowledge is None or not self.config.docling.enabled:
+            return
+        try:
+            docling.check(self.config.docling)
+        except ValueError as e:  # else each PDF would fail, and keep pdftotext's text for good
+            logger.error(f"Docling reads no PDF: {e}")
+            return
+        queued = self.knowledge.queue_unread()
+        if queued:
+            logger.info(f"Docling will read the PDFs of {queued} document(s) of the knowledge base from before")
+        wait = READ_EVERY
+        while not self._stopping.wait(wait):
+            wait = self.read_round()
+
+    def read_round(self) -> float:
+        """Have a runner read the PDF that waits the longest with Docling, and return how long to wait for the next:
+        at once after one, longer when none waits or no runner could take it.
+        """
+        knowledge = self.knowledge
+        found = knowledge.unread() if knowledge is not None else None
+        if knowledge is None or found is None:
+            return READ_EVERY
+        doc, queued = found
+        settings = self.config.docling
+        timeout = READ_START + settings.max_pages * settings.page_seconds / settings.concurrency
+        status, output = self.pool.convert(knowledge.documents_dir / doc / "paper.pdf", timeout)
+        if status == "wait":
+            if output != self._read_wait:
+                logger.info(f"Docling waits to read the PDFs: {output[:300]}")
+            self._read_wait = output
+            return READ_BACKOFF
+        self._read_wait = ""
+        if status == "done":
+            if knowledge.keep_reading(doc, queued, output):
+                logger.info(f"Docling read the PDF of {doc}")
+        elif knowledge.missed_reading(doc, queued, output[:300]):
+            logger.warning(f"Docling could not read the PDF of {doc}, which keeps pdftotext's text: {output[:300]}")
+        else:
+            logger.info(f"Docling could not read the PDF of {doc}, and tries again later: {output[:300]}")
+        return 0.1
+
     def embed_forever(self) -> None:
         """Have the runners embed the board's posts and tasks without a vector yet, the newest first, so that its
         search, its news and its planners find them by meaning: those from before too, a batch at a time.
@@ -606,6 +664,7 @@ class Swarm:
         threading.Thread(target=server.serve_forever, daemon=True, name="http").start()
         threading.Thread(target=self.serve_logins, daemon=True, name="logins").start()
         threading.Thread(target=self.embed_forever, daemon=True, name="embedder").start()
+        threading.Thread(target=self.read_forever, daemon=True, name="reader").start()
         if self.knowledge is not None:  # the folder may have changed while the daemon was down, by hand or not
             threading.Thread(target=self.keep_knowledge, daemon=True, name="knowledge").start()
         info = {"pid": os.getpid(), "port": server.server_address[1], "started": time.time()}
