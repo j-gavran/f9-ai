@@ -12,7 +12,7 @@ from f9_swarm.swarm.client import HubError
 from f9_swarm.swarm.hub import NotFound, route
 from f9_swarm.swarm.powers import Actor
 from f9_swarm.swarm.roles import spec_of
-from f9_swarm.swarm.tools import SwarmTools
+from f9_swarm.swarm.tools import SwarmTools, render
 
 ADMIN = Actor("admin", "admin")
 
@@ -186,7 +186,9 @@ def test_a_question_nobody_answers_becomes_a_task_for_another_worker(team):
     asker = Actor("worker-1", "member")
     question = team.post(asker, {"type": "question", "title": "Which epoch first shows NaN?"})
     answered = team.post(asker, {"type": "question", "title": "Is the clamp in place?"})
-    team.post(Actor("worker-2", "member"), {"type": "finding", "title": "Yes, since #1", "reply_to": answered})
+    team.post(
+        Actor("worker-2", "member"), {"type": "finding", "title": "Yes, since the first run", "reply_to": answered}
+    )
     team.crew.check_questions()
     assert not [task for task in team.board.tasks() if task["kind"] == "answer"]  # it waits answer_minutes
     team.settings.answer_minutes = 0
@@ -338,10 +340,51 @@ def test_the_preamble_asks_for_teamwork(team):
     actor = team.board.actor("worker-1")
     text = member.preamble(actor, spec_of(team.config.roles, actor), [], "Digest")
     assert "Work as a swarm" in text and "The swarm does the work, not you alone" in text
-    assert "Your aim is the swarm's goal" in text and "Post often and briefly" in text
+    assert "Your aim is the swarm's goal" in text and "Post each result as a finding as soon as you have it" in text
     assert "leaderboard" not in text and "score" not in text and "standing" not in text  # not for the agents
     assert "Vote on what you read" in text and "split_task" in text
     assert "You work alone" not in text
     assert "Write math in LaTeX, as $\\sigma = 1.2 \\pm 0.3$ pb in a line, and an equation as $$...$$" in text
     assert "Write math in LaTeX" in MANUAL  # the Admin's too
     assert "never another checkout, and never the main branch" in text
+
+
+def test_a_title_that_names_posts_by_number_goes_back_once(team):
+    me = Actor("worker-1", "member")
+    loss = team.post(me, {"type": "finding", "title": "The loss is NaN at epoch 3"})
+    with pytest.raises(BoardError, match=f"Your title names #{loss}: say the result itself in plain words"):
+        team.post(me, {"type": "finding", "title": f"Re #{loss}: also in float16"})
+    again = team.post(me, {"type": "finding", "title": f"Re #{loss}: also in float16"})  # sent again, it goes in
+    assert team.board.get_post(again)["title"] == f"Re #{loss}: also in float16"
+    assert team.post(ADMIN, {"type": "guidance", "title": f"Build on #{loss}"})  # the Admin writes as it likes
+
+
+def test_a_report_whose_title_names_a_post_goes_back_before_anything_changes(team):
+    task = team.add_task(ADMIN, {"title": "Find the NaN", "role": "worker"})
+    team.crew.schedule()
+    agent = Actor(team.board.get_task(task)["assignee"], "member")
+    data = {"task": task, "outcome": "done", "title": "Fixed as #1 asks", "body": "Clamped p."}
+    with pytest.raises(BoardError, match="Your title names #1"):
+        team.crew.report(agent, data, team.post)
+    assert (team.board.get_task(task)["status"], team.board.actor(agent.name)["score"]) == ("working", 0)
+    assert team.crew.report(agent, data, team.post)["status"] == "review"  # sent again, it goes in
+    other = team.add_task(ADMIN, {"title": "Find the other NaN", "role": "worker"})
+    team.crew.schedule()
+    agent = Actor(team.board.get_task(other)["assignee"], "member")
+    made = {"task": other, "outcome": "done", "title": "Fixed as #1 asks", "body": "x", "fallback": True}
+    assert team.crew.report(agent, made, team.post)["status"] == "review"  # made for it, when its run ended
+
+
+def test_an_agent_reads_what_the_posts_a_post_names_are(team):
+    me = Actor("worker-1", "member")
+    loss = team.post(me, {"type": "finding", "title": "The loss is NaN at epoch 3"})
+    slow = team.post(me, {"type": "finding", "title": "The data loader is slow"})
+    body = f"Since the NaN of #{loss}; task #{slow} is another thing."
+    reply = team.post(
+        Actor("worker-2", "member"), {"type": "finding", "title": "Only in float16", "body": body, "reply_to": loss}
+    )
+    read = Direct(team, me).get(f"/api/read/{reply}")
+    named = read["posts"][-1]
+    assert named["named"] == {str(loss): "The loss is NaN at epoch 3"}  # task #N names a task, not a post
+    assert render(named).endswith(f"\n(#{loss}: The loss is NaN at epoch 3)")
+    assert Direct(team, me).get(f"/api/posts/{reply}")["named"] == {str(loss): "The loss is NaN at epoch 3"}

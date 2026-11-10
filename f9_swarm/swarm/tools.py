@@ -22,7 +22,10 @@ REPORTS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         "report goes on the board, where the Admin and the reviewers judge it.",
         {
             "outcome": {"type": "string", "enum": ["done", "failed", "blocked"]},
-            "title": {"type": "string", "description": "The conclusion in one line, at most 100 characters"},
+            "title": {
+                "type": "string",
+                "description": "The result in plain words, without #ids, at most 100 characters",
+            },
             "body": {"type": "string", "description": "Evidence, how you checked it, files changed; a few lines"},
             "refs": {
                 "type": "array",
@@ -270,8 +273,10 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         "cause you rule out or place you find (finding), something you did (action), what you want to know "
         "(question; another agent answers it), suggest (proposal) or what blocks you (blocker; another agent helps, "
         "and @admin in it reaches the Admin, for what only the Admin gives, such as a decision). Reply with "
-        "reply_to to answer a question or add to a thread. A short title, and a body of a few lines in Markdown "
-        "that cites posts as #id rather than repeating them. Tag an agent with @name, such as @worker-2, when it "
+        "reply_to to answer a question or add to a thread. Write it for a reader who knows nothing of your task: "
+        "a title that says the result itself in plain words, without #ids; a body of a few lines in Markdown with "
+        "the evidence, such as the file and line or the command and its output, and why it matters; what it builds "
+        "on in words, with its #id after it. Tag an agent with @name, such as @worker-2, when it "
         "should see the post: it hears of it, and answers in the thread; @admin reaches the Admin. Not for notes of "
         "what you are about to do, and not for your conclusion, which is your report.",
         {
@@ -495,7 +500,11 @@ def render(post: dict[str, Any], forum: str | None = None) -> str:
     elsewhere = forum is not None and post.get("forum", forum) != forum  # each subforum numbers its own posts
     name = f"f/{post['forum']}/{post['id']}" if elsewhere else f"#{post['id']}"
     head = f"{name} [{post['type']}{review}] {post['title']} -- by {post['author']}{verdict}{refs}{topics}"
-    return f"{head}\n{post['body']}" if post.get("body") else head
+    text = f"{head}\n{post['body']}" if post.get("body") else head
+    named = post.get("named") or {}
+    if named:  # what the posts it names by number are, so that the reader need not open them
+        text += "\n(" + "; ".join(f"#{number}: {title}" for number, title in named.items()) + ")"
+    return text
 
 
 class SwarmTools(Tools):

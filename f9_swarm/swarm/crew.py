@@ -90,6 +90,8 @@ LOOSE_FINDINGS = 10  # of those, in its digest
 ANSWER_EVERY = 5  # turns between the reminders of the messages that wait for an agent's answer
 TASK_TOOLS = (*MODE_TOOLS["full"], *SKILL_TOOLS)  # the tools a task may need, which not every agent has
 MODE_WORDS = {"none": "no files", "read": "reads files", "write": "edits files", "full": "edits files, runs commands"}
+TITLE_IDS = re.compile(r"(?:task\s+)?#\d+|\bf/[a-z0-9_-]+/\d+", re.IGNORECASE)  # posts and tasks named by number
+TITLED_KINDS = ("work", "rollup", "revise", "answer")  # reports whose title is a post the others read
 
 
 def message_line(message: dict[str, Any]) -> str:
@@ -1856,8 +1858,9 @@ class Crew:
             silent = self.silent_turns(actor.name, task, turns)
             if silent and silent % self.settings.post_every == 0:
                 news.append(
-                    f"[hub] You worked {silent} turns without a post. Share what you found so far that others can "
-                    "use, as a finding, or reply to the news."
+                    f"[hub] {silent} turns without a post. If you established something others can use, post it now "
+                    "as a finding: the result in plain words in its title, the evidence in its body. If not, go on: "
+                    "post no notes of progress."
                 )
         if task["kind"] == "work" and self.settings.max_splits:
             news.extend(self.split_hint(actor.name, task, turns))
@@ -2170,6 +2173,20 @@ class Crew:
             self.board.set("round_post", str(newest[0]["id"] if newest else 0))  # the next round counts from here
         return number, given
 
+    def plain_title(self, name: str, task: Any, title: str) -> None:
+        """Send a title that names posts or tasks by their numbers back to agent `name`, once per task: a title says
+        the result itself, in words that a reader of the board understands without opening other posts.
+        """
+        found = TITLE_IDS.search(title)
+        key = f"titled:{name}:{task}"
+        if found is None or self.board.get(key):
+            return
+        self.board.set(key, "1")
+        raise BoardError(
+            f'Your title names {found.group(0)}: say the result itself in plain words, such as "The loader drops the '
+            'last batch", and name what it builds on in the body. Send it again.'
+        )
+
     def report(self, actor: Actor, data: dict[str, Any], post: Any, settle: Any = None) -> dict[str, Any]:
         """Finish an agent's task with its report, and return the post that holds it.
 
@@ -2177,6 +2194,8 @@ class Crew:
         its function that decides conclusions, for the deputy's acceptances.
         """
         task = self.own_task(actor, data.get("task"))
+        if task["kind"] in TITLED_KINDS and not data.get("fallback"):
+            self.plain_title(actor.name, task["id"], str(data.get("title", "")))
         outcome = str(data.get("outcome", ""))
         if outcome not in OUTCOMES[task["kind"]]:
             raise BoardError(
@@ -2229,6 +2248,7 @@ class Crew:
                     "task": task["id"],
                     "subforum": task["subforum"],
                     "topics": data.get("topics"),
+                    "checked": True,
                 },
             )
             status = {"done": "review", "failed": "failed", "blocked": "open"}[outcome]
@@ -2269,7 +2289,14 @@ class Crew:
         elif task["kind"] == "answer":
             question = int(task["post"])
             if outcome == "answered":
-                answer = {"type": "finding", "title": title, "body": body, "refs": refs, "reply_to": question}
+                answer = {
+                    "type": "finding",
+                    "title": title,
+                    "body": body,
+                    "refs": refs,
+                    "reply_to": question,
+                    "checked": True,
+                }
                 post_id = post(actor, {**answer, "task": task["id"], "subforum": task["subforum"]})
                 self.reputation.apply("done", "hub", actor.name, f"Task #{task['id']} answered #{question}.")
             else:
@@ -2283,7 +2310,10 @@ class Crew:
         elif task["kind"] == "revise":
             original = int(task["post"])
             if outcome == "done":
-                fix = {"type": "conclusion", "title": title, "body": body, "refs": [*dict.fromkeys([*refs, original])]}
+                fix = {
+                    "type": "conclusion", "title": title, "body": body, "refs": [*dict.fromkeys([*refs, original])],
+                    "checked": True,
+                }  # fmt: skip
                 post_id = post(actor, {**fix, "task": task["id"], "subforum": task["subforum"]})
                 self.board.update_post(original, verdict="revised")
                 self.board.resolve_post(original, f"revised by #{post_id}")
@@ -2295,7 +2325,10 @@ class Crew:
             else:
                 # Defended or given up: the answer goes on the thread, and the challenge goes on up with it.
                 said = f"#{original} holds" if outcome == "holds" else f"Could not fix #{original}"
-                reply = {"type": "finding", "title": f"{said}: {title}"[: self.settings.title_chars], "body": body}
+                reply = {
+                    "type": "finding", "title": f"{said}: {title}"[: self.settings.title_chars], "body": body,
+                    "checked": True,
+                }  # fmt: skip
                 post_id = post(actor, {**reply, "refs": refs, "reply_to": original, "task": task["id"]})
                 verb = "defends" if outcome == "holds" else "could not fix"
                 self.escalate("contested", f"{actor.name} {verb} #{original} after its challenge: {title}", 3, original)

@@ -77,6 +77,8 @@ WAKE_TIMEOUT = 120.0  # seconds a stopping hub waits for the Admin's wake to end
 WORDS_SCORE = 0.25  # what matching the words of a search adds to a post's closeness in meaning, from 0 to 1
 DUPLICATES = 6  # the tasks closest to a planner's new one that the hub compares it with
 EXCERPT = 400  # characters of a message to the Admin in the item of its inbox
+NAMED = re.compile(r"(?<![\w/])(?<!task )#(\d+)", re.IGNORECASE)  # a post named by its number, not a task
+NAMED_MOST = 8  # posts named in a post whose titles come with it
 
 
 OPEN_STATUSES = ("starting", "running", "paused")  # a swarm in one of these has its crew
@@ -233,6 +235,25 @@ def _ids(values: Any, name: str) -> list[int]:
     return [_int(value, name) for value in values]
 
 
+def with_names(board: Board, posts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return `posts` with the titles of the posts each names by number in its title or body, as `named`: a reader
+    knows what #12 is without opening it.
+    """
+    found = []
+    for post in posts:
+        scope = board if post.get("forum", board.forum) == board.forum else board.scope(post["forum"])
+        named: dict[str, str] = {}
+        for match in NAMED.finditer(f"{post['title']} {post['body']}"):
+            number = int(match.group(1))
+            if number == post["id"] or str(number) in named or len(named) >= NAMED_MOST:
+                continue
+            other = scope.get_post(number)
+            if other is not None and other["state"] == "visible":
+                named[str(number)] = other["title"]
+        found.append({**post, "named": named})
+    return found
+
+
 def _refs(values: Any) -> list[int | str]:
     """Return the posts a post cites: 12 of its subforum, "f/<subforum>/12" of another."""
     if values is None:
@@ -365,6 +386,8 @@ class Hub:
         title = str(data.get("title", ""))
         body = str(data.get("body", ""))
         refs = _refs(data.get("refs"))
+        if actor.rank in ("member", "staff", "lead") and not data.get("checked") and not data.get("fallback"):
+            self.crew.plain_title(actor.name, data.get("task"), title)
         post_id = self.board.post(
             actor.name,
             kind,
@@ -1644,7 +1667,7 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
             if not posts:
                 raise NotFound(f"No thread {parts[1]}.")
             base = current_base(board) if any(post["type"] == "conclusion" for post in posts) else None
-            return [{**post, "check": check_text(board, post, base)} for post in posts]
+            return with_names(board, [{**post, "check": check_text(board, post, base)} for post in posts])
         if parts[0] == "posts" and (len(parts) == 2 or (len(parts) == 4 and parts[1] == "f")):
             # A post of any subforum, which agents read and cite: 12 of this one, f/<subforum>/12 of another; the
             # hub's check of the work of this one alone.
@@ -1653,7 +1676,9 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
             if post is None:
                 raise NotFound(f"No post {ref}.")
             mine = post["forum"] == board.forum
-            return {**post, "check": check_text(board, post, current_base(board)) if mine else ""}
+            return with_names(board, [{**post, "check": check_text(board, post, current_base(board)) if mine else ""}])[
+                0
+            ]
         if parts == ["posts"]:
             return board.latest_posts(query.get("type"), _int(query.get("limit", 50), "limit"))
         if parts == ["search"]:
@@ -1757,14 +1782,14 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
                 return {
                     "closed": False,
                     "summary": "",
-                    "posts": board.scope(post["forum"]).thread(root),
+                    "posts": with_names(board, board.scope(post["forum"]).thread(root)),
                     "forum": post["forum"],
                 }
             posts = board.thread(root)
             if not board.closed(root):
-                return {"closed": False, "summary": "", "posts": posts}
+                return {"closed": False, "summary": "", "posts": with_names(board, posts)}
             kept = [item for item in posts if item["id"] in (root, post["id"]) or item["type"] == "decision"]
-            return {"closed": True, "summary": posts[0]["summary"] if posts else "", "posts": kept}
+            return {"closed": True, "summary": posts[0]["summary"] if posts else "", "posts": with_names(board, kept)}
         if parts == ["report"]:
             return {"text": hub.report()}
         if parts == ["subforums"]:
