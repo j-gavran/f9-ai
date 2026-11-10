@@ -11,6 +11,7 @@ import yaml
 from f9_swarm.agents.agent import AgentConfig
 from f9_swarm.agents.claude import EFFORTS, ClaudeConfig, ClaudeModel
 from f9_swarm.agents.tools import ToolsConfig
+from f9_swarm.atlas.search import AtlasConfig
 from f9_swarm.cern.gateway import CernConfig, CernModel
 from f9_swarm.compute.hosts import LOCAL_EFFORTS, Host, HostConfig, LocalModel, ServerConfig
 from f9_swarm.swarm.lifecycle import SWARM_FILES, SwarmConfig
@@ -22,7 +23,7 @@ from f9_swarm.swarm.roles import CrewFile, CrewModel, DeskModels, Role, Skill, S
 DEFAULT_PATH = Path(__file__).resolve().parents[1] / "config.yaml"
 TOP_LEVEL_KEYS = {
     "server", "ssh", "models", "hosts", "agent", "tools", "claude", "cern", "swarm", "powers", "reputation",
-    "roles", "crew", "specialists", "skills", "state_dir", "daemon",
+    "roles", "crew", "specialists", "skills", "state_dir", "daemon", "atlas",
 }  # fmt: skip
 CREW_KEYS = {"admin", "models"}
 DEFAULT_STATE_DIR = "~/.local/state/f9-swarm"  # per user, the config may be shared
@@ -55,6 +56,7 @@ class Config:
     files: dict[str, Path]  # the crew, specialists and skills files, by name: a swarm keeps a copy of each
     state_dir: Path
     daemon: DaemonConfig = dataclasses.field(default_factory=DaemonConfig)  # the swarm's daemon, if any
+    atlas: AtlasConfig = dataclasses.field(default_factory=AtlasConfig)  # ATLAS Search, for its users' agents
 
     def model(self, name: str) -> Model:
         """Return the model called `name`."""
@@ -390,4 +392,5 @@ def load_config(path: Path, files: dict[str, Path] | None = None) -> Config:
         files=found,
         state_dir=state_dir,
         daemon=_build(DaemonConfig, _mapping(data.get("daemon"), "daemon"), "daemon"),
+        atlas=_build(AtlasConfig, _mapping(data.get("atlas"), "atlas"), "atlas"),
     )

@@ -27,7 +27,7 @@ and their **runner** gives it; the GPU pcs are everyone's. The swarm shares it a
 ```bash
 export PATH=/ceph/grid/home/atlas/jang/local_llm/bin:$PATH   # the shared install, nothing to install
 klist                    # a Kerberos ticket: `kinit` if there is none
-f9-swarm login           # sign in, pledge your Claude account and CERN models, start your runner
+f9-swarm login           # sign in, pledge your Claude account and CERN models, add ATLAS Search, start your runner
 ```
 
 `login` asks how many agents at once you give the swarm on each Claude model and on each model of the CERN AI

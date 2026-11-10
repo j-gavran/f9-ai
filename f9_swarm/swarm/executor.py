@@ -74,6 +74,12 @@ class Executor:
         """
         return 1
 
+    def atlas(self) -> bool | None:
+        """Return whether the swarm's owner added ATLAS Search; None on a swarm of your own, whose hub runs as its
+        owner and looks itself.
+        """
+        return None
+
     def start(
         self,
         key: str,

@@ -21,6 +21,7 @@ from f9_swarm.agents.claude import ClaudeModel, ClaudeSession, SessionOptions
 from f9_swarm.agents.model import ChatModel, ModelClient
 from f9_swarm.agents.runs import Run, RunStore
 from f9_swarm.agents.sandbox import sandbox_dirs, write_settings
+from f9_swarm.atlas.search import SERVER, AtlasTools, McpError, claude_server
 from f9_swarm.cern.gateway import CernClient, CernModel, GatewayError
 from f9_swarm.compute.hosts import Aborted, LocalModel, choose_server
 from f9_swarm.config import Config, load_config
@@ -338,6 +339,13 @@ def connect(
     return ModelClient(server, agent.max_tokens, effort, agent.request_timeout)
 
 
+def atlas_token(config: Config, state: dict[str, Any]) -> str | None:
+    """Return the token with which the agent reads ATLAS Search: that of the user it runs as, when both that user and
+    the owner of its swarm, as `state` says, added it; None otherwise.
+    """
+    return config.atlas.token(config.cern.private()) if state.get("atlas") else None
+
+
 def taken(client: HubClient) -> dict[str, list[str]]:
     """Return the pcs the swarm's masters took out of models, each with those models; none from a hub before them."""
     try:
@@ -359,8 +367,10 @@ def claude_session(
     prompt: str,
     branch: str | None = None,
     scratch: Path | None = None,
+    atlas: str | None = None,
 ) -> str:
-    """Do the task as a headless Claude Code session, with the board's tools from the MCP server of the swarm.
+    """Do the task as a headless Claude Code session, with the board's tools from the MCP server of the swarm, and
+    those of ATLAS Search from its server with the token `atlas`, if given.
 
     The server commits the work on `branch`, the task's in its working directory, before each post and the report.
     The session may write in `scratch`, the scratch directory of the task, too.
@@ -374,8 +384,12 @@ def claude_session(
     # In a file only its owner reads: on the command line, the token would show in everyone's `ps`.
     config_file = directory / "logs" / f"mcp-t{task['id']}.json"
     config_file.unlink(missing_ok=True)  # an earlier attempt's, of the user whose runner ran it
-    config_file.write_text(json.dumps({"mcpServers": {"swarm": server}}))
-    config_file.chmod(0o600)
+    servers: dict[str, Any] = {"swarm": server}
+    if atlas is not None:
+        servers[SERVER] = claude_server(config.atlas, atlas)
+    descriptor = os.open(config_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)  # its owner's alone, at once
+    with os.fdopen(descriptor, "w") as file:
+        file.write(json.dumps({"mcpServers": servers}))
     # The tools its MCP server offers: the staff's for the kind of its task too, such as create_task, and those of
     # the kinds of its role, such as the leaderboard of a deputy.
     names = board_tools(
@@ -392,15 +406,21 @@ def claude_session(
     if writable is not None:
         writable = [*writable, *([str(scratch)] if scratch is not None else [])]
         settings = write_settings(directory / "logs" / f"settings-t{task['id']}.json", Path(run.workdir), writable)
+    allowed = [f"mcp__swarm__{name}" for name in names]
+    if atlas is not None:
+        allowed += [f"mcp__{SERVER}__{name}" for name in config.atlas.tools]  # never the server's others
     options = SessionOptions(
         instructions=prompt,
         mcp_config=config_file,
-        mcp_tools=[f"mcp__swarm__{name}" for name in names],
+        mcp_tools=allowed,
         read_dirs=read_dirs,
         write_dirs=[str(scratch)] if scratch is not None and scratch.is_dir() else [],
         settings=settings,
     )
-    return ClaudeSession(config.claude, model, effort, options, before_turn=beat).execute(run, store)
+    try:
+        return ClaudeSession(config.claude, model, effort, options, before_turn=beat).execute(run, store)
+    finally:
+        config_file.unlink(missing_ok=True)  # it holds the tokens, which outlive no session
 
 
 def max_turns(task: dict[str, Any], spec: CrewAgent) -> int:
@@ -436,12 +456,20 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
 
     changes = Changes(checkout, directory, task, agent["name"], workdir, branch)
     committed = changes.for_report
+    model = config.model(model_name)
+    atlas = atlas_token(config, client.get("/api/state"))
+    reads: AtlasTools | None = None
+    if atlas is not None and not isinstance(model, ClaudeModel):
+        try:
+            reads = AtlasTools.connect(config.atlas, atlas)
+        except McpError as e:  # the task goes on without it
+            logger.warning(f"ATLAS Search cannot be used now: {e}")
     tools = SwarmTools(
-        workdir, spec.mode, config.tools, client, task, before_report=committed, before_post=changes.for_post
-    )
+        workdir, spec.mode, config.tools, client, task, before_report=committed, before_post=changes.for_post,
+        atlas=reads,
+    )  # fmt: skip
     settings = dataclasses.replace(config.agent, max_turns=max_turns(task, spec), mode=spec.mode)
     beat = heartbeat(client, task, model_name)
-    model = config.model(model_name)
     effort = spec.effort or model.effort  # the agent's, else the model's own
     if isinstance(model, ClaudeModel):
         tokens = int((budget or {}).get("tokens") or spec.task_tokens)
@@ -452,7 +480,7 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
         )
         try:
             final = claude_session(
-                claude, model, effort, directory, client, task, run, store, beat, prompt, branch, scratch
+                claude, model, effort, directory, client, task, run, store, beat, prompt, branch, scratch, atlas
             )  # fmt: skip
         except RuntimeError as e:  # its cost is metered and its work kept below, and the task goes on or fails
             logger.warning(f"The Claude session ended badly: {e}")

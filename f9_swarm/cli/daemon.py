@@ -2,6 +2,7 @@
 
 import argparse
 import contextlib
+import getpass
 import json
 import os
 import signal
@@ -12,6 +13,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from f9_swarm.atlas.search import AtlasTools, McpError
+from f9_swarm.cern import vpn
 from f9_swarm.config import Config
 from f9_swarm.swarm.client import HubError
 from f9_swarm.swarm.link import CHECK_SECONDS, DaemonConfig, DaemonLink, sign_in, token_path, user_token
@@ -62,9 +65,15 @@ def _print(text: str) -> None:
     sys.stdout.write(f"{text}\n")
 
 
-def login(config: Config, config_file: Path, ask: Callable[[str], str] | None = None) -> int:
-    """Sign in to the swarm; ask what you pledge it, your Claude account and your CERN models, when a person answers
-    `ask`, the terminal's by default; and start your runner, which gives the swarm your pledge and runs its work.
+def login(
+    config: Config,
+    config_file: Path,
+    ask: Callable[[str], str] | None = None,
+    secret: Callable[[str], str] = getpass.getpass,
+) -> int:
+    """Sign in to the swarm; ask what you pledge it, your Claude account and your CERN models, and whether your agents
+    read ATLAS Search, when a person answers `ask`, the terminal's by default, with `secret` for a token; and start
+    your runner, which gives the swarm your pledge and runs its work.
     """
     user, token = sign_in(config)
     _print(f"Signed in to the swarm as {user}; your token is in {token_path(config)}, yours alone.")
@@ -72,6 +81,7 @@ def login(config: Config, config_file: Path, ask: Callable[[str], str] | None = 
         ask = input
     if ask is None:
         _print(f"To pledge your Claude account and CERN models: {WEBSITE}.")
+        _print("To have your agents read ATLAS Search: run `f9-swarm login` in a terminal.")
     else:
         try:
             pledge = ask_pledge(config, token, ask)
@@ -80,6 +90,11 @@ def login(config: Config, config_file: Path, ask: Callable[[str], str] | None = 
             _print(f"Nothing pledged now. To pledge later: {WEBSITE}.")
             return 1
         _print(f"You pledge {pledge_text(pledge)}. To change it: {WEBSITE}.")
+        try:
+            _print(ask_atlas(config, ask, secret))
+        except (EOFError, KeyboardInterrupt):
+            _print("")
+            _print("ATLAS Search as it was: `f9-swarm login` asks again.")
     started = start_runner(config, config_file)
     _print("Your runner started: it gives the swarm your pledge and runs its work." if started else "Your runner runs.")
     return 0
@@ -124,6 +139,47 @@ def ask_pledge(config: Config, token: str, ask: Callable[[str], str]) -> dict[st
         daily = dollars(ask, "At most how many dollars a day may it spend? 0 for no cap", daily)
     answer = link.call("POST", "/api/pledge", token, {"models": models, "daily_usd": daily})
     return dict(answer["pledge"])
+
+
+def ask_atlas(config: Config, ask: Callable[[str], str], secret: Callable[[str], str]) -> str:
+    """Ask whether your agents read ATLAS Search, through the MCP server of `atlas.url`; keep, add or remove your
+    token of it, which `secret` asks for, unseen; and return what holds now, in a line.
+    """
+    settings = config.atlas
+    path = settings.token_path(config.cern.private())
+    had = settings.token(config.cern.private()) is not None
+    if had:
+        question = f"Keep ATLAS Search for your agents, with your token in {path}?"
+    else:
+        question = (
+            "Add ATLAS Search, the ATLAS OpenSearch knowledge base, for ATLAS members alone? The agents of your "
+            "subforums then read it when they run on the runner of a user who added it too, and what they read goes "
+            "into their posts, which every user of the swarm reads."
+        )
+    if not yes(ask, question, had):
+        if not had:
+            return "ATLAS Search is not added; `f9-swarm login` asks again."
+        path.unlink()
+        return "ATLAS Search is removed: your token is gone, and your agents no longer read it."
+    if had:
+        return "Your agents read ATLAS Search."
+    _print(f"Mint a personal access token at {settings.tokens}, signed in with your CERN account, and paste it here.")
+    token = secret("Your personal access token of ATLAS Search (not shown): ").strip()
+    if not token:
+        return "No token: ATLAS Search is not added."
+    try:
+        found = AtlasTools.connect(settings, token)
+    except McpError as e:
+        return f"ATLAS Search is not added: {e}"
+    if not found.specs:
+        return f"ATLAS Search is not added: the server offers your token none of {', '.join(settings.tools)}."
+    vpn.write_private(config.cern, settings.token_file, f"{token}\n")
+    missing = [name for name in settings.tools if name not in found.specs]
+    lacks = f"; the server lacks {', '.join(missing)}" if missing else ""
+    return (
+        f"ATLAS Search is added, with your token in {path}: your agents get {', '.join(found.specs)}{lacks}. Your "
+        "runner tells the swarm within two minutes."
+    )
 
 
 def yes(ask: Callable[[str], str], question: str, default: bool) -> bool:

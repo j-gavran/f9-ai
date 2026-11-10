@@ -47,7 +47,7 @@ from f9_swarm.swarm import forums
 from f9_swarm.swarm.client import API_VARIABLE, HubError
 from f9_swarm.swarm.executor import LocalExecutor
 from f9_swarm.swarm.link import AS_HEADER, FORUM_HEADER, DaemonLink, prepare_shared, user_token
-from f9_swarm.swarm.pool import LOCAL, state_to_json
+from f9_swarm.swarm.pool import ATLAS, LOCAL, state_to_json
 
 OUTPUT_CHARS = 200_000  # of a check's output, sent back
 READY_SECONDS = 120.0  # how often the runner says again what is ready
@@ -76,8 +76,8 @@ def claude_login(command: str) -> str | None:
 
 
 def readiness(config: Config) -> dict[str, str | None]:
-    """Return why each Claude and CERN model, and the GPU pcs (LOCAL), cannot be used from here now; None when they
-    can. The daemon counts what you pledge of those that are ready.
+    """Return why each Claude and CERN model, the GPU pcs (LOCAL) and ATLAS Search (ATLAS) cannot be used from here
+    now; None when they can. The daemon counts what you pledge of those that are ready.
     """
     found: dict[str, str | None] = {}
     answer: list[str | None] = []  # whether the gateway answers, asked once for every CERN model
@@ -93,6 +93,8 @@ def readiness(config: Config) -> dict[str, str | None]:
             found[name] = why
     kerberos = subprocess.run(["klist", "-s"], capture_output=True, check=False).returncode == 0
     found[LOCAL] = None if kerberos else "no Kerberos ticket to reach the GPU pcs: run kinit"
+    has = config.atlas.token(config.cern.private()) is not None
+    found[ATLAS] = None if has else "no token of ATLAS Search: `f9-swarm login` adds it"
     return found
 
 

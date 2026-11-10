@@ -5,7 +5,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from f9_swarm.agents.tools import ToolError, Tools, ToolsConfig
+from f9_swarm.agents.tools import ToolError, Tools, ToolsConfig, truncate
+from f9_swarm.atlas.search import AtlasTools, McpError
 from f9_swarm.swarm.board import MEMBER_TYPES, VOTED_TYPES, ref_of
 from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.knowledge import MIN_TOPICS, added_by, clean_topics
@@ -535,8 +536,10 @@ class SwarmTools(Tools):
         task: dict[str, Any],
         before_report: Callable[[], str | None] | None = None,
         before_post: Callable[[], str | None] | None = None,
+        atlas: AtlasTools | None = None,
     ) -> None:
         super().__init__(workdir, mode, config)
+        self.atlas = atlas  # the read-only tools of ATLAS Search, when the agent may read it
         self.client = client
         self.task = task
         self.before_report = before_report  # run before the report goes in, its line added to the report
@@ -565,10 +568,16 @@ class SwarmTools(Tools):
             schemas.append(
                 {"type": "function", "function": {"name": name, "description": description, "parameters": parameters}}
             )
+        for name, (description, schema) in (self.atlas.specs if self.atlas is not None else {}).items():
+            schemas.append(
+                {"type": "function", "function": {"name": name, "description": description, "parameters": schema}}
+            )
         return schemas
 
     def call(self, name: str, arguments: str) -> str:
-        """Run tool `name`: a board tool here, a file tool in `Tools`."""
+        """Run tool `name`: a board tool here, a tool of ATLAS Search on its server, a file tool in `Tools`."""
+        if self.atlas is not None and name in self.atlas.specs:
+            return self._atlas(name, arguments)
         if name not in board_tools(self.task["kind"], self.role_kinds, self.skill_tools):
             return super().call(name, arguments)
         try:
@@ -583,6 +592,19 @@ class SwarmTools(Tools):
             return f"Error: {e}"
         except TypeError as e:
             return f"Error: wrong arguments for {name}: {e}"
+
+    def _atlas(self, name: str, arguments: str) -> str:
+        """Run tool `name` of ATLAS Search with `arguments`, a JSON object, on its server."""
+        try:
+            kwargs = json.loads(arguments or "{}")
+        except json.JSONDecodeError as e:
+            return f"Error: arguments are not valid JSON ({e}): {arguments[:500]}"
+        if not isinstance(kwargs, dict) or self.atlas is None:
+            return "Error: arguments must be a JSON object."
+        try:
+            return truncate(self.atlas.call(name, kwargs), self.config.max_output_chars)
+        except McpError as e:
+            return f"Error: {e}"
 
     def _board_search(self, query: str = "", topic: str = "", everywhere: bool = False) -> str:
         if not query.strip() and not topic.strip():

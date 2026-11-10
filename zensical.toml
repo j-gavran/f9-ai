@@ -22,6 +22,7 @@ nav = [
     { "Running a Swarm" = "swarm/running.md" },
     { "Agents and Tasks" = "swarm/members.md" },
     { "The Knowledge Base" = "swarm/knowledge.md" },
+    { "ATLAS Search" = "swarm/atlas.md" },
     { "The Swarm's Masters" = "swarm/master.md" },
     { Reputation = "swarm/reputation.md" },
     { Design = "swarm/design.md" },
@@ -59,6 +60,9 @@ nav = [
       { Gateway = "api/cern/gateway.md" },
       { VPN = "api/cern/vpn.md" },
       { CLI = "api/cern/cli.md" },
+    ] },
+    { ATLAS = [
+      { Search = "api/atlas/search.md" },
     ] },
     { Swarm = [
       { Daemon = "api/swarm/daemon.md" },
