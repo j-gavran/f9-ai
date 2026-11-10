@@ -766,6 +766,7 @@ def test_a_subforum_opens_from_the_website_its_folder_made_by_your_runner(swarm,
     assert board.get("source") == str(tmp_path / "proj") and (daemon.forums / forum / "repo" / ".git").is_dir()
     hub = daemon.hubs[forum]
     assert [(agent["role"], agent["model"]) for agent in hub.crew.agents()] == [("worker", "m")]
+    assert "Room to hire" not in hub.admin()["briefing"]  # its owner picked the agents: the Admin hires no one
     assert hub.config.crew.admin is not None and (hub.config.crew.admin.models, hub.config.crew.admin.effort) == (
         ["claude"], "high")  # fmt: skip
     bare = {**data, "workdir": "", "title": "Notes", "name": "notes"}  # without a folder: a repository of its own

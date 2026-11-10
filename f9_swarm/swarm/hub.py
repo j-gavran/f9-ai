@@ -482,18 +482,19 @@ class Hub:
         deputy = f", a {decides[0]}, which accepts the routine conclusions for you," if decides else ""
         leads = [name for name, role in self.config.roles.items() if "lead" in role.kinds]
         areas = (
-            f" For a goal of several areas, also hire a {leads[0]} per area, and open a subforum for each before any "
-            "task: it leads the area and plans it, its team's conclusions are decided as they come, and its roll-up "
-            "of the area, which you decide, closes it. Put every task in the subforum of its area."
+            f" Split the goal into areas wherever its work can go side by side: hire a {leads[0]} per area, and "
+            "open a subforum for each: it leads the area and plans it at once, its team's conclusions are decided "
+            "as they come, and its roll-up of the area, which you decide, closes it. Put every task in the subforum "
+            "of its area, but the few that several areas wait for, which you add first and name."
             if leads
             else ""
         )
         subject = (
             "The swarm has no crew yet: hire the whole crew the goal needs now, in this wake, as your manual says "
             "under Your first wake. The agents that plan, check and decide, such as a planner, an "
-            f"inspector{deputy} and a scribe, and the workers for the work, as many as it can use side by side, "
-            "up to the room the crew's models give: an agent that waits for work costs nothing, and a task that "
-            f"waits for a hire costs a wake.{areas}"
+            f"inspector{deputy} and a scribe, and workers up to all the room the briefing shows on the models "
+            "that cost no money: the quota is what your user wants at work, an agent that waits for work costs "
+            f"nothing, and a task that waits for a hire costs a wake.{areas}"
         )
         self.board.raise_item("admin", "crew", subject, stakes=3)
 
@@ -755,8 +756,9 @@ class Hub:
 
     def after_of(self, actor: Actor, data: dict[str, Any]) -> list[int]:
         """Return the tasks a new task of `actor` waits for, from `data["after"]`: tasks by number, as t12, and by
-        the names of tasks it created before in the same task, such as outline: a planner chains the tasks it
-        creates in one turn, whose numbers it does not know yet.
+        name, such as outline: the name of a task it created before in the same task, so that a planner chains
+        the tasks it creates in one turn, whose numbers it does not know yet; else of a task the Admin named,
+        which the work of several areas waits for.
         """
         values = data.get("after")
         if values is None:
@@ -767,11 +769,12 @@ class Hub:
         for value in values:
             number = task_number(value)
             if number is None:
-                named = self.board.get(name_key(actor, data, str(value).strip().lower()))
+                name = str(value).strip().lower()
+                named = self.board.get(name_key(actor, data, name)) or self.board.get(f"task_name:admin:{name}")
                 if not named:
                     raise BoardError(
-                        f"No task you created in this task is named {value}: create it first, with that name, or "
-                        "name a task by its number, as t12."
+                        f"No task you created in this task is named {value}, nor one of the Admin's: create it "
+                        "first, with that name, or name a task by its number, as t12."
                     )
                 number = int(named)
             found.append(number)

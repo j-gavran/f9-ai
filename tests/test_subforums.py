@@ -179,9 +179,10 @@ def test_the_first_crew_item_suggests_a_subforum_per_area(config_file, tmp_path,
         fresh.set_goal(ADMIN, "Find every bug of the four areas")
         [item] = [item for item in fresh.board.inbox("admin") if item["kind"] == "crew"]
         assert item["subject"].endswith(
-            "For a goal of several areas, also hire a lead per area, and open a subforum for each before any task: "
-            "it leads the area and plans it, its team's conclusions are decided as they come, and its roll-up of the "
-            "area, which you decide, closes it. Put every task in the subforum of its area."
+            "Split the goal into areas wherever its work can go side by side: hire a lead per area, and open a "
+            "subforum for each: it leads the area and plans it at once, its team's conclusions are decided as they "
+            "come, and its roll-up of the area, which you decide, closes it. Put every task in the subforum of its "
+            "area, but the few that several areas wait for, which you add first and name."
         )
         fresh.board.close()
     finally:

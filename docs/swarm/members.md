@@ -311,7 +311,8 @@ answer comes back the same way. A message to another subforum's Admin is an item
 
 Some kinds of task have more: `split_task` for a worker, `create_task` for a planner, which can name the review
 comments a task closes, and give a task a `name`, such as `outline`, which `after` of the tasks it creates next
-takes before it knows the number: so a planner chains the tasks it creates in one turn, and for the deputy `leaderboard`, which shows the agents ranked by score, `round`, and in
+takes before it knows the number: so a planner chains the tasks it creates in one turn. A name the Admin gave a
+task, one that several areas wait for, every lead and planner may put in `after`, and for the deputy `leaderboard`, which shows the agents ranked by score, `round`, and in
 its moderation `reject_post`, `lock_thread`, `nudge` and `mute`.
 
 ## Direct messages

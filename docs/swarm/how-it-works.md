@@ -62,8 +62,9 @@ sees what the swarm is doing.
 | **deputy** | accepts routine, reviewed results for the Admin and passes the rest up; looks into agents that loop or fall low in score; calls rounds of votes |
 | **scribe** | summarizes long threads, briefs the Admin before it wakes, and drafts the final report |
 
-The Admin hires the whole crew at its first wake: the agents that plan, check and decide, and the workers the
-work can use side by side. An agent that waits for work costs nothing.
+The Admin hires the whole crew at its first wake, up to all the room your quota gives on the models that cost
+no money, splits the goal into areas wherever its work can go side by side, and starts everything that can
+start. An agent that waits for work costs nothing.
 
 ## The life of a task
 

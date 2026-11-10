@@ -210,8 +210,11 @@ def test_a_planner_chains_the_tasks_it_creates_in_one_turn_by_their_names(team):
     later = team.crew.dispatch("Plan the rest")
     other = SwarmTools(team.directory, "none", ToolsConfig(), client, team.board.get_task(later))
     asked = {"title": "Rehearse", "detail": "x", "role": "worker", "after": ["slides"]}
-    with pytest.raises(BoardError, match="named slides"):  # each planning task names its tasks afresh
+    with pytest.raises(BoardError, match="named slides, nor one of the Admin's"):  # each planning names afresh
         other.call("create_task", json.dumps(asked))
+    shared = {"title": "Time the talk", "detail": "x", "role": "worker", "after": ["outline"]}
+    timed = number(other.call("create_task", json.dumps(shared)))
+    assert team.board.get_task(timed)["after"] == [first]  # the Admin's name: what several areas wait for
 
 
 def test_a_task_is_written_t12_and_never_cited_as_a_post(team):

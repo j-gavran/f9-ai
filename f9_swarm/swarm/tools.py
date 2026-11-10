@@ -197,8 +197,8 @@ STAFF: dict[str, dict[str, tuple[str, dict[str, Any], list[str]]]] = {
                 "after": {
                     "type": "array",
                     "items": {"type": ["integer", "string"]},
-                    "description": "The tasks it waits for: by number, as t12, or by the name of a task you created "
-                    "before in this task",
+                    "description": "The tasks it waits for: by number, as t12, or by name: of a task you created "
+                    "before in this task, or of one the Admin named",
                 },
                 "name": {
                     "type": "string",
@@ -235,8 +235,8 @@ STAFF: dict[str, dict[str, tuple[str, dict[str, Any], list[str]]]] = {
                 "after": {
                     "type": "array",
                     "items": {"type": ["integer", "string"]},
-                    "description": "The tasks it waits for: by number, as t12, or by the name of a task you created "
-                    "before in this task",
+                    "description": "The tasks it waits for: by number, as t12, or by name: of a task you created "
+                    "before in this task, or of one the Admin named",
                 },
                 "name": {
                     "type": "string",
