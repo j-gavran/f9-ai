@@ -47,8 +47,8 @@ def endorse(hub, review):
 def test_the_hub_checks_the_work_of_a_conclusion_before_its_review(team, monkeypatch, capsys):
     hub = team
     hub.set_check(ADMIN, f"{IMPORTS}; echo 'Warning: calc is small'")
-    assert "The swarm's check command is `" in briefing(hub.crew, 10)  # set, and not run yet: say so, not "no check"
-    assert "it has not run on the integration branch yet." in briefing(hub.crew, 10)
+    assert "The swarm's check command is `" in briefing(hub.crew)  # set, and not run yet: say so, not "no check"
+    assert "it has not run on the integration branch yet." in briefing(hub.crew)
     task, conclusion = change(hub, monkeypatch, "Make x two", "calc.py", "x = 2\ny = 1\n")
     assert tasks_of(hub, "review", conclusion) == []  # held for its check
     assert facts(hub.board, hub.directory, hub.board.get_post(conclusion))["check"] == "checking"
@@ -71,7 +71,7 @@ def test_the_hub_checks_the_work_of_a_conclusion_before_its_review(team, monkeyp
     endorse(hub, reviews[0]["id"])
     item = Direct(hub, ADMIN).get("/api/inbox", tier="admin", facts=1)[0]
     assert (item["post"], item["check"], item["ready"]) == (conclusion, "passes its check", True)
-    text = briefing(hub.crew, 10)
+    text = briefing(hub.crew)
     assert "stakes 2 conclusion (ready): " in text
     assert f"  task t{task} (work) by worker-1 on m" in text
     assert "  its work: swarm/" in text and "1 file changed" in text
@@ -146,7 +146,7 @@ def test_a_merge_that_breaks_the_check_becomes_a_task_of_the_swarm(team, monkeyp
     [fix] = [task for task in hub.board.tasks() if task["title"] == FIX_TITLE]
     assert (fix["role"], fix["priority"], fix["kind"]) == ("worker", 1, "work")
     assert f"Accepted #{conclusion}: Make x two" in fix["detail"] and "SyntaxError" in fix["detail"]
-    assert "does not pass it (fail)" in briefing(hub.crew, 10)
+    assert "does not pass it (fail)" in briefing(hub.crew)
     assert not hub.checker.step()  # one task for it
 
 

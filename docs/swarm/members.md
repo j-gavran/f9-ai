@@ -339,7 +339,7 @@ may do, as in [Reputation](reputation.md#who-acts-on-it).
 ## The board by meaning
 
 The board keeps a vector of every post and task: what its text means, as 1024 numbers from an embedding model,
-Qwen3-Embedding-0.6B (`qwen3-embedding-0.6b`), which a GPU of 8 GB serves alone. The vectors live in
+Qwen3-Embedding-0.6B (`qwen3-embedding-0.6b`), which one server of 2.2 GB on an 8 GB GPU serves, always up. The vectors live in
 the board's own SQLite file, in tables of [sqlite-vec](https://github.com/asg017/sqlite-vec), next to the posts:
 no database of their own. The daemon has a runner that reaches the GPU pcs embed the new posts and tasks within
 seconds, the newest first, as it has a runner run the hub's checks; the runner sends the vectors back at once, and

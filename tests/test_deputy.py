@@ -61,8 +61,8 @@ def test_the_deputy_accepts_a_routine_conclusion_for_the_admin(team, monkeypatch
     assert scored == [f"Its review #{decision['parent'] + 1} endorses #{conclusion}, which deputy-1 accepted."]
     integration = hub.board.get("integration")
     assert git(hub.board.get("workdir"), "show", f"{integration}:calc.py") == "x = 2\ny = 1\n"  # merged, as ever
-    text = briefing(hub.crew, 10)
-    assert "Accepted for you since your last wake, by the deputy; check a few of them:" in text
+    text = briefing(hub.crew)
+    assert "Accepted for you since your last wake, by the deputy, with its reasons; check a few of them:" in text
     line = f"- #{conclusion}: Accepted: Make x two (deputy-1, #{decision['id']}: calc.py sets x = 2. - Checked with "
     assert f"{line}`git show`.)\n" in text  # on one line
 
@@ -139,6 +139,9 @@ def test_a_deputy_that_ends_without_deciding_passes(config_file, tmp_path, monke
     work(hub, monkeypatch, task["id"])  # its model replies without the report tool
     [item] = [item for item in hub.board.inbox("admin") if item["post"] == conclusion]
     assert item["subject"].startswith(f"deputy-1 passes #{conclusion} to you: No decision: ")
+    flag = next(post for post in hub.board.thread(hub.board.get_post(conclusion)["thread"]) if post["review"] == "flag")
+    said = " ".join(flag["body"].split())
+    assert said and f"flag by deputy-1 on small: {flag['title']}. {said}" in briefing(hub.crew)  # why, for the Admin
     assert hub.board.get_post(conclusion)["verdict"] == ""
     run = hub.board.get_task(task["id"])
     assert run["status"] == "done"

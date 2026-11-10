@@ -28,9 +28,10 @@ a pc that loads one model is not started on for another. The context of each is 
 | `granite-docling-258m` | Granite-Docling-258M | ggml-org F16, 0.5 GB with its vision encoder | 8 GB | no agent: the pages of the knowledge base's PDFs without a TeX source |
 
 Each small model has an 8 GB GPU to itself. The embedding model runs on the GPU, where a post takes a fraction of a
-second, against a second on the CPU. One embedding server does for every user: it embeds a post in milliseconds, so
-it waits most of the time, and next to Qwen3.5-9B an 8 GB GPU would be too small. A desktop on the same GPU takes
-about 1.2 GB of it. Granite-Docling takes 1.0 GB, with its cache in q8_0, so it fits next to Qwen3.5-9B on an 8 GB
+second, against a second on the CPU. One embedding server does for every user: it embeds a post in milliseconds,
+with one slot and flash attention in 2.2 GB, and it stays up, since every search and new task of the board needs it
+at once: it never stops for being idle, and still gives the GPU up to the jobs of others. A desktop on the same GPU
+takes about 1.2 GB of it. Granite-Docling takes 1.0 GB, with its cache in q8_0, so it fits next to Qwen3.5-9B on an 8 GB
 GPU without a desktop (7.6 GB with both busy) and next to the embedding model with one; next to Qwen3.5-9B and a
 desktop it does not. The GPUs that serve it share the pages of a PDF, and read their parts at once.
 
@@ -63,7 +64,7 @@ Measured on the pcs' GPUs, of 24 GB unless noted, with 400-token answers.
 | `glm-5.3-flash-maya-xs` | 128k, one slot | 23.7 GB, and 45.7 GB of RAM | 34 tok/s |
 | `glm-5.3-flash-maya-s24` | 128k, one slot | 23.7 GB, and 46 GB of RAM | 14 to 18 tok/s |
 | `qwen3.5-9b` (8 GB) | 88k, shared by two slots | 6.6 GB | 65 tok/s alone, 54 each and 104 in all with two at once |
-| `qwen3-embedding-0.6b` (8 GB) | four slots of 8192, batches as large | 5.3 GB | four whole posts of 3,200 tokens in 1.5 s, a search in 6 ms |
+| `qwen3-embedding-0.6b` (8 GB) | one slot of 8192, batches as large, flash attention | 2.2 GB (4.9 GB with four slots and no flash attention) | four whole posts of 3,200 tokens and a search in 0.8 s |
 | `granite-docling-258m` (8 GB) | four slots of 6144: four pages at once | 1.0 GB | four dense pages in 15 s; a paper of 6 pages in 20 s on two GPUs, their start included |
 
 - Each context is the longest a clean GPU holds with room to load. A GPU with less free, such as one next to

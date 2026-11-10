@@ -48,7 +48,6 @@ class SwarmConfig:
     admin_mode: str = "headless"  # headless: the hub wakes the Admin as a Claude session; manual: you are the Admin
     admin_wait_minutes: float = 20.0  # an item waits this long, so that one wake handles several
     admin_wakes_per_hour: int = 4
-    admin_items: int = 10  # inbox items in the Admin's briefing, most important first; the rest wait
     stall_hours: float = 2.0  # without a conclusion accepted for this long, the Admin decides: stop or continue
     narrow_workers: int = 1  # work tasks at once in the narrow phase, while the swarm converges and reviews
     checkpoint_hours: float = 4.0  # the scribe writes a checkpoint after this long
@@ -93,7 +92,6 @@ class SwarmConfig:
             raise ValueError(f"swarm.admin_mode '{self.admin_mode}' is not one of {', '.join(ADMIN_MODES)}.")
         self.admin_wait_minutes = float(self.admin_wait_minutes)
         self.admin_wakes_per_hour = int(self.admin_wakes_per_hour)
-        self.admin_items = int(self.admin_items)
         for name in ("narrow_workers",):
             setattr(self, name, int(getattr(self, name)))
             if getattr(self, name) < 1:
@@ -125,10 +123,8 @@ class SwarmConfig:
         self.stall_hours = float(self.stall_hours)
         if self.stall_hours <= 0:
             raise ValueError("swarm.stall_hours must be positive.")
-        if self.admin_wait_minutes < 0 or self.admin_wakes_per_hour < 1 or self.admin_items < 1:
-            raise ValueError(
-                "swarm.admin_wakes_per_hour and admin_items must be positive, admin_wait_minutes not negative."
-            )
+        if self.admin_wait_minutes < 0 or self.admin_wakes_per_hour < 1:
+            raise ValueError("swarm.admin_wakes_per_hour must be positive, admin_wait_minutes not negative.")
         self.dir = str(self.dir)
         self.skip_hosts = [str(host) for host in self.skip_hosts]
         positive = ("max_hours", "notify_at", "refresh", "meter_every")

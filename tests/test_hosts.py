@@ -225,7 +225,7 @@ def wait_for(condition, timeout: float) -> bool:
     return False
 
 
-def fake_settings(tmp_path: Path, port: int, delay: str = "0", idle_timeout: float = 600, paths=None) -> dict:
+def fake_settings(tmp_path: Path, port: int, delay: str = "0", idle_timeout: float | None = 600, paths=None) -> dict:
     server: dict[str, object] = {
         "name": "m",
         "port": port,
@@ -273,6 +273,20 @@ def test_supervisor_stops_the_server_after_it_is_idle(tmp_path):
     assert remote.read_state(settings, server) is None
     assert not _alive(server_pid)
     assert "Stopped the server: idle for" in (tmp_path / "remote" / f"server-{port}.log").read_text()
+
+
+def test_a_server_without_an_idle_timeout_stays_up_until_it_is_stopped(tmp_path):
+    port = free_port()
+    settings = fake_settings(tmp_path, port, idle_timeout=None)  # as the embedder of the board
+    supervisor = subprocess.Popen([sys.executable, remote.__file__, "supervise", remote.encode(settings)])
+    try:
+        assert wait_for(lambda: remote.read_state(settings, settings["servers"][0]) is not None and _accepts(port), 5)
+        time.sleep(1.5)  # idle all along, with polls every 0.2 s
+        assert supervisor.poll() is None and _accepts(port)
+        assert remote.stop(settings) == "stopped the managed server"
+        assert supervisor.wait(timeout=10) == 0
+    finally:
+        supervisor.kill()
 
 
 def test_stop_command_stops_the_supervisor(tmp_path):

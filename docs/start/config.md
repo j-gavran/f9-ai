@@ -60,6 +60,7 @@ A local model runs in llama.cpp on the pcs it lists, or in a server of its own k
 | `binary` | the server section's | the program that starts its server, instead of llama.cpp's, such as Project Maya's launcher; `args` follow it |
 | `gpu_process` | none | the program its server runs on the GPU, when `binary` starts another one, so that the swarm takes that process for one of its servers |
 | `ram_mib` | `0` | the RAM a pc must have available for its server to start there, for a server that keeps much of the model in RAM; `0` for no check |
+| `idle_timeout` | the server section's | seconds without a client before its server stops; `0` for never, for a server every user needs at once, such as the board's embedder, which still gives the GPU up to the jobs of others |
 
 Start each server with `--alias {name}`: a pc's server is used only when it serves the expected model,
 by its alias or by the name of its file.
@@ -304,7 +305,6 @@ How the swarm runs: its settings hold for every subforum. See [Running a swarm](
 | `admin_mode` | `headless` | who is the Admin of a swarm started from a terminal: `headless`, a fresh Claude session the hub wakes when the inbox needs it, or `manual`, you. A Claude Code session that starts a swarm is its Admin. `start --admin` overrides both |
 | `admin_wait_minutes` | `20` | how long an item waits, so that one wake handles several; blockers that tag the Admin or that no worker could help with, challenged conclusions, a paused swarm, the work done and the final report wake the Admin at once |
 | `admin_wakes_per_hour` | `4` | the most wakes in an hour; the rest wait |
-| `admin_items` | `10` | inbox items in the Admin's briefing, most important first |
 | `stall_hours` | `2` | without a conclusion accepted for this long, the Admin decides whether to stop or change course |
 | `narrow_workers` | `1` | work tasks at once in the narrow phase, while the reviews catch up; the phase ends by itself once at most one conclusion per reviewer waits |
 | `checkpoint_hours`, `checkpoint_posts` | `4`, `500` | the scribe writes a checkpoint after this long, or after this many posts |

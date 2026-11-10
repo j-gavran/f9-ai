@@ -235,7 +235,7 @@ def test_tasks_that_wait_for_agents_ask_the_admin_to_hire(staffed):
         "claude (no cap; it costs money). Hire for the roles that wait, as many as the tasks and the room allow."
     )
     assert "Ready tasks that no agent can take now: 2 for the workers. Room to hire: m 1 free slot(s)" in briefing(
-        staffed.crew, 5
+        staffed.crew
     )
     staffed.crew.schedule()
     assert len([item for item in staffed.board.inbox("admin") if item["kind"] == "hire"]) == 1  # one at a time

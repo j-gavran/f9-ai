@@ -1190,7 +1190,7 @@ class Hub:
             "mode": self.desk.mode(),
             "awake": self.desk.awake,
             "last_wake": json.loads(last) if last else None,
-            "briefing": briefing(self.crew, self.settings.admin_items),
+            "briefing": briefing(self.crew),
         }
 
     def retire(self, actor: Actor, name: str, reason: str) -> None:

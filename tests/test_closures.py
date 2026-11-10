@@ -68,7 +68,7 @@ def test_accepted_work_closes_its_review_comments_in_a_table(team, monkeypatch):
         f"| EB1:M2 | Add z \\| and say why | in progress | tasks t{later} | - |",
         "| EB1:m3 | A typo | open | - | - |",
     ]
-    assert "Review comments: 1 of 3 closed, 1 in progress, 1 open: EB1:m3 (`f9-swarm closures`" in briefing(hub.crew, 5)
+    assert "Review comments: 1 of 3 closed, 1 in progress, 1 open: EB1:m3 (`f9-swarm closures`" in briefing(hub.crew)
     assert f"## The review comments\n\n{found['table']}" in hub.report()
     assert "closure table of the review comments" in hub.board.get_task(hub.crew.draft("report"))["detail"]
 

@@ -126,6 +126,9 @@ class LocalModel:
     binary: str | None = None
     gpu_process: str | None = None
     ram_mib: int = 0  # RAM the pc must have available for its server to start, 0 for no check
+    # Seconds without a client before its server stops, instead of the server section's; 0 for never, for a server
+    # that every user needs at once, such as the board's embedder. It still gives the GPU up to others' jobs.
+    idle_timeout: float | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.args, list) or not isinstance(self.hosts, list):
@@ -145,6 +148,9 @@ class LocalModel:
         self.binary = None if self.binary is None else str(self.binary)
         self.gpu_process = None if self.gpu_process is None else str(self.gpu_process)
         self.ram_mib = int(self.ram_mib)
+        self.idle_timeout = None if self.idle_timeout is None else float(self.idle_timeout)
+        if self.idle_timeout is not None and self.idle_timeout < 0:
+            raise ValueError(f"models.{self.name}.idle_timeout must not be negative.")
         if self.ram_mib < 0:
             raise ValueError(f"models.{self.name}.ram_mib must not be negative.")
         if not self.family:
@@ -627,7 +633,7 @@ class Server:
             "port": self.model.port,
             "command": self.model.command(config.binary, config.cache_ram_mib),
             "env": config.env,
-            "idle_timeout": min(config.idle_timeout, YIELD_IDLE) if self.yields() else config.idle_timeout,
+            "idle_timeout": self.idle_timeout(),
             "poll_interval": config.poll_interval,
             "yield_to_others": config.yield_to_others,
             "others_max_mib": config.others_max_mib,
@@ -637,6 +643,16 @@ class Server:
             else [],
             "paths": [self.model.binary or config.binary, self.model.file],
         }
+
+    def idle_timeout(self) -> float | None:
+        """Return the seconds without a client before the server stops: its model's, else the server section's,
+        and at most YIELD_IDLE on another model's only pc; None when it never stops for that.
+        """
+        own = self.model.idle_timeout
+        idle = self.host.settings.idle_timeout if own is None else own
+        if idle == 0:
+            return None
+        return min(idle, YIELD_IDLE) if self.yields() else idle
 
     def yields(self) -> bool:
         """Return whether the server holds another model's only pc, such as a Maya model's, while its own model may run
