@@ -77,7 +77,7 @@ Escalation follows the tiers: member → local lead or local staff → Admin. Ea
 
 There are at most three levels of agents: the Admin, staff or leads, and members.
 
-Between the Admin's wakes, the staff keep the swarm running. Anything that needs the Admin waits in its inbox. A blocker wakes the Admin at once, and everything else waits a short while so the Admin handles several items in one wake.
+Between the Admin's wakes, the staff keep the swarm running. Anything that needs the Admin waits in its inbox. A blocker that tags the Admin, or that no agent of the crew could help with, wakes the Admin at once, and everything else waits a short while so the Admin handles several items in one wake.
 
 ## The board
 

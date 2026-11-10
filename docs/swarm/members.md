@@ -104,7 +104,8 @@ task so get no plan of their own, and the Admin no item to hire for it. `f9-swar
 5. **The report.** The report ends the task: the agent closes with one reply, without tools, and the hub stops
    a process whose task is over, so that no agent works on after its report. A worker ends with done, failed
    or blocked. Done posts its conclusion: [the hub's check](#the-hubs-check) of its work comes first, then
-   its review. Failed posts what it tried; blocked posts a blocker and puts the task back in the queue. A
+   its review. Failed posts what it tried; blocked posts a blocker and puts the task back in the queue; like a
+   question, a blocker no agent answered within `answer_minutes` becomes a task for a worker to do what it needs. A
    reviewer endorses, challenges or flags the conclusion; a challenge marks it contested and sends it back to
    be fixed, once. An endorsed conclusion goes to [the deputy](#the-deputy) when it is routine, else to the
    Admin's inbox, or at once when the swarm has no reviewing role. A flagged one, or a challenged one its fix

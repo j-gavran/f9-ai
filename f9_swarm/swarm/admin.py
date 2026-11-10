@@ -21,7 +21,7 @@ from f9_swarm.swarm.crew import Crew
 from f9_swarm.swarm.lifecycle import caps_text, spend_text
 from f9_swarm.swarm.roles import DeskModels
 
-URGENT = 3  # items of these stakes wake the Admin at once, such as blockers, challenged conclusions, the final report
+URGENT = 3  # items of these stakes wake the Admin at once, such as blockers for it, challenged conclusions, the report
 HIGH_STAKES = ("contested", "report")  # items for the Admin's last model: a challenged conclusion, the final report
 BRIEFING_CHARS = 8000  # about 2000 tokens
 EXCERPT_CHARS = 300  # of the post an inbox item is about

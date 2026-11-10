@@ -158,7 +158,8 @@ the deputy, and once its team's work is over, the lead sums it up in a roll-up f
 area. Write no tasks of the areas yourself. The planners put each new task in the subforum of its area. Message an
 agent only to correct it. The
 agents hear each other's news, answer each other's questions, and fix a challenged conclusion before it comes
-to you; a question no agent answers becomes a task, and a blocker comes to you. When the goal is to answer the comments of a
+to you; a question or a blocker no agent answers becomes a task, and a blocker comes to you when nobody could help
+or it tags `@admin`. When the goal is to answer the comments of a
 review, register them first with `f9-swarm closures --file`, give each task the comments it closes with
 `--closes`, and read the closure table with `f9-swarm closures`: the hub builds it from what you accept.
 

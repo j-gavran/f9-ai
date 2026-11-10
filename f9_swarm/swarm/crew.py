@@ -67,6 +67,7 @@ LONG_KINDS = ("report", "checkpoint")  # drafts that read the whole knowledge ba
 SHORT_KINDS = ("discuss", "reply")  # a round on the board, or answers to messages: a quarter of the budget
 MATERIAL_CHARS = 12000
 IDLE_BACKOFF = 4  # the wait for planning doubles this many times at most, while agents stay idle after it
+NEWS_TYPES = ("finding", "conclusion", "decision", "question", "blocker", "proposal")  # what may call for new work
 PLAN_GRACE = 60.0  # seconds agents are idle before their tasks are planned: the Admin's setup comes first
 SPLIT_AFTER = 3  # turns of a task, to read it first, before its agent hears that agents of its role are idle
 SPLIT_EVERY = 10  # turns between those reminders
@@ -924,7 +925,9 @@ class Crew:
             self.board.set("subforums", json.dumps(forums))
 
     def check_questions(self) -> None:
-        """Give a question of an agent that no other agent answered within `answer_minutes` to an idle worker."""
+        """Give a question or a blocker of an agent that no other agent answered within `answer_minutes` to an idle
+        worker, as a task to answer it or to do what it needs.
+        """
         role = self.role_of_kind("work")
         if role is None or self.board.get("status") != "running":
             return
@@ -932,7 +935,8 @@ class Crew:
         for task in self.board.tasks():
             if task["kind"] == "answer":
                 asked.add(task["post"])
-        for question in self.board.latest_posts("question", limit=100):
+        needs = self.board.latest_posts("question", limit=100) + self.board.latest_posts("blocker", limit=100)
+        for question in needs:
             if question["id"] in asked or question["state"] != "visible":
                 continue
             if time.time() - question["created"] < self.settings.answer_minutes * 60:
@@ -946,11 +950,18 @@ class Crew:
                     answered = True
             if answered:
                 continue
-            detail = (
-                f"{question['author']} asked #{question['id']}, and no agent answered. Answer it with what you know or "
-                "can find out: read the board, the code and the data, and run what you need."
-            )
-            title = f"Answer #{question['id']}: {question['title']}"[: self.settings.title_chars]
+            if question["type"] == "blocker":
+                detail = (
+                    f"{question['author']} is blocked, #{question['id']}, and no agent helped. Find or do what it "
+                    "needs: read the board, the code and the data, and run what you need. Then answer in its thread."
+                )
+                title = f"Unblock #{question['id']}: {question['title']}"[: self.settings.title_chars]
+            else:
+                detail = (
+                    f"{question['author']} asked #{question['id']}, and no agent answered. Answer it with what you know "
+                    "or can find out: read the board, the code and the data, and run what you need."
+                )
+                title = f"Answer #{question['id']}: {question['title']}"[: self.settings.title_chars]
             self.board.add_task(
                 "hub", title, detail, role=role, priority=2, kind="answer", post=question["id"],
                 subforum=question["subforum"],
@@ -1025,6 +1036,7 @@ class Crew:
         if role is None:
             return None
         self.board.set("last_dispatch", str(time.time()))
+        self.board.set("plan_mark", str(self.news_mark()))
         return self.board.add_task("hub", title, detail, role=role, priority=1, kind="dispatch", post=post)
 
     def brief(self, detail: str) -> int | None:
@@ -1178,10 +1190,20 @@ class Crew:
             lines.append(f"- #{post['id']} {post['title']} (by {post['author']})")
         return lines
 
+    def news_mark(self) -> int:
+        """Return the newest post that may call for new work: a finding, a conclusion, a decision, a question, a
+        blocker or a proposal; 0 for none.
+        """
+        for post in self.board.latest_posts(limit=50):
+            if post["type"] in NEWS_TYPES:
+                return int(post["id"])
+        return 0
+
     def keep_busy(self) -> None:
         """Keep the agents that do work busy. Those with nothing to take get tasks planned for them after
-        PLAN_GRACE, so that the Admin's hires, subforums and tasks come first; again after `dispatch_minutes`, and
-        then less and less often while the plans leave them idle. The leads of the open subforums plan them first,
+        PLAN_GRACE, so that the Admin's hires, subforums and tasks come first; again `dispatch_minutes` after the
+        last plan once the board has news that may call for work, such as a finding or a decision; and without
+        news, less and less often while the plans leave them idle. The leads of the open subforums plan them first,
         each for its area, else a planner; never while a lead plans, whose tasks are on their way. Agents idle
         for `idle_minutes` raise an item for the Admin. The narrow phase runs few tasks on purpose.
         """
@@ -1211,6 +1233,8 @@ class Crew:
         names = ", ".join(f"{actor['name']} ({actor['role']})" for actor in idle)
         plans = int(self.board.get("idle_plans") or 0)
         wait = self.settings.dispatch_minutes * 60 * 2 ** min(plans, IDLE_BACKOFF)
+        if self.news_mark() > int(self.board.get("plan_mark") or 0):
+            wait = self.settings.dispatch_minutes * 60  # the board moved since the last plan: plan again soon
         due = (
             now - since >= PLAN_GRACE
             and not self.in_flight("dispatch")
@@ -1228,6 +1252,7 @@ class Crew:
                     "plan nothing, and say so.",
                 )
             self.board.set("last_dispatch", str(now))
+            self.board.set("plan_mark", str(self.news_mark()))
             self.board.set("idle_plans", str(plans + 1))
         elif due:
             planned = self.dispatch(
@@ -1481,6 +1506,9 @@ class Crew:
                 if actor is None or actor["status"] == "retired":
                     self.reassign(task)
                     continue
+                if self.hand_on(task, actor):
+                    task = {**task, "status": "open", "assignee": None}
+            if task["status"] == "assigned":
                 if (
                     actor is not None
                     and actor["status"] == "active"
@@ -1523,6 +1551,22 @@ class Crew:
         self.keep_busy()  # for the agents left with nothing to take
         self.ask_to_hire()  # and for the tasks left with no agent to take them
         return started
+
+    def hand_on(self, task: dict[str, Any], actor: dict[str, Any]) -> bool:
+        """Give work task `task` up to any free agent of its role when `actor`, the agent it was given to, is busy
+        with another task and it waited `fallback_minutes`: no agent keeps what it learned between tasks, so another
+        of the role does it as well. Return whether it was handed on.
+        """
+        if task["kind"] not in ("work", "revise", "answer") or actor["task"] is None or not self.waited(task):
+            return False
+        current = self.board.get_task(int(actor["task"]))
+        if current is not None and current["kind"] == "discuss":
+            return False  # a round gives way to the task
+        self.board.update_task(task["id"], status="open", assignee=None)
+        minutes = (time.time() - task["updated"]) / 60
+        why = f"Task #{task['id']} waited {minutes:.0f} minutes for {actor['name']}, busy: any free {task['role']} takes it."
+        self.board.log("reassign", "hub", str(actor["name"]), why)
+        return True
 
     def reassign(self, task: dict[str, Any]) -> None:
         """Take `task` from the agent it was given to, which left the crew: a round on the board, or the answers
@@ -2158,8 +2202,13 @@ class Crew:
                 post_id = post(actor, {**answer, "task": task["id"], "subforum": task["subforum"]})
                 self.reputation.apply("done", "hub", actor.name, f"Task #{task['id']} answered #{question}.")
             else:
-                subject = f"Nobody could answer #{question}; {actor.name} tried: {title}"
-                self.board.raise_item("admin", "question", subject[:300], stakes=2, post=question)
+                asked = self.board.get_post(question)
+                if asked is not None and asked["type"] == "blocker":  # the crew could not help: the Admin, at once
+                    subject = f"Nobody could unblock #{question}; {actor.name} tried: {title}"
+                    self.board.raise_item("admin", "blocker", subject[:300], stakes=3, post=question)
+                else:
+                    subject = f"Nobody could answer #{question}; {actor.name} tried: {title}"
+                    self.board.raise_item("admin", "question", subject[:300], stakes=2, post=question)
         elif task["kind"] == "revise":
             original = int(task["post"])
             if outcome == "done":

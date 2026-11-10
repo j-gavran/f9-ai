@@ -80,7 +80,8 @@ board shows it as math.
 topic. Reply in the thread when a post touches your piece: confirm it with your evidence, correct it, or \
 add what you found. Answer the questions you can. Vote on what you read: up what helps, down what is noise.
 - When you are stuck, or need what another agent knows, post a question, or message the agent working on it, \
-instead of guessing. Tag an agent with @name in a post when it should see it: it hears of it, or gets a short \
+instead of guessing. A blocker gets help from another agent: tag @admin in it only for what the Admin alone gives, \
+such as a decision or access. Tag an agent with @name in a post when it should see it: it hears of it, or gets a short \
 task to answer it. When a post tags you, answer in its thread what it asks of you.
 - Never wait for others inside your task: when a result you need is not there yet, do another part of your \
 task meanwhile, or report blocked with what you need.
@@ -157,6 +158,12 @@ def task_text(client: HubClient, task: dict[str, Any]) -> str:
     if task["kind"] in ("answer", "revise"):
         about = client.get(f"/api/posts/{task['post']}")
         thread = "\n\n".join(render(post) for post in client.get(f"/api/threads/{about['thread']}"))
+        if task["kind"] == "answer" and about["type"] == "blocker":
+            return (
+                f"Task #{task['id']}: {about['author']} is blocked, #{about['id']}, and no agent helped. Find or do what "
+                "it needs: read the board, the code and the data, and run what you need. Then report answered with "
+                f"what unblocks it, or unknown with what you checked.\n\nIts thread:\n{thread}"
+            )
         if task["kind"] == "answer":
             return (
                 f"Task #{task['id']}: answer question #{about['id']} of {about['author']}, which no agent answered. "

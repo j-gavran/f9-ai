@@ -388,7 +388,8 @@ swarm:
                              # once at most one conclusion per reviewer waits
   checkpoint_hours: 4        # the scribe writes a checkpoint after this long, which the Admin approves;
   checkpoint_posts: 500      # or after this many posts. The swarm then continues from it, in a new epoch
-  answer_minutes: 5          # a question no other agent answered for this long becomes a task for a worker
+  answer_minutes: 5          # a question or a blocker no other agent answered for this long becomes a task for a
+                             # worker; the Admin hears of a blocker the worker could not help with, or that tags it
   post_every: 5              # turns of a task without a post, after which its agent is told to share what it found
   max_splits: 3              # subtasks an agent may split off the task it works on, for others
   duplicate_similarity: 0.95 # a planner's new task this close in meaning to one of the subforum is held back once:
@@ -397,11 +398,13 @@ swarm:
   round_posts: 20            # new posts of others after which the hub calls the next round of votes itself; 0: only
                              # when the Admin or the deputy calls one
   dispatch_minutes: 2        # idle agents with nothing to take get tasks planned for them at once, then after this
-                             # long, then less often while the plans leave them idle
+                             # long once the board has news, such as a finding or a decision, and without news less
+                             # often while the plans leave them idle
   idle_minutes: 5            # agents idle for this long raise an item for the Admin; 0 turns it off
   fallback_minutes: 2        # a task that waits this long with none of its role's agents free goes to an idle agent
                              # of a role like it: a specialist's, or a made role's, to the role it is like; a role's
-                             # to its specialists and made roles on models that cost nothing; 0 turns it off
+                             # to its specialists and made roles on models that cost nothing; and a task given to an
+                             # agent that is busy for this long goes to any free agent of its role; 0 turns it off
   backlog_minutes: 3         # ready tasks that no agent can take for this long, while the crew file has room for
                              # more agents, raise an item for the Admin to hire; 0 turns it off
   check: ""                  # the shell command that checks the work of each conclusion, merged onto the

@@ -98,6 +98,14 @@ def test_a_working_agent_hears_what_concerns_it_and_its_topic(team):
     assert beat(team, "worker-1", task) == []  # the goal's words are in every task: no tie to its topic
 
 
+def test_a_task_to_unblock_an_agent_reads_the_blocker_and_its_thread(team):
+    blocker = team.post(Actor("worker-2", "member"), {"type": "blocker", "title": "The data is on a dead disk"})
+    task = team.board.add_task("hub", f"Unblock #{blocker}", role="worker", kind="answer", post=blocker)
+    text = member.task_text(Direct(team, ADMIN), team.board.get_task(task))
+    assert text.startswith(f"Task #{task}: worker-2 is blocked, #{blocker}, and no agent helped. Find or do what it")
+    assert f"#{blocker} [blocker] The data is on a dead disk -- by worker-2" in text
+
+
 class OverHttp(Direct):
     """Direct, with the hub's refusals raised as a client over HTTP raises them."""
 

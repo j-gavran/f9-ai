@@ -117,6 +117,39 @@ def test_agents_idle_for_long_come_to_the_admin(staffed):
     assert len([item for item in staffed.board.inbox("admin") if item["kind"] == "idle"]) == 1  # one at a time
 
 
+def test_news_on_the_board_brings_the_next_plan_before_the_back_off_ends(staffed):
+    staffed.crew.schedule()
+    [first] = plans(staffed)
+    plan_done(staffed, first)  # it planned nothing
+    staffed.board.set("idle_plans", "3")
+    minutes = staffed.settings.dispatch_minutes
+    staffed.board.set("last_dispatch", str(time.time() - minutes * 60 - 1))
+    staffed.crew.schedule()
+    assert len(plans(staffed)) == 1  # nothing new: the back-off holds
+    staffed.post(Actor("worker-1", "member"), {"type": "finding", "title": "The loader drops the last batch"})
+    staffed.crew.schedule()
+    assert len(plans(staffed)) == 2  # a finding may call for work: planned again after dispatch_minutes
+    plan_done(staffed, plans(staffed)[1])
+    staffed.board.set("last_dispatch", str(time.time() - minutes * 60 - 1))
+    staffed.crew.schedule()
+    assert len(plans(staffed)) == 2  # it was planned for: without news since, the back-off holds again
+
+
+def test_a_task_given_to_a_busy_agent_goes_to_a_free_one_of_its_role(staffed):
+    first = add_task(staffed, "Find where the loss becomes NaN")
+    staffed.crew.schedule()
+    busy = staffed.board.get_task(first)["assignee"]
+    named = staffed.add_task(ADMIN, {"title": "Clamp the focal term", "role": "worker", "to": busy})
+    staffed.crew.schedule()
+    assert staffed.board.get_task(named)["status"] == "assigned"  # it waits for its agent a while
+    staffed.crew.settings.fallback_minutes = 1e-9
+    staffed.crew.schedule()
+    task = staffed.board.get_task(named)
+    assert task["status"] == "working" and task["assignee"] != busy
+    [event] = [event for event in staffed.board.events(busy) if event["kind"] == "reassign"]
+    assert event["reason"].endswith(f"for {busy}, busy: any free worker takes it.")
+
+
 def test_the_narrow_phase_plans_nothing_until_the_reviews_catch_up(staffed):
     conclusions = []
     for title in ("One", "Two"):

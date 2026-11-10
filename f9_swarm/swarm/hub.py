@@ -391,7 +391,8 @@ class Hub:
         # What needs the Admin waits in its inbox, the user's comments first of all.
         if actor.rank == "user":
             self.board.raise_item("admin", "user", f"{actor.name}, the user: {title}", stakes=3, post=post_id)
-        elif kind == "blocker":
+        elif kind == "blocker" and "admin" in mentioned(f"{title} {body}"):
+            # What only the Admin gives, such as a decision or access, wakes it at once; the crew helps with the rest.
             self.board.raise_item("admin", "blocker", f"{actor.name}: {title}", stakes=3, post=post_id)
         elif kind == "conclusion" and actor.rank != "admin" and data.get("task") is None:
             # The conclusion of a task reaches the Admin with its review, see `Crew.report`.

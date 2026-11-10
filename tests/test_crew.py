@@ -423,7 +423,19 @@ def test_failed_and_blocked_tasks(swarm):
     task = swarm.board.get_task(blocked)
     assert (task["status"], task["assignee"]) == ("open", None)
     assert swarm.board.actor("worker-2")["task"] is None
-    assert [item["kind"] for item in swarm.board.inbox("admin")] == ["blocker"]
+    assert swarm.board.inbox("admin") == []  # the crew helps first
+    blocker = task["result"]
+    swarm.crew.cancel(blocked, "admin", "It waits for the disk.")
+    swarm.crew.settings.answer_minutes = 0  # no agent answered in its thread
+    swarm.crew.check_questions()
+    [helping] = [found for found in swarm.board.tasks() if found["kind"] == "answer"]
+    assert (helping["title"], helping["post"]) == (f"Unblock #{blocker}: The data is on a dead disk", blocker)
+    swarm.crew.schedule()
+    assert swarm.board.get_task(helping["id"])["assignee"] == "worker-1"  # not its author
+    finish(swarm, helping["id"], "unknown", title="No copy of the data anywhere")
+    [item] = swarm.board.inbox("admin")  # nobody could help: the Admin, at once
+    assert (item["kind"], item["stakes"], item["post"]) == ("blocker", 3, blocker)
+    assert item["subject"] == f"Nobody could unblock #{blocker}; worker-1 tried: No copy of the data anywhere"
 
 
 def test_only_the_assignee_reports_and_beats(swarm):
