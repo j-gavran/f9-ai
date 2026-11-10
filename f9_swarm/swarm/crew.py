@@ -18,7 +18,7 @@ from f9_swarm.cern.gateway import CernModel, ready
 from f9_swarm.compute.hosts import LOCAL_EFFORTS, LocalModel
 from f9_swarm.config import Config, check_effort
 from f9_swarm.swarm.allocations import taken_out
-from f9_swarm.swarm.board import Board, BoardError, mentioned, task_ref
+from f9_swarm.swarm.board import Board, BoardError, counted, mentioned, plural, task_ref
 from f9_swarm.swarm.checks import endorsed as endorsed_post
 from f9_swarm.swarm.checks import facts, hold
 from f9_swarm.swarm.closures import table
@@ -521,8 +521,9 @@ class Crew:
         return "\n".join(lines)
 
     def groups(self, agents: list[dict[str, Any]]) -> list[str]:
-        """Return the crew in a line per role, model, effort and skills: its agents at work with their task, the
-        idle ones, and each one's score. Nothing is left out: the crew tool shows the same at length.
+        """Return the crew in a line per role, model, effort and skills, and under it a line of its agents at work,
+        with their tasks, and one of the idle ones, with each one's score. Nothing is left out: the crew tool shows the
+        same at length.
         """
         if not agents:
             return ["\nThe crew: no agent yet."]
@@ -532,13 +533,13 @@ class Crew:
             found.setdefault(key, []).append(actor)
         busy = sum(1 for actor in agents if actor["task"] is not None)
         lines = [
-            f"\nThe crew: {len(agents)} agent(s), {busy} at work and {len(agents) - busy} idle. The crew tool shows "
-            "what each one works on."
+            f"\nThe crew: {counted(len(agents), 'agent')}, {busy} at work and {len(agents) - busy} idle. The crew tool "
+            "shows what each one works on."
         ]
         for (role, model, effort, skills), members in found.items():
             at = f" at {effort}" if effort else ""
             known = f", skills {', '.join(skills)}" if skills else ""
-            parts = []
+            lines.append(f"- {counted(len(members), role)} on {model}{at}{known}")
             for state, chosen in (
                 ("at work", [actor for actor in members if actor["task"] is not None]),
                 ("idle", [actor for actor in members if actor["task"] is None]),
@@ -549,8 +550,7 @@ class Crew:
                         f"score {actor['score']:g}{', ' + actor['status'] if actor['status'] != 'active' else ''})"
                         for actor in chosen
                     )
-                    parts.append(f"{state}: {names}")
-            lines.append(f"- {len(members)} {role}(s) on {model}{at}{known}; {'; '.join(parts)}")
+                    lines.append(f"  {state}: {names}")
         return lines
 
     def recover(self) -> None:
@@ -1552,9 +1552,9 @@ class Crew:
         room = self.room()
         if not room:
             return  # every slot and every agent the crew allows works already
-        roles = ", ".join(f"{count} for the {role}s" for role, count in sorted(waiting.items()))
+        roles = ", ".join(f"{count} for the {plural(role)}" for role, count in sorted(waiting.items()))
         subject = (
-            f"{sum(waiting.values())} ready task(s) wait with no free agent to take them: {roles}. Room to hire: "
+            f"{counted(sum(waiting.values()), 'ready task')} wait with no free agent to take them: {roles}. Room to hire: "
             f"{', '.join(room)}. Hire for the roles that wait, as many as the tasks and the room allow."
         )
         self.board.raise_item("admin", "hire", subject[: self.settings.title_chars * 3], stakes=2)
@@ -1611,7 +1611,7 @@ class Crew:
                 waiting[role] = waiting.get(role, 0) + 1
             else:
                 blocked += 1
-        parts = [f"{count} for the {role}s" for role, count in sorted(waiting.items())]
+        parts = [f"{count} for the {plural(role)}" for role, count in sorted(waiting.items())]
         if blocked:
             parts.append(f"{blocked} waiting for other tasks to end")
         return f"the open tasks: {', '.join(parts)}" if parts else "no task is open"
@@ -2536,7 +2536,7 @@ class Crew:
                 "admin", task["kind"], f"{actor.name} wrote {what} as #{post_id}: {action}", stakes=stakes, post=post_id
             )
         elif task["kind"] == "brief":
-            self.board.set("brief_note", body.strip()[: self.settings.body_chars])  # for the Admin, not the board
+            self.board.set("brief_note", body.strip())  # for the Admin, not the board: whole, as the Admin reads all
         elif task["kind"] == "decide":
             target = int(task["post"])
             if outcome == "accept":

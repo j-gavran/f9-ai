@@ -4,7 +4,7 @@ import time
 import pytest
 
 from f9_swarm.swarm import board as board_module
-from f9_swarm.swarm.board import Board, BoardError, mentioned
+from f9_swarm.swarm.board import Board, BoardError, counted, mentioned, plural
 from f9_swarm.swarm.powers import ADMIN_ONLY, POWERS, Actor, Forbidden, PowersConfig
 
 
@@ -13,6 +13,12 @@ def board(tmp_path):
     board = Board(tmp_path / "swarm.db", title_chars=40, body_chars=200)
     yield board
     board.close()
+
+
+def test_plurals_of_roles_and_counts():
+    words = ["worker", "deputy", "boss", "day", "inspector", "match"]
+    assert [plural(word) for word in words] == ["workers", "deputies", "bosses", "days", "inspectors", "matches"]
+    assert (counted(1, "deputy"), counted(5, "deputy"), counted(0, "item")) == ("1 deputy", "5 deputies", "0 items")
 
 
 def test_actors_are_found_by_their_token(board):

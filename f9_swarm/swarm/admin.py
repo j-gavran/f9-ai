@@ -13,7 +13,7 @@ from typing import Any
 
 from f9_swarm.config import Config, Model
 from f9_swarm.log import logger
-from f9_swarm.swarm.board import Board, BoardError, task_number, task_ref
+from f9_swarm.swarm.board import Board, BoardError, counted, plural, task_number, task_ref
 from f9_swarm.swarm.branches import accepted_tree, git, integration_tree
 from f9_swarm.swarm.checks import checks_lines, facts, integration_line
 from f9_swarm.swarm.client import HubClient, HubError
@@ -26,7 +26,18 @@ URGENT = 3  # items of these stakes wake the Admin at once, such as blockers for
 HIGH_STAKES = ("contested", "report")  # items for the Admin's last model: a challenged conclusion, the final report
 TOP_FILES = 40  # entries at the top of the repository that the first briefing names
 EXCERPT_CHARS = 600  # of the post an inbox item is about: read_post shows it whole
-NEW_POSTS = 20  # new posts listed for the scribe's briefing, or for the Admin when no scribe briefed it
+NEW_POSTS = 20  # new posts listed for the Admin, of those the scribe did not summarize
+TASK_ORDER = ("open", "assigned", "working", "review", "done", "failed", "cancelled")  # as the briefing counts them
+MAKE_UP = (
+    "Only if the work needs know-how that no agent of the crew has, make up a specialist for it: hire it under a new "
+    "role name, with like set to the role it works as, such as worker, whose tasks, tools and budgets it gets, and a "
+    "prompt that says what it knows. Otherwise the crew's roles do the work."
+)
+BRIEF_HEAD = (
+    "Summarize for the Admin what the agents wrote, below, before it wakes. Beside your summary, the Admin sees the "
+    "hub's facts: the items, the titles of the posts and reviews, the checks of the work and the crew. It does not "
+    "see the texts of the agents: your summary stands for them."
+)
 IDLE_KINDS = (
     "brief",
     "summary",
@@ -68,7 +79,8 @@ accepted, what comes first, and when the swarm stops.
 How you work
 - You wake when something waits for your decision. Each wake starts fresh: you remember only your notes, which are \
 in the briefing.
-- Work from the briefing. Read the board only where a decision needs it.
+- Work from the briefing. It holds the hub's facts, and the scribe's summary of what the agents wrote: read_post \
+shows a post whole. Read the board only where a decision needs it.
 - The dollars a wake may spend are for that wake alone: every wake gets them anew. They are not the budget of the \
 subforum, whose caps the briefing shows.
 - Every decision needs a short reason. The whole swarm reads it.
@@ -154,7 +166,9 @@ you neither hire nor retire. If the quota holds the work back, say so in your re
 website.
 - On a local model, hire no more agents than can work at once, as the crew tool shows. More would only wait for a \
 slot.
-- For a special job that no role covers, make a role: hire with like and a prompt.
+- Only for a job that needs know-how no agent of the crew has, make up a specialist: hire it under a new role name, \
+with like set to the role it works as, such as worker, whose tasks, tools and budgets it gets, and a prompt that says \
+what it knows.
 - Retire agents the work no longer needs. Promote or retire by the work on the board: the scores only inform you. \
 Overturn a penalty that is unfair with overturn.
 - Steer with pinned guidance posts. Message an agent only to correct it or to answer it.
@@ -710,18 +724,93 @@ def established(board: Board) -> int:
     return count
 
 
-def briefing_task(board: Board) -> str:
-    """Return the briefing task of the scribe: what waits for the Admin, and what is new since its last wake."""
-    lines = ["What waits for the Admin, most important first:"]
+def by_agent(board: Board, post: dict[str, Any]) -> bool:
+    """Return whether an agent of the crew wrote `post`: a text the scribe may summarize for the Admin, unlike
+    those of the user, the Admin and the hub, which the Admin reads as they are.
+    """
+    actor = board.actor(post["author"])
+    return actor is not None and bool(actor["spec"])
+
+
+def text_lines(post: dict[str, Any], whole: bool) -> list[str]:
+    """Return the text of `post` under a line that names it, with its own line breaks: whole, or if not `whole`
+    and it is long, its start and where the rest is.
+    """
+    text = post["body"].strip()
+    head = f"#{post['id']} by {post['author']}:"
+    if not whole and len(text) > EXCERPT_CHARS:
+        end = text.rfind(" ", 0, EXCERPT_CHARS + 1)  # at the end of a word
+        text = f"{text[: end if end > 0 else EXCERPT_CHARS].rstrip()} ..."
+        head = f"#{post['id']} by {post['author']}, its start (read_post shows it whole):"
+    return [head, *(f"    {line.rstrip()}" if line.strip() else "" for line in text.splitlines())]
+
+
+def waiting_groups(board: Board) -> list[tuple[int | None, list[dict[str, Any]]]]:
+    """Return the items that wait for the Admin, most important first, those about the same post together: each
+    group with the post it is about, None for an item about none.
+    """
+    groups: list[tuple[int | None, list[dict[str, Any]]]] = []
+    about: dict[int, list[dict[str, Any]]] = {}
     for item in board.inbox("admin"):
-        about = f" (post #{item['post']})" if item["post"] else ""
-        lines.append(f"- [{item['id']}] stakes {item['stakes']} {item['kind']}: {item['subject']}{about}")
-    new = new_posts(board, float(board.get("admin_handled", "0")))
-    lines.append(f"\nNew on the board since the Admin's last wake ({len(new)}, the latest {min(len(new), NEW_POSTS)}):")
-    for post in new[-NEW_POSTS:]:
-        lines.append(_post_line(post))
-    lines.append("\nRead with board_read what the Admin must know, then report the briefing.")
-    return "\n".join(lines)
+        if item["post"] and item["post"] in about:
+            about[item["post"]].append(item)
+            continue
+        group = [item]
+        if item["post"]:
+            about[item["post"]] = group
+        groups.append((item["post"] or None, group))
+    return groups
+
+
+def item_block(
+    crew: Crew, post_id: int | None, items: list[dict[str, Any]], covered: set[int], whole: bool
+) -> tuple[list[str], list[dict[str, Any]]]:
+    """Return inbox items about one post as a briefing shows them, and the posts it is about: the post and its
+    reviews. First the hub's facts: each item, the post, its task, its work and the hub's check of
+    it, and each review of it, with its verdict and title. Then the texts of the post and of its reviews, but those
+    of `covered`, which the scribe summarized: whole if `whole`, else a long post's start.
+    """
+    board = crew.board
+    about = board.get_post(post_id) if post_id else None
+    known = facts(board, crew.directory, about) if about is not None and about["type"] == "conclusion" else None
+    ids = ", ".join(f"[{item['id']}]" for item in items)
+    lines = [f"## {'Items' if len(items) > 1 else 'Item'} {ids}" + (f", about #{about['id']}" if about else "")]
+    for item in items:
+        ready = " (ready)" if known is not None and known["ready"] and item["kind"] == "conclusion" else ""
+        lines.append(f"- [{item['id']}] {item['kind']}{ready}, stakes {item['stakes']}: {item['subject']}")
+    if about is None:
+        return lines, []
+    lines.append(_post_line(about)[2:])
+    lines += [f"{line[:1].upper()}{line[1:]}" for line in (known["lines"] if known is not None else [])]
+    reviews = []
+    for reply in board.thread(about["thread"]):
+        if reply["type"] == "review" and reply["parent"] == about["id"]:
+            reviewer = board.actor(reply["author"])
+            on = f" on {reviewer['model']}" if reviewer is not None and reviewer["model"] else ""
+            lines.append(f"Review #{reply['id']}, {reply['review']} by {reply['author']}{on}: {reply['title']}")
+            reviews.append(reply)
+    texts = []
+    for post in (about, *reviews):
+        if post["body"].strip() and not (post["id"] in covered and by_agent(board, post)):
+            texts += text_lines(post, whole or post is not about)  # a review whole; read_post shows a long post
+    if texts:
+        lines += ["", *texts]
+    return lines, [about, *reviews]
+
+
+def deputy_block(board: Board, since: float, covered: set[int], heading: str) -> tuple[list[str], list[dict[str, Any]]]:
+    """Return under `heading` what the deputy decided since the Admin's last wake, a line each, with its reason but
+    for those of `covered`, which the scribe summarized; and the decisions.
+    """
+    decisions = [post for post in new_posts(board, since) if post["type"] == "decision"]
+    if not decisions:
+        return [], []
+    lines = [heading]
+    for post in decisions:
+        lines.append(f"- #{post['id']} by {post['author']}, on #{post['parent']}: {post['title']}")
+        if post["body"].strip() and post["id"] not in covered:
+            lines += [f"    {line.rstrip()}" if line.strip() else "" for line in post["body"].strip().splitlines()]
+    return lines, decisions
 
 
 def areas_line(crew: Crew) -> str:
@@ -783,104 +872,123 @@ def ground(board: Board, directory: Path) -> str | None:
     )
 
 
-def briefing(crew: Crew) -> str:
-    """Return the Admin's briefing, whole: nothing in it is cut. The goal and the state first, then everything that
-    waits for its decision, with what the reviewers and the deputy said of it; then what changed: the scribe's
-    briefing, what the deputy accepted, and its notes; then the room to hire and the crew, in a line per role and
-    model. The roles it may hire are in it while the crew is empty; the crew tool lists them at any time. At the first
-    wake, before it left notes, it names what is at the top of the repository.
+def state_lines(crew: Crew) -> list[str]:
+    """Return the state of the swarm, as the briefing has it: its status, spend, tasks and accepted conclusions,
+    where the accepted work is and how the hub checks it; at the first wake, what is at the top of the repository.
     """
     board = crew.board
     spend = board.spend()
-    tasks: dict[str, int] = {}
+    counts: dict[str, int] = {}
     for task in board.tasks():
-        tasks[task["status"]] = tasks.get(task["status"], 0) + 1
+        counts[task["status"]] = counts.get(task["status"], 0) + 1
+    order = [*TASK_ORDER, *sorted(set(counts) - set(TASK_ORDER))]
+    tasks = ", ".join(f"{counts[status]} {status}" for status in order if status in counts) or "none"
     caps = float(board.get("budget_usd", "0")), float(board.get("budget_gpu_hours", "0"))  # 0 for none
-    since = float(board.get("admin_handled", "0"))
     lines = [
-        f"Goal: {board.get('goal')}",
-        f"Status: {board.get('status')}, {board.get('phase') or 'wide'}, round {board.get('round') or '0'}. "
-        f"Spend: {spend_text(spend['usd'], spend['gpu_hours'], *caps)}.",
-        f"Tasks: {', '.join(f'{count} {name}' for name, count in sorted(tasks.items())) or 'none'}.",
-        f"Established: {established(board)} conclusions accepted; epoch {board.get('epoch') or '0'}.",
+        f"- Status: {board.get('status')}, {board.get('phase') or 'wide'}, round {board.get('round') or '0'}.",
+        f"- Spend: {spend_text(spend['usd'], spend['gpu_hours'], *caps)}.",
+        f"- Tasks: {tasks}.",
+        f"- Established: {established(board)} conclusions accepted; epoch {board.get('epoch') or '0'}.",
     ]
     comments = summary(board)
     if comments is not None:
-        lines.append(comments)
+        lines.append(f"- {comments}")
     if board.get("integration"):
         where = integration_tree(crew.directory)
-        lines.append(f"Accepted work: on the integration branch {board.get('integration')}, checked out in {where}.")
+        lines.append(f"- Accepted work: on the integration branch {board.get('integration')}, checked out in {where}.")
         checked = integration_line(board, crew.config)
         if checked is not None:
-            lines.append(checked)
+            lines.append(f"- {checked}")
     found = ground(board, crew.directory) if not board.get("admin_notes") else None
     if found is not None:  # at the first wake: is what the goal builds on there?
-        lines.append(found)
+        lines.append(f"- {found}")
     if crew.owner_atlas():
         lines.append(
-            "ATLAS Search: your agents may read ATLAS's internal notes, meetings, papers, code and tickets, with "
+            "- ATLAS Search: your agents may read ATLAS's internal notes, meetings, papers, code and tickets, with "
             "the aos_ tools, on the runners of users who added it. Name it in tasks and guidance where ATLAS's own "
             "documents would help."
         )
-    waiting = board.inbox("admin")
-    lines.append(f"\nWaiting for your decision: {len(waiting)} item(s), most important first.")
-    for item in waiting:
-        lines += item_lines(crew, item)
+    return lines
+
+
+def briefing(crew: Crew) -> str:
+    """Return the Admin's briefing, whole: nothing in it is cut. The hub's facts, which it writes itself: the goal
+    and the state; everything that waits for the Admin's decision, with the post, the check of its work and the
+    title of every review; what the deputy accepted; its notes; and the crew, with the room to hire. What the agents
+    wrote, the posts and reviews of the items and the deputy's reasons, the scribe summarizes before a wake; what it
+    did not, the briefing holds whole. The roles it may hire are in it while the crew is empty; the crew tool lists
+    them at any time.
+    """
+    board = crew.board
+    since = float(board.get("admin_handled", "0"))
     note = board.get("brief_note")
+    covered = set(json.loads(board.get("brief_covers") or "[]")) if note else set()
+    lines = ["# Goal", board.get("goal"), "", "# State", *state_lines(crew)]
+    groups = waiting_groups(board)
+    count = sum(len(items) for _, items in groups)
+    lines.append(f"\n# Waiting for your decision: {counted(count, 'item')}, most important first")
+    named: set[int] = set()
+    for post_id, items in groups:
+        block, posts = item_block(crew, post_id, items, covered, whole=False)
+        lines += ["", *block]
+        named.update(post["id"] for post in posts)
     if note:
-        lines.append(f"\nThe scribe's briefing:\n{note}")
-    else:
-        new = new_posts(board, since)
-        if new:
-            more = f", the latest {NEW_POSTS}; board search finds the others" if len(new) > NEW_POSTS else ""
-            lines.append(f"\nNew on the board since your last wake ({len(new)}{more}):")
-            for post in new[-NEW_POSTS:]:
-                lines.append(_post_line(post))
-    deputy = [post for post in new_posts(board, since) if post["type"] == "decision"]
-    if deputy:
-        lines.append("\nAccepted for you since your last wake, by the deputy, with its reasons; check a few of them:")
-        for post in deputy:
-            reason = " ".join(post["body"].split())
-            lines.append(f"- #{post['parent']}: {post['title']} ({post['author']}, #{post['id']}: {reason})")
-    lines.append(f"\nYour notes from your last wake:\n{board.get('admin_notes') or '(none: this is your first wake)'}")
+        lines += ["", "# The scribe's summary of what the agents wrote", note]
+    heading = "# Accepted for you by the deputy since your last wake: check a few of them"
+    block, posts = deputy_block(board, since, covered, heading)
+    if block:
+        lines += ["", *block]
+        named.update(post["id"] for post in posts)
+    new = [post for post in new_posts(board, since) if post["id"] not in named and post["id"] not in covered]
+    if new:
+        more = f", the latest {NEW_POSTS} here; board search finds the others" if len(new) > NEW_POSTS else ""
+        lines.append(f"\n# New on the board since your last wake: {counted(len(new), 'post')}{more}")
+        lines += [_post_line(post) for post in new[-NEW_POSTS:]]
+    lines += ["", "# Your notes from your last wake", board.get("admin_notes") or "(none: this is your first wake)"]
+    lines += ["", "# Your crew"]
     backlog = crew.backlog()
     room = ", ".join(crew.room()) or "none: every slot and agent the crew allows is taken"
     if backlog:
-        roles = ", ".join(f"{count} for the {role}s" for role, count in sorted(backlog.items()))
-        lines.append(f"\nReady tasks that no agent can take now: {roles}. Room to hire: {room}.")
+        roles = ", ".join(f"{count} for the {plural(role)}" for role, count in sorted(backlog.items()))
+        lines += [f"Ready tasks that no agent can take now: {roles}. Room to hire: {room}.", ""]
     elif crew.offers() and not crew.picked():  # what the quota still has, for agents that would work at once
-        lines.append(f"\nRoom to hire: {room}.")
+        lines += [f"Room to hire: {room}.", ""]
+    lines += [MAKE_UP, ""]  # at every wake, as the work changes
     areas = areas_line(crew)
     if areas:
-        lines.append(f"\n{areas}")
-    lines.append(f"\n{crew.describe(roles=not crew.agents(), grouped=True)}")
+        lines += [areas, ""]
+    lines.append(crew.describe(roles=not crew.agents(), grouped=True))
     return "\n".join(lines)
 
 
-def item_lines(crew: Crew, item: dict[str, Any]) -> list[str]:
-    """Return an inbox item as the briefing shows it: its subject, and for an item on a post, the post, what the hub
-    knows of its work, and every review of it with what the reviewer said, the deputy's reason to pass it among them.
+def briefing_task(crew: Crew) -> tuple[str, list[int]]:
+    """Return the scribe's task of summarizing for the Admin, before it wakes, what the agents wrote, and the posts
+    of the agents it holds, none when they wrote nothing: the items that wait for the Admin with the hub's facts and
+    every text whole, what the deputy decided with its reasons, and the titles of the other new posts.
     """
     board = crew.board
-    about = board.get_post(item["post"]) if item["post"] else None
-    known = facts(board, crew.directory, about) if about is not None and about["type"] == "conclusion" else None
-    ready = " (ready)" if known is not None and known["ready"] else ""
-    lines = [f"- [{item['id']}] stakes {item['stakes']} {item['kind']}{ready}: {item['subject']}"]
-    if about is None:
-        return lines
-    body = " ".join(about["body"].split())
-    excerpt = body if len(body) <= EXCERPT_CHARS else f"{body[:EXCERPT_CHARS]}... (read_post shows it whole)"
-    lines.append(f"  {_post_line(about)[2:]}: {excerpt}")
-    lines += [f"  {line}" for line in (known["lines"] if known is not None else [])]
-    for reply in board.thread(about["thread"]):
-        if reply["type"] == "review" and reply["parent"] == about["id"]:
-            reviewer = board.actor(reply["author"])
-            on = f" on {reviewer['model']}" if reviewer is not None and reviewer["model"] else ""
-            said = " ".join(reply["body"].split())
-            lines.append(
-                f"  #{reply['id']} {reply['review']} by {reply['author']}{on}: {reply['title']}. {said}".rstrip()
-            )
-    return lines
+    since = float(board.get("admin_handled", "0"))
+    lines = [BRIEF_HEAD]
+    named: list[dict[str, Any]] = []
+    groups = waiting_groups(board)
+    if groups:
+        count = sum(len(items) for _, items in groups)
+        lines.append(f"\n# Waiting for the Admin's decision: {counted(count, 'item')}, most important first")
+        for post_id, items in groups:
+            block, posts = item_block(crew, post_id, items, set(), whole=True)
+            lines += ["", *block]
+            named += posts
+    block, posts = deputy_block(board, since, set(), "# Accepted for the Admin by the deputy since its last wake")
+    if block:
+        lines += ["", *block]
+        named += posts
+    shown = {post["id"] for post in named}
+    new = [post for post in new_posts(board, since) if post["id"] not in shown]
+    if new:
+        lines.append(f"\n# New on the board since the Admin's last wake: {counted(len(new), 'post')}")
+        lines += [_post_line(post) for post in new]
+        named += new
+    return "\n".join(lines), [post["id"] for post in named if by_agent(board, post)]
 
 
 class AdminDesk:
@@ -947,17 +1055,24 @@ class AdminDesk:
                 return False
         return True
 
-    def briefed(self, waiting: list[dict[str, Any]]) -> bool:
-        """Return whether the Admin may wake: the scribe briefed it, or cannot in time. Queue the briefing first."""
+    def briefed(self) -> bool:
+        """Return whether the Admin may wake: the scribe summarized what the agents wrote for it, or cannot in time,
+        or they wrote nothing. Queue the summary first, also for an urgent item: the scribe takes it before any other
+        task, and the Admin reads it in place of their texts.
+        """
         briefer = self.crew.role_of_kind("brief")
         base = self.crew.base(briefer) if briefer is not None else None
-        if base is None or self.board.get("status") != "running" or any(item["stakes"] >= URGENT for item in waiting):
+        if base is None or self.board.get("status") != "running":
             return True
         pending = self.board.get("brief_task")
         task = self.board.get_task(int(pending)) if pending else None
         if task is None:
+            detail, covers = briefing_task(self.crew)
             self.board.set("brief_note", "")
-            self.board.set("brief_task", str(self.crew.brief(briefing_task(self.board))))
+            if not covers:
+                return True  # nothing of the agents to summarize: the briefing is the hub's facts alone
+            self.board.set("brief_covers", json.dumps(covers))
+            self.board.set("brief_task", str(self.crew.brief(detail)))
             return False
         in_flight = task["status"] in ("open", "assigned", "working")
         return not in_flight or time.time() - task["created"] >= base.task_minutes * 60
@@ -982,7 +1097,7 @@ class AdminDesk:
         if asked:  # its owner or a master asked: now, whatever waits, before the scribe's briefing
             self.board.set("wake_asked", "")
             self.wake(waiting, asked)
-        elif self.due(waiting) and self.briefed(waiting):
+        elif self.due(waiting) and self.briefed():
             self.wake(waiting)
 
     def ask_wake(self, by: str) -> None:
@@ -1011,6 +1126,7 @@ class AdminDesk:
             self.board.set("brief_task", "")
         text = briefing(self.crew)
         self.board.set("brief_note", "")
+        self.board.set("brief_covers", "")
         budget = self.config.claude.run_usd
         cap = float(self.board.get("budget_usd", "0"))  # 0 for none
         if cap > 0:

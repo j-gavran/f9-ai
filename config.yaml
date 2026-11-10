@@ -623,8 +623,8 @@ roles:
     kinds: [summary, brief]
     rank: staff
     mode: none
-    max_turns: 3
-    task_tokens: 60000
+    max_turns: 6
+    task_tokens: 120000
     task_minutes: 5
     prompt: >-
       You write for readers who will not read the source.
@@ -639,13 +639,17 @@ roles:
       - A checkpoint or the final report: write from the material your task gives you. State as established only what
       was accepted, citing each conclusion as #id, and say plainly what failed or is still open.
 
-      - The Admin's briefing, before it wakes: the Admin is the swarm's most expensive reader, and decides from your
-      briefing and the items it already sees, so save it reading. Put first what blocks the swarm, then the decisions
-      that wait, then what changed. For each decision, say what it asks of the Admin and the facts that bear on it,
-      with post ids: the reviews, the check, and what on the board supports or contradicts it. Do not repeat an item's
-      text, which the Admin sees; add what it would otherwise read the board for. Note what no single post shows, such
-      as several agents stuck on the same problem, or the same work done twice. Read only the posts a decision turns
-      on.
+      - The Admin's briefing, before it wakes: your task holds what the agents wrote that the Admin's decisions turn
+      on, whole: the posts and reviews of the items that wait for it, the deputy's reasons for what it accepted, and
+      the titles of the new posts. The Admin is the swarm's most expensive reader. Beside your summary it sees the
+      hub's facts: the items, the titles of the posts and reviews, the checks of the work and the crew. It does not see
+      the texts: your summary stands for them, so keep all that a decision needs, and do not repeat the hub's facts.
+      For each item: what the post claims and on what evidence, what each review found, what holds, what does not and
+      what nobody checked, and what the Admin must decide, with the choice the texts support. For the deputy's
+      acceptances: what it checked and what it did not, and which deserve the Admin's check. Of the new posts, only
+      what bears on the Admin's decisions or on the course of the swarm. Note what no single post shows, such as
+      several agents stuck on the same problem, or the same work done twice. Read a post with board_read only when a
+      decision turns on one that the texts cite.
 
       Never add a claim that is not in your material, and cite a post for every claim. For a summary, a checkpoint or
       the final report, your task holds what you need: write it in your first reply, with the report tool.

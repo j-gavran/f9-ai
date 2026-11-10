@@ -62,9 +62,9 @@ def test_the_deputy_accepts_a_routine_conclusion_for_the_admin(team, monkeypatch
     integration = hub.board.get("integration")
     assert git(hub.board.get("workdir"), "show", f"{integration}:calc.py") == "x = 2\ny = 1\n"  # merged, as ever
     text = briefing(hub.crew)
-    assert "Accepted for you since your last wake, by the deputy, with its reasons; check a few of them:" in text
-    line = f"- #{conclusion}: Accepted: Make x two (deputy-1, #{decision['id']}: calc.py sets x = 2. - Checked with "
-    assert f"{line}`git show`.)\n" in text  # on one line
+    assert "\n# Accepted for you by the deputy since your last wake: check a few of them\n" in text
+    line = f"- #{decision['id']} by deputy-1, on #{conclusion}: Accepted: Make x two\n"
+    assert f"{line}    calc.py sets x = 2.\n\n    - Checked with `git show`.\n" in text  # its reason, line by line
 
 
 def test_a_conclusion_whose_check_is_behind_comes_back_to_the_deputy_after_its_next_check(team, monkeypatch):
@@ -140,8 +140,10 @@ def test_a_deputy_that_ends_without_deciding_passes(config_file, tmp_path, monke
     [item] = [item for item in hub.board.inbox("admin") if item["post"] == conclusion]
     assert item["subject"].startswith(f"deputy-1 passes #{conclusion} to you: No decision: ")
     flag = next(post for post in hub.board.thread(hub.board.get_post(conclusion)["thread"]) if post["review"] == "flag")
-    said = " ".join(flag["body"].split())
-    assert said and f"flag by deputy-1 on small: {flag['title']}. {said}" in briefing(hub.crew)  # why, for the Admin
+    said = "\n".join(f"    {line}" if line.strip() else "" for line in flag["body"].strip().splitlines())
+    text = briefing(hub.crew)
+    assert f"\nReview #{flag['id']}, flag by deputy-1 on small: {flag['title']}\n" in text
+    assert flag["body"].strip() and f"\n#{flag['id']} by deputy-1:\n{said}\n" in text  # why, for the Admin
     assert hub.board.get_post(conclusion)["verdict"] == ""
     run = hub.board.get_task(task["id"])
     assert run["status"] == "done"
