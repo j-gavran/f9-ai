@@ -564,8 +564,8 @@ def test_the_digest_has_the_goal_related_posts_and_the_work_of_others(swarm):
     digest = swarm.crew.digest(Actor("worker-1", "member"), first)
     assert digest.startswith("Goal of the swarm: Find the NaN")
     assert f"#{related} [finding] The focal loss takes log(p) without a floor" in digest
-    assert "fan" not in digest.split("Related posts")[1].split("Active threads")[0]
-    assert "Check the loader (worker-2)" in digest
+    assert "fan" not in digest.split("Related posts")[1].split("The crew, by role")[0]
+    assert "Under way (2):\n- worker-1: task #1 Fix the focal loss\n- worker-2: task #2 Check the loader" in digest
     # The Admin's goal may be longer than a post; the digest keeps the start of it, and says where the rest is.
     goal = swarm.set_goal(Actor("admin", "admin"), "Find the NaN. " + "x" * swarm.settings.body_chars)
     digest = swarm.crew.digest(Actor("worker-1", "member"), first)

@@ -1794,6 +1794,8 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
             return {"closed": True, "summary": posts[0]["summary"] if posts else "", "posts": with_names(board, kept)}
         if parts == ["report"]:
             return {"text": hub.report()}
+        if parts == ["ledger"]:  # where the swarm stands, for its agents and on its website
+            return {"text": hub.crew.ledger()}
         if parts == ["subforums"]:
             return hub.crew.subforums()
         if parts == ["spend"]:

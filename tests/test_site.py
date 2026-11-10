@@ -17,6 +17,7 @@ CASES = [
         "## Plan\nFirst line\nsecond line\n\nWith #12 and snake_case_name.",
         '<h4>Plan</h4><p>First line<br>second line</p><p>With <a href="#/p/12">#12</a> and snake_case_name.</p>',
     ),
+    ("Task #3 waits for #4, as task #5 does.", '<p>Task #3 waits for <a href="#/p/4">#4</a>, as task #5 does.</p>'),
     (
         "**bold**, `a_b < c`, _it_, *it2*, ~~gone~~ and **`load_crew`**",
         "<p><strong>bold</strong>, <code>a_b &lt; c</code>, <em>it</em>, <em>it2</em>, <del>gone</del> and "

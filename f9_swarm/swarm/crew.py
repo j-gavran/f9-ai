@@ -97,6 +97,8 @@ CHECK_WORDS = {"confirm": "Confirmed", "contest": "Contested", "add": "Adds"}  #
 RELATED_FULL = 3  # related posts whose text a digest carries in full, besides the titles of the rest
 RELATED_CHARS = 600  # of each
 EXCERPT_CHARS = 160  # of a post on an agent's topic, in its news
+LEDGER_LINES = 5  # entries of each part of the ledger, besides the work under way
+LEDGER_TITLE = 90  # characters of a title in the ledger
 
 
 def message_line(message: dict[str, Any]) -> str:
@@ -2516,6 +2518,61 @@ class Crew:
 
     # The digest a task starts from.
 
+    def ledger(self) -> str:
+        """Return where the swarm stands, from the board as it is now: what is established, what waits for a review
+        or a decision, who works on what, what waits to start, and what is blocked or asked with no answer. The hub
+        keeps it, item by item; no model writes it.
+        """
+        board = self.board
+        agents = {str(actor["name"]) for actor in self.agents()}
+
+        def short(item: dict[str, Any]) -> str:
+            title = str(item["title"])
+            return title if len(title) <= LEDGER_TITLE else title[: LEDGER_TITLE - 3] + "..."
+
+        def more(found: list[Any], limit: int = LEDGER_LINES) -> list[str]:
+            return [f"- and {len(found) - limit} more"] if len(found) > limit else []
+
+        conclusions = board.latest_posts("conclusion", limit=300)
+        accepted = [post for post in conclusions if post["verdict"] == "accepted"]
+        merged = ", merged into the integration branch, where new work starts" if board.get("integration") else ""
+        lines = [f"Established, accepted{merged} ({len(accepted)}):"]
+        for post in accepted[:LEDGER_LINES]:
+            lines.append(f"- #{post['id']} {short(post)} ({post['author']})")
+        lines += more(accepted) or ([] if accepted else ["- nothing yet"])
+        waiting = [post for post in conclusions if post["verdict"] in ("", "contested") and post["state"] == "visible"]
+        lines.append(f"Waiting for a review or a decision ({len(waiting)}):")
+        for post in waiting[:LEDGER_LINES]:
+            if post["verdict"] == "contested":
+                state = "challenged"
+            else:
+                state = "endorsed" if endorsed_post(board, post) else "in review"
+            lines.append(f"- #{post['id']} {short(post)} ({post['author']}, {state})")
+        lines += more(waiting)
+        working = [task for task in board.tasks("working") if task["kind"] not in SHORT_KINDS]
+        lines.append(f"Under way ({len(working)}):")
+        for task in working[: 2 * LEDGER_LINES]:
+            lines.append(f"- {task['assignee']}: task #{task['id']} {short(task)}")
+        lines += more(working, 2 * LEDGER_LINES)
+        queued = []
+        for task in board.tasks("open") + board.tasks("assigned"):
+            if task["kind"] in ("work", "revise", "answer"):
+                queued.append(task)
+        ready = [task for task in queued if self.ready(task)]
+        lines.append(f"Waiting to start ({len(ready)} ready, {len(queued) - len(ready)} after other tasks):")
+        for task in ready[:LEDGER_LINES]:
+            lines.append(f"- task #{task['id']} {short(task)} ({task['role'] or 'any role'})")
+        lines += more(ready)
+        needs = []
+        for post in board.latest_posts("blocker", limit=50) + board.latest_posts("question", limit=50):
+            if post["state"] == "visible" and post["author"] in agents and not self.answered(int(post["id"])):
+                needs.append(post)
+        lines.append(f"Blocked or asked, with no answer yet ({len(needs)}):")
+        for post in needs[:LEDGER_LINES]:
+            lines.append(f"- #{post['id']} [{post['type']}] {short(post)} ({post['author']})")
+        lines += more(needs)
+        return "\n".join(lines)
+
     def related(self, task: dict[str, Any], words: list[str]) -> list[dict[str, Any]]:
         """Return the posts closest to `task`, at most 8: by meaning once the board has its vector, else by its
         `words`; not its own posts, nor conclusions, goals and the hub's records.
@@ -2548,6 +2605,7 @@ class Crew:
             goal = f"{goal[: self.settings.body_chars]} ... (the whole goal: board_read #{board.get('goal_post')})"
         if goal:
             sections.append(f"Goal of the swarm: {goal}")
+        sections.append(f"Where the swarm stands, kept by the hub:\n{self.ledger()}")
         agent = board.actor(actor.name)
         if task["role"] and agent is not None and task["role"] != agent["role"]:
             meant = task["role"]
@@ -2610,37 +2668,10 @@ class Crew:
         if pinned:
             sections.append("Pinned:\n" + "\n".join(pinned[:5]))
         words = WORD.findall(f"{task['title']} {task['detail']}")
-        # The knowledge base: what the Admin accepted, the most relevant first, stands for the threads behind it.
-        relevant = set()
-        if words:
-            for post in board.search(" ".join(words[:12]), limit=50, any_word=True):
-                relevant.add(post["id"])
-        accepted = []
-        rejected = []
-        waiting = []
-        for post in board.latest_posts("conclusion", limit=300):
-            if post["verdict"] == "accepted":
-                accepted.append(post)
-            elif post["verdict"] == "rejected":
-                rejected.append(post)
-            elif post["verdict"] in ("", "contested") and post["state"] == "visible":
-                waiting.append(post)
-        accepted.sort(key=lambda post: post["id"] not in relevant)  # stable: the relevant first, newest first
-        if accepted:
-            lines = [f"- #{post['id']} {post['title']}" for post in accepted[:8]]
-            where = (
-                ", and merged into the integration branch, where your work starts" if board.get("integration") else ""
-            )
-            sections.append(f"Established, accepted by the Admin{where}; build on it:\n" + "\n".join(lines))
+        rejected = [post for post in board.latest_posts("conclusion", limit=300) if post["verdict"] == "rejected"]
         if rejected:
             lines = [f"- #{post['id']} {post['title']}" for post in rejected[:3]]
             sections.append("Rejected by the Admin; do not repeat it:\n" + "\n".join(lines))
-        if waiting:
-            lines = [f"- #{post['id']} {post['title']} (by {post['author']})" for post in waiting[:8]]
-            sections.append(
-                "Done, and waiting for its review or the Admin's decision; do not redo it. Its work is on the branch "
-                "it names, not in your working directory:\n" + "\n".join(lines)
-            )
         related: list[str] = []
         for post in self.related(task, words):
             verdict = f" [{post['verdict']}]" if post["verdict"] else ""
@@ -2653,23 +2684,6 @@ class Crew:
             sections.append(
                 "Related posts on the board, the closest with their text; build on them instead of repeating "
                 "work:\n" + "\n".join(related)
-            )
-        threads = []
-        for thread in board.threads(limit=30):
-            if thread["type"] in ("goal", "checkpoint", "report") or board.closed(thread["id"]):
-                continue  # a closed thread lives on in its summary and in the knowledge base
-            about = thread["summary"] or f"{thread['replies']} replies"
-            threads.append(f"- #{thread['id']} [{thread['type']}] {thread['title']}: {about}")
-        if threads:
-            sections.append("Active threads:\n" + "\n".join(threads[:5]))
-        others = []
-        for other in board.tasks("working"):
-            if other["id"] != task["id"]:
-                others.append(f"- task #{other['id']} {other['title']} ({other['assignee']})")
-        if others:
-            sections.append(
-                "Tasks others are working on now: do not duplicate them, and message their agent when your work "
-                "touches theirs:\n" + "\n".join(others[:8])
             )
         by_role: dict[str, list[str]] = {}  # who is who, by role, the agent's own included
         abouts: dict[str, str] = {}

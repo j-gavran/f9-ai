@@ -95,16 +95,29 @@ def test_without_a_signed_report_a_stopped_swarm_leaves_its_accepted_conclusions
     assert f"- #{hub.good} Clamp p in the focal loss (worker-1)" in text and "scheduler" not in text
 
 
-def test_a_digest_holds_the_knowledge_base_and_only_open_threads(hub):
-    open_thread = hub.post(WORKER, {"type": "question", "title": "Which loss term underflows?"})
+def test_a_digest_opens_with_where_the_swarm_stands_as_the_hub_keeps_it(hub):
+    question = hub.post(WORKER, {"type": "question", "title": "Which loss term underflows?"})
+    waiting = hub.post(Actor("worker-2", "member"), {"type": "conclusion", "title": "The scale overflows"})
     task = hub.add_task(ADMIN, {"title": "Check the focal loss clamp", "role": "worker"})
+    hub.add_task(ADMIN, {"title": "Check the scheduler", "role": "worker", "after": [task]})
     hub.crew.schedule()
     agent = hub.board.get_task(task)["assignee"]
     digest = hub.crew.digest(Actor(agent, "member"), task)
-    assert f"Established, accepted by the Admin; build on it:\n- #{hub.good} Clamp p in the focal loss" in digest
+    ledger = digest.split("Where the swarm stands, kept by the hub:\n")[1].split("\n\n")[0]
+    assert ledger == (
+        f"Established, accepted (1):\n- #{hub.good} Clamp p in the focal loss (worker-1)\n"
+        f"Waiting for a review or a decision (1):\n- #{waiting} The scale overflows (worker-2, in review)\n"
+        f"Under way (1):\n- {agent}: task #{task} Check the focal loss clamp\n"
+        "Waiting to start (0 ready, 1 after other tasks):\n"
+        f"Blocked or asked, with no answer yet (1):\n- #{question} [question] Which loss term underflows? (worker-1)"
+    )
+    assert digest.startswith(
+        "Goal of the swarm: Find the NaN\n\nWhere the swarm stands"
+    )  # first, before the task's own
     assert f"Rejected by the Admin; do not repeat it:\n- #{hub.bad} Blame the scheduler" in digest
-    active = digest.split("Active threads:")[1].split("\n\n")[0]
-    assert f"#{open_thread}" in active and f"#{hub.good}" not in active  # a decided thread is closed
+    hub.post(Actor("worker-2", "member"), {"type": "finding", "title": "The focal term", "reply_to": question})
+    assert "Blocked or asked, with no answer yet (0):" in hub.crew.ledger()  # answered
+    assert route(hub, Actor(agent, "member"), "GET", "/api/ledger", {}, {})["text"] == hub.crew.ledger()
 
 
 def test_an_agent_reads_a_closed_thread_through_its_summary(hub):

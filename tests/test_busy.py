@@ -325,7 +325,7 @@ def test_an_idle_agent_plans_when_no_dispatcher_is_free_and_sees_the_findings_no
         assert "Findings that no task names and no post cites yet" in digest
         assert f"- #{finding} The scaler divides by zero (by worker-1)" in digest
         assert f"- #{question} Which scaler runs? (by worker-1)" not in digest
-        assert f"- task #{review} Review #{conclusion} (reviewer-1)" in digest  # a task, written as one
+        assert f"- reviewer-1: task #{review} Review #{conclusion}" in digest  # a task, written as one
         hub.add_task(ADMIN, {"title": f"Fix the division of #{finding}", "role": "worker"})
         digest = hub.crew.digest(Actor("worker-2", "member"), plan["id"])
         assert f"- #{finding} The scaler divides by zero (by worker-1)" not in digest  # a task takes it up
