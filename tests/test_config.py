@@ -33,7 +33,7 @@ def test_repo_config_loads():
         "pc16": big, "pc17": big, "pc18": big,
     }  # fmt: skip
     small = ["qwen3.5-9b", "qwen3-embedding-0.6b", "granite-docling-258m"]
-    assert [config.models[name].hosts for name in small] == [["pc10", "pc02"], ["pc11"], ["pc02", "pc10", "pc11"]]
+    assert [config.models[name].hosts for name in small] == [["pc10", "pc02"], ["pc11"], ["pc10", "pc11", "pc02"]]
     caches = {}
     for host in config.make_hosts():
         command = host.servers["qwen3.8-27b"].settings()["command"] if "qwen3.8-27b" in host.servers else []

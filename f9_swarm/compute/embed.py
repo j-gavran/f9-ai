@@ -47,7 +47,7 @@ def embed(config: "Config", texts: list[str], query: bool = False) -> list[bytes
         raise RuntimeError("The config has no embedding model.")
     inputs = [((QUERY + text) if query else text)[:TEXT_CHARS] for text in texts]
     for attempt in (1, 2):
-        server = server_of(config, model)
+        server = _server(config, model)
         try:
             response = httpx.post(
                 f"{server.root}/v1/embeddings", json={"model": model.name, "input": inputs}, timeout=REQUEST_SECONDS
@@ -63,7 +63,7 @@ def embed(config: "Config", texts: list[str], query: bool = False) -> list[bytes
     return [pack([float(value) for value in item["embedding"]]) for item in data]
 
 
-def server_of(config: "Config", model: LocalModel) -> Server:
+def _server(config: "Config", model: LocalModel) -> Server:
     """Return a server of `model` that answers through its tunnel: the one used last, else the first pc of the model
     that serves it or has room to start it.
     """

@@ -3,7 +3,6 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
-from typing import ClassVar
 
 import pypdfium2
 import pytest
@@ -12,7 +11,9 @@ from test_daemon import ME, wait_for
 
 from f9_swarm.atlas.search import AtlasConfig
 from f9_swarm.compute import docling as docling_module
-from f9_swarm.compute.docling import DoclingConfig, check, markdown
+from f9_swarm.compute import hosts
+from f9_swarm.compute.docling import DoclingConfig, check, markdown, servers_of
+from f9_swarm.compute.hosts import HostUnavailable
 from f9_swarm.config import DEFAULT_PATH, load_config
 from f9_swarm.swarm import runner as runner_module
 from f9_swarm.swarm.board import Board
@@ -28,25 +29,29 @@ PAGE = (
 
 
 class Model(BaseHTTPRequestHandler):
-    """The OpenAI-compatible chat API of the model's server: each request a page, answered in DocTags; with
-    `refuse` set, the pages after the first `refuse` are refused.
+    """The OpenAI-compatible chat API of a server of the model: each request a page, answered in DocTags with the
+    `answer` of its server; with `refuse` set, the pages after the first `refuse` are refused; with `together`, a
+    barrier, its first page waits for the first page of the other servers.
     """
-
-    asked: ClassVar[list[dict]] = []
-    refuse: int | None = None
-    answer = PAGE
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        Model.asked.append(body)
-        if Model.refuse is not None and len(Model.asked) > Model.refuse:
+        server = self.server
+        server.asked.append(body)
+        refused = server.refuse is not None and len(server.asked) > server.refuse
+        if server.together is not None and len(server.asked) == 1:
+            try:
+                server.together.wait()
+            except threading.BrokenBarrierError:
+                refused = True  # the parts were not read at once
+        if refused:
             self.send_response(400)  # not retried, unlike a 500
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
         answer = {
             "id": "page", "object": "chat.completion", "created": 0, "model": body["model"],
-            "choices": [{"index": 0, "message": {"role": "assistant", "content": Model.answer}, "finish_reason": "stop"}],
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": server.answer}, "finish_reason": "stop"}],
             "usage": {"prompt_tokens": 900, "completion_tokens": 60, "total_tokens": 960},
         }  # fmt: skip
         data = json.dumps(answer).encode()
@@ -61,15 +66,32 @@ class Model(BaseHTTPRequestHandler):
 
 
 @pytest.fixture
-def server(monkeypatch):
-    """Serve the model on a free port, as the server that `server_of` picks."""
-    Model.asked, Model.refuse, Model.answer = [], None, PAGE
-    found = ThreadingHTTPServer(("127.0.0.1", 0), Model)
-    threading.Thread(target=found.serve_forever, daemon=True).start()
-    root = f"http://127.0.0.1:{found.server_address[1]}"
-    monkeypatch.setattr(docling_module, "server_of", lambda config, model: SimpleNamespace(root=root))
-    yield found
-    found.shutdown()
+def servers(monkeypatch):
+    """Return a function that serves the model on a pc more, on a free port, and the numbers of servers that
+    `servers_of` was asked for: it gives those started, as many as it is asked for at most.
+    """
+    started: list[ThreadingHTTPServer] = []
+    wanted: list[int] = []
+
+    def start(answer=PAGE, together=None):
+        found = ThreadingHTTPServer(("127.0.0.1", 0), Model)
+        found.asked, found.refuse, found.answer, found.together = [], None, answer, together
+        found.root = f"http://127.0.0.1:{found.server_address[1]}"
+        threading.Thread(target=found.serve_forever, daemon=True).start()
+        started.append(found)
+        return found
+
+    monkeypatch.setattr(
+        docling_module, "servers_of", lambda config, model, count: wanted.append(count) or started[:count]
+    )
+    yield start, wanted
+    for found in started:
+        found.shutdown()
+
+
+def page(words):
+    """Return a page of `words` alone, in DocTags."""
+    return f"<doctag><text><loc_50><loc_80><loc_450><loc_120>{words}</text></doctag>"
 
 
 def pdf_of(path, pages):
@@ -90,32 +112,70 @@ def config_of(config_file, **docling):
     )
 
 
-def test_docling_sends_each_page_to_the_model_and_gives_its_markdown(config_file, server, tmp_path):
+def test_docling_sends_each_page_to_the_model_and_gives_its_markdown(config_file, servers, tmp_path):
+    start, wanted = servers
+    server = start()
     config = config_of(config_file, max_tokens=2048)
     text = markdown(config, pdf_of(tmp_path / "paper.pdf", 3))
+    assert wanted == [1]  # a pc for each four pages
     assert text.count("## The muon fit") == 3 and "Its residuals are flat, with $\\chi^2/n = 1.02$." in text
-    assert len(Model.asked) == 3  # a request per page
-    [message] = Model.asked[0]["messages"]
-    assert (Model.asked[0]["model"], Model.asked[0]["max_tokens"]) == ("reader", 2048)
-    assert Model.asked[0]["stop"] == ["</doctag>", "<|end_of_text|>"]  # where its preset says a page ends
+    assert len(server.asked) == 3  # a request per page
+    [message] = server.asked[0]["messages"]
+    assert (server.asked[0]["model"], server.asked[0]["max_tokens"]) == ("reader", 2048)
+    assert server.asked[0]["stop"] == ["</doctag>", "<|end_of_text|>"]  # where its preset says a page ends
     parts = {part["type"]: part for part in message["content"]}
     assert parts["text"]["text"] == "Convert this page to docling."  # what its preset asks
     assert parts["image_url"]["image_url"]["url"].startswith("data:image/png;base64,")  # the page as an image
 
 
-def test_a_pdf_docling_cannot_read_whole_keeps_its_text_from_before(config_file, server, tmp_path):
+def test_the_pcs_that_serve_the_model_read_a_part_of_the_pages_each_at_once(config_file, servers, tmp_path):
+    start, wanted = servers
+    together = threading.Barrier(2, timeout=10)
+    first, second = start(page("From the first pc"), together), start(page("From the second pc"), together)
+    text = markdown(config_of(config_file, concurrency=2), pdf_of(tmp_path / "paper.pdf", 5))
+    assert wanted == [3]  # a pc for each two pages, of which two serve the model
+    assert (len(first.asked), len(second.asked)) == (3, 2)  # pages 1 to 3, and 4 and 5
+    assert text.split("\n\n") == ["From the first pc"] * 3 + ["From the second pc"] * 2  # in their order
+
+
+def test_a_pdf_docling_cannot_read_whole_keeps_its_text_from_before(config_file, servers, tmp_path):
+    start, _ = servers
+    server = start()
     config = config_of(config_file, max_pages=2)
-    with pytest.raises(RuntimeError, match="3 pages, exceeding the max_num_pages limit of 2"):
+    with pytest.raises(RuntimeError, match=r"long\.pdf has 3 pages: Docling reads 1 to 2"):
         markdown(config, pdf_of(tmp_path / "long.pdf", 3))
-    assert Model.asked == []  # not a page sent
+    assert server.asked == []  # not a page sent
+    (tmp_path / "broken.pdf").write_bytes(b"%PDF-1.4 the slides")
+    with pytest.raises(RuntimeError, match="Failed to load document"):  # a try of three, as for a page that failed
+        markdown(config, tmp_path / "broken.pdf")
     config.docling.max_pages = 200
     config.docling.concurrency = 1
-    Model.refuse = 1  # the server fails on a page: its text would lack it
-    with pytest.raises(RuntimeError, match=r"could not read 2 of the 3 pages of paper\.pdf: VLM inference failed"):
+    server.refuse = 1  # the server fails on a page: its text would lack it
+    with pytest.raises(RuntimeError, match=r"could not read 2 of pages 1 to 3 of paper\.pdf: VLM inference failed"):
         markdown(config, pdf_of(tmp_path / "paper.pdf", 3))
-    Model.refuse, Model.answer = None, "<doctag></doctag>"  # a scan without a word, say
+    server.refuse, server.answer = None, "<doctag></doctag>"  # a scan without a word, say
     with pytest.raises(RuntimeError, match="no text"):
         markdown(config, pdf_of(tmp_path / "scan.pdf", 1))
+
+
+def test_the_pages_go_to_the_pcs_of_the_model_in_its_order_that_serve_it_or_have_room(config_file, monkeypatch):
+    config = config_of(config_file)
+    model = config.models["reader"]
+    model.hosts = ["b", "a"]
+    down: set[str] = set()
+
+    def ensure(server, state=None, abort=None):
+        if server.host.name in down:
+            raise HostUnavailable(f"{server.host.name} cannot start reader: 7300/8192 MiB used.")
+
+    monkeypatch.setattr(hosts.Server, "ensure", ensure)
+    assert [server.host.name for server in servers_of(config, model, 1)] == ["b"]  # its first pc, and no more
+    assert [server.host.name for server in servers_of(config, model, 3)] == ["b", "a"]
+    down.add("b")
+    assert [server.host.name for server in servers_of(config, model, 2)] == ["a"]  # one without room is left out
+    config.swarm.skip_hosts = ["a"]
+    with pytest.raises(HostUnavailable, match=r"No pc serves reader now: b cannot start reader: 7300/8192 MiB used\."):
+        servers_of(config, model, 2)
 
 
 def test_the_config_names_a_local_model_of_kind_document_for_docling(config_file):

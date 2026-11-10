@@ -89,12 +89,15 @@ models:
     file: /ceph/grid/home/atlas/jang/local_llm/ggml-org/granite-docling-258M-GGUF/granite-docling-258M-f16.gguf
     port: 8088
     hosts: [gpu-b, gpu-c]
-    vram_mib: 1700
+    vram_mib: 1100
     args: [--model, "{model}", --mmproj,
            /ceph/grid/home/atlas/jang/local_llm/ggml-org/granite-docling-258M-GGUF/mmproj-granite-docling-258M-f16.gguf,
-           --alias, "{name}", --host, 127.0.0.1, --port, "{port}", -ngl, "99", -c, "32768", --parallel, "4",
-           --special, --temp, "0"]
+           --alias, "{name}", --host, 127.0.0.1, --port, "{port}", -ngl, "99", -c, "24576", --parallel, "4",
+           -fa, "on", --cache-type-k, q8_0, --cache-type-v, q8_0, --special, --temp, "0"]
 ```
+
+Each of its slots holds a page: its image, about 1150 tokens at `docling.scale` 2, and up to `docling.max_tokens`
+of what the model writes, so four slots of 6144 tokens make `-c 24576`.
 
 ### Claude models
 
@@ -245,8 +248,9 @@ Analysis Facility, for the agents of the users who add it at `f9-swarm login`.
 ## `docling`
 
 [Docling](../swarm/knowledge.md#pdfs-with-docling) for the knowledge base's PDFs without a TeX source, after
-`pdftotext`: a vision model of the GPU pcs reads their pages, with their tables and formulas. Off by default; the
-shipped config switches it on.
+`pdftotext`: a vision model of the GPU pcs reads their pages, with their tables and formulas. The pages of a PDF are
+shared among the pcs of the model that serve it or have room, in the order of its `hosts`: one pc for every
+`concurrency` pages, at most. Off by default; the shipped config switches it on.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -254,7 +258,7 @@ shipped config switches it on.
 | `model` | none | the local model of kind `document` that reads the pages, on the pcs of its `hosts`, such as `granite-docling-258m`; needed when `enabled` |
 | `preset` | none | Docling's preset of that model, such as `granite_docling`: what it asks of a page, where a page ends, and how the model writes it, such as DocTags; needed when `enabled`. Another model takes its own, such as `smoldocling`. The daemon checks it at its start, and reads no PDF with a preset Docling does not have |
 | `scale` | `2.0` | of the page images, against 72 dots per inch |
-| `concurrency` | `4` | pages at once: as many as the model's server has slots (`--parallel`) |
+| `concurrency` | `4` | pages at once on each pc: as many as the model's server has slots (`--parallel`) |
 | `max_tokens` | `4096` | the most a page may take |
 | `page_seconds` | `120` | how long a page may take |
 | `max_pages` | `200` | a longer PDF keeps pdftotext's text |

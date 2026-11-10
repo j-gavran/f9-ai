@@ -29,7 +29,7 @@ ssh:
 # with the largest the free memory holds, and its supervisor tries the next when it runs out of memory loading.
 # The 24 GB pcs serve qwen3.8-27b, gemma-4-31b, gemma-4-26b-a4b, nanbeige4.3-33b, glm-4.7-flash and
 # nemotron-3.5-bolt-74b-a9b, and pc12 the two glm-5.3-flash of Project Maya too, one at a time, as each takes most of
-# a GPU; of the 8 GB cards, pc10 and pc02 serve qwen3.5-9b, pc11 the embedding model, and whichever has room
+# a GPU; of the 8 GB cards, pc10 and pc02 serve qwen3.5-9b, pc11 the embedding model, and those with room
 # granite-docling-258m, which reads PDFs: a pc serves the model a run asks for, and another once that server has
 # stopped, idle for `idle_timeout`. Each model lists the pcs in another order, so runs of different models starting
 # together load on different pcs, and a pc that loads one model is not started on for another.
@@ -197,14 +197,18 @@ models:
     family: granite
     file: /ceph/grid/home/atlas/jang/local_llm/ggml-org/granite-docling-258M-GGUF/granite-docling-258M-f16.gguf
     port: 8088
-    hosts: [pc02, pc10, pc11]  # the 8 GB cards, whichever has room: one that qwen3.5-9b leaves free
-    vram_mib: 1700             # measured 1.4 GB with four pages at once
+    # The 8 GB cards, which share a PDF's pages: next to qwen3.5-9b on pc10 (7554 of 8192 MiB with both busy) and to
+    # the embedding model on pc11 (6567); on pc02, whose desktop takes 1.1 GB, only while qwen3.5-9b is not there.
+    hosts: [pc10, pc11, pc02]
+    vram_mib: 1100             # measured 982 MiB with four pages at once
     # IBM's Granite-Docling-258M reads a page as an image and writes it as DocTags: its text, tables, formulas in
-    # LaTeX and code, with their places. --special keeps the DocTags, which are special tokens; four pages at once.
+    # LaTeX and code, with their places. --special keeps the DocTags, which are special tokens. Four pages at once,
+    # each in a slot of 6144 tokens: its image, 1142 at a scale of 2, and up to docling.max_tokens; the cache in
+    # q8_0, which saves 240 MB and reads the same.
     args: [--model, "{model}", --mmproj,
            /ceph/grid/home/atlas/jang/local_llm/ggml-org/granite-docling-258M-GGUF/mmproj-granite-docling-258M-f16.gguf,
-           --alias, "{name}", --host, 127.0.0.1, --port, "{port}", -ngl, "99", -c, "32768", --parallel, "4",
-           --special, --temp, "0"]
+           --alias, "{name}", --host, 127.0.0.1, --port, "{port}", -ngl, "99", -c, "24576", --parallel, "4",
+           -fa, "on", --cache-type-k, q8_0, --cache-type-v, q8_0, --special, --temp, "0"]
     effort: null               # it does not reason
   qwen3-embedding-0.6b:
     kind: embedding            # no agent runs on it: the board's posts and tasks by meaning, for its search, its
@@ -286,7 +290,7 @@ models:
     template_kwargs: {enable_thinking: true}
 
 # GPU hosts, tried in the order a model lists them when several are equally good. pc02, pc10 and pc11 have an RTX 2060
-# SUPER (8 GB): pc02 and pc10 serve qwen3.5-9b, pc11 the embedding model, and whichever has room the model that reads
+# SUPER (8 GB): pc02 and pc10 serve qwen3.5-9b, pc11 the embedding model, and those with room the model that reads
 # PDFs for Docling; pc04 and pc12 to pc18 an RTX 4090 (24 GB). A pc joins the swarm when it is named here and in the
 # hosts of the models it should serve, and leaves when it is taken out of both; the docs name no pc for that reason.
 # The swarm's master takes a pc out of a model, or of every model, for a while, without a restart: `f9-swarm master
@@ -371,14 +375,15 @@ atlas:
 
 # Docling reads the knowledge base's PDFs that come without a TeX source: it sends each page as an image to `model`, a
 # small vision model of kind document on the 8 GB GPUs its hosts name, which writes the page with its tables and its
-# formulas in LaTeX, where pdftotext reads the words alone. A new PDF's text is pdftotext's at once, and Docling's
-# replaces it once a runner has read it. See docs/swarm/knowledge.md.
+# formulas in LaTeX, where pdftotext reads the words alone. The pages of a PDF are shared among those pcs, a part
+# each, read at once. A new PDF's text is pdftotext's at once, and Docling's replaces it once a runner has read it.
+# See docs/swarm/knowledge.md.
 docling:
   enabled: true
   model: granite-docling-258m
   preset: granite_docling    # Docling's preset of the model: what it is asked of a page, and how it writes
   scale: 2.0                 # of the page images, against 72 dots per inch
-  concurrency: 4             # pages at once: the slots of the model's server
+  concurrency: 4             # pages at once on each pc: the slots of the model's server
   max_tokens: 4096           # the most a page may take
   page_seconds: 120          # how long a page may take
   max_pages: 200             # a longer PDF keeps pdftotext's text

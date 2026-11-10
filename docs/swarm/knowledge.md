@@ -83,9 +83,10 @@ needs neither: its text is the TeX.
 
 - **Who reads it.** The daemon keeps a queue of the PDFs that wait, the longest waiting first, and hands them one at a
   time to a runner that reaches the GPU pcs and has Docling, whoever's it is, as it does the embeddings: a runner
-  started before Docling came is not asked. The runner reads the PDF in the knowledge base's folder, renders its
-  pages as images and sends them, four at once, to the model's server, which it starts on a pc with room, as for
-  any model; the server stops once idle.
+  started before Docling came is not asked. The runner reads the PDF in the knowledge base's folder, shares its pages
+  among the pcs that serve the model, one pc for every four pages at most, and renders each page as an image for
+  the server of its pc, four at once; the pcs read their parts at once. It starts the model's server on a pc with
+  room, as for any model, next to another small model if both fit; the server stops once idle.
 - **While it cannot.** While no such runner runs, or no pc has room for the model, the PDF waits, and the daemon
   tries again five minutes later.
 - **When it fails.** A PDF of more than 200 pages (`max_pages`), one with a page the model could not read, or one in
