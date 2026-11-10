@@ -430,9 +430,10 @@ class Crew:
                 self.board.resolve(item["id"], f"hired {', '.join(names)}")
         return names
 
-    def describe(self, roles: bool = True) -> str:
+    def describe(self, roles: bool = True, grouped: bool = False) -> str:
         """Return the crew as the Admin reads it: the roles, specialists and skills it may hire and give if `roles`,
-        the models it may hire agents on, and its agents with what they do now.
+        the models it may hire agents on, and its agents with what they do now: each on a line of its own, or if
+        `grouped`, in a line per role and model, as the briefing has them.
         """
         lines = []
         if roles:
@@ -500,6 +501,8 @@ class Crew:
                 f"- {offer.model} ({where}; family {model.family}): {effort}; {self.hired(offer)}{limit} agent(s)"
             )
         agents = self.agents()
+        if grouped:
+            return "\n".join([*lines, *self.groups(agents)])
         working = {}
         for task in self.board.tasks("working"):
             working[task["id"]] = task
@@ -516,6 +519,39 @@ class Crew:
                 f"- {actor['name']}: {actor['role']} on {actor['model']}{effort}{skills}; score {actor['score']:g}{status}; {doing}"
             )
         return "\n".join(lines)
+
+    def groups(self, agents: list[dict[str, Any]]) -> list[str]:
+        """Return the crew in a line per role, model, effort and skills: its agents at work with their task, the
+        idle ones, and each one's score. Nothing is left out: the crew tool shows the same at length.
+        """
+        if not agents:
+            return ["\nThe crew: no agent yet."]
+        found: dict[tuple[str, str, str, tuple[str, ...]], list[dict[str, Any]]] = {}
+        for actor in agents:
+            key = (str(actor["role"]), str(actor["model"]), str(actor["effort"] or ""), tuple(actor["skills"] or []))
+            found.setdefault(key, []).append(actor)
+        busy = sum(1 for actor in agents if actor["task"] is not None)
+        lines = [
+            f"\nThe crew: {len(agents)} agent(s), {busy} at work and {len(agents) - busy} idle. The crew tool shows "
+            "what each one works on."
+        ]
+        for (role, model, effort, skills), members in found.items():
+            at = f" at {effort}" if effort else ""
+            known = f", skills {', '.join(skills)}" if skills else ""
+            parts = []
+            for state, chosen in (
+                ("at work", [actor for actor in members if actor["task"] is not None]),
+                ("idle", [actor for actor in members if actor["task"] is None]),
+            ):
+                if chosen:
+                    names = ", ".join(
+                        f"{actor['name']} ({task_ref(actor['task']) + ', ' if actor['task'] is not None else ''}"
+                        f"score {actor['score']:g}{', ' + actor['status'] if actor['status'] != 'active' else ''})"
+                        for actor in chosen
+                    )
+                    parts.append(f"{state}: {names}")
+            lines.append(f"- {len(members)} {role}(s) on {model}{at}{known}; {'; '.join(parts)}")
+        return lines
 
     def recover(self) -> None:
         """Reopen the tasks a previous hub left working, since their processes are gone: no fault of theirs, so the

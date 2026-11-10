@@ -88,9 +88,9 @@ def test_accepted_work_goes_on_the_integration_branch_where_new_work_starts(team
     assert git(repo, "show", f"{integration}:z.py") == "z = 1\n"
     assert (integration_tree(hub.directory) / "z.py").read_text() == "z = 1\n"  # its worktree follows
     assert f"The accepted work is on the branch `{integration}` of {repo}." in hub.report()
-    assert f"Accepted work: on the integration branch {integration}, checked out in" in briefing(hub.crew, 0)
+    assert f"Accepted work: on the integration branch {integration}, checked out in" in briefing(hub.crew)
     ground = f"The crew works on {repo}: 2 file(s), at its top calc.py, z.py. The files tool lists its folders."
-    assert ground in briefing(hub.crew, 0)  # the accepted work, as the first wake reads it
+    assert ground in briefing(hub.crew)  # the accepted work, as the first wake reads it
     # Once merged, the diff of a task is still what it changed.
     assert show_diff(Direct(hub, ADMIN), hub.directory, first) == 0
     out = capsys.readouterr().out

@@ -162,9 +162,12 @@ The start sets the course, so the manual gives the first wake an order:
    decided.
 6. **The rules** every agent needs, in one pinned post of a few lines.
 
-The briefing carries the goal in full at every wake. Its 8000 characters are for what follows the goal, the
-state, the notes and what waits, so a long goal crowds nothing out; and what a first wake hires from, the
-roles, specialists, skills and models, comes in full.
+Nothing of the briefing is cut. After the goal and the state come all the items that wait for the Admin's
+decision, most important first: for one on a result, its post, what the hub's check found, and every review with
+what its reviewer said, also the deputy's reason when it passes a result up. Then what changed: the scribe's
+briefing, the results the deputy accepted with its reasons, and the Admin's notes. Last the room to hire and the
+crew, in a line per role and model that names each agent with its task, or idle. A first wake gets all it may
+hire from: the roles, specialists, skills and models.
 
 ### The crew
 

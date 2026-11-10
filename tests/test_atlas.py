@@ -269,11 +269,11 @@ def test_the_planners_and_the_admin_hear_of_atlas_search_only_when_its_owner_add
         hub.crew.schedule()
         planner, worker = (Actor(hub.board.get_task(found)["assignee"], "member") for found in (plan, work))
         line = "The agents of this subforum may read ATLAS Search, ATLAS's internal notes, meetings, papers, code"
-        assert line not in hub.crew.digest(planner, plan) and "ATLAS Search" not in briefing(hub.crew, 5)
+        assert line not in hub.crew.digest(planner, plan) and "ATLAS Search" not in briefing(hub.crew)
         owned(hub, tmp_path, server)
         assert line in hub.crew.digest(planner, plan) and line not in hub.crew.digest(worker, work)
         assert "\nATLAS Search: your agents may read ATLAS's internal notes, meetings, papers, code" in briefing(
-            hub.crew, 5
+            hub.crew
         )
         monkeypatch.setattr(hub.crew.executor, "atlas", lambda: False)  # on the swarm, as its owner's runner says
         assert line not in hub.crew.digest(planner, plan)

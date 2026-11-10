@@ -16,7 +16,7 @@ from f9_swarm.swarm import admin as admin_module
 from f9_swarm.swarm import executor as executor_module
 from f9_swarm.swarm import lifecycle
 from f9_swarm.swarm import wake as wake_module
-from f9_swarm.swarm.admin import BRIEFING_CHARS, SPECS, WAKE, AdminTools, briefing, order_file, write_private
+from f9_swarm.swarm.admin import SPECS, WAKE, AdminTools, briefing, order_file, write_private
 from f9_swarm.swarm.board import BoardError
 from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.hub import Hub
@@ -67,7 +67,7 @@ def test_the_briefing_has_the_state_the_notes_and_what_waits_most(hub):
     hub.post(WORKER, {"type": "blocker", "title": "No data", "body": "@admin " + "The dataset path is gone. " * 30})
     for number in range(11):
         hub.post(WORKER, {"type": "question", "title": f"Q{number}", "body": "@admin which loss?"})
-    text = briefing(hub.crew, 10)
+    text = briefing(hub.crew)
     assert text.startswith("Goal: Find the NaN\nStatus: running, wide, round 0. Spend: $0 of $1, 0 of 10 GPU-hours.")
     assert "Your notes from your last wake:\n(none: this is your first wake)" in text
     assert f"- #{finding} [finding] p underflows (worker-1)" in text  # new since the last wake, as no Clerk briefed
@@ -75,11 +75,13 @@ def test_the_briefing_has_the_state_the_notes_and_what_waits_most(hub):
         "Waiting for your decision: 12 item(s), most important first.\n- [2] stakes 3 blocker: worker-1: No data"
         in text
     )
-    assert "@admin " + "The dataset path is gone. " * 10 + "The" in text  # an excerpt of 300 characters
-    assert "(2 more wait; the inbox tool lists them.)" in text
+    blocker = ("@admin " + "The dataset path is gone. " * 30)[:600]
+    assert f"{blocker}... (read_post shows it whole)" in text  # a long post: its start, and where the rest is
+    assert "- [13] stakes 2 mention: worker-1: Q10" in text and "more wait" not in text  # every item
+    assert text.index("Waiting for your decision") < text.index("Your notes from your last wake")  # first
     hub.set_notes(ADMIN, "Wait for the review of #12.")
     hub.board.set("brief_note", "Only the blocker matters.")
-    text = briefing(hub.crew, 10)
+    text = briefing(hub.crew)
     assert "Your notes from your last wake:\nWait for the review of #12." in text
     assert "The scribe's briefing:\nOnly the blocker matters." in text
     assert "p underflows" not in text  # the Clerk's briefing replaces the list of new posts
@@ -88,19 +90,21 @@ def test_the_briefing_has_the_state_the_notes_and_what_waits_most(hub):
     [item] = [item for item in hub.board.inbox("admin") if item["kind"] == "message"]  # in its inbox, as an item
     assert item["subject"] == f"#{answer} from worker-1, answering your #{asked}: The focal loss. At epoch 3."
     hub.board.set("brief_note", "x" * 9000)
-    text = briefing(hub.crew, 10)
-    assert len(text) == BRIEFING_CHARS + len("Goal: Find the NaN") and text.endswith("\n[the briefing is cut]")
+    text = briefing(hub.crew)
+    assert "x" * 9000 in text and "is cut" not in text  # nothing is cut for the Admin
 
 
-def test_a_long_goal_crowds_nothing_out_of_the_briefing_and_a_first_wake_reads_all_it_may_hire(hub, tmp_path):
+def test_nothing_of_the_briefing_is_cut_and_a_first_wake_reads_all_it_may_hire(hub, tmp_path):
     goal = "Write the talk. " + "Each frame makes one point. " * 200  # most of what the briefing may hold
     hub.set_goal(ADMIN, goal)
     hub.post(WORKER, {"type": "blocker", "title": "No data", "body": "@admin where is it?"})
     hub.board.set("brief_note", "The blocker first. " * 150)
-    text = briefing(hub.crew, 10)
-    assert len(text) > BRIEFING_CHARS and text.startswith(f"Goal: {goal}\nStatus: running")  # in full
+    text = briefing(hub.crew)
+    assert len(text) > 8000 and text.startswith(f"Goal: {goal}\nStatus: running")  # in full
     assert "Waiting for your decision: 1 item(s)" in text and "blocker: worker-1: No data" in text
-    assert "[the briefing is cut]" not in text and "Roles you may hire" not in text  # it has a crew
+    assert "is cut" not in text and "Roles you may hire" not in text  # it has a crew
+    assert "\nThe crew: 2 agent(s), 0 at work and 2 idle. The crew tool shows what each one works on.\n" in text
+    assert "\n- 1 worker(s) on m; idle: worker-1 (score 0)" in text  # a line per role and model
     assert "\nRoom to hire: " in text  # what the quota still has: the Admin hires all of it
     top = f"The crew works on {tmp_path}: at its top "  # at the first wake: is what the goal builds on there?
     assert top in text and "config.yaml" in text.split(top)[1].split("\n")[0]
@@ -108,12 +112,13 @@ def test_a_long_goal_crowds_nothing_out_of_the_briefing_and_a_first_wake_reads_a
     for name in ("worker-1", "clerk-1"):
         hub.retire(ADMIN, name, "The work is over")
     hub.board.set("brief_note", "x" * 9000)
-    text = briefing(hub.crew, 10)
-    listing = hub.crew.describe(roles=True)
+    text = briefing(hub.crew)
+    listing = hub.crew.describe(roles=True, grouped=True)
     assert listing.startswith("Roles you may hire") and listing in text  # all of it, for the Admin that hires
-    assert len(text) == BRIEFING_CHARS + len(f"Goal: {goal}") + len(listing)  # the cut is of the rest
+    assert listing.endswith("\nThe crew: no agent yet.")
+    assert "x" * 9000 in text and "is cut" not in text
     hub.set_notes(ADMIN, "The crew is hired.")
-    assert "The crew works on" not in briefing(hub.crew, 10)  # the ground is of the first wake
+    assert "The crew works on" not in briefing(hub.crew)  # the ground is of the first wake
 
 
 def test_the_admin_wakes_at_once_for_high_stakes_and_waits_for_the_rest(hub):
@@ -224,7 +229,7 @@ def test_a_subforum_without_a_cap_wakes_its_admin_on_the_cap_of_a_run(hub, tmp_p
     hub.board.record_usage("worker-1", "claude", "claude", usd=5.0)
     hub.post(WORKER, {"type": "blocker", "title": "No data", "body": "@admin"})
     assert hub.desk.due(hub.desk.waiting())  # no cap to stop it
-    assert "Spend: $5 (no cap), " in briefing(hub.crew, 10)
+    assert "Spend: $5 (no cap), " in briefing(hub.crew)
     hub.desk.tick()
     hub.desk.join(10)
     arguments = json.loads((tmp_path / "arguments.json").read_text())

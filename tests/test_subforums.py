@@ -207,7 +207,7 @@ def test_the_briefing_asks_a_big_swarm_for_areas_and_for_its_work_in_them(config
             "and the leads plan their parts at once."
         )
         assert areas_line(hub.crew) == line
-        assert f"\n\n{line}\n" in briefing(hub.crew, 5)  # a line of the briefing, not an item
+        assert f"\n\n{line}\n" in briefing(hub.crew)  # a line of the briefing, not an item
         assert [item["kind"] for item in hub.board.inbox("admin")] == []
         hub.open_subforum(ADMIN, "loss", "Find which term of the loss underflows")
         assert areas_line(hub.crew) == ""

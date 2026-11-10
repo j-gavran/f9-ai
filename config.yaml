@@ -440,7 +440,6 @@ swarm:
   admin_wait_minutes: 10     # an item waits this long, so that one wake handles several; blockers, challenged
                              # conclusions, a paused swarm, the work done and the final report wake the Admin at once
   admin_wakes_per_hour: 12   # at most, the rest wait
-  admin_items: 20            # inbox items in the Admin's briefing, most important first
   stall_hours: 2             # without a conclusion accepted for this long, the Admin decides: stop or continue
   narrow_workers: 1          # work tasks at once in the narrow phase, while the reviews catch up: it ends by itself
                              # once at most one conclusion per reviewer waits
