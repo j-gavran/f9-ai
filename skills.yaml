@@ -274,5 +274,5 @@ curate-knowledge:
     Remove, with knowledge_remove and the reason, only duplicates and withdrawn papers.
     Change only what you read: a document whose text you cannot read keeps what it has.
     Change the base with these tools alone: never write in its folder, as it takes no document written there by
-    hand. A summary of a topic across documents, such as a theory in brief, is what the swarm writes: it goes on
-    the board, in a post that cites the documents by their ids.
+    hand. An overview of a subject across documents is what the swarm writes: it goes on the board, in a post that
+    cites the documents by their ids.

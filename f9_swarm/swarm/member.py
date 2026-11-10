@@ -65,11 +65,11 @@ def preamble(
     more = []
     if knowledge:
         more.append(
-            "The swarm has a knowledge base of external sources: papers with their TeX, PDFs, documents, web pages "
-            "and forum threads, most with a summary. For any physics, method, software or earlier result your task "
-            "touches, search it first with knowledge_search, before the web or your memory, and read what you need "
-            "with knowledge_read; cite a document by its id. Only sources go in it, with knowledge_add when you have "
-            "it: never write in its folder. What you find or write goes on the board."
+            "The swarm has a knowledge base of external sources: papers, documents, manuals, web pages and forum "
+            "threads, most with a summary. Whatever your task touches, search it first with knowledge_search, before "
+            "the web or your memory, and read what you need with knowledge_read; cite a document by its id. Only "
+            "sources go in it, with knowledge_add when you have it: never write in its folder. What you find or write "
+            "goes on the board."
         )
     if atlas:
         more.append(

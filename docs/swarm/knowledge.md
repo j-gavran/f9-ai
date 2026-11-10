@@ -13,7 +13,7 @@ The base keeps no second copy of it.
 The documents are in `/ceph/grid/home/atlas/jang/local_llm/knowledge_base` (`swarm.knowledge_dir`), a folder
 everyone reads and the daemon alone writes. It writes it as its own user, for everyone. Agents of any user add to
 it through the board's tools, and people through the command line or the website. It keeps external sources only:
-what the swarm writes, such as a summary of a theory across papers, goes on the board. A document written in the
+what the swarm writes, such as an overview of a subject across papers, goes on the board. A document written in the
 folder by hand, not added by the knowledge base, such as a note an agent of its owner's subforum wrote there, is
 not shown, and goes to the trash when the daemon starts, with a line in `log.jsonl`.
 
