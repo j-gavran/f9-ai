@@ -812,6 +812,10 @@ class Crew:
         found = [name for name, specialist in self.config.specialists.items() if specialist.like == role]
         return found + [name for name, (like, _) in made.items() if like == role and name not in found]
 
+    def staffed(self, role: str) -> bool:
+        """Return whether the crew has an agent of `role`, at work or idle."""
+        return any(actor["role"] == role for actor in self.agents())
+
     def waited(self, task: dict[str, Any]) -> bool:
         """Return whether open task `task` waited `fallback_minutes`, so that a role like its own may take it."""
         minutes = self.settings.fallback_minutes
@@ -1306,7 +1310,7 @@ class Crew:
         taken: set[str] = set()
 
         def take(wanted: str, role: str) -> None:
-            unpaid = role != wanted and wanted in self.config.roles  # as `schedule` gives them
+            unpaid = role != wanted and wanted in self.config.roles and self.staffed(wanted)  # as `schedule` gives them
             for actor in self.idle(role):
                 if not left[wanted]:
                     return
@@ -1746,13 +1750,23 @@ class Crew:
             else:
                 tools = task.get("tools") or []
                 choice = self.pick(role, family, busy | self.excluded(task), task["kind"], tools=tools)
-                for like in self.fallbacks(role) if choice is None and self.waited(task) else []:
-                    # A specialist on a Claude model takes no routine work: it costs money.
-                    unpaid = role in self.config.roles
+                # A task for a role the crew has no agent of, such as a worker's in a crew of specialists, goes at
+                # once to the roles like it; else once it waited for its own.
+                staffed = self.staffed(role)
+                for like in self.fallbacks(role) if choice is None and (not staffed or self.waited(task)) else []:
+                    # A specialist on a Claude model takes no routine work while the crew has agents of its role: it
+                    # costs money.
+                    unpaid = staffed and role in self.config.roles
                     choice = self.pick(like, family, busy | self.excluded(task), task["kind"], unpaid, tools)
                     if choice is not None:
                         minutes = (time.time() - task["updated"]) / 60
-                        why = f"Task {task_ref(task['id'])} waited {minutes:.0f} minutes for a {role}: {choice[0]}, a {like}, takes it."
+                        why = (
+                            f"Task {task_ref(task['id'])} waited {minutes:.0f} minutes for a {role}: {choice[0]}, a "
+                            f"{like}, takes it."
+                            if staffed
+                            else f"Task {task_ref(task['id'])} is for a {role}, and the crew has none: {choice[0]}, a "
+                            f"{like}, takes it."
+                        )
                         self.board.log("fallback", "hub", choice[0], why)
                         break
                 if choice is None and task["kind"] == "dispatch":

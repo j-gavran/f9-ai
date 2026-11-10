@@ -186,7 +186,7 @@ STAFF: dict[str, dict[str, tuple[str, dict[str, Any], list[str]]]] = {
     "dispatch": {
         "create_task": (
             "Create a task: small, with one goal and a check that says when it is done. role is the role that "
-            "does it, such as worker. priority is 1 (high), 2 or 3 (low). after lists the tasks whose results it "
+            "does it: a specialist of the crew for work in its field, else worker. priority is 1 (high), 2 or 3 (low). after lists the tasks whose results it "
             "builds on: it starts when they are over, with their results. To chain the tasks you create in one "
             "turn, give each a name and put the names in after of those that follow. subforum puts it in the "
             "subforum of its area, whose lead rolls its conclusion up with the others of the area; without it, it "

@@ -89,6 +89,9 @@ def test_the_briefing_has_the_state_the_notes_and_what_waits_most(hub):
     text = briefing(hub.crew)
     assert "\n# Your notes from your last wake\nWait for the review of #12.\n" in text
     assert "\n# Your crew\nRoom to hire: " in text and f"\n\n{admin_module.MAKE_UP}\n\n" in text  # at every wake
+    hub.board.set("crew", json.dumps({"mode": "explicit"}))
+    assert admin_module.MAKE_UP not in briefing(hub.crew)  # but where the user picked the agents: it hires none
+    hub.board.set("crew", "")
     hub.crew.hire("admin", "clerk", "small")
     text = briefing(hub.crew)
     assert "\nThe crew: 2 agents, 0 at work and 2 idle. The crew tool shows what each one works on.\n" in text
@@ -520,6 +523,8 @@ def test_the_manual_is_short_and_plain_and_starts_the_admin_on_a_wide_course():
         assert f"\n{number}. {opening}" in steps
     assert "their number has no limit" in steps and "two to five" not in manual.lower()
     assert "up to the room to hire that the briefing shows" in steps and "waves" not in manual
+    assert "specialists tailored to the goal rather than generic workers" in steps  # those that do the work
+    assert "Put the planners on Claude or another model that costs money, when the quota has one" in steps
     assert "in no subforum, each small, each with a name" in steps
     assert "Use hold only when nothing at all can be planned before a result is accepted." in steps
     assert "every wake gets them anew" in manual  # the dollars of a wake: no budget of the subforum

@@ -29,9 +29,10 @@ EXCERPT_CHARS = 600  # of the post an inbox item is about: read_post shows it wh
 NEW_POSTS = 20  # new posts listed for the Admin, of those the scribe did not summarize
 TASK_ORDER = ("open", "assigned", "working", "review", "done", "failed", "cancelled")  # as the briefing counts them
 MAKE_UP = (
-    "Only if the work needs know-how that no agent of the crew has, make up a specialist for it: hire it under a new "
-    "role name, with like set to the role it works as, such as worker, whose tasks, tools and budgets it gets, and a "
-    "prompt that says what it knows. Otherwise the crew's roles do the work."
+    "Hire specialists tailored to the work rather than generic workers: for the kind of work that waits, a role of "
+    "its own, under a new role name, with like set to the role it works as, such as worker, whose tasks, tools and "
+    "budgets it gets, and a prompt that says what it knows and does. Keep those the crew has while they fit the work, "
+    "and make up a new one only when the work needs know-how none of them has."
 )
 BRIEF_HEAD = (
     "Summarize for the Admin what the agents wrote, below, before it wakes. Beside your summary, the Admin sees the "
@@ -106,14 +107,18 @@ on a task. A task without an agent waits until you wake again and hire. If your 
 the hub hires them: skip this step.
 - A planner for each area, or one planner without areas. It cuts the work into tasks.
 - Inspectors, which review every result: enough of them that no result waits long for its review.
-- A deputy, which accepts the routine results for you, and a scribe, which briefs you and writes the report.
-- Workers on every model of the quota, up to the room to hire that the briefing shows. Your user gave you these \
-models to get the work done: use them all, for whatever the goal needs.
-A plan or a review that waits holds up everyone. So put the planners, the inspectors, the deputy and the scribe on \
-models that are not local, when the quota has such: a local model has only a few slots. Put the inspectors on \
-another model family than the workers whose work they review, where you can. Pick the effort: low for routine \
-work, high for hard work. Give agents the skills their work needs, with skills. For a job a specialist knows, hire \
-the specialist by its name.
+- A deputy, which accepts the routine results for you, and a scribe, which sums up for you what the agents wrote \
+and writes the report.
+- The agents that do the work, on every model of the quota, up to the room to hire that the briefing shows: \
+specialists tailored to the goal rather than generic workers. For each kind of work it needs, hire a new role, with \
+like set to worker and a prompt that says what it knows and does, or a specialist of the crew tool that fits. \
+Generic workers only for work that no specialist fits. Your user gave you these models to get the work done: use \
+them all.
+Put the planners on Claude or another model that costs money, when the quota has one: their plans steer all the \
+work. A review that waits holds up everyone, so put the inspectors, the deputy and the scribe on models that are \
+not local, when the quota has such: a local model has only a few slots. Put the inspectors on \
+another model family than the agents whose work they review, where you can. Pick the effort: low for routine \
+work, high for hard work. Give agents the skills their work needs, with skills.
 5. Start everything that can start now.
 - First add the few tasks whose results several areas need, such as a plan that the rest follows: with add_task, \
 in no subforum, each small, each with a name.
@@ -166,9 +171,8 @@ you neither hire nor retire. If the quota holds the work back, say so in your re
 website.
 - On a local model, hire no more agents than can work at once, as the crew tool shows. More would only wait for a \
 slot.
-- Only for a job that needs know-how no agent of the crew has, make up a specialist: hire it under a new role name, \
-with like set to the role it works as, such as worker, whose tasks, tools and budgets it gets, and a prompt that says \
-what it knows.
+- When the work needs know-how that no agent of the crew has, make up a specialist for it: a new role, with like \
+set to the role whose tasks, tools and budgets it gets, such as worker, and a prompt that says what it knows.
 - Retire agents the work no longer needs. Promote or retire by the work on the board: the scores only inform you. \
 Overturn a penalty that is unfair with overturn.
 - Steer with pinned guidance posts. Message an agent only to correct it or to answer it.
@@ -953,7 +957,8 @@ def briefing(crew: Crew) -> str:
         lines += [f"Ready tasks that no agent can take now: {roles}. Room to hire: {room}.", ""]
     elif crew.offers() and not crew.picked():  # what the quota still has, for agents that would work at once
         lines += [f"Room to hire: {room}.", ""]
-    lines += [MAKE_UP, ""]  # at every wake, as the work changes
+    if not crew.picked():  # at every wake that may hire, as the work changes
+        lines += [MAKE_UP, ""]
     areas = areas_line(crew)
     if areas:
         lines += [areas, ""]
