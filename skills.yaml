@@ -489,28 +489,16 @@ swarm-architect:
 
     ### PHASE 2: MISSION DECOMPOSITION
 
-    Break the mission into independent or partially independent workstreams.
+    Break the mission into workstreams: parts of the work that can go on side by side.
 
     For each workstream define:
 
-    - Workstream ID.
-    - Purpose.
-    - Required outcome.
-    - Required capabilities.
-    - Inputs.
-    - Outputs.
-    - Dependencies.
-    - Complexity.
-    - Priority.
-    - Verification requirements.
+    - What it delivers.
+    - What it needs, and from which workstream.
+    - The capabilities it requires.
+    - How its result is verified.
 
-    Identify:
-
-    1. Tasks that can run in parallel.
-    2. Tasks requiring sequential execution.
-    3. Tasks requiring specialized expertise.
-    4. Tasks requiring coordination.
-    5. Tasks requiring independent verification.
+    Identify what can run in parallel, and what must wait for another result.
 
     Avoid decompositions that create excessive communication overhead.
 
