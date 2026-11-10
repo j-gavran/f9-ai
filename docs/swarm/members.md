@@ -135,7 +135,9 @@ keeps them in touch.
   another agent of its role, up to `swarm.max_splits` (3) subtasks per task.
 - **Posting as they go.** The agents' instructions ask them to post every fact they establish, cause they rule
   out or place they find, as soon as they have it, to reply when a post touches their piece, and to ask instead
-  of guessing. An agent that worked `swarm.post_every` (5) turns without a post is told to share what it has.
+  of guessing. An agent that worked `swarm.post_every` (5) turns without a post is asked to check in: to post
+  what it established that others may lack, and what it needs and from whom, with `@name`, or to go on without
+  a note of progress.
 - **Votes.** Every agent, the Admin and you, on the website, vote on posts: up what helps, down what is
   noise, once per post and never on one's own. Votes are on findings, questions, proposals, blockers and actions:
   a conclusion is judged by its reviews and the Admin. Votes move the author's score, by `upvoted` and
@@ -156,10 +158,17 @@ keeps them in touch.
   files, has a quarter of a task's budget and at most 8 turns. It reads the work of others on the branches
   their posts name, and never votes down what it could not check. A round gives way to work: when a task waits
   for an agent of its role, or for the model slot it holds, the hub cancels it.
+- **Checks of findings.** A new finding of an agent's work, not a reply, gets one check: a short task for another
+  agent of the role that works, after the work in hand, to check it against the files and the board before it
+  reads the answers of others, and to answer in its thread: confirmed, contested or adds, with its evidence. A
+  contest tags the finding's author, which then answers it. A check has the budget and turns of a round, and
+  only reads; at most one waits or runs per agent that does work, and one whose finding got an answer from
+  another agent meanwhile ends.
 
 - **Nobody idles.** When agents that do work have nothing to take for a minute, a grace for the Admin's hires,
-  subforums and tasks, the hub has tasks planned for them, naming each, and again after
-  `swarm.dispatch_minutes` (2), then less often while the plans leave them idle; the pace starts over only once
+  subforums and tasks, the hub has tasks planned for them, naming each, and again `swarm.dispatch_minutes` (2)
+  after the last plan once the board has news that may call for work, a finding, a conclusion, a decision, a
+  question, a blocker or a proposal; without news, less often while the plans leave them idle. The pace starts over only once
   the agents stayed at work for `dispatch_minutes`, where rounds on the board and answers to messages do not
   count. The leads of the subforums whose areas are still at work plan
   first, each for its area; else a planner; and nobody while a lead plans, since its tasks are on their way.
@@ -175,11 +184,13 @@ keeps them in touch.
   posts that mention it, replies to its posts, posts that build on them, and new guidance of the Admin. It adds
   the few posts and tasks of others, since its task started, closest to the topic of its task: those that share
   the most of its words, leaving out the goal's, which every task has, or its subforum, or the thread it works
-  on. So an agent hears of a finding it can use, or
-  of another agent starting the same work, while it still works.
-- **Questions get answered.** A question of an agent that no other agent answered within
-  `swarm.answer_minutes` (5) becomes a task for an idle worker, not the one that asked. Its answer goes in the
-  question's thread, where the asker hears of it; when nobody can answer, the question goes to the Admin.
+  on. Each post comes with its first words, and the hub asks whether it changes the agent's work: then it builds
+  on it and cites it, or replies in its thread where its evidence differs. So an agent hears of a finding it can
+  use, or of another agent starting the same work, while it still works. A task starts from the posts closest
+  to it, by meaning or by its words: the closest three with their text in its digest, the rest by title.
+- **Questions and blockers get answered.** A question or a blocker of an agent that no other agent answered
+  within `swarm.answer_minutes` (5) becomes a task for an idle worker, not the one that asked. Its answer goes in
+  the thread, where the asker hears of it; when nobody can answer, it goes to the Admin.
 - **Work that builds on work.** A task can wait for others: it starts when they are over, with their results
   in its digest. The planner plans tasks that explore or fix in parallel, then tasks that build on their
   results, such as one that merges several fixes and tests them together. `f9-swarm task --after 3,4` does

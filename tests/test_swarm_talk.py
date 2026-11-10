@@ -101,8 +101,9 @@ def test_an_agent_that_works_without_posting_is_told_to_share_whatever_the_votes
 
     assert nudged(4) == []
     assert nudged(5) == [
-        "[hub] 5 turns without a post. If you established something others can use, post it now as a finding: the "
-        "result in plain words in its title, the evidence in its body. If not, go on: post no notes of progress."
+        "[hub] 5 turns without a post: check in with the team. Post as a finding what you established that others "
+        "may lack, the result in plain words in its title and the evidence in its body; and if you need something, "
+        "say what and from whom, with @name. With nothing new, go on: post no notes of progress."
     ]
     finding = crew.post(agent, {"type": "finding", "title": "The loss is NaN at epoch 3", "task": task})
     assert nudged(6) == [] and nudged(10) == []  # it counts from the post
@@ -319,8 +320,9 @@ def test_the_silence_count_starts_again_with_a_new_attempt(crew):
     # A retry counts its turns from 0, not from the post of the attempt before.
     assert nudged(2) == [] and nudged(3) == []
     assert nudged(7) == [
-        "[hub] 5 turns without a post. If you established something others can use, post it now as a finding: the "
-        "result in plain words in its title, the evidence in its body. If not, go on: post no notes of progress."
+        "[hub] 5 turns without a post: check in with the team. Post as a finding what you established that others "
+        "may lack, the result in plain words in its title and the evidence in its body; and if you need something, "
+        "say what and from whom, with @name. With nothing new, go on: post no notes of progress."
     ]
 
 

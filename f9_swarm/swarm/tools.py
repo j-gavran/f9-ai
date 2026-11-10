@@ -65,6 +65,22 @@ REPORTS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         },
         ["verdict", "title", "body"],
     ),
+    "check": (
+        "Finish your check of the finding. verdict is confirm (you checked it and it holds: say how), contest (your "
+        "evidence says otherwise: give it) or add (it holds, and you add what it missed). Your answer goes in its "
+        "thread, where its author hears of it.",
+        {
+            "verdict": {"type": "string", "enum": ["confirm", "contest", "add"]},
+            "title": {"type": "string", "description": "What you found, in plain words, without #ids"},
+            "body": {"type": "string", "description": "What you checked, and the evidence: files, lines, values"},
+            "refs": {
+                "type": "array",
+                "items": {"type": ["integer", "string"]},
+                "description": "Posts it builds on: 12 of your subforum, f/<subforum>/12 of another",
+            },
+        },
+        ["verdict", "title", "body"],
+    ),
     "decide": (
         "Finish your decision. outcome is accept (it holds: the hub accepts it for the Admin and merges its work; "
         "say why in the body) or pass (the Admin should judge it: say what it should look at). You never reject.",
@@ -852,7 +868,7 @@ class SwarmTools(Tools):
     def _report(self, **fields: Any) -> str:
         if self.reported is not None:
             raise ToolError(f"You already reported, as #{self.reported}. Reply with one line, without tools.")
-        if self.task["kind"] in ("review", "opinion"):
+        if self.task["kind"] in ("review", "opinion", "check"):
             fields["outcome"] = fields.pop("verdict", "")
         elif self.task["kind"] in TITLES:
             fields = {"outcome": "done", "title": TITLES[self.task["kind"]], "body": fields.get("body", "")}

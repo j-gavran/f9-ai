@@ -226,7 +226,7 @@ const STAFF_RANKS = ["admin", "user", "viewer"];
 function graphLayout(agentList, tasks) {
   const crew = agentList.filter((agent) => !STAFF_RANKS.includes(agent.rank) && agent.status !== "retired")
     .sort((a, b) => String(a.role || "").localeCompare(String(b.role || "")) || a.name.localeCompare(b.name));
-  const work = tasks.filter((task) => !["discuss", "reply"].includes(task.kind));  // rounds and answers are noise here
+  const work = tasks.filter((task) => !["discuss", "reply", "check"].includes(task.kind));  // rounds and answers are noise here
   const columns = GRAPH_COLUMNS.map(([title, states], index) => {
     let items = index === 0 ? crew : work.filter((task) => states.includes(task.status));
     if (index === 4) items = items.sort((a, b) => (b.updated || 0) - (a.updated || 0)).slice(0, GRAPH_DONE);
@@ -390,7 +390,7 @@ function who(name) {
 async function viewBoard(sort, forum, topic) {
   const filter = {...(forum ? {subforum: forum} : {}), ...(topic ? {topic} : {})};
   const threads = (await api("/api/threads", filter)).filter((thread) => thread.type !== "goal");
-  const team = forum ? (await api("/api/tasks")).filter((task) => task.subforum === forum && !["discuss", "reply"].includes(task.kind)) : [];
+  const team = forum ? (await api("/api/tasks")).filter((task) => task.subforum === forum && !["discuss", "reply", "check"].includes(task.kind)) : [];
   threads.sort((a, b) => (b.pinned - a.pinned) || SORTS[sort](a, b));
   const sub = forum ? (state.subforums || {})[forum] : null;
   const goal = forum ? `<div class="card goal"><div class="label">Area</div><h2>f/${esc(forum)}</h2>
@@ -542,7 +542,7 @@ async function viewRun(id) {
 const TASK_TABS = {
   work: ["Work and reviews", ["work", "revise", "answer", "rollup", "review", "opinion", "decide"]],
   staff: ["Staff", ["dispatch", "lead", "moderate", "brief", "summary", "report", "checkpoint"]],
-  rounds: ["Rounds and answers", ["discuss", "reply"]],
+  rounds: ["Rounds, checks and answers", ["discuss", "reply", "check"]],
   all: ["All", null],
 };
 const openTasks = new Set();  // the tasks whose detail the viewer opened, still open after a refresh

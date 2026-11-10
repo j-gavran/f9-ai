@@ -85,14 +85,16 @@ def test_a_working_agent_hears_what_concerns_it_and_its_topic(team):
         f"[worker-2 started task #{later} on your topic] Check the focal loss underflows with the clamp",
     ]  # the task shares more of the topic than the finding does, so it comes first
     assert news[5:] == [
-        f"[on your topic: #{near} [finding] The focal loss underflows at epoch 3 in float16 (by worker-2)]"
+        f"[on your topic: #{near} [finding] The focal loss underflows at epoch 3 in float16 (by worker-2)]",
+        "[hub] Does a post on your topic change your work? Then build on it and cite it; where your evidence differs, "
+        "reply in its thread.",
     ]
     assert beat(team, "worker-1", task) == []  # heard once
     guidance = team.post(ADMIN, {"type": "guidance", "title": "Use float32 for the loss"})
     assert beat(team, "worker-1", task) == [f"[the Admin's guidance #{guidance}] Use float32 for the loss"]
     for number in range(5):
         team.post(other, {"type": "finding", "title": f"The focal loss underflows on run {number}"})
-    assert len(beat(team, "worker-1", task)) == 3  # the closest few per turn
+    assert len(beat(team, "worker-1", task)) == 4  # the closest few per turn, and the ask
     team.board.set("goal", "Make the focal loss finite")
     team.post(other, {"type": "finding", "title": "The focal loss of the validation set is fine"})
     assert beat(team, "worker-1", task) == []  # the goal's words are in every task: no tie to its topic

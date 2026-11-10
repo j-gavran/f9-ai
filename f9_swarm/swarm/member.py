@@ -160,6 +160,15 @@ def task_text(client: HubClient, task: dict[str, Any]) -> str:
             f"The conclusion:\n{render(conclusion)}\n\nIts reviews:\n{chr(10).join(reviews) or '(none)'}\n\n"
             f"The posts it cites:\n{cited_posts(client, conclusion, task.get('forum'))}"
         )
+    if task["kind"] == "check":
+        finding = client.get(f"/api/posts/{task['post']}")
+        return (
+            f"Task #{task['id']}: check finding #{finding['id']} of {finding['author']}: does it hold? Check it yourself "
+            "against the files, the code and the board, before you read what others answered in its thread. Then "
+            "report confirm, with what you checked; contest, with your evidence against it; or add, with what it "
+            f"missed.\n\nThe finding:\n{render(finding)}\n\nThe posts it cites:\n"
+            f"{cited_posts(client, finding, task.get('forum'))}"
+        )
     if task["kind"] == "summary":
         posts = client.get(f"/api/threads/{task['post']}")
         thread = "\n\n".join(render(post) for post in posts)
@@ -411,7 +420,7 @@ def max_turns(task: dict[str, Any], spec: CrewAgent) -> int:
     """Return the most turns of `task` for an agent of `spec`: a round on the board, or the answers to messages,
     reads a few posts and writes a few lines, so it gets at most ROUND_TURNS.
     """
-    if task["kind"] in ("discuss", "reply"):
+    if task["kind"] in ("discuss", "reply", "check"):
         return min(spec.max_turns, ROUND_TURNS)
     return spec.max_turns
 
@@ -421,8 +430,8 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
     agent = client.get("/api/me")
     spec = spec_of(config.roles, agent)  # its role, model and effort
     task = client.get(f"/api/tasks/{task_id}")
-    if task["kind"] in ("discuss", "reply"):
-        spec = dataclasses.replace(spec, mode="read")  # a round or an answer only reads, wherever the agent writes
+    if task["kind"] in ("discuss", "reply", "check"):
+        spec = dataclasses.replace(spec, mode="read")  # a round, an answer or a check only reads
     workdir, branch, spec, note, temporary = workplace(client, directory, task, agent["name"], spec)
     checkout = Path(client.get("/api/state")["workdir"])
     digest = client.get("/api/digest", task=task_id)["text"]
@@ -491,6 +500,8 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
             fields = {"outcome": "flag", "title": f"No verdict: {title}"[:100], "body": body}
         elif task["kind"] == "decide":
             fields = {"outcome": "pass", "title": f"No decision: {title}"[:100], "body": body}
+        elif task["kind"] == "check":
+            fields = {"outcome": "none", "title": title, "body": body}  # no verdict: nothing goes in the thread
         elif task["kind"] == "answer":
             fields = {"outcome": "answered" if finished else "unknown", "title": title, "body": body}
         elif task["kind"] in ("work", "rollup", "revise"):

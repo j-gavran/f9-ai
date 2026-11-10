@@ -26,7 +26,13 @@ HIGH_STAKES = ("contested", "report")  # items for the Admin's last model: a cha
 BRIEFING_CHARS = 8000  # about 2000 tokens
 EXCERPT_CHARS = 300  # of the post an inbox item is about
 NEW_POSTS = 20  # new posts listed for the scribe's briefing, or for the Admin when no scribe briefed it
-IDLE_KINDS = ("brief", "summary", "discuss", "reply")  # tasks of a swarm that otherwise only waits for its Admin
+IDLE_KINDS = (
+    "brief",
+    "summary",
+    "discuss",
+    "reply",
+    "check",
+)  # tasks of a swarm that otherwise only waits for its Admin
 AREA_AGENTS = 6  # agents that do work, from which the briefing suggests areas to a swarm without them
 AREA_TASKS = 10  # or tasks of work open or under way
 AREA_STRAYS = 3  # tasks of work open or under way in no subforum, while some are open, from which the briefing says so

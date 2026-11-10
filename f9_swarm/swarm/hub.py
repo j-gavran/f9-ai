@@ -403,6 +403,8 @@ class Hub:
         if data.get("pin"):
             self.board.update_post(post_id, pinned=1)
         self.crew.after_post(post_id)
+        if actor.rank in ("member", "staff", "lead") and not data.get("checked") and not data.get("fallback"):
+            self.crew.ask_check(self.board.get_post(post_id) or {"type": ""})
         for ref in sorted({ref for ref in refs if isinstance(ref, int)}):
             # Building on another agent's post is the best praise it gets, once per agent and post: of this subforum,
             # whose agents its reputation counts.
