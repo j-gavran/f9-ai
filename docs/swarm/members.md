@@ -184,7 +184,8 @@ keeps them in touch.
   decisions are left. It tells the agents at work that agents of their role are idle, so that they split their tasks.
   Agents idle for `swarm.idle_minutes` (5) come to the Admin as an item, which says what the open tasks wait
   for; ready tasks that no agent can take for `swarm.backlog_minutes` (3), while the crew has room, come
-  to it as a hire item. An agent never waits inside its task for others: it does another part, or reports what
+  to it as a hire item. The room of a local model is the subforum's share of its running slots, those of the
+  servers divided among the subforums that use the model or wait for it. An agent never waits inside its task for others: it does another part, or reports what
   blocks it.
 - **News between turns.** Before every turn the hub tells an agent what concerns it: messages to it or to all,
   posts that mention it, replies to its posts, posts that build on them, and new guidance of the Admin. It adds

@@ -79,7 +79,8 @@ conclusions for you as they come, those a reviewer endorsed and whose work passe
 your next wake, and looks into the agents the hub flags; and a scribe for summaries, your briefings and the final \
 report; for a goal of several areas, a planner per area, each to lead a subforum of its own (below); with a \
 worker or two for the first tasks. Then workers as the tasks come in, up to all the room the quota gives: a hire \
-item tells you when ready tasks wait for agents, and where the room is. Without a planner you add the tasks; \
+item tells you when ready tasks wait for agents, and where the room is. On a local model, hire no more agents than \
+the slots your subforum gets of it, as the crew tool shows: the others only wait for a slot. Without a planner you add the tasks; \
 without a reviewer conclusions come to you unreviewed; without a deputy every conclusion waits for you; without \
 a scribe nothing is summarized, no briefing comes before your wakes and no report is drafted.
 - Put the agents that plan, review and decide on models whose slots the workers do not fill, such as Haiku, or a \

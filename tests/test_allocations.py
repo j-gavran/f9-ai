@@ -194,3 +194,18 @@ def test_a_master_allocates_with_a_reason_and_everyone_reads_the_allocations(mas
     assert httpx.get(f"{master.url}/api/master", params={"token": master.mine}).json()["allocations"]["out"] == {
         "b": ["*"]
     }
+
+
+def test_the_pool_counts_the_subforums_that_share_a_model(pool):
+    assert pool.sharers("m", "x") == 1  # alone
+    run(pool, "x", ME, "t1")
+    run(pool, "y", "bob", "t2")
+    run(pool, "z", "bob", "t3", "small")  # another model
+    pool.start("w", ME, "wake", "f9_swarm.swarm.wake", [], {}, pool.board.path, "m", False, own=True)
+    assert pool.sharers("m", "x") == 2 and pool.sharers("m", "v") == 3  # not the Admin's wake, which is outside
+    assert PoolExecutor(pool, "x", ME, pool.board).sharers("m") == 2  # what its crew sees
+    pool.demand[("u", "m")] = (time.time(), "carol")  # u waits for it
+    assert pool.sharers("m", "x") == 3
+    pool.processes["y/t2"].code = 0
+    pool.demand[("u", "m")] = (time.time() - 3600, "carol")  # no longer
+    assert pool.sharers("m", "x") == 1

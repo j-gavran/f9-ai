@@ -510,6 +510,21 @@ class Pool:
                 self.demand[(forum, model)] = (now, owner)
             return room
 
+    def sharers(self, model: str, forum: str) -> int:
+        """Return how many subforums share `model` now: those that run a process on it, or waited for it lately, and
+        `forum` besides.
+        """
+        with self._lock:
+            now = time.time()
+            found = {forum}
+            for process in self.processes.values():
+                if process.model == model and process.code is None and not process.own:
+                    found.add(process.forum)
+            for (other, wanted), (when, _) in self.demand.items():
+                if wanted == model and now - when < DEMAND_SECONDS:
+                    found.add(other)
+            return len(found)
+
     def _held(self, who: str, model: str) -> int:
         """Return how many processes user or subforum `who` runs on `model`, or on every model for ALL, under the
         lock; none on an owner's own account, such as the Admin's wake.
@@ -757,6 +772,9 @@ class PoolExecutor(Executor):
 
     def taken_out(self) -> dict[str, list[str]]:
         return self.pool.allocations.out
+
+    def sharers(self, model: str) -> int:
+        return self.pool.sharers(model, self.forum)
 
     def embed(self, texts: list[str], query: bool = False) -> list[bytes] | None:
         return self.pool.embed(texts, query)

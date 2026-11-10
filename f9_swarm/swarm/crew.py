@@ -470,7 +470,12 @@ class Crew:
                 efforts = ", ".join(model.efforts)
             else:
                 gpus = sorted(self.free_gpus([model]))
-                where = f"local, {self.slots_up(model)} slot(s) running now" + (
+                up, sharers = self.slots_up(model), self.executor.sharers(model.name)
+                shared = (
+                    f", shared with {sharers - 1} other subforum(s): about {up // sharers} for this one"
+                    if sharers > 1 else ""
+                )  # fmt: skip
+                where = f"local, {up} slot(s) running now{shared}" + (
                     f"; it may start on the free GPU of {', '.join(gpus)}, which another model may take first"
                     if gpus else "")  # fmt: skip
                 efforts = "low, medium or high"
@@ -1435,7 +1440,8 @@ class Crew:
         gpus = self.free_gpus(list(local.values()))
         spare: dict[str, int] = {}
         for model in local.values():
-            need = sum(1 for actor in self.agents() if actor["model"] == model.name) - self.slots_up(model)
+            share = self.slots_up(model) // self.executor.sharers(model.name)  # the slots of other subforums are theirs
+            need = sum(1 for actor in self.agents() if actor["model"] == model.name) - share
             for host in [host for host, names in gpus.items() if model.name in names]:
                 if need <= 0:
                     break

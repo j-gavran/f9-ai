@@ -377,3 +377,19 @@ def test_planning_starts_over_only_after_the_agents_stayed_busy_for_a_while(staf
     staffed.board.set("busy_since", str(time.time() - staffed.settings.dispatch_minutes * 60 - 1))
     staffed.crew.keep_busy()
     assert staffed.board.get("idle_plans") == "0"
+
+
+def test_the_admin_hires_on_a_local_model_for_the_share_of_its_slots_its_subforum_gets(
+    config_file, tmp_path, monkeypatch
+):
+    hub = make_swarm(config_file, tmp_path, monkeypatch, ROLES, {"worker": ("m", 1)})
+    hub.crew.hosts_report = [
+        {"name": "a", "error": None, "servers": [{"name": "m", "healthy": True, "usable": True, "capacity": 6}]},
+    ]
+    assert hub.crew.room()[0] == "m 5 free slot(s)"  # its own: six slots, one agent
+    monkeypatch.setattr(hub.crew.executor, "sharers", lambda model: 3)  # two other subforums use m too
+    assert hub.crew.room()[0] == "m 1 free slot(s)"  # its share is two
+    assert "- m (local, 6 slot(s) running now, shared with 2 other subforum(s): about 2 for this one; family f)" in (
+        hub.crew.describe(roles=False)
+    )
+    hub.board.close()
