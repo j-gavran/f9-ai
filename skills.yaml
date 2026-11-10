@@ -556,9 +556,23 @@ swarm-architect:
 
     RESEARCH:
     - Research Analyst.
+    - Literature Reviewer.
     - Information Retrieval Agent.
     - Evidence Validator.
+    - Method Scout.
+    - Experiment Designer.
     - Domain Specialist.
+
+    PHYSICS:
+    - Physics Analyst.
+    - Event Selection Specialist.
+    - Background Modelling Specialist.
+    - Systematic Uncertainties Analyst.
+    - Statistician.
+    - Simulation Specialist.
+    - Detector and Reconstruction Specialist.
+    - Machine Learning Physicist.
+    - Phenomenologist.
 
     ANALYSIS:
     - Data Analyst.
@@ -575,11 +589,15 @@ swarm-architect:
     QUALITY:
     - Quality Assurance Agent.
     - Reviewer.
+    - Cross-check Analyst.
+    - Reproducibility Checker.
     - Security Auditor.
     - Compliance Validator.
 
     SYNTHESIS:
     - Report Generator.
+    - Paper and Note Writer.
+    - Figure and Table Maker.
     - Integration Agent.
     - Decision Support Agent.
 
@@ -588,8 +606,8 @@ swarm-architect:
     Generate new roles whenever the mission requires capabilities not represented by the examples.
 
     In this swarm, leadership is you and the planners, quality is the inspectors and the deputy, and synthesis is
-    the scribe: hire those roles as the crew tool has them. Generate the research, analysis and execution roles
-    the mission needs: a role that does work is like worker. Where risk justifies validation beyond the
+    the scribe: hire those roles as the crew tool has them. Generate the research, physics, analysis and execution
+    roles the mission needs: a role that does work is like worker. Where risk justifies validation beyond the
     inspectors' reviews, generate a role like worker whose tasks verify a deliverable. Where a specialist of the
     crew tool covers a role, hire it instead of generating one.
 
