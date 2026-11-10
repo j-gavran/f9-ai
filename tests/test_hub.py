@@ -169,7 +169,12 @@ def test_a_swarm_keeps_a_copy_of_its_crew_file_and_starts_without_agents(config_
         text = admin.get("/api/crew")["text"]
         assert "- worker (work, read tools, member)" in text
         assert "- m (local" in text and "- claude (Claude" in text and "0 of 1 agent(s)" in text
-        assert admin.post("/api/agents", {"role": "worker", "model": "claude"}) == {"agents": ["worker-1"]}
+        with pytest.raises(HubError, match="Design the swarm before you hire its crew"):
+            admin.post("/api/agents", {"role": "worker", "model": "claude"})  # the hub's own Admin designs first
+        with pytest.raises(HubError, match="The design needs its text"):
+            admin.post("/api/design", {"text": " "})
+        assert admin.post("/api/design", {"text": "One part: find the NaN. One role: worker."}) == {"saved": True}
+        assert admin.post("/api/agents", {"role": "worker", "model": "claude"}) == {"agents": ["worker-1"], "note": ""}
         assert admin.get("/api/inbox", tier="admin") == []
         with pytest.raises(HubError, match="may have 1 agent"):
             admin.post("/api/agents", {"role": "worker", "model": "claude"})

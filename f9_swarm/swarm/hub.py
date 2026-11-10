@@ -1090,6 +1090,28 @@ class Hub:
         self.board.resolve(item, note.strip())
         return True
 
+    def set_design(self, actor: Actor, text: str) -> None:
+        """Record the Admin's design of the swarm, which every briefing of the Admin shows: before it hires the crew,
+        and again whenever it changes it.
+        """
+        if actor.rank != "admin":
+            raise Forbidden("Only the Admin designs the swarm.")
+        if not text.strip():
+            raise BoardError("The design needs its text: the parts of the goal, the areas, and the roles.")
+        if len(text) > self.settings.admin_body_chars:
+            raise BoardError(f"The design has {len(text)} characters, the limit is {self.settings.admin_body_chars}.")
+        again = bool(self.board.get("design"))
+        self.board.set("design", text.strip())
+        self.board.log(
+            "design", actor.name, "swarm", "Changed the design of the swarm." if again else "Designed the swarm."
+        )
+
+    def undesigned(self) -> bool:
+        """Return whether the hub's own Admin must still design the swarm before it hires: it has neither a design
+        nor a crew. An Admin at the terminal keeps its design itself.
+        """
+        return self.desk.mode() == "headless" and not self.board.get("design") and not self.crew.agents()
+
     def set_notes(self, actor: Actor, text: str) -> None:
         """Replace the Admin's notes for its next wake."""
         if actor.rank != "admin":
@@ -1995,6 +2017,12 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
                     "The owner picked the crew agent by agent: the hub hires it and keeps it so. To change it, ask "
                     "the owner, who changes it on the website."
                 )
+            if hub.undesigned():
+                raise BoardError(
+                    "Design the swarm before you hire its crew. Record the design with design: the parts of the goal "
+                    "and the kinds of know-how each takes, the areas, and a role for each kind of know-how, with how "
+                    "many agents on which models. Then hire."
+                )
             skills = data.get("skills") or []
             if not isinstance(skills, list):
                 raise BoardError(f"skills must be a list of skill names, not {skills!r}.")
@@ -2004,7 +2032,7 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
                 str(data.get("name") or ""), str(data.get("like") or ""), str(data.get("prompt") or ""),
                 [str(skill) for skill in skills],
             )  # fmt: skip
-            return {"agents": names}
+            return {"agents": names, "note": hub.crew.one_role()}
         if len(parts) == 3 and parts[0] == "posts" and parts[2] == "vote":
             return hub.vote(actor, _int(parts[1], "post"), data.get("value"))
         if len(parts) == 3 and parts[0] == "posts" and parts[2] in ("reject", "lock"):
@@ -2033,6 +2061,9 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
             return {"closed": item, "was_open": hub.close_item(actor, item, str(data.get("note", "")))}
         if parts == ["notes"]:
             hub.set_notes(actor, str(data.get("text", "")))
+            return {"saved": True}
+        if parts == ["design"]:
+            hub.set_design(actor, str(data.get("text", "")))
             return {"saved": True}
         if parts == ["checks"]:
             command = data.get("command")

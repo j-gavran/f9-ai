@@ -164,7 +164,10 @@ The start sets the course, so the manual gives the first wake an order:
    what it needs from the others and how its result is checked, and makes an area for each part, or for parts
    that belong together, with one owner for each deliverable: as many areas as the goal has such parts, also
    for a goal of an hour or two. Their leads plan at once, side by side. Only a goal that one or two agents do
-   alone stays whole. With the swarm-architect skill, this design has eight phases, see above.
+   alone stays whole. With the swarm-architect skill, this design has eight phases, see above. The Admin
+   records the design with its `design` tool: the parts and the kinds of know-how each takes, the areas, and
+   the role for each kind of know-how. The hub's own Admin hires no crew before it, and every briefing shows
+   it, so that later wakes manage the swarm from it.
 4. **The whole crew**, at once and all of it: see below.
 5. **A wide start.** Everything that can start now starts now. The Admin first adds, in no area, the few
    tasks whose results several parts build on, such as an outline, each with a name. Then it opens the
@@ -252,6 +255,10 @@ side, so ready tasks queue up sooner, and every task goes in the subforum of its
 work in no subforum has no lead to roll it up. The Admin's briefing says so, in a line rather than an item that
 would wake it, when no subforum is open while 6 agents do work or 10 tasks of work are open or under way, and
 when 3 or more such tasks are in no subforum while some are open.
+
+The hub also says so, in the answer to a hire and in every briefing, when most of the agents that do work
+share one role, in a crew of six or more of them that the Admin hires within a quota: such a role is a generic
+worker under another name, to split by the kinds of know-how the work takes.
 
 An area keeps a lead as long as the crew has a planner for it. When its lead retires, the hub gives the area to
 a planner that leads no other open area, with the plans its lead had not started; when none is free, it asks the

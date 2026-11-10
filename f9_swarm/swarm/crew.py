@@ -66,6 +66,7 @@ OUTCOMES = {
     "check": ("confirm", "contest", "add", "none"),  # another agent's check of a new finding; none: its run ended
 }
 LONG_KINDS = ("report", "checkpoint")  # drafts that read the whole knowledge base: four times the budget
+ONE_ROLE = 6  # agents that do work, from which the hub says so when most of them share one role
 SHORT_KINDS = ("discuss", "reply", "check")  # a round, answers to messages, a check: a quarter of the budget
 MATERIAL_CHARS = 12000
 IDLE_BACKOFF = 4  # the wait for planning doubles this many times at most, while agents stay idle after it
@@ -811,6 +812,30 @@ class Crew:
             return []
         found = [name for name, specialist in self.config.specialists.items() if specialist.like == role]
         return found + [name for name, (like, _) in made.items() if like == role and name not in found]
+
+    def one_role(self) -> str:
+        """Return a line that says so when most of the agents that do work share one role, in a crew of `ONE_ROLE`
+        of them or more that the Admin hires within a quota: such a role is a generic worker, whatever its name.
+        Empty otherwise, and for a crew that its owner picked.
+        """
+        if self.picked():
+            return ""
+        counts: dict[str, int] = {}
+        for actor in self.agents():
+            base = self.base(str(actor["role"]))
+            if base is not None and "work" in base.kinds:
+                counts[str(actor["role"])] = counts.get(str(actor["role"]), 0) + 1
+        total = sum(counts.values())
+        if total < ONE_ROLE:
+            return ""
+        role, most = max(counts.items(), key=lambda item: item[1])
+        if 2 * most <= total:
+            return ""
+        return (
+            f"{most} of the {total} agents that do work share one role, {role}: a role that most of the crew shares "
+            "is a generic worker under another name. Unless the work is of one kind, split it: a role for each "
+            "kind of know-how the work takes, and retire the agents that the new roles replace."
+        )
 
     def staffed(self, role: str) -> bool:
         """Return whether the crew has an agent of `role`, at work or idle."""

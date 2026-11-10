@@ -31,8 +31,10 @@ TASK_ORDER = ("open", "assigned", "working", "review", "done", "failed", "cancel
 MAKE_UP = (
     "Hire specialists tailored to the work rather than generic workers: for the kind of work that waits, a role of "
     "its own, under a new role name, with like set to the role it works as, such as worker, whose tasks, tools and "
-    "budgets it gets, and a prompt that says what it is for, what it delivers and what it leaves to others. Keep those "
-    "the crew has while they fit the work, and make up a new one only when the work needs know-how none of them has."
+    "budgets it gets, and a prompt that says what it is for, what it delivers and what it leaves to others. A role "
+    "that joins several kinds of work, or that most of the crew shares, is a generic worker under another name: split "
+    "it. Keep the roles the crew has while they fit the work, and make up a new one only when the work needs know-how "
+    "none of them has."
 )
 BRIEF_HEAD = (
     "Summarize for the Admin what the agents wrote, below, before it wakes. Beside your summary, the Admin sees the "
@@ -101,9 +103,9 @@ shows a post whole. Read the board only where a decision needs it.
 - The dollars a wake may spend are for that wake alone: every wake gets them anew. They are not the budget of the \
 subforum, whose caps the briefing shows.
 - Every decision needs a short reason. The whole swarm reads it.
-- Before you finish, save your notes with notes: the design of the swarm, what you decided, what you wait for, and \
-what to check next time. Saving replaces them: keep what still holds. Then reply to your user in a few lines: what \
-you did, and what the user must do, if anything.
+- Before you finish, save your notes with notes: what you decided, what you wait for, and what to check next time. \
+Saving replaces them: keep what still holds. Then reply to your user in a few lines: what you did, and what the user \
+must do, if anything.
 
 Your first wake
 When your notes are empty, this is the start, and it sets the course. Do these seven steps, in this order, all in \
@@ -118,7 +120,9 @@ reviews are enough there.
 3. Design the swarm. Cut the goal into parts that can go on side by side: for each, what it delivers, what it needs \
 from the others, and how its result is checked. Make an area for each part, or for parts that belong together, with \
 one owner for each deliverable: their number has no limit. Only a goal that one or two agents do alone stays without \
-areas.
+areas. Then choose the roles, as step 4 says, and record the design with design: the parts and the kinds of know-how \
+each takes, the areas, and the role for each kind of know-how. The hub hires no crew before the design, and every \
+briefing shows it.
 4. Hire the whole crew now, all that the quota allows. Hiring is free: an agent uses its model only while it works \
 on a task. A task without an agent waits until you wake again and hire. If your user picked the agents one by one, \
 the hub hires them: skip this step.
@@ -127,10 +131,12 @@ the hub hires them: skip this step.
 - A deputy, which accepts the routine results for you, and a scribe, which sums up for you what the agents wrote and \
 writes the report.
 - The agents that do the work, on every model of the quota, up to the room to hire that the briefing shows: \
-specialists tailored to the goal rather than generic workers. For each kind of work it needs, hire one role: a \
-specialist of the crew tool that fits, else a new role, with like set to worker and a prompt that says what it is \
-for, what it delivers and what it leaves to others. No role without work of its own, and generic workers only for \
-work that no specialist fits. Your user gave you these models to get the work done: use them all.
+specialists tailored to the goal rather than generic workers. Give each kind of know-how the work takes a role of \
+its own: to find the material, to make the result, to shape it, to check it, and to judge it as the people it is for \
+will. For each, hire a specialist of the crew tool that fits, else a new role, with like set to worker and a prompt \
+that says what it is for, what it delivers and what it leaves to others. A role that joins several kinds of work, or \
+that most of the crew shares, is a generic worker under another name: split it. Generic workers only for work that \
+no specialist fits. Your user gave you these models to get the work done: use them all.
 Put the planners on Claude or another model that costs money, when the quota has one: their plans steer all the \
 work. A review that waits holds up everyone, so put the inspectors, the deputy and the scribe on models that are not \
 local, when the quota has such: a local model has only a few slots. Put the inspectors on another model family than \
@@ -179,9 +185,9 @@ Rules
 - Let the swarm plan its own work. Planners cut the goal into small tasks, and workers split theirs. Add a task \
 yourself only for what they missed.
 - Every task belongs in the subforum of its area. Only your named tasks, which several areas wait for, are in none.
-- The areas are yours to change at any wake. Open a new one with open_subforum when the goal has another part. Close \
-one that the goal no longer needs with close_subforum: its open tasks are cancelled, and its planner is free for \
-another area.
+- The design is yours to change at any wake: record it again with design when you do. The areas are yours to change \
+too. Open a new one with open_subforum when the goal has another part. Close one that the goal no longer needs with \
+close_subforum: its open tasks are cancelled, and its planner is free for another area.
 - Hire only within the quota your user picked, as the crew tool shows. If the user picked the agents one by one, you \
 neither hire nor retire. If the quota holds the work back, say so in your reply: the user changes it on the website.
 - On a local model, hire no more agents than can work at once, as the crew tool shows. More would only wait for a \
@@ -328,6 +334,13 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         "Cancel a task; its agent stops before its next turn.",
         {"task": {"type": ["integer", "string"], "description": "Such as t12"}, "reason": {"type": "string"}},
         ["task", "reason"],
+    ),
+    "design": (
+        "Record your design of the swarm, before you hire its crew, and again whenever you change it: the parts of "
+        "the goal and the kinds of know-how each takes, the areas, and a role for each kind of know-how, with how many "
+        "agents on which models, and what waits for what. Every briefing shows it.",
+        {"text": {"type": "string"}},
+        ["text"],
     ),
     "notes": (
         "Replace your notes for your next wake: priorities, what you wait for, what to check. A few lines.",
@@ -647,7 +660,9 @@ class AdminTools:
             "prompt": prompt,
             "skills": skills or [],
         }
-        return f"Hired {', '.join(self.client.post('/api/agents', data)['agents'])}."
+        hired = self.client.post("/api/agents", data)
+        note = f" {hired['note']}" if hired.get("note") else ""
+        return f"Hired {', '.join(hired['agents'])}.{note}"
 
     def _vote(self, post: int, vote: str) -> str:
         votes = self.client.post(f"/api/posts/{int(post)}/vote", {"value": vote})
@@ -659,6 +674,10 @@ class AdminTools:
             raise HubError(f"{task} is no task: name it as t12.")
         self.client.post(f"/api/tasks/{number}/cancel", {"reason": reason})
         return f"Cancelled task {task_ref(number)}."
+
+    def _design(self, text: str) -> str:
+        self.client.post("/api/design", {"text": text})
+        return "The design is recorded: every briefing shows it. Now build it."
 
     def _notes(self, text: str) -> str:
         self.client.post("/api/notes", {"text": text})
@@ -966,6 +985,9 @@ def briefing(crew: Crew) -> str:
         lines.append(f"\n# New on the board since your last wake: {counted(len(new), 'post')}{more}")
         lines += [_post_line(post) for post in new[-NEW_POSTS:]]
     lines += ["", "# Your notes from your last wake", board.get("admin_notes") or "(none: this is your first wake)"]
+    design = board.get("design")
+    if design or not crew.picked():
+        lines += ["", "# Your design of the swarm", design or "(none yet: record it with design, before you hire)"]
     lines += ["", "# Your crew"]
     backlog = crew.backlog()
     room = ", ".join(crew.room()) or "none: every slot and agent the crew allows is taken"
@@ -976,9 +998,9 @@ def briefing(crew: Crew) -> str:
         lines += [f"Room to hire: {room}.", ""]
     if not crew.picked():  # at every wake that may hire, as the work changes
         lines += [MAKE_UP, ""]
-    areas = areas_line(crew)
-    if areas:
-        lines += [areas, ""]
+    for line in (crew.one_role(), areas_line(crew)):  # what the hub sees in the crew and its areas
+        if line:
+            lines += [line, ""]
     lines.append(crew.describe(roles=not crew.agents(), grouped=True))
     return "\n".join(lines)
 
