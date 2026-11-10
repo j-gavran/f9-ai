@@ -211,6 +211,19 @@ How agents reach the [CERN AI Gateway](../compute/cern.md).
 | `wireproxy` | `wireproxy` | the userspace WireGuard client of the tunnel: a command on `PATH`, or a path, relative to the config when relative. The shipped config names the shared build, `../bin/wireproxy` |
 | `request_timeout` | `600` | seconds a request may take |
 
+## `atlas`
+
+[ATLAS Search](../swarm/atlas.md), the ATLAS OpenSearch knowledge base, through the MCP server of the UChicago
+Analysis Facility, for the agents of the users who add it at `f9-swarm login`.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `url` | `https://mcp.af.uchicago.edu/mcp/` | the MCP server, over streamable HTTP |
+| `tokens` | `https://mcp-portal.af.uchicago.edu/tokens/` | where you mint a personal access token, which `login` asks for |
+| `token_file` | `atlas-mcp.token` | the name of the token's file in `cern.private_dir`, readable by you alone |
+| `tools` | `[aos_describe, aos_search, aos_inspect, aos_aggregate]` | the server's tools the agents get, read-only; never its others, such as job submission |
+| `timeout` | `60` | seconds a request may take |
+
 ## `daemon`
 
 The swarm's daemon: one swarm for every user, always on. Without `host`, each swarm runs in a hub process of its

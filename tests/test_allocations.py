@@ -20,7 +20,7 @@ from f9_swarm.swarm.allocations import SETTING, Allocations, taken_out
 from f9_swarm.swarm.board import Board
 from f9_swarm.swarm.hub import route
 from f9_swarm.swarm.link import DaemonLink
-from f9_swarm.swarm.pool import Pool, PoolExecutor
+from f9_swarm.swarm.pool import ATLAS, Pool, PoolExecutor
 from f9_swarm.swarm.powers import Actor
 
 
@@ -209,3 +209,18 @@ def test_the_pool_counts_the_subforums_that_share_a_model(pool):
     pool.processes["y/t2"].code = 0
     pool.demand[("u", "m")] = (time.time() - 3600, "carol")  # no longer
     assert pool.sharers("m", "x") == 1
+
+
+def test_the_agents_of_an_owner_who_added_atlas_search_run_first_where_it_was_added_too(pool):
+    pool.board.set_pledge("bob", {"claude": 8}, 0.0)
+    pool.board.set_pledge("dave", {"claude": 1}, 0.0)
+    pool.hello("bob", "pc2", {}, None)  # the most room, and no token
+    pool.hello("dave", "pc3", {ATLAS: None}, None)
+    pool.hello("carol", "pc4", {ATLAS: None}, None)  # she pledges nothing: her agents run elsewhere
+    assert pool.atlas_user("carol") and pool.atlas_user("dave") and not pool.atlas_user("bob")
+    assert not pool.atlas_user(ME)  # no runner of its says so, as one of before the token
+    pool.hello("frank", "pc5", {ATLAS: "no token of ATLAS Search"}, None)
+    assert not pool.atlas_user("frank")  # its runner says why not
+    assert PoolExecutor(pool, "w", "carol", pool.board).atlas() is True
+    assert pool.start("w", "carol", "t1", "f9_swarm.swarm.member", [], {}, pool.board.path, "claude", False) == "dave"
+    assert pool.start("v", "erin", "t2", "f9_swarm.swarm.member", [], {}, pool.board.path, "claude", False) == "bob"

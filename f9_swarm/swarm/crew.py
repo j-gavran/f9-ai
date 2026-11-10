@@ -180,6 +180,13 @@ class Crew:
         except ValueError as e:
             raise BoardError(str(e)) from e
 
+    def owner_atlas(self) -> bool:
+        """Return whether the owner of the swarm added ATLAS Search: as its runner says, or on a swarm of your own,
+        whose hub runs as its owner, by the token.
+        """
+        found = self.executor.atlas()
+        return self.config.atlas.token(self.config.cern.private()) is not None if found is None else found
+
     def skill_tools(self, name: str) -> list[str]:
         """Return the board tools that the skills of agent `name` give it, such as those of the knowledge base."""
         actor = self.board.actor(name)
@@ -2757,6 +2764,12 @@ class Crew:
                     "The open subforums, one per area of the goal: put each task in the one of its area with "
                     "subforum, so that its lead rolls its conclusion up with the others of the area.\n"
                     + "\n".join(forums)
+                )
+            if self.owner_atlas():
+                sections.append(
+                    "The agents of this subforum may read ATLAS Search, ATLAS's internal notes, meetings, papers, code "
+                    "and tickets, with the aos_ tools, on the runners of users who added it: say so in a task where "
+                    "ATLAS's own documents would help."
                 )
             loose = self.loose_findings(task["subforum"] if task["kind"] == "lead" else None)
             if loose:

@@ -356,6 +356,7 @@ class Hub:
             "integration": board.get("integration") or "",
             "check": command_of(board, self.config),
             "read_dirs": json.loads(board.get("read_dirs") or "[]"),
+            "atlas": self.crew.owner_atlas(),  # whether its agents may read ATLAS Search, on a runner of a user who adds it
         }
 
     # Writes, each checked against the caller's powers.

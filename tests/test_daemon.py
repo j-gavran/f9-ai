@@ -15,6 +15,7 @@ import httpx
 import pytest
 from test_crew import ROLES, FakeProcess
 
+from f9_swarm.atlas.search import AtlasConfig
 from f9_swarm.cern.gateway import CernModel
 from f9_swarm.cli import daemon as cli_daemon
 from f9_swarm.cli import main as cli
@@ -544,11 +545,13 @@ def test_a_runner_gives_the_pledge_its_user_sets_and_a_change_counts_at_once(swa
     assert supply["m"]["agents"] == 2  # one slot on each of its two pcs
 
 
-def test_login_asks_what_you_pledge_and_starts_your_runner(swarm, capsys, monkeypatch):
+def test_login_asks_what_you_pledge_and_starts_your_runner(swarm, capsys, monkeypatch, tmp_path):
     daemon, config, _ = swarm
+    config.cern.private_dir = str(tmp_path / "private")  # no token of ATLAS Search there
+    (tmp_path / "private").mkdir()
     started = []
     monkeypatch.setattr(cli_daemon, "start_runner", lambda config, config_file: started.append(1) or True)
-    answers = iter([""])
+    answers = iter(["", ""])  # nothing pledged, and no ATLAS Search
     asked = []
 
     def ask(question):
@@ -556,24 +559,29 @@ def test_login_asks_what_you_pledge_and_starts_your_runner(swarm, capsys, monkey
         return next(answers)
 
     assert cli_daemon.login(config, daemon.config_file, ask) == 0  # nothing is pledged unless you say so
-    assert asked == ["Pledge your Claude account to the swarm? Its agents then work on every user's subforums. [y/N] "]
+    assert asked[0] == "Pledge your Claude account to the swarm? Its agents then work on every user's subforums. [y/N] "
+    assert asked[1].startswith("Add ATLAS Search, the ATLAS OpenSearch knowledge base, for ATLAS members alone?")
+    asked.pop()
     assert daemon.board.pledge_of(ME)["models"] == {} and started
     out = capsys.readouterr().out
     assert "You pledge nothing but the GPU pcs" in out and "Your runner started" in out
-    answers = iter(["y", "maybe", "y", "30", "3", "5", "7"])  # a Claude pledge is at least five agents in all
+    assert "ATLAS Search is not added; `f9-swarm login` asks again." in out
+    answers = iter(["y", "maybe", "y", "30", "3", "5", "7", ""])  # a Claude pledge is at least five agents in all
     assert cli_daemon.login(config, daemon.config_file, ask) == 0
+    asked.pop()  # ATLAS Search, asked last
     assert asked.count("  claude, agents at once [0]: ") == 5 and asked[-1].endswith("0 for no cap [0]: ")
     assert daemon.board.pledge_of(ME)["models"] == {"claude": 5} and daemon.board.pledge_of(ME)["daily_usd"] == 7.0
     out = capsys.readouterr().out
     assert out.count("Give a number from 0 to 20.") == 3 and "Answer y or n." not in out
     assert "at least 5 agents at once in all, not 3: give more." in out
     assert "You pledge claude x5, at most $7 a day." in out
-    answers = iter(["perhaps", "", "", ""])  # again: what you pledged is the default
+    answers = iter(["perhaps", "", "", "", ""])  # again: what you pledged is the default
     assert cli_daemon.login(config, daemon.config_file, ask) == 0
+    asked.pop()
     assert asked[-4:] == [asked[0].replace("[y/N]", "[Y/n]")] * 2 + ["  claude, agents at once [5]: ", asked[-1]]
     assert asked[-1].endswith("[7]: ") and daemon.board.pledge_of(ME)["models"] == {"claude": 5}
     assert "Answer y or n." in capsys.readouterr().out
-    answers = iter(["n"])  # and no means none
+    answers = iter(["n", ""])  # and no means none
     assert cli_daemon.login(config, daemon.config_file, ask) == 0
     assert daemon.board.pledge_of(ME)["models"] == {}
     assert "You pledge nothing but the GPU pcs" in capsys.readouterr().out
@@ -656,7 +664,8 @@ def test_a_runner_gives_its_cern_models_only_while_the_gateway_answers(tmp_path,
             name=name, family="glm", id=name, context=8192, max_tokens=4096, efforts=[], effort=None, request={}
         )
 
-    config = SimpleNamespace(models={"a": model("a"), "b": model("b")}, cern=object(), claude=None)
+    cern = SimpleNamespace(private=lambda: tmp_path)  # no token of ATLAS Search
+    config = SimpleNamespace(models={"a": model("a"), "b": model("b")}, cern=cern, claude=None, atlas=AtlasConfig())
     monkeypatch.setattr(runner_module, "ready", lambda settings, found: None)  # a key and a running tunnel
     asked = []
     monkeypatch.setattr(runner_module.vpn, "reachable", lambda settings, timeout: asked.append(timeout) or False)

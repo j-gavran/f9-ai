@@ -341,6 +341,18 @@ cern:
   wireproxy: ../bin/wireproxy   # the userspace WireGuard client of the tunnel, github.com/windtf/wireproxy
   request_timeout: 600       # seconds a request may take
 
+# ATLAS Search, the ATLAS OpenSearch knowledge base of ATLAS's documents, papers, meetings, code and tickets, for ATLAS
+# members alone, through the MCP server of the UChicago Analysis Facility. `f9-swarm login` asks whether to add it,
+# with a personal access token you mint at `tokens`, kept in cern.private_dir. The agents of a subforum whose owner
+# added it get its read-only `tools` when they run on the runner of a user who added it too, with that user's token.
+# What they read goes into their posts and transcripts, which every user of the swarm reads. See docs/swarm/atlas.md.
+atlas:
+  url: https://mcp.af.uchicago.edu/mcp/
+  tokens: https://mcp-portal.af.uchicago.edu/tokens/
+  token_file: atlas-mcp.token
+  tools: [aos_describe, aos_search, aos_inspect, aos_aggregate]   # never the server's others, such as job submission
+  timeout: 60                # seconds a request may take
+
 # The swarm's daemon: one swarm for every user, always on, on the machine of `host`. Each goal a user brings is a subforum of its one
 # board, with its own Admin, budget and inbox, and the runners of the users run the work. It listens on 127.0.0.1 of
 # its machine: users and runners reach it through ssh tunnels of their own.

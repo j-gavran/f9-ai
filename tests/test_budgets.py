@@ -168,7 +168,9 @@ def test_a_claude_session_stopped_at_its_dollars_is_metered_and_goes_on(crew, mo
     crew.crew.schedule()
     caps = []
 
-    def session(config, model, effort, directory, client, task, run, store, beat, prompt, branch=None, scratch=None):
+    def session(
+        config, model, effort, directory, client, task, run, store, beat, prompt, branch=None, scratch=None, atlas=None
+    ):
         caps.append(config.claude.run_usd)
         run.cost_usd = 1.0  # what Claude Code counted, in its result
         raise RuntimeError("Claude Code ended with error_max_budget_usd: the budget is spent")

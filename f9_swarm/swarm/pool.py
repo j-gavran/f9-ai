@@ -31,6 +31,7 @@ DEMAND_SECONDS = 30.0  # a subforum refused a model this recently waits for it
 SPEND_SECONDS = 30.0  # how long the dollars a pledge paid today are reused
 GONE = -1  # the exit code of a process whose runner left
 LOCAL = "local"  # the readiness of the GPU pcs, for a runner: Kerberos to reach them
+ATLAS = "atlas-search"  # the readiness of ATLAS Search, for a runner: its user's token
 UNLIMITED = 1_000_000
 MAX_PLEDGE = 20  # agents at once a user may pledge on one model
 MIN_CLAUDE = 5  # agents at once in all, on the Claude models, of a pledge of a Claude account
@@ -510,6 +511,15 @@ class Pool:
                 self.demand[(forum, model)] = (now, owner)
             return room
 
+    def atlas_user(self, user: str) -> bool:
+        """Return whether `user` added ATLAS Search: their runner has their token."""
+        with self._lock:
+            return self._atlas_user(user)
+
+    def _atlas_user(self, user: str) -> bool:
+        """Return whether `user` added ATLAS Search, under the lock."""
+        return any(runner.user == user and has_atlas(runner) for runner in self.runners.values())
+
     def sharers(self, model: str, forum: str) -> int:
         """Return how many subforums share `model` now: those that run a process on it, or waited for it lately, and
         `forum` besides.
@@ -562,6 +572,7 @@ class Pool:
             if known is not None and known.code is None:
                 raise RuntimeError(f"Process {name} runs already.")
             found = self.models.get(model)
+            wants = self._atlas_user(owner)
             candidates = []
             for runner in self.runners.values():
                 if ((owner_only or own) and runner.user != owner) or runner.draining:
@@ -571,10 +582,12 @@ class Pool:
                 else:
                     room = self._takes(runner, model) if found is not None else (1 if runner.user == owner else 0)
                 if room > 0:
-                    candidates.append((runner.user != owner, -room, runner.started, runner))
+                    # The agents of an owner who added ATLAS Search read it on the runners of users who did too.
+                    lacks = not own and wants and not has_atlas(runner)
+                    candidates.append((runner.user != owner, lacks, -room, runner.started, runner))
             if not candidates:
                 raise RuntimeError(f"No runner can take a process on {model or 'its model'} for {forum} now.")
-            runner = min(candidates, key=lambda item: item[:3])[3]
+            runner = min(candidates, key=lambda item: item[:4])[4]
             self.processes[name] = Process(forum, key, model, runner.token, runner.user, own=own, owner=owner)
             runner.jobs.append({
                 "kind": "start", "key": name, "forum": forum, "owner": owner, "module": module, "args": args,
@@ -707,6 +720,11 @@ class Pool:
         return result
 
 
+def has_atlas(runner: Runner) -> bool:
+    """Return whether `runner` has its user's token of ATLAS Search."""
+    return ATLAS in runner.ready and runner.ready[ATLAS] is None
+
+
 class PoolExecutor(Executor):
     """Run the work of subforum `forum`, of `owner`, on the runners of the pool: anywhere, or on the owner's runner
     alone for what needs the owner's account, such as the Admin's wake, or for every process when the subforum's
@@ -775,6 +793,9 @@ class PoolExecutor(Executor):
 
     def sharers(self, model: str) -> int:
         return self.pool.sharers(model, self.forum)
+
+    def atlas(self) -> bool | None:
+        return self.pool.atlas_user(self.owner)
 
     def embed(self, texts: list[str], query: bool = False) -> list[bytes] | None:
         return self.pool.embed(texts, query)
