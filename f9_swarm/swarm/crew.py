@@ -2323,6 +2323,13 @@ class Crew:
                 },
             )
             status = {"done": "review", "failed": "failed", "blocked": "open"}[outcome]
+            if outcome == "done":  # its review covers the findings it posted on the way: their checks that wait end
+                for check in self.in_flight("check"):
+                    finding = self.board.get_post(int(check["post"])) if check["post"] else None
+                    if check["status"] == "open" and finding is not None and finding["task"] == task["id"]:
+                        self.cancel(
+                            check["id"], "hub", f"Task #{check['id']} is over: the review of #{post_id} checks it."
+                        )
             if lacking:
                 tools = sorted({*task["tools"], *lacking})
                 self.board.update_task(task["id"], tools=tools)

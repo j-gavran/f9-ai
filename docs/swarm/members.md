@@ -168,8 +168,8 @@ keeps them in touch.
   agent of the role that works, after the work in hand, to check it against the files and the board before it
   reads the answers of others, and to answer in its thread: confirmed, contested or adds, with its evidence. A
   contest tags the finding's author, which then answers it. A check has the budget and turns of a round, and
-  only reads; at most one waits or runs per agent that does work, and one whose finding got an answer from
-  another agent meanwhile ends.
+  only reads; at most one waits or runs per agent that does work. One that waits ends when its finding got an
+  answer from another agent meanwhile, or when the finding's task concluded, whose review checks the result.
 
 - **Nobody idles.** When agents that do work have nothing to take for a minute, a grace for the Admin's hires,
   subforums and tasks, the hub has tasks planned for them, naming each, and again `swarm.dispatch_minutes` (2)

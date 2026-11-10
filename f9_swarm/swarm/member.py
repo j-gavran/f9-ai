@@ -71,7 +71,7 @@ Rules
 you found. Write it for a reader who knows nothing of your task: the title says the result itself in plain words, \
 without #ids; the body gives the evidence, such as the file and line or the command and what it showed, and why it \
 matters. Name what it builds on in words, with its #id after it; a task is task #id. No notes of what you are about \
-to do. Two examples:
+to do, and not the result of your task, which is your report. Two examples:
    Title: The loader drops the last batch when the data is not a multiple of 32
    Body: data/loader.py line 88 uses len(dataset) // batch_size, so the last 17 samples never train. The \
 validation loss (#12) uses the same loader, so it misses them too.

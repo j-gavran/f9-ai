@@ -46,6 +46,22 @@ def test_a_new_finding_of_the_work_gets_one_check_by_another_agent(team):
     assert len(started) == 2 and all(found["assignee"] != agent.name for found in started)
 
 
+def test_a_check_that_waits_ends_when_the_findings_task_concludes(team):
+    task, agent = at_work(team, "Find where the loss becomes NaN")
+    busy = next(name for name in ("worker-1", "worker-2", "worker-3") if name != agent.name)
+    team.add_task(ADMIN, {"title": f"Busy {busy}", "role": "worker", "to": busy})
+    team.crew.schedule()  # one worker is left free
+    first = team.post(agent, {"type": "finding", "title": "The focal term takes log(0)", "task": task})
+    team.crew.schedule()  # the free worker checks it
+    second = team.post(agent, {"type": "finding", "title": "The scale overflows in float16", "task": task})
+    working = {found["post"]: found for found in checks(team)}
+    assert (working[first]["status"], working[second]["status"]) == ("working", "open")
+    done = {"task": task, "outcome": "done", "title": "Clamping p fixes the NaN", "body": "Line 12."}
+    team.crew.report(agent, done, team.post)
+    after = {found["post"]: found["status"] for found in checks(team)}
+    assert after == {first: "working", second: "cancelled"}  # the review checks what waited; one under way goes on
+
+
 def test_a_check_answers_in_the_findings_thread_and_a_contest_asks_its_author(team):
     task, agent = at_work(team, "Find where the loss becomes NaN")
     finding = team.post(agent, {"type": "finding", "title": "The focal term takes log(0)", "task": task})
