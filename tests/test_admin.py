@@ -545,5 +545,10 @@ def test_the_guide_sends_every_admin_to_the_one_manual(capsys):
     out = capsys.readouterr().out
     assert out.startswith(admin_module.MANUAL) and "\nAt the terminal\n" in out
     assert "add_task: `f9-swarm task`" in out and "open_subforum: `f9-swarm subforum`" in out
-    told = wake_module.instructions()
-    assert told.startswith(admin_module.MANUAL) and "Follow your manual above" in told and guide in told
+    config = load_config(Path(__file__).resolve().parents[1] / "config.yaml")  # its skills give the Admin one
+    told = wake_module.instructions(config)
+    assert told.startswith(admin_module.manual_of(config)) and "Follow your manual above" in told and guide in told
+    architect = config.skills["swarm-architect"]
+    assert architect.agents == ["admin"] and f"swarm-architect: {architect.description}\n\n" in told
+    assert architect.instructions in out  # the manual at the terminal has the Admin's skills too
+    assert "design the swarm with them before you hire its crew" in told

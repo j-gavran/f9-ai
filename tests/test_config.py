@@ -263,7 +263,7 @@ def test_other_swarm_files_replace_those_of_the_config_and_a_bad_one_names_itsel
         ),
         (
             {"roles": {"worker": {}}, "skills": {"k": {"description": "x", "instructions": "y", "agents": ["boss"]}}},
-            "k.agents names boss, which is neither a role of the config nor a specialist",
+            "k.agents names boss, which is neither a role of the config, nor a specialist, nor admin",
         ),
         (
             {"roles": {"worker": {}}, "skills": {"k": {"description": "x", "instructions": ""}}},

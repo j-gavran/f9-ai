@@ -53,6 +53,22 @@ WAKE = "wake"  # the key of the Admin's wake among the processes of the executor
 SHARED = 0o640  # the files of a wake: the daemon writes its order, the runner of the swarm's owner its result
 
 
+def manual_of(config: Config) -> str:
+    """Return the Admin's manual, and after it the skills of the swarm that name the Admin, such as swarm-architect."""
+    skills = [skill for skill in config.skills.values() if "admin" in skill.agents]
+    if not skills:
+        return MANUAL
+    parts = [
+        MANUAL,
+        "Your skills: know-how for your work. At your first wake, design the swarm with them before you hire its "
+        "crew, and use them at every later wake where they fit. Where a skill and your manual differ, follow your "
+        "manual.",
+    ]
+    for skill in skills:
+        parts.append(f"{skill.name}: {skill.description}\n\n{skill.instructions}")
+    return "\n\n".join(parts)
+
+
 def order_file(directory: Path, stamp: str) -> Path:
     """Return the file of what wake `stamp` of the swarm in `directory` does, which the hub writes."""
     return directory / "logs" / f"wake-{stamp}.json"

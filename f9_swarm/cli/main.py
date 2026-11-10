@@ -367,7 +367,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.command == "start":
                 return commands.start(args, config, path.resolve())
             if args.command == "manual":
-                return commands.manual()
+                return commands.manual(config)
             if args.command == "report" and args.swarm is None and not commands.has_current(config):
                 return commands.last_report(config)
             if args.command == "board" and (

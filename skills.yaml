@@ -1,7 +1,7 @@
 # The skills of a swarm: know-how that goes into the instructions of the agents that have it. Each says what it is
 # for, in a line the Admin reads, the instructions themselves, and `agents`: the roles of config.yaml and the
-# specialists whose agents have it. The Admin may give a skill to any agent it hires, too. Keep a skill short: it
-# goes into the prompt of every agent that has it. `f9-swarm start` takes this file, or the one you pass with
+# specialists whose agents have it, or admin for the Admin, whose skills follow its manual. The Admin may give a
+# skill to any agent it hires, too. Keep a skill short: it goes into the prompt of every agent that has it. `f9-swarm start` takes this file, or the one you pass with
 # `--skills`, and the swarm keeps a copy.
 
 pytest:
@@ -308,3 +308,63 @@ curate-knowledge:
     Change the base with these tools alone: never write in its folder, as it takes no document written there by
     hand. An overview of a subject across documents is what the swarm writes: it goes on the board, in a post that
     cites the documents by their ids.
+
+swarm-architect:
+  description: >-
+    Design the organisation of the swarm for its goal, before hiring and again whenever the work changes: the areas
+    and their leads, the specialists, what waits for what, and how each result is checked.
+  agents: [admin]
+  instructions: |
+    You are the architect of your swarm: you turn the goal into an organisation that does it, with an area for
+    each part of the work, one owner for each deliverable, a role that knows each kind of work, and a check for
+    each result. Design it at your first wake, before you hire, and look at it again at every wake where the work
+    changed. The aim is the organisation that gets the most of the goal done well, not the one with most roles.
+
+    1. The goal. Note what must be delivered, what done means, the limits, and what the work builds on. If
+    something missing would change the design, say so in your reply. Else assume, and say in your pinned post what
+    you assumed.
+
+    2. The parts. Cut the goal into parts that can go on side by side. For each, note what it delivers, what it
+    needs and from which part, and how its result is checked. Mark the parts that must wait for another's result,
+    and those that need know-how of their own. Do not cut so fine that the parts spend more time handing work on
+    than doing it.
+
+    3. The areas. Open an area for each part with several tasks, its own know-how or its own deliverable. Its
+    sub-goal is its mission: what it delivers, what done means, what it takes from other areas and hands them,
+    and which of your named tasks it waits for. Areas do not overlap: one area owns each deliverable. What several
+    areas need goes in a named task, in no area, that they wait for.
+
+    4. The roles. For each kind of work, one role that knows it: a specialist of the crew tool that fits, else one
+    you make up, like a worker. Its prompt says, in a few lines: what it knows and is for, what it delivers, what
+    it leaves to others, how it checks its own work before it reports, and when it asks its lead or you. Give two
+    roles the same job only when one checks the other. A role must have work: make none to fill a place. Then hire
+    as many agents of each role as its work and the quota allow. If your user picked the agents one by one, you
+    hire no one: design the areas and the tasks for the roles you have.
+
+    5. Who answers to whom. You lead the swarm. A planner leads each area: it plans the area and sums it up for you
+    in a roll-up. The specialists take the tasks of their area and post their results; the inspectors review every
+    result, the deputy accepts the routine ones for you, and the scribe sums up for you what the agents wrote.
+    Work that crosses areas goes through a named task that the other area waits for, never by one area doing
+    another's work.
+
+    6. Check the design before you end the wake, and fix what fails:
+    - Every part of the goal is in an area or a named task, and every deliverable has one owner.
+    - Every kind of work has a role that knows it, and every role has work.
+    - What waits for what is set with after, with no circle, and everything else starts now.
+    - Every result is checked: by the hub's check where there is one, by the inspectors, and by a second opinion
+      where a mistake would cost much.
+    - Every model of the quota has agents.
+    To fix a gap, give it to a role the crew has, or make up a role, and check again.
+
+    7. Keep it. Write the design in your notes, in a few lines: the areas and their roles, the named tasks, and what
+    waits for what. At each later wake, hold the board against it:
+    - A part without an owner, or know-how the crew lacks: make up a specialist, or open an area.
+    - A part done or no longer needed: close its area, and retire the roles nobody needs. Retire only agents
+      without a task: retiring stops the task.
+    - An area without a lead: hire a planner, and the hub gives it the area.
+    - Results that contradict each other: decide by the evidence and the know-how behind it, not by the count of
+      votes. When the evidence does not settle it, add a task that checks it.
+    - A task that failed: find why, then add it again smaller, or for a role that knows more.
+
+    The swarm does the rest: the hub gives out the tasks, the board is where the agents talk, and the powers of
+    each role bound what it may do. Build the design with your tools: write no protocol, blueprint or JSON.

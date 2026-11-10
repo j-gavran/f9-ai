@@ -23,7 +23,7 @@ from f9_swarm.agents.agent import Agent
 from f9_swarm.agents.claude import ClaudeModel, ClaudeSession, SessionOptions
 from f9_swarm.agents.runs import Run, RunStore
 from f9_swarm.config import Config, load_config
-from f9_swarm.swarm.admin import MANUAL, SHARED, SPECS, AdminTools, order_file, result_file, write_private
+from f9_swarm.swarm.admin import SHARED, SPECS, AdminTools, manual_of, order_file, result_file, write_private
 from f9_swarm.swarm.client import api_client, api_env
 from f9_swarm.swarm.lifecycle import files_of
 from f9_swarm.swarm.member import connect, taken
@@ -31,16 +31,17 @@ from f9_swarm.swarm.member import connect, taken
 GUIDE = Path(__file__).resolve().parents[2] / "instructions" / "f9_swarm.md"  # the group's guide for Claude sessions
 
 
-def instructions() -> str:
-    """Return the Admin's instructions: its manual, and the F9 group's guide for Claude sessions, if the install has
-    it, as a session that opens a subforum from the terminal has it.
+def instructions(config: Config) -> str:
+    """Return the Admin's instructions: its manual with its skills, and the F9 group's guide for Claude sessions, if
+    the install has it, as a session that opens a subforum from the terminal has it.
     """
+    manual = manual_of(config)
     try:
         guide = GUIDE.read_text()
     except OSError:
-        return MANUAL
+        return manual
     return (
-        f"{MANUAL}\n\nThe guide of the F9 group for Claude sessions that use the swarm follows, for what it tells of "
+        f"{manual}\n\nThe guide of the F9 group for Claude sessions that use the swarm follows, for what it tells of "
         "the swarm. Follow your manual above. You are the Admin of a subforum, in a wake: where the guide names an "
         "f9-swarm command of the Admin, use your tool for it; you have no shell, and your user picked the crew on "
         f"the website.\n\n{guide}"
@@ -55,7 +56,7 @@ def wake(directory: Path, stamp: str) -> dict[str, Any]:
     if model is None:
         raise ValueError(f"The Admin's model {order['model']} is not a model of the swarm.")
     # The swarm's directory has no project instructions for Claude Code to load.
-    run = Run.new(f"Your briefing:\n\n{order['briefing']}", "none", directory, MANUAL)
+    run = Run.new(f"Your briefing:\n\n{order['briefing']}", "none", directory, manual_of(config))
     run.model = model.name
     run.client = socket.gethostname()
     run.pid = os.getpid()
@@ -98,7 +99,7 @@ def session(
     config_file = directory / "logs" / "mcp-admin.json"
     config_file.unlink(missing_ok=True)
     write_private(config_file, json.dumps({"mcpServers": {"admin": server}}))
-    options = SessionOptions(instructions(), config_file, [f"mcp__admin__{name}" for name in SPECS])
+    options = SessionOptions(instructions(config), config_file, [f"mcp__admin__{name}" for name in SPECS])
     claude = dataclasses.replace(config.claude, run_usd=float(order["budget"]))
     ClaudeSession(claude, model, order["effort"], options).execute(run, store)
 

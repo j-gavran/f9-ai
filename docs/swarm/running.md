@@ -139,6 +139,13 @@ rules. For an Admin at the terminal it ends with the command that stands for eac
 guide for Claude sessions, `instructions/f9_swarm.md`, which a headless Admin reads too, sends to the manual
 and repeats none of it.
 
+After the manual come the Admin's skills: those of the [skills file](../start/config.md#the-skills-file) that name
+`admin`. The shipped one is **swarm-architect**: at its first wake the Admin designs the swarm with it before it
+hires the crew, and holds the board against that design at every later wake. It cuts the goal into parts that go
+side by side, an area for each with one owner per deliverable, a role that knows each kind of work, mostly
+specialists it makes up with a prompt of what each knows, delivers and leaves to others, what waits for what, and a
+check for each result; then it checks the design, keeps it in its notes, and changes it as the work changes.
+
 ### The first wake
 
 The start sets the course, so the manual gives the first wake an order:
@@ -240,6 +247,10 @@ side, so ready tasks queue up sooner, and every task goes in the subforum of its
 work in no subforum has no lead to roll it up. The Admin's briefing says so, in a line rather than an item that
 would wake it, when no subforum is open while 6 agents do work or 10 tasks of work are open or under way, and
 when 3 or more such tasks are in no subforum while some are open.
+
+An area keeps a lead as long as the crew has a planner for it. When its lead retires, the hub gives the area to
+a planner that leads no other open area, with the plans its lead had not started; when none is free, it asks the
+Admin, once, to hire one, and the next planner hired leads it.
 
 ## Disputes, phases and long runs
 

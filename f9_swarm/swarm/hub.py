@@ -1283,14 +1283,7 @@ class Hub:
             raise BoardError(f"A subforum needs a new name of letters, digits, - and _, not {name!r}.")
         if not goal.strip():
             raise BoardError("A subforum needs its sub-goal.")
-        busy = {forum["lead"] for forum in forums.values() if forum["state"] != "closed"}
-        free = []
-        for agent in self.board.actors():
-            spec = self.reputation.spec(agent["name"])
-            if spec is None or "lead" not in spec.kinds or agent["name"] in busy:
-                continue
-            if agent["status"] == "active":
-                free.append(agent)
+        free = self.crew.free_leads(forums)
         if not free:
             raise BoardError("No planner of the crew is free to lead a subforum: hire one, or wait.")
         lead = free[0]
@@ -1311,7 +1304,8 @@ class Hub:
         self.board.log("subforum", actor.name, lead["name"], f"Leads subforum {name}: {goal.strip()}"[:300], post=post)
         detail = (
             f"Your sub-goal: {goal.strip()}\nBreak it into tasks for your team with create_task: small, each with one "
-            "goal and a check that says when it is done, for the role worker. They start at once, side by side: let "
+            "goal and a check that says when it is done, for the role that fits it: a specialist of the crew for "
+            "work in its field, else worker. They start at once, side by side: let "
             "a task wait with after only for the result it needs. Each conclusion of your team is decided as it "
             "comes; when your team's work is over, you sum it up in a roll-up for the Admin."
         )
