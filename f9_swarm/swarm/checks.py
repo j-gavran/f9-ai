@@ -93,6 +93,8 @@ def work_of(board: Board, post: dict[str, Any]) -> list[dict[str, Any]]:
             cited = board.get_post(ref)
             if cited is None or cited["type"] != "conclusion" or cited["subforum"] != post["subforum"]:
                 continue
+            if cited["verdict"] in ("rejected", "revised"):
+                continue  # decided on its own, or replaced by its fix
             source = board.get_task(cited["task"]) if cited["task"] is not None else None
             if source is not None and source["kind"] in ("work", "revise"):
                 found.append(source)

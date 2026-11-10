@@ -80,7 +80,8 @@ def test_powers_are_checked_on_every_call(running):
 def test_blockers_and_mentions_go_to_the_inbox(running):
     hub, admin, _ = running
     worker = member(hub, admin)
-    worker.post("/api/posts", {"type": "blocker", "title": "No GPU free"})
+    worker.post("/api/posts", {"type": "blocker", "title": "No GPU free", "body": "@admin, may I use pc04?"})
+    worker.post("/api/posts", {"type": "blocker", "title": "No data"})  # the crew helps first, see check_questions
     worker.post("/api/posts", {"type": "question", "title": "Which loss?", "body": "@admin, the focal one?"})
     worker.post("/api/posts", {"type": "question", "title": "To the scribe", "body": "mail@admin.example"})
     assert [(item["kind"], item["stakes"]) for item in admin.get("/api/inbox", tier="admin")] == [

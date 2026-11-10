@@ -62,7 +62,7 @@ def age(hub, minutes):
 
 def test_the_briefing_has_the_state_the_notes_and_what_waits_most(hub):
     finding = hub.post(WORKER, {"type": "finding", "title": "p underflows", "body": "log(0) in the loss."})
-    hub.post(WORKER, {"type": "blocker", "title": "No data", "body": "The dataset path is gone. " * 30})
+    hub.post(WORKER, {"type": "blocker", "title": "No data", "body": "@admin " + "The dataset path is gone. " * 30})
     for number in range(11):
         hub.post(WORKER, {"type": "question", "title": f"Q{number}", "body": "@admin which loss?"})
     text = briefing(hub.crew, 10)
@@ -73,7 +73,7 @@ def test_the_briefing_has_the_state_the_notes_and_what_waits_most(hub):
         "Waiting for your decision: 12 item(s), most important first.\n- [2] stakes 3 blocker: worker-1: No data"
         in text
     )
-    assert "The dataset path is gone. " * 11 + "The" in text  # an excerpt of 300 characters
+    assert "@admin " + "The dataset path is gone. " * 10 + "The" in text  # an excerpt of 300 characters
     assert "(2 more wait; the inbox tool lists them.)" in text
     hub.set_notes(ADMIN, "Wait for the review of #12.")
     hub.board.set("brief_note", "Only the blocker matters.")
@@ -100,7 +100,7 @@ def test_the_admin_wakes_at_once_for_high_stakes_and_waits_for_the_rest(hub):
     assert hub.desk.due(hub.desk.waiting())
     hub.board.set("admin_handled", str(time.time()))
     assert hub.desk.waiting() == []  # handled at the last wake, though still open
-    hub.post(WORKER, {"type": "blocker", "title": "No data"})
+    hub.post(WORKER, {"type": "blocker", "title": "No data", "body": "@admin"})
     assert hub.desk.due(hub.desk.waiting())  # a blocker wakes it at once
     for _ in range(2):
         hub.board.log("wake", "hub", "swarm", "The Admin wakes.")
@@ -188,7 +188,7 @@ def test_a_briefing_the_clerk_does_not_finish_in_time_is_cancelled(hub):
     hub.desk.wake(waiting)
     assert (hub.board.get_task(brief)["status"], hub.board.get("brief_task")) == ("cancelled", "")
     hub.desk.join(10)
-    hub.post(WORKER, {"type": "blocker", "title": "No data"})
+    hub.post(WORKER, {"type": "blocker", "title": "No data", "body": "@admin"})
     assert hub.desk.briefed(hub.desk.waiting())  # a blocker does not wait for the Clerk
     assert hub.board.get("brief_task") == ""
 
@@ -196,7 +196,7 @@ def test_a_briefing_the_clerk_does_not_finish_in_time_is_cancelled(hub):
 def test_a_subforum_without_a_cap_wakes_its_admin_on_the_cap_of_a_run(hub, tmp_path):
     hub.board.set("budget_usd", "0")  # no cap
     hub.board.record_usage("worker-1", "claude", "claude", usd=5.0)
-    hub.post(WORKER, {"type": "blocker", "title": "No data"})
+    hub.post(WORKER, {"type": "blocker", "title": "No data", "body": "@admin"})
     assert hub.desk.due(hub.desk.waiting())  # no cap to stop it
     assert "Spend: $5 (no cap), " in briefing(hub.crew, 10)
     hub.desk.tick()
@@ -235,7 +235,7 @@ def test_a_wake_is_a_fresh_claude_session_with_the_admins_tools(hub, tmp_path):
 
 def test_a_failed_wake_is_metered_and_tried_again(hub, monkeypatch):
     monkeypatch.setenv("FAKE_CLAUDE_END", "crash")
-    hub.post(WORKER, {"type": "blocker", "title": "No data"})
+    hub.post(WORKER, {"type": "blocker", "title": "No data", "body": "@admin"})
     hub.desk.tick()
     hub.desk.join(10)
     assert json.loads(hub.board.get("last_wake"))["status"] == "error"
@@ -248,9 +248,9 @@ def test_the_admin_tools_act_through_the_hub_with_its_powers(running):
     hub, admin, directory = running
     tools = AdminTools(admin)
     worker = HubClient(admin.port, hub.board.add_actor("worker-1", "member", role="worker"))
-    blocker = worker.post("/api/posts", {"type": "blocker", "title": "No data"})["id"]
+    blocker = worker.post("/api/posts", {"type": "blocker", "title": "No data", "body": "@admin"})["id"]
     assert tools.call("inbox", "{}") == f"[1] stakes 3 blocker: worker-1: No data (post #{blocker})"
-    assert tools.call("read_post", json.dumps({"post": blocker})) == f"#{blocker} [blocker] No data -- worker-1\n"
+    assert tools.call("read_post", json.dumps({"post": blocker})) == f"#{blocker} [blocker] No data -- worker-1\n@admin"
     assert tools.call("close_item", json.dumps({"item": 1, "note": "Told it where the data is"})) == "Closed item 1."
     assert tools.call("inbox", "{}") == "Nothing waits."
     assert tools.call("close_item", json.dumps({"item": 1, "note": "again"})) == "Item 1 was closed already."
@@ -303,7 +303,7 @@ def test_the_admin_tools_act_through_the_hub_with_its_powers(running):
 
 def test_a_wake_that_leaves_no_result_is_an_error_to_try_again(hub, monkeypatch):
     monkeypatch.setattr(executor_module, "popen", FakeProcess)
-    hub.post(WORKER, {"type": "blocker", "title": "No data"})
+    hub.post(WORKER, {"type": "blocker", "title": "No data", "body": "@admin"})
     hub.desk.tick()
     assert hub.desk.awake  # its process runs
     hub.desk.tick()
@@ -319,7 +319,7 @@ def test_a_wake_that_leaves_no_result_is_an_error_to_try_again(hub, monkeypatch)
 
 def test_a_wake_waits_for_the_machine_of_the_swarms_owner(hub, monkeypatch):
     monkeypatch.setattr(hub.crew.executor, "can_run", lambda: False)  # on the daemon: the owner's runner is away
-    hub.post(WORKER, {"type": "blocker", "title": "No data"})
+    hub.post(WORKER, {"type": "blocker", "title": "No data", "body": "@admin"})
     hub.desk.tick()
     assert not hub.desk.awake and hub.board.get("last_wake") == ""
     assert [event["kind"] for event in hub.board.events("swarm")][:1] != ["wake"]
@@ -337,7 +337,7 @@ def test_a_wake_goes_to_a_pledge_of_its_model_when_the_owners_runner_cannot_run_
 
     monkeypatch.setattr(hub.crew.executor, "start", owner_has_no_claude)
     monkeypatch.setattr(hub.crew.executor, "where", lambda key: "bob")  # whose runner took it, on his pledge
-    hub.post(WORKER, {"type": "blocker", "title": "No data"})
+    hub.post(WORKER, {"type": "blocker", "title": "No data", "body": "@admin"})
     hub.desk.tick()
     assert started == [(WAKE, "claude")] and hub.desk._wake is not None and hub.desk._wake[2] is False
     hub.desk.join(10)
@@ -368,7 +368,7 @@ def test_an_admin_on_a_local_or_cern_model_wakes_in_the_agents_loop_with_its_too
             assert "No data" in messages[-1]["content"]  # what its inbox tool told it
             return Reply(content="The blocker needs data: asked the worker.", prompt_tokens=500, completion_tokens=8)
 
-    hub.post(WORKER, {"type": "blocker", "title": "No data"})
+    hub.post(WORKER, {"type": "blocker", "title": "No data", "body": "@admin"})
     monkeypatch.setattr(
         wake_module, "connect", lambda config, model, effort, run, store, out: connected.append(model) or Model()
     )
@@ -384,7 +384,7 @@ def test_a_wake_that_cannot_start_says_why_once_and_the_round_goes_on(hub, monke
         raise RuntimeError("No runner can take a process on claude for the swarm now.")
 
     monkeypatch.setattr(hub.crew.executor, "start", refused)
-    hub.post(WORKER, {"type": "blocker", "title": "No data"})
+    hub.post(WORKER, {"type": "blocker", "title": "No data", "body": "@admin"})
     hub.desk.tick()
     hub.desk.tick()
     failed = [event["reason"] for event in hub.board.events("swarm") if event["kind"] == "wake-failed"]

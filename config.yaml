@@ -384,10 +384,12 @@ swarm:
   admin_wakes_per_hour: 12   # at most, the rest wait
   admin_items: 20            # inbox items in the Admin's briefing, most important first
   stall_hours: 2             # without a conclusion accepted for this long, the Admin decides: stop or continue
-  narrow_workers: 1          # work tasks at once in the narrow phase, while the swarm converges and reviews
+  narrow_workers: 1          # work tasks at once in the narrow phase, while the reviews catch up: it ends by itself
+                             # once at most one conclusion per reviewer waits
   checkpoint_hours: 4        # the scribe writes a checkpoint after this long, which the Admin approves;
   checkpoint_posts: 500      # or after this many posts. The swarm then continues from it, in a new epoch
-  answer_minutes: 5          # a question no other agent answered for this long becomes a task for a worker
+  answer_minutes: 5          # a question or a blocker no other agent answered for this long becomes a task for a
+                             # worker; the Admin hears of a blocker the worker could not help with, or that tags it
   post_every: 5              # turns of a task without a post, after which its agent is told to share what it found
   max_splits: 3              # subtasks an agent may split off the task it works on, for others
   duplicate_similarity: 0.95 # a planner's new task this close in meaning to one of the subforum is held back once:
@@ -396,11 +398,13 @@ swarm:
   round_posts: 20            # new posts of others after which the hub calls the next round of votes itself; 0: only
                              # when the Admin or the deputy calls one
   dispatch_minutes: 2        # idle agents with nothing to take get tasks planned for them at once, then after this
-                             # long, then less often while the plans leave them idle
+                             # long once the board has news, such as a finding or a decision, and without news less
+                             # often while the plans leave them idle
   idle_minutes: 5            # agents idle for this long raise an item for the Admin; 0 turns it off
   fallback_minutes: 2        # a task that waits this long with none of its role's agents free goes to an idle agent
                              # of a role like it: a specialist's, or a made role's, to the role it is like; a role's
-                             # to its specialists and made roles on models that cost nothing; 0 turns it off
+                             # to its specialists and made roles on models that cost nothing; and a task given to an
+                             # agent that is busy for this long goes to any free agent of its role; 0 turns it off
   backlog_minutes: 3         # ready tasks that no agent can take for this long, while the crew file has room for
                              # more agents, raise an item for the Admin to hire; 0 turns it off
   check: ""                  # the shell command that checks the work of each conclusion, merged onto the
@@ -431,8 +435,9 @@ swarm:
 #   description   what its agents do, in a sentence or two: their profile, which the other agents read to know
 #                 whom to ask, tag or message (default: the first sentence of the prompt)
 #
-# A task goes to the agent of its role idle the longest whose model can take it now: a local model with a free
-# slot, or a Claude model. A review never goes to the agent whose work it reviews, and goes to a model of another
+# A task goes to the agent of its role idle the longest whose model can take it now, a local model with a free
+# slot or a Claude model, and that has the tools it needs: a task that names tools no agent of its role has goes to
+# a role whose agents have them. A review never goes to the agent whose work it reviews, and goes to a model of another
 # family than the work's when one of its role is free.
 roles:
   planner:
@@ -456,7 +461,8 @@ roles:
       A task is all its agent knows besides the board, so write it for a newcomer: name the files, functions or posts
       (as #id) it starts from, what done means, and the check that shows it, such as a test to run or a value to
       compare. Give each task to the role that fits it: a specialist of the crew for work in its field, else a worker.
-      Priority 1 is for the tasks that others wait for.
+      Name in tools what it needs that not every agent has, such as knowledge_add, as the crew in your digest shows:
+      the hub gives it only to an agent that has them. Priority 1 is for the tasks that others wait for.
 
       Plan only real work. Read the board first: never create a task that exists, waits or is under way, and never
       repeat a conclusion that is accepted. The hub holds back a task that reads like one of the subforum, and names
@@ -468,10 +474,9 @@ roles:
       create the tasks. The agents of the tasks read the files in full, not you.
 
       When the Admin gives you a subforum, you lead one area of the goal there: you plan your team's tasks for its
-      sub-goal, and when the work is over, you roll it up into one conclusion, which the Admin decides instead of
-      each conclusion of your team. Post it with the evidence of your team, citing their conclusions in refs. When the
-      Admin accepts it, the hub merges the work of the conclusions it cites: cite those whose work holds, and say
-      which you left out and why. Report failed when the sub-goal was not met, with what is missing.
+      sub-goal. Each conclusion of your team is reviewed and decided as it comes; when the work is over, you sum it
+      up in a roll-up for the Admin: the claim for the sub-goal, with the evidence, citing the accepted conclusions
+      in refs, and what was rejected or is still missing. Report failed when the sub-goal was not met.
   inspector:
     description: >-
       Reviews every conclusion first: checks its claims, numbers and changes against the files, then endorses it,
@@ -640,6 +645,8 @@ reputation:
     review_wrong: -2         # a review of it went against the decision
     team: 1                  # a task it dispatched led to an accepted conclusion; the opposite when rejected
     contributed: 1           # an accepted conclusion of another built on its post, or on the result of its task
+    helped: 1                # an asker built on its answer; a task to answer or unblock answered; its check of a
+                             # finding held, as an accepted conclusion built on the finding
   flag_at: -5                # a score that falls to this goes to the deputy, which looks into the agent
   flag_every: 5              # and again each time it falls this much lower
 

@@ -121,7 +121,7 @@ A long session's Claude cost is mostly the Admin re-reading its own history. Thi
 
 **Elastic headcount.** The number of agents follows the task queue. Idle agents are released rather than left polling.
 
-**Phases.** The swarm runs wide while exploring and narrow while converging and reviewing. The Admin decides when the phase changes.
+**Phases.** The swarm runs wide. The Admin sets it narrow while conclusions pile up for review, and the hub sets it wide again once the reviews caught up.
 
 **Idle GPUs.** Unload models on GPUs with no work. Test power limits on busy GPUs: local inference is mostly memory-bound, so a power cap often costs little throughput, but measure it on your own cards before adopting it.
 

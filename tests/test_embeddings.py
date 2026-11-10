@@ -162,7 +162,8 @@ def test_an_agent_hears_of_the_posts_and_tasks_closest_in_meaning_to_its_task(te
     rows = team.board.unembedded("post", 10)
     team.board.store_vectors("post", [(row["ref"], row["forum"], meaning(row["text"])) for row in rows], "fake")
     news = beat(team, me, task)
-    assert len(news) == 1 and news[0].startswith("[on your topic: #") and "Another NaN in the focal term" in news[0]
+    assert len(news) == 2 and news[0].startswith("[on your topic: #") and "Another NaN in the focal term" in news[0]
+    assert news[1].startswith("[hub] Does a post on your topic change your work?")  # it asks
     assert all("loader" not in line for line in news)
 
 

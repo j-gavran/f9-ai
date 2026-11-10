@@ -68,6 +68,12 @@ class Executor:
         """
         return {}
 
+    def sharers(self, model: str) -> int:
+        """Return how many subforums share the slots of local model `model` now, this one with them: a swarm of your
+        own has them to itself.
+        """
+        return 1
+
     def start(
         self,
         key: str,

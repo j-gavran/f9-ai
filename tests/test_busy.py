@@ -117,10 +117,64 @@ def test_agents_idle_for_long_come_to_the_admin(staffed):
     assert len([item for item in staffed.board.inbox("admin") if item["kind"] == "idle"]) == 1  # one at a time
 
 
-def test_the_narrow_phase_plans_nothing_for_idle_agents(staffed):
-    staffed.board.set("phase", "narrow")
+def test_news_on_the_board_brings_the_next_plan_before_the_back_off_ends(staffed):
     staffed.crew.schedule()
-    assert plans(staffed) == []
+    [first] = plans(staffed)
+    plan_done(staffed, first)  # it planned nothing
+    staffed.board.set("idle_plans", "3")
+    minutes = staffed.settings.dispatch_minutes
+    staffed.board.set("last_dispatch", str(time.time() - minutes * 60 - 1))
+    staffed.crew.schedule()
+    assert len(plans(staffed)) == 1  # nothing new: the back-off holds
+    goal = int(staffed.board.get("goal_post"))
+    staffed.post(Actor("worker-2", "member"), {"type": "finding", "title": "Agreed, it holds", "reply_to": goal})
+    staffed.crew.schedule()
+    assert len(plans(staffed)) == 1  # a reply is no news that calls for work
+    staffed.post(Actor("worker-1", "member"), {"type": "finding", "title": "The loader drops the last batch"})
+    staffed.crew.schedule()
+    assert len(plans(staffed)) == 2  # a finding may call for work: planned again after dispatch_minutes
+    plan_done(staffed, plans(staffed)[1])
+    staffed.board.set("last_dispatch", str(time.time() - minutes * 60 - 1))
+    staffed.crew.schedule()
+    assert len(plans(staffed)) == 2  # it was planned for: without news since, the back-off holds again
+    conclusion = staffed.post(Actor("worker-1", "member"), {"type": "conclusion", "title": "The last batch trains"})
+    [decision] = staffed.decide(ADMIN, {"posts": [conclusion], "verdict": "accepted", "reason": "It holds."})
+    assert staffed.crew.news_mark() == decision  # a decision may call for work, though it replies to its conclusion
+
+
+def test_a_task_given_to_a_busy_agent_goes_to_a_free_one_of_its_role(staffed):
+    first = add_task(staffed, "Find where the loss becomes NaN")
+    staffed.crew.schedule()
+    busy = staffed.board.get_task(first)["assignee"]
+    named = staffed.add_task(ADMIN, {"title": "Clamp the focal term", "role": "worker", "to": busy})
+    staffed.crew.schedule()
+    assert staffed.board.get_task(named)["status"] == "assigned"  # it waits for its agent a while
+    staffed.crew.settings.fallback_minutes = 1e-9
+    staffed.crew.schedule()
+    task = staffed.board.get_task(named)
+    assert task["status"] == "working" and task["assignee"] != busy
+    [event] = [event for event in staffed.board.events(busy) if event["kind"] == "reassign"]
+    assert event["reason"].endswith(f"for {busy}, busy: any free worker takes it.")
+
+
+def test_the_narrow_phase_plans_nothing_until_the_reviews_catch_up(staffed):
+    conclusions = []
+    for title in ("One", "Two"):
+        task = add_task(staffed, title)
+        staffed.crew.schedule()
+        worker = Actor(staffed.board.get_task(task)["assignee"], "member")
+        done = {"task": task, "outcome": "done", "title": title, "body": "Done."}
+        conclusions.append(staffed.crew.report(worker, done, staffed.post)["post"])
+    staffed.board.set("phase", "narrow")
+    before = len(plans(staffed))
+    staffed.board.set("last_dispatch", "0")
+    staffed.crew.schedule()
+    assert (len(plans(staffed)), staffed.board.get("phase")) == (before, "narrow")  # two wait, and no reviewer
+    staffed.decide(ADMIN, {"posts": [conclusions[0]], "verdict": "accepted", "reason": "It holds."})
+    staffed.crew.schedule()
+    assert staffed.board.get("phase") == "wide"  # one waits: the reviews caught up
+    [event] = [event for event in staffed.board.events("swarm") if event["kind"] == "phase"]
+    assert (event["actor"], event["reason"]) == ("hub", "wide: the reviews caught up, 1 conclusion(s) wait")
 
 
 def test_agents_without_a_free_slot_are_not_idle(config_file, tmp_path, monkeypatch):
@@ -278,7 +332,7 @@ def test_an_idle_agent_plans_when_no_dispatcher_is_free_and_sees_the_findings_no
         assert "Findings that no task names and no post cites yet" in digest
         assert f"- #{finding} The scaler divides by zero (by worker-1)" in digest
         assert f"- #{question} Which scaler runs? (by worker-1)" not in digest
-        assert f"- task #{review} Review #{conclusion} (reviewer-1)" in digest  # a task, written as one
+        assert f"- reviewer-1: task #{review} Review #{conclusion}" in digest  # a task, written as one
         hub.add_task(ADMIN, {"title": f"Fix the division of #{finding}", "role": "worker"})
         digest = hub.crew.digest(Actor("worker-2", "member"), plan["id"])
         assert f"- #{finding} The scaler divides by zero (by worker-1)" not in digest  # a task takes it up
@@ -330,3 +384,19 @@ def test_planning_starts_over_only_after_the_agents_stayed_busy_for_a_while(staf
     staffed.board.set("busy_since", str(time.time() - staffed.settings.dispatch_minutes * 60 - 1))
     staffed.crew.keep_busy()
     assert staffed.board.get("idle_plans") == "0"
+
+
+def test_the_admin_hires_on_a_local_model_for_the_share_of_its_slots_its_subforum_gets(
+    config_file, tmp_path, monkeypatch
+):
+    hub = make_swarm(config_file, tmp_path, monkeypatch, ROLES, {"worker": ("m", 1)})
+    hub.crew.hosts_report = [
+        {"name": "a", "error": None, "servers": [{"name": "m", "healthy": True, "usable": True, "capacity": 6}]},
+    ]
+    assert hub.crew.room()[0] == "m 5 free slot(s)"  # its own: six slots, one agent
+    monkeypatch.setattr(hub.crew.executor, "sharers", lambda model: 3)  # two other subforums use m too
+    assert hub.crew.room()[0] == "m 1 free slot(s)"  # its share is two
+    assert "- m (local, 6 slot(s) running now, shared with 2 other subforum(s): about 2 for this one; family f)" in (
+        hub.crew.describe(roles=False)
+    )
+    hub.board.close()

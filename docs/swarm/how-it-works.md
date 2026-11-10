@@ -55,7 +55,7 @@ sees what the swarm is doing.
 | Who | What it does |
 |---|---|
 | **Admin** | hires and retires agents, sets priorities, accepts or rejects results, signs off the final report |
-| **planner** | turns the goal, or a plan, into small tasks; leads an area: plans its tasks and rolls its results up into one |
+| **planner** | turns the goal, or a plan, into small tasks; leads an area: plans its tasks and sums its results, each decided as it comes, up in a roll-up |
 | **worker** | does a task: reads, edits and runs what it needs, then reports what it found |
 | **specialist** | a worker with know-how, such as a physicist, an ML engineer or a tester |
 | **inspector** | reviews each result against the files and runs it cites |

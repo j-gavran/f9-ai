@@ -230,8 +230,8 @@ def test_the_digest_lists_the_work_that_waits_for_a_decision(team):
     task = add_task(hub, "Make x two")
     hub.crew.schedule()
     digest = hub.crew.digest(Actor(hub.board.get_task(task)["assignee"], "member"), task)
-    done = digest.split("Done, and waiting for its review or the Admin's decision")[1]
-    assert f"#{waiting} x is two (by worker-2)" in done and "y is three" not in done
+    done = digest.split("Waiting for a review or a decision")[1].split("Under way")[0]
+    assert f"#{waiting} x is two (worker-2, in review)" in done and "y is three" not in done
 
 
 def test_the_closing_beat_after_a_report_that_opened_the_task_again_leaves_the_next_attempt_alone(team):

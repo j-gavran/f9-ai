@@ -101,8 +101,9 @@ def test_an_agent_that_works_without_posting_is_told_to_share_whatever_the_votes
 
     assert nudged(4) == []
     assert nudged(5) == [
-        "[hub] You worked 5 turns without a post. Share what you found so far that others can use, as a finding, "
-        "or reply to the news."
+        "[hub] 5 turns without a post: check in with the team. Post as a finding what you established that others "
+        "may lack, the result in plain words in its title and the evidence in its body; and if you need something, "
+        "say what and from whom, with @name. With nothing new, go on: post no notes of progress."
     ]
     finding = crew.post(agent, {"type": "finding", "title": "The loss is NaN at epoch 3", "task": task})
     assert nudged(6) == [] and nudged(10) == []  # it counts from the post
@@ -319,8 +320,9 @@ def test_the_silence_count_starts_again_with_a_new_attempt(crew):
     # A retry counts its turns from 0, not from the post of the attempt before.
     assert nudged(2) == [] and nudged(3) == []
     assert nudged(7) == [
-        "[hub] You worked 5 turns without a post. Share what you found so far that others can use, as a finding, "
-        "or reply to the news."
+        "[hub] 5 turns without a post: check in with the team. Post as a finding what you established that others "
+        "may lack, the result in plain words in its title and the evidence in its body; and if you need something, "
+        "say what and from whom, with @name. With nothing new, go on: post no notes of progress."
     ]
 
 
@@ -378,7 +380,7 @@ def test_a_round_on_the_board_gives_way_when_it_holds_the_slot_a_task_needs(conf
 
 def test_what_a_round_posts_is_not_what_the_next_round_votes_on(crew):
     task = crew.board.add_task("hub", "Round 1: vote on and answer", role="worker", kind="discuss")
-    crew.post(W1, {"type": "finding", "title": "Confirmed #3: the fix holds", "task": task})  # posted in a round
+    crew.post(W1, {"type": "finding", "title": "Confirmed: the fix holds", "task": task})  # posted in a round
     assert crew.crew.voting_round() == (0, [])
     assert [found["id"] for found in crew.board.tasks() if found["kind"] == "discuss"] == [task]  # no new round
     finding = crew.post(W2, {"type": "finding", "title": "The loss is NaN at epoch 3"})  # posted by work

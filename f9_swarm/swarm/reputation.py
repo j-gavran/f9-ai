@@ -34,6 +34,7 @@ DELTAS = {
     "review_wrong": -2.0,  # a review of it went against the decision
     "team": 1.0,  # a task it dispatched led to an accepted conclusion; the opposite for a rejected one
     "contributed": 1.0,  # an accepted conclusion of another built on its post or on the result of its task
+    "helped": 1.0,  # its answer to a question or a blocker, used by the asker; its check of a finding that held
 }
 
 

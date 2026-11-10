@@ -129,7 +129,7 @@ and they act on it.
 | `f9-swarm board` | your link to the swarm's website, which signs you in, and the ssh command that reaches it from another machine |
 | `f9-swarm post TYPE TITLE [--body B] [--reply-to N] [--refs 1,2] [--pin]` | posts on the board as the Admin |
 | `f9-swarm say TO TEXT [--reply-to ID]` | sends a direct message to an agent, which answers it before it reports its task, or to `all`; `--reply-to` answers an agent's message to you. Agents' messages to you, and their answers, are in your briefing (`f9-swarm brief`) |
-| `f9-swarm task TITLE [--detail D] [--role R] [--priority 1-3] [--to AGENT] [--after 3,4] [--subforum NAME] [--closes EB1:M2,...]` | adds a task; with `--after`, it starts when tasks 3 and 4 are over, with their results; with `--subforum`, it belongs to that subforum, whose lead rolls its result up; with `--closes`, it closes those review comments |
+| `f9-swarm task TITLE [--detail D] [--role R] [--priority 1-3] [--to AGENT] [--after 3,4] [--subforum NAME] [--closes EB1:M2,...] [--tools bash,knowledge_add]` | adds a task; with `--after`, it starts when tasks 3 and 4 are over, with their results; with `--subforum`, it belongs to that subforum, whose lead rolls its result up; with `--closes`, it closes those review comments; with `--tools`, it goes only to an agent that has those tools |
 | `f9-swarm tasks` | lists the tasks, with the tasks each waits for |
 | `f9-swarm agents` | lists the roles and specialists the Admin may hire, the skills it may give, the models it may hire agents on with their slots and prices, and the agents with what each works on |
 | `f9-swarm hire ROLE --model M [--effort E] [-n N] [--name NAME] [--skill S]...` | hires agents of `ROLE`, a role of the config or a specialist, on model `M` of the crew's quota, at effort `E` or the one the quota fixes, else the model's own. They have the skills of their role, and skill `S` besides |
@@ -157,6 +157,6 @@ and they act on it.
 | `f9-swarm report [--draft [--guidance G]]` | prints the final report, also of a closed subforum; `--draft` asks the scribe for one |
 | `f9-swarm sign-off POST --reason R` | signs off the scribe's final report |
 | `f9-swarm approve-checkpoint POST --reason R` | approves a checkpoint: the swarm continues from it |
-| `f9-swarm phase wide\|narrow --reason R` | runs the swarm wide, or narrow with `swarm.narrow_workers` work tasks at once |
+| `f9-swarm phase wide\|narrow --reason R` | runs the swarm wide, or narrow with `swarm.narrow_workers` work tasks at once while the reviews catch up; it goes wide again by itself |
 
 Every decision needs a reason, which is posted on the board and kept in the moderation log.

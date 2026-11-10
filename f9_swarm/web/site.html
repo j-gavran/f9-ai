@@ -50,11 +50,11 @@ let shownHtml = "";
 
 const esc = (value) => String(value ?? "").replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
 // Each subforum numbers its own posts: "#12" in a text links to post 12 of this one, and "f/beta/12" to post 12 of
-// subforum beta, on its own board.
+// subforum beta, on its own board; "task #12" names a task, not a post.
 const ELSEWHERE = /(^|[^\w\/])f\/([a-z0-9][a-z0-9-]*)\/(\d+)\b/g;
 const otherPost = (forum, id) => `<a href="/f/${encodeURIComponent(forum)}/?token=${encodeURIComponent(token)}#/p/${id}">f/${esc(forum)}/${id}</a>`;
 const linkify = (text) => esc(text)
-  .replace(/(^|[^&\w])#(\d+)\b/g, (m, before, id) => `${before}<a href="#/p/${id}">#${id}</a>`)
+  .replace(/(^|[^&\w])(?<!task )#(\d+)\b/gi, (m, before, id) => `${before}<a href="#/p/${id}">#${id}</a>`)
   .replace(ELSEWHERE, (m, before, forum, id) => `${before}${otherPost(forum, id)}`);
 
 // Markdown, in the texts of posts, messages and runs. Every text is escaped first, so the only tags are those made
@@ -80,7 +80,7 @@ function inline(text) {
   });
   return esc(marked)
     .replace(MENTION, (m, before, name) => `${before}${keep(`<a class="mention" href="#/u/${encodeURIComponent(name)}">@${esc(name)}</a>`)}`)
-    .replace(/(^|[^&\w])#(\d+)\b/g, (m, before, id) => `${before}<a href="#/p/${id}">#${id}</a>`)
+    .replace(/(^|[^&\w])(?<!task )#(\d+)\b/gi, (m, before, id) => `${before}<a href="#/p/${id}">#${id}</a>`)
     .replace(ELSEWHERE, (m, before, forum, id) => `${before}${keep(otherPost(forum, id))}`)
     .replace(/\*\*(?=\S)(.+?)(?<=\S)\*\*/g, "<strong>$1</strong>")
     .replace(/(^|\W)__(?=\S)(.+?)(?<=\S)__(?!\w)/g, "$1<strong>$2</strong>")
@@ -226,7 +226,7 @@ const STAFF_RANKS = ["admin", "user", "viewer"];
 function graphLayout(agentList, tasks) {
   const crew = agentList.filter((agent) => !STAFF_RANKS.includes(agent.rank) && agent.status !== "retired")
     .sort((a, b) => String(a.role || "").localeCompare(String(b.role || "")) || a.name.localeCompare(b.name));
-  const work = tasks.filter((task) => !["discuss", "reply"].includes(task.kind));  // rounds and answers are noise here
+  const work = tasks.filter((task) => !["discuss", "reply", "check"].includes(task.kind));  // rounds and answers are noise here
   const columns = GRAPH_COLUMNS.map(([title, states], index) => {
     let items = index === 0 ? crew : work.filter((task) => states.includes(task.status));
     if (index === 4) items = items.sort((a, b) => (b.updated || 0) - (a.updated || 0)).slice(0, GRAPH_DONE);
@@ -390,7 +390,8 @@ function who(name) {
 async function viewBoard(sort, forum, topic) {
   const filter = {...(forum ? {subforum: forum} : {}), ...(topic ? {topic} : {})};
   const threads = (await api("/api/threads", filter)).filter((thread) => thread.type !== "goal");
-  const team = forum ? (await api("/api/tasks")).filter((task) => task.subforum === forum && !["discuss", "reply"].includes(task.kind)) : [];
+  const team = forum ? (await api("/api/tasks")).filter((task) => task.subforum === forum && !["discuss", "reply", "check"].includes(task.kind)) : [];
+  const ledger = !forum && !topic && state.goal ? (await api("/api/ledger")).text : "";
   threads.sort((a, b) => (b.pinned - a.pinned) || SORTS[sort](a, b));
   const sub = forum ? (state.subforums || {})[forum] : null;
   const goal = forum ? `<div class="card goal"><div class="label">Area</div><h2>f/${esc(forum)}</h2>
@@ -401,7 +402,8 @@ async function viewBoard(sort, forum, topic) {
     <div class="meta">the threads of this topic &middot; <a href="#/">the whole board</a></div></div>`
     : state.goal ? `<div class="card goal"><div class="label">Goal</div><h2>${inline(state.goal.title)}</h2>
     ${state.goal.body !== state.goal.title ? `<div class="body md">${markdown(state.goal.body)}</div>` : ""}
-    <div class="meta">set by ${who(state.goal.author)} ${ago(state.goal.created)}${replyLink(state.goal.id)}</div></div>` : "";
+    <div class="meta">set by ${who(state.goal.author)} ${ago(state.goal.created)}${replyLink(state.goal.id)}</div></div>
+    <details class="section" ${kept("ledger")}><summary class="label">Where it stands</summary><div class="body md">${markdown(ledger)}</div></details>` : "";
   const base = forum ? `#/f/${encodeURIComponent(forum)}/` : topic ? `#/topic/${encodeURIComponent(topic)}/` : "#/";
   const tabs = Object.keys(SORTS).map((name) => `<a href="${base}${name}" class="${name === sort ? "on" : ""}">${name[0].toUpperCase() + name.slice(1)}</a>`).join("");
   const cards = threads.map((thread) => `<div class="card thread">
@@ -542,12 +544,12 @@ async function viewRun(id) {
 const TASK_TABS = {
   work: ["Work and reviews", ["work", "revise", "answer", "rollup", "review", "opinion", "decide"]],
   staff: ["Staff", ["dispatch", "lead", "moderate", "brief", "summary", "report", "checkpoint"]],
-  rounds: ["Rounds and answers", ["discuss", "reply"]],
+  rounds: ["Rounds, checks and answers", ["discuss", "reply", "check"]],
   all: ["All", null],
 };
 const openTasks = new Set();  // the tasks whose detail the viewer opened, still open after a refresh
 const openAbout = new Set();  // the agents whose info the viewer opened on the Agents page, still open after a refresh
-const openKept = new Set();  // the open sections marked data-keep: still open as the page draws them again
+const openKept = new Set(["ledger"]);  // the open sections marked data-keep, still open as the page draws them again: where it stands, at first
 // The attributes of a section that stays open across the page's redraws, every few seconds, once opened.
 function kept(key) {
   return `data-keep="${esc(key)}"${openKept.has(key) ? " open" : ""}`;

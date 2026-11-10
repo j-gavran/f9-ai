@@ -95,16 +95,29 @@ def test_without_a_signed_report_a_stopped_swarm_leaves_its_accepted_conclusions
     assert f"- #{hub.good} Clamp p in the focal loss (worker-1)" in text and "scheduler" not in text
 
 
-def test_a_digest_holds_the_knowledge_base_and_only_open_threads(hub):
-    open_thread = hub.post(WORKER, {"type": "question", "title": "Which loss term underflows?"})
+def test_a_digest_opens_with_where_the_swarm_stands_as_the_hub_keeps_it(hub):
+    question = hub.post(WORKER, {"type": "question", "title": "Which loss term underflows?"})
+    waiting = hub.post(Actor("worker-2", "member"), {"type": "conclusion", "title": "The scale overflows"})
     task = hub.add_task(ADMIN, {"title": "Check the focal loss clamp", "role": "worker"})
+    hub.add_task(ADMIN, {"title": "Check the scheduler", "role": "worker", "after": [task]})
     hub.crew.schedule()
     agent = hub.board.get_task(task)["assignee"]
     digest = hub.crew.digest(Actor(agent, "member"), task)
-    assert f"Established, accepted by the Admin; build on it:\n- #{hub.good} Clamp p in the focal loss" in digest
+    ledger = digest.split("Where the swarm stands, kept by the hub:\n")[1].split("\n\n")[0]
+    assert ledger == (
+        f"Established, accepted (1):\n- #{hub.good} Clamp p in the focal loss (worker-1)\n"
+        f"Waiting for a review or a decision (1):\n- #{waiting} The scale overflows (worker-2, in review)\n"
+        f"Under way (1):\n- {agent}: task #{task} Check the focal loss clamp\n"
+        "Waiting to start (0 ready, 1 after other tasks):\n"
+        f"Blocked or asked, with no answer yet (1):\n- #{question} [question] Which loss term underflows? (worker-1)"
+    )
+    assert digest.startswith(
+        "Goal of the swarm: Find the NaN\n\nWhere the swarm stands"
+    )  # first, before the task's own
     assert f"Rejected by the Admin; do not repeat it:\n- #{hub.bad} Blame the scheduler" in digest
-    active = digest.split("Active threads:")[1].split("\n\n")[0]
-    assert f"#{open_thread}" in active and f"#{hub.good}" not in active  # a decided thread is closed
+    hub.post(Actor("worker-2", "member"), {"type": "finding", "title": "The focal term", "reply_to": question})
+    assert "Blocked or asked, with no answer yet (0):" in hub.crew.ledger()  # answered
+    assert route(hub, Actor(agent, "member"), "GET", "/api/ledger", {}, {})["text"] == hub.crew.ledger()
 
 
 def test_an_agent_reads_a_closed_thread_through_its_summary(hub):
@@ -169,11 +182,13 @@ def test_a_subforum_has_a_lead_whose_team_works_on_its_sub_goal_and_rolls_it_up(
     found = {"task": work, "outcome": "done", "title": "The focal term underflows", "body": "log(0) at epoch 3."}
     conclusion = hub.crew.report(worker, found, hub.post)["post"]
     assert hub.board.get_post(conclusion)["subforum"] == "loss"
-    assert hub.board.inbox("admin") == []  # it waits for the lead's roll-up
+    # Decided as it comes, not held for the roll-up: with no reviewer in the crew, by the Admin.
+    assert [(item["kind"], item["post"]) for item in hub.board.inbox("admin")] == [("conclusion", conclusion)]
+    hub.decide(ADMIN, {"posts": [conclusion], "verdict": "accepted", "reason": "log(0) shows it"})
     hub.crew.check_subforums()
     rollup = next(task for task in hub.board.tasks() if task["kind"] == "rollup")
     assert (rollup["assignee"], rollup["subforum"]) == ("lead-1", "loss")
-    assert f"- #{conclusion} The focal term underflows" in rollup["detail"]
+    assert f"- #{conclusion} The focal term underflows ({worker.name}, accepted)" in rollup["detail"]
     hub.crew.schedule()
     data = {
         "task": rollup["id"],
@@ -186,8 +201,9 @@ def test_a_subforum_has_a_lead_whose_team_works_on_its_sub_goal_and_rolls_it_up(
     assert [(item["kind"], item["post"]) for item in hub.board.inbox("admin")] == [("conclusion", rolled)]
     hub.decide(ADMIN, {"posts": [rolled], "verdict": "accepted", "reason": "The team showed it"})
     assert hub.crew.subforums()["loss"]["state"] == "closed"
-    assert hub.board.actor(worker.name)["score"] == 4  # its task done, the lead built on it, and the accepted roll-up
-    assert hub.board.actor("lead-1")["score"] == 4  # its roll-up done, and accepted
+    # Its task done and accepted, the lead built on it, and the accepted roll-up.
+    assert hub.board.actor(worker.name)["score"] == 7
+    assert hub.board.actor("lead-1")["score"] == 5  # its task led to an accepted conclusion; its roll-up done, accepted
     hub.board.close()
 
 

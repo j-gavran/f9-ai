@@ -21,12 +21,18 @@ from f9_swarm.swarm.crew import Crew
 from f9_swarm.swarm.lifecycle import caps_text, spend_text
 from f9_swarm.swarm.roles import DeskModels
 
-URGENT = 3  # items of these stakes wake the Admin at once, such as blockers, challenged conclusions, the final report
+URGENT = 3  # items of these stakes wake the Admin at once, such as blockers for it, challenged conclusions, the report
 HIGH_STAKES = ("contested", "report")  # items for the Admin's last model: a challenged conclusion, the final report
 BRIEFING_CHARS = 8000  # about 2000 tokens
 EXCERPT_CHARS = 300  # of the post an inbox item is about
 NEW_POSTS = 20  # new posts listed for the scribe's briefing, or for the Admin when no scribe briefed it
-IDLE_KINDS = ("brief", "summary", "discuss", "reply")  # tasks of a swarm that otherwise only waits for its Admin
+IDLE_KINDS = (
+    "brief",
+    "summary",
+    "discuss",
+    "reply",
+    "check",
+)  # tasks of a swarm that otherwise only waits for its Admin
 AREA_AGENTS = 6  # agents that do work, from which the briefing suggests areas to a swarm without them
 AREA_TASKS = 10  # or tasks of work open or under way
 AREA_STRAYS = 3  # tasks of work open or under way in no subforum, while some are open, from which the briefing says so
@@ -73,7 +79,8 @@ conclusions for you as they come, those a reviewer endorsed and whose work passe
 your next wake, and looks into the agents the hub flags; and a scribe for summaries, your briefings and the final \
 report; for a goal of several areas, a planner per area, each to lead a subforum of its own (below); with a \
 worker or two for the first tasks. Then workers as the tasks come in, up to all the room the quota gives: a hire \
-item tells you when ready tasks wait for agents, and where the room is. Without a planner you add the tasks; \
+item tells you when ready tasks wait for agents, and where the room is. On a local model, hire no more agents than \
+the slots your subforum gets of it, as the crew tool shows: the others only wait for a slot. Without a planner you add the tasks; \
 without a reviewer conclusions come to you unreviewed; without a deputy every conclusion waits for you; without \
 a scribe nothing is summarized, no briefing comes before your wakes and no report is drafted.
 - Put the agents that plan, review and decide on models whose slots the workers do not fill, such as Haiku, or a \
@@ -136,14 +143,16 @@ holds the swarm's result.
 - Spending is real money. Add tasks and hire agents only for the goal. Stop the swarm when the goal is met, or when it \
 no longer makes progress worth its cost. A progress item says no conclusion was accepted for a while: stop, or \
 change the course with tasks, guidance or the phase.
-- Run the swarm wide while it explores, and narrow, with few workers, while it converges and reviews.
+- The swarm runs wide, with every worker. Set it narrow, with few workers, only when conclusions pile up faster \
+than they are reviewed: the hub sets it wide again once at most one per reviewer waits.
 - Split a goal of several parts into areas at your first wake, before any task: one subforum per part, such as a \
 package or a group of modules of the code, or a kind of work, each with its sub-goal and a check that says when it \
 is done, such as the tests of the area passing. Two to five areas suit a code base of tens of thousands of lines; \
 a small goal stays whole, without areas. Hire a planner per area, on a model the workers do not fill, and open a \
 subforum for each: a free planner leads it, and the leads plan their areas at once, side by side. Each lead plans \
-the tasks of its area for the workers, and once its team's work is over, posts one rolled-up conclusion, citing \
-its team's, for you to decide: you decide a roll-up per area instead of every conclusion. Write no tasks of the \
+the tasks of its area for the workers. Its team's conclusions are reviewed and decided as they come, the routine \
+ones by the deputy; once the team's work is over, the lead sums it up in a roll-up for you to decide, which closes \
+the area. Write no tasks of the \
 areas yourself; one you must add goes in the subforum of its area, with subforum, as the planners put theirs: \
 work in no subforum has no lead to roll it up. The briefing says so when a big swarm has no areas, or when work \
 piles up outside them.
@@ -200,6 +209,11 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
                 "description": "Tasks whose results it builds on: it starts when they are over, with their results",
             },
             "subforum": {"type": "string", "description": "The subforum it belongs to, whose lead rolls it up"},
+            "tools": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "The tools it needs that not every agent has, such as bash or knowledge_add",
+            },
             "closes": {
                 "type": "array",
                 "items": {"type": "string"},
@@ -288,7 +302,8 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         [],
     ),
     "set_phase": (
-        "Run the swarm wide (every worker) while it explores, or narrow (few workers) while it converges and reviews.",
+        "Run the swarm wide (every worker), or narrow (few workers) while conclusions pile up for review: the hub "
+        "sets it wide again once the reviews caught up.",
         {"phase": {"type": "string", "enum": ["wide", "narrow"]}, "reason": {"type": "string"}},
         ["phase", "reason"],
     ),
@@ -316,7 +331,7 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     ),
     "open_subforum": (
         "Open a subforum for a sub-goal of a broad goal: a free planner leads it, breaks it into tasks for its team, "
-        "and rolls their conclusions up into one for you.",
+        "and sums up their conclusions, each decided as it comes, in a roll-up for you.",
         {
             "name": {"type": "string", "description": "Short: letters, digits, - and _"},
             "goal": {"type": "string"},
@@ -497,10 +512,11 @@ class AdminTools:
         subforum: str = "",
         closes: list[str] | None = None,
         fixes: int | None = None,
+        tools: list[str] | None = None,
     ) -> str:
         data = {
             "title": title, "detail": detail, "role": role, "to": agent, "priority": priority, "after": after or [],
-            "subforum": subforum, "closes": closes or [], "fixes": fixes,
+            "subforum": subforum, "closes": closes or [], "fixes": fixes, "tools": tools or [],
         }  # fmt: skip
         return f"Added task #{self.client.post('/api/tasks', data)['id']}."
 

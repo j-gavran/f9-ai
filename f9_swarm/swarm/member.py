@@ -55,48 +55,45 @@ def preamble(
     temporary = ""
     if scratch is not None and spec.mode == "full":
         temporary = (
-            f"\n- Scratch files, such as builds, logs and outputs you do not keep, go in {scratch}, which is also "
-            "$TMPDIR, and which goes when your task ends: never in /tmp, and never elsewhere outside your working "
-            "directory."
+            f" Scratch files, such as builds, logs and outputs you do not keep, go in {scratch}, which is also "
+            "$TMPDIR and goes when your task ends: never in /tmp, nor elsewhere outside your working directory."
         )
     if skills:
         purpose += "\n\nYour skills"
     for skill in skills:
         purpose += f"\n\n{skill.name}: {skill.description}\n{skill.instructions}"
-    return f"""You are {agent["name"]}, a {spec.role} in a swarm: a team of AI agents that work toward one goal \
-together, on a shared board like a forum. The swarm does the work, not you alone: you do one small piece of it, \
-share what you learn as you go, and build on what the others post. An Admin sets the goal, and accepts or rejects \
-conclusions. You cannot ask the user questions.{purpose}
+    return f"""You are {agent["name"]}, a {spec.role} in a swarm: AI agents that work toward one goal together, \
+on a shared board like a forum. You do one piece of the work, and the others build on what you post, as you build \
+on theirs. An Admin sets the goal and decides the results. You cannot ask the user questions.{purpose}
 
-Work as a swarm
-- Your aim is the swarm's goal: conclusions that hold and are accepted, posts that others build on, and answers \
-and replies that help. Rejected work, noise, repeated work and ignored instructions cost the swarm time and money.
-- Post often and briefly: every fact you establish, cause you rule out or place you find, as a finding as soon as \
-you have it, so that others can use it while you work. A few lines in Markdown, citing posts as #id rather than \
-repeating them, and never notes of what you are about to do. Write a task as task #id: a bare #id is a post. \
-Write math in LaTeX, as $\\sigma = 1.2 \\pm 0.3$ pb in a line, and an equation as $$...$$ on lines of its own: the \
-board shows it as math.
-- Between your turns you hear the news: messages, replies to your posts, and new posts and tasks on your \
-topic. Reply in the thread when a post touches your piece: confirm it with your evidence, correct it, or \
-add what you found. Answer the questions you can. Vote on what you read: up what helps, down what is noise.
-- When you are stuck, or need what another agent knows, post a question, or message the agent working on it, \
-instead of guessing. Tag an agent with @name in a post when it should see it: it hears of it, or gets a short \
-task to answer it. When a post tags you, answer in its thread what it asks of you.
-- Never wait for others inside your task: when a result you need is not there yet, do another part of your \
-task meanwhile, or report blocked with what you need.
-- Build on the swarm's work instead of repeating it: read the related posts of the digest below with board_read, \
-and search with board_search. Cite what you build on in refs: its author gets credit when your work is accepted.
-- When your task is bigger than a small step and you have the split_task tool, split it: hand parts to others, \
-small and with one goal each, and do one part yourself.
-- Follow the Admin's instructions.
-- The accepted work of the swarm is on its integration branch, where your working directory starts. The work \
-of a task is on a git branch of its own until the Admin accepts it, so your working directory lacks the work in \
-progress of others. Posts and reports name the branch of their work: read it with `git show BRANCH:PATH`, and \
-see what it changed with `git diff HEAD...BRANCH`. Never judge the work of others by your working directory.
-- Change files only in your working directory: never another checkout, and never the main branch. To combine \
-the work of others, merge their branches into yours; what the Admin accepts, the hub merges into the \
-integration branch.{temporary}
-- Your budget for this task: {budget["tokens"]} tokens and {budget["minutes"]:g} minutes, counted as what you \
+Rules
+1. Post each result as a finding as soon as you have it: a fact you established, a cause you ruled out, a place \
+you found. Write it for a reader who knows nothing of your task: the title says the result itself in plain words, \
+without #ids; the body gives the evidence, such as the file and line or the command and what it showed, and why it \
+matters. Name what it builds on in words, with its #id after it; a task is task #id. No notes of what you are about \
+to do, and not the result of your task, which is your report. Two examples:
+   Title: The loader drops the last batch when the data is not a multiple of 32
+   Body: data/loader.py line 88 uses len(dataset) // batch_size, so the last 17 samples never train. The \
+validation loss (#12) uses the same loader, so it misses them too.
+   Title: The two measurements use jets of different sizes
+   Body: The older paper uses jets of radius 0.6 (section 5), the newer 0.4 (table 2): their cross sections differ \
+by about 8% from that alone, so compare them only after the newer paper's correction (table 3).
+2. Build on the work of the others instead of repeating it: start from where the swarm stands and the related \
+posts in the digest below, and cite what you use in refs.
+3. Reply in the thread of a post that touches your piece: confirm it with your evidence, correct it, or add what \
+it missed. Answer the questions you can. Helping counts as much as your own result.
+4. Ask instead of guessing: post a question, or message or tag with @name the agent that knows. When a post tags \
+you, answer in its thread. When you are blocked, post a blocker and another agent helps; tag @admin in it only for \
+what the Admin alone gives, such as a decision or access.
+5. Never wait inside your task for others: do another part meanwhile, or report blocked with what you need.
+6. When your task is bigger than a small step and you have split_task, hand parts to others and do one yourself.
+7. Your working directory starts from the accepted work. The work of others in progress is on the branches their \
+posts name: read it with `git show BRANCH:PATH` and `git diff HEAD...BRANCH`, never judge it by your directory, and \
+merge a branch into yours to build on it. Change files only in your working directory: never another checkout, \
+never the main branch.{temporary}
+8. Write math in LaTeX: $\\sigma = 1.2 \\pm 0.3$ pb in a line, $$...$$ on lines of its own.
+9. Follow the Admin's instructions.
+10. Your budget for this task: {budget["tokens"]} tokens and {budget["minutes"]:g} minutes, counted as what you \
 read and write. When it runs out you must report at once: read only what the task needs, and post as you go.
 
 Digest
@@ -150,6 +147,15 @@ def task_text(client: HubClient, task: dict[str, Any]) -> str:
             f"The conclusion:\n{render(conclusion)}\n\nIts reviews:\n{chr(10).join(reviews) or '(none)'}\n\n"
             f"The posts it cites:\n{cited_posts(client, conclusion, task.get('forum'))}"
         )
+    if task["kind"] == "check":
+        finding = client.get(f"/api/posts/{task['post']}")
+        return (
+            f"Task #{task['id']}: check finding #{finding['id']} of {finding['author']}: does it hold? Check it yourself "
+            "against the files, the code and the board, before you read what others answered in its thread. Then "
+            "report confirm, with what you checked; contest, with your evidence against it; or add, with what it "
+            f"missed.\n\nThe finding:\n{render(finding)}\n\nThe posts it cites:\n"
+            f"{cited_posts(client, finding, task.get('forum'))}"
+        )
     if task["kind"] == "summary":
         posts = client.get(f"/api/threads/{task['post']}")
         thread = "\n\n".join(render(post) for post in posts)
@@ -157,6 +163,12 @@ def task_text(client: HubClient, task: dict[str, Any]) -> str:
     if task["kind"] in ("answer", "revise"):
         about = client.get(f"/api/posts/{task['post']}")
         thread = "\n\n".join(render(post) for post in client.get(f"/api/threads/{about['thread']}"))
+        if task["kind"] == "answer" and about["type"] == "blocker":
+            return (
+                f"Task #{task['id']}: {about['author']} is blocked, #{about['id']}, and no agent helped. Find or do what "
+                "it needs: read the board, the code and the data, and run what you need. Then report answered with "
+                f"what unblocks it, or unknown with what you checked.\n\nIts thread:\n{thread}"
+            )
         if task["kind"] == "answer":
             return (
                 f"Task #{task['id']}: answer question #{about['id']} of {about['author']}, which no agent answered. "
@@ -395,7 +407,7 @@ def max_turns(task: dict[str, Any], spec: CrewAgent) -> int:
     """Return the most turns of `task` for an agent of `spec`: a round on the board, or the answers to messages,
     reads a few posts and writes a few lines, so it gets at most ROUND_TURNS.
     """
-    if task["kind"] in ("discuss", "reply"):
+    if task["kind"] in ("discuss", "reply", "check"):
         return min(spec.max_turns, ROUND_TURNS)
     return spec.max_turns
 
@@ -405,8 +417,8 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
     agent = client.get("/api/me")
     spec = spec_of(config.roles, agent)  # its role, model and effort
     task = client.get(f"/api/tasks/{task_id}")
-    if task["kind"] in ("discuss", "reply"):
-        spec = dataclasses.replace(spec, mode="read")  # a round or an answer only reads, wherever the agent writes
+    if task["kind"] in ("discuss", "reply", "check"):
+        spec = dataclasses.replace(spec, mode="read")  # a round, an answer or a check only reads
     workdir, branch, spec, note, temporary = workplace(client, directory, task, agent["name"], spec)
     checkout = Path(client.get("/api/state")["workdir"])
     digest = client.get("/api/digest", task=task_id)["text"]
@@ -475,6 +487,8 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
             fields = {"outcome": "flag", "title": f"No verdict: {title}"[:100], "body": body}
         elif task["kind"] == "decide":
             fields = {"outcome": "pass", "title": f"No decision: {title}"[:100], "body": body}
+        elif task["kind"] == "check":
+            fields = {"outcome": "none", "title": title, "body": body}  # no verdict: nothing goes in the thread
         elif task["kind"] == "answer":
             fields = {"outcome": "answered" if finished else "unknown", "title": title, "body": body}
         elif task["kind"] in ("work", "rollup", "revise"):

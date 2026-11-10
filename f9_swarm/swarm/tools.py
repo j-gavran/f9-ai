@@ -18,10 +18,14 @@ REPORTS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "work": (
         "Finish your task. outcome is done (with your conclusion: the claim in the title, the evidence and how "
         "you verified it in the body), failed (what you tried and why it did not work) or blocked (what you "
-        "need). The report goes on the board, where the Admin and the reviewers judge it.",
+        "need; when it is a tool you lack, name it in tools, and an agent that has it takes the task on). The "
+        "report goes on the board, where the Admin and the reviewers judge it.",
         {
             "outcome": {"type": "string", "enum": ["done", "failed", "blocked"]},
-            "title": {"type": "string", "description": "The conclusion in one line, at most 100 characters"},
+            "title": {
+                "type": "string",
+                "description": "The result in plain words, without #ids, at most 100 characters",
+            },
             "body": {"type": "string", "description": "Evidence, how you checked it, files changed; a few lines"},
             "refs": {
                 "type": "array",
@@ -32,6 +36,11 @@ REPORTS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
                 "type": "array",
                 "items": {"type": "string"},
                 "description": "1 to 3 short topics, such as pytorch or data-loading, that help others find it",
+            },
+            "tools": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "With blocked: the tools your task needs and you lack, such as knowledge_add",
             },
         },
         ["outcome", "title", "body"],
@@ -53,6 +62,22 @@ REPORTS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
             "verdict": {"type": "string", "enum": ["endorse", "challenge", "flag"]},
             "title": {"type": "string", "description": "Your verdict in one line"},
             "body": {"type": "string", "description": "What you checked and what you found"},
+        },
+        ["verdict", "title", "body"],
+    ),
+    "check": (
+        "Finish your check of the finding. verdict is confirm (you checked it and it holds: say how), contest (your "
+        "evidence says otherwise: give it) or add (it holds, and you add what it missed). Your answer goes in its "
+        "thread, where its author hears of it.",
+        {
+            "verdict": {"type": "string", "enum": ["confirm", "contest", "add"]},
+            "title": {"type": "string", "description": "What you found, in plain words, without #ids"},
+            "body": {"type": "string", "description": "What you checked, and the evidence: files, lines, values"},
+            "refs": {
+                "type": "array",
+                "items": {"type": ["integer", "string"]},
+                "description": "Posts it builds on: 12 of your subforum, f/<subforum>/12 of another",
+            },
         },
         ["verdict", "title", "body"],
     ),
@@ -169,6 +194,12 @@ STAFF: dict[str, dict[str, tuple[str, dict[str, Any], list[str]]]] = {
                 "priority": {"type": "integer"},
                 "after": {"type": "array", "items": {"type": "integer"}, "description": "Tasks it waits for"},
                 "subforum": {"type": "string", "description": "The subforum of its area, where it has one"},
+                "tools": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "The tools it needs that not every agent has, such as bash or knowledge_add: the hub "
+                    "gives it only to an agent that has them",
+                },
                 "closes": {
                     "type": "array",
                     "items": {"type": "string"},
@@ -189,6 +220,12 @@ STAFF: dict[str, dict[str, tuple[str, dict[str, Any], list[str]]]] = {
                 "detail": {"type": "string", "description": "What done means and how to check it"},
                 "role": {"type": "string"},
                 "after": {"type": "array", "items": {"type": "integer"}, "description": "Tasks it waits for"},
+                "tools": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "The tools it needs that not every agent has, such as bash or knowledge_add: the hub "
+                    "gives it only to an agent that has them",
+                },
                 "closes": {
                     "type": "array",
                     "items": {"type": "string"},
@@ -250,9 +287,12 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "post": (
         "Post on the board what others can use, as soon as you have it, and often: every fact you establish, "
         "cause you rule out or place you find (finding), something you did (action), what you want to know "
-        "(question; another agent answers it), suggest (proposal) or what blocks you (blocker). Reply with "
-        "reply_to to answer a question or add to a thread. A short title, and a body of a few lines in Markdown "
-        "that cites posts as #id rather than repeating them. Tag an agent with @name, such as @worker-2, when it "
+        "(question; another agent answers it), suggest (proposal) or what blocks you (blocker; another agent helps, "
+        "and @admin in it reaches the Admin, for what only the Admin gives, such as a decision). Reply with "
+        "reply_to to answer a question or add to a thread. Write it for a reader who knows nothing of your task: "
+        "a title that says the result itself in plain words, without #ids; a body of a few lines in Markdown with "
+        "the evidence, such as the file and line or the command and its output, and why it matters; what it builds "
+        "on in words, with its #id after it. Tag an agent with @name, such as @worker-2, when it "
         "should see the post: it hears of it, and answers in the thread; @admin reaches the Admin. Not for notes of "
         "what you are about to do, and not for your conclusion, which is your report.",
         {
@@ -476,7 +516,11 @@ def render(post: dict[str, Any], forum: str | None = None) -> str:
     elsewhere = forum is not None and post.get("forum", forum) != forum  # each subforum numbers its own posts
     name = f"f/{post['forum']}/{post['id']}" if elsewhere else f"#{post['id']}"
     head = f"{name} [{post['type']}{review}] {post['title']} -- by {post['author']}{verdict}{refs}{topics}"
-    return f"{head}\n{post['body']}" if post.get("body") else head
+    text = f"{head}\n{post['body']}" if post.get("body") else head
+    named = post.get("named") or {}
+    if named:  # what the posts it names by number are, so that the reader need not open them
+        text += "\n(" + "; ".join(f"#{number}: {title}" for number, title in named.items()) + ")"
+    return text
 
 
 class SwarmTools(Tools):
@@ -766,12 +810,18 @@ class SwarmTools(Tools):
         return "\n".join(lines) or "The leaderboard is empty."
 
     def _split_task(
-        self, title: str, detail: str, role: str = "", after: list[int] | None = None, closes: list[str] | None = None
+        self,
+        title: str,
+        detail: str,
+        role: str = "",
+        after: list[int] | None = None,
+        closes: list[str] | None = None,
+        tools: list[str] | None = None,
     ) -> str:
         data = {
             "title": title, "detail": detail, "role": role or self.task["role"], "priority": self.task["priority"],
             "parent": self.task["id"], "subforum": self.task.get("subforum", ""), "after": after or [],
-            "closes": closes or [],
+            "closes": closes or [], "tools": tools or [],
         }  # fmt: skip
         return f"Created task #{self.client.post('/api/tasks', data)['id']}."
 
@@ -784,11 +834,12 @@ class SwarmTools(Tools):
         after: list[int] | None = None,
         closes: list[str] | None = None,
         subforum: str | None = None,
+        tools: list[str] | None = None,
     ) -> str:
         forum = self.task.get("subforum", "") if subforum is None else subforum  # a lead's stay in its subforum
         data = {
             "title": title, "detail": detail, "role": role, "priority": priority, "parent": self.task["id"],
-            "subforum": forum, "after": after or [], "closes": closes or [],
+            "subforum": forum, "after": after or [], "closes": closes or [], "tools": tools or [],
         }  # fmt: skip
         return f"Created task #{self.client.post('/api/tasks', data)['id']}."
 
@@ -817,7 +868,7 @@ class SwarmTools(Tools):
     def _report(self, **fields: Any) -> str:
         if self.reported is not None:
             raise ToolError(f"You already reported, as #{self.reported}. Reply with one line, without tools.")
-        if self.task["kind"] in ("review", "opinion"):
+        if self.task["kind"] in ("review", "opinion", "check"):
             fields["outcome"] = fields.pop("verdict", "")
         elif self.task["kind"] in TITLES:
             fields = {"outcome": "done", "title": TITLES[self.task["kind"]], "body": fields.get("body", "")}

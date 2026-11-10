@@ -11,6 +11,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import signal
 import sys
@@ -54,12 +55,12 @@ from f9_swarm.swarm.branches import (
 )
 from f9_swarm.swarm.checks import Checker, before_of, check_text, command_of, current_base, facts, work_of
 from f9_swarm.swarm.closures import labels_of, register, status, table
-from f9_swarm.swarm.crew import PLANNING_KINDS, Crew, efforts_of
+from f9_swarm.swarm.crew import PLANNING_KINDS, TASK_TOOLS, Crew, efforts_of
 from f9_swarm.swarm.executor import Executor
 from f9_swarm.swarm.lifecycle import discard, files_of
 from f9_swarm.swarm.powers import Actor, Forbidden, PowersConfig
 from f9_swarm.swarm.reputation import Reputation
-from f9_swarm.swarm.roles import NAME, CrewFile, slots, spec_of
+from f9_swarm.swarm.roles import NAME, SKILL_TOOLS, CrewFile, slots, spec_of
 from f9_swarm.web import page
 
 LOGO = Path(__file__).resolve().parents[2] / "docs" / "images" / "f9swarm_emblem.png"
@@ -76,6 +77,8 @@ WAKE_TIMEOUT = 120.0  # seconds a stopping hub waits for the Admin's wake to end
 WORDS_SCORE = 0.25  # what matching the words of a search adds to a post's closeness in meaning, from 0 to 1
 DUPLICATES = 6  # the tasks closest to a planner's new one that the hub compares it with
 EXCERPT = 400  # characters of a message to the Admin in the item of its inbox
+NAMED = re.compile(r"(?<![\w/])(?<!task )#(\d+)", re.IGNORECASE)  # a post named by its number, not a task
+NAMED_MOST = 8  # posts named in a post whose titles come with it
 
 
 OPEN_STATUSES = ("starting", "running", "paused")  # a swarm in one of these has its crew
@@ -232,6 +235,25 @@ def _ids(values: Any, name: str) -> list[int]:
     return [_int(value, name) for value in values]
 
 
+def with_names(board: Board, posts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return `posts` with the titles of the posts each names by number in its title or body, as `named`: a reader
+    knows what #12 is without opening it.
+    """
+    found = []
+    for post in posts:
+        scope = board if post.get("forum", board.forum) == board.forum else board.scope(post["forum"])
+        named: dict[str, str] = {}
+        for match in NAMED.finditer(f"{post['title']} {post['body']}"):
+            number = int(match.group(1))
+            if number == post["id"] or str(number) in named or len(named) >= NAMED_MOST:
+                continue
+            other = scope.get_post(number)
+            if other is not None and other["state"] == "visible":
+                named[str(number)] = other["title"]
+        found.append({**post, "named": named})
+    return found
+
+
 def _refs(values: Any) -> list[int | str]:
     """Return the posts a post cites: 12 of its subforum, "f/<subforum>/12" of another."""
     if values is None:
@@ -364,6 +386,8 @@ class Hub:
         title = str(data.get("title", ""))
         body = str(data.get("body", ""))
         refs = _refs(data.get("refs"))
+        if actor.rank in ("member", "staff", "lead") and not data.get("checked") and not data.get("fallback"):
+            self.crew.plain_title(actor.name, data.get("task"), title)
         post_id = self.board.post(
             actor.name,
             kind,
@@ -379,6 +403,8 @@ class Hub:
         if data.get("pin"):
             self.board.update_post(post_id, pinned=1)
         self.crew.after_post(post_id)
+        if actor.rank in ("member", "staff", "lead") and not data.get("checked") and not data.get("fallback"):
+            self.crew.ask_check(self.board.get_post(post_id) or {"type": ""})
         for ref in sorted({ref for ref in refs if isinstance(ref, int)}):
             # Building on another agent's post is the best praise it gets, once per agent and post: of this subforum,
             # whose agents its reputation counts.
@@ -388,10 +414,19 @@ class Hub:
             if not self.board.has_event("cited", actor.name, cited["author"], ref):
                 reason = f"{actor.name} built on #{ref} in #{post_id}."
                 self.reputation.apply("cited", actor.name, cited["author"], reason, post=ref)
+            asked = self.board.get_post(int(cited["thread"])) if cited["parent"] is not None else None
+            if (
+                asked is not None
+                and asked["author"] == actor.name
+                and not self.board.has_event("helped", actor.name, cited["author"], ref)
+            ):
+                reason = f"{actor.name} built on #{ref}, an answer in the thread of its #{asked['id']}, in #{post_id}."
+                self.reputation.apply("helped", actor.name, cited["author"], reason, post=ref)
         # What needs the Admin waits in its inbox, the user's comments first of all.
         if actor.rank == "user":
             self.board.raise_item("admin", "user", f"{actor.name}, the user: {title}", stakes=3, post=post_id)
-        elif kind == "blocker":
+        elif kind == "blocker" and "admin" in mentioned(f"{title} {body}"):
+            # What only the Admin gives, such as a decision or access, wakes it at once; the crew helps with the rest.
             self.board.raise_item("admin", "blocker", f"{actor.name}: {title}", stakes=3, post=post_id)
         elif kind == "conclusion" and actor.rank != "admin" and data.get("task") is None:
             # The conclusion of a task reaches the Admin with its review, see `Crew.report`.
@@ -433,8 +468,8 @@ class Hub:
         leads = [name for name, role in self.config.roles.items() if "lead" in role.kinds]
         areas = (
             f" For a goal of several areas, also hire a {leads[0]} per area, and open a subforum for each before any "
-            "task: it leads the area, plans it and posts one roll-up of it for you to decide, instead of each "
-            "conclusion. Put every task in the subforum of its area."
+            "task: it leads the area and plans it, its team's conclusions are decided as they come, and its roll-up "
+            "of the area, which you decide, closes it. Put every task in the subforum of its area."
             if leads
             else ""
         )
@@ -660,6 +695,14 @@ class Hub:
             role = str(parent["role"])  # the role of the work it fixes
         base = self.crew.base(role) if role else None
         planning = "dispatch" if base is not None and "dispatch" in base.kinds else "work"
+        tools = [str(tool) for tool in data.get("tools") or []]
+        unknown = [tool for tool in tools if tool not in TASK_TOOLS]
+        if unknown:
+            raise BoardError(f"{', '.join(unknown)}: no tool a task may need; name tools of {', '.join(TASK_TOOLS)}.")
+        text = f"{data.get('title', '')} {data.get('detail', '')}"
+        for tool in SKILL_TOOLS:  # a task that names a tool by its exact name needs it
+            if re.search(rf"\b{tool}\b", text) and tool not in tools:
+                tools.append(tool)
         vector = None
         if parent is not None and parent["kind"] in PLANNING_KINDS:
             vector = self.hold_duplicate(parent, str(data.get("title", "")), str(data.get("detail", "")))
@@ -676,7 +719,9 @@ class Hub:
             subforum=forum,
             after=_ids(data.get("after"), "after"),
             closes=closes,
+            tools=tools,
         )
+        self.crew.need_tools(self.board.get_task(task_id) or {})
         model = embedding_model(self.config.models)
         if vector is not None and model is not None:
             self.board.store_vectors("task", [(task_id, self.board.forum, vector)], model.name)
@@ -891,6 +936,11 @@ class Hub:
         for name, why in helped.items():
             if name != post["author"] and self.reputation.spec(name) is not None:  # the crew, not the Admin
                 self.reputation.apply("contributed", "hub", name, why, post=post["id"])
+        for ref in post["refs"]:
+            for check in self.crew.checks_of(int(ref)):
+                if check["author"] != post["author"] and self.reputation.spec(check["author"]) is not None:
+                    why = f"Its check #{check['id']} of #{ref}, which accepted #{post['id']} built on, held."
+                    self.reputation.apply("helped", "hub", check["author"], why, post=check["id"])
         original = self.board.get_post(int(task["post"])) if task is not None and task["kind"] == "revise" else None
         if original is None:
             return
@@ -1178,7 +1228,8 @@ class Hub:
         detail = (
             f"Your sub-goal: {goal.strip()}\nBreak it into tasks for your team with create_task: small, each with one "
             "goal and a check that says when it is done, for the role worker. They run at once, so none waits for "
-            "another. When your team's work is over, you roll its conclusions up into one."
+            "another. Each conclusion of your team is decided as it comes; when your team's work is over, you sum it "
+            "up in a roll-up for the Admin."
         )
         return self.board.add_task(
             actor.name, f"Lead subforum {name}", detail, role=lead["role"], priority=1, assignee=lead["name"],
@@ -1199,10 +1250,6 @@ class Hub:
                 why = f"The roll-up #{rollup['id']} of subforum {name}, which builds on #{ref}, was {verdict}."
                 self.reputation.apply("team", "hub", cited["author"], why, sign=sign, post=rollup["id"])
         forums[name]["state"] = "closed" if verdict == "accepted" else "open"
-        if verdict == "accepted":
-            for task in self.board.tasks("review"):
-                if task["subforum"] == name:
-                    self.board.update_task(task["id"], status="done")  # its conclusion was decided with the roll-up
         if verdict == "rejected":
             forums[name]["asked"] = 1  # the plan below is its lead's one more
         self.board.set("subforums", json.dumps(forums))
@@ -1635,7 +1682,7 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
             if not posts:
                 raise NotFound(f"No thread {parts[1]}.")
             base = current_base(board) if any(post["type"] == "conclusion" for post in posts) else None
-            return [{**post, "check": check_text(board, post, base)} for post in posts]
+            return with_names(board, [{**post, "check": check_text(board, post, base)} for post in posts])
         if parts[0] == "posts" and (len(parts) == 2 or (len(parts) == 4 and parts[1] == "f")):
             # A post of any subforum, which agents read and cite: 12 of this one, f/<subforum>/12 of another; the
             # hub's check of the work of this one alone.
@@ -1644,7 +1691,8 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
             if post is None:
                 raise NotFound(f"No post {ref}.")
             mine = post["forum"] == board.forum
-            return {**post, "check": check_text(board, post, current_base(board)) if mine else ""}
+            shown = {**post, "check": check_text(board, post, current_base(board)) if mine else ""}
+            return with_names(board, [shown])[0]
         if parts == ["posts"]:
             return board.latest_posts(query.get("type"), _int(query.get("limit", 50), "limit"))
         if parts == ["search"]:
@@ -1748,16 +1796,18 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
                 return {
                     "closed": False,
                     "summary": "",
-                    "posts": board.scope(post["forum"]).thread(root),
+                    "posts": with_names(board, board.scope(post["forum"]).thread(root)),
                     "forum": post["forum"],
                 }
             posts = board.thread(root)
             if not board.closed(root):
-                return {"closed": False, "summary": "", "posts": posts}
+                return {"closed": False, "summary": "", "posts": with_names(board, posts)}
             kept = [item for item in posts if item["id"] in (root, post["id"]) or item["type"] == "decision"]
-            return {"closed": True, "summary": posts[0]["summary"] if posts else "", "posts": kept}
+            return {"closed": True, "summary": posts[0]["summary"] if posts else "", "posts": with_names(board, kept)}
         if parts == ["report"]:
             return {"text": hub.report()}
+        if parts == ["ledger"]:  # where the swarm stands, for its agents and on its website
+            return {"text": hub.crew.ledger()}
         if parts == ["subforums"]:
             return hub.crew.subforums()
         if parts == ["spend"]:
