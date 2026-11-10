@@ -73,7 +73,7 @@ def test_the_hub_checks_the_work_of_a_conclusion_before_its_review(team, monkeyp
     assert (item["post"], item["check"], item["ready"]) == (conclusion, "passes its check", True)
     text = briefing(hub.crew, 10)
     assert "stakes 2 conclusion (ready): " in text
-    assert f"  task #{task} (work) by worker-1 on m" in text
+    assert f"  task t{task} (work) by worker-1 on m" in text
     assert "  its work: swarm/" in text and "1 file changed" in text
     assert "  READY: endorsed by a reviewer, and its work merges and passes" in text
     assert "  #" in text and "endorse by reviewer-1 on small: Holds" in text
@@ -174,7 +174,7 @@ def test_a_decision_cancels_the_reviews_and_fixes_still_to_come(team, monkeypatc
     assert hub.board.get_task(review["id"])["status"] == "cancelled"
     assert hub.board.get_task(fix)["status"] == "cancelled"
     reasons = [event["reason"] for event in hub.board.events() if event["kind"] == "cancel"]
-    assert f"Task #{review['id']} is over: #{conclusion} was accepted already." in reasons
+    assert f"Task t{review['id']} is over: #{conclusion} was accepted already." in reasons
 
 
 def test_wait_returns_each_item_once(team, capsys):

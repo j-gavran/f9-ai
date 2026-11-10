@@ -255,6 +255,18 @@ def test_git_reads_the_repository(repo):
     assert call(tools, "git", args="branch -a").endswith("* main\n")  # it lists branches, to find the work of others
     assert "main" in call(tools, "git", args="branch --list ma*")
     assert "refs/heads/main" in call(tools, "git", args="for-each-ref refs/heads")
+    assert call(tools, "git", args="ls-tree -r --name-only main").splitlines() == ["[exit code 0]", "stats.py"]
+
+
+def test_git_reads_another_repository_with_c(repo, tmp_path_factory):
+    outside = tmp_path_factory.mktemp("outside").resolve()
+    elsewhere = Tools(outside, "read")
+    assert call(elsewhere, "git", args=f"-C {repo} log --format=%s").endswith("first\n")  # an absolute path
+    relative = f"-C {repo.parent} -C {repo.name} ls-tree --name-only main"  # each -C from the one before
+    assert call(elsewhere, "git", args=relative).splitlines()[1:] == ["stats.py"]
+    assert "is not a directory" in call(elsewhere, "git", args=f"-C {repo / 'nothing'} status")
+    assert "-C needs a directory" in call(elsewhere, "git", args="-C")
+    assert "Only these git commands" in call(elsewhere, "git", args=f"-C {repo} commit -m x")
 
 
 @pytest.mark.parametrize(

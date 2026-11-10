@@ -156,7 +156,7 @@ def test_a_task_for_a_busy_specialist_falls_back_to_its_role(config_file, tmp_pa
     hub.crew.schedule()
     assert hub.board.get_task(second)["assignee"] == "worker-1"
     assert hub.board.events()[0]["reason"].startswith(
-        f"Task #{second} waited 10 minutes for a physicist: worker-1, a worker"
+        f"Task t{second} waited 10 minutes for a physicist: worker-1, a worker"
     )
     digest = hub.crew.digest(Actor("worker-1", "member"), second)
     assert (
@@ -196,7 +196,7 @@ def test_a_task_for_busy_workers_falls_back_to_a_specialist_like_them_that_costs
     hub.crew.schedule()
     assert hub.board.get_task(second)["assignee"] == "tracer-1"
     assert hub.board.events()[0]["reason"].startswith(
-        f"Task #{second} waited 10 minutes for a worker: tracer-1, a tracer"
+        f"Task t{second} waited 10 minutes for a worker: tracer-1, a tracer"
     )
     hub.board.close()
 
@@ -226,7 +226,7 @@ def test_every_agent_has_a_profile_the_others_read(config_file, tmp_path, monkey
     tools = SwarmTools(hub.directory, "none", ToolsConfig(), Direct(hub, agent), hub.board.get_task(task))
     crew = tools.call("profiles", "{}")
     assert (
-        f"- {agent.name}, worker on m, working on task #{task} (Find the NaN): Does the work, with the evidence."
+        f"- {agent.name}, worker on m, working on task t{task} (Find the NaN): Does the work, with the evidence."
         in crew
     )
     assert "- numerics-1, numerics on claude, idle: Knows floating point" in crew and "score" not in crew

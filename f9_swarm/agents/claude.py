@@ -32,8 +32,8 @@ REFUSED = ["Bash(git push *)", "Bash(sudo *)"]  # a speed bump, as the bash guar
 # The read-only git commands, which the modes without Bash may run: to see the work of others on its branch.
 READ_GIT = [
     f"Bash(git {command}{rest})"
-    for command in ("diff", "log", "show", "status", "blame", "grep", "ls-files", "rev-parse", "merge-base",
-                    "for-each-ref")
+    for command in ("diff", "log", "show", "status", "blame", "grep", "ls-files", "ls-tree", "rev-parse",
+                    "merge-base", "for-each-ref")
     for rest in ("", " *")
 ]  # fmt: skip
 EFFORTS = ("low", "medium", "high", "xhigh", "max")  # what `claude --effort` takes

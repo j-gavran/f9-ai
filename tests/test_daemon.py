@@ -295,6 +295,9 @@ def test_a_subforum_has_no_caps_unless_it_is_given_some(swarm, tmp_path):
         daemon, config, token, repository(tmp_path / "other"), "Find the bug", budget_usd=0, budget_gpu_hours=4
     )
     assert daemon.board.scope(capped).get("budget_gpu_hours") == "4.0"
+    assert board.get("finding_checks") == ""  # checked, as by default
+    talk = join(daemon, config, token, repository(tmp_path / "talk"), "Write the talk", finding_checks=False)
+    assert daemon.board.scope(talk).get("finding_checks") == "off"  # unticked on the form, or --no-finding-checks
     with pytest.raises(HubError, match="must not be negative, 0 for none"):
         join(daemon, config, token, repository(tmp_path / "third"), "Find the leak", budget_usd=-1)
 
@@ -381,10 +384,12 @@ def test_the_commands_open_a_subforum_act_in_it_and_close_it(swarm, tmp_path, ca
     assert cli.main(["login", *options]) == 0
     out = capsys.readouterr().out
     assert f"Signed in to the swarm as {ME}" in out and "To pledge your Claude account and CERN models" in out
-    assert cli.main(["start", "Find the NaN", "-C", str(project), "--topic", "nan", *options]) == 0
+    started = ["start", "Find the NaN", "-C", str(project), "--topic", "nan", "--no-finding-checks", *options]
+    assert cli.main(started) == 0
     out = capsys.readouterr().out
     forum = forums.current(config)
     assert forum == "find-the-nan"  # named after its goal, unless named with --name
+    assert daemon.board.scope(forum).get("finding_checks") == "off"
     folders = set(daemon.forums.iterdir())
     assert cli.main(["start", "Find the NaN", "-C", str(project), *options]) == 1
     assert "A subforum is called find-the-nan already, or was: pick another name. Name it with --name." in (
@@ -880,6 +885,18 @@ def test_the_front_page_has_the_costs_of_every_subforum(swarm, tmp_path):
     daemon._front = None
     assert httpx.get(f"{url}/api/front", params={"token": token}).json()["spend"] == costs["total"]
     assert httpx.get(f"{url}/api/costs", params={"token": "nope"}).status_code == 403
+
+
+def test_a_repository_without_a_commit_is_copied_with_a_first_one_to_branch_from(config_file, tmp_path):
+    empty = tmp_path / "project"
+    subprocess.run(["git", "init", "-q", str(empty)], check=True)  # git init, and no commit yet
+    (tmp_path / "forums").mkdir()
+    assert forums.make_folder(tmp_path / "forums" / "talk", empty, {})
+    repo = tmp_path / "forums" / "talk" / "repo"
+    head = subprocess.run(["git", "-C", str(repo), "log", "--format=%s"], capture_output=True, text=True, check=True)
+    assert head.stdout == "The repository of subforum talk\n"  # the work branches from it
+    left = subprocess.run(["git", "-C", str(empty), "rev-parse", "-q", "--verify", "HEAD"], capture_output=True)
+    assert left.returncode != 0  # the folder itself stays as it is
 
 
 def test_the_name_suggested_for_a_subforum_is_the_first_words_of_its_goal():

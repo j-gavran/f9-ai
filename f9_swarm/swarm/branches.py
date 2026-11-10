@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from f9_swarm.log import logger
+from f9_swarm.swarm.board import task_ref
 
 # Caches are left out of commits, also in a repository whose .gitignore does not exclude them.
 CACHES = [":(exclude,glob)**/__pycache__/**", ":(exclude,glob)**/*.pyc", ":(exclude,glob)**/.pytest_cache/**"]
@@ -124,13 +125,15 @@ def worktree(workdir: Path, directory: Path, task: dict[str, Any], agent: str) -
     if known is not None:
         added = git(workdir, "worktree", "add", "-q", str(path), known)
         if added.returncode != 0:
-            raise RuntimeError(f"Cannot check out the work of task #{task['id']}: {added.stderr.strip()[:300]}")
+            raise RuntimeError(
+                f"Cannot check out the work of task {task_ref(task['id'])}: {added.stderr.strip()[:300]}"
+            )
         return path, known
     branch = f"swarm/{directory.name}/t{task['id']}-{agent}"
     start = git(workdir, "rev-parse", base_of(workdir, directory)).stdout.strip()
     added = git(workdir, "worktree", "add", "-q", "-B", branch, str(path), start)
     if added.returncode != 0:
-        raise RuntimeError(f"Cannot make the worktree of task #{task['id']}: {added.stderr.strip()[:300]}")
+        raise RuntimeError(f"Cannot make the worktree of task {task_ref(task['id'])}: {added.stderr.strip()[:300]}")
     git(workdir, "update-ref", start_ref(directory, path.name), start)  # for its diff, once it is merged
     return path, branch
 
@@ -207,7 +210,7 @@ def remove_worktrees(workdir: Path, directory: Path) -> None:
                 *NO_HOOKS,
                 "-q",
                 "-m",
-                f"Task #{path.name[1:]}: unfinished when the swarm stopped",
+                f"Task {task_ref(path.name[1:])}: unfinished when the swarm stopped",
             )
         drop(workdir, path)
 
@@ -216,12 +219,14 @@ def commit(path: Path, task: dict[str, Any], agent: str) -> str | None:
     """Commit what the agent changed in its worktree, and return the commit, or None when it changed nothing."""
     added = git(path, "add", "-A", "--", ".", *CACHES)
     if added.returncode != 0:
-        raise RuntimeError(f"Cannot stage the changes of task #{task['id']}: {added.stderr.strip()[:300]}")
+        raise RuntimeError(f"Cannot stage the changes of task {task_ref(task['id'])}: {added.stderr.strip()[:300]}")
     if git(path, "diff", "--cached", "--quiet").returncode == 0:
         return None
-    done = git(path, *as_author(agent), "commit", *NO_HOOKS, "-q", "-m", f"Task #{task['id']}: {task['title']}")
+    done = git(
+        path, *as_author(agent), "commit", *NO_HOOKS, "-q", "-m", f"Task {task_ref(task['id'])}: {task['title']}"
+    )
     if done.returncode != 0:
-        raise RuntimeError(f"Cannot commit the changes of task #{task['id']}: {done.stderr.strip()[:300]}")
+        raise RuntimeError(f"Cannot commit the changes of task {task_ref(task['id'])}: {done.stderr.strip()[:300]}")
     return git(path, "rev-parse", "--short", "HEAD").stdout.strip()
 
 

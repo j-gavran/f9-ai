@@ -1,10 +1,13 @@
+import json
+
 import pytest
 from test_crew import ROLES, STAFF, make_swarm
 from test_teamwork import ADMIN, Direct
 
 from f9_swarm.swarm import member
+from f9_swarm.swarm.admin import AdminTools
 from f9_swarm.swarm.board import BoardError
-from f9_swarm.swarm.powers import Actor
+from f9_swarm.swarm.powers import Actor, Forbidden
 
 
 @pytest.fixture
@@ -69,7 +72,7 @@ def test_a_check_answers_in_the_findings_thread_and_a_contest_asks_its_author(te
     team.crew.schedule()
     checker = Actor(team.board.get_task(check["id"])["assignee"], "member")
     text = member.task_text(Direct(team, ADMIN), team.board.get_task(check["id"]))
-    assert text.startswith(f"Task #{check['id']}: check finding #{finding} of {agent.name}: does it hold?")
+    assert text.startswith(f"Task t{check['id']}: check finding #{finding} of {agent.name}: does it hold?")
     assert "before you read what others answered in its thread" in text
     data = {"task": check["id"], "outcome": "contest", "title": "p is clamped already", "body": "loss.py line 12."}
     reply = team.board.get_post(team.crew.report(checker, data, team.post)["post"])
@@ -163,3 +166,27 @@ def test_help_earns_credit_when_the_asker_builds_on_it_or_a_check_held(team):
     held = [reason for reason in points(team, checkers[finding], "helped") if reason.startswith("Its check #")]
     assert len(held) == 1 and held[0].endswith(f"of #{finding}, which accepted #{conclusion} built on, held.")
     assert not any(f"of #{second}," in reason for reason in points(team, checkers[second], "helped"))  # contested
+
+
+def test_a_subforum_may_go_without_checks_of_findings(team):
+    task, agent = at_work(team, "Find where the loss becomes NaN")
+    team.post(agent, {"type": "finding", "title": "The focal term takes log(0)", "task": task})
+    [waiting] = checks(team)
+    with pytest.raises(BoardError, match="Every decision needs a reason"):
+        team.set_finding_checks(ADMIN, False, " ")
+    with pytest.raises(Forbidden):
+        team.set_finding_checks(agent, False, "I need no check")
+    with pytest.raises(BoardError, match="Say on, true or false"):
+        Direct(team, ADMIN).post("/api/finding-checks", {"on": "off", "reason": "A talk"})
+    tools = AdminTools(Direct(team, ADMIN))
+    answer = tools.call("finding_checks", json.dumps({"on": False, "reason": "A talk: the reviews suffice"}))
+    assert answer == "Checks of findings are off."
+    assert team.board.get_task(waiting["id"])["status"] == "cancelled"  # the check that waited ends
+    assert team.state()["finding_checks"] is False
+    team.post(agent, {"type": "finding", "title": "The scale overflows in float16", "task": task})
+    assert [found["id"] for found in checks(team)] == [waiting["id"]]  # and no new one comes
+    reasons = [event["reason"] for event in team.board.events()]
+    assert "Checks of findings off: A talk: the reviews suffice" in reasons
+    assert Direct(team, ADMIN).post("/api/finding-checks", {"on": True, "reason": "Code again"})["finding_checks"]
+    team.post(agent, {"type": "finding", "title": "The loader drops the last batch", "task": task})
+    assert len(checks(team)) == 2

@@ -119,7 +119,7 @@ def test_a_check_runs_in_the_loop_and_answers_in_the_findings_thread(served, mon
     model = Scripted([("board_read", {"post": finding}), ("report", verdict)])
     work(hub, port, check["id"], model, monkeypatch)
     first = model.seen[0]
-    assert first[1]["content"].startswith(f"Task #{check['id']}: check finding #{finding} of {author}: does it hold?")
+    assert first[1]["content"].startswith(f"Task t{check['id']}: check finding #{finding} of {author}: does it hold?")
     assert "write_file" not in model.tools and "bash" not in model.tools  # a check only reads
     assert "read_file" in model.tools and "report" in model.tools
     [answer] = [post for post in hub.board.thread(finding) if post["parent"] == finding]

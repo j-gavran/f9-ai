@@ -311,7 +311,7 @@ def test_a_failed_roll_up_opens_the_subforum_and_its_lead_plans_again(forum):
     forum.crew.cancel(rollup["id"], "admin", "The lead is off the goal")
     forum.crew.check_subforums()
     assert forum.crew.subforums()["loss"]["state"] == "open"
-    assert f"Your roll-up, task #{rollup['id']}, cancelled." in lead_tasks(forum)[-1]["detail"]
+    assert f"Your roll-up, task t{rollup['id']}, cancelled." in lead_tasks(forum)[-1]["detail"]
     finish_planning(forum)
     forum.crew.check_subforums()
     assert rollups(forum) == []  # nothing new since the cancelled one

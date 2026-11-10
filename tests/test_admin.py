@@ -271,11 +271,11 @@ def test_the_admin_tools_act_through_the_hub_with_its_powers(running):
         "Error: EB1:M1 is registered already"
     )
     assert (
-        tools.call("add_task", json.dumps({"title": "Check the clamp", "detail": "Run 10 epochs"})) == "Added task #1."
+        tools.call("add_task", json.dumps({"title": "Check the clamp", "detail": "Run 10 epochs"})) == "Added task t1."
     )
-    assert tools.call("cancel_task", json.dumps({"task": 1, "reason": "Not needed"})) == "Cancelled task #1."
+    assert tools.call("cancel_task", json.dumps({"task": "t1", "reason": "Not needed"})) == "Cancelled task t1."
     assert (
-        tools.call("cancel_task", json.dumps({"task": 1, "reason": "again"})) == "Error: Task #1 is cancelled already."
+        tools.call("cancel_task", json.dumps({"task": 1, "reason": "again"})) == "Error: Task t1 is cancelled already."
     )
     posted = tools.call("post", json.dumps({"title": "Clamp first", "pin": True}))
     assert hub.board.get_post(int(posted.removeprefix("Posted #").rstrip(".")))["pinned"] == 1

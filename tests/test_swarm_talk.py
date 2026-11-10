@@ -350,7 +350,7 @@ def test_a_round_on_the_board_gives_way_to_a_task_of_its_role(crew):
     assert crew.board.get_task(other_round)["status"] == "working"  # a reviewer, on a model no worker needs
     answer = crew.crew.heartbeat(Actor("worker-3", "member"), {"task": round_task, "turns": 2})
     assert (answer["stop"], answer["cancelled"]) == ("Your task was cancelled.", True)  # it stops without a report
-    assert f"Round #{round_task} ends: a task of the workers waits." in json.dumps(crew.board.events())
+    assert f"Round task t{round_task} ends: a task of the workers waits." in json.dumps(crew.board.events())
     crew.crew.executor._processes[f"t{round_task}"].code = 0  # its process ends
     crew.crew.check()
     crew.crew.schedule()

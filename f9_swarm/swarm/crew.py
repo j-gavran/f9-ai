@@ -18,7 +18,7 @@ from f9_swarm.cern.gateway import CernModel, ready
 from f9_swarm.compute.hosts import LOCAL_EFFORTS, LocalModel
 from f9_swarm.config import Config, check_effort
 from f9_swarm.swarm.allocations import taken_out
-from f9_swarm.swarm.board import Board, BoardError, mentioned
+from f9_swarm.swarm.board import Board, BoardError, mentioned, task_ref
 from f9_swarm.swarm.checks import endorsed as endorsed_post
 from f9_swarm.swarm.checks import facts, hold
 from f9_swarm.swarm.closures import table
@@ -91,7 +91,7 @@ LOOSE_FINDINGS = 10  # of those, in its digest
 ANSWER_EVERY = 5  # turns between the reminders of the messages that wait for an agent's answer
 TASK_TOOLS = (*MODE_TOOLS["full"], *SKILL_TOOLS)  # the tools a task may need, which not every agent has
 MODE_WORDS = {"none": "no files", "read": "reads files", "write": "edits files", "full": "edits files, runs commands"}
-TITLE_IDS = re.compile(r"(?:task\s+)?#\d+|\bf/[a-z0-9_-]+/\d+", re.IGNORECASE)  # posts and tasks named by number
+TITLE_IDS = re.compile(r"(?:task\s+)?#\d+|\bf/[a-z0-9_-]+/\d+|(?-i:\bt\d+\b)", re.IGNORECASE)  # posts, tasks by number
 TITLED_KINDS = ("work", "rollup", "revise", "answer", "check")  # reports whose title is a post the others read
 CHECK_WORDS = {"confirm": "Confirmed", "contest": "Contested", "add": "Adds"}  # how a check's answer starts
 RELATED_FULL = 3  # related posts whose text a digest carries in full, besides the titles of the rest
@@ -506,9 +506,7 @@ class Crew:
             found = working.get(actor["task"])
             doing = "idle"
             if found is not None:
-                doing = (
-                    f"working on task #{found['id']}, turn {found['turns']}, {found['tokens']} tokens: {found['title']}"
-                )
+                doing = f"working on task {task_ref(found['id'])}, turn {found['turns']}, {found['tokens']} tokens: {found['title']}"
             status = f", {actor['status']}" if actor["status"] != "active" else ""
             skills = f"; skills {', '.join(actor['skills'])}" if actor["skills"] else ""
             lines.append(
@@ -566,14 +564,14 @@ class Crew:
             if actor["status"] != "retired" and not self.lacks(str(actor["name"]), tools):
                 return
         if any(
-            item["kind"] == "tools" and item["subject"].startswith(f"Task #{task['id']} ")
+            item["kind"] == "tools" and item["subject"].startswith(f"Task {task_ref(task['id'])} ")
             for item in self.board.inbox("admin")
         ):
             return
         skills = [skill.name for skill in self.config.skills.values() if set(tools) & set(skill.tools)]
         hint = f", such as one with the skill {' or '.join(skills)}" if skills else ""
         subject = (
-            f"Task #{task['id']} needs {', '.join(tools)}, which no agent of the crew has: hire an agent that has "
+            f"Task {task_ref(task['id'])} needs {', '.join(tools)}, which no agent of the crew has: hire an agent that has "
             f"them{hint}. It waits for one: {task['title']}"
         )
         self.board.raise_item("admin", "tools", subject[: self.settings.title_chars * 2], stakes=2)
@@ -795,7 +793,7 @@ class Crew:
             if agent is None:
                 continue
             if (agent["role"] == role and agent["name"] not in busy) or task["model"] in wanted:
-                self.cancel(task["id"], "hub", f"Round #{task['id']} ends: a task of the {role}s waits.")
+                self.cancel(task["id"], "hub", f"Round task {task_ref(task['id'])} ends: a task of the {role}s waits.")
                 ended.add(task["id"])
                 return
 
@@ -947,7 +945,7 @@ class Crew:
                 if rollups and rollups[-1]["status"] in ("failed", "cancelled"):
                     forum.update(state="open", asked=1)  # the plan below is its lead's one more
                     changed = True
-                    why = f"Your roll-up, task #{rollups[-1]['id']}, {rollups[-1]['status']}."
+                    why = f"Your roll-up, task {task_ref(rollups[-1]['id'])}, {rollups[-1]['status']}."
                     self.plan_subforum(name, f"{why} Plan the work the sub-goal still needs.")
                 continue
             running = ("open", "assigned", "working")
@@ -1010,6 +1008,8 @@ class Crew:
         """
         if post["type"] != "finding" or post["parent"] is not None or post["task"] is None:
             return
+        if self.board.get("finding_checks") == "off":
+            return  # the subforum goes without them: its conclusions are reviewed all the same
         source = self.board.get_task(int(post["task"]))
         role = self.role_of_kind("work")
         if source is None or source["kind"] not in ("work", "revise", "answer") or role is None:
@@ -1105,7 +1105,7 @@ class Crew:
         if role is None or not any(actor["role"] == role for actor in self.agents()):
             return False
         detail = (
-            f"Conclusion #{conclusion} of task #{task['id']} ({task['title']}) goes back to be fixed. {why}\n\n"
+            f"Conclusion #{conclusion} of task {task_ref(task['id'])} ({task['title']}) goes back to be fixed. {why}\n\n"
             "Read the conclusion and its thread with board_read. Fix the work and report done with the revised "
             "conclusion, or report holds with the evidence that it is right as it is, or failed if it cannot be fixed."
         )
@@ -1142,7 +1142,7 @@ class Crew:
                 and task["status"] in ("open", "assigned", "working")
                 and (not keep or task["assignee"] != keep)
             ):
-                self.cancel(task["id"], "hub", f"Task #{task['id']} is over: {reason}")
+                self.cancel(task["id"], "hub", f"Task {task_ref(task['id'])} is over: {reason}")
 
     def in_flight(self, kind: str) -> list[dict[str, Any]]:
         """Return the tasks of `kind` that are open or being worked on."""
@@ -1176,9 +1176,9 @@ class Crew:
         if task is None:
             raise BoardError(f"There is no task {task_id}.")
         if task["status"] in ("done", "failed", "cancelled"):
-            raise BoardError(f"Task #{task_id} is {task['status']} already.")
+            raise BoardError(f"Task {task_ref(task_id)} is {task['status']} already.")
         self.board.update_task(task_id, status="cancelled")
-        self.board.log("cancel", by, task["assignee"] or "hub", reason or f"Task #{task_id} cancelled")
+        self.board.log("cancel", by, task["assignee"] or "hub", reason or f"Task {task_ref(task_id)} cancelled")
 
     def draft(self, kind: str, guidance: str = "") -> int | None:
         """Queue the scribe's draft of the final report or of a checkpoint, and return it; one at a time."""
@@ -1200,7 +1200,7 @@ class Crew:
         open_tasks = []
         for task in board.tasks():
             if task["kind"] == "work" and task["status"] in ("open", "assigned", "working", "review"):
-                open_tasks.append(f"- task #{task['id']} {task['status']}: {task['title']}")
+                open_tasks.append(f"- task {task_ref(task['id'])} {task['status']}: {task['title']}")
         if kind == "report":
             title = "Draft the final report"
             ask = (
@@ -1328,8 +1328,10 @@ class Crew:
         PLAN_GRACE, so that the Admin's hires, subforums and tasks come first; again `dispatch_minutes` after the
         last plan once the board has news that may call for work, such as a finding or a decision; and without
         news, less and less often while the plans leave them idle. The leads of the open subforums plan them first,
-        each for its area, else a planner; never while a lead plans, whose tasks are on their way. Agents idle
-        for `idle_minutes` raise an item for the Admin. The narrow phase runs few tasks on purpose.
+        each for its area, else a planner; never while a lead plans, whose tasks are on their way. Nor while the
+        work waits for tasks under way: those of the Admin's hold, or those that all the open work waits for,
+        whose plan is laid: work made up to fill idle agents only costs its reviews. Agents idle for
+        `idle_minutes` raise an item for the Admin, unless it holds. The narrow phase runs few tasks on purpose.
         """
         idle = self.unoccupied()
         now = time.time()
@@ -1355,12 +1357,15 @@ class Crew:
             since = now
             self.board.set("idle_since", str(now))
         names = ", ".join(f"{actor['name']} ({actor['role']})" for actor in idle)
+        held = self.held_for()
+        waits = held or self.plan_waits()
         plans = int(self.board.get("idle_plans") or 0)
         wait = self.settings.dispatch_minutes * 60 * 2 ** min(plans, IDLE_BACKOFF)
         if self.news_mark() > int(self.board.get("plan_mark") or 0):
             wait = self.settings.dispatch_minutes * 60  # the board moved since the last plan: plan again soon
         due = (
             now - since >= PLAN_GRACE
+            and not waits
             and not self.in_flight("dispatch")
             and not self.in_flight("lead")
             and now - float(self.board.get("last_dispatch", "0")) >= wait
@@ -1372,8 +1377,9 @@ class Crew:
                     name,
                     f"These agents have nothing to do: {names}. Plan the next tasks of your sub-goal for them, where "
                     "it needs more: a part that no task covers yet, a part split off a big task, or what a finding of "
-                    "your area calls for. When the work of your area only waits for reviews or results in progress, "
-                    "plan nothing, and say so.",
+                    "your area calls for. Work that needs a result in progress waits for it: create it with after. "
+                    "When the work of your area only waits for reviews or results in progress, plan nothing, and say "
+                    "so: never make up work to fill an idle agent.",
                 )
             self.board.set("last_dispatch", str(now))
             self.board.set("plan_mark", str(self.news_mark()))
@@ -1385,13 +1391,15 @@ class Crew:
                 "goal, where there is such work: what a finding that no task takes up yet calls for, a part of the "
                 "work that no task covers yet, a part split off a big task, or the next step that builds on accepted "
                 "work. Never a task that only reviews, checks or "
-                "reruns work that is done: the reviewers and the hub's check do that. When all the work left for "
-                "a role waits for reviews, decisions or results in progress, plan nothing for it, and say so."
+                "reruns work that is done: the reviewers and the hub's check do that. Work that needs a result in "
+                "progress waits for it: create it with after. When all the work left for a role waits for reviews, "
+                "decisions or results in progress, plan nothing for it, and say so: never make up work to fill an "
+                "idle agent, which only costs its reviews."
                 + (" Put each task in the subforum of its area." if self.open_subforums() else ""),
             )
             if planned is not None:
                 self.board.set("idle_plans", str(plans + 1))
-        if self.settings.idle_minutes and now - since >= self.settings.idle_minutes * 60:
+        if self.settings.idle_minutes and now - since >= self.settings.idle_minutes * 60 and not held:
             open_items = [item for item in self.board.inbox("admin") if item["kind"] == "idle"]
             if not open_items:
                 minutes = int((now - since) / 60)
@@ -1511,6 +1519,39 @@ class Crew:
         )
         self.board.raise_item("admin", "hire", subject[: self.settings.title_chars * 3], stakes=2)
 
+    def over(self, task_id: int) -> bool:
+        """Return whether task `task_id` is over, or gone: nothing waits for it any more."""
+        found = self.board.get_task(task_id)
+        return found is None or found["status"] not in ("open", "assigned", "working")
+
+    def held_for(self) -> list[int]:
+        """Return the tasks the Admin holds new work for, those of its hold that are not over: the rest of the work
+        needs their results first. A hold whose tasks are all over ends, and the log says so.
+        """
+        hold = json.loads(self.board.get("hold") or "null")
+        if not hold:
+            return []
+        waiting = [number for number in hold["tasks"] if not self.over(number)]
+        if not waiting:
+            self.board.set("hold", "")
+            ended = ", ".join(task_ref(number) for number in hold["tasks"])
+            self.board.log("hold", "hub", "swarm", f"The hold is over: {ended} ended.")
+        return waiting
+
+    def plan_waits(self) -> list[int]:
+        """Return the tasks that all the open work waits for, when it does: its plan is laid, and idle agents wait
+        for those tasks too. None when some open work waits for nothing, or none is open.
+        """
+        waits: set[int] = set()
+        for task in self.board.tasks("open"):
+            if task["kind"] not in ("work", "revise"):
+                continue
+            pending = [earlier for earlier in task["after"] if not self.over(earlier)]
+            if not pending:
+                return []
+            waits.update(pending)
+        return sorted(waits)
+
     def open_work(self) -> str:
         """Return what the open tasks wait for, by role: why idle agents have nothing to take."""
         waiting: dict[str, int] = {}
@@ -1531,7 +1572,7 @@ class Crew:
     def flag(self, agent: str, task: dict[str, Any], what: str, calls: list[str]) -> None:
         """Queue a task for the role that moderates about what the hub saw `agent` do, one at a time per agent."""
         seen = (
-            f"Agent {agent} {what} on task #{task['id']} ({task['title']}). Its last tool calls: "
+            f"Agent {agent} {what} on task {task_ref(task['id'])} ({task['title']}). Its last tool calls: "
             f"{'; '.join(calls[-3:]) or 'none'}."
         )
         self.moderate(agent, f"Look into {agent}: {what}", seen)
@@ -1616,7 +1657,9 @@ class Crew:
             if self.still_running(task):
                 continue  # a process still ends that removes the worktree this task would use
             if task["kind"] == "check" and task["status"] == "open" and self.answered(int(task["post"])):
-                self.cancel(task["id"], "hub", f"Task #{task['id']} is over: #{task['post']} has an answer already.")
+                self.cancel(
+                    task["id"], "hub", f"Task {task_ref(task['id'])} is over: #{task['post']} has an answer already."
+                )
                 continue
             role = self.role_for(task)
             if role is None:
@@ -1648,7 +1691,11 @@ class Crew:
                 elif actor is not None and actor["task"] is not None and task["kind"] != "discuss":
                     current = self.board.get_task(actor["task"])  # a round of the agent gives way
                     if current is not None and current["kind"] == "discuss" and current["status"] == "working":
-                        self.cancel(current["id"], "hub", f"Round #{current['id']} ends: task #{task['id']} waits.")
+                        self.cancel(
+                            current["id"],
+                            "hub",
+                            f"Round task {task_ref(current['id'])} ends: task {task_ref(task['id'])} waits.",
+                        )
             else:
                 tools = task.get("tools") or []
                 choice = self.pick(role, family, busy | self.excluded(task), task["kind"], tools=tools)
@@ -1658,14 +1705,14 @@ class Crew:
                     choice = self.pick(like, family, busy | self.excluded(task), task["kind"], unpaid, tools)
                     if choice is not None:
                         minutes = (time.time() - task["updated"]) / 60
-                        why = f"Task #{task['id']} waited {minutes:.0f} minutes for a {role}: {choice[0]}, a {like}, takes it."
+                        why = f"Task {task_ref(task['id'])} waited {minutes:.0f} minutes for a {role}: {choice[0]}, a {like}, takes it."
                         self.board.log("fallback", "hub", choice[0], why)
                         break
                 if choice is None and task["kind"] == "dispatch":
                     # The idle agents plan their own next tasks rather than wait for a busy planner.
                     choice = self.planner(busy)
                     if choice is not None:
-                        why = f"Task #{task['id']} found no free planner: {choice[0]} plans the work instead."
+                        why = f"Task {task_ref(task['id'])} found no free planner: {choice[0]} plans the work instead."
                         self.board.log("fallback", "hub", choice[0], why)
                 if choice is None and task["kind"] != "discuss":
                     self.preempt(role, busy | self.excluded(task), ended)
@@ -1693,7 +1740,7 @@ class Crew:
             return False  # a round gives way to the task
         self.board.update_task(task["id"], status="open", assignee=None)
         minutes = (time.time() - task["updated"]) / 60
-        why = f"Task #{task['id']} waited {minutes:.0f} minutes for {actor['name']}, busy: any free {task['role']} takes it."
+        why = f"Task {task_ref(task['id'])} waited {minutes:.0f} minutes for {actor['name']}, busy: any free {task['role']} takes it."
         self.board.log("reassign", "hub", str(actor["name"]), why)
         return True
 
@@ -1702,7 +1749,7 @@ class Crew:
         to its messages, end with it; other work goes back to its role.
         """
         if task["kind"] in SHORT_KINDS:
-            self.cancel(task["id"], "hub", f"Task #{task['id']} ends: {task['assignee']} left the crew.")
+            self.cancel(task["id"], "hub", f"Task {task_ref(task['id'])} ends: {task['assignee']} left the crew.")
         else:
             self.board.update_task(task["id"], status="open", assignee=None)
 
@@ -1718,11 +1765,7 @@ class Crew:
 
     def ready(self, task: dict[str, Any]) -> bool:
         """Return whether the tasks `task` waits for are over: their results are in, or they failed."""
-        for earlier in task["after"]:
-            found = self.board.get_task(earlier)
-            if found is not None and found["status"] in ("open", "assigned", "working"):
-                return False
-        return True
+        return all(self.over(earlier) for earlier in task["after"])
 
     def excluded(self, task: dict[str, Any]) -> set[str]:
         """Return the agents that may not take `task`: the one that asked the question an answer is for, the one
@@ -1751,7 +1794,11 @@ class Crew:
         self.board.set_task(agent, task["id"])
         for other in self.board.tasks("assigned"):
             if other["assignee"] == agent and other["kind"] == "discuss":  # a round is for an idle agent
-                self.cancel(other["id"], "hub", f"Round #{other['id']} ends: {agent} took task #{task['id']}.")
+                self.cancel(
+                    other["id"],
+                    "hub",
+                    f"Round task {task_ref(other['id'])} ends: {agent} took task {task_ref(task['id'])}.",
+                )
         log = self.directory / "logs" / f"t{task['id']}-{agent}.log"
         args = [str(self.directory), str(task["id"]), model, str(self.config_file)]
         scratch = scratch_of(self.directory, task["id"])
@@ -1764,7 +1811,7 @@ class Crew:
         except RuntimeError as e:  # no runner takes it after all: it waits for the next round
             self.board.set_task(agent, None)
             self.board.update_task(task["id"], status="open", assignee=None, attempts=task["attempts"])
-            self.board.log("retry", "hub", agent, f"Task #{task['id']} waits: {e}")
+            self.board.log("retry", "hub", agent, f"Task {task_ref(task['id'])} waits: {e}")
 
     # Life signs.
 
@@ -1827,21 +1874,23 @@ class Crew:
         if failures < self.settings.attempts and reason != "the swarm stopped":
             self.board.update_task(task["id"], status="open", assignee=None, failures=failures)
             self.board.log(
-                "retry", "hub", task["assignee"] or "hub", f"Task #{task['id']} goes back to open: {reason}."
+                "retry", "hub", task["assignee"] or "hub", f"Task {task_ref(task['id'])} goes back to open: {reason}."
             )
             return
         self.board.update_task(task["id"], status="failed", failures=failures)
-        self.reputation.apply("fail", "hub", task["assignee"] or "hub", f"Task #{task['id']} failed: {reason}.")
+        self.reputation.apply(
+            "fail", "hub", task["assignee"] or "hub", f"Task {task_ref(task['id'])} failed: {reason}."
+        )
         if task["kind"] in ("review", "opinion") and task["post"]:
             # Its conclusion waits for no other review: the Admin decides it, which ends the work's review too.
             self.board.raise_item(
                 "admin", "failed",
-                f"Task #{task['id']} failed: {reason}. Conclusion #{task['post']} has no review now: decide it, or "
+                f"Task {task_ref(task['id'])} failed: {reason}. Conclusion #{task['post']} has no review now: decide it, or "
                 "add a task to check it.",
                 stakes=2, post=task["post"],
             )  # fmt: skip
             return
-        self.board.raise_item("admin", "failed", f"Task #{task['id']} failed: {reason}.", stakes=2)
+        self.board.raise_item("admin", "failed", f"Task {task_ref(task['id'])} failed: {reason}.", stakes=2)
 
     # What a working agent hears from the hub.
 
@@ -1876,7 +1925,7 @@ class Crew:
         fresh = []
         for other in self.board.tasks():
             if other["created"] > since and other["created_by"] != name and other["kind"] in PLANNED_KINDS:
-                fresh.append(f"- task #{other['id']} {other['title']} ({other['role'] or 'any role'})")
+                fresh.append(f"- task {task_ref(other['id'])} {other['title']} ({other['role'] or 'any role'})")
         if not fresh:
             return []
         return ["[hub] Others created tasks since your last step: never create them again.\n" + "\n".join(fresh[:12])]
@@ -1958,7 +2007,7 @@ class Crew:
         elif len(calls) >= LOOP_STOP and len(set(calls[-LOOP_STOP:])) == 1:
             stop = f"You made the same tool call {LOOP_STOP} times in a row."
             self.reputation.apply(
-                "loop", "hub", actor.name, f"Task #{task['id']} stopped: the same call {LOOP_STOP} times."
+                "loop", "hub", actor.name, f"Task {task_ref(task['id'])} stopped: the same call {LOOP_STOP} times."
             )
             self.flag(actor.name, task, f"made the same tool call {LOOP_STOP} times in a row", calls)
         elif len(calls) >= LOOP_WARN and len(set(calls[-LOOP_WARN:])) == 1 and not task["warned"]:
@@ -2077,7 +2126,7 @@ class Crew:
             else:
                 close = len(words & topic(f"{other['title']} {other['detail']}"))
             if close >= 2:
-                line = f"[{other['assignee']} started task #{other['id']} on your topic] {other['title']}"
+                line = f"[{other['assignee']} started task {task_ref(other['id'])} on your topic] {other['title']}"
                 related.append((close, other["started"], line))
         related.sort(key=lambda item: (-item[0], -item[1]))  # the closest, then the newest
         for _, _, line in related[:NEWS_RELATED]:
@@ -2304,12 +2353,15 @@ class Crew:
                 lacking = self.lacking_tools(actor.name, data.get("tools"), f"{title} {body}")
             if outcome in ("done", "failed"):
                 self.reputation.apply(
-                    "done" if outcome == "done" else "fail", "hub", actor.name, f"Task #{task['id']} {outcome}: {title}"
+                    "done" if outcome == "done" else "fail",
+                    "hub",
+                    actor.name,
+                    f"Task {task_ref(task['id'])} {outcome}: {title}",
                 )
             kind = {"done": "conclusion", "failed": "finding", "blocked": "blocker"}[outcome]
             if outcome == "failed":
                 runs = f" in {task['attempts']} runs" if last else ""
-                title = f"Could not finish task #{task['id']}{runs}: {title}"[: self.settings.title_chars]
+                title = f"Could not finish task {task_ref(task['id'])}{runs}: {title}"[: self.settings.title_chars]
             elif stopped:
                 kind = "finding"
                 title = f"Unfinished, its next run goes on: {title}"[: self.settings.title_chars]
@@ -2335,12 +2387,14 @@ class Crew:
                     finding = self.board.get_post(int(check["post"])) if check["post"] else None
                     if check["status"] == "open" and finding is not None and finding["task"] == task["id"]:
                         self.cancel(
-                            check["id"], "hub", f"Task #{check['id']} is over: the review of #{post_id} checks it."
+                            check["id"],
+                            "hub",
+                            f"Task {task_ref(check['id'])} is over: the review of #{post_id} checks it.",
                         )
             if lacking:
                 tools = sorted({*task["tools"], *lacking})
                 self.board.update_task(task["id"], tools=tools)
-                why = f"Task #{task['id']} needs {', '.join(lacking)}, which {actor.name} lacks: an agent that has them takes it."
+                why = f"Task {task_ref(task['id'])} needs {', '.join(lacking)}, which {actor.name} lacks: an agent that has them takes it."
                 self.board.log("handoff", "hub", actor.name, why)
                 self.need_tools({**task, "tools": tools})
             if outcome == "done" and not hold(self.board, self.directory, task, post_id):
@@ -2383,7 +2437,7 @@ class Crew:
                     "checked": True,
                 }
                 post_id = post(actor, {**answer, "task": task["id"], "subforum": task["subforum"]})
-                self.reputation.apply("helped", "hub", actor.name, f"Task #{task['id']} answered #{question}.")
+                self.reputation.apply("helped", "hub", actor.name, f"Task {task_ref(task['id'])} answered #{question}.")
             else:
                 asked = self.board.get_post(question)
                 if asked is not None and asked["type"] == "blocker":  # the crew could not help: the Admin, at once
@@ -2403,7 +2457,9 @@ class Crew:
                 self.board.update_post(original, verdict="revised")
                 self.board.resolve_post(original, f"revised by #{post_id}")
                 self.drop_reviews(original, f"#{original} was revised by #{post_id}.")
-                self.reputation.apply("done", "hub", actor.name, f"Task #{task['id']} revised #{original}: {title}")
+                self.reputation.apply(
+                    "done", "hub", actor.name, f"Task {task_ref(task['id'])} revised #{original}: {title}"
+                )
                 status = "review"
                 if not hold(self.board, self.directory, task, post_id):
                     self.forward(task, post_id)
@@ -2584,7 +2640,7 @@ class Crew:
         working = [task for task in board.tasks("working") if task["kind"] not in SHORT_KINDS]
         lines.append(f"Under way ({len(working)}):")
         for task in working[: 2 * LEDGER_LINES]:
-            lines.append(f"- {task['assignee']}: task #{task['id']} {short(task)}")
+            lines.append(f"- {task['assignee']}: task {task_ref(task['id'])} {short(task)}")
         lines += more(working, 2 * LEDGER_LINES)
         queued = []
         for task in board.tasks("open") + board.tasks("assigned"):
@@ -2593,7 +2649,7 @@ class Crew:
         ready = [task for task in queued if self.ready(task)]
         lines.append(f"Waiting to start ({len(ready)} ready, {len(queued) - len(ready)} after other tasks):")
         for task in ready[:LEDGER_LINES]:
-            lines.append(f"- task #{task['id']} {short(task)} ({task['role'] or 'any role'})")
+            lines.append(f"- task {task_ref(task['id'])} {short(task)} ({task['role'] or 'any role'})")
         lines += more(ready)
         needs = []
         for post in board.latest_posts("blocker", limit=50) + board.latest_posts("question", limit=50):
@@ -2672,12 +2728,12 @@ class Crew:
             if found is None:
                 continue
             if result is None:
-                built_on.append(f"- task #{found['id']} {found['status']}, no result: {found['title']}")
+                built_on.append(f"- task {task_ref(found['id'])} {found['status']}, no result: {found['title']}")
                 continue
             verdict = f", {result['verdict']}" if result["verdict"] else ""
             excerpt = " ".join(result["body"].split())[:300]
             built_on.append(
-                f"- task #{found['id']} {found['status']}: #{result['id']} [{result['type']}{verdict}] {result['title']} "
+                f"- task {task_ref(found['id'])} {found['status']}: #{result['id']} [{result['type']}{verdict}] {result['title']} "
                 f"(by {result['author']}): {excerpt}"
             )
         if built_on:
@@ -2746,9 +2802,11 @@ class Crew:
                 if state is None:
                     continue
                 after = (
-                    f", after task #{', #'.join(str(earlier) for earlier in other['after'])}" if other["after"] else ""
+                    f", after {', '.join(task_ref(earlier) for earlier in other['after'])}" if other["after"] else ""
                 )
-                queued.append(f"- task #{other['id']} {other['title']} ({other['role'] or 'any role'}, {state}{after})")
+                queued.append(
+                    f"- task {task_ref(other['id'])} {other['title']} ({other['role'] or 'any role'}, {state}{after})"
+                )
             if queued:
                 sections.append(
                     "Tasks that wait to start, are under way or are in review: never create them again.\n"

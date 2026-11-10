@@ -48,7 +48,7 @@ def test_the_deputy_accepts_a_routine_conclusion_for_the_admin(team, monkeypatch
     [task] = tasks_of(hub, "decide", conclusion)
     assert task["role"] == "deputy"
     text = member.task_text(Direct(hub, ADMIN), task)
-    assert text.startswith(f"Task #{task['id']}: decide conclusion #{conclusion} for the Admin.")
+    assert text.startswith(f"Task t{task['id']}: decide conclusion #{conclusion} for the Admin.")
     assert "The hub's check of its work: it merges cleanly onto the integration branch" in text
     assert "[review endorse] Holds -- by reviewer-1" in text
     answer = decide(hub, task["id"], "accept")
@@ -168,7 +168,7 @@ def test_a_decision_of_the_admin_cancels_the_deputys_task(team, monkeypatch):
     [mine] = tasks_of(hub, "decide", other)
     decide(hub, mine["id"], "accept")
     assert hub.board.get_task(mine["id"])["status"] == "done"
-    assert not any(f"Task #{mine['id']} is over" in event["reason"] for event in hub.board.events())
+    assert not any(f"Task t{mine['id']} is over" in event["reason"] for event in hub.board.events())
 
 
 @pytest.mark.parametrize("deputy", [{"deputy": {"kinds": ["decide"], "rank": "staff", "mode": "read"}}, {}])

@@ -122,7 +122,7 @@ def test_unfinished_work_opens_again_and_the_next_run_goes_on_from_it_up_to_max_
     work(hub, monkeypatch, task, *looking, Reply(content="Still not done.", prompt_tokens=10))
     found = hub.board.get_task(task)
     assert (found["status"], found["attempts"], found["failures"]) == ("failed", 3, 0)
-    assert hub.board.get_post(found["result"])["title"] == f"Could not finish task #{task} in 3 runs: Still not done."
+    assert hub.board.get_post(found["result"])["title"] == f"Could not finish task t{task} in 3 runs: Still not done."
 
 
 def test_an_agent_hears_of_the_scratch_directory_its_runner_gave_it(team, monkeypatch, tmp_path):

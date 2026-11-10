@@ -47,8 +47,8 @@ def working(hub, kind):
 
 
 def number(text):
-    """Return the number after the first # of a tool's answer, such as 'Created task #4.'."""
-    return int(text.split("#")[1].rstrip("."))
+    """Return the number after the task of a tool's answer, such as 4 of 'Created task t4.'."""
+    return int(text.split("task t")[1].split(",")[0].rstrip("."))
 
 
 def beat(hub, name, task):
@@ -82,7 +82,7 @@ def test_a_working_agent_hears_what_concerns_it_and_its_topic(team):
         f"[worker-2 replied to your #{mine} in #{reply}] Only in float16",
         f"[worker-2 built on your #{mine} in #{built}] Clamp it at 1e-7",
         f"[worker-2 mentions you in #{mention}] @worker-1 which epoch? (read it with board_read, and answer in its thread what it asks of you)",
-        f"[worker-2 started task #{later} on your topic] Check the focal loss underflows with the clamp",
+        f"[worker-2 started task t{later} on your topic] Check the focal loss underflows with the clamp",
     ]  # the task shares more of the topic than the finding does, so it comes first
     assert news[5:] == [
         f"[on your topic: #{near} [finding] The focal loss underflows at epoch 3 in float16 (by worker-2)]",
@@ -104,7 +104,7 @@ def test_a_task_to_unblock_an_agent_reads_the_blocker_and_its_thread(team):
     blocker = team.post(Actor("worker-2", "member"), {"type": "blocker", "title": "The data is on a dead disk"})
     task = team.board.add_task("hub", f"Unblock #{blocker}", role="worker", kind="answer", post=blocker)
     text = member.task_text(Direct(team, ADMIN), team.board.get_task(task))
-    assert text.startswith(f"Task #{task}: worker-2 is blocked, #{blocker}, and no agent helped. Find or do what it")
+    assert text.startswith(f"Task t{task}: worker-2 is blocked, #{blocker}, and no agent helped. Find or do what it")
     assert f"#{blocker} [blocker] The data is on a dead disk -- by worker-2" in text
 
 
@@ -142,22 +142,21 @@ def test_a_task_waits_for_the_tasks_it_builds_on_and_starts_with_their_results(t
     merge = team.add_task(
         ADMIN, {"title": "Merge the fixes and run the tests", "role": "worker", "after": [fix, check]}
     )
-    with pytest.raises(BoardError, match="There is no task 99 to wait for"):
+    with pytest.raises(BoardError, match="There is no task t99 to wait for"):
         team.add_task(ADMIN, {"title": "Wait for nothing", "after": [99]})
     assert set(team.crew.schedule()) == {fix, check}  # the merge waits
-    plans = [task for task in team.board.tasks() if task["kind"] == "dispatch"]
-    idle = [actor["name"] for actor in team.board.actors() if actor["role"] == "worker" and actor["task"] is None]
-    assert plans[0]["detail"].startswith(f"These agents have nothing to do: {idle[0]} (worker).")  # tasks for it
+    assert team.crew.plan_waits() == [fix, check]  # and so does all the open work: the plan is laid
+    assert not [task for task in team.board.tasks() if task["kind"] == "dispatch"]  # no work made up meanwhile
     finish(team, fix, title="Clamped p in the focal loss")
     assert merge not in team.crew.schedule()  # the check still works
     finish(team, check, "failed", title="The scheduler is constant")
     assert merge in team.crew.schedule()
     digest = team.crew.digest(Actor(team.board.get_task(merge)["assignee"], "member"), merge)
     assert "Your task builds on the results of these tasks; read them with board_read:" in digest
-    assert f"- task #{fix} review: #" in digest and "[conclusion] Clamped p in the focal loss (by worker-1)" in digest
+    assert f"- task t{fix} review: #" in digest and "[conclusion] Clamped p in the focal loss (by worker-1)" in digest
     assert (
-        f"- task #{check} failed: #" in digest
-        and f"Could not finish task #{check}: The scheduler is constant" in digest
+        f"- task t{check} failed: #" in digest
+        and f"Could not finish task t{check}: The scheduler is constant" in digest
     )
     assert team.board.teamwork()["building_on_others"] == 0  # not until it reports
     finish(team, merge, title="Merged the fix")
@@ -180,6 +179,49 @@ def test_the_staff_and_the_admin_create_tasks_that_wait_for_others(team):
     admin = AdminTools(Direct(team, ADMIN))
     answer = admin.call("add_task", json.dumps({"title": "Report", "detail": "Sum it up", "after": [first, first]}))
     assert team.board.get_task(number(answer))["after"] == [first]
+
+
+def test_a_planner_chains_the_tasks_it_creates_in_one_turn_by_their_names(team):
+    planning = team.crew.dispatch("Plan the work")
+    team.crew.schedule()
+    client = Direct(team, Actor("dispatcher-1", "staff"))
+    tools = SwarmTools(team.directory, "none", ToolsConfig(), client, team.board.get_task(planning))
+
+    def create(**fields):
+        return tools.call("create_task", json.dumps({"detail": "Done when it builds", "role": "worker", **fields}))
+
+    answer = create(title="Write the outline", name="outline")
+    outline = number(answer)
+    assert answer == f"Created task t{outline}, named outline."
+    slides = number(create(title="Write the slides", name="Slides", after=["outline"]))  # before it knows the number
+    assert team.board.get_task(slides)["after"] == [outline]
+    notes = number(create(title="Write the notes", after=["slides", f"t{outline}"]))  # a name, or a number as t12
+    assert team.board.get_task(notes)["after"] == sorted([outline, slides])
+    with pytest.raises(BoardError, match="No task you created in this task is named outlne"):
+        create(title="Check it", after=["outlne"])
+    with pytest.raises(BoardError, match=f"You named t{outline} outline already"):
+        create(title="Outline again", name="outline")
+    with pytest.raises(BoardError, match="Name a task with a short word"):
+        create(title="Odd", name="t7")
+    admin = AdminTools(Direct(team, ADMIN))
+    first = number(admin.call("add_task", json.dumps({"title": "Look at it", "detail": "x", "name": "outline"})))
+    merged = number(admin.call("add_task", json.dumps({"title": "Merge", "detail": "y", "after": ["outline"]})))
+    assert team.board.get_task(merged)["after"] == [first]  # the Admin's names are its own
+    later = team.crew.dispatch("Plan the rest")
+    other = SwarmTools(team.directory, "none", ToolsConfig(), client, team.board.get_task(later))
+    asked = {"title": "Rehearse", "detail": "x", "role": "worker", "after": ["slides"]}
+    with pytest.raises(BoardError, match="named slides"):  # each planning task names its tasks afresh
+        other.call("create_task", json.dumps(asked))
+
+
+def test_a_task_is_written_t12_and_never_cited_as_a_post(team):
+    me = Actor("worker-1", "member")
+    task = team.add_task(ADMIN, {"title": "Find the NaN", "role": "worker"})
+    with pytest.raises(BoardError, match=f"t{task} is a task, not a post"):
+        team.post(me, {"type": "finding", "title": "The loss is NaN at epoch 3", "refs": [f"t{task}"]})
+    with pytest.raises(BoardError, match=f"Your title names t{task}"):
+        team.post(me, {"type": "finding", "title": f"t{task} is done"})
+    assert team.post(me, {"type": "finding", "title": "T2K data is not ours"})  # a capital T is no task
 
 
 def test_a_question_nobody_answers_becomes_a_task_for_another_worker(team):

@@ -13,6 +13,23 @@ pytest:
     A test for a bug must fail before the fix and pass after it: run it both ways and report both results.
     Keep a test small: one behaviour, plain asserts, no network and no GPU.
 
+latex:
+  description: Write LaTeX documents, Beamer talks and TikZ pictures, and check them by building them and looking at
+    the pages.
+  instructions: |
+    Build with the project's own script when it has one, else `latexmk -pdf -interaction=nonstopmode
+    -halt-on-error main.tex`. When the TeX of the pc lacks a package or a font, use TeX Live from cvmfs:
+    `PATH=/cvmfs/sft.cern.ch/lcg/external/texlive/2025/bin/x86_64-linux:$PATH`.
+    A build passes with no error, no overfull box and no undefined reference: grep the .log for `Error`,
+    `Overfull` and `undefined`, and fix each one, not only the first.
+    Look at what you made: `pdftoppm -png -r 50 -f N -l N main.pdf page` writes page N as a PNG. An agent that
+    can view images reads it; one that cannot asks such an agent with @name, saying what to check.
+    One file per section and per picture, each `\input` from the main file, so that parallel work merges cleanly.
+    Beamer: one point per frame, its title a short sentence that says it; few bullets, nothing smaller than
+    `\footnotesize`; `[fragile]` on a frame with verbatim text.
+    TikZ: define the styles once with `\tikzset`, in the preamble or a style file, and reuse them; place named
+    nodes with the positioning library (`right=of a`) rather than coordinates; keep a picture to about eight boxes.
+
 torch-nan:
   description: Find where a PyTorch loss or gradient turns NaN or infinite.
   agents: [ml-engineer]

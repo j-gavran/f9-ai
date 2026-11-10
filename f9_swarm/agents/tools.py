@@ -19,8 +19,8 @@ from f9_swarm.agents.sandbox import bubblewrap, sandbox_dirs
 MAX_READ_LINES = 5000
 COMMAND_TIMEOUT = 60  # seconds for a git or find_module call
 GIT_COMMANDS = {
-    "status", "diff", "log", "show", "blame", "grep", "ls-files", "rev-parse", "merge-base", "shortlog", "branch",
-    "for-each-ref",
+    "status", "diff", "log", "show", "blame", "grep", "ls-files", "ls-tree", "rev-parse", "merge-base", "shortlog",
+    "branch", "for-each-ref",
 }  # fmt: skip
 BRANCH_LISTING = {"-a", "--all", "-r", "--remotes", "-v", "-vv", "--verbose", "-l", "--list"}  # git branch only lists
 GIT_REFUSED = ("--output", "-O", "--open-files-in-pager", "--ext-diff")  # write files or run programs
@@ -108,8 +108,10 @@ TOOL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     ),
     "git": (
         "Run a read-only git command in the working directory: " + ", ".join(sorted(GIT_COMMANDS)) + ". Pass the "
-        "subcommand and its arguments as on the command line after 'git', such as 'diff main...HEAD -- src/' or "
-        "'log --oneline -20'; branch only lists branches. Commands that change the repository are refused.",
+        "subcommand and its arguments as on the command line after 'git', such as 'diff main...HEAD -- src/', "
+        "'log --oneline -20', or 'ls-tree -r --name-only BRANCH' for the files of a branch; branch only lists "
+        "branches. Put -C DIR first to run it in the repository at DIR instead, such as '-C /path/to/repo log -5'. "
+        "Commands that change the repository are refused.",
         {"args": {"type": "string", "description": "Subcommand and arguments"}},
         ["args"],
     ),
@@ -520,6 +522,14 @@ class Tools:
             argv = shlex.split(args)
         except ValueError as e:
             raise ToolError(f"Cannot parse the git arguments: {e}.") from e
+        place = self.workdir
+        while argv and argv[0] == "-C":  # the repository at another directory, as git -C reads it
+            if len(argv) < 2:
+                raise ToolError("-C needs a directory: -C DIR, then the command.")
+            place = place / Path(argv[1]).expanduser()
+            if not place.is_dir():
+                raise ToolError(f"{place} is not a directory.")
+            argv = argv[2:]
         if not argv or argv[0] not in GIT_COMMANDS:
             raise ToolError(f"Only these git commands are allowed: {', '.join(sorted(GIT_COMMANDS))}.")
         for arg in argv[1:]:
@@ -535,7 +545,7 @@ class Tools:
         try:
             result = subprocess.run(
                 ["git", "--no-pager", *argv],
-                cwd=self.workdir,
+                cwd=place,
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
                 timeout=COMMAND_TIMEOUT,

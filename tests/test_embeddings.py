@@ -129,7 +129,7 @@ def test_a_planners_task_that_reads_like_one_of_the_subforum_is_held_back_once(t
     team.crew.schedule()
     planner = Direct(team, Actor(team.board.get_task(plan)["assignee"], "staff"))
     same = {"title": "Median: take the middle two", "detail": "For an even count.", "role": "worker", "parent": plan}
-    with pytest.raises(BoardError, match=rf"Not created yet: it reads like task #{known} \[working\] Fix the median"):
+    with pytest.raises(BoardError, match=rf"Not created yet: it reads like task t{known} \[working\] Fix the median"):
         planner.post("/api/tasks", same)
     created = planner.post("/api/tasks", same)["id"]  # said again, unchanged: other work
     assert team.board.vector_of("task", created) == meaning("Median: take the middle two\n\nFor an even count.")

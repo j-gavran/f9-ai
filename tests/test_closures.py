@@ -50,7 +50,7 @@ def test_accepted_work_closes_its_review_comments_in_a_table(team, monkeypatch):
     assert "- EB1:M1: x must be two" in digest
     conclusion = done(hub, monkeypatch, task, "calc.py", "x = 2\ny = 1\n")
     assert (
-        f"task #{task} (work) by {agent} on m; it closes EB1:M1"
+        f"task t{task} (work) by {agent} on m; it closes EB1:M1"
         in facts(hub.board, hub.directory, hub.board.get_post(conclusion))["lines"]
     )
     accept(hub, conclusion)
@@ -65,7 +65,7 @@ def test_accepted_work_closes_its_review_comments_in_a_table(team, monkeypatch):
         "| Comment | Text | State | Closed by | Commit |",
         "|---|---|---|---|---|",
         f"| EB1:M1 | x must be two | closed | #{conclusion} Make x two ({agent}, accepted by admin) | {integration[:10]} |",
-        f"| EB1:M2 | Add z \\| and say why | in progress | tasks #{later} | - |",
+        f"| EB1:M2 | Add z \\| and say why | in progress | tasks t{later} | - |",
         "| EB1:m3 | A typo | open | - | - |",
     ]
     assert "Review comments: 1 of 3 closed, 1 in progress, 1 open: EB1:m3 (`f9-swarm closures`" in briefing(hub.crew, 5)

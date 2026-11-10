@@ -219,7 +219,8 @@ def test_an_agent_hears_of_atlas_search_only_when_it_has_its_tools(config_file, 
         assert "knowledge base" not in rule  # a swarm without one
         both = member.preamble(actor, spec, [], "Digest", atlas=["aos_search"], knowledge=True)
         assert "\n11. The swarm has a knowledge base of external sources" in both  # every agent hears of it, first
-        assert "search it first with knowledge_search" in both and "never write in its folder" in both
+        assert "When your task needs what such a source says, search it with" in both
+        assert "never write in its folder" in both
         assert "\n12. You can read ATLAS Search with aos_search" in both
         owned(hub, tmp_path, server)
         sessions = []

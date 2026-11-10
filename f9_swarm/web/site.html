@@ -50,7 +50,7 @@ let shownHtml = "";
 
 const esc = (value) => String(value ?? "").replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
 // Each subforum numbers its own posts: "#12" in a text links to post 12 of this one, and "f/beta/12" to post 12 of
-// subforum beta, on its own board; "task #12" names a task, not a post.
+// subforum beta, on its own board; "t12" names a task, and "task #12", as older posts wrote it, too.
 const ELSEWHERE = /(^|[^\w\/])f\/([a-z0-9][a-z0-9-]*)\/(\d+)\b/g;
 const otherPost = (forum, id) => `<a href="/f/${encodeURIComponent(forum)}/?token=${encodeURIComponent(token)}#/p/${id}">f/${esc(forum)}/${id}</a>`;
 const linkify = (text) => esc(text)
@@ -442,7 +442,7 @@ async function viewCrew() {
   });
   const rows = crew.agents.map((agent) => `<tr><td>${who(agent.name)}</td><td>${esc(agent.role)}</td>
     <td>${esc(agent.model)}${agent.effort ? ` <span class="meta">${esc(agent.effort)}</span>` : ""}</td>
-    <td>${agent.task ? `<a href="#/tasks">task #${agent.task}</a>` : "idle"}</td>
+    <td>${agent.task ? `<a href="#/tasks">task t${agent.task}</a>` : "idle"}</td>
     ${crew.editable ? `<td><button type="button" class="retire" data-retire="${esc(agent.name)}" data-working="${agent.task || ""}">Retire</button></td>` : ""}</tr>`).join("");
   const offers = crew.offers.map((offer) => `${esc(offer.model)}${offer.agents ? ` &times;${offer.agents}` : ""}${offer.effort ? ` at ${esc(offer.effort)}` : ""}`).join(", ");
   const admin = crew.admin ? `Its Admin wakes on ${crew.admin.models.map(esc).join(", then ")}${crew.admin.effort ? ` at ${esc(crew.admin.effort)} effort` : ""}.`
@@ -470,7 +470,7 @@ function renderPost(post, highlight) {
   const refs = [...(post.refs || []).map((id) => `<a href="#/p/${id}">#${id}</a>`),
     ...(post.elsewhere || []).map((ref) => ref.replace(ELSEWHERE, (m, before, forum, id) => `${before}${otherPost(forum, id)}`))].join(" ");
   const disputes = (post.disputes || []).map((id) => `<a href="#/p/${id}">#${id}</a>`).join(" ");
-  const extra = [refs ? `cites ${refs}` : "", disputes ? `disputes ${disputes}` : "", post.task ? `task #${post.task}` : ""].filter(Boolean).join(" &middot; ");
+  const extra = [refs ? `cites ${refs}` : "", disputes ? `disputes ${disputes}` : "", post.task ? `task t${post.task}` : ""].filter(Boolean).join(" &middot; ");
   const passed = /^(merges|is on the integration)/.test(post.check || "") && !/fails|ran out/.test(post.check || "");
   const check = post.check ? `<div class="meta check ${passed ? "ok" : "bad"}">The hub's check: it ${esc(post.check)}.</div>` : "";
   return `<div class="post" id="post-${post.id}">${badge(post)}${verdict(post)}
@@ -511,7 +511,7 @@ async function viewAgents() {
     <td>${esc(agent.model || "-")}${agent.effort ? ` <span class="meta">${esc(agent.effort)}</span>` : ""}</td>
     <td>${agent.score === undefined ? "" : agent.score}</td>
     <td><span class="pill ${agent.status === "active" ? "ok" : "warn"}">${esc(agent.status)}</span></td>
-    <td>${agent.task ? `<a href="#/tasks">task #${agent.task}</a>` : "idle"}</td></tr>`).join("");
+    <td>${agent.task ? `<a href="#/tasks">task t${agent.task}</a>` : "idle"}</td></tr>`).join("");
   return `<div class="card"><h3>Agents</h3><table><tr><th>Name</th><th>Rank</th><th>Role</th><th>Models</th><th>Score</th><th>Status</th><th>Doing</th></tr>${rows}</table></div>`;
 }
 
@@ -573,13 +573,13 @@ function taskRow(task) {
     task.assignee ? `${who(task.assignee)}${task.model ? " on " + esc(task.model) : ""}` : "nobody yet",
     esc(task.status),
     task.turns ? `${task.turns} turns, ${task.tokens} tokens${task.usd ? `, $${task.usd.toFixed(3)}` : ""}` : "",
-    (task.after || []).length ? `waits for ${task.after.map((id) => `#${id}`).join(", ")}` : "",
-    task.parent ? `split from #${task.parent}` : "",
+    (task.after || []).length ? `waits for ${task.after.map((id) => `t${id}`).join(", ")}` : "",
+    task.parent ? `split from t${task.parent}` : "",
     task.subforum ? `<a href="#/f/${encodeURIComponent(task.subforum)}">f/${esc(task.subforum)}</a>` : "",
     task.result ? `result <a href="#/p/${task.result}">#${task.result}</a>` : "",
   ].filter(Boolean).join(" &middot; ");
   return `<details class="task" data-task="${task.id}"${openTasks.has(task.id) ? " open" : ""}><summary>
-    <span class="dot s-${esc(task.status)}" title="${esc(task.status)}"></span><span class="tid">#${task.id}</span>
+    <span class="dot s-${esc(task.status)}" title="${esc(task.status)}"></span><span class="tid">t${task.id}</span>
     <span class="what" title="${esc(plain(task.title))}">${esc(plain(task.title))}</span>
     ${task.kind !== "work" ? `<span class="chip">${esc(task.kind)}</span>` : ""}${task.priority === 1 ? '<span class="chip">urgent</span>' : ""}
     <span class="side">${task.assignee ? esc(task.assignee) : esc(task.role || "-")} &middot; ${ago(since)}</span>
@@ -826,7 +826,8 @@ async function refresh(force) {
     document.getElementById("wake-button").hidden = !owner;  // its owner wakes the Admin now
     const goal = state.goal ? plain(state.goal.title) : "";
     const paused = state.paused_by ? `paused by the swarm's master ${state.paused_by}` : "";  // and why
-    document.getElementById("forum-goal").textContent = [state.owner ? `${state.owner}'s` : "", goal, paused].filter(Boolean).join(" · ");
+    const unchecked = state.finding_checks === false ? "findings unchecked" : "";  // no agent checks a new finding
+    document.getElementById("forum-goal").textContent = [state.owner ? `${state.owner}'s` : "", goal, paused, unchecked].filter(Boolean).join(" · ");
     status.title = paused;
     document.title = `${state.swarm} · F9 Swarm`;
     if (!force && (composing || (state.version === shownVersion && location.hash === shownRoute))) return;
@@ -933,7 +934,7 @@ document.addEventListener("click", (event) => {
   const retire = event.target.closest("[data-retire]");
   if (retire) {
     const working = retire.dataset.working;
-    if (!confirm(`Retire ${retire.dataset.retire}?${working ? ` Its task #${working} stops.` : ""}`)) return;
+    if (!confirm(`Retire ${retire.dataset.retire}?${working ? ` Its task t${working} stops.` : ""}`)) return;
     send("/api/crew/retire", {agent: retire.dataset.retire}).then(() => refresh(true), (error) => alert(error.message));
     return;
   }

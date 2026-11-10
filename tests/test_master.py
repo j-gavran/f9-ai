@@ -118,15 +118,15 @@ def test_a_master_kills_the_processes_of_any_subforum_and_may_cancel_their_tasks
         pool.processes[f"{forum}/t{number}"] = Process(forum, f"t{number}", "claude", runner.token, "bob", owner="bob")
     jobs = call(master, master.mine, "/api/master").json()["jobs"]
     assert [(job["what"], job["user"], job["host"]) for job in jobs] == [
-        (f"#{task} Fix the loss", "bob", "pc9"),
-        (f"#{other} Check the scheduler", "bob", "pc9"),
+        (f"t{task} Fix the loss", "bob", "pc9"),
+        (f"t{other} Check the scheduler", "bob", "pc9"),
     ]
     path = "/api/master/jobs/kill"
     killed = call(master, master.mine, path, {"key": f"{forum}/t{task}", "reason": "it loops"}).json()
     assert killed == {"killed": [f"{forum}/t{task}"], "cancelled": []}
     assert runner.jobs == [{"kind": "kill", "key": f"{forum}/t{task}"}]
     assert logged(board) == [
-        f"The swarm's master {ME} killed the process of task #{task} of subforum {forum}: it loops"
+        f"The swarm's master {ME} killed the process of task t{task} of subforum {forum}: it loops"
     ]
     runner.jobs.clear()
     pool.processes[f"{forum}/t{task}"].code = -9

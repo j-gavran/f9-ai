@@ -12,7 +12,7 @@ from typing import Any
 
 from f9_swarm.config import Config, Model
 from f9_swarm.log import logger
-from f9_swarm.swarm.board import Board, BoardError
+from f9_swarm.swarm.board import Board, BoardError, task_number, task_ref
 from f9_swarm.swarm.branches import integration_tree
 from f9_swarm.swarm.checks import checks_lines, facts, integration_line
 from f9_swarm.swarm.client import HubClient, HubError
@@ -98,10 +98,13 @@ it, where its job needs the know-how.
 - Hire more agents as the work grows, and retire those you no longer need, or that do not earn their place.
 - The crew your user picked binds you: hire only what it allows, as the crew tool shows. When it holds you back, \
 say so in your notes for the user, who changes it on the website; never work around it.
-- Keep every agent busy: an idle agent is waste. When agents that do work have nothing to take, the hub has the \
+- Keep the agents busy with the goal's work. When agents that do work have nothing to take, the hub has the \
 planner plan tasks for them, or one of them when no planner is free, and tells the agents at work to split \
 theirs; agents idle for long come to you as an idle item: have the big tasks split, or retire the agents the work \
-cannot use. Agents wait only for results they really need.
+cannot use. Agents wait only for results they really need. When the rest of the work needs a result first, such \
+as an outline that the slides follow, hold new work with hold until its task is over: the hub plans nothing for \
+idle agents meanwhile, rather than work made up to fill them, which costs its reviews and leads the swarm \
+astray. Nor does it while all the open work waits for tasks under way. Hire for the rest once it can start.
 
 How to decide
 - A user item is a comment of the user on the board: read it first, and act on it.
@@ -145,6 +148,9 @@ no longer makes progress worth its cost. A progress item says no conclusion was 
 change the course with tasks, guidance or the phase.
 - The swarm runs wide, with every worker. Set it narrow, with few workers, only when conclusions pile up faster \
 than they are reviewed: the hub sets it wide again once at most one per reviewer waits.
+- Another agent checks each new finding of the work. For a goal whose findings need no second look, such as a \
+talk or a document, turn the checks off with finding_checks: they only add tasks, and the reviewers judge every \
+conclusion all the same.
 - Split a goal of several parts into areas at your first wake, before any task: one subforum per part, such as a \
 package or a group of modules of the code, or a kind of work, each with its sub-goal and a check that says when it \
 is done, such as the tests of the area passing. Two to five areas suit a code base of tens of thousands of lines; \
@@ -205,8 +211,13 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
             "priority": {"type": "integer", "description": "1 high, 2 normal, 3 low"},
             "after": {
                 "type": "array",
-                "items": {"type": "integer"},
-                "description": "Tasks whose results it builds on: it starts when they are over, with their results",
+                "items": {"type": ["integer", "string"]},
+                "description": "Tasks whose results it builds on: it starts when they are over, with their results. "
+                "By number, as t12, or by the name you gave a task you added before",
+            },
+            "name": {
+                "type": "string",
+                "description": "A short name for it, such as outline, that after of the tasks you add next may use",
             },
             "subforum": {"type": "string", "description": "The subforum it belongs to, whose lead rolls it up"},
             "tools": {
@@ -286,7 +297,7 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     ),
     "cancel_task": (
         "Cancel a task; its agent stops before its next turn.",
-        {"task": {"type": "integer"}, "reason": {"type": "string"}},
+        {"task": {"type": ["integer", "string"], "description": "Such as t12"}, "reason": {"type": "string"}},
         ["task", "reason"],
     ),
     "notes": (
@@ -306,6 +317,24 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         "sets it wide again once the reviews caught up.",
         {"phase": {"type": "string", "enum": ["wide", "narrow"]}, "reason": {"type": "string"}},
         ["phase", "reason"],
+    ),
+    "hold": (
+        "Hold new work until tasks are over, when the rest of the work needs their results first, such as an "
+        "outline that the slides follow: meanwhile the hub plans nothing for idle agents, rather than work made up "
+        "to fill them, and no idle item comes. The hold ends by itself once the tasks are over; no tasks ends it "
+        "now.",
+        {
+            "tasks": {"type": "array", "items": {"type": ["integer", "string"]}, "description": "Such as t3"},
+            "reason": {"type": "string"},
+        },
+        ["tasks", "reason"],
+    ),
+    "finding_checks": (
+        "Have each new finding of the work checked by another agent (on, the default), or not (off): off for a goal "
+        "whose findings need no second look, such as a talk or a document, where checks only add tasks; the "
+        "reviewers still judge every conclusion. Off ends the checks that wait.",
+        {"on": {"type": "boolean"}, "reason": {"type": "string"}},
+        ["on", "reason"],
     ),
     "promote": (
         "Reward an agent that earned it: a higher rank (member, staff or lead), a stronger model, or both.",
@@ -478,7 +507,7 @@ class AdminTools:
         lines = []
         for task in self.client.get("/api/tasks"):
             lines.append(
-                f"task #{task['id']} p{task['priority']} {task['kind']} {task['status']} {task['assignee'] or '-'}: {task['title']}"
+                f"task {task_ref(task['id'])} p{task['priority']} {task['kind']} {task['status']} {task['assignee'] or '-'}: {task['title']}"
             )
         return "\n".join(lines) or "No tasks."
 
@@ -508,17 +537,19 @@ class AdminTools:
         role: str = "",
         agent: str = "",
         priority: int = 2,
-        after: list[int] | None = None,
+        after: list[int | str] | None = None,
         subforum: str = "",
         closes: list[str] | None = None,
         fixes: int | None = None,
         tools: list[str] | None = None,
+        name: str = "",
     ) -> str:
         data = {
             "title": title, "detail": detail, "role": role, "to": agent, "priority": priority, "after": after or [],
-            "subforum": subforum, "closes": closes or [], "fixes": fixes, "tools": tools or [],
+            "subforum": subforum, "closes": closes or [], "fixes": fixes, "tools": tools or [], "name": name,
         }  # fmt: skip
-        return f"Added task #{self.client.post('/api/tasks', data)['id']}."
+        task = self.client.post("/api/tasks", data)["id"]
+        return f"Added task {task_ref(task)}{f', named {name}' if name else ''}."
 
     def _post(self, title: str, body: str = "", pin: bool = False) -> str:
         data = {"type": "guidance", "title": title, "body": body, "pin": pin}
@@ -530,7 +561,7 @@ class AdminTools:
 
     def _approve_plan(self, post: int, reason: str = "") -> str:
         task = self.client.post("/api/approve", {"post": post, "reason": reason})["task"]
-        return f"Approved; a planner turns it into tasks in task #{task}."
+        return f"Approved; a planner turns it into tasks in task {task_ref(task)}."
 
     def _set_budget(self, usd: float | None = None, gpu_hours: float | None = None) -> str:
         state = self.client.post("/api/budget", {"budget_usd": usd, "budget_gpu_hours": gpu_hours})
@@ -566,9 +597,12 @@ class AdminTools:
         votes = self.client.post(f"/api/posts/{int(post)}/vote", {"value": vote})
         return f"Voted #{post} {vote}: it has {votes['up']} up and {votes['down']} down."
 
-    def _cancel_task(self, task: int, reason: str) -> str:
-        self.client.post(f"/api/tasks/{int(task)}/cancel", {"reason": reason})
-        return f"Cancelled task #{task}."
+    def _cancel_task(self, task: int | str, reason: str) -> str:
+        number = task_number(task)
+        if number is None:
+            raise HubError(f"{task} is no task: name it as t12.")
+        self.client.post(f"/api/tasks/{number}/cancel", {"reason": reason})
+        return f"Cancelled task {task_ref(number)}."
 
     def _notes(self, text: str) -> str:
         self.client.post("/api/notes", {"text": text})
@@ -583,6 +617,16 @@ class AdminTools:
     def _set_phase(self, phase: str, reason: str) -> str:
         self.client.post("/api/phase", {"phase": phase, "reason": reason})
         return f"The swarm runs {phase}."
+
+    def _hold(self, tasks: list[int | str], reason: str) -> str:
+        state = self.client.post("/api/hold", {"tasks": tasks, "reason": reason})
+        if not state["hold"]:
+            return "The hold is over: idle agents get tasks planned again."
+        return f"New work waits for {', '.join(task_ref(task) for task in state['hold']['tasks'])}."
+
+    def _finding_checks(self, on: bool, reason: str) -> str:
+        self.client.post("/api/finding-checks", {"on": on, "reason": reason})
+        return f"Checks of findings are {'on' if on else 'off'}."
 
     def _promote(self, agent: str, reason: str, rank: str = "", model: str = "", effort: str = "") -> str:
         data = {"reason": reason, "rank": rank, "model": model, "effort": effort}
@@ -599,11 +643,11 @@ class AdminTools:
 
     def _open_subforum(self, name: str, goal: str, topics: list[str] | None = None) -> str:
         task = self.client.post("/api/subforums", {"name": name, "goal": goal, "topics": topics or []})["task"]
-        return f"Opened f/{name}; its lead plans it in task #{task}."
+        return f"Opened f/{name}; its lead plans it in task {task_ref(task)}."
 
     def _draft_report(self, guidance: str = "") -> str:
         task = self.client.post("/api/report/draft", {"guidance": guidance})["task"]
-        return f"The scribe drafts the report in task #{task}; it comes back as an item of your inbox."
+        return f"The scribe drafts the report in task {task_ref(task)}; it comes back as an item of your inbox."
 
     def _sign_off(self, post: int, reason: str) -> str:
         self.client.post("/api/report/sign", {"post": post, "reason": reason})

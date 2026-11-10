@@ -234,6 +234,8 @@ class Swarm:
             for key in ("check", "check_before"):
                 if data.get(key) is not None:
                     board.set(key, str(data[key]).strip())
+            if data.get("finding_checks") is False:  # its findings go without a check by another agent
+                board.set("finding_checks", "off")
             board.add_actor("admin", "admin")
             board.add_actor("viewer", "viewer")
             board.add_actor(user if user not in RESERVED else "user", "user")
