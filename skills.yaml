@@ -232,7 +232,8 @@ find-sources:
     Add with knowledge_add every source you find that touches the question, the paper and the talk about it alike,
     the documentation and the posts about it: an arXiv id brings its TeX, a DOI or a web address its page or PDF.
     Add the sources, not summaries of them: the librarian summarizes them. The base keeps sources only: a page it
-    cannot fetch, such as one behind a login, stays out, and you cite its address in your post.
+    cannot fetch, such as one behind a login, stays out, and you cite its address in your post. Add only with
+    knowledge_add: never write in the base's folder, as the base takes no document written there by hand.
     What the sources settle for the goal and what stays open goes in your posts and your report, each source cited
     by its id: they stay on the board, where every subforum finds them.
     Remove only duplicates, withdrawn papers and what is off every goal, with knowledge_remove and the reason.
@@ -272,3 +273,6 @@ curate-knowledge:
     knowledge_todo names, adds it, when it fits the base's topics.
     Remove, with knowledge_remove and the reason, only duplicates and withdrawn papers.
     Change only what you read: a document whose text you cannot read keeps what it has.
+    Change the base with these tools alone: never write in its folder, as it takes no document written there by
+    hand. An overview of a subject across documents is what the swarm writes: it goes on the board, in a post that
+    cites the documents by their ids.

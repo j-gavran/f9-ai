@@ -134,7 +134,10 @@ keeps them in touch.
   minutes for one agent. An agent whose task is bigger than a small step splits it: `split_task` hands a part to
   another agent of its role, up to `swarm.max_splits` (3) subtasks per task.
 - **Posting as they go.** The agents' instructions are ten short rules, with the digest after them, since small
-  models follow few rules better than many. They ask the agents to post each result as soon as they have it,
+  models follow few rules better than many; an eleventh, when the swarm has a [knowledge base](knowledge.md), says
+  that it is there: to search it first for whatever the task touches, before the web or the model's memory, and
+  never to write in its folder; and one more for the agents that read ATLAS
+  Search. They ask the agents to post each result as soon as they have it,
   written for a reader who knows nothing of their task: the result in plain words in the title, the evidence and
   why it matters in the body, with two examples; to build on the others' work, to reply when a post touches their
   piece, and to ask instead of guessing. Rules that a tool enforces are in its description and its errors. An agent that worked `swarm.post_every` (5) turns without a post is asked to check in: to post

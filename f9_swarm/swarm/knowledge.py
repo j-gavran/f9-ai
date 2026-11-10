@@ -44,6 +44,11 @@ FETCH_SECONDS = 60.0
 REDIRECTS = 5
 MAX_BYTES = 50_000_000  # of a download, and of a TeX source unpacked
 TEXT_CHARS = 2_000_000  # of a document's text that the index reads
+KINDS = ("arxiv", "web", "doi", "pdf", "file")  # of the documents the base adds, by their sources
+HAND_WRITTEN = (
+    "Written in the folder by hand, not added by the knowledge base: it keeps external sources only, which "
+    "knowledge_add brings; what the swarm writes goes on the board."
+)
 READ_TRIES = 3  # times Docling tries to read a PDF, after which it keeps pdftotext's text for good
 KEPT = (".tex", ".bib", ".bbl", ".bst", ".sty", ".cls", ".txt", ".md")  # the text of a TeX source
 FIGURES = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".pdf", ".eps", ".ps")  # and its figures
@@ -386,6 +391,14 @@ def document_text(meta: dict[str, Any], title: str, body: str) -> str:
 def tex_of(files: Iterable[str]) -> bool:
     """Return whether `files`, the names of those of a document, hold a TeX source."""
     return any(name.startswith("source/") for name in files)
+
+
+def added_here(doc: str, meta: dict[str, Any] | None) -> bool:
+    """Return whether document `doc` of `meta` is one the knowledge base added, from an external source, as it names
+    and files them: not one written in its folder by hand, such as a summary an agent wrote, which goes on the board.
+    """
+    kind = str((meta or {}).get("kind") or "")
+    return kind in KINDS and doc.startswith(f"{kind}-") and isinstance((meta or {}).get("files"), list)
 
 
 def original_of(files: Iterable[str]) -> str:
@@ -1116,8 +1129,8 @@ class Knowledge:
         return self.trash / f"{gone.name}-{time.time_ns()}" if gone.exists() else gone
 
     def _folder_of(self, doc: str) -> Path:
-        """Return the folder of document `doc`, which must be there."""
-        if not ID.match(doc) or not (self.documents_dir / doc / "meta.json").is_file():
+        """Return the folder of document `doc`, which must be there, added by the knowledge base."""
+        if not ID.match(doc) or not added_here(doc, self._meta(doc)):
             raise KnowledgeError(f"The knowledge base has no document {doc}.")
         return self.documents_dir / doc
 
@@ -1267,7 +1280,8 @@ class Knowledge:
 
     def sync(self) -> int:
         """Index the documents of the folder that the index lacks or that changed, drop those that are gone, and
-        return how many changed: the folder is the truth, edited by hand or not.
+        return how many changed: the folder is the truth, its documents edited by hand or not. One that the knowledge
+        base did not add, written in its folder by hand, such as a summary an agent wrote, goes to the trash.
         """
         changed = 0
         with self._lock:
@@ -1275,6 +1289,10 @@ class Knowledge:
             here = set()
             for folder in sorted(self.documents_dir.iterdir()):
                 if folder.name.startswith(".") or not (folder / "meta.json").is_file():
+                    continue
+                if not added_here(folder.name, self._meta(folder.name)):
+                    os.replace(folder, self._trash_of(folder.name))
+                    self._log("remove", folder.name, "knowledge base", "", HAND_WRITTEN)
                     continue
                 here.add(folder.name)
                 if known.get(folder.name) != _stamp(folder):

@@ -12,7 +12,10 @@ The base keeps no second copy of it.
 
 The documents are in `/ceph/grid/home/atlas/jang/local_llm/knowledge_base` (`swarm.knowledge_dir`), a folder
 everyone reads and the daemon alone writes. It writes it as its own user, for everyone. Agents of any user add to
-it through the board's tools, and people through the command line or the website.
+it through the board's tools, and people through the command line or the website. It keeps external sources only:
+what the swarm writes, such as an overview of a subject across papers, goes on the board. A document written in the
+folder by hand, not added by the knowledge base, such as a note an agent of its owner's subforum wrote there, is
+not shown, and goes to the trash when the daemon starts, with a line in `log.jsonl`.
 
 ```
 knowledge_base/
@@ -114,7 +117,7 @@ preset of it, which says what the model is asked of a page and how it writes.
 ## Finding
 
 The daemon keeps an index beside the board, which it builds again from the folder whenever they differ, so the
-folder is the truth, edited by hand or not. The search finds a document by its words and by its meaning: each
+folder is the truth, its documents edited by hand or not. The search finds a document by its words and by its meaning: each
 passage of about 1500 characters is embedded with the swarm's embedding model, as the board's posts are, and a
 document ranks by its best passage. Words too common to tell documents apart, such as *the* or *how*, are left out
 of the search by words. Without the embedder, the words alone.
@@ -154,7 +157,7 @@ Changing the topics of a document leaves its passages and their vectors as they 
 
 | Who | What |
 |---|---|
-| Every agent | `knowledge_search`, of one topic if named, and `knowledge_read`: the documents, their summaries and files, and with `find` the passages of one that answer a question, with where to read on. Claude agents also read the folder with their file tools |
+| Every agent | `knowledge_search`, of one topic if named, and `knowledge_read`: the documents, their summaries and files, and with `find` the passages of one that answer a question, with where to read on. Claude agents also read the folder with their file tools. A rule of every agent says that the base is there, to search it first, and never to write in its folder |
 | Agents with the `find-sources` skill | also `arxiv_search`, `knowledge_add`, `knowledge_remove` and `knowledge_todo` (what the base lacks). The researcher has it |
 | Agents with the `curate-knowledge` skill | also `knowledge_summarize`, `knowledge_tag` (a document's topics, added or replaced), `knowledge_add`, `knowledge_remove`, `knowledge_topics` (the topics of the base, the most used first), `knowledge_list` (the documents of a topic, 50 to a page) and `knowledge_todo`. The librarian has it |
 | Claude agents | WebSearch and WebFetch, for the rest of the web: INSPIRE, CDS, manuals and forums |
