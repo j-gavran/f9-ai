@@ -707,6 +707,12 @@ def briefing(crew: Crew, items: int) -> str:
         f"\n{crew.describe(roles=not crew.agents())}",
         f"\nYour notes from your last wake:\n{board.get('admin_notes') or '(none: this is your first wake)'}",
     ]
+    if crew.owner_atlas():
+        lines.append(
+            "\nATLAS Search: your agents may read ATLAS's internal notes, meetings, papers, code and tickets, with "
+            "the aos_ tools, on the runners of users who added it. Name it in tasks and guidance where ATLAS's own "
+            "documents would help."
+        )
     if board.get("integration"):
         where = integration_tree(crew.directory)
         lines.insert(4, f"Accepted work: on the integration branch {board.get('integration')}, checked out in {where}.")

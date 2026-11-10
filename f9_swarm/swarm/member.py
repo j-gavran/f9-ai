@@ -47,9 +47,10 @@ def preamble(
     digest: str,
     scratch: Path | None = None,
     budget: dict[str, Any] | None = None,
+    atlas: list[str] | None = None,
 ) -> str:
     """Return who the agent is in the swarm, with its skills, the rules of the board, and the digest it starts from;
-    and when it runs commands, its `scratch` directory.
+    and when it runs commands, its `scratch` directory; with a rule on ATLAS Search when it has `atlas`, its tools.
     """
     budget = budget or {"tokens": spec.task_tokens, "minutes": spec.task_minutes}
     purpose = f"\n\n{spec.prompt}" if spec.prompt else ""
@@ -58,6 +59,15 @@ def preamble(
         temporary = (
             f" Scratch files, such as builds, logs and outputs you do not keep, go in {scratch}, which is also "
             "$TMPDIR and goes when your task ends: never in /tmp, nor elsewhere outside your working directory."
+        )
+    reads = ""
+    if atlas:
+        reads = (
+            f"\n11. You can read ATLAS Search with {', '.join(atlas)}: ATLAS's internal notes, twiki pages, Indico "
+            "meetings, papers, GitLab code and JIRA tickets. For anything about ATLAS, such as its analyses, "
+            "conventions, software or meetings, search it before the web: aos_describe once to pick a scope, "
+            "aos_search to find, aos_inspect to read a hit before you cite it. Cite a record by its id and URL. It is "
+            "ATLAS-internal, and every user of the swarm reads your posts: quote only what your result needs."
         )
     if skills:
         purpose += "\n\nYour skills"
@@ -95,7 +105,7 @@ never the main branch.{temporary}
 8. Write math in LaTeX: $\\sigma = 1.2 \\pm 0.3$ pb in a line, $$...$$ on lines of its own.
 9. Follow the Admin's instructions.
 10. Your budget for this task: {budget["tokens"]} tokens and {budget["minutes"]:g} minutes, counted as what you \
-read and write. When it runs out you must report at once: read only what the task needs, and post as you go.
+read and write. When it runs out you must report at once: read only what the task needs, and post as you go.{reads}
 
 Digest
 {digest}"""
@@ -448,14 +458,6 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
     # The runner of a shared swarm gives the task a scratch directory on its own disk: what TMPDIR names.
     scratch = Path(os.environ.get("TMPDIR") or scratch_of(directory, task_id))
     budget = task.get("budget")  # what the hub enforces; a hub before it said so leaves the role's
-    prompt = system_prompt(workdir, spec.mode, preamble(agent, spec, skills, digest, scratch, budget), FINISHING)
-    store = RunStore(directory / "runs")
-    run = Run.new(f"{task_text(client, task)}\n\n{note}".strip(), spec.mode, workdir, prompt)
-    run.client = socket.gethostname()
-    run.pid = os.getpid()
-
-    changes = Changes(checkout, directory, task, agent["name"], workdir, branch)
-    committed = changes.for_report
     model = config.model(model_name)
     atlas = atlas_token(config, client.get("/api/state"))
     reads: AtlasTools | None = None
@@ -464,6 +466,19 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
             reads = AtlasTools.connect(config.atlas, atlas)
         except McpError as e:  # the task goes on without it
             logger.warning(f"ATLAS Search cannot be used now: {e}")
+    if isinstance(model, ClaudeModel):
+        names = list(config.atlas.tools) if atlas is not None else []  # its session reaches the server itself
+    else:
+        names = list(reads.specs) if reads is not None else []  # none when the server could not be reached
+    instructions = preamble(agent, spec, skills, digest, scratch, budget, names)
+    prompt = system_prompt(workdir, spec.mode, instructions, FINISHING)
+    store = RunStore(directory / "runs")
+    run = Run.new(f"{task_text(client, task)}\n\n{note}".strip(), spec.mode, workdir, prompt)
+    run.client = socket.gethostname()
+    run.pid = os.getpid()
+
+    changes = Changes(checkout, directory, task, agent["name"], workdir, branch)
+    committed = changes.for_report
     tools = SwarmTools(
         workdir, spec.mode, config.tools, client, task, before_report=committed, before_post=changes.for_post,
         atlas=reads,

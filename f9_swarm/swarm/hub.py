@@ -356,15 +356,8 @@ class Hub:
             "integration": board.get("integration") or "",
             "check": command_of(board, self.config),
             "read_dirs": json.loads(board.get("read_dirs") or "[]"),
-            "atlas": self.owner_atlas(),  # whether its agents may read ATLAS Search, on a runner of a user who adds it
+            "atlas": self.crew.owner_atlas(),  # whether its agents may read ATLAS Search, on a runner of a user who adds it
         }
-
-    def owner_atlas(self) -> bool:
-        """Return whether the owner of the swarm added ATLAS Search: as its runner says, or on a swarm of your own,
-        whose hub runs as its owner, by the token.
-        """
-        found = self.crew.executor.atlas()
-        return self.config.atlas.token(self.config.cern.private()) is not None if found is None else found
 
     # Writes, each checked against the caller's powers.
 

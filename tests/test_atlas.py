@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 from fake_mcp import FakeMcp
-from test_crew import ROLES, add_task, make_swarm
+from test_crew import ROLES, STAFF, add_task, make_swarm
 from test_team_loop import Scripted
 from test_teamwork import Direct
 
@@ -14,6 +14,7 @@ from f9_swarm.atlas.search import AtlasConfig, AtlasTools, McpClient, McpError
 from f9_swarm.cli import daemon as daemon_cli
 from f9_swarm.config import load_config
 from f9_swarm.swarm import member, runner
+from f9_swarm.swarm.admin import briefing
 from f9_swarm.swarm.pool import ATLAS
 from f9_swarm.swarm.powers import Actor
 from f9_swarm.swarm.tools import SwarmTools
@@ -190,5 +191,85 @@ def test_an_agent_on_a_local_model_reads_atlas_search_in_its_loop(config_file, t
         answer = model.seen[1][-1]["content"]
         assert answer == "8 records for ttH: ANA-SUSY-2019-09"  # from the server, as the tool's result
         assert hub.board.get_task(task)["status"] == "review"
+    finally:
+        hub.board.close()
+
+
+def owned(hub, tmp_path, server, token=True):
+    """Point `hub` at a private folder in `tmp_path` and at the fake server, with its owner's token if `token`."""
+    private = tmp_path / "private"
+    private.mkdir(exist_ok=True)
+    hub.config.cern.private_dir = str(private)
+    hub.config.atlas.url = server.url
+    path = hub.config.atlas.token_path(private)
+    if token:
+        path.write_text(f"{TOKEN}\n")
+    else:
+        path.unlink(missing_ok=True)
+
+
+def test_an_agent_hears_of_atlas_search_only_when_it_has_its_tools(config_file, tmp_path, monkeypatch, server):
+    hub = make_swarm(config_file, tmp_path, monkeypatch, ROLES, {"worker": ("m", 2), "reviewer": ("claude", 1)})
+    try:
+        actor = hub.board.actor("worker-1")
+        spec = member.spec_of(hub.config.roles, actor)
+        assert "ATLAS" not in member.preamble(actor, spec, [], "Digest")
+        rule = member.preamble(actor, spec, [], "Digest", atlas=["aos_describe", "aos_search"])
+        assert "\n11. You can read ATLAS Search with aos_describe, aos_search: ATLAS's internal notes" in rule
+        owned(hub, tmp_path, server)
+        sessions = []
+
+        def session(config, model, effort, directory, client, task, run, store, beat, prompt, *rest):
+            sessions.append((prompt, rest[-1]))
+            return "Done."
+
+        monkeypatch.setattr(member, "claude_session", session)
+        for token in (True, False):
+            owned(hub, tmp_path, server, token)
+            post = hub.post(Actor("worker-1", "member"), {"type": "conclusion", "title": f"Clamp p, {token}"})
+            review = hub.board.add_task("hub", f"Review #{post}", role="reviewer", kind="review", post=post)
+            hub.crew.schedule()
+            reviewer = hub.board.get_task(review)["assignee"]
+            assert member.work(hub.config, hub.directory, Direct(hub, Actor(reviewer, "member")), review, "claude") == 0
+        (with_token, given), (without, none) = sessions
+        assert (
+            given == TOKEN
+            and "11. You can read ATLAS Search with aos_describe, aos_search, aos_inspect, " in with_token
+        )
+        assert none is None and "ATLAS" not in without  # its owner did not add it: no rule, no server
+        owned(hub, tmp_path, server)
+        hub.config.atlas.url = "http://127.0.0.1:9/mcp/"  # unreachable now
+        task = add_task(hub, "Find the ttH note")
+        hub.crew.schedule()
+        model = Scripted([("report", {"outcome": "done", "title": "No note found", "body": "Searched."})])
+        monkeypatch.setattr(member, "connect", lambda *args: model)
+        agent = hub.board.get_task(task)["assignee"]
+        assert member.work(hub.config, hub.directory, Direct(hub, Actor(agent, "member")), task, "m") == 0
+        assert "ATLAS" not in model.seen[0][0]["content"] and "aos_search" not in model.tools  # no tools, no rule
+    finally:
+        hub.board.close()
+
+
+def test_the_planners_and_the_admin_hear_of_atlas_search_only_when_its_owner_added_it(
+    config_file, tmp_path, monkeypatch, server
+):
+    hub = make_swarm(
+        config_file, tmp_path, monkeypatch, {**ROLES, **STAFF}, {"worker": ("m", 1), "dispatcher": ("claude", 1)}
+    )
+    try:
+        owned(hub, tmp_path, server, token=False)
+        plan = hub.board.add_task("hub", "Plan tasks for the idle agents", role="dispatcher", kind="dispatch")
+        work = add_task(hub, "Find the ttH note")
+        hub.crew.schedule()
+        planner, worker = (Actor(hub.board.get_task(found)["assignee"], "member") for found in (plan, work))
+        line = "The agents of this subforum may read ATLAS Search, ATLAS's internal notes, meetings, papers, code"
+        assert line not in hub.crew.digest(planner, plan) and "ATLAS Search" not in briefing(hub.crew, 5)
+        owned(hub, tmp_path, server)
+        assert line in hub.crew.digest(planner, plan) and line not in hub.crew.digest(worker, work)
+        assert "\nATLAS Search: your agents may read ATLAS's internal notes, meetings, papers, code" in briefing(
+            hub.crew, 5
+        )
+        monkeypatch.setattr(hub.crew.executor, "atlas", lambda: False)  # on the swarm, as its owner's runner says
+        assert line not in hub.crew.digest(planner, plan)
     finally:
         hub.board.close()

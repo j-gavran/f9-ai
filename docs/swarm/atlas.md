@@ -22,6 +22,13 @@ those. `atlas.tools` in `config.yaml` names the tools they get.
 Every agent of an eligible task gets them, whatever its model: on a local or CERN model, f9-swarm calls the server
 for it; on Claude, its Claude Code session reaches the server directly.
 
+Each tool comes with the description the server gives it. An agent that has the tools also gets a rule in its
+instructions: for anything about ATLAS, its analyses, conventions, software or meetings, search ATLAS Search before
+the web; call `aos_describe` once to pick a scope, `aos_search` to find, and `aos_inspect` to read a hit before
+citing it, by its id and URL; and quote only what the result needs, since the content is ATLAS-internal. An agent
+without the tools hears nothing of it. When the owner of the subforum added ATLAS Search, the planners' digests and
+the Admin's briefing say that the agents may read it, so that tasks and guidance can name it.
+
 ## Who reads it
 
 A task's agent gets the tools when both of these added ATLAS Search, at `f9-swarm login`:
