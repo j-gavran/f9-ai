@@ -17,6 +17,7 @@ from f9_swarm.cern.gateway import CernModel, ready
 from f9_swarm.cli.daemon import start_runner
 from f9_swarm.config import Config
 from f9_swarm.swarm import forums, lifecycle
+from f9_swarm.swarm.admin import MANUAL
 from f9_swarm.swarm.board import task_number, task_ref, teamwork_text
 from f9_swarm.swarm.branches import diff_of
 from f9_swarm.swarm.checks import checks_lines
@@ -25,6 +26,22 @@ from f9_swarm.swarm.closures import read_file
 from f9_swarm.swarm.link import CHECK_SECONDS, DaemonLink, user_token
 
 STOP_WAIT = 120.0  # seconds for the hub to stop the swarm's servers and exit
+# What an Admin at the terminal reads after the manual: the commands that stand for its tools.
+AT_THE_TERMINAL = """At the terminal
+You are the Admin as a session at the terminal: each tool of the manual is the f9-swarm command of the same name, \
+such as `f9-swarm hire`, `f9-swarm hold` or `f9-swarm accept`, and `f9-swarm COMMAND -h` shows its options. These \
+have other names:
+- add_task: `f9-swarm task`, with `--name` and `--after`
+- open_subforum: `f9-swarm subforum`; close_subforum: `f9-swarm close-subforum`
+- read_post: `f9-swarm read`; close_item: `f9-swarm close`; cancel_task: `f9-swarm cancel`
+- crew: `f9-swarm agents`; message: `f9-swarm say`; post with pin: `f9-swarm post guidance TITLE --pin`
+- set_phase: `f9-swarm phase`; finding_checks: `f9-swarm finding-checks`
+- draft_report: `f9-swarm report --draft`; sign_off: `f9-swarm sign-off`; stop_swarm: `f9-swarm stop`
+- approve_checkpoint: `f9-swarm approve-checkpoint`
+- files: list the folders yourself, in the copy of the repository that `f9-swarm status` names
+- notes: you keep them yourself; your reply goes to your user in this session
+`f9-swarm brief` shows the briefing, and `f9-swarm wait` returns when something new waits for you. The caps are \
+your user's to change, with `f9-swarm budget`."""
 WAIT_POLL = 5.0  # seconds between looks at the inbox in `wait`
 
 
@@ -84,9 +101,12 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
         "--no-finding-checks",
         action="store_true",
         help="no check of each new finding by another agent, for a goal whose findings need no second look, such "
-        "as a talk: the reviewers still judge every conclusion",
+        "as a text to write: the reviewers still judge every conclusion",
     )
 
+    commands.add_parser(
+        "manual", parents=[common], help="print the Admin's manual: how to start a subforum well, and how to decide"
+    )
     stop = commands.add_parser("stop", parents=[which], help="stop the swarm, its servers, and archive its board")
     stop.add_argument("--reason", default="stopped by the Admin", help="why, for the moderation log")
 
@@ -204,6 +224,11 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     subforum.add_argument(
         "--topic", action="append", default=[], help="a topic of its area, such as datasets; repeatable"
     )
+    close_area = commands.add_parser(
+        "close-subforum", parents=[which], help="close an area the goal no longer needs: its open tasks are cancelled"
+    )
+    close_area.add_argument("name")
+    close_area.add_argument("--reason", required=True, help="why, for the moderation log")
     report = commands.add_parser(
         "report", parents=[which], help="print the final report, or ask the scribe for a draft"
     )
@@ -238,7 +263,7 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     hold = commands.add_parser(
         "hold",
         parents=[which],
-        help="hold new work until the results of tasks are decided, such as an outline the rest follows",
+        help="hold new work until the results of tasks are decided, such as a design the rest follows",
     )
     hold.add_argument("tasks", nargs="*", type=task_arg, help="such as t3; none ends the hold")
     hold.add_argument("--reason", required=True, help="why, for the moderation log")
@@ -314,6 +339,12 @@ def swarm_files(args: argparse.Namespace) -> dict[str, Path]:
             if given:
                 files[name] = Path(given).expanduser().resolve()
     return files
+
+
+def manual() -> int:
+    """Print the Admin's manual, as every Admin of a subforum has it, and the commands that stand for its tools."""
+    _print(f"{MANUAL}\n\n{AT_THE_TERMINAL}")
+    return 0
 
 
 def check_goal(goal: str, config: Config) -> None:
@@ -666,6 +697,9 @@ def act(args: argparse.Namespace, config: Config, directory: Path) -> int:
         _print(
             f"{verdict.capitalize()} {', '.join(f'#{post}' for post in args.posts)}; decisions posted as {', '.join(f'#{post}' for post in decisions)}."
         )
+    elif command == "close-subforum":
+        cancelled = client.post(f"/api/subforums/{args.name}/close", {"reason": args.reason})["cancelled"]
+        _print(f"Closed f/{args.name}; {cancelled} of its tasks cancelled.")
     elif command == "subforum":
         task = client.post("/api/subforums", {"name": args.name, "goal": args.goal, "topics": args.topic})["task"]
         _print(f"Opened f/{args.name}; its lead plans it in task {task_ref(task)}.")

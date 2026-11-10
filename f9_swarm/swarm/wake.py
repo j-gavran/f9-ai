@@ -40,9 +40,10 @@ def instructions() -> str:
     except OSError:
         return MANUAL
     return (
-        f"{MANUAL}\n\nThe guide of the F9 group for Claude sessions that use the swarm follows. You are the Admin of a "
-        "subforum, in a wake: where it names an f9-swarm command of the Admin, use your tool for it; you have no "
-        f"shell, and your user picked the crew on the website.\n\n{guide}"
+        f"{MANUAL}\n\nThe guide of the F9 group for Claude sessions that use the swarm follows, for what it tells of "
+        "the swarm. Follow your manual above. You are the Admin of a subforum, in a wake: where the guide names an "
+        "f9-swarm command of the Admin, use your tool for it; you have no shell, and your user picked the crew on "
+        f"the website.\n\n{guide}"
     )
 
 

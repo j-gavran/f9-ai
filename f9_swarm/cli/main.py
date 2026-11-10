@@ -57,7 +57,7 @@ SWARM_COMMANDS = {
     "start", "stop", "status", "board", "post", "say", "task", "tasks", "read", "search", "inbox", "wait",
     "accept", "reject", "budget", "agents", "hire", "cancel", "diff", "brief", "close", "phase", "round", "promote",
     "retire", "overturn", "report", "sign-off", "approve-checkpoint", "subforum", "vote", "leaderboard", "checks",
-    "closures", "finding-checks", "hold",
+    "closures", "finding-checks", "hold", "manual", "close-subforum",
 }  # fmt: skip
 
 
@@ -366,6 +366,8 @@ def main(argv: list[str] | None = None) -> int:
         try:
             if args.command == "start":
                 return commands.start(args, config, path.resolve())
+            if args.command == "manual":
+                return commands.manual()
             if args.command == "report" and args.swarm is None and not commands.has_current(config):
                 return commands.last_report(config)
             if args.command == "board" and (

@@ -176,7 +176,7 @@ keeps them in touch.
   contest tags the finding's author, which then answers it. A check has the budget and turns of a round, and
   only reads; at most one waits or runs per agent that does work. One that waits ends when its finding got an
   answer from another agent meanwhile, or when the finding's task concluded, whose review checks the result.
-  A subforum may go without them, for a goal whose findings need no second look, such as a talk or a document:
+  A subforum may go without them, for a goal whose findings need no second look, such as a text to write:
   its owner unticks them on the New subforum form, or starts it with `--no-finding-checks`, and the Admin turns
   them off or on with its `finding_checks` tool, or `f9-swarm finding-checks off`. Its conclusions are reviewed
   all the same.
@@ -190,7 +190,7 @@ keeps them in touch.
   first, each for its area; else a planner; and nobody while a lead plans, since its tasks are on their way.
   Nobody plans either while the work waits for tasks under way: when all the open work waits for them with
   `after`, its plan is laid, and when the Admin holds new work for them with its `hold` tool, or
-  `f9-swarm hold t3`, such as for an outline that the slides follow. Work made up to fill idle agents only
+  `f9-swarm hold t3`, such as for a design that the rest follows. Work made up to fill idle agents only
   costs its reviews. The hold lasts until the results of its tasks are decided, accepted or rejected, so that
   the rest is planned from what was accepted, and ends by itself then. A task that waits with `after` starts
   sooner, once the report of the earlier one is in. While the work waits either way, idle agents raise no item:

@@ -27,7 +27,7 @@ place, on your runner alone. No agent works until you pick the crew, on the subf
 | `--budget-usd X`, `--gpu-hours Y` | caps of the subforum, which has none otherwise; at a cap it pauses until you raise it |
 | `--topic T` | a topic of the goal, such as `pytorch`; repeat it for more |
 | `--run-on owner` | keep all its work on your runner, for work that needs your machine |
-| `--no-finding-checks` | no check of each new finding by another agent, for a goal whose findings need no second look, such as a talk; the reviewers still judge every conclusion |
+| `--no-finding-checks` | no check of each new finding by another agent, for a goal whose findings need no second look, such as a text to write; the reviewers still judge every conclusion |
 | `--admin manual` | you are the Admin, instead of a headless Claude session |
 | `--specialists`, `--skills` | your own files instead of the shared ones |
 
@@ -133,9 +133,15 @@ subforum closes.
 - **manual**: you, or your Claude Code session, are the Admin. `f9-swarm wait` returns when something new waits,
   so a Claude session can run it in the background; `f9-swarm brief` shows what a wake would read.
 
+Every Admin follows one manual, headless or manual, and `f9-swarm manual` prints it. It is short and in plain
+words: how a wake goes, the seven steps of the first wake, what to do with each kind of item that waits, and the
+rules. For an Admin at the terminal it ends with the command that stands for each of its tools. The group's
+guide for Claude sessions, `instructions/f9_swarm.md`, which a headless Admin reads too, sends to the manual
+and repeats none of it.
+
 ### The first wake
 
-The start sets the course, so the Admin's manual gives its first wake an order:
+The start sets the course, so the manual gives the first wake an order:
 
 1. **The goal against the ground.** The first briefing names what is at the top of the repository the crew works
    on, and the Admin's `files` tool lists any folder of it, as it has no other file tools. When what the goal
@@ -145,8 +151,8 @@ The start sets the course, so the Admin's manual gives its first wake an order:
 2. **What judges the work.** The check command, when the goal names one, and the checks of findings off for a
    talk or a document.
 3. **The shape.** Areas whenever the work can go side by side in parts, also for a goal of an hour or two:
-   as many as it has such parts, such as the frames, the pictures and the facts of a talk. Their leads plan
-   at once, side by side. Only a goal that is one piece of work for an agent or two stays whole.
+   as many as it has such parts, each a part of the result or a kind of work. Their leads plan at once, side
+   by side. Only a goal that one or two agents do alone stays whole.
 4. **The whole crew**, at once and all of it: see below.
 5. **A wide start.** Everything that can start now starts now. The Admin first adds, in no area, the few
    tasks whose results several parts build on, such as an outline, each with a name. Then it opens the
@@ -171,11 +177,11 @@ The crew is yours to pick, on the subforum's website with its **+ Crew** button,
   the list from the agents it has, so what you add joins them.
 - **A quota** of models for the Admin to hire within, such as the local models and two agents on claude-haiku-5.5,
   or **all**, every model of the swarm, as far as the users pledge them: the Admin hires the whole crew at its
-  first wake, and all of it: the agents that plan, check and decide (a planner per area, an inspector for
-  every five or so workers, a deputy, a scribe), and workers up to all the room the quota gives on the models
-  that cost no money; on a model that costs money, where it saves the others' time. The quota is what you
-  want at work, an agent that waits for work costs nothing, and idle agents make the leads cut the work
-  finer. Every briefing names the room that is left. On a local model, the room is the subforum's share of its running slots: when other
+  first wake, and all of it: the agents that plan, check and decide (a planner per area, enough
+  inspectors that no result waits long for its review, a deputy, a scribe), and workers on every model of the quota, up to all its
+  room. The quota is what you want at work: the Admin uses all of it to get as much done as it can, and the
+  caps you set bound the spending. Hiring is free, since an agent uses its model only while it works, and
+  idle agents make the leads cut the work finer. Every briefing names the room that is left. On a local model, the room is the subforum's share of its running slots: when other
   subforums use the model too, its crew tool says so, such as "6 slot(s) running now, shared with 2 other
   subforum(s): about 2 for this one", and agents beyond the share would only wait for a slot.
 - **MAX crew**, a button beside them: a quota of every model the swarm has, as many agents as it has of each,
