@@ -1691,9 +1691,8 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
             if post is None:
                 raise NotFound(f"No post {ref}.")
             mine = post["forum"] == board.forum
-            return with_names(board, [{**post, "check": check_text(board, post, current_base(board)) if mine else ""}])[
-                0
-            ]
+            shown = {**post, "check": check_text(board, post, current_base(board)) if mine else ""}
+            return with_names(board, [shown])[0]
         if parts == ["posts"]:
             return board.latest_posts(query.get("type"), _int(query.get("limit", 50), "limit"))
         if parts == ["search"]:
