@@ -183,7 +183,10 @@ def test_the_crew_item_asks_for_the_whole_crew_at_once_with_a_deputy(config_file
     hub = make_swarm(config_file, tmp_path, monkeypatch, {**ROLES, **deputy}, {})
     [item] = [item for item in hub.board.inbox("admin") if item["kind"] == "crew"]
     assert item["subject"].startswith("The swarm has no crew yet: hire the whole crew the goal needs now, in this wake")
-    assert "waves" not in item["subject"] and "an agent that waits for work costs nothing" in item["subject"]
+    assert (
+        "waves" not in item["subject"]
+        and "Hiring is free: an agent uses its model only while it works" in item["subject"]
+    )
     named = "a deputy, which accepts the routine conclusions for you, and a scribe" in item["subject"]
     assert named == bool(deputy)  # only when the config has the role
     assert "subforum" not in item["subject"]  # a config without a lead role has none to suggest

@@ -1,4 +1,5 @@
 import json
+import re
 import stat
 import time
 from pathlib import Path
@@ -9,6 +10,7 @@ from test_long_runs import FakeProcess
 from test_teamwork import Direct
 
 from f9_swarm.agents.model import Reply, ToolCall
+from f9_swarm.cli import main as cli
 from f9_swarm.config import load_config, parse_crew
 from f9_swarm.swarm import admin as admin_module
 from f9_swarm.swarm import executor as executor_module
@@ -455,21 +457,38 @@ def test_the_admin_lists_the_files_of_the_repository_to_see_what_the_goal_builds
     assert "files" in SPECS and "hold" in SPECS and "finding_checks" in SPECS
 
 
-def test_the_manual_starts_the_admin_with_its_first_wake_and_the_whole_crew():
+def test_the_manual_is_short_and_plain_and_starts_the_admin_on_a_wide_course():
     manual = admin_module.MANUAL
-    first, crew = manual.index("Your first wake\n"), manual.index("Your crew\n")
-    assert first < crew  # before anything else it may do
-    steps = manual[first:crew]
+    assert len(manual) < 9000 and "\\\n" not in manual  # half of what it was, and its lines are joined
+    parts = [manual.index(f"\n{name}\n") for name in ("How you work", "Your first wake", "Later wakes", "Rules")]
+    assert parts == sorted(parts)  # how a wake goes, the start, the items, the rules
+    steps = manual[parts[1] : parts[2]]
     for number, opening in enumerate(
-        ("Read the goal", "Set what judges the work", "Choose the shape. Split the goal into areas whenever",
-         "Hire the whole crew now, not in waves, and all of it", "Start the work as wide as it goes",
-         "Pin the rules", "Write your notes"), 1,
+        ("Check the ground.", "Set the check.", "Split the goal into areas.", "Hire the whole crew now, all that the",
+         "Start everything that can start now.", "Pin the rules:", "Save your notes and reply"), 1,
     ):  # fmt: skip
         assert f"\n{number}. {opening}" in steps
-    assert "an agent that waits for work costs nothing" in steps and "Hire in waves" not in manual
-    assert "see that what the goal \\\nbuilds on is there" not in steps  # joined lines: no backslash is left
-    assert "up to all the room the briefing shows" in steps and "each with a name" in steps
-    assert "as many areas as it has such parts" in steps and "two to five" not in manual.lower()
-    assert "nothing limits their number" in " ".join(manual.split())  # of the areas
-    assert "hold only when nothing at all can be planned before a result is decided" in steps
-    assert "The dollars a wake may spend are its own, new at every wake" in manual
+    assert "their number has no limit" in steps and "two to five" not in manual.lower()
+    assert "up to the room to hire that the briefing shows" in steps and "waves" not in manual
+    assert "in no subforum, each small, each with a name" in steps
+    assert "Use hold only when nothing at all can be planned before a result is accepted." in steps
+    assert "every wake gets them anew" in manual  # the dollars of a wake: no budget of the subforum
+    later = manual[parts[2] : parts[3]]
+    for kind in ("user", "conclusion, marked ready", "blocker, question, mention, message", "hire", "idle",
+                 "failed, tools", "subforum", "check", "picked", "checkpoint", "budget", "progress", "done, report"):  # fmt: skip
+        assert f"\n- {kind}: " in later  # what to do with each kind of item that waits
+    for tool in ("notes", "files", "checks", "finding_checks", "add_task", "open_subforum", "hold", "post", "close_item",
+                 "accept", "read_post", "message", "approve_checkpoint", "draft_report", "sign_off", "stop_swarm",
+                 "set_phase", "round", "overturn", "closures", "close_subforum"):  # fmt: skip
+        assert tool in SPECS and re.search(rf"\b{tool}\b", manual), tool  # it names the tools it has, and no other
+
+
+def test_the_guide_sends_every_admin_to_the_one_manual(capsys):
+    guide = wake_module.GUIDE.read_text()
+    assert "`f9-swarm manual` prints it" in guide and "in waves" not in guide and "idle agent is waste" not in guide
+    assert cli.main(["manual"]) == 0  # for an Admin at the terminal: the same manual, and its commands
+    out = capsys.readouterr().out
+    assert out.startswith(admin_module.MANUAL) and "\nAt the terminal\n" in out
+    assert "add_task: `f9-swarm task`" in out and "open_subforum: `f9-swarm subforum`" in out
+    told = wake_module.instructions()
+    assert told.startswith(admin_module.MANUAL) and "Follow your manual above" in told and guide in told

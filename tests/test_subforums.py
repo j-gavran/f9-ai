@@ -10,10 +10,10 @@ from f9_swarm.config import load_config
 from f9_swarm.swarm import crew as crew_module
 from f9_swarm.swarm import executor as executor_module
 from f9_swarm.swarm import lifecycle
-from f9_swarm.swarm.admin import AREA_AGENTS, AREA_STRAYS, areas_line, briefing
+from f9_swarm.swarm.admin import AREA_AGENTS, AREA_STRAYS, AdminTools, areas_line, briefing
 from f9_swarm.swarm.board import BoardError
 from f9_swarm.swarm.hub import Hub
-from f9_swarm.swarm.powers import Actor
+from f9_swarm.swarm.powers import Actor, Forbidden
 from f9_swarm.swarm.tools import SwarmTools
 
 ADMIN = Actor("admin", "admin")
@@ -316,3 +316,29 @@ def test_a_failed_roll_up_opens_the_subforum_and_its_lead_plans_again(forum):
     finish_planning(forum)
     forum.crew.check_subforums()
     assert rollups(forum) == []  # nothing new since the cancelled one
+
+
+def test_the_admin_closes_an_area_the_goal_no_longer_needs_and_opens_another(forum):
+    hub = forum
+    kept = conclude(hub, "The focal term underflows")  # in review: decided all the same
+    waiting = hub.add_task(ADMIN, {"title": "Check the scale", "role": "worker", "subforum": "loss"})
+    with pytest.raises(BoardError, match="No planner of the crew is free to lead a subforum"):
+        hub.open_subforum(ADMIN, "data", "Find where the loader drops samples")  # its one lead leads loss
+    with pytest.raises(BoardError, match="There is no subforum nowhere"):
+        hub.end_subforum(ADMIN, "nowhere", "Gone")
+    with pytest.raises(BoardError, match="Every decision needs a reason"):
+        hub.end_subforum(ADMIN, "loss", " ")
+    with pytest.raises(Forbidden):
+        hub.end_subforum(LEAD, "loss", "I am done")
+    tools = AdminTools(Direct(hub, ADMIN))
+    answer = tools.call("close_subforum", json.dumps({"name": "loss", "reason": "The loss is not the cause"}))
+    assert answer == "Closed f/loss; 2 of its tasks cancelled. Its lead is free to lead another area."
+    assert hub.board.get_task(waiting)["status"] == "cancelled"  # with the lead's planning: what was not over
+    assert hub.crew.subforums()["loss"]["state"] == "closed" and not hub.board.get_post(kept)["verdict"]
+    assert "Closed subforum loss: The loss is not the cause" in [event["reason"] for event in hub.board.events()]
+    with pytest.raises(BoardError, match="Subforum loss is closed already"):
+        hub.end_subforum(ADMIN, "loss", "Again")
+    with pytest.raises(BoardError, match="Subforum loss is closed"):
+        hub.add_task(ADMIN, {"title": "One more", "role": "worker", "subforum": "loss"})
+    hub.open_subforum(ADMIN, "data", "Find where the loader drops samples")  # its lead is free for another area
+    assert hub.crew.subforums()["data"]["lead"] == "lead-1"

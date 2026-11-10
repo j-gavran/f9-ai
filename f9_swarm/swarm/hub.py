@@ -492,9 +492,9 @@ class Hub:
         subject = (
             "The swarm has no crew yet: hire the whole crew the goal needs now, in this wake, as your manual says "
             "under Your first wake. The agents that plan, check and decide, such as a planner, an "
-            f"inspector{deputy} and a scribe, and workers up to all the room the briefing shows on the models "
-            "that cost no money: the quota is what your user wants at work, an agent that waits for work costs "
-            f"nothing, and a task that waits for a hire costs a wake.{areas}"
+            f"inspector{deputy} and a scribe, and workers on every model of the quota, up to all the room the "
+            "briefing shows: your user gave you these models to get the work done. Hiring is free: an agent uses "
+            f"its model only while it works on a task, and a task without an agent waits until you hire.{areas}"
         )
         self.board.raise_item("admin", "crew", subject, stakes=3)
 
@@ -703,7 +703,7 @@ class Hub:
             if forum not in forums:
                 raise BoardError(f"There is no subforum {forum}: open it with its sub-goal first.")
             if forums[forum]["state"] == "closed":
-                raise BoardError(f"Subforum {forum} is closed: its roll-up was accepted.")
+                raise BoardError(f"Subforum {forum} is closed.")
         # A task for a planner plans: the hub counts it as planning, and its agent sees the tasks that wait.
         role = str(data.get("role", ""))
         if not role and assignee:
@@ -1311,9 +1311,9 @@ class Hub:
         self.board.log("subforum", actor.name, lead["name"], f"Leads subforum {name}: {goal.strip()}"[:300], post=post)
         detail = (
             f"Your sub-goal: {goal.strip()}\nBreak it into tasks for your team with create_task: small, each with one "
-            "goal and a check that says when it is done, for the role worker. They run at once, so none waits for "
-            "another. Each conclusion of your team is decided as it comes; when your team's work is over, you sum it "
-            "up in a roll-up for the Admin."
+            "goal and a check that says when it is done, for the role worker. They start at once, side by side: let "
+            "a task wait with after only for the result it needs. Each conclusion of your team is decided as it "
+            "comes; when your team's work is over, you sum it up in a roll-up for the Admin."
         )
         return self.board.add_task(
             actor.name, f"Lead subforum {name}", detail, role=lead["role"], priority=1, assignee=lead["name"],
@@ -1609,9 +1609,32 @@ class Hub:
         self.board.set("phase", phase)
         self.board.log("phase", actor.name, "swarm", f"{phase}: {reason}")
 
+    def end_subforum(self, actor: Actor, name: str, reason: str) -> int:
+        """Close subforum `name` for the Admin, which the goal no longer needs, or whose work is done without a roll-up: its
+        tasks that are not over are cancelled, and its lead is free to lead another. Return how many it cancelled.
+        A subforum whose roll-up the Admin accepts closes by itself.
+        """
+        self.powers.check(actor, "approve_plan")
+        forums = self.crew.subforums()
+        if name not in forums:
+            raise BoardError(f"There is no subforum {name}.")
+        if forums[name]["state"] == "closed":
+            raise BoardError(f"Subforum {name} is closed already.")
+        if not reason.strip():
+            raise BoardError("Every decision needs a reason.")
+        cancelled = 0
+        for task in self.board.tasks():
+            if task["subforum"] == name and task["status"] in ("open", "assigned", "working"):
+                self.crew.cancel(task["id"], actor.name, f"Subforum {name} is closed: {reason}")
+                cancelled += 1
+        forums[name]["state"] = "closed"
+        self.board.set("subforums", json.dumps(forums))
+        self.board.log("subforum", actor.name, forums[name]["lead"], f"Closed subforum {name}: {reason}"[:300])
+        return cancelled
+
     def set_finding_checks(self, actor: Actor, on: bool, reason: str) -> None:
         """Have each new finding of the work checked by another agent, as by default, or not: for a goal whose
-        findings need no second look, such as a talk, whose conclusions the reviewers judge all the same. Off, the
+        findings need no second look, such as a text to write, whose conclusions the reviewers judge all the same. Off, the
         checks that wait end.
         """
         self.powers.check(actor, "reallocate")
@@ -1634,7 +1657,7 @@ class Hub:
 
     def set_hold(self, actor: Actor, tasks: Any, reason: str) -> list[int]:
         """Hold new work until `tasks` are over and their results decided, when the rest of the work builds on
-        them, such as an outline that the slides follow: meanwhile the hub plans nothing for idle agents. It ends
+        them, such as a design that the rest follows: meanwhile the hub plans nothing for idle agents. It ends
         by itself once they are settled; no tasks ends it now. Return the tasks it holds for.
         """
         self.powers.check(actor, "reallocate")
@@ -2049,6 +2072,8 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
         if parts == ["subforums"]:
             task_id = hub.open_subforum(actor, str(data.get("name", "")), str(data.get("goal", "")), data.get("topics"))
             return {"task": task_id}
+        if len(parts) == 3 and parts[0] == "subforums" and parts[2] == "close":
+            return {"cancelled": hub.end_subforum(actor, parts[1], str(data.get("reason", "")))}
         if parts == ["report", "draft"]:
             hub.powers.check(actor, "sign_off")
             drafted = hub.crew.draft("report", str(data.get("guidance", "")))

@@ -144,6 +144,7 @@ and they act on it.
 | `f9-swarm inbox` | what waits for the Admin: blockers, reviewed conclusions, mentions and budget notices; for a conclusion, what the hub's check found, and READY when it can be decided |
 | `f9-swarm checks [--command CMD] [--before CMD]` | the hub's checks: the check command, the state of the integration branch, and the work of each conclusion that waits; `--command` sets the command, and an empty one turns the check off; `--before` sets the command that runs the tests of a piece of work, `{tests}`, on the code before it |
 | `f9-swarm brief` | the Admin's briefing, as its next wake would read it |
+| `f9-swarm manual` | the Admin's manual, which every Admin follows, and the command that stands for each of its tools |
 | `f9-swarm close ITEM --note N` | closes an item of the inbox, with a note of what was done about it |
 | `f9-swarm wait [--timeout S] [--all]` | waits until something new waits for the Admin, then prints it; each item once, or with `--all` every open one. Exit code 3 when the timeout passes first |
 | `f9-swarm accept POST... --reason R [--closes EB1:M2,...]` | accepts conclusions as established; `--closes` names the review comments they close, instead of those of their tasks |
