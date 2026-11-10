@@ -39,7 +39,7 @@ have other names:
 - draft_report: `f9-swarm report --draft`; sign_off: `f9-swarm sign-off`; stop_swarm: `f9-swarm stop`
 - approve_checkpoint: `f9-swarm approve-checkpoint`
 - files: list the folders yourself, in the copy of the repository that `f9-swarm status` names
-- notes: you keep them yourself; your reply goes to your user in this session
+- notes, design: you keep them yourself; your reply goes to your user in this session
 `f9-swarm brief` shows the briefing, and `f9-swarm wait` returns when something new waits for you. The caps are \
 your user's to change, with `f9-swarm budget`."""
 WAIT_POLL = 5.0  # seconds between looks at the inbox in `wait`

@@ -120,6 +120,30 @@ def test_the_scribe_sums_up_what_the_agents_wrote_and_the_hubs_facts_stay(hub):
     assert "Or BCE?" in briefing(hub.crew)  # no summary: the texts, whole
 
 
+def test_the_design_is_in_every_briefing_and_the_hub_says_when_most_of_the_crew_shares_a_role(hub):
+    none = "\n# Your design of the swarm\n(none yet: record it with design, before you hire)\n"
+    assert none in briefing(hub.crew)
+    tools = AdminTools(Direct(hub, ADMIN))
+    assert tools.call("design", json.dumps({"text": "Two parts.\nA role for each."})).startswith(
+        "The design is recorded"
+    )
+    text = briefing(hub.crew)
+    assert "\n# Your design of the swarm\nTwo parts.\nA role for each.\n" in text and none not in text
+    assert hub.board.events("swarm")[0]["reason"] == "Designed the swarm."
+    hub.crew.hire("admin", "worker", "m", count=2)
+    assert hub.crew.one_role() == ""  # three workers: a small crew may share a role
+    said = tools.call("hire", json.dumps({"role": "writer", "model": "m", "count": 6, "like": "worker", "prompt": "x"}))
+    line = "6 of the 9 agents that do work share one role, writer: a role that most of the crew shares is a generic"
+    assert said.startswith("Hired writer-1, ") and line in said  # said at once, in the wake that hired them
+    assert f"\n\n{hub.crew.one_role()}\n\n" in briefing(hub.crew) and line in hub.crew.one_role()
+    for number in range(1, 5):
+        hub.retire(ADMIN, f"writer-{number}", "Split")
+    tools.call("hire", json.dumps({"role": "checker", "model": "m", "count": 3, "like": "worker", "prompt": "y"}))
+    assert hub.crew.one_role() == ""  # no role has most of them now
+    hub.board.set("crew", json.dumps({"mode": "explicit"}))
+    assert "# Your design of the swarm" in briefing(hub.crew)  # a design that is there shows, also for a picked crew
+
+
 def test_items_about_one_post_show_it_once(hub):
     hub.crew.hire("admin", "worker", "m")
     conclusion = hub.post(WORKER, {"type": "conclusion", "title": "x is 2", "body": "calc.py sets x = 2."})
@@ -525,6 +549,7 @@ def test_the_manual_is_plain_and_starts_the_admin_on_a_wide_course():
     assert "up to the room to hire that the briefing shows" in steps and "waves" not in manual
     assert "specialists tailored to the goal rather than generic workers" in steps  # those that do the work
     assert "what it is for, what it delivers and what it leaves to others" in steps  # as the architect's skill has it
+    assert "record the design with design" in steps and "The hub hires no crew before the design" in steps
     assert "Give each kind of know-how the work takes a role of its own" in steps  # not one role for all the work
     assert "is a generic worker under another name: split it" in steps
     assert "with one owner for each deliverable" in steps and "Saving replaces them" in manual
@@ -536,7 +561,7 @@ def test_the_manual_is_plain_and_starts_the_admin_on_a_wide_course():
     for kind in ("user", "conclusion, marked ready", "blocker, question, mention, message", "hire", "idle",
                  "failed, tools", "subforum", "check", "picked", "checkpoint", "budget", "progress", "done, report"):  # fmt: skip
         assert f"\n- {kind}: " in later  # what to do with each kind of item that waits
-    for tool in ("notes", "files", "checks", "finding_checks", "add_task", "open_subforum", "hold", "post", "close_item",
+    for tool in ("design", "notes", "files", "checks", "finding_checks", "add_task", "open_subforum", "hold", "post", "close_item",
                  "accept", "read_post", "message", "approve_checkpoint", "draft_report", "sign_off", "stop_swarm",
                  "set_phase", "round", "overturn", "closures", "close_subforum"):  # fmt: skip
         assert tool in SPECS and re.search(rf"\b{tool}\b", manual), tool  # it names the tools it has, and no other

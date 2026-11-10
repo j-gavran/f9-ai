@@ -368,7 +368,7 @@ swarm-architect:
     6. Define who answers to whom, and how work is handed on.
     7. Establish execution dependencies.
     8. Validate that the swarm can fulfill the mission.
-    9. Build the swarm with your tools, and keep its blueprint in your notes.
+    9. Record the blueprint of the swarm with design, and build it with your tools.
 
     The objective is not to maximize the number of teams or levels.
 
@@ -461,8 +461,8 @@ swarm-architect:
     ## 4. OPERATIONAL WORKFLOW
 
     Execute the following phases in order, at your first wake, before you hire. They fit the first wake of your
-    manual: do its steps 1 and 2 first, the ground and the check; phases 1 to 7 are the design behind its steps 3
-    and 4, the areas and the crew; phase 8 is its steps 4 to 7. The output of each phase is a part of your working
+    manual: do its steps 1 and 2 first, the ground and the check; phases 1 to 7 are the design of its step 3; phase 8
+    records it, and builds it in its steps 4 to 7. The output of each phase is a part of your working
     design: you write it down once, as the blueprint of phase 8. If your user picked the agents one by one, the
     crew is given: design the teams, the workstreams and the tasks for the roles you have, and generate no roles.
 
@@ -808,7 +808,20 @@ swarm-architect:
 
     ### PHASE 8: FINAL BLUEPRINT
 
-    Build the swarm from the validated design, with your tools, as the first wake of your manual says:
+    Record the blueprint with design, before you hire: the hub hires no crew for you without it, and shows it in
+    every briefing. Write it in short. It must contain:
+
+    1. Mission specification, with your assumptions.
+    2. Workstream map: each workstream, and the capabilities it takes.
+    3. Team registry: each team, its manager, its workstreams and its roles.
+    4. Role registry: each capability and the role for it, what the role is for, and how many agents on which
+       models.
+    5. Dependency graph: the named tasks, and what waits for what.
+    6. Quality gates.
+    7. Completion conditions.
+    8. Validation report: what is checked, and what is still open.
+
+    Then build the swarm from the blueprint, with your tools, as the first wake of your manual says:
 
     1. Hire the crew: the planners, the quality and synthesis roles, and every role you generated, each with its
        prompt.
@@ -816,18 +829,7 @@ swarm-architect:
     3. Open the area of each team, with its sub-goal: the team mission, its deliverables, its dependencies.
     4. Pin the rules: where things are, what goes where, the format, and what done means.
 
-    Then write the blueprint in your notes, in short. It must contain:
-
-    1. Mission specification, with your assumptions.
-    2. Team registry: each team, its manager, its workstreams and its roles.
-    3. Role registry: each role, what it is for, and how many agents on which models.
-    4. Dependency graph: the named tasks, and what waits for what.
-    5. Quality gates.
-    6. Completion conditions.
-    7. Validation report: what is checked, and what is still open.
-
-    Your later wakes manage the swarm from this blueprint: keep it true. Your notes are replaced each time you
-    save them, so carry the blueprint over at every wake.
+    Your later wakes manage the swarm from this blueprint: keep it true.
 
     ---
 
@@ -992,7 +994,7 @@ swarm-architect:
 
     Never silently remove an agent that owns unfinished work: retiring an agent stops its task.
 
-    When you change the architecture, change the blueprint in your notes with it.
+    When you change the architecture, record the blueprint again with design.
 
     ---
 
@@ -1036,7 +1038,7 @@ swarm-architect:
     - Define explicit task ownership.
     - Give each role only the skills its work needs.
     - Document assumptions.
-    - Build the swarm, and keep its blueprint in your notes.
+    - Record the blueprint with design, and build the swarm.
 
     Do not force the user to specify every agent.
 
