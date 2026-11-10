@@ -89,6 +89,8 @@ def test_accepted_work_goes_on_the_integration_branch_where_new_work_starts(team
     assert (integration_tree(hub.directory) / "z.py").read_text() == "z = 1\n"  # its worktree follows
     assert f"The accepted work is on the branch `{integration}` of {repo}." in hub.report()
     assert f"Accepted work: on the integration branch {integration}, checked out in" in briefing(hub.crew, 0)
+    ground = f"The crew works on {repo}: 2 file(s), at its top calc.py, z.py. The files tool lists its folders."
+    assert ground in briefing(hub.crew, 0)  # the accepted work, as the first wake reads it
     # Once merged, the diff of a task is still what it changed.
     assert show_diff(Direct(hub, ADMIN), hub.directory, first) == 0
     out = capsys.readouterr().out
@@ -160,7 +162,7 @@ def test_a_task_that_builds_on_others_starts_with_their_work(team, monkeypatch):
     assert git(repo_of(hub), "show", f"{both_branch}:calc.py") == "x = 2\ny = 1\n"
     assert git(repo_of(hub), "show", f"{both_branch}:z.py") == "z = 1\n"
     assert (
-        f"Task #{both}: Check x and z\n\nYour working directory has the work of task #{two_task}, #{z_task} merged in."
+        f"Task t{both}: Check x and z\n\nYour working directory has the work of task t{two_task}, t{z_task} merged in."
         in run_of(hub, both)["messages"][1]["content"]
     )
     # Work that conflicts is left to the agent, with what to run.
@@ -169,8 +171,8 @@ def test_a_task_that_builds_on_others_starts_with_their_work(team, monkeypatch):
     work(hub, monkeypatch, clash, call("report", outcome="done", title="Checked", body="x"))
     seven = branch_of(repo_of(hub), hub.directory, hub.board.get_task(seven_task))
     assert (
-        f"Your working directory has the work of task #{two_task} merged in. Merging the work of others "
-        f"conflicted: run `git merge {seven}` (task #{seven_task}) and resolve the conflicts."
+        f"Your working directory has the work of task t{two_task} merged in. Merging the work of others "
+        f"conflicted: run `git merge {seven}` (task t{seven_task}) and resolve the conflicts."
     ) in run_of(hub, clash)["messages"][1]["content"]
 
 
@@ -247,4 +249,4 @@ def test_what_a_worktree_holds_when_the_swarm_stops_stays_on_its_branch(team):
     remove_worktrees(repo, hub.directory)
     assert not path.exists()
     assert git(repo, "show", f"{branch}:calc.py") == "x = 1\ny = 2\n"
-    assert git(repo, "log", "-1", "--format=%s", branch).strip() == "Task #7: unfinished when the swarm stopped"
+    assert git(repo, "log", "-1", "--format=%s", branch).strip() == "Task t7: unfinished when the swarm stopped"

@@ -151,6 +151,8 @@ VECTOR_TABLES = {"post": "posts", "task": "tasks"}
 RENUMBERED = ("posts", "tasks", "votes")
 # A post as a reference: #12 or 12 of the subforum of the reader, f/<subforum>/12 of another.
 REF = re.compile(r"^(?:f/([a-z0-9][a-z0-9-]*)/)?#?(\d+)$")
+# A task by its number: t12, as the swarm writes it, apart from the posts; where only a task fits, also 12 or #12.
+TASK_REF = re.compile(r"(?:task\s*)?[t#]?(\d+)", re.IGNORECASE)
 
 
 class BoardError(ValueError):
@@ -223,8 +225,30 @@ def ref_of(value: Any) -> tuple[str | None, int]:
         return None, value
     found = REF.match(str(value).strip())
     if found is None:
+        if re.fullmatch(r"t\d+", str(value).strip()):
+            raise BoardError(
+                f"{value} is a task, not a post: name posts here, #12 of your subforum or f/<subforum>/12 of "
+                f"another, and a task in your text, as {value}."
+            )
         raise BoardError(f"{value!r} is no post: #12 of your subforum, or f/<subforum>/12 of another.")
     return found.group(1), int(found.group(2))
+
+
+def task_ref(task_id: Any) -> str:
+    """Return how the swarm writes task `task_id`: t12, which no reader takes for post #12."""
+    return f"t{task_id}"
+
+
+def task_number(value: Any) -> int | None:
+    """Return the task that `value` names by its number, where only a task fits: 12, "12", "t12", "#12" or
+    "task 12"; None for anything else, such as the name a planner gave a task.
+    """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    found = TASK_REF.fullmatch(str(value).strip())
+    return int(found.group(1)) if found else None
 
 
 def mentioned(text: str) -> set[str]:
@@ -1218,7 +1242,7 @@ class Board:
             raise BoardError(f"Priority {priority} is not 1 (high), 2 or 3 (low).")
         for earlier in after or []:
             if self.get_task(earlier) is None:
-                raise BoardError(f"There is no task {earlier} to wait for.")
+                raise BoardError(f"There is no task {task_ref(earlier)} to wait for.")
         now = time.time()
         status = "assigned" if assignee else "open"
         with self._write() as db:

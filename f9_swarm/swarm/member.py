@@ -27,7 +27,7 @@ from f9_swarm.compute.hosts import Aborted, LocalModel, choose_server
 from f9_swarm.config import Config, load_config
 from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm.allocations import taken_out
-from f9_swarm.swarm.board import LONG
+from f9_swarm.swarm.board import LONG, task_ref
 from f9_swarm.swarm.branches import ahead, base_of, branch_of, commit, drop, integration_tree, merge, tree_of, worktree
 from f9_swarm.swarm.branches import checkout as checkout_branch
 from f9_swarm.swarm.client import HubClient, HubError, api_client, api_env
@@ -66,10 +66,11 @@ def preamble(
     if knowledge:
         more.append(
             "The swarm has a knowledge base of external sources: papers, documents, manuals, web pages and forum "
-            "threads, most with a summary. Whatever your task touches, search it first with knowledge_search, before "
-            "the web or your memory, and read what you need with knowledge_read; cite a document by its id. Only "
-            "sources go in it, with knowledge_add when you have it: never write in its folder. What you find or write "
-            "goes on the board."
+            "threads, most with a summary. When your task needs what such a source says, search it with "
+            "knowledge_search before the web or your memory, and read what you need with knowledge_read; cite a "
+            "document by its id. A task that needs no outside source, such as writing or checking files, needs no "
+            "search. Only sources go in it, with knowledge_add when you have it: never write in its folder. What "
+            "you find or write goes on the board."
         )
     if atlas:
         more.append(
@@ -92,8 +93,8 @@ Rules
 1. Post each result as a finding as soon as you have it: a fact you established, a cause you ruled out, a place \
 you found. Write it for a reader who knows nothing of your task: the title says the result itself in plain words, \
 without #ids; the body gives the evidence, such as the file and line or the command and what it showed, and why it \
-matters. Name what it builds on in words, with its #id after it; a task is task #id. No notes of what you are about \
-to do, and not the result of your task, which is your report. Two examples:
+matters. Name what it builds on in words, with its #id after it; a task is t12, never #12, which is a post. No notes \
+of what you are about to do, and not the result of your task, which is your report. Two examples:
    Title: The loader drops the last batch when the data is not a multiple of 32
    Body: data/loader.py line 88 uses len(dataset) // batch_size, so the last 17 samples never train. The \
 validation loss (#12) uses the same loader, so it misses them too.
@@ -143,12 +144,12 @@ def task_text(client: HubClient, task: dict[str, Any]) -> str:
         where = ""
         if conclusion["task"] is not None:
             where = (
-                f"The work of task #{conclusion['task']} is in your working directory, its git worktree: `git show` "
+                f"The work of task {task_ref(conclusion['task'])} is in your working directory, its git worktree: `git show` "
                 "shows what it changed. "
             )
         checked = f"The hub's check of its work: it {conclusion['check']}.\n\n" if conclusion.get("check") else ""
         return (
-            f"Task #{task['id']}: review conclusion #{conclusion['id']}. Check that what it cites exists and says "
+            f"Task {task_ref(task['id'])}: review conclusion #{conclusion['id']}. Check that what it cites exists and says "
             f"what it claims, and that its evidence supports the claim. {where}Check the files, or rerun what it ran, "
             "if your tools allow. Check every number it states against the file it comes from: open the file and "
             "compare the value; a number that differs, or that no file shows, is a challenge. Then report endorse, "
@@ -160,7 +161,7 @@ def task_text(client: HubClient, task: dict[str, Any]) -> str:
         thread = client.get(f"/api/threads/{conclusion['thread']}")
         reviews = [render(post) for post in thread if post["type"] == "review" and post["parent"] == conclusion["id"]]
         return (
-            f"Task #{task['id']}: decide conclusion #{conclusion['id']} for the Admin. A reviewer, an agent other "
+            f"Task {task_ref(task['id'])}: decide conclusion #{conclusion['id']} for the Admin. A reviewer, an agent other "
             "than its author, endorsed it, and its work merges and passes the hub's check; its work is in your working "
             "directory. Accept it when its claims hold against the files it cites, it brings no new number or "
             "result without the file it comes from, and nothing on the board contradicts it: the hub then merges "
@@ -172,7 +173,7 @@ def task_text(client: HubClient, task: dict[str, Any]) -> str:
     if task["kind"] == "check":
         finding = client.get(f"/api/posts/{task['post']}")
         return (
-            f"Task #{task['id']}: check finding #{finding['id']} of {finding['author']}: does it hold? Check it yourself "
+            f"Task {task_ref(task['id'])}: check finding #{finding['id']} of {finding['author']}: does it hold? Check it yourself "
             "against the files, the code and the board, before you read what others answered in its thread. Then "
             "report confirm, with what you checked; contest, with your evidence against it; or add, with what it "
             f"missed.\n\nThe finding:\n{render(finding)}\n\nThe posts it cites:\n"
@@ -181,25 +182,25 @@ def task_text(client: HubClient, task: dict[str, Any]) -> str:
     if task["kind"] == "summary":
         posts = client.get(f"/api/threads/{task['post']}")
         thread = "\n\n".join(render(post) for post in posts)
-        return f"Task #{task['id']}: summarize this thread for agents who will not read it.\n\n{thread}"
+        return f"Task {task_ref(task['id'])}: summarize this thread for agents who will not read it.\n\n{thread}"
     if task["kind"] in ("answer", "revise"):
         about = client.get(f"/api/posts/{task['post']}")
         thread = "\n\n".join(render(post) for post in client.get(f"/api/threads/{about['thread']}"))
         if task["kind"] == "answer" and about["type"] == "blocker":
             return (
-                f"Task #{task['id']}: {about['author']} is blocked, #{about['id']}, and no agent helped. Find or do what "
+                f"Task {task_ref(task['id'])}: {about['author']} is blocked, #{about['id']}, and no agent helped. Find or do what "
                 "it needs: read the board, the code and the data, and run what you need. Then report answered with "
                 f"what unblocks it, or unknown with what you checked.\n\nIts thread:\n{thread}"
             )
         if task["kind"] == "answer":
             return (
-                f"Task #{task['id']}: answer question #{about['id']} of {about['author']}, which no agent answered. "
+                f"Task {task_ref(task['id'])}: answer question #{about['id']} of {about['author']}, which no agent answered. "
                 "Find out what you can: read the board, the code and the data, and run what you need. Then report "
                 f"answered with the answer, or unknown with what you checked.\n\nIts thread:\n{thread}"
             )
-        return f"Task #{task['id']}: {task['title']}\n\n{task['detail']}\n\nThe conclusion's thread:\n{thread}"
+        return f"Task {task_ref(task['id'])}: {task['title']}\n\n{task['detail']}\n\nThe conclusion's thread:\n{thread}"
     detail = f"\n\n{task['detail']}" if task["detail"] else ""
-    return f"Task #{task['id']}: {task['title']}{detail}"
+    return f"Task {task_ref(task['id'])}: {task['title']}{detail}"
 
 
 def workplace(
@@ -248,10 +249,10 @@ def build_on(client: HubClient, checkout: Path, directory: Path, task: dict[str,
         other = branch_of(checkout, directory, client.get(f"/api/tasks/{earlier}"))
         if other is None:
             continue
-        if merge(path, other, f"Build on task #{earlier}", author=agent):
-            merged_in.append(f"#{earlier}")
+        if merge(path, other, f"Build on task {task_ref(earlier)}", author=agent):
+            merged_in.append(task_ref(earlier))
         else:
-            conflicts.append(f"`git merge {other}` (task #{earlier})")
+            conflicts.append(f"`git merge {other}` (task {task_ref(earlier)})")
     note = ""
     if merged_in:
         note = f"Your working directory has the work of task {', '.join(merged_in)} merged in."
@@ -418,10 +419,6 @@ def claude_session(
         [str(kind) for kind in task.get("role_kinds") or []],
         [str(name) for name in task.get("skill_tools") or []],
     )
-    read_dirs = [str(path) for path in client.get("/api/state").get("read_dirs", [])]  # also from an older hub
-    knowledge = config.swarm.knowledge_dir
-    if knowledge and Path(knowledge).is_dir() and knowledge not in read_dirs:
-        read_dirs.append(knowledge)  # every agent reads the knowledge base; the daemon alone writes it
     writable = sandbox_dirs()  # a task of another user's subforum: confined, on the runner of the user it runs as
     settings = None
     if writable is not None:
@@ -434,7 +431,6 @@ def claude_session(
         instructions=prompt,
         mcp_config=config_file,
         mcp_tools=allowed,
-        read_dirs=read_dirs,
         write_dirs=[str(scratch)] if scratch is not None and scratch.is_dir() else [],
         settings=settings,
     )
@@ -523,7 +519,7 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
             chat = connect(config, model_name, effort, run, store, cancelled, taken(client))
             final = Agent(run, chat, tools, store, settings, before_turn=beat).execute()
         except Aborted as e:  # nothing to report: it goes on to the cleanup below
-            logger.info(f"Task #{task_id} ended before its first turn: {e}")
+            logger.info(f"Task {task_ref(task_id)} ended before its first turn: {e}")
             final = ""
         except GatewayError as e:  # no key, no tunnel, or no answer: the task goes on or fails, as a stopped one
             logger.warning(f"The CERN AI Gateway cannot be used: {e}")
@@ -559,7 +555,7 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
     if temporary is not None:
         changes.latest()  # its work stays on its branch, where a retry, a fix or a review finds it
         drop(checkout, temporary)
-    logger.info(f"Task #{task_id} ended: {run.status}, {run.turns} turns")
+    logger.info(f"Task {task_ref(task_id)} ended: {run.status}, {run.turns} turns")
     return 0
 
 

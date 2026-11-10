@@ -85,12 +85,10 @@ def make_folder(directory: Path, workdir: Path | None, files: dict[str, Path]) -
         shutil.copyfile(file, copy)
         copy.chmod(SHARED_FILE)
     repo = directory / "repo"
+    commit = ["-c", "user.name=f9-swarm", "-c", "user.email=f9-swarm@localhost", "commit", "--quiet"]
+    first = ["git", "-C", str(repo), *commit, "--allow-empty", "-m", f"The repository of subforum {directory.name}"]
     if workdir is None:
-        commit = ["-c", "user.name=f9-swarm", "-c", "user.email=f9-swarm@localhost", "commit", "--quiet"]
-        for command in (
-            ["git", "init", "--quiet", str(repo)],
-            ["git", "-C", str(repo), *commit, "--allow-empty", "-m", f"The repository of subforum {directory.name}"],
-        ):
+        for command in (["git", "init", "--quiet", str(repo)], first):
             done = subprocess.run(command, capture_output=True, text=True, check=False)
             if done.returncode != 0:
                 raise HubError(f"Could not make the repository of the subforum: {done.stderr.strip()[:300]}")
@@ -105,6 +103,13 @@ def make_folder(directory: Path, workdir: Path | None, files: dict[str, Path]) -
         )
         if done.returncode != 0:
             raise HubError(f"Could not copy the repository of {workdir}: {done.stderr.strip()[:300]}")
+        # A repository without a commit, just made with git init, has nothing for the work to branch from: its
+        # copy gets an empty first commit, as the repository of a subforum without a folder has.
+        head = subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "-q", "HEAD"], capture_output=True)
+        if head.returncode != 0:
+            done = subprocess.run(first, capture_output=True, text=True, check=False)
+            if done.returncode != 0:
+                raise HubError(f"Could not make the first commit of the copy: {done.stderr.strip()[:300]}")
     subprocess.run(["git", "-C", str(repo), "config", "core.sharedRepository", "group"], check=True)
     share(repo)
     return True

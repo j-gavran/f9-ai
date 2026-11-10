@@ -107,9 +107,28 @@ def test_edit_file_keeps_crlf(workdir):
     assert (workdir / "crlf.txt").read_bytes() == b"a\r\nc\r\n"
 
 
-@pytest.mark.parametrize("command", ["git push origin main", "sudo ls", "rm -rf /", "rm -rf ~", "rm -rf $HOME/"])
+BLOCKED = [
+    "git push origin main", "sudo ls", "cd sub\nsudo ls", "rm -rf /", "rm -rf ~", "rm -rf $HOME/", "reboot",
+    "shutdown -h now", "make && poweroff", "ls; halt -p", "systemctl reboot",
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("command", BLOCKED)
 def test_bash_guard_blocks(workdir, command):
     assert "blocked by the harness" in call(Tools(workdir, "full"), "bash", command=command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "echo pdflatex -interaction=nonstopmode -halt-on-error talk.tex",  # the flag of LaTeX, no power control
+        "echo 'pool.shutdown()'",
+        "printf 'shutdown = True\\n' > flags.py && grep -c shutdown flags.py",
+        "echo reboot.log halt.txt",
+    ],
+)
+def test_bash_guard_lets_words_of_arguments_through(workdir, command):
+    assert call(Tools(workdir, "full"), "bash", command=command).startswith("[exit code 0]")
 
 
 def test_bash_runs_in_workdir(workdir):
@@ -255,6 +274,18 @@ def test_git_reads_the_repository(repo):
     assert call(tools, "git", args="branch -a").endswith("* main\n")  # it lists branches, to find the work of others
     assert "main" in call(tools, "git", args="branch --list ma*")
     assert "refs/heads/main" in call(tools, "git", args="for-each-ref refs/heads")
+    assert call(tools, "git", args="ls-tree -r --name-only main").splitlines() == ["[exit code 0]", "stats.py"]
+
+
+def test_git_reads_another_repository_with_c(repo, tmp_path_factory):
+    outside = tmp_path_factory.mktemp("outside").resolve()
+    elsewhere = Tools(outside, "read")
+    assert call(elsewhere, "git", args=f"-C {repo} log --format=%s").endswith("first\n")  # an absolute path
+    relative = f"-C {repo.parent} -C {repo.name} ls-tree --name-only main"  # each -C from the one before
+    assert call(elsewhere, "git", args=relative).splitlines()[1:] == ["stats.py"]
+    assert "is not a directory" in call(elsewhere, "git", args=f"-C {repo / 'nothing'} status")
+    assert "-C needs a directory" in call(elsewhere, "git", args="-C")
+    assert "Only these git commands" in call(elsewhere, "git", args=f"-C {repo} commit -m x")
 
 
 @pytest.mark.parametrize(

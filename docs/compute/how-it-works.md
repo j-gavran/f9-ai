@@ -88,7 +88,9 @@ tools run here, on local files               binary and models read from /ceph
 - `glob` and `grep` refuse to search a directory above the working directory, such as `/`, and stop
   after `search_timeout` seconds. A search of the whole filesystem walks `/afs`, `/cvmfs` and `/ceph` and
   never ends.
-- The bash guard is a speed bump, not a sandbox: `full` mode can do anything your user can. In the swarm, a task
+- The bash guard is a speed bump, not a sandbox: `full` mode can do anything your user can. It refuses a
+  command where one stands, such as `reboot` or `sudo`, and no word of an argument: `pdflatex -halt-on-error`
+  runs. In the swarm, a task
   from another user's subforum runs its commands in a real sandbox, bubblewrap, which hides your home, AFS, your
   Claude login and your folders on local disk.
 - Check the agent's work: read the diff and rerun the tests.

@@ -19,8 +19,8 @@ from f9_swarm.agents.sandbox import bubblewrap, sandbox_dirs
 MAX_READ_LINES = 5000
 COMMAND_TIMEOUT = 60  # seconds for a git or find_module call
 GIT_COMMANDS = {
-    "status", "diff", "log", "show", "blame", "grep", "ls-files", "rev-parse", "merge-base", "shortlog", "branch",
-    "for-each-ref",
+    "status", "diff", "log", "show", "blame", "grep", "ls-files", "ls-tree", "rev-parse", "merge-base", "shortlog",
+    "branch", "for-each-ref",
 }  # fmt: skip
 BRANCH_LISTING = {"-a", "--all", "-r", "--remotes", "-v", "-vv", "--verbose", "-l", "--list"}  # git branch only lists
 GIT_REFUSED = ("--output", "-O", "--open-files-in-pager", "--ext-diff")  # write files or run programs
@@ -30,13 +30,19 @@ DEFAULT_SKIP_DIRS = [
     ".ruff_cache", ".tox", ".idea", ".vscode", "build", "dist",
 ]  # fmt: skip
 
-# A speed bump against obviously destructive or outward-facing commands, not a sandbox.
+# A speed bump against obviously destructive or outward-facing commands, not a sandbox. It matches a command
+# where one stands, at the start of a line or after ; & | (, never a word of its arguments: `-halt-on-error` of
+# pdflatex and `pool.shutdown()` in a script are no power control.
 BASH_GUARD = [
     (r"\bgit\s+push\b", "git push"),
-    (r"(^|[;&|(]\s*)(sudo|su)\b", "privilege escalation"),
+    (r"(^|[;&|(\n]\s*)(sudo|su)\b", "privilege escalation"),
     (r"\brm\s+(-[a-zA-Z-]+\s+)*(/|~/?|\$HOME/?|/\*)(\s|$|;|&)", "rm of / or $HOME"),
     (r"\bmkfs\b|\bdd\s+.*\bof=/dev/", "raw disk write"),
-    (r"\b(shutdown|reboot|poweroff|halt)\b", "power control"),
+    (
+        r"(^|[;&|(\n]\s*)(shutdown|reboot|poweroff|halt)(\s+(-\S+|now|\+\d+|\d\d:\d\d))*\s*($|[;&|)\n])",
+        "power control",
+    ),
+    (r"\bsystemctl\s+(-\S+\s+)*(poweroff|reboot|halt|suspend|hibernate)\b", "power control"),
     (r":\(\)\s*\{", "fork bomb"),
     (r"\bfind\s+(/|~/?|\$HOME/?)(\s|$)", "a filesystem-wide find, search a specific directory"),
 ]
@@ -108,8 +114,10 @@ TOOL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     ),
     "git": (
         "Run a read-only git command in the working directory: " + ", ".join(sorted(GIT_COMMANDS)) + ". Pass the "
-        "subcommand and its arguments as on the command line after 'git', such as 'diff main...HEAD -- src/' or "
-        "'log --oneline -20'; branch only lists branches. Commands that change the repository are refused.",
+        "subcommand and its arguments as on the command line after 'git', such as 'diff main...HEAD -- src/', "
+        "'log --oneline -20', or 'ls-tree -r --name-only BRANCH' for the files of a branch; branch only lists "
+        "branches. Put -C DIR first to run it in the repository at DIR instead, such as '-C /path/to/repo log -5'. "
+        "Commands that change the repository are refused.",
         {"args": {"type": "string", "description": "Subcommand and arguments"}},
         ["args"],
     ),
@@ -520,6 +528,14 @@ class Tools:
             argv = shlex.split(args)
         except ValueError as e:
             raise ToolError(f"Cannot parse the git arguments: {e}.") from e
+        place = self.workdir
+        while argv and argv[0] == "-C":  # the repository at another directory, as git -C reads it
+            if len(argv) < 2:
+                raise ToolError("-C needs a directory: -C DIR, then the command.")
+            place = place / Path(argv[1]).expanduser()
+            if not place.is_dir():
+                raise ToolError(f"{place} is not a directory.")
+            argv = argv[2:]
         if not argv or argv[0] not in GIT_COMMANDS:
             raise ToolError(f"Only these git commands are allowed: {', '.join(sorted(GIT_COMMANDS))}.")
         for arg in argv[1:]:
@@ -535,7 +551,7 @@ class Tools:
         try:
             result = subprocess.run(
                 ["git", "--no-pager", *argv],
-                cwd=self.workdir,
+                cwd=place,
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
                 timeout=COMMAND_TIMEOUT,

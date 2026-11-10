@@ -73,7 +73,7 @@ def test_the_hub_checks_the_work_of_a_conclusion_before_its_review(team, monkeyp
     assert (item["post"], item["check"], item["ready"]) == (conclusion, "passes its check", True)
     text = briefing(hub.crew, 10)
     assert "stakes 2 conclusion (ready): " in text
-    assert f"  task #{task} (work) by worker-1 on m" in text
+    assert f"  task t{task} (work) by worker-1 on m" in text
     assert "  its work: swarm/" in text and "1 file changed" in text
     assert "  READY: endorsed by a reviewer, and its work merges and passes" in text
     assert "  #" in text and "endorse by reviewer-1 on small: Holds" in text
@@ -174,7 +174,7 @@ def test_a_decision_cancels_the_reviews_and_fixes_still_to_come(team, monkeypatc
     assert hub.board.get_task(review["id"])["status"] == "cancelled"
     assert hub.board.get_task(fix)["status"] == "cancelled"
     reasons = [event["reason"] for event in hub.board.events() if event["kind"] == "cancel"]
-    assert f"Task #{review['id']} is over: #{conclusion} was accepted already." in reasons
+    assert f"Task t{review['id']} is over: #{conclusion} was accepted already." in reasons
 
 
 def test_wait_returns_each_item_once(team, capsys):
@@ -233,10 +233,9 @@ def test_each_task_has_a_scratch_directory_that_goes_with_it(config_file, tmp_pa
     reading = dataclasses.replace(spec, mode="read")
     assert "$TMPDIR" not in member.preamble(agent, reading, [], "", scratch)
     model = ClaudeModel(name="claude", family="c", id="claude-test")
-    options = SessionOptions(read_dirs=["/data"], write_dirs=[str(scratch)])
-    command = session_command(ClaudeConfig(), model, "full", None, options)
-    assert command[command.index("--add-dir") + 1 : command.index("--add-dir") + 3] == ["/data", str(scratch)]
-    assert f"Write(/{scratch}/**)" not in command and "Write(//data/**)" in command
+    options = SessionOptions(write_dirs=[str(scratch)])
+    command = session_command(ClaudeConfig(), model, "full", None, options, tmp_path)
+    assert f"Edit(/{scratch}/**)" in command[command.index("--allowedTools") + 1].split(",")
 
 
 def test_a_scratch_directory_goes_in_the_background_and_one_that_stays_is_tried_again_later(tmp_path, monkeypatch):

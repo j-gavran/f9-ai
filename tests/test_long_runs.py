@@ -107,7 +107,7 @@ def test_a_digest_opens_with_where_the_swarm_stands_as_the_hub_keeps_it(hub):
     assert ledger == (
         f"Established, accepted (1):\n- #{hub.good} Clamp p in the focal loss (worker-1)\n"
         f"Waiting for a review or a decision (1):\n- #{waiting} The scale overflows (worker-2, in review)\n"
-        f"Under way (1):\n- {agent}: task #{task} Check the focal loss clamp\n"
+        f"Under way (1):\n- {agent}: task t{task} Check the focal loss clamp\n"
         "Waiting to start (0 ready, 1 after other tasks):\n"
         f"Blocked or asked, with no answer yet (1):\n- #{question} [question] Which loss term underflows? (worker-1)"
     )

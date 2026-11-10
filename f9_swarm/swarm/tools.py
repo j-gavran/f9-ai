@@ -7,7 +7,7 @@ from typing import Any
 
 from f9_swarm.agents.tools import ToolError, Tools, ToolsConfig, truncate
 from f9_swarm.atlas.search import AtlasTools, McpError
-from f9_swarm.swarm.board import MEMBER_TYPES, VOTED_TYPES, ref_of
+from f9_swarm.swarm.board import MEMBER_TYPES, VOTED_TYPES, ref_of, task_ref
 from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.knowledge import MIN_TOPICS, added_by, clean_topics
 
@@ -185,15 +185,26 @@ STAFF: dict[str, dict[str, tuple[str, dict[str, Any], list[str]]]] = {
         "create_task": (
             "Create a task: small, with one goal and a check that says when it is done. role is the role that "
             "does it, such as worker. priority is 1 (high), 2 or 3 (low). after lists the tasks whose results it "
-            "builds on: it starts when they are over, with their results. subforum puts it in the subforum of its "
-            "area, whose lead rolls its conclusion up with the others of the area; without it, it goes where your "
-            "task is.",
+            "builds on: it starts when they are over, with their results. To chain the tasks you create in one "
+            "turn, give each a name and put the names in after of those that follow. subforum puts it in the "
+            "subforum of its area, whose lead rolls its conclusion up with the others of the area; without it, it "
+            "goes where your task is.",
             {
                 "title": {"type": "string", "description": "At most 100 characters"},
                 "detail": {"type": "string", "description": "What done means and how to check it"},
                 "role": {"type": "string"},
                 "priority": {"type": "integer"},
-                "after": {"type": "array", "items": {"type": "integer"}, "description": "Tasks it waits for"},
+                "after": {
+                    "type": "array",
+                    "items": {"type": ["integer", "string"]},
+                    "description": "The tasks it waits for: by number, as t12, or by the name of a task you created "
+                    "before in this task",
+                },
+                "name": {
+                    "type": "string",
+                    "description": "A short name for it, such as outline, that after of the tasks you create next may "
+                    "use before you know its number",
+                },
                 "subforum": {"type": "string", "description": "The subforum of its area, where it has one"},
                 "tools": {
                     "type": "array",
@@ -215,12 +226,23 @@ STAFF: dict[str, dict[str, tuple[str, dict[str, Any], list[str]]]] = {
         "split_task": (
             "Hand a part of your task to another agent, as a new small task: one goal, and a check that says when "
             "it is done. Split when your task is bigger than a small step, and do one part yourself. role is the "
-            "role that does it, by default yours. after lists the tasks whose results it builds on.",
+            "role that does it, by default yours. after lists the tasks whose results it builds on, by number or "
+            "by the name you gave one you split off before.",
             {
                 "title": {"type": "string", "description": "At most 100 characters"},
                 "detail": {"type": "string", "description": "What done means and how to check it"},
                 "role": {"type": "string"},
-                "after": {"type": "array", "items": {"type": "integer"}, "description": "Tasks it waits for"},
+                "after": {
+                    "type": "array",
+                    "items": {"type": ["integer", "string"]},
+                    "description": "The tasks it waits for: by number, as t12, or by the name of a task you created "
+                    "before in this task",
+                },
+                "name": {
+                    "type": "string",
+                    "description": "A short name for it, such as outline, that after of the tasks you create next may "
+                    "use before you know its number",
+                },
                 "tools": {
                     "type": "array",
                     "items": {"type": "string"},
@@ -350,8 +372,9 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         "Search the swarm's knowledge base, by meaning and by words: the external sources that the agents of every "
         "subforum and the users keep, such as arXiv papers with their TeX and summaries, PDFs, web pages and forum "
         "threads. What the subforums found is on the board, not here: board_search with everywhere finds it. Returns "
-        "each document's id, year, kind, title, topics and the passage that matches best. Search it before you look "
-        "elsewhere, and read a document with knowledge_read.",
+        "each document's id, year, kind, title, topics and the passage that matches best. When you need what a paper, "
+        "a manual or another outside source says, search it before you look elsewhere, and read a document with "
+        "knowledge_read.",
         {
             "query": {"type": "string", "description": "What you look for: words, or a question"},
             "k": {"type": "integer", "description": "How many documents, 8 by default"},
@@ -505,6 +528,11 @@ def board_tools(
     if kind == "reply" and "moderate" in role_kinds:
         tools.update(STAFF["moderate"])
     return {**tools, "report": REPORTS[kind]}
+
+
+def created(task_id: int, name: str = "") -> str:
+    """Return what a planner hears of the task it created: its number, and the name it gave it."""
+    return f"Created task {task_ref(task_id)}{f', named {name}' if name else ''}."
 
 
 def render(post: dict[str, Any], forum: str | None = None) -> str:
@@ -788,7 +816,7 @@ class SwarmTools(Tools):
         for profile in found:
             model = f"{profile['model']}{' at ' + profile['effort'] if profile['effort'] else ''}"
             task = profile["task"]
-            now = f"working on task #{task['id']} ({task['title']})" if task else "idle"
+            now = f"working on task {task_ref(task['id'])} ({task['title']})" if task else "idle"
             if profile["status"] != "active":
                 now = f"{profile['status']}, {now}"
             if agent:
@@ -836,16 +864,17 @@ class SwarmTools(Tools):
         title: str,
         detail: str,
         role: str = "",
-        after: list[int] | None = None,
+        after: list[int | str] | None = None,
         closes: list[str] | None = None,
         tools: list[str] | None = None,
+        name: str = "",
     ) -> str:
         data = {
             "title": title, "detail": detail, "role": role or self.task["role"], "priority": self.task["priority"],
             "parent": self.task["id"], "subforum": self.task.get("subforum", ""), "after": after or [],
-            "closes": closes or [], "tools": tools or [],
+            "closes": closes or [], "tools": tools or [], "name": name,
         }  # fmt: skip
-        return f"Created task #{self.client.post('/api/tasks', data)['id']}."
+        return created(self.client.post("/api/tasks", data)["id"], name)
 
     def _create_task(
         self,
@@ -853,17 +882,18 @@ class SwarmTools(Tools):
         detail: str,
         role: str,
         priority: int = 2,
-        after: list[int] | None = None,
+        after: list[int | str] | None = None,
         closes: list[str] | None = None,
         subforum: str | None = None,
         tools: list[str] | None = None,
+        name: str = "",
     ) -> str:
         forum = self.task.get("subforum", "") if subforum is None else subforum  # a lead's stay in its subforum
         data = {
             "title": title, "detail": detail, "role": role, "priority": priority, "parent": self.task["id"],
-            "subforum": forum, "after": after or [], "closes": closes or [], "tools": tools or [],
+            "subforum": forum, "after": after or [], "closes": closes or [], "tools": tools or [], "name": name,
         }  # fmt: skip
-        return f"Created task #{self.client.post('/api/tasks', data)['id']}."
+        return created(self.client.post("/api/tasks", data)["id"], name)
 
     def _reject_post(self, post: int, reason: str) -> str:
         self.client.post(f"/api/posts/{int(post)}/reject", {"reason": reason})

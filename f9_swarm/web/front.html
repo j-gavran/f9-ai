@@ -358,6 +358,7 @@ async function viewNew() {
           topics: field("topics").value.split(",").map((topic) => topic.trim()).filter(Boolean), crew: editor.value(),
           budget_usd: Number(field("budget_usd").value), budget_gpu_hours: Number(field("budget_gpu_hours").value),
           run_on: field("run_on").checked ? "owner" : "any", check: field("check").value.trim() || null,
+          finding_checks: field("finding_checks").checked,
         });
         editing = false;
         location.href = forumLink(answer.forum);
@@ -387,6 +388,8 @@ async function viewNew() {
         <label class="inline"><input name="budget_gpu_hours" type="number" min="0" step="1" value="${options.budget_gpu_hours || ""}" placeholder="none" style="width:80px"> GPU-hours</label>
         <span class="meta">empty for no cap</span></div>
       <label class="choice"><input type="checkbox" name="run_on"> Run its work on my runner alone, for work that needs my machine</label>
+      <label class="choice"><input type="checkbox" name="finding_checks" checked> Have another agent check each new finding: leave it off for a
+        talk or a document, whose conclusions the reviewers judge all the same</label>
       <div><button type="submit" class="primary">Open the subforum</button> <span class="hint note"></span></div>
     </form>`;
 }
@@ -658,7 +661,7 @@ async function viewMasterCrew(forum) {
     });
   });
   const rows = crew.agents.map((agent) => `<tr><td>${esc(agent.name)}</td><td>${esc(agent.role)}</td>
-    <td>${esc(agent.model)}${agent.effort ? ` <span class="meta">${esc(agent.effort)}</span>` : ""}</td><td>${agent.task ? `task #${agent.task}` : "idle"}</td></tr>`).join("");
+    <td>${esc(agent.model)}${agent.effort ? ` <span class="meta">${esc(agent.effort)}</span>` : ""}</td><td>${agent.task ? `task t${agent.task}` : "idle"}</td></tr>`).join("");
   const admin = crew.settings && crew.settings.admin ? `Its Admin wakes on ${adminText(crew.settings.admin)}.` : "It has no Admin yet.";
   return `<div class="card goal"><div class="label">Swarm master</div><h2>The crew of <a href="${forumLink(forum, "#/crew")}">f/${esc(forum)}</a></h2>
       <div class="meta">${esc(crew.owner)}'s subforum. ${admin} A master changes its crew as its owner would. <a href="#/master">Back to the Swarm master page</a></div>

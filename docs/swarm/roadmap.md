@@ -25,7 +25,8 @@ Live swarms then showed where the Admin spent its time, and the swarm took that 
   goes back to be fixed.
 - **The deputy.** A role that accepts routine, reviewed conclusions for the Admin.
 - **The review-comment ledger.** Which work closes which comment of a review, and the closure table.
-- **A busy crew.** Hiring in waves, hire and idle items, and specialist tasks that fall back to their role.
+- **A busy crew.** The whole crew hired at the first wake, hire and idle items, no work made up while the plan
+  waits, and specialist tasks that fall back to their role.
 - **Fair budgets.** A task pays for what it reads and writes, and the hub and its agents agree on the budget.
 - **No helpers.** The Haiku helpers, their audits and the delegation ladder are gone: another reviewer gives a
   disputed conclusion its second opinion, and appeals and retirements go to the Admin.

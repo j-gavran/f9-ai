@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from f9_swarm.swarm.board import Board, BoardError
+from f9_swarm.swarm.board import Board, BoardError, task_ref
 
 LABEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9:._/-]{0,39}$")
 LIVE = ("open", "assigned", "working", "review")  # tasks still on their way to a conclusion
@@ -108,7 +108,7 @@ def table(board: Board) -> str:
             )
             commits = ", ".join(closure["merge"][:10] for closure in row["closures"] if closure["merge"]) or "-"
         else:
-            by = f"tasks {', '.join(f'#{task}' for task in row['tasks'])}" if row["tasks"] else "-"
+            by = f"tasks {', '.join(task_ref(task) for task in row['tasks'])}" if row["tasks"] else "-"
             commits = "-"
         lines.append(f"| {_cell(row['label'])} | {text} | {row['state']} | {by} | {commits} |")
     return "\n".join(lines)

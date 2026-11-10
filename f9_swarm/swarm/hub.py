@@ -42,10 +42,13 @@ from f9_swarm.swarm.board import (
     BoardError,
     mentioned,
     ref_of,
+    task_number,
+    task_ref,
     teamwork_text,
     topics_of,
 )
 from f9_swarm.swarm.branches import (
+    accepted_tree,
     branch_of,
     integration_tree,
     merge,
@@ -73,6 +76,8 @@ TYPES_OF_RANK = {
 READERS = ("admin", "viewer", "user")  # who reads the whole board: the Admin's inbox, every message
 EVENT_OF_VERDICT = {"accepted": "accept", "rejected": "reject"}
 PHASES = ("wide", "narrow")
+FILES_MOST = 200  # entries of a folder that the Admin's files tool lists
+TASK_NAME = re.compile(r"[a-z][a-z0-9_.-]{0,39}")  # a name a planner gives a task, for the after of the next
 WAKE_TIMEOUT = 120.0  # seconds a stopping hub waits for the Admin's wake to end
 WORDS_SCORE = 0.25  # what matching the words of a search adds to a post's closeness in meaning, from 0 to 1
 DUPLICATES = 6  # the tasks closest to a planner's new one that the hub compares it with
@@ -235,6 +240,14 @@ def _ids(values: Any, name: str) -> list[int]:
     return [_int(value, name) for value in values]
 
 
+def name_key(actor: Actor, data: dict[str, Any], name: str) -> str:
+    """Return the board's key of task name `name` that `actor` gives in the task `data` is created in, its parent,
+    or without one, of its own: each planning task names its tasks afresh.
+    """
+    scope = data.get("parent") if data.get("parent") is not None else actor.name
+    return f"task_name:{scope}:{name}"
+
+
 def with_names(board: Board, posts: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Return `posts` with the titles of the posts each names by number in its title or body, as `named`: a reader
     knows what #12 is without opening it.
@@ -346,6 +359,8 @@ class Hub:
             "inbox": len(board.inbox("admin")),
             "messages_waiting": len(board.waiting_messages()),
             "phase": board.get("phase") or "wide",
+            "finding_checks": board.get("finding_checks") != "off",  # another agent checks each new finding
+            "hold": self.hold(),  # the tasks the Admin holds new work for, and why
             "round": int(board.get("round") or 0),  # the board's last round of votes
             "crew_set": bool(board.get("crew") or self.config.crew.models or self.config.crew.admin),
             "subforums": self.crew.subforums(),
@@ -355,7 +370,6 @@ class Hub:
             "voted_types": list(VOTED_TYPES),
             "integration": board.get("integration") or "",
             "check": command_of(board, self.config),
-            "read_dirs": json.loads(board.get("read_dirs") or "[]"),
             "atlas": self.crew.owner_atlas(),  # whether its agents may read ATLAS Search, on a runner of a user who adds it
         }
 
@@ -463,7 +477,7 @@ class Hub:
             return
         # A swarm starts without a crew: the Admin hires the agents its goal needs.
         self.board.set("crew_asked", "1")
-        # A deputy in the first wave accepts the routine conclusions as they come, not at the Admin's next wake.
+        # A deputy accepts the routine conclusions as they come, not at the Admin's next wake.
         decides = [name for name, role in self.config.roles.items() if "decide" in role.kinds]
         deputy = f", a {decides[0]}, which accepts the routine conclusions for you," if decides else ""
         leads = [name for name, role in self.config.roles.items() if "lead" in role.kinds]
@@ -475,10 +489,11 @@ class Hub:
             else ""
         )
         subject = (
-            "The swarm has no crew yet: hire it in waves. First the agents that plan, check and decide, such as "
-            f"a planner, an inspector{deputy} and a scribe, and a worker or two for the first tasks; then "
-            "workers as the tasks come, up to all the room the crew's models give. The hub tells you when tasks "
-            f"wait for agents.{areas}"
+            "The swarm has no crew yet: hire the whole crew the goal needs now, in this wake, as your manual says "
+            "under Your first wake. The agents that plan, check and decide, such as a planner, an "
+            f"inspector{deputy} and a scribe, and the workers for the work, as many as it can use side by side, "
+            "up to the room the crew's models give: an agent that waits for work costs nothing, and a task that "
+            f"waits for a hire costs a wake.{areas}"
         )
         self.board.raise_item("admin", "crew", subject, stakes=3)
 
@@ -704,6 +719,14 @@ class Hub:
         for tool in SKILL_TOOLS:  # a task that names a tool by its exact name needs it
             if re.search(rf"\b{tool}\b", text) and tool not in tools:
                 tools.append(tool)
+        after = self.after_of(actor, data)
+        name = str(data.get("name") or "").strip().lower()
+        if name:
+            if not TASK_NAME.fullmatch(name) or task_number(name) is not None:
+                raise BoardError(f"Name a task with a short word, such as outline or style-file, not {name}.")
+            named = self.board.get(name_key(actor, data, name))
+            if named:
+                raise BoardError(f"You named {task_ref(named)} {name} already: give this task another name.")
         vector = None
         if parent is not None and parent["kind"] in PLANNING_KINDS:
             vector = self.hold_duplicate(parent, str(data.get("title", "")), str(data.get("detail", "")))
@@ -718,15 +741,41 @@ class Hub:
             assignee=str(assignee) if assignee else None,
             parent=None if data.get("parent") is None else _int(data["parent"], "parent"),
             subforum=forum,
-            after=_ids(data.get("after"), "after"),
+            after=after,
             closes=closes,
             tools=tools,
         )
+        if name:
+            self.board.set(name_key(actor, data, name), str(task_id))
         self.crew.need_tools(self.board.get_task(task_id) or {})
         model = embedding_model(self.config.models)
         if vector is not None and model is not None:
             self.board.store_vectors("task", [(task_id, self.board.forum, vector)], model.name)
         return task_id
+
+    def after_of(self, actor: Actor, data: dict[str, Any]) -> list[int]:
+        """Return the tasks a new task of `actor` waits for, from `data["after"]`: tasks by number, as t12, and by
+        the names of tasks it created before in the same task, such as outline: a planner chains the tasks it
+        creates in one turn, whose numbers it does not know yet.
+        """
+        values = data.get("after")
+        if values is None:
+            return []
+        if not isinstance(values, list):
+            raise BoardError("after is a list of tasks: t12, or the name of a task you created in this task.")
+        found = []
+        for value in values:
+            number = task_number(value)
+            if number is None:
+                named = self.board.get(name_key(actor, data, str(value).strip().lower()))
+                if not named:
+                    raise BoardError(
+                        f"No task you created in this task is named {value}: create it first, with that name, or "
+                        "name a task by its number, as t12."
+                    )
+                number = int(named)
+            found.append(number)
+        return found
 
     def hold_duplicate(self, planning: dict[str, Any], title: str, detail: str) -> bytes | None:
         """Return the vector of a task that a planner creates in task `planning`, after holding it back once when it
@@ -750,7 +799,7 @@ class Hub:
                 continue
             self.board.set(key, ",".join([*held, said]))
             raise BoardError(
-                f"Not created yet: it reads like task #{ref} [{other['status']}] {other['title']} (similarity "
+                f"Not created yet: it reads like task {task_ref(ref)} [{other['status']}] {other['title']} (similarity "
                 f"{similarity:.2f}). Plan only what no task does; if it is other work, create it again with the same "
                 "title and detail, and it is created."
             )
@@ -848,7 +897,7 @@ class Hub:
             if task is not None:
                 if task["created_by"] not in ("hub", decider):  # the staff answer for their team's outcomes
                     sign = 1.0 if verdict == "accepted" else -1.0
-                    why = f"Task #{task['id']}, which it created, led to conclusion #{post_id}, {verdict}."
+                    why = f"Task {task_ref(task['id'])}, which it created, led to conclusion #{post_id}, {verdict}."
                     self.reputation.apply("team", "hub", task["created_by"], why, sign=sign, post=post_id)
             self.board.resolve_post(post_id, f"{verdict} by {decider}")
             decisions.append(decision)
@@ -896,7 +945,9 @@ class Hub:
                     "hub", f"Merge the work of #{post['id']} into the integration branch", detail,
                     role=source["role"], priority=1,
                 )  # fmt: skip
-                self.board.log("merge", "hub", "swarm", f"{branch} conflicts with {integration}: task #{merging}.")
+                self.board.log(
+                    "merge", "hub", "swarm", f"{branch} conflicts with {integration}: task {task_ref(merging)}."
+                )
 
     def close_comments(
         self,
@@ -933,7 +984,9 @@ class Hub:
         for earlier in task["after"] if task is not None else []:
             found = self.board.get_task(earlier)
             if found is not None and found["assignee"]:
-                helped.setdefault(str(found["assignee"]), f"Accepted #{post['id']} built on its task #{earlier}.")
+                helped.setdefault(
+                    str(found["assignee"]), f"Accepted #{post['id']} built on its task {task_ref(earlier)}."
+                )
         for name, why in helped.items():
             if name != post["author"] and self.reputation.spec(name) is not None:  # the crew, not the Admin
                 self.reputation.apply("contributed", "hub", name, why, post=post["id"])
@@ -1099,6 +1152,33 @@ class Hub:
                                 "text": check_text(self.board, post, base)})  # fmt: skip
         return {"command": command, "before": before_of(self.board, self.config), "base": base,
                 "integration": latest[0] if latest else None, "conclusions": conclusions}  # fmt: skip
+
+    def files(self, path: str) -> dict[str, Any]:
+        """Return what is at `path` of the repository the crew works on, as accepted so far: the entries of a
+        folder, folders first, or the one file. The Admin has no file tools: with this it sees whether what the
+        goal builds on is there, and what the swarm made.
+        """
+        root = accepted_tree(self.board.get("workdir"), self.directory)
+        if root is None:
+            raise BoardError("The swarm works on no folder that the hub reads.")
+        found = (root / path.strip().lstrip("/")).resolve()
+        if found != root and root not in found.parents:
+            raise BoardError(f"{path} is outside the repository the crew works on.")
+        if not found.exists():
+            raise BoardError(f"The repository has no {path}.")
+        entries = []
+        listed = (
+            [found] if found.is_file() else sorted(found.iterdir(), key=lambda entry: (entry.is_file(), entry.name))
+        )
+        for entry in listed:
+            if entry.name != ".git":
+                folder = entry.is_dir()
+                entries.append({"name": entry.name, "dir": folder, "bytes": 0 if folder else entry.stat().st_size})
+        where = "" if found == root else str(found.relative_to(root))
+        return {
+            "path": where, "file": found.is_file(), "entries": entries[:FILES_MOST],
+            "more": max(0, len(entries) - FILES_MOST),
+        }  # fmt: skip
 
     def admin(self) -> dict[str, Any]:
         """Return who plays the Admin, whether it is awake, its last wake and the briefing it would get now."""
@@ -1526,6 +1606,57 @@ class Hub:
         self.board.set("phase", phase)
         self.board.log("phase", actor.name, "swarm", f"{phase}: {reason}")
 
+    def set_finding_checks(self, actor: Actor, on: bool, reason: str) -> None:
+        """Have each new finding of the work checked by another agent, as by default, or not: for a goal whose
+        findings need no second look, such as a talk, whose conclusions the reviewers judge all the same. Off, the
+        checks that wait end.
+        """
+        self.powers.check(actor, "reallocate")
+        if not reason.strip():
+            raise BoardError("Every decision needs a reason.")
+        self.board.set("finding_checks", "on" if on else "off")
+        self.board.log("checks", actor.name, "swarm", f"Checks of findings {'on' if on else 'off'}: {reason}")
+        if not on:
+            for task in self.board.tasks():
+                if task["kind"] == "check" and task["status"] in ("open", "assigned"):
+                    self.crew.cancel(task["id"], actor.name, "Checks of findings are off.")
+
+    def hold(self) -> dict[str, Any] | None:
+        """Return the Admin's hold of new work: the tasks of it not over yet, why and by whom; None without one."""
+        found = json.loads(self.board.get("hold") or "null")
+        if not found:
+            return None
+        waiting = [number for number in found["tasks"] if not self.crew.settled(number)]
+        return {**found, "tasks": waiting} if waiting else None
+
+    def set_hold(self, actor: Actor, tasks: Any, reason: str) -> list[int]:
+        """Hold new work until `tasks` are over and their results decided, when the rest of the work builds on
+        them, such as an outline that the slides follow: meanwhile the hub plans nothing for idle agents. It ends
+        by itself once they are settled; no tasks ends it now. Return the tasks it holds for.
+        """
+        self.powers.check(actor, "reallocate")
+        if not reason.strip():
+            raise BoardError("Every decision needs a reason.")
+        if not isinstance(tasks, list):
+            raise BoardError('Give the tasks to hold for as a list, such as ["t3"]; an empty one ends the hold.')
+        numbers = []
+        for value in tasks:
+            number = task_number(value)
+            if number is None or self.board.get_task(number) is None:
+                raise BoardError(f"There is no task {value} to hold for: name tasks as t12.")
+            if not self.crew.settled(number):
+                numbers.append(number)
+        if tasks and not numbers:
+            raise BoardError("Those tasks are over and decided already: there is nothing to hold for.")
+        if numbers:
+            self.board.set("hold", json.dumps({"tasks": numbers, "reason": reason.strip(), "by": actor.name}))
+            held = ", ".join(task_ref(number) for number in numbers)
+            self.board.log("hold", actor.name, "swarm", f"New work waits for {held}: {reason}")
+        else:
+            self.board.set("hold", "")
+            self.board.log("hold", actor.name, "swarm", f"The hold is over: {reason}")
+        return numbers
+
     def hosts_report(self) -> list[dict[str, Any]]:
         """Return the last host report of the meter."""
         return self._hosts_report
@@ -1696,6 +1827,10 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
             return with_names(board, [shown])[0]
         if parts == ["posts"]:
             return board.latest_posts(query.get("type"), _int(query.get("limit", 50), "limit"))
+        if parts == ["files"]:
+            if actor.rank not in READERS:
+                raise Forbidden("Only the Admin and the viewer list the files of the repository.")
+            return hub.files(str(query.get("at", "")))
         if parts == ["search"]:
             # Agents read every subforum, with everywhere; they write in their own.
             return hub.search(
@@ -1925,6 +2060,14 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
             return {"approved": _int(data.get("post"), "post")}
         if parts == ["phase"]:
             hub.set_phase(actor, str(data.get("phase", "")), str(data.get("reason", "")))
+            return hub.state()
+        if parts == ["hold"]:
+            hub.set_hold(actor, data.get("tasks"), str(data.get("reason", "")))
+            return hub.state()
+        if parts == ["finding-checks"]:
+            if not isinstance(data.get("on"), bool):
+                raise BoardError("Say on, true or false: whether another agent checks each new finding.")
+            hub.set_finding_checks(actor, data["on"], str(data.get("reason", "")))
             return hub.state()
         if parts == ["round"]:
             return hub.voting_round(actor)

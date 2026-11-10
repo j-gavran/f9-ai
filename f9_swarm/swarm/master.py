@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 from f9_swarm.compute.hosts import LocalModel
 from f9_swarm.log import logger
 from f9_swarm.swarm.allocations import ALL, MAX_AGENTS, MAX_WEIGHT, Allocations
-from f9_swarm.swarm.board import BoardError
+from f9_swarm.swarm.board import BoardError, task_ref
 from f9_swarm.swarm.hub import NotFound
 from f9_swarm.swarm.powers import Actor
 from f9_swarm.swarm.roles import desk_text
@@ -43,7 +43,7 @@ def _number(value: Any, name: str) -> float:
 def process_name(process: str) -> str:
     """Return what process `process` of a subforum is, for people: the work of a task, or the Admin's wake."""
     if process.startswith("t") and process[1:].isdigit():
-        return f"the process of task #{process[1:]}"
+        return f"the process of task {task_ref(process[1:])}"
     return "the Admin's wake" if process == "wake" else f"process {process}"
 
 
@@ -71,7 +71,7 @@ class Master:
             if job["process"].startswith("t") and job["process"][1:].isdigit():
                 task = swarm.board.scope(job["forum"]).get_task(int(job["process"][1:]))
                 if task is not None:
-                    job["what"] = f"#{task['id']} {task['title']}"
+                    job["what"] = f"{task_ref(task['id'])} {task['title']}"
                     job["task"], job["agent"], job["kind"] = task["id"], task["assignee"], task["kind"]
         owned: dict[str, int] = {}
         for forum in forums:

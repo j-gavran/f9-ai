@@ -48,7 +48,7 @@ def test_the_deputy_accepts_a_routine_conclusion_for_the_admin(team, monkeypatch
     [task] = tasks_of(hub, "decide", conclusion)
     assert task["role"] == "deputy"
     text = member.task_text(Direct(hub, ADMIN), task)
-    assert text.startswith(f"Task #{task['id']}: decide conclusion #{conclusion} for the Admin.")
+    assert text.startswith(f"Task t{task['id']}: decide conclusion #{conclusion} for the Admin.")
     assert "The hub's check of its work: it merges cleanly onto the integration branch" in text
     assert "[review endorse] Holds -- by reviewer-1" in text
     answer = decide(hub, task["id"], "accept")
@@ -168,14 +168,15 @@ def test_a_decision_of_the_admin_cancels_the_deputys_task(team, monkeypatch):
     [mine] = tasks_of(hub, "decide", other)
     decide(hub, mine["id"], "accept")
     assert hub.board.get_task(mine["id"])["status"] == "done"
-    assert not any(f"Task #{mine['id']} is over" in event["reason"] for event in hub.board.events())
+    assert not any(f"Task t{mine['id']} is over" in event["reason"] for event in hub.board.events())
 
 
 @pytest.mark.parametrize("deputy", [{"deputy": {"kinds": ["decide"], "rank": "staff", "mode": "read"}}, {}])
-def test_the_crew_item_asks_for_a_deputy_in_the_first_wave(config_file, tmp_path, monkeypatch, deputy):
+def test_the_crew_item_asks_for_the_whole_crew_at_once_with_a_deputy(config_file, tmp_path, monkeypatch, deputy):
     hub = make_swarm(config_file, tmp_path, monkeypatch, {**ROLES, **deputy}, {})
     [item] = [item for item in hub.board.inbox("admin") if item["kind"] == "crew"]
-    assert item["subject"].startswith("The swarm has no crew yet: hire it in waves. First the agents that plan, check")
+    assert item["subject"].startswith("The swarm has no crew yet: hire the whole crew the goal needs now, in this wake")
+    assert "waves" not in item["subject"] and "an agent that waits for work costs nothing" in item["subject"]
     named = "a deputy, which accepts the routine conclusions for you, and a scribe" in item["subject"]
     assert named == bool(deputy)  # only when the config has the role
     assert "subforum" not in item["subject"]  # a config without a lead role has none to suggest

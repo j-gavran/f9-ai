@@ -17,7 +17,7 @@ from f9_swarm.cern.gateway import CernModel, ready
 from f9_swarm.cli.daemon import start_runner
 from f9_swarm.config import Config
 from f9_swarm.swarm import forums, lifecycle
-from f9_swarm.swarm.board import teamwork_text
+from f9_swarm.swarm.board import task_number, task_ref, teamwork_text
 from f9_swarm.swarm.branches import diff_of
 from f9_swarm.swarm.checks import checks_lines
 from f9_swarm.swarm.client import HubClient, HubError
@@ -26,6 +26,14 @@ from f9_swarm.swarm.link import CHECK_SECONDS, DaemonLink, user_token
 
 STOP_WAIT = 120.0  # seconds for the hub to stop the swarm's servers and exit
 WAIT_POLL = 5.0  # seconds between looks at the inbox in `wait`
+
+
+def task_arg(value: str) -> int:
+    """Return the task that a command-line argument names: t12, or 12."""
+    number = task_number(value)
+    if number is None:
+        raise argparse.ArgumentTypeError(f"{value} is no task: name it as t12.")
+    return number
 
 
 def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
@@ -54,13 +62,6 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
         "a fresh Claude session as the Admin (default: manual from Claude Code, else swarm.admin_mode)",
     )
     start.add_argument(
-        "--read-dir",
-        action="append",
-        default=[],
-        help="a directory Claude agents may read besides the working directory, such as the sources of the work; "
-        "repeat it for more (local agents read anywhere)",
-    )
-    start.add_argument(
         "--check",
         help="a shell command that checks the work of each conclusion, merged onto the integration branch, such as "
         "its build and tests; the hub runs it before the conclusion goes to review (default: swarm.check)",
@@ -78,6 +79,12 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
         choices=["any", "owner"],
         default="any",
         help="on the swarm: any runner takes the work (default), or only yours, for work that needs your machine",
+    )
+    start.add_argument(
+        "--no-finding-checks",
+        action="store_true",
+        help="no check of each new finding by another agent, for a goal whose findings need no second look, such "
+        "as a talk: the reviewers still judge every conclusion",
     )
 
     stop = commands.add_parser("stop", parents=[which], help="stop the swarm, its servers, and archive its board")
@@ -111,7 +118,11 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     task.add_argument("--role", default="", help="the role that should do it, such as worker or reviewer")
     task.add_argument("--priority", type=int, default=2, help="1 high, 2 normal, 3 low")
     task.add_argument("--to", help="assign it to this agent")
-    task.add_argument("--after", help="tasks whose results it builds on, such as 3,4: it starts when they are over")
+    task.add_argument(
+        "--after",
+        help="tasks whose results it builds on, such as t3,t4, or names you gave: it starts when they are over",
+    )
+    task.add_argument("--name", default="", help="a short name for it, which --after of the next tasks may use")
     task.add_argument("--subforum", default="", help="the subforum it belongs to, whose lead rolls its result up")
     task.add_argument("--closes", default="", help="the review comments it closes, such as EB1:M2,EB1:M3")
     task.add_argument("--fixes", type=int, help="the conclusion it fixes: once accepted, the fix replaces it")
@@ -138,10 +149,10 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
         help="a skill that `agents` lists, besides those of the role; repeatable",
     )
     cancel = commands.add_parser("cancel", parents=[which], help="cancel a task, stopping its agent")
-    cancel.add_argument("task", type=int)
+    cancel.add_argument("task", type=task_arg)
     cancel.add_argument("--reason", default="", help="why, for the moderation log")
     diff = commands.add_parser("diff", parents=[which], help="show what a task changed, on its git branch")
-    diff.add_argument("task", type=int)
+    diff.add_argument("task", type=task_arg)
     read = commands.add_parser("read", parents=[which], help="show a post with its whole thread")
     read.add_argument("post", type=int)
     search = commands.add_parser("search", parents=[which], help="search the board")
@@ -224,6 +235,18 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     phase = commands.add_parser("phase", parents=[which], help="run the swarm wide, or narrow with few workers")
     phase.add_argument("phase", choices=("wide", "narrow"))
     phase.add_argument("--reason", required=True, help="why, for the moderation log")
+    hold = commands.add_parser(
+        "hold",
+        parents=[which],
+        help="hold new work until the results of tasks are decided, such as an outline the rest follows",
+    )
+    hold.add_argument("tasks", nargs="*", type=task_arg, help="such as t3; none ends the hold")
+    hold.add_argument("--reason", required=True, help="why, for the moderation log")
+    checks = commands.add_parser(
+        "finding-checks", parents=[which], help="have each new finding checked by another agent, or not"
+    )
+    checks.add_argument("setting", choices=("on", "off"))
+    checks.add_argument("--reason", required=True, help="why, for the moderation log")
     budget = commands.add_parser("budget", parents=[which], help="change the caps of the session's spend")
     budget.add_argument("--usd", type=float, help="the cap of the Claude spend, 0 for none")
     budget.add_argument("--gpu-hours", type=float, help="the cap of the GPU time, 0 for none")
@@ -311,12 +334,6 @@ def join(args: argparse.Namespace, config: Config, config_file: Path) -> int:
     workdir = Path(args.workdir or os.getcwd()).expanduser().resolve()
     if not workdir.is_dir():
         raise HubError(f"Working directory {workdir} does not exist.")
-    read_dirs = []
-    for given in [*config.swarm.read_dirs, *args.read_dir]:
-        path = Path(given).expanduser().resolve()
-        if not path.is_dir():
-            raise HubError(f"The directory to read {path} does not exist.")
-        read_dirs.append(str(path))
     token = user_token(config)  # signs you in, the first time
     link = DaemonLink.of(config)
     link.call("GET", "/health", token, retry=CHECK_SECONDS)
@@ -332,8 +349,9 @@ def join(args: argparse.Namespace, config: Config, config_file: Path) -> int:
     gpu_hours = args.gpu_hours if args.gpu_hours is not None else config.swarm.budget_gpu_hours
     data = {
         "forum": forum, "goal": args.goal, "source": str(workdir), "budget_usd": budget_usd,
-        "budget_gpu_hours": gpu_hours, "admin_mode": admin, "read_dirs": read_dirs,
+        "budget_gpu_hours": gpu_hours, "admin_mode": admin,
         "check": args.check, "check_before": args.check_before, "run_on": args.run_on, "topics": args.topic,
+        "finding_checks": not args.no_finding_checks,
     }  # fmt: skip
     try:
         link.call("POST", "/join", token, data)
@@ -377,12 +395,6 @@ def start(args: argparse.Namespace, config: Config, config_file: Path) -> int:
     workdir = Path(args.workdir or os.getcwd()).expanduser().resolve()
     if not workdir.is_dir():
         raise HubError(f"Working directory {workdir} does not exist.")
-    read_dirs = []
-    for given in [*config.swarm.read_dirs, *args.read_dir]:
-        path = Path(given).expanduser().resolve()
-        if not path.is_dir():
-            raise HubError(f"The directory to read {path} does not exist.")
-        read_dirs.append(path)
     budget_usd = args.budget_usd if args.budget_usd is not None else config.swarm.budget_usd
     gpu_hours = args.gpu_hours if args.gpu_hours is not None else config.swarm.budget_gpu_hours
     blocked: dict[str, list[str]] = {}  # why CERN models cannot be used yet, and which
@@ -396,8 +408,7 @@ def start(args: argparse.Namespace, config: Config, config_file: Path) -> int:
     # A Claude Code session that starts a swarm is its Admin; Claude Code marks the commands it runs.
     admin = args.admin or ("manual" if os.environ.get("CLAUDECODE") == "1" else config.swarm.admin_mode)
     directory = lifecycle.create(
-        config.swarm, args.goal, workdir, budget_usd, gpu_hours, config.files, admin, read_dirs,
-        args.check, args.check_before,
+        config.swarm, args.goal, workdir, budget_usd, gpu_hours, config.files, admin, args.check, args.check_before,
     )  # fmt: skip
     lifecycle.start_hub(directory, config_file)
     lifecycle.set_current(config.swarm, directory)
@@ -453,6 +464,11 @@ def status(args: argparse.Namespace, config: Config, directory: Path) -> int:
         f"spend    {lifecycle.spend_text(spend['usd'], spend['gpu_hours'], state['budget_usd'], state['budget_gpu_hours'])}"
     )
     _print(f"round    {state['round']}, of votes on the board")
+    if state["hold"]:
+        held = ", ".join(task_ref(task) for task in state["hold"]["tasks"])
+        _print(f"hold     new work waits for {held}: {state['hold']['reason']}")
+    if not state["finding_checks"]:
+        _print("checks   none of findings: the reviewers judge the conclusions")
     _print(f"tasks    {tasks}")
     _print(f"agents   {state['agents']}")
     _print(f"inbox    {state['inbox']} item(s) wait for the Admin")
@@ -506,7 +522,7 @@ def report(args: argparse.Namespace, config: Config, directory: Path) -> int:
     client = admin_client(config, directory)
     if args.draft:
         task = client.post("/api/report/draft", {"guidance": args.guidance})["task"]
-        _print(f"The scribe drafts the report in task #{task}; `f9-swarm wait` tells you when it is in.")
+        _print(f"The scribe drafts the report in task {task_ref(task)}; `f9-swarm wait` tells you when it is in.")
         return 0
     sys.stdout.write(client.get("/api/report")["text"])
     return 0
@@ -566,19 +582,19 @@ def act(args: argparse.Namespace, config: Config, directory: Path) -> int:
         sent = client.post("/api/messages", {"to": args.to, "body": args.text, "reply_to": args.reply_to})["id"]
         _print(f"Sent message #{sent} to {args.to}.")
     elif command == "task":
-        after = [int(number) for number in args.after.split(",") if number.strip()] if args.after else []
+        after = [part.strip() for part in args.after.split(",") if part.strip()] if args.after else []
         data = {
             "title": args.title, "detail": args.detail, "role": args.role, "priority": args.priority, "to": args.to,
             "after": after, "subforum": args.subforum, "closes": args.closes, "fixes": args.fixes,
-            "tools": [tool.strip() for tool in args.tools.split(",") if tool.strip()],
+            "tools": [tool.strip() for tool in args.tools.split(",") if tool.strip()], "name": args.name,
         }  # fmt: skip
-        _print(f"Task #{client.post('/api/tasks', data)['id']} added.")
+        _print(f"Task {task_ref(client.post('/api/tasks', data)['id'])} added.")
     elif command == "tasks":
         for task in client.get("/api/tasks"):
             assignee = task["assignee"] or "-"
-            waits = f" (after task {', '.join(f'#{earlier}' for earlier in task['after'])})" if task["after"] else ""
+            waits = f" (after {', '.join(task_ref(earlier) for earlier in task['after'])})" if task["after"] else ""
             _print(
-                f"task #{task['id']:<4} p{task['priority']} {task['status']:<9} {assignee:<12} {task['role'] or '-':<10} {task['title']}{waits}"
+                f"{task_ref(task['id']):<5} p{task['priority']} {task['status']:<9} {assignee:<12} {task['role'] or '-':<10} {task['title']}{waits}"
             )
     elif command == "agents":
         _print(client.get("/api/crew")["text"])
@@ -590,7 +606,7 @@ def act(args: argparse.Namespace, config: Config, directory: Path) -> int:
         _print(f"Hired {', '.join(client.post('/api/agents', data)['agents'])}.")
     elif command == "cancel":
         client.post(f"/api/tasks/{args.task}/cancel", {"reason": args.reason})
-        _print(f"Task #{args.task} cancelled; its agent stops before its next turn.")
+        _print(f"Task {task_ref(args.task)} cancelled; its agent stops before its next turn.")
     elif command == "diff":
         return show_diff(client, directory, args.task)
     elif command == "read":
@@ -652,7 +668,7 @@ def act(args: argparse.Namespace, config: Config, directory: Path) -> int:
         )
     elif command == "subforum":
         task = client.post("/api/subforums", {"name": args.name, "goal": args.goal, "topics": args.topic})["task"]
-        _print(f"Opened f/{args.name}; its lead plans it in task #{task}.")
+        _print(f"Opened f/{args.name}; its lead plans it in task {task_ref(task)}.")
     elif command == "sign-off":
         client.post("/api/report/sign", {"post": args.post, "reason": args.reason})
         _print(f"Signed off #{args.post}.")
@@ -678,6 +694,17 @@ def act(args: argparse.Namespace, config: Config, directory: Path) -> int:
     elif command == "phase":
         client.post("/api/phase", {"phase": args.phase, "reason": args.reason})
         _print(f"The swarm runs {args.phase}.")
+    elif command == "hold":
+        state = client.post("/api/hold", {"tasks": [task_ref(task) for task in args.tasks], "reason": args.reason})
+        held = state["hold"]
+        _print(
+            f"New work waits for {', '.join(task_ref(task) for task in held['tasks'])}."
+            if held
+            else "The hold is over."
+        )
+    elif command == "finding-checks":
+        client.post("/api/finding-checks", {"on": args.setting == "on", "reason": args.reason})
+        _print(f"Checks of findings are {args.setting}.")
     elif command == "budget":
         state = client.post("/api/budget", {"budget_usd": args.usd, "budget_gpu_hours": args.gpu_hours})
         _print(
@@ -690,11 +717,11 @@ def show_diff(client: HubClient, directory: Path, task_id: int) -> int:
     """Print what task `task_id` changed on its branch, against where it started: the integration branch."""
     task = client.get(f"/api/tasks/{task_id}")
     if not task["assignee"]:
-        raise HubError(f"Task #{task_id} was never worked on.")
+        raise HubError(f"Task {task_ref(task_id)} was never worked on.")
     diff = diff_of(Path(client.get("/api/state")["workdir"]), directory, task)
     if diff is None:
-        raise HubError(f"No changes of task #{task_id}: it has no branch.")
-    sys.stdout.write(diff or f"Task #{task_id} changed nothing.\n")
+        raise HubError(f"No changes of task {task_ref(task_id)}: it has no branch.")
+    sys.stdout.write(diff or f"Task {task_ref(task_id)} changed nothing.\n")
     return 0
 
 

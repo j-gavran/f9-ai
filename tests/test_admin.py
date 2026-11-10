@@ -87,7 +87,30 @@ def test_the_briefing_has_the_state_the_notes_and_what_waits_most(hub):
     assert item["subject"] == f"#{answer} from worker-1, answering your #{asked}: The focal loss. At epoch 3."
     hub.board.set("brief_note", "x" * 9000)
     text = briefing(hub.crew, 10)
-    assert len(text) == BRIEFING_CHARS and text.endswith("\n[the briefing is cut]")
+    assert len(text) == BRIEFING_CHARS + len("Goal: Find the NaN") and text.endswith("\n[the briefing is cut]")
+
+
+def test_a_long_goal_crowds_nothing_out_of_the_briefing_and_a_first_wake_reads_all_it_may_hire(hub, tmp_path):
+    goal = "Write the talk. " + "Each frame makes one point. " * 200  # most of what the briefing may hold
+    hub.set_goal(ADMIN, goal)
+    hub.post(WORKER, {"type": "blocker", "title": "No data", "body": "@admin where is it?"})
+    hub.board.set("brief_note", "The blocker first. " * 150)
+    text = briefing(hub.crew, 10)
+    assert len(text) > BRIEFING_CHARS and text.startswith(f"Goal: {goal}\nStatus: running")  # in full
+    assert "Waiting for your decision: 1 item(s)" in text and "blocker: worker-1: No data" in text
+    assert "[the briefing is cut]" not in text and "Roles you may hire" not in text  # it has a crew
+    top = f"The crew works on {tmp_path}: at its top "  # at the first wake: is what the goal builds on there?
+    assert top in text and "config.yaml" in text.split(top)[1].split("\n")[0]
+    assert text.split(top)[1].split("\n")[0].endswith(". The files tool lists its folders.")
+    for name in ("worker-1", "clerk-1"):
+        hub.retire(ADMIN, name, "The work is over")
+    hub.board.set("brief_note", "x" * 9000)
+    text = briefing(hub.crew, 10)
+    listing = hub.crew.describe(roles=True)
+    assert listing.startswith("Roles you may hire") and listing in text  # all of it, for the Admin that hires
+    assert len(text) == BRIEFING_CHARS + len(f"Goal: {goal}") + len(listing)  # the cut is of the rest
+    hub.set_notes(ADMIN, "The crew is hired.")
+    assert "The crew works on" not in briefing(hub.crew, 10)  # the ground is of the first wake
 
 
 def test_the_admin_wakes_at_once_for_high_stakes_and_waits_for_the_rest(hub):
@@ -271,11 +294,11 @@ def test_the_admin_tools_act_through_the_hub_with_its_powers(running):
         "Error: EB1:M1 is registered already"
     )
     assert (
-        tools.call("add_task", json.dumps({"title": "Check the clamp", "detail": "Run 10 epochs"})) == "Added task #1."
+        tools.call("add_task", json.dumps({"title": "Check the clamp", "detail": "Run 10 epochs"})) == "Added task t1."
     )
-    assert tools.call("cancel_task", json.dumps({"task": 1, "reason": "Not needed"})) == "Cancelled task #1."
+    assert tools.call("cancel_task", json.dumps({"task": "t1", "reason": "Not needed"})) == "Cancelled task t1."
     assert (
-        tools.call("cancel_task", json.dumps({"task": 1, "reason": "again"})) == "Error: Task #1 is cancelled already."
+        tools.call("cancel_task", json.dumps({"task": 1, "reason": "again"})) == "Error: Task t1 is cancelled already."
     )
     posted = tools.call("post", json.dumps({"title": "Clamp first", "pin": True}))
     assert hub.board.get_post(int(posted.removeprefix("Posted #").rstrip(".")))["pinned"] == 1
@@ -411,3 +434,36 @@ def test_its_owner_or_a_master_wakes_the_admin_now_whatever_waits_but_not_past_i
     hub.board.set("admin_mode", "manual")
     with pytest.raises(BoardError, match="no Admin of its own"):
         hub.desk.ask_wake("jang")
+
+
+def test_the_admin_lists_the_files_of_the_repository_to_see_what_the_goal_builds_on(running, tmp_path):
+    hub, admin, _ = running
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "index.md").write_text("# The docs\n")
+    tools = AdminTools(admin)
+    top = tools.call("files", "{}")
+    assert top.startswith("the top of the repository:\ndocs/\n") and "\nconfig.yaml (" in top  # folders first
+    assert tools.call("files", json.dumps({"path": "docs"})) == "docs:\nindex.md (11 B)"
+    assert tools.call("files", json.dumps({"path": "docs/index.md"})) == "docs/index.md: a file of 11 bytes."
+    assert tools.call("files", json.dumps({"path": "sources"})) == "Error: The repository has no sources."
+    outside = tools.call("files", json.dumps({"path": "../.."}))
+    assert outside == "Error: ../.. is outside the repository the crew works on."
+    worker = HubClient(admin.port, hub.board.add_actor("worker-9", "member", role="worker"))
+    with pytest.raises(HubError, match="Only the Admin and the viewer list the files"):
+        worker.get("/api/files")
+    assert "files" in SPECS and "hold" in SPECS and "finding_checks" in SPECS
+
+
+def test_the_manual_starts_the_admin_with_its_first_wake_and_the_whole_crew():
+    manual = admin_module.MANUAL
+    first, crew = manual.index("Your first wake\n"), manual.index("Your crew\n")
+    assert first < crew  # before anything else it may do
+    steps = manual[first:crew]
+    for number, opening in enumerate(
+        ("Read the goal", "Set what judges the work", "Choose the shape", "Hire the whole crew now, not in waves",
+         "Start the work in the order the goal asks for", "Pin the rules", "Write your notes"), 1,
+    ):  # fmt: skip
+        assert f"\n{number}. {opening}" in steps
+    assert "an agent that waits for work costs nothing" in steps and "Hire in waves" not in manual
+    assert "see that what the goal \\\nbuilds on is there" not in steps  # joined lines: no backslash is left
+    assert "hold: nothing is planned until its result is decided" in steps

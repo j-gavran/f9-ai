@@ -1,11 +1,14 @@
+import json
 import time
 
 import pytest
-from test_crew import ROLES, STAFF, add_task, make_swarm
+from test_crew import ROLES, STAFF, add_task, finish, make_swarm
+from test_teamwork import Direct
 
 from f9_swarm.swarm import crew as crew_module
-from f9_swarm.swarm.admin import briefing
-from f9_swarm.swarm.powers import Actor
+from f9_swarm.swarm.admin import AdminTools, briefing
+from f9_swarm.swarm.board import BoardError
+from f9_swarm.swarm.powers import Actor, Forbidden
 
 ADMIN = Actor("admin", "admin")
 
@@ -277,8 +280,8 @@ def test_a_free_gpu_counts_once_for_the_models_it_could_start(config_file, tmp_p
         "a free GPU on b, which runs one of m (1 slots), small (1 slots)",  # once, not once for each model
     ]
     assert (
-        "- small (local, 0 slot(s) running now; it may start on the free GPU of b, which another model may take "
-        "first; family g)"
+        "- small (local, 0 slot(s) running now; it may start on the free GPU of b, with 1 slot(s) each, which "
+        "another model may take first: up to 1 of its agents work at once; family g)"
     ) in hub.crew.describe(roles=False)
     hub.crew.hire("admin", "worker", "m", count=2)  # one more than its server on a holds: that one takes b
     assert hub.crew.room() == ["claude (no cap; it costs money)"]
@@ -291,13 +294,15 @@ def test_a_planner_sees_the_tasks_that_wait_to_start(staffed):
         Actor("admin", "admin"), {"title": "Check all the fixes", "role": "worker", "after": [fix]}
     )
     staffed.crew.schedule()
+    assert plans(staffed) == []  # all the open work waits for the fix under way: nothing is made up meanwhile
+    staffed.crew.dispatch("Plan the next part", "The Admin asks for it.")
     [plan] = plans(staffed)
     staffed.crew.schedule()
     planner = Actor(staffed.board.get_task(plan["id"])["assignee"], "staff")
     digest = staffed.crew.digest(planner, plan["id"])
     assert "Tasks that wait to start, are under way or are in review: never create them again." in digest
-    assert f"- task #{later} Check all the fixes (worker, waits, after task #{fix})" in digest
-    assert f"- task #{fix} Fix the loss (worker, under way)" in digest  # one at work, which it must not make again
+    assert f"- task t{later} Check all the fixes (worker, waits, after t{fix})" in digest
+    assert f"- task t{fix} Fix the loss (worker, under way)" in digest  # one at work, which it must not make again
     worker = staffed.board.get_task(fix)["assignee"]
     assert "Tasks that wait to start" not in staffed.crew.digest(Actor(worker, "member"), fix)  # for planners
     beat = {"task": plan["id"], "turns": 1}
@@ -305,7 +310,7 @@ def test_a_planner_sees_the_tasks_that_wait_to_start(staffed):
     fresh = add_task(staffed, "Fix the data loader")  # while it plans
     news = [line for line in staffed.crew.heartbeat(planner, beat)["messages"] if "Others created" in line]
     assert news == [
-        f"[hub] Others created tasks since your last step: never create them again.\n- task #{fresh} Fix the data "
+        f"[hub] Others created tasks since your last step: never create them again.\n- task t{fresh} Fix the data "
         "loader (worker)"
     ]
     assert not [line for line in staffed.crew.heartbeat(planner, beat)["messages"] if "Others created" in line]
@@ -327,12 +332,12 @@ def test_an_idle_agent_plans_when_no_dispatcher_is_free_and_sees_the_findings_no
         assert hub.crew.schedule() == [plan["id"]]
         assert hub.board.get_task(plan["id"])["assignee"] == "worker-2"  # free, rather than on Claude
         [event] = [event for event in hub.board.events() if event["kind"] == "fallback"]
-        assert event["reason"] == f"Task #{plan['id']} found no free planner: worker-2 plans the work instead."
+        assert event["reason"] == f"Task t{plan['id']} found no free planner: worker-2 plans the work instead."
         digest = hub.crew.digest(Actor("worker-2", "member"), plan["id"])
         assert "Findings that no task names and no post cites yet" in digest
         assert f"- #{finding} The scaler divides by zero (by worker-1)" in digest
         assert f"- #{question} Which scaler runs? (by worker-1)" not in digest
-        assert f"- reviewer-1: task #{review} Review #{conclusion}" in digest  # a task, written as one
+        assert f"- reviewer-1: task t{review} Review #{conclusion}" in digest  # a task, written as one
         hub.add_task(ADMIN, {"title": f"Fix the division of #{finding}", "role": "worker"})
         digest = hub.crew.digest(Actor("worker-2", "member"), plan["id"])
         assert f"- #{finding} The scaler divides by zero (by worker-1)" not in digest  # a task takes it up
@@ -400,3 +405,47 @@ def test_the_admin_hires_on_a_local_model_for_the_share_of_its_slots_its_subforu
         hub.crew.describe(roles=False)
     )
     hub.board.close()
+
+
+def test_no_work_is_made_up_while_all_the_open_work_waits_for_tasks_under_way(staffed):
+    fix = add_task(staffed, "Fix the loss")
+    staffed.add_task(ADMIN, {"title": "Check the fix", "role": "worker", "after": [fix]})
+    staffed.crew.schedule()
+    assert staffed.crew.plan_waits() == [fix] and plans(staffed) == []  # its plan is laid: the idle workers wait
+    staffed.board.set("idle_since", str(time.time() - staffed.settings.idle_minutes * 60 - 1))
+    staffed.crew.keep_busy()
+    assert not [item for item in staffed.board.inbox("admin") if item["kind"] == "idle"]  # they wait, at no cost
+    add_task(staffed, "Profile the loader")
+    assert staffed.crew.plan_waits() == []  # some open work waits for nothing: the plan is not all laid
+
+
+def test_the_admins_hold_plans_nothing_for_idle_agents_until_its_tasks_are_over(staffed):
+    outline = add_task(staffed, "Write the outline")
+    with pytest.raises(BoardError, match="There is no task t99 to hold for"):
+        staffed.set_hold(ADMIN, ["t99"], "The slides follow the outline")
+    with pytest.raises(BoardError, match="Every decision needs a reason"):
+        staffed.set_hold(ADMIN, [f"t{outline}"], " ")
+    with pytest.raises(Forbidden):
+        staffed.set_hold(Actor("worker-1", "member"), [outline], "I want to wait")
+    tools = AdminTools(Direct(staffed, ADMIN))
+    answer = tools.call("hold", json.dumps({"tasks": [f"t{outline}"], "reason": "The slides follow the outline"}))
+    assert answer == f"New work waits for t{outline}."
+    assert staffed.state()["hold"] == {"tasks": [outline], "reason": "The slides follow the outline", "by": "admin"}
+    staffed.crew.schedule()
+    assert plans(staffed) == []  # nothing is made up for the two idle workers
+    staffed.board.set("idle_since", str(time.time() - staffed.settings.idle_minutes * 60 - 1))
+    staffed.crew.keep_busy()
+    assert not [item for item in staffed.board.inbox("admin") if item["kind"] == "idle"]  # the Admin chose to wait
+    report = finish(staffed, outline, title="The outline has 15 frames")
+    staffed.crew.schedule()
+    assert staffed.state()["hold"]["tasks"] == [outline] and plans(staffed) == []  # in review: not decided yet
+    staffed.decide(ADMIN, {"posts": [report["post"]], "verdict": "accepted", "reason": "It covers the 20 minutes."})
+    staffed.crew.schedule()
+    assert staffed.state()["hold"] is None  # over by itself, once its result is decided
+    assert f"The hold is over: t{outline} settled." in [event["reason"] for event in staffed.board.events()]
+    assert len(plans(staffed)) == 1  # the idle agents get tasks planned again, from what was accepted
+    with pytest.raises(BoardError, match="over and decided already"):
+        staffed.set_hold(ADMIN, [outline], "Once more")
+    later = add_task(staffed, "Write the slides")
+    staffed.set_hold(ADMIN, [later], "Slides first")
+    assert staffed.set_hold(ADMIN, [], "The notes need not wait") == [] and staffed.state()["hold"] is None

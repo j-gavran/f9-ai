@@ -82,7 +82,7 @@ def test_the_admin_hears_once_of_a_task_whose_tools_no_agent_has(hub):
     hub.add_task(ADMIN, {"title": "Tag more papers", "role": "worker", "tools": ["knowledge_tag"]})
     items = [item for item in hub.board.inbox("admin") if item["kind"] == "tools"]
     assert len(items) == 2 and items[0]["subject"].startswith(
-        f"Task #{task} needs knowledge_tag, which no agent of the crew has: hire an agent that has them."
+        f"Task t{task} needs knowledge_tag, which no agent of the crew has: hire an agent that has them."
     )
     hub.crew.need_tools(hub.board.get_task(task))
     assert len([item for item in hub.board.inbox("admin") if item["kind"] == "tools"]) == 2  # once per task
@@ -98,7 +98,7 @@ def test_a_planner_names_the_tools_of_a_task_and_its_digest_says_who_has_which(h
     answer = tools.call(
         "split_task", json.dumps({"title": "Add the loader's paper", "detail": "Its DOI.", "tools": ["knowledge_add"]})
     )
-    split = int(answer.split("#")[1].rstrip("."))
+    split = int(answer.split("task t")[1].rstrip("."))
     assert hub.board.get_task(split)["tools"] == ["knowledge_add"]
     digest = hub.crew.digest(worker, task)
     assert "- researcher (researcher-1; reads files, arxiv_search, knowledge_add): Finds and reads" in digest

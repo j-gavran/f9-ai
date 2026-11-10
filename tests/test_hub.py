@@ -192,20 +192,6 @@ def test_a_goal_the_board_would_refuse_starts_nothing(config_file, tmp_path, cap
     assert not (tmp_path / "swarms").exists()  # no swarm
 
 
-def test_a_swarm_knows_the_directories_its_claude_agents_may_read(config_file, tmp_path, capsys):
-    path = config_file(roles={"worker": {}}, swarm={"dir": str(tmp_path / "swarms")})
-    assert cli.main(["start", "Find the NaN", "--read-dir", str(tmp_path / "nowhere"), "--config", str(path)]) == 1
-    assert f"The directory to read {tmp_path / 'nowhere'} does not exist." in capsys.readouterr().err
-    config = load_config(path)
-    sources = tmp_path / "sources"
-    sources.mkdir()
-    hub = Hub(config, lifecycle.create(config.swarm, "Find the NaN", tmp_path, 1.0, 2.0, read_dirs=[sources]), path)
-    try:
-        assert hub.state()["read_dirs"] == [str(sources)]  # for the Claude sessions of its members
-    finally:
-        hub.board.close()
-
-
 def test_the_commands_run_a_whole_swarm(config_file, tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: HostState(error="no ssh in tests"))
     swarm = {"dir": str(tmp_path / "swarms"), "refresh": 0.2}
@@ -239,7 +225,7 @@ def test_the_commands_run_a_whole_swarm(config_file, tmp_path, capsys, monkeypat
         assert cli.main(["task", "Merge the fixes", "--after", "1", "--role", "worker", *config]) == 0
         assert cli.main(["tasks", *config]) == 0
         out = capsys.readouterr().out
-        assert "Check the clamp" in out and "Merge the fixes (after task #1)" in out
+        assert "Check the clamp" in out and "Merge the fixes (after t1)" in out
         assert cli.main(["search", "underflow", *config]) == 0
         assert "#2" in capsys.readouterr().out
         assert cli.main(["wait", "--timeout", "0", *config]) == 3  # the Admin's own posts wait for nobody
@@ -253,7 +239,7 @@ def test_the_commands_run_a_whole_swarm(config_file, tmp_path, capsys, monkeypat
         assert cli.main(["closures", *config]) == 0
         out = capsys.readouterr().out
         assert "| EB1:M1 | Clamp p | closed | #3 Clamp p (admin, accepted by admin) | - |" in out
-        assert "| EB1:M2 | Say why | in progress | tasks #" in out
+        assert "| EB1:M2 | Say why | in progress | tasks t" in out
         assert cli.main(["board", *config]) == 0
         out = capsys.readouterr().out
         user = next(load_config(Path(config[1])).swarm.directory().glob("*/user.token")).read_text().strip()
@@ -268,6 +254,17 @@ def test_the_commands_run_a_whole_swarm(config_file, tmp_path, capsys, monkeypat
         assert capsys.readouterr().out.startswith("Check: `true`\n")
         assert cli.main(["checks", "--command", "", *config]) == 0
         assert capsys.readouterr().out.startswith("Check: none; the hub test-merges the work only.")
+        assert cli.main(["hold", "t1", "--reason", "The merge needs the clamp first", *config]) == 0
+        assert "New work waits for t1." in capsys.readouterr().out
+        assert cli.main(["finding-checks", "off", "--reason", "A short goal", *config]) == 0
+        assert "Checks of findings are off." in capsys.readouterr().out
+        assert cli.main(["status", *config]) == 0
+        out = capsys.readouterr().out
+        assert "hold     new work waits for t1: The merge needs the clamp first" in out
+        assert "checks   none of findings" in out
+        assert cli.main(["hold", "--reason", "Go on", *config]) == 0
+        assert "The hold is over." in capsys.readouterr().out
+        assert cli.main(["cancel", "t99", *config]) == 1  # no such task
         assert cli.main(["phase", "narrow", "--reason", "Converging", *config]) == 0
         assert "The swarm runs narrow." in capsys.readouterr().out
         assert cli.main(["status", *config]) == 0

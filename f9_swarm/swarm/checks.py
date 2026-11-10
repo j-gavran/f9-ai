@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 from f9_swarm.config import Config
 from f9_swarm.log import logger
-from f9_swarm.swarm.board import Board
+from f9_swarm.swarm.board import Board, task_ref
 from f9_swarm.swarm.branches import NO_HOOKS, as_author, branch_of, git, merged, tree_of
 
 if TYPE_CHECKING:
@@ -212,7 +212,7 @@ def facts(board: Board, directory: Path, post: dict[str, Any]) -> dict[str, Any]
         by = f" by {task['assignee']}" if task["assignee"] else ""
         on = f" on {task['model']}" if task["model"] else ""
         closes = f"; it closes {', '.join(task['closes'])}" if task["closes"] else ""
-        lines.append(f"task #{task['id']} ({task['kind']}){by}{on}{closes}")
+        lines.append(f"task {task_ref(task['id'])} ({task['kind']}){by}{on}{closes}")
     base = current_base(board)
     workdir = Path(board.get("workdir")) if board.get("workdir") else None
     heads = heads_of(board, directory, post, work_branches(workdir, directory)) if workdir and base else []
@@ -568,4 +568,6 @@ class Checker:
             "which merge broke the check, fix it, run the check, and report done with what you fixed."
         )
         task = self.board.add_task("hub", FIX_TITLE, detail, role=role, priority=1)
-        self.board.log("check", "hub", "swarm", f"The integration branch fails its check since a merge: task #{task}.")
+        self.board.log(
+            "check", "hub", "swarm", f"The integration branch fails its check since a merge: task {task_ref(task)}."
+        )

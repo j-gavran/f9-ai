@@ -226,7 +226,6 @@ class Swarm:
                 ("budget_gpu_hours", str(caps["budget_gpu_hours"])),
                 ("admin_mode", admin_mode),
                 ("phase", "wide"),
-                ("read_dirs", json.dumps([str(path) for path in data.get("read_dirs") or []])),
                 ("run_on", run_on),
                 ("topics", json.dumps(topics_of(data.get("topics")))),
             ):
@@ -234,6 +233,8 @@ class Swarm:
             for key in ("check", "check_before"):
                 if data.get(key) is not None:
                     board.set(key, str(data[key]).strip())
+            if data.get("finding_checks") is False:  # its findings go without a check by another agent
+                board.set("finding_checks", "off")
             board.add_actor("admin", "admin")
             board.add_actor("viewer", "viewer")
             board.add_actor(user if user not in RESERVED else "user", "user")
@@ -282,7 +283,6 @@ class Swarm:
         made = json.loads(output)
         answer = self.join(user, {
             **data, "forum": forum, "goal": goal, "title": title, "source": made["workdir"], "admin_mode": "headless",
-            "read_dirs": self.config.swarm.read_dirs,
         })  # fmt: skip
         self.hub_of(forum).set_crew(Actor(owner_actor(self.board.scope(forum)), "user"), settings)
         return answer
