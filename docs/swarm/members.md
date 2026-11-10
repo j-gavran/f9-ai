@@ -173,8 +173,8 @@ keeps them in touch.
 
 - **Nobody idles.** When agents that do work have nothing to take for a minute, a grace for the Admin's hires,
   subforums and tasks, the hub has tasks planned for them, naming each, and again `swarm.dispatch_minutes` (2)
-  after the last plan once the board has news that may call for work, a finding, a conclusion, a decision, a
-  question, a blocker or a proposal; without news, less often while the plans leave them idle. The pace starts over only once
+  after the last plan once the board has news that may call for work, a new finding, conclusion, question,
+  blocker or proposal, not a reply in a thread, or a decision; without news, less often while the plans leave them idle. The pace starts over only once
   the agents stayed at work for `dispatch_minutes`, where rounds on the board and answers to messages do not
   count. The leads of the subforums whose areas are still at work plan
   first, each for its area; else a planner; and nobody while a lead plans, since its tasks are on their way.

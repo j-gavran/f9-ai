@@ -1308,11 +1308,11 @@ class Crew:
         return lines
 
     def news_mark(self) -> int:
-        """Return the newest post that may call for new work: a finding, a conclusion, a decision, a question, a
-        blocker or a proposal; 0 for none.
+        """Return the newest post that may call for new work: a new finding, conclusion, question, blocker or
+        proposal, not a reply in a thread, or a decision; 0 for none.
         """
         for post in self.board.latest_posts(limit=50):
-            if post["type"] in NEWS_TYPES:
+            if post["type"] in NEWS_TYPES and (post["parent"] is None or post["type"] == "decision"):
                 return int(post["id"])
         return 0
 

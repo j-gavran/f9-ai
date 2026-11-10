@@ -126,6 +126,10 @@ def test_news_on_the_board_brings_the_next_plan_before_the_back_off_ends(staffed
     staffed.board.set("last_dispatch", str(time.time() - minutes * 60 - 1))
     staffed.crew.schedule()
     assert len(plans(staffed)) == 1  # nothing new: the back-off holds
+    goal = int(staffed.board.get("goal_post"))
+    staffed.post(Actor("worker-2", "member"), {"type": "finding", "title": "Agreed, it holds", "reply_to": goal})
+    staffed.crew.schedule()
+    assert len(plans(staffed)) == 1  # a reply is no news that calls for work
     staffed.post(Actor("worker-1", "member"), {"type": "finding", "title": "The loader drops the last batch"})
     staffed.crew.schedule()
     assert len(plans(staffed)) == 2  # a finding may call for work: planned again after dispatch_minutes
@@ -133,6 +137,9 @@ def test_news_on_the_board_brings_the_next_plan_before_the_back_off_ends(staffed
     staffed.board.set("last_dispatch", str(time.time() - minutes * 60 - 1))
     staffed.crew.schedule()
     assert len(plans(staffed)) == 2  # it was planned for: without news since, the back-off holds again
+    conclusion = staffed.post(Actor("worker-1", "member"), {"type": "conclusion", "title": "The last batch trains"})
+    [decision] = staffed.decide(ADMIN, {"posts": [conclusion], "verdict": "accepted", "reason": "It holds."})
+    assert staffed.crew.news_mark() == decision  # a decision may call for work, though it replies to its conclusion
 
 
 def test_a_task_given_to_a_busy_agent_goes_to_a_free_one_of_its_role(staffed):
