@@ -216,11 +216,13 @@ models:
     file: /ceph/grid/home/atlas/jang/local_llm/Qwen/Qwen3-Embedding-0.6B-GGUF/Qwen3-Embedding-0.6B-Q8_0.gguf
     port: 8087
     hosts: [pc11]              # the 8 GB card of pc11, which serves it alone: one server embeds for every user
-    vram_mib: 5600             # measured 5.3 GB on a 2060; pc11's desktop takes 1.1 GB more
-    # Qwen3-Embedding-0.6B: 1024 numbers per text. Four slots of 8192 tokens, and batches as large: a whole post
-    # of 10000 characters is about 3200 tokens, four of them in 1.5 s.
+    vram_mib: 2400             # measured 2.2 GB on pc11's 2060, beside its desktop's 1.1 GB
+    idle_timeout: 0            # stays up: every search and new task of the board embeds at once
+    # Qwen3-Embedding-0.6B: 1024 numbers per text. One slot of 8192 tokens, with flash attention, and batches as
+    # large: a whole post of 10000 characters is about 3200 tokens; four of them and a search in 0.8 s. Four slots
+    # without flash attention took 4.9 GB, most of it the attention of a whole batch, for no more speed.
     args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
-           --embedding, --pooling, last, -ngl, "99", -c, "32768", --parallel, "4",
+           --embedding, --pooling, last, -ngl, "99", -c, "8192", --parallel, "1", -fa, "on",
            -ub, "8192", -b, "8192"]
     effort: null               # an embedding model does not reason
   claude-haiku-5.5:

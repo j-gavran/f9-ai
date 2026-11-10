@@ -362,7 +362,8 @@ def _watch(process: subprocess.Popen[bytes], settings: dict[str, Any], server: d
             last_active = time.monotonic()
             continue
         idle = time.monotonic() - last_active
-        if idle > float(server["idle_timeout"]):
+        limit = server["idle_timeout"]  # None: it never stops for that
+        if limit is not None and idle > float(limit):
             return f"idle for {idle:.0f} s"
         if server["yield_to_others"]:
             others = crowding(gpu_state(settings["programs"])[1], process.pid, int(server["others_max_mib"]))

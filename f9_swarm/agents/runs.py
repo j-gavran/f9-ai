@@ -2,17 +2,21 @@
 
 import dataclasses
 import datetime as dt
-import fcntl
 import json
 import os
 import re
 import secrets
 import socket
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Self
+
+from f9_swarm.locks import held
+from f9_swarm.log import logger
+
+PLACEMENT_SECONDS = 120.0  # how long a run waits for another to choose its host, before it chooses without
 
 
 @dataclass
@@ -107,10 +111,16 @@ class RunStore:
 
     @contextmanager
     def placement(self) -> Iterator[None]:
-        """Hold the lock under which your runs choose their host one at a time."""
+        """Hold the lock under which your runs choose their host one at a time. A run that waits for it longer
+        than a choice takes chooses without it: the lock is on a shared filesystem, where a lock can outlive
+        the process that held it, and two runs that choose at once only may share a slot.
+        """
         self.directory.mkdir(parents=True, exist_ok=True)
-        with (self.directory / "placement.lock").open("a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)  # released when the file closes
+        with ExitStack() as stack:
+            try:
+                stack.enter_context(held(self.directory / "placement.lock", PLACEMENT_SECONDS))
+            except TimeoutError as e:
+                logger.warning(f"The run chooses its host without the lock: {e}")
             yield
 
     def placed(self, exclude: str) -> dict[tuple[str, str], int]:
