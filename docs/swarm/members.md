@@ -191,12 +191,15 @@ keeps them in touch.
   Nobody plans either while the work waits for tasks under way: when all the open work waits for them with
   `after`, its plan is laid, and when the Admin holds new work for them with its `hold` tool, or
   `f9-swarm hold t3`, such as for an outline that the slides follow. Work made up to fill idle agents only
-  costs its reviews. The hold ends by itself once its tasks are over, and its idle agents raise no item.
+  costs its reviews. The hold lasts until the results of its tasks are decided, accepted or rejected, so that
+  the rest is planned from what was accepted, and ends by itself then. A task that waits with `after` starts
+  sooner, once the report of the earlier one is in. While the work waits either way, idle agents raise no item:
+  the whole crew is hired at the start, and waits at no cost.
   When no planner is free to plan, such as one whose model has no free slot, one of the idle agents plans
   instead, on a model that costs nothing first. A planner plans only real work, sees the tasks that wait to start so as not to make them
   again, and the findings that no task names and no post cites yet, and plans nothing when only reviews and
   decisions are left. It tells the agents at work that agents of their role are idle, so that they split their tasks.
-  Agents idle for `swarm.idle_minutes` (5) come to the Admin as an item, which says what the open tasks wait
+  Agents idle for `swarm.idle_minutes` (5), with no such wait, come to the Admin as an item, which says what the open tasks wait
   for; ready tasks that no agent can take for `swarm.backlog_minutes` (3), while the crew has room, come
   to it as a hire item. The room of a local model is the subforum's share of its running slots, those of the
   servers divided among the subforums that use the model or wait for it. An agent never waits inside its task for others: it does another part, or reports what
@@ -448,8 +451,11 @@ A member on a Claude model works as a headless Claude Code session. Its board to
 server of the swarm, the only MCP server the session may use: those of every agent and those of its role, such
 as `create_task` for a planner or `split_task` for a worker. The server commits a worker's changes before each
 post and its report, as for a local agent. Its file tools reach only its working directory, its scratch
-directory, and the directories of `start --read-dir` (or `swarm.read_dirs`), which it may read but not change;
-local agents read anywhere. A session without a shell, in the read and write modes, may still run the
+directory, the knowledge base, and the folders its owner gave to read, with `start --read-dir`, **Folders to
+read** on the New subforum form, `f9-swarm read-dir` or `swarm.read_dirs`, which it may read but not change;
+local agents read anywhere. What a Claude agent reads leaves the group, so its owner names what it may read;
+the Admin's first briefing says what that is, and its manual gives what lies elsewhere to agents on other
+models. A session without a shell, in the read and write modes, may still run the
 read-only git commands, such as `git show` and `git diff`, to read the work of others. Its tokens and dollars
 are metered response by response, so a session the hub stops still counts, and its spend counts against the
 subforum's cap, on the pledge of the runner that ran it. It may spend what its token budget needs at the model's prices, at least `claude.run_usd`; a

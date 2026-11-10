@@ -359,6 +359,7 @@ async function viewNew() {
           budget_usd: Number(field("budget_usd").value), budget_gpu_hours: Number(field("budget_gpu_hours").value),
           run_on: field("run_on").checked ? "owner" : "any", check: field("check").value.trim() || null,
           finding_checks: field("finding_checks").checked,
+          read_dirs: field("read_dirs").value.split(",").map((path) => path.trim()).filter(Boolean),
         });
         editing = false;
         location.href = forumLink(answer.forum);
@@ -380,6 +381,8 @@ async function viewNew() {
         placeholder="What it should achieve, and what done means: how to check it."></textarea></label>
       <label class="field">Folder to work on <input name="workdir" placeholder="~/project: a git repository or folder${runner ? ` on ${esc(runner.host)}` : ""}">
         <span class="hint">The work happens on a copy of a repository, whose branches your runner brings back. Leave it empty for a repository of the subforum's own.</span></label>
+      <label class="field">Folders to read <input name="read_dirs" placeholder="/path/to/docs, /path/to/data (optional)">
+        <span class="hint">Folders besides the repository that its agents may read, such as the sources the goal names. An agent on Claude reads nothing else.</span></label>
       <label class="field">Topics <input name="topics" placeholder="such as pytorch, data-loading: to find it by"></label>
       <label class="field">Check <input name="check" placeholder="such as pytest -q (optional)">
         <span class="hint">A command that judges a piece of work, such as its tests: the swarm runs it on every result before its review.</span></label>

@@ -482,8 +482,11 @@ class Crew:
                     f", shared with {sharers - 1} other subforum(s): about {up // sharers} for this one"
                     if sharers > 1 else ""
                 )  # fmt: skip
+                mine = up // sharers if sharers > 1 else up
+                each = slots(model.args)
                 where = f"local, {up} slot(s) running now{shared}" + (
-                    f"; it may start on the free GPU of {', '.join(gpus)}, which another model may take first"
+                    f"; it may start on the free GPU of {', '.join(gpus)}, with {each} slot(s) each, which another "
+                    f"model may take first: up to {mine + each * len(gpus)} of its agents work at once"
                     if gpus else "")  # fmt: skip
                 efforts = "low, medium or high"
             if offer.effort:
@@ -1329,9 +1332,10 @@ class Crew:
         last plan once the board has news that may call for work, such as a finding or a decision; and without
         news, less and less often while the plans leave them idle. The leads of the open subforums plan them first,
         each for its area, else a planner; never while a lead plans, whose tasks are on their way. Nor while the
-        work waits for tasks under way: those of the Admin's hold, or those that all the open work waits for,
-        whose plan is laid: work made up to fill idle agents only costs its reviews. Agents idle for
-        `idle_minutes` raise an item for the Admin, unless it holds. The narrow phase runs few tasks on purpose.
+        work waits for tasks under way: those of the Admin's hold, until their results are decided, or those
+        that all the open work waits for, whose plan is laid: work made up to fill idle agents only costs its
+        reviews. Agents idle for `idle_minutes` raise an item for the Admin, unless the work waits so: the
+        whole crew is hired at the start, and waits for its work. The narrow phase runs few tasks on purpose.
         """
         idle = self.unoccupied()
         now = time.time()
@@ -1399,7 +1403,7 @@ class Crew:
             )
             if planned is not None:
                 self.board.set("idle_plans", str(plans + 1))
-        if self.settings.idle_minutes and now - since >= self.settings.idle_minutes * 60 and not held:
+        if self.settings.idle_minutes and now - since >= self.settings.idle_minutes * 60 and not waits:
             open_items = [item for item in self.board.inbox("admin") if item["kind"] == "idle"]
             if not open_items:
                 minutes = int((now - since) / 60)
@@ -1524,18 +1528,25 @@ class Crew:
         found = self.board.get_task(task_id)
         return found is None or found["status"] not in ("open", "assigned", "working")
 
+    def settled(self, task_id: int) -> bool:
+        """Return whether task `task_id` is over and its result decided, accepted or not, or it is gone: a task
+        whose conclusion waits for its review or its decision is not.
+        """
+        found = self.board.get_task(task_id)
+        return found is None or found["status"] not in ("open", "assigned", "working", "review")
+
     def held_for(self) -> list[int]:
-        """Return the tasks the Admin holds new work for, those of its hold that are not over: the rest of the work
-        needs their results first. A hold whose tasks are all over ends, and the log says so.
+        """Return the tasks the Admin holds new work for, those of its hold whose results are not decided yet: the
+        rest of the work builds on them as accepted. A hold whose tasks are all settled ends, and the log says so.
         """
         hold = json.loads(self.board.get("hold") or "null")
         if not hold:
             return []
-        waiting = [number for number in hold["tasks"] if not self.over(number)]
+        waiting = [number for number in hold["tasks"] if not self.settled(number)]
         if not waiting:
             self.board.set("hold", "")
             ended = ", ".join(task_ref(number) for number in hold["tasks"])
-            self.board.log("hold", "hub", "swarm", f"The hold is over: {ended} ended.")
+            self.board.log("hold", "hub", "swarm", f"The hold is over: {ended} settled.")
         return waiting
 
     def plan_waits(self) -> list[int]:

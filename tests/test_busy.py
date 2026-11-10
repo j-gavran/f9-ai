@@ -280,8 +280,8 @@ def test_a_free_gpu_counts_once_for_the_models_it_could_start(config_file, tmp_p
         "a free GPU on b, which runs one of m (1 slots), small (1 slots)",  # once, not once for each model
     ]
     assert (
-        "- small (local, 0 slot(s) running now; it may start on the free GPU of b, which another model may take "
-        "first; family g)"
+        "- small (local, 0 slot(s) running now; it may start on the free GPU of b, with 1 slot(s) each, which "
+        "another model may take first: up to 1 of its agents work at once; family g)"
     ) in hub.crew.describe(roles=False)
     hub.crew.hire("admin", "worker", "m", count=2)  # one more than its server on a holds: that one takes b
     assert hub.crew.room() == ["claude (no cap; it costs money)"]
@@ -414,8 +414,7 @@ def test_no_work_is_made_up_while_all_the_open_work_waits_for_tasks_under_way(st
     assert staffed.crew.plan_waits() == [fix] and plans(staffed) == []  # its plan is laid: the idle workers wait
     staffed.board.set("idle_since", str(time.time() - staffed.settings.idle_minutes * 60 - 1))
     staffed.crew.keep_busy()
-    [item] = [item for item in staffed.board.inbox("admin") if item["kind"] == "idle"]  # the Admin still hears
-    assert "1 waiting for other tasks to end" in item["subject"]
+    assert not [item for item in staffed.board.inbox("admin") if item["kind"] == "idle"]  # they wait, at no cost
     add_task(staffed, "Profile the loader")
     assert staffed.crew.plan_waits() == []  # some open work waits for nothing: the plan is not all laid
 
@@ -437,12 +436,15 @@ def test_the_admins_hold_plans_nothing_for_idle_agents_until_its_tasks_are_over(
     staffed.board.set("idle_since", str(time.time() - staffed.settings.idle_minutes * 60 - 1))
     staffed.crew.keep_busy()
     assert not [item for item in staffed.board.inbox("admin") if item["kind"] == "idle"]  # the Admin chose to wait
-    finish(staffed, outline, title="The outline has 15 frames")
+    report = finish(staffed, outline, title="The outline has 15 frames")
     staffed.crew.schedule()
-    assert staffed.state()["hold"] is None  # over by itself
-    assert f"The hold is over: t{outline} ended." in [event["reason"] for event in staffed.board.events()]
-    assert len(plans(staffed)) == 1  # the idle agents get tasks planned again
-    with pytest.raises(BoardError, match="over already"):
+    assert staffed.state()["hold"]["tasks"] == [outline] and plans(staffed) == []  # in review: not decided yet
+    staffed.decide(ADMIN, {"posts": [report["post"]], "verdict": "accepted", "reason": "It covers the 20 minutes."})
+    staffed.crew.schedule()
+    assert staffed.state()["hold"] is None  # over by itself, once its result is decided
+    assert f"The hold is over: t{outline} settled." in [event["reason"] for event in staffed.board.events()]
+    assert len(plans(staffed)) == 1  # the idle agents get tasks planned again, from what was accepted
+    with pytest.raises(BoardError, match="over and decided already"):
         staffed.set_hold(ADMIN, [outline], "Once more")
     later = add_task(staffed, "Write the slides")
     staffed.set_hold(ADMIN, [later], "Slides first")

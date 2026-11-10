@@ -750,8 +750,10 @@ def test_a_subforum_opens_from_the_website_its_folder_made_by_your_runner(swarm,
     data = {
         "title": "Fix the  NaN", "description": "Find why the loss is NaN; done when a test shows it fixed.",
         "workdir": str(repository(tmp_path / "proj")), "topics": ["nan"], "crew": crew, "budget_usd": 3,
-        "check": "true", "name": "nan-hunt",
+        "check": "true", "name": "nan-hunt", "read_dirs": [str(tmp_path / "sources"), " /data/docs "],
     }  # fmt: skip
+    relative = httpx.post(f"{url}/api/forums", params={"token": runner.token}, json={**data, "read_dirs": ["docs"]})
+    assert "Give a folder to read as a full path" in relative.text  # refused before any folder is made
     opened = httpx.post(f"{url}/api/forums", params={"token": runner.token}, json=data, timeout=60)
     assert opened.status_code == 200, opened.text
     forum = opened.json()["forum"]
@@ -762,6 +764,8 @@ def test_a_subforum_opens_from_the_website_its_folder_made_by_your_runner(swarm,
     assert board.get("goal") == f"Fix the NaN\n\n{data['description']}"
     assert board.get("admin_mode") == "headless" and float(board.get("budget_usd")) == 3.0
     assert board.get("check") == "true"  # the form's check command
+    assert json.loads(board.get("read_dirs")) == [str(tmp_path / "sources"), "/data/docs"]  # for its agents to read
+    assert 'name="read_dirs"' in front and 'name="finding_checks" checked' in front
     assert board.get("source") == str(tmp_path / "proj") and (daemon.forums / forum / "repo" / ".git").is_dir()
     hub = daemon.hubs[forum]
     assert [(agent["role"], agent["model"]) for agent in hub.crew.agents()] == [("worker", "m")]

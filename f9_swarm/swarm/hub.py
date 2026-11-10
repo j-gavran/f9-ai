@@ -48,6 +48,7 @@ from f9_swarm.swarm.board import (
     topics_of,
 )
 from f9_swarm.swarm.branches import (
+    accepted_tree,
     branch_of,
     integration_tree,
     merge,
@@ -75,6 +76,7 @@ TYPES_OF_RANK = {
 READERS = ("admin", "viewer", "user")  # who reads the whole board: the Admin's inbox, every message
 EVENT_OF_VERDICT = {"accepted": "accept", "rejected": "reject"}
 PHASES = ("wide", "narrow")
+FILES_MOST = 200  # entries of a folder that the Admin's files tool lists
 TASK_NAME = re.compile(r"[a-z][a-z0-9_.-]{0,39}")  # a name a planner gives a task, for the after of the next
 WAKE_TIMEOUT = 120.0  # seconds a stopping hub waits for the Admin's wake to end
 WORDS_SCORE = 0.25  # what matching the words of a search adds to a post's closeness in meaning, from 0 to 1
@@ -476,7 +478,7 @@ class Hub:
             return
         # A swarm starts without a crew: the Admin hires the agents its goal needs.
         self.board.set("crew_asked", "1")
-        # A deputy in the first wave accepts the routine conclusions as they come, not at the Admin's next wake.
+        # A deputy accepts the routine conclusions as they come, not at the Admin's next wake.
         decides = [name for name, role in self.config.roles.items() if "decide" in role.kinds]
         deputy = f", a {decides[0]}, which accepts the routine conclusions for you," if decides else ""
         leads = [name for name, role in self.config.roles.items() if "lead" in role.kinds]
@@ -488,10 +490,11 @@ class Hub:
             else ""
         )
         subject = (
-            "The swarm has no crew yet: hire it in waves. First the agents that plan, check and decide, such as "
-            f"a planner, an inspector{deputy} and a scribe, and a worker or two for the first tasks; then "
-            "workers as the tasks come, up to all the room the crew's models give. The hub tells you when tasks "
-            f"wait for agents.{areas}"
+            "The swarm has no crew yet: hire the whole crew the goal needs now, in this wake, as your manual says "
+            "under Your first wake. The agents that plan, check and decide, such as a planner, an "
+            f"inspector{deputy} and a scribe, and the workers for the work, as many as it can use side by side, "
+            "up to the room the crew's models give: an agent that waits for work costs nothing, and a task that "
+            f"waits for a hire costs a wake.{areas}"
         )
         self.board.raise_item("admin", "crew", subject, stakes=3)
 
@@ -1151,6 +1154,33 @@ class Hub:
         return {"command": command, "before": before_of(self.board, self.config), "base": base,
                 "integration": latest[0] if latest else None, "conclusions": conclusions}  # fmt: skip
 
+    def files(self, path: str) -> dict[str, Any]:
+        """Return what is at `path` of the repository the crew works on, as accepted so far: the entries of a
+        folder, folders first, or the one file. The Admin has no file tools: with this it sees whether what the
+        goal builds on is there, and what the swarm made.
+        """
+        root = accepted_tree(self.board.get("workdir"), self.directory)
+        if root is None:
+            raise BoardError("The swarm works on no folder that the hub reads.")
+        found = (root / path.strip().lstrip("/")).resolve()
+        if found != root and root not in found.parents:
+            raise BoardError(f"{path} is outside the repository the crew works on.")
+        if not found.exists():
+            raise BoardError(f"The repository has no {path}.")
+        entries = []
+        listed = (
+            [found] if found.is_file() else sorted(found.iterdir(), key=lambda entry: (entry.is_file(), entry.name))
+        )
+        for entry in listed:
+            if entry.name != ".git":
+                folder = entry.is_dir()
+                entries.append({"name": entry.name, "dir": folder, "bytes": 0 if folder else entry.stat().st_size})
+        where = "" if found == root else str(found.relative_to(root))
+        return {
+            "path": where, "file": found.is_file(), "entries": entries[:FILES_MOST],
+            "more": max(0, len(entries) - FILES_MOST),
+        }  # fmt: skip
+
     def admin(self) -> dict[str, Any]:
         """Return who plays the Admin, whether it is awake, its last wake and the briefing it would get now."""
         last = self.board.get("last_wake")
@@ -1597,13 +1627,33 @@ class Hub:
         found = json.loads(self.board.get("hold") or "null")
         if not found:
             return None
-        waiting = [number for number in found["tasks"] if not self.crew.over(number)]
+        waiting = [number for number in found["tasks"] if not self.crew.settled(number)]
         return {**found, "tasks": waiting} if waiting else None
 
+    def add_read_dirs(self, actor: Actor, paths: Any) -> list[str]:
+        """Give the agents the folders `paths` to read besides the repository, such as sources the goal names, and
+        return all they may read: an agent on Claude reads no other folder. Its owner's to give, with the command.
+        """
+        self.powers.check(actor, "reallocate")
+        if not isinstance(paths, list) or not paths:
+            raise BoardError("Give the folders to read as a list of full paths.")
+        read_dirs = [str(path) for path in json.loads(self.board.get("read_dirs") or "[]")]
+        for given in paths:
+            path = str(given).strip()
+            if not path.startswith("/"):
+                raise BoardError(f"Give a folder to read as a full path, such as /data/project/docs, not {path}.")
+            if path not in read_dirs:
+                read_dirs.append(path)
+        self.board.set("read_dirs", json.dumps(read_dirs))
+        self.board.log(
+            "read", actor.name, "swarm", f"The agents may read {', '.join(read_dirs)} besides the repository."
+        )
+        return read_dirs
+
     def set_hold(self, actor: Actor, tasks: Any, reason: str) -> list[int]:
-        """Hold new work until `tasks` are over, when the rest of the work needs their results first, such as an
-        outline that the slides follow: meanwhile the hub plans nothing for idle agents. It ends by itself once
-        they are over; no tasks ends it now. Return the tasks it holds for.
+        """Hold new work until `tasks` are over and their results decided, when the rest of the work builds on
+        them, such as an outline that the slides follow: meanwhile the hub plans nothing for idle agents. It ends
+        by itself once they are settled; no tasks ends it now. Return the tasks it holds for.
         """
         self.powers.check(actor, "reallocate")
         if not reason.strip():
@@ -1615,10 +1665,10 @@ class Hub:
             number = task_number(value)
             if number is None or self.board.get_task(number) is None:
                 raise BoardError(f"There is no task {value} to hold for: name tasks as t12.")
-            if not self.crew.over(number):
+            if not self.crew.settled(number):
                 numbers.append(number)
         if tasks and not numbers:
-            raise BoardError("Those tasks are over already: there is nothing to hold for.")
+            raise BoardError("Those tasks are over and decided already: there is nothing to hold for.")
         if numbers:
             self.board.set("hold", json.dumps({"tasks": numbers, "reason": reason.strip(), "by": actor.name}))
             held = ", ".join(task_ref(number) for number in numbers)
@@ -1798,6 +1848,10 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
             return with_names(board, [shown])[0]
         if parts == ["posts"]:
             return board.latest_posts(query.get("type"), _int(query.get("limit", 50), "limit"))
+        if parts == ["files"]:
+            if actor.rank not in READERS:
+                raise Forbidden("Only the Admin and the viewer list the files of the repository.")
+            return hub.files(str(query.get("at", "")))
         if parts == ["search"]:
             # Agents read every subforum, with everywhere; they write in their own.
             return hub.search(
@@ -2028,6 +2082,8 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
         if parts == ["phase"]:
             hub.set_phase(actor, str(data.get("phase", "")), str(data.get("reason", "")))
             return hub.state()
+        if parts == ["read-dirs"]:
+            return {"read_dirs": hub.add_read_dirs(actor, data.get("add"))}
         if parts == ["hold"]:
             hub.set_hold(actor, data.get("tasks"), str(data.get("reason", "")))
             return hub.state()

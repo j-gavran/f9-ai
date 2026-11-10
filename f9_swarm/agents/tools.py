@@ -30,13 +30,19 @@ DEFAULT_SKIP_DIRS = [
     ".ruff_cache", ".tox", ".idea", ".vscode", "build", "dist",
 ]  # fmt: skip
 
-# A speed bump against obviously destructive or outward-facing commands, not a sandbox.
+# A speed bump against obviously destructive or outward-facing commands, not a sandbox. It matches a command
+# where one stands, at the start of a line or after ; & | (, never a word of its arguments: `-halt-on-error` of
+# pdflatex and `pool.shutdown()` in a script are no power control.
 BASH_GUARD = [
     (r"\bgit\s+push\b", "git push"),
-    (r"(^|[;&|(]\s*)(sudo|su)\b", "privilege escalation"),
+    (r"(^|[;&|(\n]\s*)(sudo|su)\b", "privilege escalation"),
     (r"\brm\s+(-[a-zA-Z-]+\s+)*(/|~/?|\$HOME/?|/\*)(\s|$|;|&)", "rm of / or $HOME"),
     (r"\bmkfs\b|\bdd\s+.*\bof=/dev/", "raw disk write"),
-    (r"\b(shutdown|reboot|poweroff|halt)\b", "power control"),
+    (
+        r"(^|[;&|(\n]\s*)(shutdown|reboot|poweroff|halt)(\s+(-\S+|now|\+\d+|\d\d:\d\d))*\s*($|[;&|)\n])",
+        "power control",
+    ),
+    (r"\bsystemctl\s+(-\S+\s+)*(poweroff|reboot|halt|suspend|hibernate)\b", "power control"),
     (r":\(\)\s*\{", "fork bomb"),
     (r"\bfind\s+(/|~/?|\$HOME/?)(\s|$)", "a filesystem-wide find, search a specific directory"),
 ]

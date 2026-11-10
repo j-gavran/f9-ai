@@ -279,6 +279,10 @@ def test_the_commands_run_a_whole_swarm(config_file, tmp_path, capsys, monkeypat
         assert cli.main(["hold", "--reason", "Go on", *config]) == 0
         assert "The hold is over." in capsys.readouterr().out
         assert cli.main(["cancel", "t99", *config]) == 1  # no such task
+        capsys.readouterr()
+        assert cli.main(["read-dir", str(tmp_path), *config]) == 0
+        assert f"The agents may read, besides the repository: {tmp_path}." in capsys.readouterr().out
+        assert cli.main(["read-dir", str(tmp_path / "nothing"), *config]) == 1  # no such folder here
         assert cli.main(["phase", "narrow", "--reason", "Converging", *config]) == 0
         assert "The swarm runs narrow." in capsys.readouterr().out
         assert cli.main(["status", *config]) == 0

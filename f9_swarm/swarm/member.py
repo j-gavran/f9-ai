@@ -419,7 +419,8 @@ def claude_session(
         [str(kind) for kind in task.get("role_kinds") or []],
         [str(name) for name in task.get("skill_tools") or []],
     )
-    read_dirs = [str(path) for path in client.get("/api/state").get("read_dirs", [])]  # also from an older hub
+    # The folders its owner gave to read, those this machine has: one on the owner's machine alone is not here.
+    read_dirs = [str(path) for path in client.get("/api/state").get("read_dirs", []) if Path(str(path)).is_dir()]
     knowledge = config.swarm.knowledge_dir
     if knowledge and Path(knowledge).is_dir() and knowledge not in read_dirs:
         read_dirs.append(knowledge)  # every agent reads the knowledge base; the daemon alone writes it

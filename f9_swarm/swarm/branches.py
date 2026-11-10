@@ -53,6 +53,16 @@ def integration_tree(directory: Path) -> Path:
     return directory / "worktrees" / "integration"
 
 
+def accepted_tree(workdir: str, directory: Path) -> Path | None:
+    """Return where the accepted work of the swarm in `directory` is to read: the worktree of its integration
+    branch, or without one the folder it works on, `workdir`; None when that is not a folder here.
+    """
+    tree = integration_tree(directory)
+    if tree.is_dir():
+        return tree.resolve()
+    return Path(workdir).resolve() if workdir and Path(workdir).is_dir() else None
+
+
 def base_of(workdir: Path, directory: Path) -> str:
     """Return what new work starts from: the integration branch, or without one, the commit of the checkout."""
     branch = integration_branch(directory)

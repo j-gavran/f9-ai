@@ -62,7 +62,8 @@ sees what the swarm is doing.
 | **deputy** | accepts routine, reviewed results for the Admin and passes the rest up; looks into agents that loop or fall low in score; calls rounds of votes |
 | **scribe** | summarizes long threads, briefs the Admin before it wakes, and drafts the final report |
 
-The Admin hires in waves: first the agents that plan, check and decide, then workers as tasks come in.
+The Admin hires the whole crew at its first wake: the agents that plan, check and decide, and the workers the
+work can use side by side. An agent that waits for work costs nothing.
 
 ## The life of a task
 

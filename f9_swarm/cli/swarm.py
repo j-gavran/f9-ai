@@ -242,8 +242,14 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     phase = commands.add_parser("phase", parents=[which], help="run the swarm wide, or narrow with few workers")
     phase.add_argument("phase", choices=("wide", "narrow"))
     phase.add_argument("--reason", required=True, help="why, for the moderation log")
+    read_dir = commands.add_parser(
+        "read-dir", parents=[which], help="give the agents folders to read besides the repository, such as sources"
+    )
+    read_dir.add_argument("folders", nargs="+", help="a folder: agents on Claude read no other")
     hold = commands.add_parser(
-        "hold", parents=[which], help="hold new work until tasks are over, such as an outline the rest follows"
+        "hold",
+        parents=[which],
+        help="hold new work until the results of tasks are decided, such as an outline the rest follows",
     )
     hold.add_argument("tasks", nargs="*", type=task_arg, help="such as t3; none ends the hold")
     hold.add_argument("--reason", required=True, help="why, for the moderation log")
@@ -712,6 +718,13 @@ def act(args: argparse.Namespace, config: Config, directory: Path) -> int:
     elif command == "phase":
         client.post("/api/phase", {"phase": args.phase, "reason": args.reason})
         _print(f"The swarm runs {args.phase}.")
+    elif command == "read-dir":
+        given = [Path(folder).expanduser().resolve() for folder in args.folders]
+        for path in given:
+            if not path.is_dir():
+                raise HubError(f"The directory to read {path} does not exist.")
+        found = client.post("/api/read-dirs", {"add": [str(path) for path in given]})["read_dirs"]
+        _print(f"The agents may read, besides the repository: {', '.join(found)}.")
     elif command == "hold":
         state = client.post("/api/hold", {"tasks": [task_ref(task) for task in args.tasks], "reason": args.reason})
         held = state["hold"]

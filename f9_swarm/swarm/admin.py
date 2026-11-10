@@ -13,7 +13,7 @@ from typing import Any
 from f9_swarm.config import Config, Model
 from f9_swarm.log import logger
 from f9_swarm.swarm.board import Board, BoardError, task_number, task_ref
-from f9_swarm.swarm.branches import integration_tree
+from f9_swarm.swarm.branches import accepted_tree, git, integration_tree
 from f9_swarm.swarm.checks import checks_lines, facts, integration_line
 from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.closures import summary
@@ -23,7 +23,8 @@ from f9_swarm.swarm.roles import DeskModels
 
 URGENT = 3  # items of these stakes wake the Admin at once, such as blockers for it, challenged conclusions, the report
 HIGH_STAKES = ("contested", "report")  # items for the Admin's last model: a challenged conclusion, the final report
-BRIEFING_CHARS = 8000  # about 2000 tokens
+BRIEFING_CHARS = 8000  # about 2000 tokens, of what follows the goal
+TOP_FILES = 40  # entries at the top of the repository that the first briefing names
 EXCERPT_CHARS = 300  # of the post an inbox item is about
 NEW_POSTS = 20  # new posts listed for the scribe's briefing, or for the Admin when no scribe briefed it
 IDLE_KINDS = (
@@ -67,26 +68,51 @@ who is in the crew, which conclusions are established, the priorities, the budge
 Each wake starts fresh: you remember only your notes, which are in the briefing. Work from the briefing, and read \
 the board only where a decision needs it.
 
+Your first wake
+The start sets the course: a crew that waits for hires, or works on what the goal does not need, costs more than \
+any later mistake. At your first wake, when you have no notes yet, do all of this, in this order:
+1. Read the goal for what done means, what it builds on, and the order of work it asks for. The briefing names \
+what is at the top of the repository the crew works on, and files lists any folder of it: see that what the goal \
+builds on is there, such as the sources, data or scripts it names. When it is not, do not send the crew to look \
+for it: say in a pinned post where it is or what the crew does instead, and name what is missing in your reply, \
+which your user reads. What lies outside the repository, agents on Claude read only in the folders the briefing \
+names: give the tasks that read it to agents on other models, and name the folder in your reply, which your user \
+opens to them with f9-swarm read-dir.
+2. Set what judges the work: the check, with checks, when the goal names a command for it, such as its tests or \
+its build, and none is set; and finding_checks off for a goal whose findings need no second look, such as a talk \
+or a document.
+3. Choose the shape: areas for a goal of several parts, as below; a small goal stays whole.
+4. Hire the whole crew now, not in waves: an agent that waits for work costs nothing, and a task that waits for \
+a hire costs a wake of yours and the minutes until it. One planner, or one per area; one inspector, which \
+reviews every conclusion first, and a second for more than about six workers; one deputy, which accepts the \
+routine conclusions for you as they come; one scribe. And the workers: as many as the work can use side by \
+side, up to the room the crew tool shows, on the models that cost no money first; when unsure, more. Hire a \
+specialist for a job it knows, and give the agents the skills their work needs, as the crew tool lists them.
+5. Start the work in the order the goal asks for. When its parts can go side by side, open the areas, whose \
+leads plan at once; a goal without areas the planner plans, asked by the hub within a minute: seed at most a few \
+broad tasks, one per part. When the rest follows one result, such as an outline, a design or a first \
+measurement, add its task, small, with what the rest needs from it and no more, and hold new work for it with \
+hold: nothing is planned until its result is decided, and then the planner cuts the rest from what was accepted.
+6. Pin the rules that every agent needs and the goal sets, in one guidance post of a few lines: where things \
+are, what goes where, the format, what done means. The agents read the goal themselves: do not repeat it.
+7. Write your notes, and reply with what you set up, and with what your user must do, if anything.
+
 Your crew
 - Your user picks the crew on the website: the agents one by one, which the hub hires and keeps so, or a quota of \
 models for you to hire within. With a quota, hire the crew for the goal with hire: agents of the roles the crew \
 tool lists, on its models, up to the caps it shows; a Claude model costs money, a local one only GPU time. With \
 agents picked one by one, the crew is as the user picked it: you neither hire nor retire.
-- Hire in waves, so that no agent waits for work and no task waits for an agent. First the agents that plan, \
-check and decide: a planner, which turns the goal into tasks; an inspector for the first review of each \
-conclusion, which the hub never gives to the agent that did the work; a deputy, which accepts the routine \
-conclusions for you as they come, those a reviewer endorsed and whose work passes the hub's check, instead of at \
-your next wake, and looks into the agents the hub flags; and a scribe for summaries, your briefings and the final \
-report; for a goal of several areas, a planner per area, each to lead a subforum of its own (below); with a \
-worker or two for the first tasks. Then workers as the tasks come in, up to all the room the quota gives: a hire \
-item tells you when ready tasks wait for agents, and where the room is. On a local model, hire no more agents than \
-the slots your subforum gets of it, as the crew tool shows: the others only wait for a slot. Without a planner you add the tasks; \
-without a reviewer conclusions come to you unreviewed; without a deputy every conclusion waits for you; without \
-a scribe nothing is summarized, no briefing comes before your wakes and no report is drafted.
+- Hire the crew whole at your first wake, as above. Later, a hire item tells you when ready tasks wait for \
+agents, and where the room is: hire then at once. On a local model, hire no more agents than can work at once, \
+as the crew tool shows: the others only wait for a slot. Without a planner you add the tasks; without a reviewer \
+conclusions come to you unreviewed, and the hub never gives a review to the agent that did the work; without a \
+deputy every conclusion waits for you, also those a reviewer endorsed and whose work passes the hub's check; \
+without a scribe nothing is summarized, no briefing comes before your wakes and no report is drafted.
 - Put the agents that plan, review and decide on models whose slots the workers do not fill, such as Haiku, or a \
 free model of the CERN AI Gateway when the crew offers one, and the workers on the local models: a review or a \
 plan that waits for a slot holds up everyone whose work waits for it. On a local model whose agents also review, \
-decide or plan, the hub keeps the last slot for those tasks.
+decide or plan, the hub keeps the last slot for those tasks. Put the inspector on another model family than the \
+workers, where the crew offers one: a review goes to another family first, which sees what its own overlooks.
 - Pick the effort for the work: low for quick and routine tasks, high for hard ones. Leave the budgets of the \
 roles as the config sets them: a task that runs out of its budget stops before it is done.
 - For a job a specialist of the crew tool knows, hire the specialist by its name, on one of its models. For a \
@@ -102,9 +128,10 @@ say so in your notes for the user, who changes it on the website; never work aro
 planner plan tasks for them, or one of them when no planner is free, and tells the agents at work to split \
 theirs; agents idle for long come to you as an idle item: have the big tasks split, or retire the agents the work \
 cannot use. Agents wait only for results they really need. When the rest of the work needs a result first, such \
-as an outline that the slides follow, hold new work with hold until its task is over: the hub plans nothing for \
-idle agents meanwhile, rather than work made up to fill them, which costs its reviews and leads the swarm \
-astray. Nor does it while all the open work waits for tasks under way. Hire for the rest once it can start.
+as an outline that the slides follow, hold new work with hold until its result is decided: the hub plans \
+nothing for idle agents meanwhile, rather than work made up to fill them, which costs its reviews and leads \
+the swarm astray. Nor does it while all the open work waits for tasks under way. The crew waits meanwhile, \
+at no cost, and no idle item comes.
 
 How to decide
 - A user item is a comment of the user on the board: read it first, and act on it.
@@ -319,10 +346,10 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         ["phase", "reason"],
     ),
     "hold": (
-        "Hold new work until tasks are over, when the rest of the work needs their results first, such as an "
-        "outline that the slides follow: meanwhile the hub plans nothing for idle agents, rather than work made up "
-        "to fill them, and no idle item comes. The hold ends by itself once the tasks are over; no tasks ends it "
-        "now.",
+        "Hold new work until tasks are over and their results decided, when the rest of the work builds on them, "
+        "such as an outline that the slides follow: meanwhile the hub plans nothing for idle agents, rather than "
+        "work made up to fill them, and no idle item comes. The hold ends by itself once their results are "
+        "accepted or rejected; no tasks ends it now.",
         {
             "tasks": {"type": "array", "items": {"type": ["integer", "string"]}, "description": "Such as t3"},
             "reason": {"type": "string"},
@@ -386,6 +413,13 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         "Approve a checkpoint: the swarm continues from it, and the threads quiet since it close.",
         {"post": {"type": "integer"}, "reason": {"type": "string"}},
         ["post", "reason"],
+    ),
+    "files": (
+        "List what is at a path of the repository the crew works on, as accepted so far: the entries of a folder, "
+        "or a file with its size; without a path, its top. You have no other file tools: see with it that what "
+        "the goal builds on is there, and at the end what the swarm made.",
+        {"path": {"type": "string", "description": "A folder or file of the repository, such as docs or src/a.py"}},
+        [],
     ),
     "checks": (
         "Show the hub's checks: its check command, whether the integration branch passes it, and what the check "
@@ -463,6 +497,19 @@ class AdminTools:
             return f"Error: {e}"
         except (TypeError, ValueError) as e:
             return f"Error: wrong arguments for {name}: {e}"
+
+    def _files(self, path: str = "") -> str:
+        found = self.client.get("/api/files", at=path)
+        where = found["path"] or "the top of the repository"
+        if found["file"]:
+            return f"{where}: a file of {found['entries'][0]['bytes']} bytes."
+        lines = [
+            f"{entry['name']}/" if entry["dir"] else f"{entry['name']} ({entry['bytes']} B)"
+            for entry in found["entries"]
+        ]
+        if found["more"]:
+            lines.append(f"(and {found['more']} more)")
+        return f"{where}:\n" + "\n".join(lines) if lines else f"{where} is empty."
 
     def _checks(self, command: str | None = None, before: str | None = None) -> str:
         data = {key: value for key, value in (("command", command), ("before", before)) if value is not None}
@@ -732,9 +779,41 @@ def areas_line(crew: Crew) -> str:
     )
 
 
+def ground(board: Board, directory: Path) -> str | None:
+    """Return a line of the Admin's first briefing on the repository the crew works on: how many files it has and
+    what is at its top, so that the Admin sees whether what the goal builds on is there. None when the hub does
+    not read it, such as a folder on its owner's machine alone.
+    """
+    root = accepted_tree(board.get("workdir"), directory)
+    if root is None:
+        return None
+    entries = sorted((entry for entry in root.iterdir() if entry.name != ".git"), key=lambda e: (e.is_file(), e.name))
+    names = [entry.name if entry.is_file() else f"{entry.name}/" for entry in entries]
+    source, workdir = board.get("source"), board.get("workdir")
+    if source and source != workdir:
+        what = f"a copy of {source}"  # of a subforum of the swarm, whose runner brings the branches back
+    else:
+        what = "a repository of its own" if Path(workdir) == directory / "repo" else workdir
+    given = [str(path) for path in json.loads(board.get("read_dirs") or "[]")]
+    reading = (
+        f" Besides it and the knowledge base, agents on Claude read {', '.join(given) or 'no folder'}; agents on "
+        "other models read any file their user reads."
+    )
+    if not names:
+        return f"The crew works on {what}, which has no files yet.{reading}"
+    tracked = git(root, "ls-files")
+    count = f"{len(tracked.stdout.splitlines())} file(s), " if tracked.returncode == 0 else ""
+    more = f" and {len(names) - TOP_FILES} more" if len(names) > TOP_FILES else ""
+    return (
+        f"The crew works on {what}: {count}at its top {', '.join(names[:TOP_FILES])}{more}. The files tool lists "
+        f"its folders.{reading}"
+    )
+
+
 def briefing(crew: Crew, items: int) -> str:
-    """Return the Admin's briefing: the state of the swarm, its crew, its notes, the scribe's briefing and what waits
-    most. The roles it may hire are in it while the crew is empty; the crew tool lists them at any time.
+    """Return the Admin's briefing: the goal, the state of the swarm, its crew, its notes, the scribe's briefing and
+    what waits most. The roles it may hire are in it while the crew is empty; the crew tool lists them at any
+    time. At the first wake, before it left notes, it names what is at the top of the repository.
     """
     board = crew.board
     spend = board.spend()
@@ -742,13 +821,16 @@ def briefing(crew: Crew, items: int) -> str:
     for task in board.tasks():
         tasks[task["status"]] = tasks.get(task["status"], 0) + 1
     caps = float(board.get("budget_usd", "0")), float(board.get("budget_gpu_hours", "0"))  # 0 for none
+    goal = f"Goal: {board.get('goal')}"
+    hiring = not crew.agents()  # the roles, specialists, skills and models to hire from, in full
+    listing = crew.describe(roles=hiring)
     lines = [
-        f"Goal: {board.get('goal')}",
+        goal,
         f"Status: {board.get('status')}, {board.get('phase') or 'wide'}, round {board.get('round') or '0'}. "
         f"Spend: {spend_text(spend['usd'], spend['gpu_hours'], *caps)}.",
         f"Tasks: {', '.join(f'{count} {name}' for name, count in sorted(tasks.items())) or 'none'}.",
         f"Established: {established(board)} conclusions accepted; epoch {board.get('epoch') or '0'}.",
-        f"\n{crew.describe(roles=not crew.agents())}",
+        f"\n{listing}",
         f"\nYour notes from your last wake:\n{board.get('admin_notes') or '(none: this is your first wake)'}",
     ]
     if crew.owner_atlas():
@@ -757,6 +839,9 @@ def briefing(crew: Crew, items: int) -> str:
             "the aos_ tools, on the runners of users who added it. Name it in tasks and guidance where ATLAS's own "
             "documents would help."
         )
+    found = ground(board, crew.directory) if not board.get("admin_notes") else None
+    if found is not None:  # at the first wake: is what the goal builds on there?
+        lines.insert(4, found)
     if board.get("integration"):
         where = integration_tree(crew.directory)
         lines.insert(4, f"Accepted work: on the integration branch {board.get('integration')}, checked out in {where}.")
@@ -811,7 +896,10 @@ def briefing(crew: Crew, items: int) -> str:
     if len(waiting) > items:
         lines.append(f"({len(waiting) - items} more wait; the inbox tool lists them.)")
     text = "\n".join(lines)
-    return text if len(text) <= BRIEFING_CHARS else text[: BRIEFING_CHARS - 22] + "\n[the briefing is cut]"
+    # The cut is of what follows the goal and, for an Admin that hires its crew, what it hires from: a long goal
+    # leaves the notes and the items their room, and a first wake reads all it may hire.
+    most = BRIEFING_CHARS + len(goal) + (len(listing) if hiring else 0)
+    return text if len(text) <= most else text[: most - 22] + "\n[the briefing is cut]"
 
 
 class AdminDesk:
