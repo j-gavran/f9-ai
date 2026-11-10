@@ -391,7 +391,7 @@ until you pick one on its website:
 
 ```yaml
 admin:
-  models: [claude-opus-5.5, claude-fable-5.1]       # the Admin; its last model takes the high-stakes wakes
+  models: [claude-opus-5.5, claude-fable-5.2]       # the Admin; its last model takes the high-stakes wakes
   effort: null                # each model's own
 models:                       # what the Admin may hire agents on
   - local                     # every local chat model of config.yaml
@@ -403,7 +403,7 @@ models:                       # what the Admin may hire agents on
 |---|---|---|
 | `admin.models` | none | the Admin's models, cheapest first: of Claude, of CERN or local |
 | `admin.effort` | `null` | their reasoning effort; `null` takes each model's own |
-| `admin.efforts` | `{}` | the effort of one model each, such as `{claude-fable-5.1: xhigh}`, in the place of `admin.effort` |
+| `admin.efforts` | `{}` | the effort of one model each, such as `{claude-fable-5.2: xhigh}`, in the place of `admin.effort` |
 | `models` | `[]` | `local`, `all`, the name of a model, or an entry of the keys below |
 | `model` | required | a model of `models` in config.yaml, not an embedding one |
 | `effort` | `null` | the effort of every agent on it; `null` lets the Admin pick one, else the model's own |

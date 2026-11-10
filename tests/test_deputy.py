@@ -152,6 +152,13 @@ def test_the_claude_models_review_each_other():
         for name in ("claude-haiku-5.5", "claude-sonnet-5.5", "claude-opus-5.5", "claude-fable-5.1")
     ]
     assert len(set(families)) == 4  # so a reviewer on Sonnet takes the work of Haiku
+    fable = config.models["claude-fable-5.2"]
+    assert (fable.id, fable.family, fable.input_usd, fable.output_usd) == (
+        "claude-fable-5-2",
+        "claude-fable",
+        8.0,
+        40.0,
+    )
 
 
 def test_a_decision_of_the_admin_cancels_the_deputys_task(team, monkeypatch):

@@ -247,9 +247,17 @@ models:
     input_usd: 4.0
     output_usd: 20.0
     cache_read_usd: 0.20
+  claude-fable-5.2:
+    backend: claude
+    family: claude-fable     # a model of its own, with the Fable before it
+    id: claude-fable-5-2
+    effort: high             # its best start: what it gains above it is uneven
+    input_usd: 8.0           # the strongest, and cheaper than the Fable before it
+    output_usd: 40.0
+    cache_read_usd: 0.20
   claude-fable-5.1:
     backend: claude
-    family: claude-fable     # a model of its own
+    family: claude-fable
     id: claude-fable-5-1
     effort: high
     input_usd: 10.0
