@@ -5,6 +5,7 @@ description = "A swarm of locally served LLM agents working toward one goal, on 
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
+    "docling-slim[format-office,format-opendocument,format-pdf,format-web]>=2.150",
     "eduvpn-common>=5",
     "httpx>=0.27",
     "openai>=1.50",
@@ -92,5 +93,5 @@ warn_unreachable = true
 warn_unused_ignores = true
 
 [[tool.mypy.overrides]]
-module = "sqlite_vec"  # it ships no type hints
+module = ["sqlite_vec", "pypdfium2"]  # they ship no type hints
 ignore_missing_imports = true

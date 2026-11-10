@@ -22,9 +22,10 @@ knowledge_base/
     meta.json               title, authors, abstract, year, source, address, the user who added it, its topics
     source/                 an arXiv paper's TeX: .tex, .bib, .bbl, .sty and .cls, and its figures
     paper.pdf | page.html   a PDF, or a web page, as fetched
+    document.<suffix>       or another file Docling reads, such as document.docx or document.png
     figures/                its images: those a PDF holds, PNG previews of a source's PDF figures, a page's images
     pages/                  the pages of its PDF as PNG, for the plots a PDF draws rather than holds as images
-    text.md                 its readable text, which the search reads
+    text.md                 its readable text, which the search reads: without a TeX source, Docling's Markdown
     summary.md              its summary and conclusions, and who wrote them
   .trash/<id>-<time>/       removed documents, which a person can move back
 ```
@@ -47,14 +48,17 @@ for what its agents or its Admin add, with the agent named beside, such as *jang
   or its PDF when it has none, or one larger than 50 MB. arXiv is asked once every 3 seconds at most, as its terms
   ask.
 - **A DOI**: its record, and the page or PDF it leads to when that is public. An arXiv DOI brings the paper.
-- **A web page**, such as a thread of root-forum.cern.ch: its readable text, without scripts, menus and forms,
-  and the text of its `<main>` alone when it has one. What a forum shows without JavaScript stays, such as the posts
-  of a Discourse thread. Adding it again fetches it again, for a thread that grew.
+- **A web page**, such as a thread of root-forum.cern.ch: its readable text, in Markdown, without scripts, menus and
+  forms, and the text of its `<main>` alone when it has one. What a forum shows without JavaScript stays, such as
+  the posts of a Discourse thread. Adding it again fetches it again, for a thread that grew.
 - **A journal's page**, such as an article of Springer: its record, from the tags that Google Scholar reads (title,
   authors, year, DOI, journal and abstract), and the whole text of its PDF when that is open. It is the same
   document as its DOI's, however it was added.
-- **A PDF** by its address: its text, with `pdftotext`.
-- **A file** of yours, from the command line: a PDF, a web page, TeX or text.
+- **A PDF** by its address: its text, with `pdftotext`, then its tables and formulas too, with
+  [Docling](#markdown-with-docling).
+- **Another file Docling reads**, by its address: a Word, PowerPoint or Excel file, an OpenDocument, CSV or
+  AsciiDoc file, or an image, such as the slides of a talk on Indico.
+- **A file** of yours, from the command line: any of those, TeX, or text.
 - **A list**, with `f9-swarm knowledge import FILE`: every paper of a BibTeX file, by its `eprint` or else its
   DOI, or of a file of sources, one per line. Those there already are skipped, so an import that stopped goes on
   where it was; the arXiv records come 100 at a time ahead of the papers, so each paper costs arXiv one request.
@@ -68,6 +72,44 @@ An arXiv paper and its journal's page or DOI are one document: the arXiv one, wh
 of the journal's, with its summary, and a journal's added after it gives back the arXiv paper.
 
 Only public addresses are fetched: never the daemon's own machine or the pcs of the group.
+
+## Markdown with Docling
+
+Every document without a TeX source or a text of its own has its text in Markdown, written by
+[Docling](https://docling-project.github.io/docling/): its headings, lists, tables and code, after its title,
+authors and abstract, and `meta.json` says `"text_by": "docling"`. An arXiv paper with its TeX keeps the TeX as its
+text, and a text or Markdown file of yours stays as it is.
+
+- **Web pages and documents**: the daemon writes them at once, as they are added, without a model: a web page as a
+  reader without JavaScript sees it, its `<main>` alone when that holds its text; a Word, PowerPoint or Excel file;
+  an OpenDocument, CSV or AsciiDoc file. A web page in which Docling finds no text, such as one that shows its text
+  with JavaScript alone, keeps its own; a document Docling cannot read is not added.
+- **PDFs and images**: a small vision model on the 8 GB GPUs of the group, Granite-Docling-258M
+  (`granite-docling-258m`), reads them page by page, in the background, and writes each page with its tables in
+  Markdown and its formulas in LaTeX, and a scan or a photographed whiteboard too. Until then a PDF's text is
+  `pdftotext`'s, which reads the words alone: a table becomes a column of numbers, a formula a line of symbols out of
+  order, and a scan nothing; an image has none. Docling's then replaces it, and the document's passages are indexed
+  and embedded anew.
+
+For the PDFs and images:
+
+- **Who reads them.** The daemon keeps a queue of those that wait, the longest waiting first, and hands them one at a
+  time to a runner that reaches the GPU pcs and has Docling, whoever's it is, as it does the embeddings: a runner
+  started before Docling came is not asked. The runner reads the PDF in the knowledge base's folder, shares its pages
+  among the pcs that serve the model, one pc for every four pages at most, and renders each page as an image for
+  the server of its pc, four at once; the pcs read their parts at once. It starts the model's server on a pc with
+  room, as for any model, next to another small model if both fit; the server stops once idle.
+- **While it cannot.** While no such runner runs, or no pc has room for the model, the file waits, and the daemon
+  tries again five minutes later.
+- **When it fails.** A PDF of more than 200 pages (`max_pages`), one with a page the model could not read, or a file
+  in which it found no text is tried again after the others, three times in all; then a PDF keeps pdftotext's text
+  for good, and `meta.json` says `"text_by": "pdftotext"`. Adding it again reads it again.
+- **The documents from before**: when the daemon starts, it writes the web pages in Markdown, and queues the PDFs.
+- **The record.** `log.jsonl` has a line for each file that the model read (`read`) or gave up on (`unread`), and so
+  does the daemon's log.
+
+The [`docling` section](../start/config.md#docling) of the config switches it on, and names the model and Docling's
+preset of it, which says what the model is asked of a page and how it writes.
 
 ## Finding
 

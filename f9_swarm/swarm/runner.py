@@ -18,6 +18,7 @@ brings the branches of your subforums into the checkouts they were copied from.
 import base64
 import contextlib
 import getpass
+import importlib.util
 import json
 import logging
 import os
@@ -39,6 +40,7 @@ from f9_swarm.agents.claude import ClaudeModel
 from f9_swarm.agents.sandbox import HIDE_VARIABLE, SANDBOX_VARIABLE
 from f9_swarm.cern import vpn
 from f9_swarm.cern.gateway import CernModel, ready
+from f9_swarm.compute.docling import markdown
 from f9_swarm.compute.embed import embed
 from f9_swarm.compute.hosts import HostUnavailable, probe_all
 from f9_swarm.config import Config, config_path, load_config
@@ -47,7 +49,7 @@ from f9_swarm.swarm import forums
 from f9_swarm.swarm.client import API_VARIABLE, HubError
 from f9_swarm.swarm.executor import LocalExecutor
 from f9_swarm.swarm.link import AS_HEADER, FORUM_HEADER, DaemonLink, prepare_shared, user_token
-from f9_swarm.swarm.pool import ATLAS, LOCAL, state_to_json
+from f9_swarm.swarm.pool import ATLAS, DOCLING, LOCAL, state_to_json
 
 OUTPUT_CHARS = 200_000  # of a check's output, sent back
 READY_SECONDS = 120.0  # how often the runner says again what is ready
@@ -76,8 +78,8 @@ def claude_login(command: str) -> str | None:
 
 
 def readiness(config: Config) -> dict[str, str | None]:
-    """Return why each Claude and CERN model, the GPU pcs (LOCAL) and ATLAS Search (ATLAS) cannot be used from here
-    now; None when they can. The daemon counts what you pledge of those that are ready.
+    """Return why each Claude and CERN model, the GPU pcs (LOCAL), ATLAS Search (ATLAS) and Docling (DOCLING) cannot
+    be used from here now; None when they can. The daemon counts what you pledge of those that are ready.
     """
     found: dict[str, str | None] = {}
     answer: list[str | None] = []  # whether the gateway answers, asked once for every CERN model
@@ -95,6 +97,7 @@ def readiness(config: Config) -> dict[str, str | None]:
     found[LOCAL] = None if kerberos else "no Kerberos ticket to reach the GPU pcs: run kinit"
     has = config.atlas.token(config.cern.private()) is not None
     found[ATLAS] = None if has else "no token of ATLAS Search: `f9-swarm login` adds it"
+    found[DOCLING] = None if importlib.util.find_spec("docling") else "Docling is not installed: `uv sync` adds it"
     return found
 
 
@@ -296,6 +299,8 @@ class Runner:
             threading.Thread(target=self.folder, args=(job,), daemon=True, name=f"folder-{job['id']}").start()
         elif kind == "embed":
             threading.Thread(target=self.embed, args=(job,), daemon=True, name=f"embed-{job['id']}").start()
+        elif kind == "convert":
+            threading.Thread(target=self.convert, args=(job,), daemon=True, name=f"convert-{job['id']}").start()
         elif kind == "stop_server":
             threading.Thread(target=self.stop_server, args=(job,), daemon=True, name="stop-server").start()
 
@@ -366,6 +371,22 @@ class Runner:
             vectors = embed(self.config, [str(text) for text in job["texts"]], bool(job.get("query")))
             result: list[Any] = ["done", 0, json.dumps([base64.b64encode(vector).decode() for vector in vectors])]
         except (HostUnavailable, RuntimeError, OSError, ValueError, KeyError, httpx.HTTPError) as e:
+            result = ["fail", None, f"{type(e).__name__}: {e}"]
+        try:
+            self.link.call("POST", "/runner/result", self.runner, {"id": job["id"], "result": result})
+        except HubError:
+            with self._lock:
+                self.results[str(job["id"])] = result  # the next poll brings it
+
+    def convert(self, job: dict[str, Any]) -> None:
+        """Read a PDF or an image of the knowledge base with Docling, through the vision model of the GPU pcs, and
+        send its Markdown back at once; or why not: to wait while no pc serves the model, or that it failed.
+        """
+        try:
+            result: list[Any] = ["done", 0, markdown(self.config, Path(str(job["path"])))]
+        except HostUnavailable as e:
+            result = ["wait", None, str(e)]
+        except Exception as e:  # noqa: BLE001  Docling fails in many ways, and the daemon hears of each
             result = ["fail", None, f"{type(e).__name__}: {e}"]
         try:
             self.link.call("POST", "/runner/result", self.runner, {"id": job["id"], "result": result})

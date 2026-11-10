@@ -23,7 +23,7 @@ REMOTE_SCRIPT = Path(remote.__file__).read_bytes()  # sent to the hosts over ssh
 SSH_TIMEOUT = 30.0  # seconds for one ssh command
 PROBE_EVERY = 15.0  # seconds between checks that a starting server is still alive
 YIELD_IDLE = 120.0  # seconds idle before a server stops on another model's only pc, when its own model has others
-KINDS = ("chat", "embedding")
+KINDS = ("chat", "embedding", "document")
 
 # Ranks of a host for one model, best first.
 IDLE = 0  # the server runs and nobody uses it
@@ -112,7 +112,7 @@ class LocalModel:
     port: int  # of its server on each host, bound to 127.0.0.1
     hosts: list[str]  # the hosts that may serve it, best first
     args: list[str]  # the server command line after the binary, with {model}, {port} and {name} filled in
-    kind: str = "chat"  # chat or embedding
+    kind: str = "chat"  # chat; embedding; or document, a model that reads the pages of PDFs for Docling
     vram_mib: int = 0  # GPU memory the server takes, 0 when it needs the GPU to itself
     # Sent to the chat template with every request, with {effort} filled in, such as the switch for thinking.
     template_kwargs: dict[str, Any] = field(default_factory=dict)

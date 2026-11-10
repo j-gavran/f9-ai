@@ -730,3 +730,145 @@ def test_the_documents_close_in_meaning_are_found_again_once_when_their_rule_cha
     kb._db.execute("UPDATE meta SET value = '3:0.6' WHERE key = 'neighbours'")  # by the rule of before
     assert kb.renear() == 2 and kb.renear() == 0  # once, then no more
     assert [(row[0], row[1]) for row in kb._db.execute("SELECT a, b FROM similar")] == [tuple(sorted((paper, other)))]
+
+
+def test_docling_writes_the_text_of_a_document_without_a_tex_source_or_a_text_of_its_own():
+    original = knowledge_module.original_of
+    assert original(["paper.pdf", "page.html"]) == "paper.pdf"  # the PDF a journal's page leads to
+    assert original(["page.html", "figures/web-01.png"]) == "page.html"
+    assert original(["document.docx"]) == "document.docx" and original(["document.png"]) == "document.png"
+    assert original(["paper.pdf", "source/main.tex"]) == original(["page.html", "text.md"]) == ""
+    assert original(["figures/web-01.png"]) == ""
+
+
+def test_docling_reads_the_pdfs_without_a_tex_source_after_pdftotext_and_tries_a_failed_one_again(
+    kb, tmp_path, web, monkeypatch
+):
+    before = kb.add("2402.00003", "researcher-1")["id"]  # a PDF alone, from before Docling read the PDFs
+    assert kb.unread() is None and kb.queue_unread() == 0  # it does not here
+    kb.close()
+    base = Knowledge(kb.folder, tmp_path / "knowledge.db", web, uses_docling=True)
+    assert base.queue_unread() == 1 and base.queue_unread() == 0  # once
+    base.add("2301.00002", "researcher-1")  # with its TeX: nothing to read
+    doc, queued = base.unread()
+    assert doc == before and "The PDF text" in (base.documents_dir / doc / "text.md").read_text()  # pdftotext's
+    # Added again meanwhile: Docling's text of the PDF from before is not kept, and the new one waits.
+    base.add("2402.00003", "researcher-1")
+    table = "## Results\n\n| bin | events |\n|---|---|\n| 1 | 42 |\n\n$$E_T^{miss} > 200$$ for the muon fit"
+    assert not base.keep_reading(doc, queued, table)
+    doc, queued = base.unread()
+    assert doc == before and base.keep_reading(doc, queued, table) and base.unread() is None
+    text = (base.documents_dir / doc / "text.md").read_text()
+    assert text.startswith("# Jets\n\n") and "Only a PDF." in text and "| 1 | 42 |" in text  # its head, then the table
+    assert "The PDF text" not in text
+    assert json.loads((base.documents_dir / doc / "meta.json").read_text())["text_by"] == "docling"
+    assert base.search("muon fit")[0]["id"] == doc  # indexed anew
+    assert base.sync() == 0 and base.queue_unread() == 0  # read for good
+    assert json.loads((base.folder / "log.jsonl").read_text().splitlines()[-1])["action"] == "read"
+    # A PDF a person adds that Docling cannot read: it tries again after the others, then keeps pdftotext's text.
+    pdf = base64.b64encode(b"%PDF-1.4 the slides").decode()
+    slides = base.add("", "jang", content=pdf, filename="slides.pdf")["id"]
+    for tries in range(1, knowledge_module.READ_TRIES + 1):
+        doc, queued = base.unread()
+        gave_up = base.missed_reading(doc, queued, "Docling could not read 2 of the 9 pages of paper.pdf")
+        assert doc == slides and gave_up == (tries == knowledge_module.READ_TRIES)
+    assert base.unread() is None and base.queue_unread() == 0 and base.sync() == 0  # for good, and not indexed again
+    meta = json.loads((base.documents_dir / slides / "meta.json").read_text())
+    assert meta["text_by"] == "pdftotext" and "The PDF text" in (base.documents_dir / slides / "text.md").read_text()
+    assert "2 of the 9 pages" in json.loads((base.folder / "log.jsonl").read_text().splitlines()[-1])["reason"]
+    # A new PDF is read again; one gone, or come with its TeX, is not.
+    base.add("2402.00003", "researcher-1")
+    assert base.unread()[0] == before
+    web.pages[SOURCE.format(id="2402.00003")] = gzip.compress(
+        b"\\documentclass{article}\\begin{document}J.\\end{document}"
+    )
+    base.add("2402.00003", "researcher-1")
+    assert base.unread() is None
+    base.add("", "jang", content=base64.b64encode(b"%PDF-1.4 a poster").decode(), filename="poster.pdf")
+    poster, _ = base.unread()
+    base.remove(poster, "Not a paper.", "jang")
+    assert base.unread() is None
+    base.close()
+
+
+DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+
+def docx_bytes():
+    """Return a DOCX of a heading, a paragraph and a table."""
+    import docx
+
+    document = docx.Document()
+    document.add_heading("The muon fit", 1)
+    table = document.add_table(rows=2, cols=2)
+    for row, cells in enumerate((("bin", "events"), ("1", "42"))):
+        for column, words in enumerate(cells):
+            table.cell(row, column).text = words
+    found = io.BytesIO()
+    document.save(found)
+    return found.getvalue()
+
+
+def png_bytes():
+    """Return a white PNG image."""
+    from PIL import Image
+
+    found = io.BytesIO()
+    Image.new("RGB", (400, 300), "white").save(found, "PNG")
+    return found.getvalue()
+
+
+def test_with_docling_every_document_without_a_tex_source_has_its_text_in_markdown(tmp_path, web, monkeypatch):
+    monkeypatch.setattr(knowledge_module, "pdf_text", lambda path: "The PDF text: jets and their energy.")
+    base = Knowledge(tmp_path / "knowledge_base", tmp_path / "knowledge.db", web, uses_docling=True)
+
+    def text_and_meta(doc):
+        folder = base.documents_dir / doc
+        return (folder / "text.md").read_text(), json.loads((folder / "meta.json").read_text())
+
+    # A web page: Docling's Markdown of what a reader without JavaScript sees, at once.
+    forum = base.add("https://root-forum.cern.ch/t/slow-draw/123", "worker-2")["id"]
+    text, meta = text_and_meta(forum)
+    assert meta["text_by"] == "docling" and "`SetCacheSize`" in text and "Categories" not in text
+    # A DOCX of a person: at once too, without the model.
+    fit = base.add("", "jang", content=base64.b64encode(docx_bytes()).decode(), filename="fit.docx")
+    text, meta = text_and_meta(fit["id"])
+    assert fit["kind"] == "file" and "document.docx" in meta["files"] and meta["text_by"] == "docling"
+    assert "## The muon fit" in text and "| 1 | 42 |" in text and base.unread() is None
+    with pytest.raises(KnowledgeError, match=r"the document as it came: read text\.md"):
+        base.read(fit["id"], "document.docx")
+    # And at an address that does not say what it is, by its media type.
+    url = "https://indico.cern.ch/event/1/attachments/2"
+    web.pages[url] = Page(url, DOCX_TYPE, docx_bytes())
+    found = base.add(url, "jang")
+    assert found["kind"] == "file" and "| 1 | 42 |" in text_and_meta(found["id"])[0]
+    # An image: the model reads it, as it does a PDF, in the background.
+    plot = base.add("", "jang", content=base64.b64encode(png_bytes()).decode(), filename="plot.png")["id"]
+    text, meta = text_and_meta(plot)
+    assert "document.png" in meta["files"] and "document.png" in meta["images"] and "text_by" not in meta
+    assert base.unread()[0] == plot and base.original(plot) == base.documents_dir / plot / "document.png"
+    with pytest.raises(KnowledgeError, match="nor a file Docling reads"):
+        base.add("", "jang", content=base64.b64encode(b"\x00\x01").decode(), filename="data.bin")
+    broken = base64.b64encode(b"not a zip").decode()
+    with pytest.raises(KnowledgeError, match=r"broken\.docx: Docling could not read"):
+        base.add("", "jang", content=broken, filename="broken.docx")
+    base.close()
+
+
+def test_docling_writes_the_web_pages_from_before_in_markdown_once(tmp_path, web):
+    old = Knowledge(tmp_path / "knowledge_base", tmp_path / "knowledge.db", web)
+    forum = old.add("https://root-forum.cern.ch/t/slow-draw/123", "worker-2")["id"]
+    script = "https://example.org/app"
+    web.pages[script] = Page(
+        script, "text/html", b"<html><title>An app</title><body><script>run()</script></body></html>"
+    )
+    app = old.add(script, "jang")["id"]
+    assert "`SetCacheSize`" not in (old.documents_dir / forum / "text.md").read_text()  # the page's text of before
+    old.close()
+    base = Knowledge(tmp_path / "knowledge_base", tmp_path / "knowledge.db", web, uses_docling=True)
+    assert base.reread_pages() == 1 and base.reread_pages() == 0  # once
+    assert "`SetCacheSize`" in (base.documents_dir / forum / "text.md").read_text()
+    assert base.search("SetCacheSize")[0]["id"] == forum and base.sync() == 0  # indexed anew, and for good
+    meta = json.loads((base.documents_dir / app / "meta.json").read_text())
+    assert meta["text_by"] == "page"  # Docling found no text in it: it keeps its own, and is not tried again
+    base.close()

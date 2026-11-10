@@ -43,7 +43,11 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
         help="add an arXiv paper, a DOI, a web page or a PDF by its address, or a file of yours",
     )
     add.add_argument("source", nargs="?", default="", help="an arXiv id or link, a DOI, or a web address")
-    add.add_argument("--file", type=Path, help="a file of yours: a PDF, a web page, TeX or text")
+    add.add_argument(
+        "--file",
+        type=Path,
+        help="a file of yours: a PDF, a web page, TeX, text, or one Docling reads, such as a DOCX or an image",
+    )
     add.add_argument("--title", default="", help="the title of the file")
     add.add_argument("--topics", default="", help="topics to file it under, separated by commas")
     remove = actions.add_parser("remove", parents=[common], help="move a document to the trash of the knowledge base")

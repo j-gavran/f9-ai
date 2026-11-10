@@ -25,13 +25,15 @@ import tarfile
 import threading
 import time
 import xml.etree.ElementTree as ET
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urljoin, urlsplit
 
 import httpx
+
+from f9_swarm.compute import docling
 
 ARXIV_API = "https://export.arxiv.org/api/query"
 ARXIV_SOURCE = "https://arxiv.org/e-print/{id}"
@@ -42,6 +44,7 @@ FETCH_SECONDS = 60.0
 REDIRECTS = 5
 MAX_BYTES = 50_000_000  # of a download, and of a TeX source unpacked
 TEXT_CHARS = 2_000_000  # of a document's text that the index reads
+READ_TRIES = 3  # times Docling tries to read a PDF, after which it keeps pdftotext's text for good
 KEPT = (".tex", ".bib", ".bbl", ".bst", ".sty", ".cls", ".txt", ".md")  # the text of a TeX source
 FIGURES = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".pdf", ".eps", ".ps")  # and its figures
 RASTERS = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp")  # images that a browser shows and a vision model reads
@@ -120,6 +123,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS chunks USING fts5(doc UNINDEXED, part UNINDEX
 CREATE TABLE IF NOT EXISTS pending (chunk INTEGER PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS refs (doc TEXT NOT NULL, ref TEXT NOT NULL, kind TEXT NOT NULL, PRIMARY KEY (doc, ref, kind));
 CREATE TABLE IF NOT EXISTS similar (a TEXT NOT NULL, b TEXT NOT NULL, score REAL NOT NULL, PRIMARY KEY (a, b));
+CREATE TABLE IF NOT EXISTS reading (doc TEXT PRIMARY KEY, queued REAL NOT NULL, tries INTEGER NOT NULL DEFAULT 0);
 """
 
 
@@ -369,6 +373,33 @@ def scholarly(tags: dict[str, list[str]]) -> dict[str, Any]:
     return found
 
 
+def document_text(meta: dict[str, Any], title: str, body: str) -> str:
+    """Return the text of a document: its title, from `meta` or `title`, its authors and its abstract, then `body`."""
+    head = [f"# {meta.get('title') or title}"] if meta.get("title") or title else []
+    if meta.get("authors"):
+        head.append(", ".join(meta["authors"]))
+    if meta.get("abstract"):
+        head.append(f"## Abstract\n\n{meta['abstract']}")
+    return "\n\n".join([*head, body.strip()]).strip() + "\n"
+
+
+def tex_of(files: Iterable[str]) -> bool:
+    """Return whether `files`, the names of those of a document, hold a TeX source."""
+    return any(name.startswith("source/") for name in files)
+
+
+def original_of(files: Iterable[str]) -> str:
+    """Return the file of a document of `files`, the names of its files, of which Docling writes its text in
+    Markdown: its PDF, its other document, such as a DOCX or an image, or its web page; empty for one that has a TeX
+    source or a text of its own, or none of those.
+    """
+    names = set(files)
+    if "text.md" in names or tex_of(names):
+        return ""
+    others = sorted(name for name in names if name.startswith("document."))
+    return next((name for name in ["paper.pdf", *others, "page.html"] if name in names), "")
+
+
 def pdf_text(path: Path) -> str:
     """Return the text of PDF `path`, with pdftotext."""
     try:
@@ -528,7 +559,12 @@ class Knowledge:
     """The knowledge base in `folder`, with its index in `index`, the daemon's alone."""
 
     def __init__(
-        self, folder: Path, index: Path, fetcher: Fetch | None = None, owner_of: Callable[[str], str] | None = None
+        self,
+        folder: Path,
+        index: Path,
+        fetcher: Fetch | None = None,
+        owner_of: Callable[[str], str] | None = None,
+        uses_docling: bool = False,
     ) -> None:
         self.folder = _folder(folder)
         self.documents_dir = _folder(folder / "documents")
@@ -540,6 +576,7 @@ class Knowledge:
         self._graph: tuple[int, dict[str, Any]] | None = None
         self._records: dict[str, dict[str, Any]] = {}  # arXiv records asked for ahead, by id
         self.owner_of = owner_of  # the user who owns a subforum: what its agents add, they add for that user
+        self.uses_docling = uses_docling  # whether Docling writes the text of the documents without a TeX source
         self.version = 0
         self._db = sqlite3.connect(index, check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
@@ -681,7 +718,7 @@ class Knowledge:
         files: dict[str, bytes] = {}
         try:
             page = self.fetch(meta["url"], {"Accept": "text/html,application/pdf"})
-            files, found = self._scholarly(page_files(page))
+            files, found = self._scholarly(page_files(page, self.uses_docling))
             meta["url"] = page.url
             meta.update({key: value for key, value in found.items() if value and not meta.get(key)})
         except KnowledgeError:
@@ -693,7 +730,7 @@ class Knowledge:
     def _url(self, url: str) -> tuple[dict[str, Any], dict[str, bytes]]:
         """Return the meta and the files of the page or PDF at `url`."""
         page = self.fetch(url, {})
-        files = page_files(page)
+        files = page_files(page, self.uses_docling)
         if not files:
             raise KnowledgeError(f"{url} is {page.type or 'of no media type'}, which the knowledge base cannot read.")
         files, found = self._scholarly(files)
@@ -706,7 +743,7 @@ class Knowledge:
             doi = named.group(1).removesuffix(".pdf").rstrip(".)").lower()
             return {**self._record(doi), "source": url, "url": page.url}, files
         parts = urlsplit(url)
-        kind = "pdf" if "page.html" not in files else "web"
+        kind = "web" if "page.html" in files else "pdf" if "paper.pdf" in files else "file"
         meta.update(kind=kind, id=f"{kind}-{slug((parts.hostname or '') + parts.path)}-{short_hash(url)}")
         if "page.html" in files:
             files = {**files, **self._images(files["page.html"], page.url)}
@@ -747,14 +784,17 @@ class Knowledge:
         return files, found
 
     def _file(self, filename: str, data: bytes, title: str) -> tuple[dict[str, Any], dict[str, bytes]]:
-        """Return the meta and the files of file `filename` of a person: a PDF, a web page, TeX or text."""
+        """Return the meta and the files of file `filename` of a person: a PDF, a web page, TeX or text, or with
+        Docling an office document, an OpenDocument, CSV or AsciiDoc file, or an image.
+        """
         suffix = Path(filename).suffix.lower()
         if len(data) > MAX_BYTES:
             raise KnowledgeError(f"{filename} is larger than {MAX_BYTES // 1_000_000} MB.")
-        page = Page(filename, "application/pdf" if data[:5] == b"%PDF-" else _type_of(suffix), data)
-        files = page_files(page)
+        page = Page(filename, "application/pdf" if data[:5] == b"%PDF-" else _type_of(suffix, data), data)
+        files = page_files(page, self.uses_docling)
         if not files:
-            raise KnowledgeError(f"{filename} is not a PDF, a web page, TeX or text.")
+            others = ", nor a file Docling reads" if self.uses_docling else ""
+            raise KnowledgeError(f"{filename} is not a PDF, a web page, TeX or text{others}.")
         meta = {"kind": "file", "id": f"file-{slug(Path(filename).stem)}-{short_hash(data)}", "source": filename}
         if title.strip():
             meta["title"] = " ".join(title.split())
@@ -777,7 +817,7 @@ class Knowledge:
                 path = fresh / name
                 _folder(path.parent)
                 _write(path, data)
-            title, readable = self._text_of(fresh, meta, files)
+            title, readable, by = self._text_of(fresh, meta, files)
             images = extract_images(fresh)
         except BaseException:
             shutil.rmtree(fresh, ignore_errors=True)
@@ -807,6 +847,7 @@ class Knowledge:
                 **meta,
                 "files": sorted(name for name in files if name not in ("text.md", "summary.md")),
                 "images": images,
+                **({"text_by": by} if by else {}),
             }
             meta.setdefault("added_at", now)
             meta.setdefault("added_by", who)
@@ -830,8 +871,139 @@ class Knowledge:
                 self._log("remove", twin, who, forum, f"The same paper as {doc}, which has its TeX.")
                 self._drop(twin)
             self._index(doc)
+            if self.uses_docling and docling.by_model(original_of(files)):
+                # The model reads its PDF or image, in the background: its text is pdftotext's or none until then.
+                self._db.execute(
+                    "INSERT OR REPLACE INTO reading (doc, queued, tries) VALUES (?, ?, 0)", (doc, time.time())
+                )
+            else:
+                self._db.execute("DELETE FROM reading WHERE doc = ?", (doc,))  # such as one that has its TeX now
             self._write_index()
             return self.get(doc)
+
+    # Docling, of which the daemon has a runner use the model on the PDFs and images without a TeX source.
+
+    def queue_unread(self) -> int:
+        """Queue for Docling's model the PDFs and images without a TeX source or a text of their own of the
+        documents from before it read them, which it has not tried, and return how many.
+        """
+        if not self.uses_docling:
+            return 0
+        with self._lock:
+            docs = [
+                str(row[0])
+                for row in self._db.execute("SELECT id FROM documents WHERE id NOT IN (SELECT doc FROM reading)")
+            ]
+        found = []
+        for doc in docs:  # without the lock: thousands of files
+            meta = self._meta(doc)
+            if meta is not None and not meta.get("text_by") and docling.by_model(original_of(meta.get("files") or [])):
+                found.append(doc)
+        with self._lock:
+            now = time.time()
+            for doc in found:
+                self._db.execute("INSERT OR IGNORE INTO reading (doc, queued) VALUES (?, ?)", (doc, now))
+        return len(found)
+
+    def reread_pages(self) -> int:
+        """Write anew in Markdown with Docling the text of the web pages from before it wrote them, and return how
+        many it wrote: a page in which it finds no text, such as one that shows its text with JavaScript alone, keeps
+        the text it has, for good.
+        """
+        if not self.uses_docling:
+            return 0
+        with self._lock:
+            docs = [str(row[0]) for row in self._db.execute("SELECT id FROM documents")]
+        written = 0
+        for doc in docs:  # without the lock: thousands of files
+            meta = self._meta(doc)
+            if meta is None or meta.get("text_by") or original_of(meta.get("files") or []) != "page.html":
+                continue
+            markup = (self.documents_dir / doc / "page.html").read_text(errors="replace")
+            try:
+                body = docling.page_markdown(markup, MAIN_CHARS, _Reader.SKIP)
+            except RuntimeError:
+                body = ""
+            with self._lock:
+                if self._meta(doc) != meta:
+                    continue  # added again meanwhile, with its text of now
+                if body:
+                    self._rewrite(doc, meta, document_text(meta, page_text(markup)[0], body))
+                    written += 1
+                else:
+                    self._settle(doc, meta, "page")
+        if written:
+            self._write_index()
+        return written
+
+    def original(self, doc: str) -> Path | None:
+        """Return the file of document `doc` of which Docling writes its text, None when it has none."""
+        meta = self._meta(doc)
+        name = original_of(meta.get("files") or []) if meta is not None else ""
+        return self.documents_dir / doc / name if name else None
+
+    def unread(self) -> tuple[str, float] | None:
+        """Return the document whose PDF or image waits for Docling the longest, with when it was queued; None when
+        none waits.
+        """
+        with self._lock:
+            row = self._db.execute("SELECT doc, queued FROM reading ORDER BY queued LIMIT 1").fetchone()
+        return (str(row[0]), float(row[1])) if row is not None else None
+
+    def keep_reading(self, doc: str, queued: float, body: str) -> bool:
+        """Keep `body`, Docling's text of the PDF or image of document `doc` queued at `queued`, as its text after
+        its title, authors and abstract, and index it anew. Return whether it was kept: not for a document gone, or
+        added again meanwhile, whose new file waits its turn.
+        """
+        with self._lock:
+            row = self._db.execute("SELECT queued FROM reading WHERE doc = ?", (doc,)).fetchone()
+            if row is None or float(row[0]) != queued:
+                return False
+            self._db.execute("DELETE FROM reading WHERE doc = ?", (doc,))
+            meta = self._meta(doc)
+            if meta is None:
+                return False
+            self._rewrite(doc, meta, document_text(meta, "", body))
+            self._write_index()
+            self._log("read", doc, "docling", "", "Docling read it: its text has its tables and formulas now.")
+            return True
+
+    def _rewrite(self, doc: str, meta: dict[str, Any], text: str) -> None:
+        """Keep `text`, Docling's, as the text of document `doc` of `meta`, and index it anew."""
+        folder = self.documents_dir / doc
+        _write(folder / "text.md", text[:TEXT_CHARS])
+        meta["text_by"] = "docling"
+        _write(folder / "meta.json", json.dumps(meta, indent=1, sort_keys=True))
+        self._index(doc)
+
+    def _settle(self, doc: str, meta: dict[str, Any], by: str) -> None:
+        """Say in the meta of document `doc` that its text stays the one of `by`, for good: Docling did not write it."""
+        folder = self.documents_dir / doc
+        meta["text_by"] = by
+        _write(folder / "meta.json", json.dumps(meta, indent=1, sort_keys=True))
+        self._db.execute("UPDATE documents SET stamp = ? WHERE id = ?", (_stamp(folder), doc))
+
+    def missed_reading(self, doc: str, queued: float, why: str) -> bool:
+        """Count a try of Docling that could not read the PDF or image of document `doc`, queued at `queued`, for
+        `why`: it tries again after the others that wait, and after READ_TRIES the document keeps pdftotext's text,
+        or none, for good. Return whether it gave up.
+        """
+        with self._lock:
+            row = self._db.execute("SELECT queued, tries FROM reading WHERE doc = ?", (doc,)).fetchone()
+            if row is None or float(row[0]) != queued:
+                return False
+            if int(row[1]) + 1 < READ_TRIES:
+                self._db.execute("UPDATE reading SET queued = ?, tries = tries + 1 WHERE doc = ?", (time.time(), doc))
+                return False
+            self._db.execute("DELETE FROM reading WHERE doc = ?", (doc,))
+            meta = self._meta(doc)
+            if meta is None:
+                return True
+            pdf = original_of(meta.get("files") or []) == "paper.pdf"
+            self._settle(doc, meta, "pdftotext" if pdf else "none")  # not tried again, unless it is added again
+            kept = "pdftotext's text" if pdf else "no text but its title and abstract"
+            self._log("unread", doc, "docling", "", f"Docling could not read it, which keeps {kept}: {why}")
+            return True
 
     def _twin(self, doc: str, doi: str, arxiv: bool) -> str | None:
         """Return the other document of the same paper as document `doc`, by DOI `doi`: of an arXiv paper, its
@@ -846,26 +1018,35 @@ class Knowledge:
         ).fetchone()
         return str(row[0]) if row is not None else None
 
-    def _text_of(self, folder: Path, meta: dict[str, Any], files: dict[str, bytes]) -> tuple[str, str]:
-        """Return the title found in the files of a document in `folder`, and its readable text: its TeX, the text
-        of its PDF or web page, or the text it was given, after its title, authors and abstract.
+    def _text_of(self, folder: Path, meta: dict[str, Any], files: dict[str, bytes]) -> tuple[str, str, str]:
+        """Return the title found in the files of a document in `folder`, its readable text after its title,
+        authors and abstract, and "docling" when Docling wrote it in Markdown. The text is its TeX, or the text it
+        was given; with Docling, of its web page or other document, such as a DOCX, at once, and of its PDF or
+        image once the model has read it, pdftotext's or none until then; without Docling, of its PDF or web page.
         """
-        title = ""
+        title, by = "", ""
+        original = original_of(files)
         if "text.md" in files:
             body = files["text.md"].decode("utf-8", errors="replace")
-        elif any(name.startswith("source/") for name in files):
+        elif tex_of(files):
             body = source_text(folder / "source")
         else:
             body = pdf_text(folder / "paper.pdf") if "paper.pdf" in files else ""
             if "page.html" in files:
-                title, page = page_text(files["page.html"].decode("utf-8", errors="replace"))
-                body = body if body.strip() else page  # a PDF without text, such as a scan: the page's
-        head = [f"# {meta.get('title') or title}"] if meta.get("title") or title else []
-        if meta.get("authors"):
-            head.append(", ".join(meta["authors"]))
-        if meta.get("abstract"):
-            head.append(f"## Abstract\n\n{meta['abstract']}")
-        return title, "\n\n".join([*head, body.strip()]).strip() + "\n"
+                markup = files["page.html"].decode("utf-8", errors="replace")
+                title, page = page_text(markup)
+                if not body.strip():  # no PDF, or one without text, such as a scan: the page's
+                    try:
+                        written = docling.page_markdown(markup, MAIN_CHARS, _Reader.SKIP) if self.uses_docling else ""
+                    except RuntimeError:
+                        written = ""  # the page's text of its own
+                    body, by = (written, "docling") if written else (page, "")
+            elif self.uses_docling and original.startswith("document.") and not docling.by_model(original):
+                try:
+                    body, by = docling.document_markdown(folder / original), "docling"
+                except RuntimeError as e:
+                    raise KnowledgeError(f"{meta.get('source') or original}: {e}") from e
+        return title, document_text(meta, title, body), by
 
     def summarize(
         self, doc: str, summary: str, conclusions: str, who: str, forum: str = "", topics: list[str] | None = None
@@ -1032,8 +1213,10 @@ class Knowledge:
             raise KnowledgeError(f"{doc} has no file {path}: knowledge_read without a file lists them.")
         if target.suffix.lower() == ".pdf":
             raise KnowledgeError(f"{path} is a PDF: read text.md, its text.")
-        if target.suffix.lower() in FIGURES:
+        if target.suffix.lower() in FIGURES + docling.IMAGES:
             raise KnowledgeError(f"{path} is an image: a Claude agent reads it with Read, in the document's folder.")
+        if target.name.startswith("document."):
+            raise KnowledgeError(f"{path} is the document as it came: read text.md, its text.")
         text = target.read_text(errors="replace")
         piece = text[max(0, offset) : max(0, offset) + READ_CHARS]
         rest = len(text) - max(0, offset) - len(piece)
@@ -1173,6 +1356,7 @@ class Knowledge:
             self._db.execute("DELETE FROM similar WHERE a = ? OR b = ?", (doc, doc))
             if not keep_document:
                 self._db.execute("DELETE FROM documents WHERE id = ?", (doc,))
+                self._db.execute("DELETE FROM reading WHERE doc = ?", (doc,))
             self.version += 1
 
     def _write_index(self) -> None:
@@ -1758,21 +1942,29 @@ def source_text(folder: Path) -> str:
     return "\n\n".join(tex_text(texts[path], path == main) for path in order)
 
 
-def page_files(page: Page) -> dict[str, bytes]:
-    """Return the files a fetched page or file keeps: paper.pdf, page.html, or text.md."""
+def page_files(page: Page, others: bool = False) -> dict[str, bytes]:
+    """Return the files a fetched page or file keeps: paper.pdf, page.html, text.md, or with `others` a file that
+    Docling reads, such as document.docx or document.png.
+    """
     if page.type == "application/pdf" or page.body[:5] == b"%PDF-":
         return {"paper.pdf": page.body}
     head = page.body[:2000].lower()
     if page.type in HTML_TYPES or (not page.type and (b"<html" in head or b"<!doctype html" in head)):
         return {"page.html": page.body}
+    suffix = docling.suffix_of(urlsplit(page.url).path, page.type) if others else ""
+    if suffix:
+        return {f"document{suffix}": page.body}
     if page.type in TEXT_TYPES or page.type.startswith("text/"):
         return {"text.md": page.text().encode()}
     return {}
 
 
-def _type_of(suffix: str) -> str:
-    """Return the media type of a file named with `suffix`."""
-    return {".html": "text/html", ".htm": "text/html", ".pdf": "application/pdf"}.get(suffix, "text/plain")
+def _type_of(suffix: str, data: bytes) -> str:
+    """Return the media type of a file named with `suffix` that holds `data`: text, unless it holds a NUL, as binary
+    files do and text never does.
+    """
+    known = {".html": "text/html", ".htm": "text/html", ".pdf": "application/pdf"}
+    return known.get(suffix, "text/plain" if b"\x00" not in data else "application/octet-stream")
 
 
 def _source_refs(folder: Path) -> set[str]:

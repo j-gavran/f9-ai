@@ -1,9 +1,11 @@
 # Local Models
 
 Nine models for the agents are configured, in GGUF builds of 1.6 to 4 bits, served by the [portable llama.cpp
-build](llama.md) on ceph, and GLM-5.3-Flash in two quants by [Project Maya](maya.md); and an embedding model, for
-the board's [search by meaning](../swarm/members.md#the-board-by-meaning). The big models take a GPU of 24 GB each,
-one at a time, as each takes most of it; the small Qwen3.5-9B and the embedding model fit a GPU of 8 GB.
+build](llama.md) on ceph, and GLM-5.3-Flash in two quants by [Project Maya](maya.md); an embedding model, for
+the board's [search by meaning](../swarm/members.md#the-board-by-meaning); and a vision model that reads the
+knowledge base's PDFs and images for [Docling](../swarm/knowledge.md#markdown-with-docling). The big models take a GPU of 24 GB
+each, one at a time, as each takes most of it; the small Qwen3.5-9B, the embedding model and the vision model fit a
+GPU of 8 GB.
 
 Which pcs serve which model is the admin's choice, in `config.yaml`: the swarm's `hosts`, and the `hosts` of each
 model, its first choice first. `f9-swarm hosts` and the website's **Compute** page show them as they are now. A pc
@@ -23,11 +25,14 @@ a pc that loads one model is not started on for another. The context of each is 
 | `glm-5.3-flash-maya-s24` | GLM-5.3-Flash, 321B with 18B active | Maya-S24, 94.7 GB, in [Project Maya](maya.md) on the GPU and the RAM | 24 GB, and 48 GB of RAM | for crews that pick it: closer to the full model, slower |
 | `qwen3.5-9b` | Qwen3.5-9B | Unsloth IQ4_XS, 5.2 GB | 8 GB | for crews that pick it: small and quick |
 | `qwen3-embedding-0.6b` | Qwen3-Embedding-0.6B | Q8_0, 0.6 GB | 8 GB | no agent: the board's posts and tasks by meaning |
+| `granite-docling-258m` | Granite-Docling-258M | ggml-org F16, 0.5 GB with its vision encoder | 8 GB | no agent: the pages of the knowledge base's PDFs without a TeX source |
 
 Each small model has an 8 GB GPU to itself. The embedding model runs on the GPU, where a post takes a fraction of a
 second, against a second on the CPU. One embedding server does for every user: it embeds a post in milliseconds, so
 it waits most of the time, and next to Qwen3.5-9B an 8 GB GPU would be too small. A desktop on the same GPU takes
-about 1.2 GB of it.
+about 1.2 GB of it. Granite-Docling takes 1.0 GB, with its cache in q8_0, so it fits next to Qwen3.5-9B on an 8 GB
+GPU without a desktop (7.6 GB with both busy) and next to the embedding model with one; next to Qwen3.5-9B and a
+desktop it does not. The GPUs that serve it share the pages of a PDF, and read their parts at once.
 
 Gemma 4 31B, then Nanbeige4.3-33B, served two of the 24 GB pcs for a while and did worse as agents than
 Qwen3.8-27B, which then took all of them; it stays the default of `f9-swarm run` and of the crew the website
@@ -59,6 +64,7 @@ Measured on the pcs' GPUs, of 24 GB unless noted, with 400-token answers.
 | `glm-5.3-flash-maya-s24` | 128k, one slot | 23.7 GB, and 46 GB of RAM | 14 to 18 tok/s |
 | `qwen3.5-9b` (8 GB) | 88k, shared by two slots | 6.6 GB | 65 tok/s alone, 54 each and 104 in all with two at once |
 | `qwen3-embedding-0.6b` (8 GB) | four slots of 8192, batches as large | 5.3 GB | four whole posts of 3,200 tokens in 1.5 s, a search in 6 ms |
+| `granite-docling-258m` (8 GB) | four slots of 6144: four pages at once | 1.0 GB | four dense pages in 15 s; a paper of 6 pages in 20 s on two GPUs, their start included |
 
 - Each context is the longest a clean GPU holds with room to load. A GPU with less free, such as one next to
   another user's small job or one a desktop shares, gets one of the model's `fallbacks` instead: qwen3.8-27b

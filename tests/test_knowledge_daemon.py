@@ -1,3 +1,4 @@
+import base64
 import struct
 import threading
 from pathlib import Path
@@ -6,19 +7,23 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from test_daemon import ME, join, repository, sign_in, swarm, wait_for  # noqa: F401  the fixture
-from test_knowledge import API, FORUM, MAIN, SOURCE, Fake, feed, tar, typed
+from test_knowledge import API, FORUM, MAIN, SOURCE, Fake, feed, png_bytes, tar, typed
 
 from f9_swarm.agents.tools import ToolsConfig
 from f9_swarm.cli import daemon as cli_daemon
 from f9_swarm.cli import knowledge as knowledge_cli
 from f9_swarm.cli import main as cli
+from f9_swarm.compute.hosts import HostUnavailable
 from f9_swarm.config import load_config
 from f9_swarm.swarm import daemon as daemon_module
 from f9_swarm.swarm import knowledge as knowledge_module
 from f9_swarm.swarm import member
+from f9_swarm.swarm import runner as runner_module
 from f9_swarm.swarm.knowledge import Knowledge, Page
+from f9_swarm.swarm.link import DaemonLink
 from f9_swarm.swarm.powers import Actor
 from f9_swarm.swarm.roles import Skill
+from f9_swarm.swarm.runner import Runner
 from f9_swarm.swarm.tools import SKILL_SPECS, SwarmTools, board_tools
 
 RESEARCH = Skill(
@@ -488,3 +493,72 @@ def test_the_knowledge_base_keeps_the_sources_and_what_a_subforum_found_stays_on
     status, error = call(url, token, "POST", "/api/knowledge/documents", note)
     assert status == 400 and "external sources only" in error["error"]  # no notes, of people or agents
     assert "title" not in SKILL_SPECS["knowledge_add"][1] and "text" not in SKILL_SPECS["knowledge_add"][1]
+
+
+def test_a_runner_reads_the_pdfs_without_a_tex_source_with_docling_for_the_daemon(base, monkeypatch):
+    daemon, config, url = base
+    knowledge = daemon.knowledge
+    knowledge.uses_docling = True
+    monkeypatch.setattr(knowledge_module, "pdf_text", lambda path: "The PDF text: jets.")
+    answers: list = []  # what Docling does next: Markdown, or what it raises
+    read = []
+
+    def markdown(config, path):
+        read.append(path.read_bytes())
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(runner_module, "markdown", markdown)
+    monkeypatch.setattr(runner_module, "readiness", lambda config: {"docling": None})  # it reaches the GPU pcs
+    assert daemon.read_round() == daemon_module.READ_EVERY  # nothing waits
+    pdf = base64.b64encode(b"%PDF-1.4 the slides").decode()
+    doc = knowledge.add("", "jang", content=pdf, filename="slides.pdf")["id"]
+    assert daemon.read_round() == daemon_module.READ_BACKOFF  # no runner reaches the GPU pcs
+    token = sign_in(daemon)
+    running = Runner(config, DaemonLink(config.daemon, [], config.state_dir, base=url), token)
+    thread = threading.Thread(target=running.run, daemon=True)
+    thread.start()
+    try:
+        wait_for(lambda: daemon.pool.runners)
+        [registered] = daemon.pool.runners.values()
+        daemon.pool.poll(registered.token, {"ready": {"docling": None}, "cern_ends": None}, 0)
+        answers[:] = [HostUnavailable("No pc serves granite-docling-258m now: none has room.")]
+        assert daemon.read_round() == daemon_module.READ_BACKOFF and knowledge.unread()[0] == doc  # it waits
+        _, queued = knowledge.unread()
+        answers[:] = [RuntimeError("Docling could not read 1 of the 9 pages of paper.pdf: HTTP 500")]
+        assert daemon.read_round() == 0.1  # a try of three: it waits after the others now
+        assert knowledge.unread()[0] == doc and knowledge.unread()[1] > queued
+        answers[:] = ["## Results\n\n| bin | events |\n|---|---|\n| 1 | 42 |"]
+        assert daemon.read_round() == 0.1 and knowledge.unread() is None
+        assert read == [b"%PDF-1.4 the slides"] * 3  # the runner reads the PDF in the daemon's folder
+        text = (knowledge.documents_dir / doc / "text.md").read_text()
+        assert "| 1 | 42 |" in text and "The PDF text" not in text
+        png = png_bytes()
+        plot = knowledge.add("", "jang", content=base64.b64encode(png).decode(), filename="plot.png")["id"]
+        answers[:] = ["A plot of the muon fit"]
+        assert daemon.read_round() == 0.1 and read[-1] == png  # an image, as a PDF
+        assert "A plot of the muon fit" in (knowledge.documents_dir / plot / "text.md").read_text()
+        monkeypatch.setattr(daemon.pool, "ask", lambda *args: ("timeout", None, "The runner gave no result in time."))
+        assert daemon.pool.convert(knowledge.documents_dir / doc / "paper.pdf", 1.0) == (
+            "fail",
+            "The runner gave no result in time.",
+        )  # a try too: a PDF that always takes too long does not hold up the others for good
+    finally:
+        running.stop()
+        thread.join(timeout=10)
+
+
+def test_the_daemon_reads_no_pdf_with_a_preset_docling_does_not_have(base, caplog):
+    daemon, _, _ = base
+    daemon.knowledge.add("", "jang", content=base64.b64encode(b"%PDF-1.4 a talk").decode(), filename="talk.pdf")
+    daemon.knowledge.uses_docling = True
+    daemon.config.docling.enabled = True
+    daemon.config.docling.preset = "granite_doclin"
+    reader = threading.Thread(target=daemon.read_forever, daemon=True)
+    reader.start()
+    reader.join(30)
+    assert not reader.is_alive()  # back at once
+    assert "Docling reads no PDF: docling.preset granite_doclin is none of Docling's: " in caplog.text
+    assert daemon.knowledge.unread() is None  # not even queued: each would fail, and keep pdftotext's text for good

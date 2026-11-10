@@ -269,8 +269,9 @@ def test_the_commands_run_a_whole_swarm(config_file, tmp_path, capsys, monkeypat
         assert cli.main(["checks", "--command", "", *config]) == 0
         assert capsys.readouterr().out.startswith("Check: none; the hub test-merges the work only.")
         assert cli.main(["phase", "narrow", "--reason", "Converging", *config]) == 0
+        assert "The swarm runs narrow." in capsys.readouterr().out
         assert cli.main(["status", *config]) == 0
-        assert ", running, narrow, started" in capsys.readouterr().out
+        assert ", running, " in capsys.readouterr().out  # narrow, or wide again: it ends by itself, as nothing waits
     finally:
         assert cli.main(["stop", *config]) == 0
     assert "stopped" in capsys.readouterr().out

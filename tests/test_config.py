@@ -28,12 +28,12 @@ def test_repo_config_loads():
     ]  # one at a time
     mayas = ["glm-5.3-flash-maya-xs", "glm-5.3-flash-maya-s24"]  # Project Maya, on pc12 alone
     assert served == {
-        "pc02": ["qwen3.5-9b"], "pc04": big, "pc10": ["qwen3.5-9b"],
-        "pc11": ["qwen3-embedding-0.6b"], "pc12": [*big, *mayas], "pc13": big, "pc14": big, "pc16": big, "pc17": big,
-        "pc18": big,
+        "pc02": ["qwen3.5-9b", "granite-docling-258m"], "pc04": big, "pc10": ["qwen3.5-9b", "granite-docling-258m"],
+        "pc11": ["granite-docling-258m", "qwen3-embedding-0.6b"], "pc12": [*big, *mayas], "pc13": big, "pc14": big,
+        "pc16": big, "pc17": big, "pc18": big,
     }  # fmt: skip
-    small = ["qwen3.5-9b", "qwen3-embedding-0.6b"]
-    assert [config.models[name].hosts for name in small] == [["pc10", "pc02"], ["pc11"]]  # pc02 for the small qwen
+    small = ["qwen3.5-9b", "qwen3-embedding-0.6b", "granite-docling-258m"]
+    assert [config.models[name].hosts for name in small] == [["pc10", "pc02"], ["pc11"], ["pc10", "pc11", "pc02"]]
     caches = {}
     for host in config.make_hosts():
         command = host.servers["qwen3.8-27b"].settings()["command"] if "qwen3.8-27b" in host.servers else []
