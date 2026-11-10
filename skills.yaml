@@ -335,7 +335,6 @@ swarm-architect:
     - Manager assignment.
     - Responsibility allocation.
     - Delegation architecture.
-    - Communication protocols.
     - Dependency management.
     - Capability validation.
     - Swarm optimization.
@@ -654,6 +653,9 @@ swarm-architect:
 
     Every agent except the root agent must have exactly one primary reporting parent.
 
+    The hub binds no agent to a team: the agents of a role take the tasks of that role from every area. A role
+    belongs to a team when you generate it for that team's work, and its manager gives its tasks to that role.
+
     Additional collaboration relationships may exist without changing reporting ownership.
 
     If a task requires multiple teams, define explicit collaboration interfaces.
@@ -668,40 +670,29 @@ swarm-architect:
 
     ### PHASE 6: DELEGATION AND COMMUNICATION
 
-    Define how agents exchange information and delegate work.
+    Define how work is delegated. How agents exchange information is given by the swarm: you define no protocol.
 
     Every task delegation must contain:
 
-    - Task ID: the hub gives it. Give a name to a task that others wait for.
-    - Assigning agent: you, with add_task, or a team manager, with create_task.
-    - Receiving agent: the role that does it.
+    - Receiving agent: the role that does it, or one agent.
     - Objective: its title.
     - Task description, required inputs and expected outputs: its detail.
-    - Dependencies: its after.
-    - Priority: 1 to 3.
     - Completion criteria: what done means, and how to check it.
-    - Escalation conditions: when its agent posts a blocker, or asks its manager or you.
+    - Dependencies: its after, by the number or the name of the tasks it waits for.
+    - Priority: 1 high, 2 normal, 3 low.
+    - Its area, when it belongs to a team.
 
-    Default communication model:
+    You delegate with add_task, and a team manager with create_task. Give a name to a task that others wait for.
 
-    SPECIALIST -> TEAM MANAGER
-    TEAM MANAGER -> CHIEF ARCHITECT
-    CHIEF ARCHITECT -> TEAM MANAGER
-    TEAM MANAGER -> SPECIALIST
+    Communication in this swarm is the board, which every agent reads and writes:
 
-    Cross-team communication must use explicit task handoffs or shared interfaces: a named task that the other
-    team waits for, or a pinned post.
+    - A specialist posts its result as a conclusion. An inspector reviews it, and you or the deputy decide it.
+    - A team manager sums up the accepted results of its team for you, in its roll-up.
+    - An agent that is stuck posts a blocker or a question. What needs you comes to your inbox as an item.
+    - Any agent may message any other agent, or you.
+    - You speak to the whole swarm with pinned posts, and to one agent with a message.
 
-    The swarm has the following communication events. Define none of them anew; design so that each has its
-    place:
-
-    TASK_ASSIGNED, TASK_ACCEPTED, TASK_STARTED: the hub gives a ready task to a free agent of its role.
-    TASK_BLOCKED: a blocker post, or a question, on the board.
-    TASK_COMPLETED, OUTPUT_SUBMITTED: a conclusion, which an inspector reviews.
-    TASK_FAILED: the hub tells you with an item.
-    OUTPUT_REJECTED: a challenge of a reviewer, or your reject.
-    ESCALATION_REQUESTED: an item in your inbox.
-    MISSION_COMPLETED: the final report, which you sign off.
+    Cross-team work must use explicit task handoffs: a named task that the other team waits for.
 
     Agents should communicate using concise, structured messages.
 
@@ -709,7 +700,7 @@ swarm-architect:
 
     Output:
 
-    COMMUNICATION_PROTOCOL
+    DELEGATION_PLAN
 
     ### PHASE 7: VALIDATION AND OPTIMIZATION
 
@@ -970,7 +961,7 @@ swarm-architect:
     [ ] Specialist roles are properly scoped.
     [ ] Reporting relationships are valid.
     [ ] Dependencies are identified.
-    [ ] Communication protocols exist.
+    [ ] Cross-team handoffs are explicit.
     [ ] Permission boundaries are explicit.
     [ ] Deliverables have acceptance criteria.
     [ ] Failure recovery procedures exist.
