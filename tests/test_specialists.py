@@ -201,6 +201,28 @@ def test_a_task_for_busy_workers_falls_back_to_a_specialist_like_them_that_costs
     hub.board.close()
 
 
+def test_a_crew_of_specialists_takes_the_workers_tasks_at_once(config_file, tmp_path, monkeypatch):
+    # The Admin hired specialists tailored to the work and no worker: a task for a worker goes to one at once, on
+    # any model, since no worker would ever take it.
+    hub = make_swarm(config_file, tmp_path, monkeypatch, ROLES, {})
+    hub.crew.hire("admin", "framer", "claude", like="worker", prompt="Writes LaTeX frames.")
+    first = add_task(hub, "Write the title frame")
+    assert hub.crew.backlog() == {}  # no item to hire a worker for it
+    hub.crew.schedule()
+    assert hub.board.get_task(first)["assignee"] == "framer-1"
+    assert (
+        hub.board.events()[0]["reason"]
+        == f"Task t{first} is for a worker, and the crew has none: framer-1, a framer, takes it."
+    )
+    hub.crew.hire("admin", "worker", "small")
+    hub.board.set_task("worker-1", first)  # with a worker, its tasks wait for it first, as ever
+    second = add_task(hub, "Write the last frame")
+    hub.board.set_task("framer-1", None)
+    hub.crew.schedule()
+    assert hub.board.get_task(second)["status"] == "open"
+    hub.board.close()
+
+
 def test_every_agent_has_a_profile_the_others_read(config_file, tmp_path, monkeypatch):
     roles = {
         **ROLES,
