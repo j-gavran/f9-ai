@@ -525,6 +525,8 @@ def test_the_manual_is_plain_and_starts_the_admin_on_a_wide_course():
     assert "up to the room to hire that the briefing shows" in steps and "waves" not in manual
     assert "specialists tailored to the goal rather than generic workers" in steps  # those that do the work
     assert "what it is for, what it delivers and what it leaves to others" in steps  # as the architect's skill has it
+    assert "Give each kind of know-how the work takes a role of its own" in steps  # not one role for all the work
+    assert "is a generic worker under another name: split it" in steps
     assert "with one owner for each deliverable" in steps and "Saving replaces them" in manual
     assert "Put the planners on Claude or another model that costs money, when the quota has one" in steps
     assert "in no subforum, each small, each with a name" in steps

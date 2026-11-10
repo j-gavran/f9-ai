@@ -31,8 +31,10 @@ TASK_ORDER = ("open", "assigned", "working", "review", "done", "failed", "cancel
 MAKE_UP = (
     "Hire specialists tailored to the work rather than generic workers: for the kind of work that waits, a role of "
     "its own, under a new role name, with like set to the role it works as, such as worker, whose tasks, tools and "
-    "budgets it gets, and a prompt that says what it is for, what it delivers and what it leaves to others. Keep those "
-    "the crew has while they fit the work, and make up a new one only when the work needs know-how none of them has."
+    "budgets it gets, and a prompt that says what it is for, what it delivers and what it leaves to others. A role "
+    "that joins several kinds of work, or that most of the crew shares, is a generic worker under another name: split "
+    "it. Keep the roles the crew has while they fit the work, and make up a new one only when the work needs know-how "
+    "none of them has."
 )
 BRIEF_HEAD = (
     "Summarize for the Admin what the agents wrote, below, before it wakes. Beside your summary, the Admin sees the "
@@ -127,10 +129,12 @@ the hub hires them: skip this step.
 - A deputy, which accepts the routine results for you, and a scribe, which sums up for you what the agents wrote and \
 writes the report.
 - The agents that do the work, on every model of the quota, up to the room to hire that the briefing shows: \
-specialists tailored to the goal rather than generic workers. For each kind of work it needs, hire one role: a \
-specialist of the crew tool that fits, else a new role, with like set to worker and a prompt that says what it is \
-for, what it delivers and what it leaves to others. No role without work of its own, and generic workers only for \
-work that no specialist fits. Your user gave you these models to get the work done: use them all.
+specialists tailored to the goal rather than generic workers. Give each kind of know-how the work takes a role of \
+its own: to find the material, to make the result, to shape it, to check it, and to judge it as the people it is for \
+will. For each, hire a specialist of the crew tool that fits, else a new role, with like set to worker and a prompt \
+that says what it is for, what it delivers and what it leaves to others. A role that joins several kinds of work, or \
+that most of the crew shares, is a generic worker under another name: split it. Generic workers only for work that \
+no specialist fits. Your user gave you these models to get the work done: use them all.
 Put the planners on Claude or another model that costs money, when the quota has one: their plans steer all the \
 work. A review that waits holds up everyone, so put the inspectors, the deputy and the scribe on models that are not \
 local, when the quota has such: a local model has only a few slots. Put the inspectors on another model family than \
