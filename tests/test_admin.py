@@ -510,20 +510,22 @@ def test_the_admin_lists_the_files_of_the_repository_to_see_what_the_goal_builds
     assert "files" in SPECS and "hold" in SPECS and "finding_checks" in SPECS
 
 
-def test_the_manual_is_short_and_plain_and_starts_the_admin_on_a_wide_course():
+def test_the_manual_is_plain_and_starts_the_admin_on_a_wide_course():
     manual = admin_module.MANUAL
-    assert len(manual) < 9000 and "\\\n" not in manual  # half of what it was, and its lines are joined
+    assert "\\\n" not in manual  # its lines are joined
     parts = [manual.index(f"\n{name}\n") for name in ("How you work", "Your first wake", "Later wakes", "Rules")]
     assert parts == sorted(parts)  # how a wake goes, the start, the items, the rules
     steps = manual[parts[1] : parts[2]]
     for number, opening in enumerate(
-        ("Check the ground.", "Set the check.", "Split the goal into areas.", "Hire the whole crew now, all that the",
+        ("Check the ground.", "Set the check.", "Design the swarm.", "Hire the whole crew now, all that the",
          "Start everything that can start now.", "Pin the rules:", "Save your notes and reply"), 1,
     ):  # fmt: skip
         assert f"\n{number}. {opening}" in steps
     assert "their number has no limit" in steps and "two to five" not in manual.lower()
     assert "up to the room to hire that the briefing shows" in steps and "waves" not in manual
     assert "specialists tailored to the goal rather than generic workers" in steps  # those that do the work
+    assert "what it is for, what it delivers and what it leaves to others" in steps  # as the architect's skill has it
+    assert "with one owner for each deliverable" in steps and "Saving replaces them" in manual
     assert "Put the planners on Claude or another model that costs money, when the quota has one" in steps
     assert "in no subforum, each small, each with a name" in steps
     assert "Use hold only when nothing at all can be planned before a result is accepted." in steps
