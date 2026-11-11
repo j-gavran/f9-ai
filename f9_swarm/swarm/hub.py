@@ -1374,6 +1374,20 @@ class Hub:
         self.board.resolve_post(post_id, f"signed off by {actor.name}")
         self.write_report()
 
+    def write_final_report(self, actor: Actor, title: str, text: str, reason: str) -> dict[str, Any]:
+        """Post the final report that `actor`, the Admin, wrote in Markdown, and sign it off: it is written to the
+        report file in the subforum's folder, whose path this returns with the post.
+        """
+        self.powers.check(actor, "sign_off")
+        if not text.strip():
+            raise BoardError("A final report needs its text.")
+        if not reason.strip():
+            raise BoardError("Every decision needs a reason.")
+        title = " ".join(title.split())[: self.board.title_chars] or "Final report"
+        post = self.board.post(actor.name, "report", title, text, whole=True)  # as long as the Admin wrote it
+        self.sign_off(actor, post, reason)
+        return {"post": post, "path": str(self.report_file())}
+
     def approve_checkpoint(self, actor: Actor, post_id: int, reason: str) -> None:
         """Approve checkpoint `post_id`: the swarm continues from it, and the threads quiet since close."""
         self.powers.check(actor, "approve_plan")
@@ -2014,8 +2028,9 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
                 return {"closed": False, "summary": "", "posts": with_names(board, posts)}
             kept = [item for item in posts if item["id"] in (root, post["id"]) or item["type"] == "decision"]
             return {"closed": True, "summary": posts[0]["summary"] if posts else "", "posts": with_names(board, kept)}
-        if parts == ["report"]:
-            return {"text": hub.report()}
+        if parts == ["report"]:  # the final report, and where its file is once signed off
+            signed = bool(board.get("report_post"))
+            return {"text": hub.report(), "signed": signed, "path": str(hub.report_file()) if signed else ""}
         if parts == ["ledger"]:  # where the swarm stands, for its agents and on its website
             return {"text": hub.crew.ledger()}
         if parts == ["subforums"]:
@@ -2137,6 +2152,10 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
             if drafted is None:
                 raise BoardError("The crew has no scribe to draft the report.")
             return {"task": drafted}
+        if parts == ["report", "write"]:
+            return hub.write_final_report(
+                actor, str(data.get("title", "")), str(data.get("text", "")), str(data.get("reason", ""))
+            )
         if parts == ["report", "sign"]:
             hub.sign_off(actor, _int(data.get("post"), "post"), str(data.get("reason", "")))
             return {"signed": _int(data.get("post"), "post")}

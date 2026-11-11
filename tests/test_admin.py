@@ -605,7 +605,7 @@ def test_the_manual_is_plain_and_starts_the_admin_on_a_wide_course():
                  "done, report"):  # fmt: skip
         assert f"\n- {kind}: " in later  # what to do with each kind of item that waits
     for tool in ("design", "notes", "files", "checks", "finding_checks", "add_task", "open_subforum", "hold", "post", "close_item",
-                 "accept", "read_post", "message", "approve_checkpoint", "draft_report", "sign_off", "stop_swarm",
+                 "accept", "read_post", "message", "approve_checkpoint", "write_report", "stop_swarm",
                  "set_phase", "round", "overturn", "closures", "close_subforum"):  # fmt: skip
         assert tool in SPECS and re.search(rf"\b{tool}\b", manual), tool  # it names the tools it has, and no other
 

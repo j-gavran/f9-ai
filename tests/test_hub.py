@@ -271,6 +271,11 @@ def test_the_commands_run_a_whole_swarm(config_file, tmp_path, capsys, monkeypat
         assert cli.main(["status", *config]) == 0
         out = capsys.readouterr().out
         assert "Find the NaN" in out and "admin    manual" in out
+        written = tmp_path / "final.md"
+        written.write_text("## Found\n\nThe clamp, #3.\n")
+        assert cli.main(["write-report", "The NaN hunt", str(written), "--reason", "Goal met", *config]) == 0
+        out = capsys.readouterr().out
+        assert out.startswith("Signed off the final report #") and "report.md." in out  # and where it is
         assert cli.main(["brief", *config]) == 0
         assert capsys.readouterr().out.startswith("# Goal\nFind the NaN\n\n# State\n")
         assert cli.main(["close", "99", "--note", "Nothing to do", *config]) == 1  # no such item
@@ -354,3 +359,33 @@ def test_the_user_keeps_their_name_from_the_agents_the_admin_hires(config_file, 
     hub = Hub(config, lifecycle.create(config.swarm, "Find the NaN", tmp_path, 1.0, 2.0, config.files), path)
     assert hub.board.actor("user")["rank"] == "user"  # an owner called like the hub's own actors
     hub.board.close()
+
+
+def test_the_admin_writes_the_final_report_as_long_as_it_is_and_hears_where_its_file_is(running):
+    hub, admin, _ = running
+    text = (
+        "## What the swarm found\n\n" + "The NaN came from the fp16 softmax, #3. " * 2000
+    )  # far past any post's limit
+    answer = admin.post("/api/report/write", {"title": "  The NaN  hunt ", "text": text, "reason": "Goal met"})
+    assert answer["path"] == str(hub.report_file()) and Path(answer["path"]).read_text().count("fp16 softmax") == 2000
+    post = hub.board.get_post(answer["post"])
+    assert (post["type"], post["author"], post["title"], post["verdict"], post["pinned"]) == (
+        "report", "admin", "The NaN hunt", "accepted", 1,
+    )  # fmt: skip  # signed off, and pinned on the board
+    report = admin.get("/api/report")
+    assert report["signed"] and report["path"] == answer["path"] and "## What the swarm found" in report["text"]
+    with pytest.raises(HubError, match="needs its text"):
+        admin.post("/api/report/write", {"title": "Empty", "text": " ", "reason": "Goal met"})
+    worker = member(hub, admin)
+    with pytest.raises(HubError):
+        worker.post("/api/report/write", {"title": "Mine", "text": "Done.", "reason": "I say so"})  # the Admin's alone
+    assert [post["author"] for post in hub.board.latest_posts("report")] == ["admin"]  # and nothing of it posted
+    again = admin.post("/api/report/write", {"title": "T" * 500, "text": "Shorter.", "reason": "Rewritten"})
+    assert len(hub.board.get_post(again["post"])["title"]) == hub.board.title_chars  # cut, not refused
+    assert hub.board.get("report_post") == str(again["post"]) and "Shorter." in Path(again["path"]).read_text()
+
+
+def test_before_its_final_report_a_subforum_says_so_and_shows_no_path(running):
+    _, admin, _ = running
+    report = admin.get("/api/report")
+    assert (report["signed"], report["path"]) == (False, "") and "No report was signed off" in report["text"]

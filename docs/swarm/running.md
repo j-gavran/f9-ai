@@ -126,8 +126,8 @@ subforum closes.
   Claude, a fresh Claude session, on your runner and your Claude login, which needs no pledge, being your own use
   of your account, or, when your runner has no Claude, on a runner whose pledge gives the model; on a CERN or local
   model, the agents' own loop with the Admin's tools, on your runner or another's. When the check passes on the
-  integration branch and no work is left, it hears of it at once, to have the final report written and close the
-  subforum, and of the report once written, to sign it off. A blocker the crew could not help with, or that tags
+  integration branch and no work is left, it hears of it at once, to write the final report and close the
+  subforum. A blocker the crew could not help with, or that tags
   `@admin`, a challenged result or a pause wakes it at once too; other items wait a little
   (`admin_wait_minutes`), so one wake handles several. Each wake starts from a short briefing and the notes the
   Admin left last time, so a wake costs about the same in the eighth hour as in the first.
@@ -289,8 +289,7 @@ For a goal such as answering the comments of a review, the swarm keeps a ledger 
 ## Finish
 
 ```bash
-f9-swarm report --draft     # the scribe drafts the final report from the accepted results
-f9-swarm sign-off POST      # sign it off
+f9-swarm write-report "SeeSaw bug hunt" report.md --reason "Goal met"   # you write the final report and sign it off
 f9-swarm stop --reason "Goal met"
 f9-swarm report             # the report, also after the subforum closed
 ```
@@ -307,8 +306,8 @@ A subforum may have a time limit, from its start: in the form, as hours, or with
 pick the share of the limit, in percent, from which its Admin wraps up: 80 by default. The Admin plans the whole
 work to fit the limit from its first wake, and every briefing tells it the minutes left, in all and in percent of
 the limit, and when it wraps up. At the wrap-up share the hub wakes it once: it starts no new part of the work,
-finishes what runs, has the areas rolled up and the final report drafted. When the time is up the hub wakes it
-again, to sign the report off and stop the swarm. The hub stops nothing for the limit itself: a subforum closes
+finishes what runs, has the areas rolled up and writes the final report. When the time is up the hub wakes it
+again, to stop the swarm. The hub stops nothing for the limit itself: a subforum closes
 by itself only after `max_hours` (24). The Budget card of the subforum shows the time against its limit, and a
 master changes the limit with `f9-swarm master caps NAME --hours H --wrap-up P`; the Admin cannot.
 
