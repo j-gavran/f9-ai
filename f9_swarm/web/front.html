@@ -188,8 +188,9 @@ const VIAS = [["board", "agents of subforums"], ["agent", "subagents"], ["mcp", 
 // A subagent's state, the key of its color, and its name.
 const AGENT_STATES = [["done", "done", "done"], ["running", "working", "running"], ["waiting", "waiting", "waiting"], ["failed", "failed", "failed"],
   ["stopped", "stopped", "stopped"]];
-const FOCUSED_STEPS = 120;  // a chart of more steps than this leaves them out of the keyboard's way: its table has them
-const HEAT_ROWS = 600;  // the rows of a heat map's table at most, the latest
+const FOCUSED_STEPS = 120;  // a chart of more steps than this leaves them out of the keyboard's way: they show on hover
+// The series of a chart by where its models run, in the order they stack: [key, name, class].
+const TIER_SERIES = [["local", "GPU pcs", "tier-local"], ["cern", "CERN", "tier-cern"], ["claude", "Claude", "tier-claude"], ["other", "other", "tier-other"]];
 const DAY = 86400;
 const SPANS = [[3600, "1 hour"], [6 * 3600, "6 hours"], [DAY, "24 hours"], [7 * DAY, "7 days"], [30 * DAY, "30 days"], [90 * DAY, "90 days"]];
 const STEP_NAMES = [[60, "minute"], [300, "5 minutes"], [900, "15 minutes"], [3600, "hour"], [3 * 3600, "3 hours"], [6 * 3600, "6 hours"], [DAY, "day"]];
@@ -198,7 +199,7 @@ const MOST_STEPS = 400;  // the most steps the daemon draws
 const LONGEST = 360 * DAY;  // the longest range
 const SHORTEST = 300;  // the shortest range, in seconds: five steps of a minute
 const RANGE_KEY = "f9-swarm-home-range";  // where this tab keeps the range its viewer picked
-const HEAT = 6;  // the steps of the blue ramp of a heat map, from little to all
+const HEAT = 6;  // the steps of a heat map, from little to all: its color ever stronger
 const MOST_LANES = 14;  // subforums on the chart of the subforums, the latest
 // The charts of time share their geometry, so that their times line up, one above the other.
 const TIME = {width: 760, left: 150, right: 10};
@@ -238,21 +239,8 @@ function tipOf(title, rows) {
   return `data-tip="${esc(JSON.stringify([title, rows]))}" tabindex="0"`;
 }
 
-// A trend in a stat tile: the values as a line in the quiet ink, the latest a dot in the accent.
-function sparkline(values, label) {
-  if (!values.length || !values.some((value) => value)) return "";
-  const width = 132, height = 28, top = 4;
-  const max = Math.max(...values);
-  const step = width / Math.max(values.length - 1, 1);
-  const points = values.map((value, index) => [index * step, height - top - (value / max) * (height - 2 * top)]);
-  const path = points.map(([x, y], index) => `${index ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)}`).join("");
-  const [x, y] = points[points.length - 1];
-  return `<svg class="spark" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(label)}">
-    <path d="${path}"/><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.5"/></svg>`;
-}
-
-function tile(label, value, spark = "", note = "") {
-  return `<div class="tile"><span class="tile-label">${esc(label)}</span><strong>${esc(value)}</strong>${spark}${note ? `<span class="meta">${esc(note)}</span>` : ""}</div>`;
+function tile(label, value, note = "") {
+  return `<div class="tile"><span class="tile-label">${esc(label)}</span><strong>${esc(value)}</strong>${note ? `<span class="meta">${esc(note)}</span>` : ""}</div>`;
 }
 
 // A whole split into its parts, as a thin bar: each part a block, in order, its width its share.
@@ -392,16 +380,15 @@ function homeNow(now, hosts) {
   const waiting = now.models.reduce((sum, model) => sum + model.waiting, 0);
   const requests = now.running.filter((job) => job.what === "session").length;
   const outside = now.subagents.length + requests;
-  const hourly = now.hours.map((bucket) => sumTiers(bucket.tokens));
   const idleNote = crew.length ? `${crew.length - working} idle` : "no crew";
   return `<div class="card home"><div class="label">Now</div><h2 class="home-title">What the swarm is doing</h2>
     <div class="tiles">
       ${tile("Open subforums", compact(forums.length))}
-      ${tile("Agents at work", crew.length ? `${working} of ${crew.length}` : "0", "", idleNote)}
-      ${tile("GPU slots in use", slots ? `${inUse} of ${slots}` : "none up", "", waiting ? `${waiting} waiting for a model` : "no one waits")}
-      ${tile("Outside the boards", compact(outside), "", `${plural(now.sessions.length, "MCP session")} open`)}
-      ${tile("Tokens today", compact(sumTiers(now.today.tokens)), sparkline(hourly, "Tokens in each of the last 24 hours"), "the last 24 hours")}
-      ${tile("Spent today", dollars(now.today.usd), "", "on Claude and CERN")}
+      ${tile("Agents at work", crew.length ? `${working} of ${crew.length}` : "0", idleNote)}
+      ${tile("GPU slots in use", slots ? `${inUse} of ${slots}` : "none up", waiting ? `${waiting} waiting for a model` : "no one waits")}
+      ${tile("Outside the boards", compact(outside), `${plural(now.sessions.length, "MCP session")} open`)}
+      ${tile("Tokens today", compact(sumTiers(now.today.tokens)), "since midnight")}
+      ${tile("Spent today", dollars(now.today.usd), "on Claude")}
     </div>${homeCrews(now)}${homeOutside(now)}</div>`;
 }
 
@@ -514,42 +501,56 @@ function homeGpus(hosts) {
     <div class="meta" style="margin-top:6px">As the runners last saw them, with each server's requests at that moment; <a href="#/compute">Compute</a> has every detail.</div></div>`;
 }
 
-// The history of the range picked: the headline numbers with their trends, the charts of time, which a drag or a
-// click zooms into, and what the range holds by model, user, subforum, tool and client, and its failures.
+// The history of the range picked: a chart of time for each measure, all of one size and their times one above the
+// other, which a drag or a click zooms into; then what the range holds by model, user, subforum, tool and client, and
+// its failures.
 function homeHistory(history, now) {
   const bounds = {from: history.start, to: history.end, step: history.step};
-  const buckets = history.buckets;
-  const series = (pick) => buckets.map(pick);
-  const sum = (values) => values.reduce((total, value) => total + value, 0);
-  const tokens = series((bucket) => sumTiers(bucket.tokens));
-  const tools = series((bucket) => sum(Object.values(bucket.tools)));
-  const pick = {
-    tokens, requests: series((b) => b.requests), usd: series((b) => b.usd), gpu: series((b) => b.gpu_hours), done: series((b) => b.done),
-    failed: series((b) => b.failed), accepted: series((b) => b.accepted), agents: series((b) => b.subagents), tools,
-  };
-  const per = `each ${stepName(bounds.step)}`;
-  const tiles = `<div class="tiles">
-    ${tile("Tokens", compact(sum(tokens)), sparkline(tokens, `Tokens ${per}`), `${compact(sum(series((b) => b.own)))} outside the boards`)}
-    ${tile("Requests to models", compact(sum(pick.requests)), sparkline(pick.requests, `Requests ${per}`))}
-    ${tile("Spent", dollars(sum(pick.usd)), sparkline(pick.usd, `Dollars ${per}`), "on Claude and CERN")}
-    ${tile("GPU-hours", sum(pick.gpu).toFixed(1), sparkline(pick.gpu, `GPU-hours ${per}`))}
-    ${tile("Tasks done", compact(sum(pick.done)), sparkline(pick.done, `Tasks done ${per}`), `${compact(sum(pick.failed))} failed`)}
-    ${tile("Conclusions accepted", compact(sum(pick.accepted)), sparkline(pick.accepted, `Conclusions accepted ${per}`))}
-    ${tile("Subagents started", compact(sum(pick.agents)), sparkline(pick.agents, `Subagents ${per}`))}
-    ${tile("Tool calls", compact(sum(tools)), sparkline(tools, `Tool calls ${per}`))}</div>`;
-  const charts = `<h3 class="home-sub">Tokens, by where they ran</h3>${sum(tokens) ? tokenChart(history) : emptyChart("No tokens in this range.")}
-    <h3 class="home-sub">Slots of the GPU pcs: in use, of all</h3>${slotsChart(history)}
-    <h3 class="home-sub">The subforums</h3>${lanesChart(history, now)}
-    <h3 class="home-sub">How busy each GPU pc was</h3>${heatChart(history.pcs.map((row) => ({name: row.host, cells: row.cells})), history, pcCell,
-      "Each GPU pc's work in each step", "the GPU's work")}
-    <h3 class="home-sub">How full each model was</h3>${heatChart(history.load.map((row) => ({name: row.model, tier: row.tier, cells: row.cells})), history, modelCell,
-      "Each model's slots in use in each step", "of its slots in use")}`;
+  const sum = (pick) => history.buckets.reduce((total, bucket) => total + pick(bucket), 0);
+  const viaSum = (bucket) => VIAS.reduce((total, [key]) => total + (bucket.tools[key] || 0), 0);
+  const kwh = sum((bucket) => bucket.kwh);
+  const charts = [
+    chartSection("Tokens, by where they ran", compact(sum((bucket) => sumTiers(bucket.tokens))),
+      `${compact(sum((bucket) => bucket.own))} of them outside the boards`, "No tokens in this range.",
+      columnChart(history, {label: "Tokens", series: TIER_SERIES, value: (bucket, key) => bucket.tokens[key] || 0, keyed: true,
+        more: (bucket) => [["", "outside the boards", compact(bucket.own)]]})),
+    chartSection("Requests to the models, by where they ran", compact(sum((bucket) => bucket.requests)), "", "No request in this range.",
+      columnChart(history, {label: "Requests to the models", series: TIER_SERIES, value: (bucket, key) => (bucket.requests_by || {})[key] || 0, whole: true, keyed: true})),
+    chartSection("Dollars spent, by where they ran", dollars(sum((bucket) => bucket.usd)), "the GPU pcs and the CERN AI Gateway are free",
+      "Nothing spent in this range.",
+      columnChart(history, {label: "Dollars", series: TIER_SERIES, value: (bucket, key) => (bucket.usd_by || {})[key] || 0, format: dollars, keyed: true})),
+    chartSection("GPU-hours of the swarm's servers", sum((bucket) => bucket.gpu_hours).toFixed(1), kwh ? `${kwh.toFixed(1)} kWh` : "",
+      "No GPU time in this range.",
+      columnChart(history, {label: "GPU-hours", series: [["gpu", "GPU-hours", "tier-local"]], value: (bucket) => bucket.gpu_hours,
+        format: (value) => value.toFixed(value && value < 1 ? 2 : 1), more: (bucket) => [["", "kWh", bucket.kwh.toFixed(2)]]})),
+    slotsChart(history),
+    chartSection("Tasks, done and failed", `${compact(sum((bucket) => bucket.done))} done`, `${compact(sum((bucket) => bucket.failed))} failed`,
+      "No task done or failed in this range.",
+      columnChart(history, {label: "Tasks", series: [["done", "done", "s-done"], ["failed", "failed", "s-failed"]], value: (bucket, key) => bucket[key], whole: true})),
+    chartSection("Conclusions accepted", compact(sum((bucket) => bucket.accepted)), "", "No conclusion accepted in this range.",
+      columnChart(history, {label: "Conclusions accepted", series: [["accepted", "conclusions accepted", "s-count"]], value: (bucket) => bucket.accepted, whole: true})),
+    chartSection("Subagents started", compact(sum((bucket) => bucket.subagents)), "by the users' chats, their VS Code and f9-swarm run",
+      "No subagent started in this range.",
+      columnChart(history, {label: "Subagents started", series: [["subagents", "subagents started", "s-count"]], value: (bucket) => bucket.subagents, whole: true})),
+    chartSection("Tool calls", compact(sum(viaSum)), "by the agents of the subforums, the subagents and the users' MCP clients",
+      "No tool call in this range.",
+      columnChart(history, {label: "Tool calls", series: [["tools", "tool calls", "s-count"]], value: viaSum, whole: true,
+        more: (bucket) => VIAS.filter(([key]) => bucket.tools[key]).map(([key, name]) => ["", `by ${name}`, compact(bucket.tools[key])])})),
+    chartSection("The subforums", "", "", "No subforum in this range.", lanesChart(history, now)),
+    chartSection("How busy each GPU pc was", "", "", "No samples in this range: the daemon samples the GPU pcs every minute.",
+      heatChart(history.pcs.map((row) => ({name: row.host, tier: "local", cells: row.cells})), history, pcCell, "Each GPU pc's work in each step", "busy")),
+    chartSection("How full each model was", "", "each in its own color", "No samples in this range: the daemon samples the models every minute.",
+      heatChart(history.load.map((row) => ({name: row.model, tier: row.tier, cells: row.cells})), history, modelCell, "Each model's slots in use in each step", "in use")),
+  ];
   return `<div class="card home" id="history"><div class="label">History</div><h2 class="home-title">What the swarm did</h2>
-    ${rangeControls(bounds)}${tiles}${charts}<div class="home-grid">${homeBreakdowns(history)}</div></div>`;
+    ${rangeControls(bounds)}${charts.join("")}<div class="home-grid">${homeBreakdowns(history)}</div></div>`;
 }
 
-function emptyChart(text) {
-  return `<div class="empty-note">${esc(text)}</div>`;
+// A measure of the history: its heading with its total in the range, a note under it, and its chart, or `empty` when
+// the range has none of it.
+function chartSection(title, total, note, empty, chart) {
+  return `<section class="history-chart"><h3 class="home-sub">${esc(title)}${chart && total ? ` <b class="chart-total">${esc(total)}</b>` : ""}</h3>
+    ${note ? `<div class="meta sub-note">${esc(note)}</div>` : ""}${chart || `<div class="empty-note">${esc(empty)}</div>`}</section>`;
 }
 
 function rangeControls(bounds) {
@@ -601,17 +602,24 @@ function columnPath(x, top, width, height, round) {
   return `M${x.toFixed(2)},${(top + height).toFixed(2)}V${(top + r).toFixed(2)}${r ? `Q${x.toFixed(2)},${top.toFixed(2)} ${(x + r).toFixed(2)},${top.toFixed(2)}` : ""}H${(x + width - r).toFixed(2)}${r ? `Q${(x + width).toFixed(2)},${top.toFixed(2)} ${(x + width).toFixed(2)},${(top + r).toFixed(2)}` : ""}V${(top + height).toFixed(2)}Z`;
 }
 
-function tokenChart(history) {
+// A chart of columns in time, one a step, stacked by `series`, [key, name, class] each, whose values `value(bucket,
+// key)` gives, in whole numbers when `whole`: the same for every measure, each column's tooltip with every series and
+// `more(bucket)` rows besides; a line of `overlay` over the columns, such as all the slots, which the scale makes room
+// for. Its legend shows with two series or more, or always when `keyed`, as where a model runs. None, null, when the
+// range has none of it.
+function columnChart(history, {label, series, value, format = compact, whole = false, more = () => [], overlay = null, keyed = false}) {
   const bounds = {from: history.start, to: history.end, step: history.step};
   const buckets = history.buckets;
-  const height = 230, top = 12, bottom = 24, plotH = height - top - bottom;
-  const tiers = TIER_ORDER.filter((tier) => buckets.some((bucket) => bucket.tokens[tier]));
-  const totals = buckets.map((bucket) => sumTiers(bucket.tokens));
-  const scale = ticks(Math.max(...totals));
+  const height = 210, top = 14, bottom = 24, plotH = height - top - bottom;
+  const shown = series.filter(([key]) => buckets.some((bucket) => value(bucket, key)));
+  const totals = buckets.map((bucket) => shown.reduce((sum, [key]) => sum + value(bucket, key), 0));
+  const above = overlay ? Math.max(...buckets.map((bucket) => overlay.value(bucket) || 0)) : 0;
+  if (!totals.some((total) => total > 0) && !above) return null;
+  const scale = ticks(Math.max(...totals, above), whole);
   const max = scale[scale.length - 1];
-  const y = (value) => top + plotH - (value / max) * plotH;
-  const grid = scale.map((value) => `<line class="grid" x1="${TIME.left}" x2="${TIME.width - TIME.right}" y1="${y(value)}" y2="${y(value)}"/>
-    <text class="tick" x="${TIME.left - 6}" y="${y(value) + 4}" text-anchor="end">${compact(value)}</text>`).join("");
+  const y = (amount) => top + plotH - (amount / max) * plotH;
+  const grid = scale.map((amount) => `<line class="grid" x1="${TIME.left}" x2="${TIME.width - TIME.right}" y1="${y(amount).toFixed(2)}" y2="${y(amount).toFixed(2)}"/>
+    <text class="tick" x="${TIME.left - 6}" y="${(y(amount) + 4).toFixed(2)}" text-anchor="end">${esc(format(amount))}</text>`).join("");
   const peak = totals.indexOf(Math.max(...totals));
   const columns = buckets.map((bucket, index) => {
     const x0 = timeX(bounds, bucket.start), band = timeX(bounds, bucket.end) - x0;
@@ -619,70 +627,60 @@ function tokenChart(history) {
     const x = x0 + (band - barW) / 2;
     const gap = barW >= 4 ? 2 : 0;  // the surface between the parts of a column
     let base = y(0);
-    const present = tiers.filter((tier) => bucket.tokens[tier]);
-    const segments = present.map((tier, order) => {
-      const h = (bucket.tokens[tier] / max) * plotH;
+    const present = shown.filter(([key]) => value(bucket, key));
+    const segments = present.map(([key, , css], order) => {
+      const h = (value(bucket, key) / max) * plotH;
       const last = order === present.length - 1;
       const drawn = Math.max(h - (last ? 0 : gap), 0.8);
       const topY = base - h;
       base = topY;
-      return `<path class="tier-${tier}" d="${columnPath(x, last ? topY : topY + gap, barW, drawn, last)}"/>`;
+      return `<path class="${css}" d="${columnPath(x, last ? topY : topY + gap, barW, drawn, last)}"/>`;
     }).join("");
-    const rows = [...tiers.map((tier) => [`tier-${tier}`, TIER_NAMES[tier], compact(bucket.tokens[tier])]), ["", "in all", compact(totals[index])],
-      ["", "outside the boards", compact(bucket.own)], ["", "requests", compact(bucket.requests)], ["", "spent", dollars(bucket.usd)]];
-    const label = index === peak && totals[index] && buckets.length <= 120 ? `<text class="value" x="${(x + barW / 2).toFixed(1)}" y="${y(totals[index]) - 5}" text-anchor="middle">${compact(totals[index])}</text>` : "";
-    return `<g class="col">${stepHit(bounds, bucket, index, top, plotH, rows, buckets.length)}${segments}${label}</g>`;
+    const rows = [...shown.map(([key, name, css]) => [css, name, format(value(bucket, key))]),
+      ...(shown.length > 1 ? [["", "in all", format(totals[index])]] : []), ...(overlay ? overlay.rows(bucket) : []), ...more(bucket)];
+    const mark = index === peak && totals[index] && buckets.length <= 120
+      ? `<text class="value" x="${(x + barW / 2).toFixed(1)}" y="${(y(totals[index]) - 5).toFixed(1)}" text-anchor="middle">${esc(format(totals[index]))}</text>` : "";
+    return `<g class="col">${stepHit(bounds, bucket, index, top, plotH, rows, buckets.length)}${segments}${mark}</g>`;
   }).join("");
-  const table = `<details class="table-view"><summary class="meta">Show as a table</summary><table><tr><th>From</th>${tiers.map((tier) => `<th>${TIER_NAMES[tier]}</th>`).join("")}<th>In all</th><th>Outside the boards</th><th>Requests</th><th>Spent</th></tr>
-    ${buckets.slice().reverse().filter((bucket) => sumTiers(bucket.tokens)).map((bucket) => `<tr><td>${esc(bucketName(bucket, bounds.step))}</td>${tiers.map((tier) => `<td>${(bucket.tokens[tier] || 0).toLocaleString("en")}</td>`).join("")}
-      <td>${sumTiers(bucket.tokens).toLocaleString("en")}</td><td>${bucket.own.toLocaleString("en")}</td><td>${bucket.requests.toLocaleString("en")}</td><td>${dollars(bucket.usd)}</td></tr>`).join("")}</table></details>`;
-  return `${legend(tiers.map((tier) => [`tier-${tier}`, TIER_NAMES[tier]]))}
-    ${timeSvg(height, `Tokens ${rangeName(bounds)}, by where they ran`, `${grid}<line class="axis" x1="${TIME.left}" x2="${TIME.width - TIME.right}" y1="${y(0)}" y2="${y(0)}"/>${columns}${timeAxis(bounds, buckets, height - 6)}`)}${table}`;
+  const line = overlay ? stepLine(bounds, buckets, (bucket) => overlay.value(bucket), y, overlay.css) : "";
+  const keys = [...shown.map(([, name, css]) => [css, name]), ...(overlay ? [[overlay.css, overlay.name, "line"]] : [])];
+  return `${keys.length > 1 || keyed ? legend(keys) : ""}
+    ${timeSvg(height, `${label}, ${rangeName(bounds)}`, `${grid}<line class="axis" x1="${TIME.left}" x2="${TIME.width - TIME.right}" y1="${y(0)}" y2="${y(0)}"/>${columns}${line}${timeAxis(bounds, buckets, height - 6)}`)}`;
 }
 
-// The slots of the GPU pcs in each step, as the daemon sampled them every minute: those in use, an area, and all of
-// them, a line; the shares waiting for one in the tooltip and the table.
+// A line of steps over a chart of time: level across each step that has a value, broken where none has one.
+function stepLine(bounds, buckets, value, y, css) {
+  let path = "", drawing = false;
+  for (const bucket of buckets) {
+    const amount = value(bucket);
+    if (!amount) {
+      drawing = false;
+      continue;
+    }
+    const x0 = timeX(bounds, bucket.start).toFixed(2), x1 = timeX(bounds, bucket.end).toFixed(2), level = y(amount).toFixed(2);
+    path += `${drawing ? "L" : "M"}${x0},${level}H${x1}`;
+    drawing = true;
+  }
+  return path ? `<path class="${css}" d="${path}"/>` : "";
+}
+
+// The slots of the GPU pcs in each step, as the daemon sampled them every minute: those in use, columns, and all of
+// them, a line; the shares that waited for one in the tooltips.
 function slotsChart(history) {
-  const bounds = {from: history.start, to: history.end, step: history.step};
-  const buckets = history.buckets;
-  const sampled = history.load.some((row) => row.tier === "local" && row.cells.some(Boolean));
-  if (!sampled) return emptyChart("No samples in this range: the daemon samples the models' slots every minute.");
-  const height = 160, top = 10, bottom = 24, plotH = height - top - bottom;
-  const has = buckets.map((_, index) => history.load.some((row) => row.tier === "local" && row.cells[index]));
-  const scale = ticks(Math.max(...buckets.map((bucket) => Math.max(bucket.slots.capacity, bucket.slots.running)), 1));
-  const max = scale[scale.length - 1];
-  const y = (value) => top + plotH - (value / max) * plotH;
-  const grid = scale.map((value) => `<line class="grid" x1="${TIME.left}" x2="${TIME.width - TIME.right}" y1="${y(value)}" y2="${y(value)}"/>
-    <text class="tick" x="${TIME.left - 6}" y="${y(value) + 4}" text-anchor="end">${compact(value)}</text>`).join("");
-  // Runs of the steps that have samples, each drawn as its own piece: a gap where the daemon sampled nothing.
-  const runs = [];
-  buckets.forEach((bucket, index) => {
-    if (!has[index]) return;
-    if (!runs.length || !has[index - 1]) runs.push([]);
-    runs[runs.length - 1].push(bucket);
-  });
-  const mid = (bucket) => timeX(bounds, (bucket.start + bucket.end) / 2).toFixed(2);
-  const line = (run, key) => run.map((bucket, index) => `${index ? "L" : "M"}${mid(bucket)},${y(bucket.slots[key]).toFixed(2)}`).join("");
-  const pieces = runs.map((run) => {
-    const area = `${line(run, "running")}L${mid(run[run.length - 1])},${y(0)}L${mid(run[0])},${y(0)}Z`;
-    const dots = run.length === 1 ? `<circle class="dot-local" cx="${mid(run[0])}" cy="${y(run[0].slots.running).toFixed(2)}" r="4"/>` : "";
-    return `<path class="area-local" d="${area}"/><path class="line-cap" d="${line(run, "capacity")}"/><path class="line-local" d="${line(run, "running")}"/>${dots}`;
-  }).join("");
-  const hits = buckets.map((bucket, index) => has[index] ? stepHit(bounds, bucket, index, top, plotH, [
-    ["line-local", "slots in use, on average", bucket.slots.running.toFixed(1)], ["line-cap", "slots up or free to start", bucket.slots.capacity.toFixed(1)],
-    ["", "shares waiting, on average", bucket.slots.waiting.toFixed(1)]], buckets.length) : "").join("");
-  const table = `<details class="table-view"><summary class="meta">Show as a table</summary><table><tr><th>From</th><th>In use</th><th>All</th><th>Waiting</th></tr>
-    ${buckets.slice().reverse().filter((_, index) => has[buckets.length - 1 - index]).map((bucket) => `<tr><td>${esc(bucketName(bucket, bounds.step))}</td>
-      <td>${bucket.slots.running.toFixed(1)}</td><td>${bucket.slots.capacity.toFixed(1)}</td><td>${bucket.slots.waiting.toFixed(1)}</td></tr>`).join("")}</table></details>`;
-  return `${legend([["line-local", "in use", "line"], ["line-cap", "up or free to start", "line"]])}
-    ${timeSvg(height, `Slots of the GPU pcs ${rangeName(bounds)}`, `${grid}<line class="axis" x1="${TIME.left}" x2="${TIME.width - TIME.right}" y1="${y(0)}" y2="${y(0)}"/>${hits}${pieces}${timeAxis(bounds, buckets, height - 6)}`)}${table}`;
+  const latest = history.buckets.slice().reverse().find((bucket) => bucket.slots.capacity);
+  const chart = columnChart(history, {label: "Slots of the GPU pcs", series: [["running", "in use, on average", "tier-local"]],
+    value: (bucket) => bucket.slots.running, format: (amount) => (Number.isInteger(amount) ? String(amount) : amount.toFixed(1)),
+    overlay: {name: "up or free to start", css: "line-cap", value: (bucket) => bucket.slots.capacity,
+      rows: (bucket) => [["line-cap", "up or free to start", bucket.slots.capacity.toFixed(1)], ["", "shares waiting, on average", bucket.slots.waiting.toFixed(1)]]}});
+  return chartSection("Slots of the GPU pcs: in use, of all", latest ? `${latest.slots.running.toFixed(0)} of ${latest.slots.capacity.toFixed(0)}` : "",
+    latest ? "in the latest step, on average" : "", "No samples in this range: the daemon samples the models' slots every minute.", chart);
 }
 
 // The subforums of the range: each a lane from its start to its close, or now, with its accepted conclusions on it.
 function lanesChart(history, now) {
   const bounds = {from: history.start, to: history.end, step: history.step};
   const lanes = history.lanes.slice().sort((a, b) => b.created - a.created).slice(0, MOST_LANES);
-  if (!lanes.length) return emptyChart("No subforum in this range.");
+  if (!lanes.length) return null;
   const laneH = 26, top = 6, axisH = 22;
   const height = top + lanes.length * laneH + axisH;
   const rows = lanes.map((forum, index) => {
@@ -696,31 +694,27 @@ function lanesChart(history, now) {
       ["", forum.closed ? "closed" : "is", forum.closed ? new Date(forum.closed * 1000).toLocaleString("en") : forum.status],
       ["", "tasks done", `${done} of ${total}`], ["", "conclusions accepted in this range", `${forum.accepted.length}`]]);
     const marks = forum.accepted.map((time) =>
-      `<circle class="mark" cx="${timeX(bounds, time).toFixed(2)}" cy="${yy + laneH / 2}" r="4" ${tipOf(forum.forum, [["", "conclusion accepted", new Date(time * 1000).toLocaleString("en")]])}/>`).join("");
+      `<circle class="mark" cx="${timeX(bounds, time).toFixed(2)}" cy="${yy + laneH / 2}" r="3.5" ${tipOf(forum.forum, [["", "conclusion accepted", new Date(time * 1000).toLocaleString("en")]])}/>`).join("");
     return `<a href="${forumLink(forum.forum)}"><text class="lane-name" x="${TIME.left - 10}" y="${yy + laneH / 2 + 4}" text-anchor="end">${esc(name)}</text></a>
       <rect class="lane ${open ? "lane-open" : "lane-closed"}" x="${start.toFixed(2)}" y="${yy + 7}" width="${(end - start).toFixed(2)}" height="${laneH - 14}" rx="4" ${tip}/>${marks}`;
   }).join("");
-  const table = `<details class="table-view"><summary class="meta">Show as a table</summary><table><tr><th>Subforum</th><th>Owner</th><th>Opened</th><th>Closed</th><th>Conclusions accepted in this range</th></tr>
-    ${lanes.map((forum) => `<tr><td>${esc(forum.forum)}</td><td>${esc(forum.owner)}</td><td>${new Date(forum.created * 1000).toLocaleString("en")}</td>
-      <td>${forum.closed ? new Date(forum.closed * 1000).toLocaleString("en") : esc(forum.status)}</td><td>${forum.accepted.length}</td></tr>`).join("")}</table></details>`;
   return `${legend([["lane-open", "open"], ["lane-closed", "closed"], ["mark", "conclusion accepted", "dot"]])}
-    ${timeSvg(height, `The subforums ${rangeName(bounds)}`, `<line class="grid" x1="${TIME.left}" x2="${TIME.left}" y1="${top}" y2="${height - axisH}"/>${rows}${timeAxis(bounds, history.buckets, height - 6)}`)}${table}`;
+    ${timeSvg(height, `The subforums, ${rangeName(bounds)}`, `<line class="grid" x1="${TIME.left}" x2="${TIME.left}" y1="${top}" y2="${height - axisH}"/>${rows}${timeAxis(bounds, history.buckets, height - 6)}`)}`;
 }
 
-// A heat map of time: a row for each pc or model, a cell for each step, the darker the busier; no cell where the
-// daemon sampled nothing.
+// A heat map of time: a row for each pc or model, a cell for each step, in the color of where it runs, the stronger the
+// busier; no cell where the daemon sampled nothing. Null when it sampled nothing in the range.
 function heatChart(rows, history, cellOf, label, what) {
   const bounds = {from: history.start, to: history.end, step: history.step};
   const buckets = history.buckets;
-  if (!rows.some((row) => row.cells.some(Boolean))) return emptyChart("No samples in this range: the daemon samples them every minute.");
+  if (!rows.some((row) => row.cells.some(Boolean))) return null;
   const kind = cellOf === pcCell ? "pc" : "model";
   homeHeat[kind] = {rows, buckets, step: bounds.step, cellOf};
-  const rowH = 18, top = 4, axisH = 22;
+  const rowH = 20, top = 4, axisH = 22;
   const height = top + rows.length * rowH + axisH;
   const body = rows.map((row, index) => {
     const yy = top + index * rowH;
     const name = row.name.length > 22 ? `${row.name.slice(0, 21)}…` : row.name;
-    const swatch = row.tier ? `<rect class="tier-${row.tier}" x="${TIME.left - 8}" y="${yy + 5}" width="4" height="${rowH - 10}" rx="1"/>` : "";
     const marks = buckets.map((bucket, step) => {
       const cell = row.cells[step];
       if (!cell) return "";
@@ -728,18 +722,16 @@ function heatChart(rows, history, cellOf, label, what) {
       const x = timeX(bounds, bucket.start), width = Math.max(timeX(bounds, bucket.end) - x - (buckets.length <= 120 ? 1 : 0), 0.6);
       const level = Math.min(HEAT - 1, Math.floor(found.share * HEAT));
       const wait = found.waiting ? `<rect class="wait" x="${x.toFixed(2)}" y="${yy}" width="${width.toFixed(2)}" height="2"/>` : "";
-      return `<rect class="heat-${level}" data-bucket="${step}" data-heat="${kind} ${index} ${step}" x="${x.toFixed(2)}" y="${yy + 2}" width="${width.toFixed(2)}" height="${rowH - 4}"/>${wait}`;
+      return `<rect class="tier-${row.tier} heat-${level}" data-bucket="${step}" data-heat="${kind} ${index} ${step}" x="${x.toFixed(2)}" y="${yy + 2}" width="${width.toFixed(2)}" height="${rowH - 4}"/>${wait}`;
     }).join("");
-    return `<text class="lane-name" x="${TIME.left - 12}" y="${yy + rowH / 2 + 4}" text-anchor="end">${esc(name)}</text>${swatch}${marks}`;
+    return `<text class="lane-name" x="${TIME.left - 10}" y="${yy + rowH / 2 + 4}" text-anchor="end">${esc(name)}</text>${marks}`;
   }).join("");
-  const scale = Array.from({length: HEAT}, (_, level) => `<i class="heat-swatch heat-${level}"></i>`).join("");
+  const ramp = kind === "pc" ? "tier-local" : "ramp-ink";
+  const scale = Array.from({length: HEAT}, (_, level) => `<i class="heat-swatch ${ramp} heat-${level}"></i>`).join("");
   const waits = rows.some((row) => row.cells.some((cell) => cell && cellOf(cell).waiting));
-  const key = `<div class="legend"><span>${esc(what)}: none ${scale} all</span>${waits ? '<span><i class="box wait"></i>shares waited for it</span>' : ""}<span>no cell: no sample</span></div>`;
-  const cells = buckets.flatMap((bucket, step) => rows.filter((row) => row.cells[step]).map((row) => [row, bucket, step])).reverse();
-  const table = `<details class="table-view"><summary class="meta">Show as a table${cells.length > HEAT_ROWS ? `, the latest ${HEAT_ROWS} cells` : ""}</summary><table><tr><th>${kind === "model" ? "Model" : "PC"}</th><th>From</th><th>Value</th></tr>
-    ${cells.slice(0, HEAT_ROWS).map(([row, bucket, step]) => `<tr><td>${esc(row.name)}</td><td>${esc(bucketName(bucket, bounds.step))}</td>
-      <td>${esc(cellOf(row.cells[step]).text)}</td></tr>`).join("")}</table></details>`;
-  return `${key}${timeSvg(height, `${label}, ${rangeName(bounds)}`, `${body}${timeAxis(bounds, buckets, height - 6)}`)}${table}`;
+  const tiers = kind === "model" ? TIER_ORDER.filter((tier) => rows.some((row) => row.tier === tier)).map((tier) => `<span><i class="box tier-${tier}"></i>${TIER_NAMES[tier]}</span>`).join("") : "";
+  const key = `<div class="legend">${tiers}<span>${esc(what)}: none ${scale} all</span>${waits ? '<span><i class="box wait"></i>shares waited for it</span>' : ""}<span>no cell: no sample</span></div>`;
+  return `${key}${timeSvg(height, `${label}, ${rangeName(bounds)}`, `${body}${timeAxis(bounds, buckets, height - 6)}`)}`;
 }
 
 // The tooltip of a cell of a heat map, made when the pointer comes: [title, rows].
@@ -758,14 +750,14 @@ function pcCell(cell) {
   const gb = (mib) => (mib / 1024).toFixed(1);
   const rows = [["", "busy, on average", `${Math.round(cell.utilization ?? 0)}%`]];
   if (cell.total_mib) rows.push(["", "GPU memory used", `${gb(cell.used_mib || 0)} of ${gb(cell.total_mib)} GB`], ["", "of it the swarm's servers", `${gb(cell.swarm_mib || 0)} GB`]);
-  return {share, rows, waiting: 0, text: `${Math.round(cell.utilization ?? 0)}% busy`};
+  return {share, rows, waiting: 0};
 }
 
 function modelCell(cell) {
   const share = cell.capacity ? Math.min(cell.running / cell.capacity, 1) : cell.running ? 1 : 0;
   const rows = [["", "in use, on average", `${cell.running.toFixed(1)} of ${cell.capacity.toFixed(1)}`], ["", "shares waiting, on average", cell.waiting.toFixed(1)],
     ["", "shares waiting, at most", `${cell.most}`]];
-  return {share, rows, waiting: cell.most > 0, text: `${cell.running.toFixed(1)} of ${cell.capacity.toFixed(1)} in use, ${cell.waiting.toFixed(1)} waiting`};
+  return {share, rows, waiting: cell.most > 0};
 }
 
 // What the range holds by model, user, subforum, tool and client, and its failures.
@@ -822,14 +814,15 @@ function homeFailures(history) {
   return `<ul class="failures">${items}</ul>`;
 }
 
-// Nice round ticks from 0 to past `max`: four or five of them.
-function ticks(max) {
+// Nice round ticks from 0 to past `max`: four or five of them, whole numbers when `whole`, such as a count.
+function ticks(max, whole = false) {
   if (max <= 0) return [0, 1];
   const rough = max / 4;
   const power = 10 ** Math.floor(Math.log10(rough));
-  const step = [1, 2, 2.5, 5, 10].map((factor) => factor * power).find((candidate) => candidate >= rough);
+  let step = [1, 2, 2.5, 5, 10].map((factor) => factor * power).find((candidate) => candidate >= rough);
+  if (whole) step = Math.max(1, Math.ceil(step));
   const found = [];
-  for (let value = 0; value < max + step; value += step) found.push(value);
+  for (let index = 0; index * step < max + step; index++) found.push(Number((index * step).toPrecision(12)));
   return found;
 }
 
