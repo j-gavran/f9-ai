@@ -585,7 +585,10 @@ def test_the_daemon_places_your_subagents_on_the_whole_pledge(pool):
          "usd": 0.25, "requests": 1, "role": "subagent", "runner": "bob", "client": "VS Code"},
     ]  # fmt: skip  # as your own use, on bob's pledge, which pays it
     calls = pool.board._all("SELECT tool, SUM(calls) AS n, via FROM tools GROUP BY tool, via ORDER BY tool")
-    assert calls == [{"tool": "Read", "n": 4, "via": "agent"}, {"tool": "knowledge_search", "n": 2, "via": "agent"}]
+    assert calls == [
+        {"tool": "knowledge_search", "n": 2, "via": "agent"},
+        {"tool": "read_file", "n": 4, "via": "agent"},
+    ]
     with pytest.raises(Forbidden):
         agents.report("not-a-token", {})
     assert (

@@ -54,6 +54,7 @@ from f9_swarm.swarm.board import (
     BoardError,
     client_name,
     tool_counts,
+    tool_name,
     topics_of,
 )
 from f9_swarm.swarm.client import HubError
@@ -629,7 +630,8 @@ class Swarm:
                                "usd": float(row["usd"] or 0)})  # fmt: skip
         tools: dict[str, dict[str, Any]] = {}
         for row in raw["by_tool"]:
-            entry = tools.setdefault(row["tool"], {"tool": row["tool"], "calls": 0, **dict.fromkeys(TOOL_VIAS, 0)})
+            name = tool_name(str(row["tool"]))  # as it counts now, whatever name it was recorded by
+            entry = tools.setdefault(name, {"tool": name, "calls": 0, **dict.fromkeys(TOOL_VIAS, 0)})
             if row["via"] in TOOL_VIAS:
                 entry[row["via"]] += int(row["n"] or 0)
                 entry["calls"] += int(row["n"] or 0)
