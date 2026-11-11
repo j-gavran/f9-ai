@@ -60,9 +60,8 @@ class DaemonConfig:
     timeout: float = 60.0  # seconds for one call
     masters: list[str] | None = None  # who steers every subforum, job, pc and user; None: the user it runs as
     endpoint_port: int = 0  # your runner's endpoint of the swarm's models on 127.0.0.1, or the next free port; 0: none
-    login_first: bool = (
-        False  # every use of the swarm's models needs your login: they are shared by pledge and fair share
-    )
+    login_first: bool = False  # every use of the swarm's models needs your login: shared by pledge and fair share
+    subagents: str = ""  # the copies of folders that agents work on without a board, as forums has the subforums'
 
     def __post_init__(self) -> None:
         if self.masters is not None:
@@ -72,6 +71,7 @@ class DaemonConfig:
         self.host = str(self.host or "")
         self.dir = str(self.dir or "")
         self.forums = str(self.forums or "")
+        self.subagents = str(self.subagents or "")
         self.backups = str(self.backups or "")
         self.keep_backups = int(self.keep_backups)
         self.port = int(self.port)
@@ -85,6 +85,8 @@ class DaemonConfig:
             raise ValueError(
                 f"daemon.dir and daemon.forums must be absolute folders, got {self.dir!r} and {self.forums!r}."
             )
+        if self.subagents and not Path(self.subagents).is_absolute():
+            raise ValueError(f"daemon.subagents must be an absolute folder, got {self.subagents!r}.")
         if not 0 < self.port < 65536:
             raise ValueError(f"daemon.port must be a port number, got {self.port}.")
         if self.poll_seconds <= 0 or self.timeout <= self.poll_seconds:

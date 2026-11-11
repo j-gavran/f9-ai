@@ -21,14 +21,18 @@ share of yours, beside your subforums, under the masters' allocations.
 - **Its agents**, those it starts with `start_agent`, and a run on Claude without your login, come from the whole
   pledge of the swarm, as a board's agents do. The pool places each on a runner whose pledge gives its model: a
   pledger's Claude login or CERN key, or any runner for a local model. It runs whole there, as that user, sandboxed
-  on another user's runner, as a task of another user's subforum is.
+  on another user's runner, as a task of another user's subforum is: it writes its own copy alone.
     - **No file tools (mode none)**, such as research in the knowledge base: nothing more.
-    - **Reads or changes files:** it works on its own copy of your folder, made when it starts, in the shared folder
-      of the subforums, which every runner reaches. The copy is the repository your folder is in, with your
-      uncommitted changes and new files, or the folder alone when it is in none; what git ignores stays out.
+    - **Reads or changes files:** it works on its own copy of your folder, made when it starts, in the swarm's
+      shared folder of copies, `daemon.subagents`, beside that of the subforums, which every runner reaches:
+      `subagents/<you>/<id>/repo`. The copy is one git repository at its top: the repository your
+      folder is in, with its history, your uncommitted changes and new files; or, when the folder is in none, the
+      folder alone, in a repository of its own. Repositories nested in it come along as plain files of the copy, so
+      that one repository holds every change. What a repository ignores stays out of it.
     - **What it changed comes back as a patch**, beside your runs (`~/.local/state/f9-swarm/subagents/`). Your
-      session reviews it and applies it with `git apply`; a run on a pledge applies it at its end. Your folder
-      itself is never touched by an agent elsewhere.
+      session reviews it and applies it with `git apply` at the top, which reaches into the nested repositories
+      too, and works in a folder without git as well; a run on a pledge applies it at its end. Your folder itself
+      is never touched by an agent elsewhere, and never gets a `.git` of the swarm's.
     - Its report comes back through the daemon.
 
 | | What it is | Its models |

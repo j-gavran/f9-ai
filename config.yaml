@@ -407,6 +407,7 @@ daemon:
   dir: /data0/jang/swarm     # on that machine: the board, the daemon's log and the login socket
   port: 8480
   forums: /ceph/grid/home/atlas/jang/local_llm/forums   # each subforum's copy of its repository and files, group f9
+  subagents: /ceph/grid/home/atlas/jang/local_llm/subagents   # the copies agents work on without a board, group f9
   poll_seconds: 20           # a runner's poll waits this long for work
   backups: /ceph/grid/home/atlas/jang/local_llm/swarm-backups   # a copy of the board a day, private: it holds tokens
   keep_backups: 14

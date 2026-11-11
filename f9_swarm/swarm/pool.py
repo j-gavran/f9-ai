@@ -659,11 +659,12 @@ class Pool:
 
     def start(
         self, forum: str, owner: str, key: str, module: str, args: list[str], env: dict[str, str], log: Path,
-        model: str, owner_only: bool, own: bool = False,
+        model: str, owner_only: bool, own: bool = False, sandbox: str = "",
     ) -> str:  # fmt: skip
         """Hand process `key` of subforum `forum` to a runner, the owner's first, else the one with the most room;
         return the runner's user. A process `own` runs on the owner's runner and account, such as the Admin's wake:
-        it needs the model ready there, and no pledge.
+        it needs the model ready there, and no pledge. On another user's runner it is sandboxed, and writes the
+        subforum's folder alone, or the folder `sandbox` when given, such as the copy of a subagent.
         """
         name = f"{forum}/{key}"
         with self._changed:
@@ -690,7 +691,7 @@ class Pool:
             self.processes[name] = Process(forum, key, model, runner.token, runner.user, own=own, owner=owner)
             runner.jobs.append({
                 "kind": "start", "key": name, "forum": forum, "owner": owner, "module": module, "args": args,
-                "env": env, "log": str(log), "model": model,
+                "env": env, "log": str(log), "model": model, "sandbox": sandbox,
             })  # fmt: skip
             self._changed.notify_all()
             return runner.user

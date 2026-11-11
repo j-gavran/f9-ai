@@ -140,8 +140,8 @@ ASSISTANT_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         "Start an agent of the F9 swarm on a task, in the background, and return its id at once: a subagent that "
         "runs on a model of the swarm, local by default, on the runner of a user who pledges it, with the tools of "
         "its mode and the knowledge base, arXiv and ATLAS Search. With files, it works on its own copy of the "
-        "working directory as it is now, your uncommitted changes with it, and what it changes comes back as a "
-        "patch that you review and apply. Start several to work side by side, then wait for them with "
+        "working directory as it is now, your uncommitted changes and the repositories nested in it with it, and "
+        "what it changes comes back as one patch that you review and apply. Start several to work side by side, then wait for them with "
         "agent_status. The agent sees only the task text and the files it reads: name the files, say what done "
         "means and how to check it, and what must not change. One goal per task. A local model is slower and "
         "weaker than you, and a task that fails costs only time: check every result.",
@@ -276,11 +276,11 @@ def start_subagent(
     copy, subdir = None, ""
     if mode != "none":
         assert folder is not None  # noqa: S101  an agent with files has its folder
-        if not config.daemon.forums:
+        if not config.daemon.subagents:
             raise CopyError(
-                "The swarm has no shared folder (daemon.forums): an agent with files works in a copy there."
+                "The swarm has no shared folder of copies (daemon.subagents): an agent with files works on a copy there."
             )
-        copy, subdir = make_copy(Path(config.daemon.forums), getpass.getuser(), folder)
+        copy, subdir = make_copy(Path(config.daemon.subagents), getpass.getuser(), folder)
     data = {
         "task": task, "model": model, "mode": mode, "workdir": str(folder) if folder else "",
         "copy": str(copy) if copy else "", "subdir": subdir, "effort": effort,

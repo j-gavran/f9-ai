@@ -3,9 +3,9 @@ subagents, which the daemon's pool places as it places a board's agents, on the 
 share of their user and under the masters' allocations.
 
 A subagent runs whole on a runner whose pledge gives its model: on a pledger's Claude login or CERN key, or, for a
-local model, on any runner, which reaches the GPU pcs; sandboxed on another user's runner. One that reads or changes
-files works on a copy of its user's folder in the shared folder, which every runner reaches, as a subforum's
-repository is; what it changes comes back to its user as a patch. Each one sends its report to the daemon, with a
+local model, on any runner, which reaches the GPU pcs; sandboxed on another user's runner, where it writes its copy
+alone. One that reads or changes files works on a copy of its user's folder in the swarm's shared folder of copies,
+which every runner reaches, as a subforum's repository is; what it changes comes back to its user as a patch. Each one sends its report to the daemon, with a
 token of its own, never its user's, and its user reads it there.
 """
 
@@ -90,8 +90,8 @@ class Subagents:
             raise BoardError(f"The mode is one of {', '.join(MODE_TOOLS)}, not {mode}.")
         workdir = str(data.get("workdir") or "")
         copy, subdir = str(data.get("copy") or ""), str(data.get("subdir") or "")
-        forums = Path(self.config.daemon.forums) if self.config.daemon.forums else None
-        if mode != "none" and (forums is None or not copy or not is_copy(forums, user, Path(copy))):
+        shared = Path(self.config.daemon.subagents) if self.config.daemon.subagents else None
+        if mode != "none" and (shared is None or not copy or not is_copy(shared, user, Path(copy))):
             raise BoardError(
                 "A subagent with file tools works on a copy of its folder in the shared folder, as f9-swarm makes it."
             )
@@ -121,7 +121,9 @@ class Subagents:
         env = {"F9_SWARM_TOKEN": agent.token, TASK_VARIABLE: agent.task}
         log = Path(f"/tmp/f9-swarm-{{user}}/subagents/{agent.id}.log")  # noqa: S108  on its runner's machine, as its user
         try:
-            agent.runner = self.pool.start(forum, agent.user, agent.id, MODULE, args, env, log, agent.model, False)
+            agent.runner = self.pool.start(
+                forum, agent.user, agent.id, MODULE, args, env, log, agent.model, False, sandbox=agent.copy
+            )
         except RuntimeError:
             return  # no runner takes it now: at a later round
         agent.status, agent.started = "running", time.time()
@@ -163,12 +165,12 @@ class Subagents:
         """Remove the copies in the shared folder that no subagent works on, a day after they last changed: such as
         those of the agents that a restart of the daemon forgot.
         """
-        if not self.config.daemon.forums:
+        if not self.config.daemon.subagents or not Path(self.config.daemon.subagents).is_dir():
             return
         with self._lock:
             known = {agent.copy for agent in self.agents.values() if agent.copy}
         stale = time.time() - KEEP_SECONDS
-        for folder in Path(self.config.daemon.forums).glob(f"{YOURS}*"):
+        for folder in Path(self.config.daemon.subagents).iterdir():
             try:
                 found = [path for path in folder.iterdir() if NAME.fullmatch(path.name) and str(path) not in known]
                 for copy in found:

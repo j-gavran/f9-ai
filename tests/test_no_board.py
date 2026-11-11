@@ -18,6 +18,7 @@ from typing import Any
 import httpx
 import pytest
 from conftest import BASE
+from test_crew import FakeProcess
 from test_daemon import ME, repository, runner, sign_in, swarm, wait_for  # noqa: F401  the fixtures
 
 from f9_swarm.cern.gateway import CernModel
@@ -126,8 +127,7 @@ def config(config_file, tmp_path, upstream, monkeypatch):
     monkeypatch.setenv("CERN_API_KEY", "cern-key")
     models = {**BASE["models"], "glm": GLM}
     cern = {"url": f"{upstream.root}/v1", "private_dir": str(tmp_path / "private"), "proxy": ""}
-    (tmp_path / "forums").mkdir()
-    daemon = {"endpoint_port": 18095, "forums": str(tmp_path / "forums")}
+    daemon = {"endpoint_port": 18095, "subagents": str(tmp_path / "subagents")}
     path = config_file(models=models, cern=cern, daemon=daemon, agent={"models": ["m"]})
     return load_config(path)
 
@@ -327,7 +327,7 @@ def test_your_claude_starts_agents_from_the_swarms_pledge_and_waits_for_their_re
     said = tools.call("start_agent", json.dumps({"task": "Fix a.py", "model": "claude", "mode": "write"}))
     assert said.startswith(f"Started agent a2 on claude, mode write, on a copy of {proj}: waiting.")
     copy = Path(started[1]["copy"])
-    assert started[1]["workdir"] == str(proj) and copy.parent == tmp_path / "forums" / f"~{ME}"  # in the shared folder
+    assert started[1]["workdir"] == str(proj) and copy.parent == tmp_path / "subagents" / ME  # in the shared folder
     report = tools.call("agent_status", json.dumps({"ids": ["a2"]}))
     patch = config.state_dir / "subagents" / "a2.patch"  # yours, kept beside your runs
     assert f"Its changes, to a.py: the patch {patch}. Review it, and apply it in {proj}" in report
@@ -340,43 +340,81 @@ def test_your_claude_starts_agents_from_the_swarms_pledge_and_waits_for_their_re
 
 
 def test_a_copy_holds_your_folder_as_it_is_and_brings_back_the_agents_changes(tmp_path, monkeypatch):
+    def git(folder: Path, *args: str) -> str:
+        command = ["git", "-C", str(folder), "-c", "user.name=t", "-c", "user.email=t@t", *args]
+        return subprocess.run(command, capture_output=True, text=True, check=True).stdout
+
     proj = repository(tmp_path / "proj")
+    (proj / ".gitignore").write_text("data/\n*.dat\n")
+    (proj / "old.py").write_text("o = 1\n")
+    inner = repository(proj / "inner")  # a repository nested in it, which it tracks as such
+    (inner / "table.dat").write_text("1 2\n")  # the top ignores *.dat: inner tracks it all the same
+    (inner / ".gitignore").write_text("*.log\n")
+    git(inner, "add", "-A")
+    git(inner, "commit", "-qm", "Table")
+    git(proj, "add", "-A")
+    git(proj, "commit", "-qm", "Inner")
+    (inner / "loose.py").write_text("l = 1\n")  # new in inner
+    (inner / "run.log").write_text("ran\n")  # inner ignores it
+    vendor = repository(proj / "vendor")  # another, which the top does not track
+    repository(vendor / "deep")  # and one in it
     (proj / "calc.py").write_text("x = 2\n")  # not committed
+    (proj / "old.py").unlink()  # deleted, not committed
+    (proj / "staged.py").write_text("s = 1\n")
+    git(proj, "add", "staged.py")  # staged, not committed
     (proj / "new.py").write_text("y = 1\n")  # not added
-    (proj / ".gitignore").write_text("data/\n")
     (proj / "data").mkdir()
     (proj / "data" / "big.root").write_text("events")  # ignored: never copied
     (proj / "src").mkdir()
     (proj / "src" / "m.py").write_text("m = 1\n")
-    refs = subprocess.run(["git", "-C", str(proj), "for-each-ref"], capture_output=True, text=True).stdout
-    forums = tmp_path / "forums"
-    forums.mkdir()
-    copy, subdir = copies.make_copy(forums, ME, proj / "src")
+    before = [git(folder, "status", "--porcelain") + git(folder, "for-each-ref") for folder in (proj, inner, vendor)]
+    shared = tmp_path / "subagents"  # made by the first copy
+    copy, subdir = copies.make_copy(shared, ME, proj / "src")
     repo = copy / "repo"
-    assert subdir == "src" and (repo / "calc.py").read_text() == "x = 2\n" and (repo / "new.py").is_file()
-    assert (repo / "src" / "m.py").is_file() and not (repo / "data").exists()
+    assert subdir == "src" and (repo / "calc.py").read_text() == "x = 2\n" and (repo / "staged.py").is_file()
+    assert (repo / "new.py").is_file() and (repo / "src" / "m.py").is_file() and not (repo / "data").exists()
+    assert not (repo / "old.py").exists()
+    assert {"inner/table.dat", "inner/loose.py", "vendor/calc.py", "vendor/deep/calc.py"} <= set(
+        git(repo, "ls-files").split()
+    )
+    assert not (repo / "inner" / "run.log").exists()  # each repository's own ignore rules
+    assert list(repo.rglob(".git")) == [repo / ".git"]  # one repository, at the top: it holds every change
     assert stat.S_IMODE(copy.stat().st_mode) & 0o070 == 0o070  # the group's: a pledger's runner works in it
-    assert subprocess.run(["git", "-C", str(proj), "for-each-ref"], capture_output=True, text=True).stdout == refs
-    assert subprocess.run(["git", "-C", str(proj), "status", "--short"], capture_output=True, text=True).stdout == (
-        " M calc.py\n?? .gitignore\n?? new.py\n?? src/\n"
-    )  # yours untouched: its index, branches and stashes as they were
+    after = [git(folder, "status", "--porcelain") + git(folder, "for-each-ref") for folder in (proj, inner, vendor)]
+    assert after == before  # yours untouched: their indexes, branches and stashes as they were
     (repo / "src" / "m.py").write_text("m = 2\n")
-    git = ["git", "-C", str(repo), "-c", "user.name=a", "-c", "user.email=a@a"]
-    subprocess.run([*git, "commit", "-qam", "The agent's commit"], check=True)
+    git(repo, "commit", "-qam", "The agent's commit")
     (repo / "added.py").write_text("z = 1\n")
+    (repo / "inner" / "calc.py").write_text("x = 3\n")
+    (repo / "vendor" / "new.py").write_text("v = 1\n")
     patch = copies.write_changes(copy)
-    assert patch is not None and copies.patched_files(patch) == ["added.py", "src/m.py"]  # committed or not
-    subprocess.run(["git", "-C", str(proj), "apply", str(patch)], check=True)
+    assert patch is not None and copies.patched_files(patch) == [
+        "added.py",
+        "inner/calc.py",
+        "src/m.py",
+        "vendor/new.py",
+    ]
+    subprocess.run(["git", "-C", str(proj), "apply", str(patch)], check=True)  # one patch, into the nested ones too
     assert (proj / "src" / "m.py").read_text() == "m = 2\n" and (proj / "added.py").is_file()
-    plain = tmp_path / "plain"  # in no repository
+    assert (inner / "calc.py").read_text() == "x = 3\n" and (vendor / "new.py").is_file()
+    plain = tmp_path / "plain"  # in no repository, with one nested in it
     plain.mkdir()
     (plain / "notes.txt").write_text("a\n")
-    other, inside = copies.make_copy(forums, ME, plain)
-    assert inside == "" and (other / "repo" / "notes.txt").is_file() and copies.write_changes(other) is None
+    athena = repository(plain / "athena")
+    other, inside = copies.make_copy(shared, ME, plain)
+    assert (
+        inside == "" and (other / "repo" / "notes.txt").is_file() and (other / "repo" / "athena" / "calc.py").is_file()
+    )
+    assert copies.write_changes(other) is None and not (plain / ".git").exists()
+    (other / "repo" / "athena" / "calc.py").write_text("x = 4\n")
+    changed = copies.write_changes(other)
+    assert changed is not None
+    subprocess.run(["git", "apply", str(changed)], cwd=plain, check=True)
+    assert (athena / "calc.py").read_text() == "x = 4\n" and not (plain / ".git").exists()
     monkeypatch.setattr(copies, "MAX_FILES", 0)
     with pytest.raises(copies.CopyError, match="too many to copy for an agent"):
-        copies.make_copy(forums, ME, plain)
-    assert sorted(path.name for path in (forums / f"~{ME}").iterdir()) == sorted([copy.name, other.name])
+        copies.make_copy(shared, ME, plain)
+    assert sorted(path.name for path in (shared / ME).iterdir()) == sorted([copy.name, other.name])
 
 
 @pytest.fixture
@@ -384,9 +422,8 @@ def pool(config_file, tmp_path):
     """Return a pool of the test models with two runners: yours, which pledges two agents on glm, and bob's, which
     pledges three on Claude.
     """
-    (tmp_path / "forums").mkdir()
     config = load_config(
-        config_file(models={**BASE["models"], "glm": GLM}, daemon={"forums": str(tmp_path / "forums")})
+        config_file(models={**BASE["models"], "glm": GLM}, daemon={"subagents": str(tmp_path / "subagents")})
     )
     board = Board(tmp_path / "board.db", 100, 1500)
     board.set_pledge(ME, {"glm": 2}, 0.0)
@@ -457,7 +494,7 @@ def test_the_daemon_relays_an_answer_and_puts_what_it_used_on_the_pledge(pool):
 def test_the_daemon_places_your_subagents_on_the_whole_pledge(pool):
     found = pool.pool
     agents = Subagents(found, pool.config, lambda model: 2)
-    yours = Path(pool.config.daemon.forums) / f"~{ME}"
+    yours = Path(pool.config.daemon.subagents) / ME
 
     def copy(name: str) -> str:  # as f9-swarm makes it, on your machine
         (yours / name / "repo").mkdir(parents=True)
@@ -488,6 +525,7 @@ def test_the_daemon_places_your_subagents_on_the_whole_pledge(pool):
     )
     assert claude["runner"] == "bob"  # with your files too: on bob's Claude login, on its copy, as a board's agent
     assert pool.bobs.jobs[-1]["args"][3:] == [str(yours / "0000000000dd"), "-", "src"]
+    assert pool.bobs.jobs[-1]["sandbox"] == str(yours / "0000000000dd")  # sandboxed there, it writes its copy alone
     agents.stop(ME, claude["id"])
     waiting = agents.start(ME, {**write, "copy": copy("0000000000ee")})
     agents.start(ME, {**write, "copy": copy("0000000000ff")})
@@ -550,8 +588,7 @@ def test_a_subagent_runs_on_its_runners_resources_and_sends_its_report(config_fi
     proj = tmp_path / "proj"
     proj.mkdir()
     (proj / "a.py").write_text("x = 1\n")
-    (tmp_path / "forums").mkdir()
-    copy, subdir = copies.make_copy(tmp_path / "forums", ME, proj)
+    copy, subdir = copies.make_copy(tmp_path / "subagents", ME, proj)
     (copy / "repo" / "a.py").write_text("x = 2\n")  # what the agent changed in its copy
     assert subagent_module.main(["a2", "glm", "write", str(copy), "-", subdir or "."]) == 0
     patch = sent[-1][1]["patch"]
@@ -686,8 +723,8 @@ def test_the_endpoint_command_says_how_your_editor_uses_it(config, tmp_path, cap
     assert cli.main([*args, "--show-key"]) == 0 and "ANTHROPIC_AUTH_TOKEN=the-key" in capsys.readouterr().out
 
 
-def test_the_daemon_leases_slots_and_runs_your_subagents_through_its_api(swarm, runner, monkeypatch):  # noqa: F811
-    daemon, _, url = swarm
+def test_the_daemon_leases_slots_and_runs_your_subagents_through_its_api(swarm, runner, monkeypatch, tmp_path):  # noqa: F811
+    daemon, config, url = swarm
     monkeypatch.setattr(daemon, "capacity", lambda model: 2)  # two slots of m on the pcs: the tests reach none
     you = {"Authorization": f"Bearer {sign_in(daemon)}"}
     yours = {"Authorization": f"Bearer {runner.runner}"}  # your runner's
@@ -713,6 +750,12 @@ def test_the_daemon_leases_slots_and_runs_your_subagents_through_its_api(swarm, 
     assert httpx.get(f"{url}/api/subagents", headers=you).json()[0]["result"]["final"] == "Read."
     nope = {"Authorization": "Bearer nope"}
     assert httpx.post(f"{url}/api/subagents/report", json={}, headers=nope).status_code == 403
+    config.daemon.subagents = str(tmp_path / "subagents")
+    copy = tmp_path / "subagents" / "bob" / "0000000000aa"
+    (copy / "repo").mkdir(parents=True)
+    bobs = {"task": "Fix a.py", "model": "claude", "mode": "write", "workdir": "/data0/bob/proj", "copy": str(copy)}
+    assert daemon.subagents.start("bob", bobs)["runner"] == ME  # bob's agent, on your pledge of Claude
+    wait_for(lambda: any(found.env.get("F9_SWARM_SANDBOX") == str(copy) for found in FakeProcess.started))
 
 
 def test_a_run_uses_the_swarms_models_through_your_runner_once_you_are_logged_in(
@@ -838,12 +881,11 @@ def test_a_claude_subagent_on_another_users_runner_is_sandboxed(config_file, tmp
     proj = tmp_path / "proj"
     proj.mkdir()
     (proj / "a.py").write_text("x = 1\n")
-    (tmp_path / "forums").mkdir()
-    copy, _ = copies.make_copy(tmp_path / "forums", ME, proj)
+    copy, _ = copies.make_copy(tmp_path / "subagents", ME, proj)
     assert subagent_module.main(["a1", "claude", "write", str(copy), "-", "."]) == 0
     assert seen[-1].settings is None  # on its own user's runner: as theirs, unconfined
-    monkeypatch.setenv("F9_SWARM_SANDBOX", str(copy.parent))  # the runner of another user sets it
+    monkeypatch.setenv("F9_SWARM_SANDBOX", str(copy))  # the runner of another user sets it: its copy alone
     assert subagent_module.main(["a2", "claude", "write", str(copy), "-", "."]) == 0
     sandbox = json.loads(Path(seen[-1].settings).read_text())["sandbox"]
     assert sandbox["enabled"] and not sandbox["allowUnsandboxedCommands"]
-    assert str(copy.parent) in sandbox["filesystem"]["allowWrite"]  # its copy, and no folder of that user's
+    assert str(copy) in sandbox["filesystem"]["allowWrite"]  # its copy, and no folder of that user's

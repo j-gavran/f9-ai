@@ -400,8 +400,8 @@ class Runner:
         scratch = self.scratch / key.replace("/", "-")
         scratch.mkdir(parents=True, exist_ok=True)
         env["TMPDIR"] = str(scratch)
-        if job.get("owner") != self.user:
-            env[SANDBOX_VARIABLE] = str(self.forums / str(job["forum"]))
+        if job.get("owner") != self.user:  # its subforum's folder, or the copy of a subagent: what it may write
+            env[SANDBOX_VARIABLE] = str(job.get("sandbox") or self.forums / str(job["forum"]))
             env[HIDE_VARIABLE] = str(self.config.cern.private())  # the private folder, wherever the config puts it
         log = Path(str(job["log"]).replace("{user}", self.user))  # a subagent's: on this machine, as its user
         log.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
