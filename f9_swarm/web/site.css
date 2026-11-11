@@ -409,8 +409,10 @@ svg.chart [data-heat]:hover { stroke: var(--viz-ink); stroke-width: 1; }
 .tick-ok { display: inline-block; width: 18px; color: var(--ok); font-weight: 800; }
 .run-mark { display: inline-block; width: 18px; color: var(--muted); font-weight: 800; }
 .home-part { margin-top: 26px; padding-top: 16px; border-top: 1px solid var(--line); }
-.model-pick { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 6px; }
-.model-pick select { font: inherit; font-size: 12px; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); color: var(--text); }
+.model-pick { margin: 0 0 8px; }
+.model-pick i.box { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; vertical-align: 0; }
+.model-chart { margin-top: 10px; }
+.model-chart .home-sub { margin-bottom: 0; }
 .outside-list i.box { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin: 0 4px 0 2px; }
 .viz-tip { position: fixed; z-index: 20; pointer-events: none; background: var(--card); color: var(--text); border: 1px solid var(--line);
   border-radius: 8px; padding: 7px 10px; font-size: 12px; box-shadow: 0 6px 22px rgba(0, 0, 0, .18); max-width: 300px; }
