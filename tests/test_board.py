@@ -106,6 +106,21 @@ def test_threads_count_replies_reviews_and_citations(board):
     assert (thread["replies"], thread["endorsements"], thread["challenges"], thread["citations"]) == (2, 1, 1, 1)
 
 
+def test_threads_of_one_type_and_how_many_threads_have_each_type(board):
+    nan = board.post("a", "finding", "Loss is NaN", body="In epoch 3.")
+    board.post("b", "conclusion", "Clamp the probabilities", topics=["nan"])
+    board.post("c", "finding", "Slow GPU", subforum="gpu", topics=["nan"])
+    board.post("b", "review", "Checked", reply_to=nan, review="endorse")  # a reply starts no thread
+    board.scope("other").post("d", "finding", "Theirs", topics=["nan"])
+    assert list(board.thread_types().items()) == [("finding", 2), ("conclusion", 1)]  # the most first
+    assert board.thread_types(subforum="gpu") == {"finding": 1}
+    assert board.thread_types(topic="nan") == {"conclusion": 1, "finding": 1}
+    assert board.thread_types(topic="nan", everywhere=True) == {"finding": 2, "conclusion": 1}
+    assert [thread["title"] for thread in board.threads(kind="finding")] == ["Loss is NaN", "Slow GPU"]  # latest active
+    assert [thread["title"] for thread in board.threads(kind="finding", subforum="gpu")] == ["Slow GPU"]
+    assert all("body" not in thread for thread in board.threads())  # a list shows their titles
+
+
 def test_threads_count_each_citing_agent_once_of_any_post_of_the_thread_and_any_subforum(board):
     mine, other = board.scope("mine"), board.scope("other")
     root = mine.post("a", "conclusion", "Clamp the probabilities")

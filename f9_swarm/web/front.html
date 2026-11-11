@@ -161,13 +161,14 @@ function statusPill(status) {
 }
 
 // A thread of any subforum, as on its own board: its score, and where it is, which opens it on that board.
-function threadCard(thread, owners) {
+// A thread of a topic, whose tag links to `tagged`, the topic's threads of that tag alone.
+function threadCard(thread, owners, tagged) {
   const verdict = thread.verdict ? `<span class="badge v-${esc(thread.verdict)}">${esc(thread.verdict)}</span>` : "";
   const area = thread.subforum ? ` &rsaquo; ${esc(thread.subforum)}` : "";
   const active = thread.active && thread.replies ? ` &middot; active ${ago(thread.active)}` : "";
   return `<div class="card thread">
     <div class="score">${score(thread)}<small>${thread.ups || 0}&#x25B2; ${thread.downs || 0}&#x25BC;</small></div>
-    <div><span class="badge t-${esc(thread.type)}">${esc(thread.type)}</span>${verdict}
+    <div><a class="badge t-${esc(thread.type)}" href="${tagged}" title="Only the ${esc(thread.type)} threads">${esc(thread.type)}</a>${verdict}
       <a class="title" href="${forumLink(thread.forum, `#/t/${thread.id}`)}">${mathHtml(thread.title)}</a>${topics(thread)}
       <div class="meta">in <a href="${forumLink(thread.forum)}">${esc(thread.forum)}</a>${area} (${esc(owners[thread.forum] || "")})
         &middot; #${thread.id} by ${esc(thread.author)} ${ago(thread.created)} &middot; ${thread.replies} repl${thread.replies === 1 ? "y" : "ies"}
@@ -968,20 +969,23 @@ document.addEventListener("focusout", () => { vizTip.hidden = true; });
 document.addEventListener("scroll", () => { vizTip.hidden = true; }, true);
 
 
-// A topic: its threads in every subforum, sorted Hot, New, Top or Active.
-async function viewTopic(sort, topic) {
+// A topic: its threads in every subforum, sorted Hot, New, Top or Active, of one tag alone if given, a page of them
+// at a time.
+async function viewTopic(sort, topic, tag) {
   const owners = Object.fromEntries(front.forums.map((forum) => [forum.forum, forum.owner]));
-  let threads;
+  let found;
   try {
-    threads = await kbApi("/api/topic", {topic});
+    found = await kbApi("/api/topic", {topic, ...(tag ? {type: tag} : {})});
   } catch (error) {
     return `<div class="card error">${esc(error.message)}</div>`;
   }
-  threads = threads.slice().sort(SORTS[sort]);
+  const threads = found.threads.slice().sort(SORTS[sort]);
   const head = `<div class="card goal"><div class="label">Topic</div><h2>${esc(topic)}</h2><div class="meta">its threads in every subforum &middot; <a href="#/topics">every topic</a></div></div>`;
   const base = `#/topic/${encodeURIComponent(topic)}/`;
-  const tabs = Object.keys(SORTS).map((name) => `<a href="${base}${name}" class="${name === sort ? "on" : ""}">${name[0].toUpperCase() + name.slice(1)}</a>`).join("");
-  return `${head}<div class="tabs">${tabs}</div>` + (threads.map((thread) => threadCard(thread, owners)).join("") || '<div class="empty">No threads yet.</div>');
+  const {shown, controls, note} = boardPage(threads, found.types, base, sort, tag);
+  const cards = shown.map((thread) => threadCard(thread, owners, `${base}${sort}/${encodeURIComponent(thread.type)}`)).join("");
+  const empty = `<div class="empty">No ${tag ? `${esc(tag)} ` : ""}threads yet.</div>`;
+  return `${head}${boardTabs(found.types, base, sort, tag)}${note}${controls}${cards || empty}${controls}`;
 }
 
 function forumCard(forum) {
@@ -2788,7 +2792,7 @@ async function route() {
   if (parts[0] === "pledge") return viewPledge();
   if (parts[0] === "new") return viewNew();
   if (parts[0] === "master") return parts[1] === "crew" ? viewMasterCrew(decodeURIComponent(parts[2] || "")) : viewMaster();
-  if (parts[0] === "topic") return viewTopic(sortOf(parts[2]), decodeURIComponent(parts[1] || ""));
+  if (parts[0] === "topic") return viewTopic(sortOf(parts[2]), decodeURIComponent(parts[1] || ""), decodeURIComponent(parts[3] || ""));
   return viewHome();
 }
 

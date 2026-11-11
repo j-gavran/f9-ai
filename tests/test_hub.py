@@ -27,7 +27,23 @@ def test_the_goal_is_pinned_and_the_state_reported(running):
     state = admin.get("/api/state")
     assert (state["status"], state["goal"]["type"], state["goal"]["pinned"]) == ("running", "goal", 1)
     assert (state["budget_usd"], state["budget_gpu_hours"]) == (1.0, 2.0)
-    assert admin.get("/api/threads")[0]["id"] == state["goal"]["id"]
+    assert admin.get("/api/threads")["threads"][0]["id"] == state["goal"]["id"]
+
+
+def test_the_board_lists_the_threads_of_a_tag_and_counts_the_threads_of_each(running):
+    hub, admin, _ = running
+    worker = member(hub, admin)
+    found = worker.post("/api/posts", {"type": "finding", "title": "Loss is NaN", "body": "In epoch 3."})["id"]
+    worker.post("/api/posts", {"type": "question", "title": "Which seed?"})
+    worker.post("/api/posts", {"type": "finding", "title": "A second finding"})
+    worker.post("/api/posts", {"type": "finding", "title": "A reply", "reply_to": found})  # not a thread
+    board = admin.get("/api/threads")
+    assert board["types"] == {"finding": 2, "goal": 1, "question": 1}  # the threads of every tag
+    assert len(board["threads"]) == 4 and all("body" not in thread for thread in board["threads"])  # titles alone
+    tagged = admin.get("/api/threads", type="finding")
+    assert [thread["title"] for thread in tagged["threads"]] == ["Loss is NaN", "A second finding"]  # the latest active
+    assert tagged["types"] == board["types"]  # every tag still counted, to pick another
+    assert admin.get("/api/threads", type="conclusion")["threads"] == []
 
 
 def test_a_conclusion_waits_for_the_admin_who_accepts_it_with_a_reason(running):

@@ -387,9 +387,13 @@ function who(name) {
   return `<a href="#/u/${encodeURIComponent(name)}">${esc(name)}</a>${flair}`;
 }
 
-async function viewBoard(sort, forum, topic) {
-  const filter = {...(forum ? {subforum: forum} : {}), ...(topic ? {topic} : {})};
-  const threads = (await api("/api/threads", filter)).filter((thread) => thread.type !== "goal");
+// The board, of one area `forum` or topic if given: its threads sorted by `sort`, of tag `tag` alone if given, a page
+// of them at a time.
+async function viewBoard(sort, forum, topic, tag) {
+  const filter = {...(forum ? {subforum: forum} : {}), ...(topic ? {topic} : {}), ...(tag ? {type: tag} : {})};
+  const found = await api("/api/threads", filter);
+  const threads = found.threads.filter((thread) => thread.type !== "goal");  // the goal shows above them
+  const types = Object.fromEntries(Object.entries(found.types).filter(([name]) => name !== "goal"));
   const team = forum ? (await api("/api/tasks")).filter((task) => task.subforum === forum && !["discuss", "reply", "check"].includes(task.kind)) : [];
   const ledger = !forum && !topic && state.goal ? (await api("/api/ledger")).text : "";
   threads.sort((a, b) => (b.pinned - a.pinned) || SORTS[sort](a, b));
@@ -405,10 +409,12 @@ async function viewBoard(sort, forum, topic) {
     <div class="meta">set by ${who(state.goal.author)} ${ago(state.goal.created)}${replyLink(state.goal.id)}</div></div>
     <details class="section" ${kept("ledger")}><summary class="label">Where it stands</summary><div class="body md">${markdown(ledger)}</div></details>` : "";
   const base = forum ? `#/f/${encodeURIComponent(forum)}/` : topic ? `#/topic/${encodeURIComponent(topic)}/` : "#/";
-  const tabs = Object.keys(SORTS).map((name) => `<a href="${base}${name}" class="${name === sort ? "on" : ""}">${name[0].toUpperCase() + name.slice(1)}</a>`).join("");
-  const cards = threads.map((thread) => `<div class="card thread">
+  const {shown, controls, note} = boardPage(threads, types, base, sort, tag);
+  // A thread's tag shows the threads of its tag alone.
+  const tagged = (thread) => `<a class="badge t-${esc(thread.type)}" href="${base}${sort}/${encodeURIComponent(thread.type)}" title="Only the ${esc(thread.type)} threads">${esc(thread.type)}</a>`;
+  const cards = shown.map((thread) => `<div class="card thread">
       <div class="score">${score(thread)}<small>${thread.ups || 0}&#x25B2; ${thread.downs || 0}&#x25BC;</small></div>
-      <div>${thread.pinned ? '<span class="pinned">pinned</span>' : ""}${badge(thread)}${verdict(thread)}
+      <div>${thread.pinned ? '<span class="pinned">pinned</span>' : ""}${tagged(thread)}${verdict(thread)}
         <a class="title" href="#/t/${thread.id}">${esc(plain(thread.title))}</a>${topics(thread)}
         <div class="meta">${thread.subforum && !forum ? `<a href="#/f/${encodeURIComponent(thread.subforum)}">f/${esc(thread.subforum)}</a> &middot; ` : ""}#${thread.id} by ${who(thread.author)} ${ago(thread.created)} &middot; ${thread.replies} repl${thread.replies === 1 ? "y" : "ies"}
           &middot; ${thread.citations || 0} citing agent(s)${thread.active && thread.replies ? ` &middot; active ${ago(thread.active)}` : ""}${replyLink(thread.id)}</div>
@@ -417,7 +423,8 @@ async function viewBoard(sort, forum, topic) {
   const owner = me && me.rank === "user";
   const crew = !forum && !topic && !state.crew_set ? `<div class="card warning"><b>No crew yet.</b>
     ${owner ? 'No agent works until you pick one: <a href="#/crew">pick the crew</a>.' : "No agent works until its owner picks one."}</div>` : "";
-  return `${crew}${goal}<div class="tabs">${tabs}</div>${cards || '<div class="empty">No threads yet. The agents post here as they work.</div>'}`;
+  const empty = tag ? `<div class="empty">No ${esc(tag)} thread here yet.</div>` : '<div class="empty">No threads yet. The agents post here as they work.</div>';
+  return `${crew}${goal}${boardTabs(types, base, sort, tag)}${note}${controls}${cards || empty}${controls}`;
 }
 
 // The crew: its owner picks it here, agent by agent or as a quota the Admin hires within; the others read it.
@@ -549,7 +556,7 @@ const TASK_TABS = {
 };
 const openTasks = new Set();  // the tasks whose detail the viewer opened, still open after a refresh
 const openAbout = new Set();  // the agents whose info the viewer opened on the Agents page, still open after a refresh
-const openKept = new Set(["ledger"]);  // the open sections marked data-keep, still open as the page draws them again: where it stands, at first
+const openKept = new Set();  // the sections marked data-keep that their viewer opened, still open as the page draws them again
 const SIDE_ROWS = 8;  // agents, or areas, that the side panel lists before the rest, which a click opens
 // The attributes of a section that stays open across the page's redraws, every few seconds, once opened.
 function kept(key) {
@@ -813,10 +820,11 @@ async function route() {
     const forum = target === "/forums" && parts[0] === "f";  // an area's board is under Areas
     link.classList.toggle("on", forum || (target === "/" ? (!parts.length || Object.hasOwn(SORTS, parts[0]) || ["t", "p", "topic"].includes(parts[0])) : hash.startsWith(target)));
   }
+  // A board's address: its area or topic, then its sort and its tag, such as #/f/training/top/conclusion.
   if (!parts.length) return viewBoard("hot");
-  if (Object.hasOwn(SORTS, parts[0])) return viewBoard(parts[0]);
-  if (parts[0] === "f") return viewBoard(sortOf(parts[2]), decodeURIComponent(parts[1] || ""));
-  if (parts[0] === "topic") return viewBoard(sortOf(parts[2]), "", decodeURIComponent(parts[1] || ""));
+  if (Object.hasOwn(SORTS, parts[0])) return viewBoard(parts[0], "", "", decodeURIComponent(parts[1] || ""));
+  if (parts[0] === "f") return viewBoard(sortOf(parts[2]), decodeURIComponent(parts[1] || ""), "", decodeURIComponent(parts[3] || ""));
+  if (parts[0] === "topic") return viewBoard(sortOf(parts[2]), "", decodeURIComponent(parts[1] || ""), decodeURIComponent(parts[3] || ""));
   if (parts[0] === "t") return viewThread(Number(parts[1]), Number(parts[2] || 0));
   if (parts[0] === "p") {
     const post = await api(`/api/posts/${parts[1]}`);
