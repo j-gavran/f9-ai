@@ -200,14 +200,21 @@ const MOST_STEPS = 400;  // the most steps the daemon draws
 const LONGEST = 360 * DAY;  // the longest range
 const SHORTEST = 300;  // the shortest range, in seconds: five steps of a minute
 const RANGE_KEY = "f9-swarm-home-range";  // where this tab keeps the range its viewer picked
-const MODEL_KEY = "f9-swarm-home-model";  // and the model its viewer picked of How full each model was, or none
+const MODELS_KEY = "f9-swarm-home-models";  // and the models its viewer picked of How full each model was, or none
 const HEAT = 6;  // the steps of a heat map, from little to all: its color ever stronger
 const MOST_LANES = 14;  // subforums on the chart of the subforums, the latest
 // The charts of time share their geometry, so that their times line up, one above the other.
 const TIME = {width: 760, left: 150, right: 10};
 TIME.plot = TIME.width - TIME.left - TIME.right;
 let homeRange = loadRange();
-let homeModel = (() => { try { return sessionStorage.getItem(MODEL_KEY) || ""; } catch (error) { return ""; } })();
+let pickedModels = (() => {
+  try {
+    const found = JSON.parse(sessionStorage.getItem(MODELS_KEY) || "[]");
+    return Array.isArray(found) ? found.filter((model) => typeof model === "string") : [];
+  } catch (error) {
+    return [];
+  }
+})();
 let homeDrawn = null;  // the range drawn last, with its steps, which a drag or a click on a chart zooms into
 let dragging = false;  // a range is being picked on a chart: the page does not redraw under the pointer
 let brush = null;  // that drag: its chart, its band, and where it started
@@ -679,32 +686,38 @@ function slotsChart(history) {
     latest ? "in the latest step, on average" : "", "No samples in this range: the daemon samples the models' slots every minute.", chart);
 }
 
-// How full each model was: a heat map of every model, or the chart of the one its viewer picks: its slots, or the
-// agents its pledges gave at once, in use in each step, on average, against all it had, with the shares that waited.
+// How full each model was: a heat map of every model, or a chart of each model its viewer picks, one above the
+// other, to compare them: its slots, or the agents its pledges gave at once, in use in each step, on average,
+// against all it had, with the shares that waited for it. Each has its own scale, as a model of 12 slots and one of
+// 4 would not compare on one.
 function modelsChart(history) {
   const rows = history.load;
-  const picked = rows.find((row) => row.model === homeModel);
   const empty = "No samples in this range: the daemon samples the models every minute.";
   if (!rows.length) return chartSection("How full each model was", "", "", empty, null);
-  const options = [`<option value="">All models</option>`, ...rows.map((row) =>
-    `<option value="${esc(row.model)}" ${row === picked ? "selected" : ""}>${esc(row.model)}</option>`)].join("");
-  const picker = `<label class="meta model-pick">Model <select data-load-model aria-label="The model drawn">${options}</select></label>`;
-  if (!picked) {
+  const picked = rows.filter((row) => pickedModels.includes(row.model));
+  const button = (model, name, on, tier = "") => `<button type="button" data-load-model="${esc(model)}" class="${on ? "on" : ""}" aria-pressed="${on}">${tier ? `<i class="box tier-${esc(tier)}"></i>` : ""}${esc(name)}</button>`;
+  const picker = `<div class="range-row model-pick" role="group" aria-label="The models drawn">${button("", "All models", !picked.length)}${rows.map((row) => button(row.model, row.model, picked.includes(row), row.tier)).join("")}</div>`;
+  if (!picked.length) {
     const heat = heatChart(rows.map((row) => ({name: row.model, tier: row.tier, cells: row.cells})), history, modelCell, "Each model's slots in use in each step", "in use");
-    return chartSection("How full each model was", "", "each in its own color", empty, picker + (heat || `<div class="empty-note">${esc(empty)}</div>`));
+    return chartSection("How full each model was", "", "each in its own color; pick models to compare them, each on a chart of its own", empty,
+      picker + (heat || `<div class="empty-note">${esc(empty)}</div>`));
   }
   const index = new Map(history.buckets.map((bucket, position) => [bucket, position]));
-  const cell = (bucket) => picked.cells[index.get(bucket)] || {running: 0, capacity: 0, waiting: 0, most: 0};
   const figure = (amount) => (Number.isInteger(amount) ? String(amount) : amount.toFixed(1));
-  const chart = columnChart(history, {label: picked.model, series: [["running", "in use, on average", `tier-${picked.tier}`]],
-    value: (bucket) => cell(bucket).running, format: figure,
-    overlay: {name: "all it had", css: "line-cap", value: (bucket) => cell(bucket).capacity,
-      rows: (bucket) => [["line-cap", "all it had, on average", figure(cell(bucket).capacity)], ["", "shares waiting, on average", figure(cell(bucket).waiting)],
-        ["", "shares waiting, at most", figure(cell(bucket).most)]]}});
-  const latest = picked.cells.slice().reverse().find(Boolean);
-  return chartSection("How full each model was", latest ? `${figure(latest.running)} of ${figure(latest.capacity)}` : "",
-    `${picked.model}, on ${TIER_NAMES[picked.tier] || picked.tier}: ${picked.tier === "local" ? "its slots on the GPU pcs" : "the agents its pledges gave at once"}, in the latest step`,
-    empty, picker + (chart || `<div class="empty-note">No use of ${esc(picked.model)} in this range.</div>`));
+  const charts = picked.map((row) => {
+    const cell = (bucket) => row.cells[index.get(bucket)] || {running: 0, capacity: 0, waiting: 0, most: 0};
+    const chart = columnChart(history, {label: row.model, series: [["running", "in use, on average", `tier-${row.tier}`]],
+      value: (bucket) => cell(bucket).running, format: figure,
+      overlay: {name: "all it had", css: "line-cap", value: (bucket) => cell(bucket).capacity,
+        rows: (bucket) => [["line-cap", "all it had, on average", figure(cell(bucket).capacity)], ["", "shares waiting, on average", figure(cell(bucket).waiting)],
+          ["", "shares waiting, at most", figure(cell(bucket).most)]]}});
+    const latest = row.cells.slice().reverse().find(Boolean);
+    const what = row.tier === "local" ? "its slots on the GPU pcs" : "the agents its pledges gave at once";
+    return `<div class="model-chart"><h4 class="home-sub">${esc(row.model)}${latest ? ` <b class="chart-total">${esc(`${figure(latest.running)} of ${figure(latest.capacity)}`)}</b>` : ""}</h4>
+      <div class="meta sub-note">on ${esc(TIER_NAMES[row.tier] || row.tier)}: ${what}, in use in the latest step</div>
+      ${chart || `<div class="empty-note">No use of ${esc(row.model)} in this range.</div>`}</div>`;
+  }).join("");
+  return chartSection("How full each model was", "", picked.length > 1 ? `${picked.length} models, each on its own scale, their times lined up` : "", empty, picker + charts);
 }
 
 // The subforums of the range: each a lane from its start to its close, or now, with its accepted conclusions on it.
@@ -929,6 +942,15 @@ function chartShare(svg, clientX) {
   return {x, share: Math.min(Math.max((x - TIME.left) / TIME.plot, 0), 1)};
 }
 
+// A model's button draws it, or leaves it out again; All models draws them all, as a heat map.
+document.addEventListener("click", (event) => {
+  const target = event.target.closest?.("button[data-load-model]");
+  if (!target) return;
+  const model = target.dataset.loadModel;
+  pickedModels = !model ? [] : pickedModels.includes(model) ? pickedModels.filter((name) => name !== model) : [...pickedModels, model];
+  try { sessionStorage.setItem(MODELS_KEY, JSON.stringify(pickedModels)); } catch (error) {}
+  refresh(true);
+});
 document.addEventListener("click", (event) => {
   const target = event.target.closest?.("[data-span], [data-pan], [data-zoom-out]");
   if (!target || !homeDrawn) return;
@@ -943,11 +965,6 @@ document.addEventListener("click", (event) => {
 });
 document.addEventListener("change", (event) => {
   if (event.target.matches?.("select[data-step]")) setRange({...homeRange, step: Number(event.target.value)});
-  if (event.target.matches?.("select[data-load-model]")) {
-    homeModel = event.target.value;
-    try { sessionStorage.setItem(MODEL_KEY, homeModel); } catch (error) {}
-    refresh(true);
-  }
 });
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Enter") return;

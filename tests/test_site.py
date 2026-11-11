@@ -1,6 +1,7 @@
 import datetime as dt
 import json
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -1107,10 +1108,31 @@ def test_each_subforum_has_a_tab_of_its_final_report():
     assert 'api("/api/report")' in view and "markdown(found.text)" in view and "found.path" in view
 
 
-def test_how_full_each_model_was_draws_every_model_or_the_one_its_viewer_picks():
+def test_how_full_each_model_was_draws_every_model_or_those_its_viewer_picks_to_compare():
     page = FRONT.read_text()
     chart = page[page.index("function modelsChart(") : page.index("// The subforums of the range")]
-    assert '<option value="">All models</option>' in chart and "select data-load-model" in chart  # a dropdown
-    assert "heatChart(" in chart and "columnChart(" in chart  # every model as a heat map, or one as a chart of its own
+    assert 'button("", "All models", !picked.length)' in chart and "data-load-model=" in chart  # a button of each model
+    assert (
+        "heatChart(" in chart and "picked.map((row) =>" in chart
+    )  # every model as a heat map, or each picked on its own
     assert 'overlay: {name: "all it had"' in chart  # against all it had
-    assert "sessionStorage.setItem(MODEL_KEY, homeModel)" in page and "modelsChart(history)," in page  # kept in the tab
+    assert (
+        "pickedModels.includes(model) ? pickedModels.filter(" in page
+    )  # a click picks a model, or leaves it out again
+    assert (
+        "sessionStorage.setItem(MODELS_KEY, JSON.stringify(pickedModels))" in page and "modelsChart(history)," in page
+    )
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to read the page's script")
+def test_the_scripts_of_every_page_are_javascript_that_parses(tmp_path):
+    from f9_swarm.web import page
+
+    for name in ("front.html", "site.html"):
+        scripts = re.findall(r"<script(?: [^>]*)?>(.*?)</script>", page(name, refresh="5", base=""), re.S)
+        path = tmp_path / f"{name}.js"
+        path.write_text(
+            "\n;\n".join(script for script in scripts if script.strip())
+        )  # as the browser runs them, in one scope
+        done = subprocess.run(["node", "--check", str(path)], capture_output=True, text=True, timeout=60)
+        assert done.returncode == 0, f"{name}: {done.stderr}"
