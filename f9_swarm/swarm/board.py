@@ -380,6 +380,7 @@ class Board:
         body_chars: int = 1500,
         admin_body_chars: int | None = None,
         forum: str = "",
+        wal: bool = False,
     ) -> None:
         self.path = path
         self.forum = forum
@@ -388,6 +389,8 @@ class Board:
         self.admin_body_chars = admin_body_chars or body_chars  # the Admin's posts may be longer
         self._lock = threading.Lock()
         self._db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
+        if wal:  # one that others read, such as a backup, while it writes: on a local disk alone, never a network one
+            self._db.execute("PRAGMA journal_mode=WAL")
         self._shown: dict[str, float] = {}  # when the version of each subforum last moved, shared by its scopes
         self._db.row_factory = sqlite3.Row
         with self._lock:
@@ -630,7 +633,14 @@ class Board:
             except BaseException:
                 self._db.execute("ROLLBACK")
                 raise
-            self._db.execute("COMMIT")
+            try:
+                self._db.execute("COMMIT")
+            except sqlite3.Error:
+                # Such as a database locked by a reader too long: left open, the transaction would fail every
+                # write after it, of every subforum, until the daemon restarts.
+                if self._db.in_transaction:
+                    self._db.execute("ROLLBACK")
+                raise
             if counted:
                 self._shown[self.forum] = now
 

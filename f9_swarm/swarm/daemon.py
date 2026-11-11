@@ -133,7 +133,9 @@ class Swarm:
         self.directory.mkdir(parents=True, exist_ok=True)
         self.directory.chmod(0o711)  # the users reach its login socket, and nothing else
         limits = config.swarm
-        self.board = Board(self.directory / "board.db", limits.title_chars, limits.body_chars, limits.admin_body_chars)
+        self.board = Board(
+            self.directory / "board.db", limits.title_chars, limits.body_chars, limits.admin_body_chars, wal=True
+        )
         (self.directory / "board.db").chmod(0o600)
         self.pool = Pool(config.models, self.board, self.settings.poll_seconds)
         self.hosts = [host for host in config.make_hosts() if host.name not in config.swarm.skip_hosts]

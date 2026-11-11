@@ -1,5 +1,6 @@
 import sqlite3
 import time
+from typing import Any
 
 import pytest
 
@@ -311,3 +312,45 @@ def test_the_board_keeps_the_samples_of_the_pcs_and_the_models_for_90_days(tmp_p
     )
     assert board._all("SELECT host, utilization FROM pcs") == [{"host": "pc02", "utilization": 5.0}]  # the old one went
     assert board._all("SELECT model, running FROM load") == [{"model": "m", "running": 1}]
+
+
+class LockedOnce:
+    """A connection whose next COMMIT fails, as when a reader held the database too long."""
+
+    def __init__(self, db: sqlite3.Connection) -> None:
+        self.db = db
+        self.failed = False
+
+    def execute(self, sql: str, *args: Any) -> sqlite3.Cursor:
+        if sql == "COMMIT" and not self.failed:
+            self.failed = True
+            raise sqlite3.OperationalError("database is locked")
+        return self.db.execute(sql, *args)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.db, name)
+
+
+def test_a_write_whose_commit_fails_leaves_no_transaction_open(board, monkeypatch):
+    real = board._db
+    monkeypatch.setattr(board, "_db", LockedOnce(real))
+    with pytest.raises(sqlite3.OperationalError, match="locked"):
+        board.post("a", "finding", "Lost")
+    assert not real.in_transaction  # else every write after it would fail, of every subforum
+    board.post("a", "finding", "Kept")
+    assert [thread["title"] for thread in board.threads()] == ["Kept"]
+
+
+def test_the_daemons_board_writes_while_another_reads_it(tmp_path):
+    board = Board(tmp_path / "board.db", wal=True)
+    try:
+        board.post("a", "finding", "First")
+        board._db.execute("PRAGMA busy_timeout = 300")
+        reader = sqlite3.connect(tmp_path / "board.db")
+        reader.execute("BEGIN")
+        assert reader.execute("SELECT COUNT(*) FROM posts").fetchone() == (1,)  # a backup that reads, holding it
+        board.post("b", "finding", "Second")  # the board writes on, not waiting for it
+        assert reader.execute("SELECT COUNT(*) FROM posts").fetchone() == (1,)  # which reads what it began with
+        reader.close()
+    finally:
+        board.close()
