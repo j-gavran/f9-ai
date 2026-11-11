@@ -17,8 +17,9 @@ from typing import Any, Protocol, TextIO
 
 from f9_swarm.agents.tools import ToolsConfig
 from f9_swarm.swarm.admin import AdminTools
-from f9_swarm.swarm.client import api_client
+from f9_swarm.swarm.client import API_VARIABLE, HubClient, api_client
 from f9_swarm.swarm.member import Changes
+from f9_swarm.swarm.resources import ResourceTools
 from f9_swarm.swarm.tools import SwarmTools
 
 PROTOCOL = "2025-06-18"  # answered when the client asks for none
@@ -96,7 +97,13 @@ class BoardServer:
 
 
 def main(argv: list[str]) -> int:
-    """Serve the board tools of task `argv[1]` of the swarm in directory `argv[0]`, or the Admin's tools."""
+    """Serve the board tools of task `argv[1]` of the swarm in directory `argv[0]`, or the Admin's tools; or with
+    `sources` alone, the shared sources of a user's subagent, with its token, through its runner.
+    """
+    if argv[:1] == ["sources"]:
+        client = HubClient(0, os.environ["F9_SWARM_TOKEN"], base=os.environ[API_VARIABLE])
+        BoardServer(ResourceTools(Path.cwd(), "none", ToolsConfig(), client)).serve(sys.stdin, sys.stdout)
+        return 0
     directory = Path(argv[0])
     client = api_client(directory, os.environ["F9_SWARM_TOKEN"])
     BoardServer(tools_of(directory, argv[1:], client)).serve(sys.stdin, sys.stdout)

@@ -4,7 +4,18 @@ The swarm shares the group's resources: the models on the GPU pcs, those of the 
 base, arXiv and ATLAS Search. A subforum uses them as a crew on a board. You can also use them the classical way,
 as one assistant at your terminal or in your editor: no board, no Admin, no crew. Nothing here opens a subforum.
 
-Three ways, all of them as you, once you are logged in (`f9-swarm login`, which starts your runner):
+Three ways, all of them as you. Log in first, with `f9-swarm login`: it sets your pledge, what your Claude and CERN
+accounts give the swarm, and starts your runner. The swarm then shares it all, as for a board:
+
+- **Your own session**, the chat or your editor's assistant, runs on your login and your runner. On a local model each
+  of its requests leases a slot of the GPU pcs from the swarm's pool first, in your fair share: your use without a
+  board is one more share of yours, beside your subforums, under the masters' allocations. When your turn has not
+  come, the request waits, up to 15 minutes. A CERN model runs on your own key, Claude on your own login.
+- **Its subagents**, the agents it starts with `start_agent`, come from the whole pledge of the swarm, as a board's
+  agents do: the pool places each on a runner whose pledge gives its model, a pledger's Claude or CERN account, or
+  any runner for a local model, in your fair share. One with no file tools (mode none), such as research in the
+  knowledge base, runs on any such runner. One that reads or changes files works in your folder, which only your
+  runner reaches: it runs there, within your own pledge. Its report comes back through the daemon.
 
 | | What it is | Its models |
 |---|---|---|
@@ -50,11 +61,11 @@ Your Claude Code then has the tools of server `f9-swarm`:
 | `arxiv_search` | arXiv, in its query language |
 | ATLAS Search's tools | when you added your ATLAS token, see [ATLAS Search](../swarm/atlas.md) |
 | `models` | the swarm's models: where each runs, and what it costs |
-| `start_agent` | an agent of the swarm on a task, in the background: on a model of the swarm, with the tools of its mode in a folder, and the shared sources. Start several to work side by side |
-| `agent_status` | the agents you started: running, or their reports; it waits for them, up to 10 minutes |
+| `start_agent` | an agent of the swarm on a task, in the background: on a model of the swarm, with the tools of its mode in a folder, and the shared sources; from the whole pledge, in your fair share. Start several to work side by side |
+| `agent_status` | the agents you started: waiting for their turn, running, or their reports; it waits for them, up to 10 minutes |
 | `stop_agent` | stops one |
 
-An agent of `start_agent` is a run of `f9-swarm run`: `f9-swarm runs` lists it, with its transcript.
+An agent of `start_agent` runs as `f9-swarm run` does, on the runner the pool picked; its transcript stays there.
 
 ## Your runner's endpoint: your editor
 
@@ -71,5 +82,5 @@ one, for your key alone. `f9-swarm endpoint` shows its address and how to use it
 - **An assistant that speaks OpenAI's API**, such as Continue or Cline: base URL `http://127.0.0.1:8095/v1`, your
   key as the API key, and a model of `f9-swarm endpoint`.
 
-The endpoint shares the GPU pcs as `f9-swarm run` does: a request takes a slot of a server that runs, or starts
-one where the GPU is free, and an idle server stops by itself. `daemon.endpoint_port` sets the port, `0` none.
+The endpoint leases each slot of the GPU pcs from the pool, as above, and then takes it on a server that runs, or
+starts one where the GPU is free; an idle server stops by itself. `daemon.endpoint_port` sets the port, `0` none.

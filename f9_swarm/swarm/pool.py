@@ -38,6 +38,8 @@ MAX_PLEDGE = 20  # agents at once a user may pledge on one model
 MIN_CLAUDE = 5  # agents at once in all, on the Claude models, of a pledge of a Claude account
 GPU_OWNER = "F9"  # who pledges the GPU pcs to every subforum: they are the department's
 EMBED_SECONDS = 60.0  # how long the board waits for a runner's embeddings, its server's start included
+LEASE_SECONDS = 1800.0  # a lease that is not given back for this long is over: a request takes no longer
+YOURS = "~"  # the share of a user's own use without a board, by its name: ~jang, beside their subforums
 
 
 def state_to_json(state: HostState) -> dict[str, Any]:
@@ -110,6 +112,7 @@ class Process:
     own: bool = False  # on its owner's own account, such as the Admin's wake: no pledge pays for it
     owner: str = ""  # the owner of its subforum, in whose fair share it counts
     started: float = field(default_factory=time.time)  # when the pool handed it to its runner
+    lease: bool = False  # a slot leased to a request of its user's own session, which their runner makes itself
 
 
 @dataclass
@@ -251,7 +254,10 @@ class Pool:
             running = set(report.get("running") or [])
             for key, process in self.processes.items():
                 # A process it started, and neither runs nor reported over, died with an earlier run of the runner.
-                if process.runner == token and process.delivered and process.code is None and key not in running:
+                if (
+                    process.runner == token and process.delivered and process.code is None and key not in running
+                    and not process.lease
+                ):  # fmt: skip
                     process.code = GONE
             for key in running:
                 known = self.processes.get(key)
@@ -300,6 +306,9 @@ class Pool:
             for wanted, (when, _) in list(self.demand.items()):
                 if now - when > DEMAND_SECONDS:
                     del self.demand[wanted]
+            for name, process in list(self.processes.items()):
+                if process.lease and now - process.started > LEASE_SECONDS:
+                    del self.processes[name]  # never given back: its request is long over
             self._changed.notify_all()
 
     def _drop(self, runner: Runner, replaced: bool = False) -> None:
@@ -511,6 +520,37 @@ class Pool:
             else:
                 self.demand[(forum, model)] = (now, owner)
             return room
+
+    def lease(self, token: str, model: str, slots: int | None) -> str | None:
+        """Return a lease of a slot of local `model`, whose servers have `slots`, for a request of the session of the
+        user of runner `token` without a board, such as their chat: in their fair share, as one more share of theirs
+        beside their subforums, under the masters' allocations; None while it waits for its turn.
+        """
+        with self._lock:
+            runner = self.runners.get(token)
+            if runner is None:
+                raise RuntimeError("Unknown runner: say hello again.")
+            user = runner.user
+        forum = f"{YOURS}{user}"
+        if not self.admits(forum, user, model, slots, owner_only=True):
+            return None
+        with self._changed:
+            key = f"lease-{secrets.token_hex(6)}"
+            self.processes[f"{forum}/{key}"] = Process(
+                forum, key, model, token, user, delivered=True, owner=user, lease=True
+            )
+            self._changed.notify_all()
+            return key
+
+    def release(self, token: str, key: str) -> None:
+        """Give back lease `key` of the user of runner `token`: its request is over."""
+        with self._changed:
+            runner = self.runners.get(token)
+            name = f"{YOURS}{runner.user}/{key}" if runner is not None else ""
+            process = self.processes.get(name)
+            if process is not None and process.lease and process.runner == token:
+                del self.processes[name]
+                self._changed.notify_all()
 
     def atlas_user(self, user: str) -> bool:
         """Return whether `user` added ATLAS Search: their runner has their token."""

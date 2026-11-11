@@ -16,9 +16,10 @@ import os
 import secrets
 import socket
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import httpx
 
@@ -27,11 +28,13 @@ from f9_swarm.cern.gateway import CernModel, api_key, proxy_url
 from f9_swarm.compute.hosts import HostUnavailable, LocalModel, Server, choose_server
 from f9_swarm.config import Config, Model
 from f9_swarm.log import logger
+from f9_swarm.swarm.client import HubError
 from f9_swarm.swarm.translate import count_tokens, from_openai, normalized, stream_events, to_openai
 
 ENDPOINT_FILE = "endpoint.json"  # the port and key of your endpoint, in your private folder
 TRIES = 20  # ports tried from the configured one, when another user's runner on the machine has it
 READ_SECONDS = 1800.0  # a long answer of a slow model
+PATIENCE = 900.0  # seconds a request waits for its turn at a local model, in its user's fair share
 ANTHROPIC = ("/v1/messages", "/v1/messages/count_tokens")
 OPENAI = ("/v1/chat/completions", "/v1/completions")
 
@@ -113,19 +116,58 @@ class Places:
             return server
 
 
+class Leases(Protocol):
+    """Your runner's leases of the slots of local models, from the daemon's pool, in your fair share."""
+
+    def lease(self, model: str) -> dict[str, Any]: ...
+
+    def release(self, key: str) -> None: ...
+
+
 class Endpoint(ThreadingHTTPServer):
-    """The endpoint: on 127.0.0.1 of your machine, for your key alone."""
+    """The endpoint: on 127.0.0.1 of your machine, for your key alone; its requests to local models in your fair
+    share, by the leases of `leases`, your runner, when it has one.
+    """
 
     daemon_threads = True
 
-    def __init__(self, config: Config, key: str, port: int) -> None:
+    def __init__(self, config: Config, key: str, port: int, leases: Leases | None = None) -> None:
         super().__init__(("127.0.0.1", port), EndpointHandler)
         self.config = config
         self.key = key
         self.places = Places(config)
+        self.leases = leases
+
+    def take(self, model: str) -> str | None:
+        """Return a lease of a slot of local `model` from the daemon's pool, waiting for your turn in your fair share;
+        None without leases. HostUnavailable when your turn does not come in PATIENCE seconds.
+        """
+        if self.leases is None:
+            return None
+        deadline = time.monotonic() + PATIENCE
+        while True:
+            try:
+                answer = self.leases.lease(model)
+            except HubError as e:  # such as the daemon's restart: a moment later
+                logger.info(f"The daemon gives no lease of {model} now: {e}")
+                answer = {"wait": 5.0}
+            if answer.get("lease"):
+                return str(answer["lease"])
+            if time.monotonic() >= deadline:
+                raise HostUnavailable(f"your turn at {model} did not come in {PATIENCE / 60:.0f} minutes: it is busy")
+            time.sleep(float(answer.get("wait") or 3.0))
+
+    def give_back(self, key: str | None) -> None:
+        """Give lease `key` back, when there is one."""
+        if key is None or self.leases is None:
+            return
+        try:
+            self.leases.release(key)
+        except HubError as e:  # the pool lets it go by itself, later
+            logger.info(f"The lease {key} was not given back: {e}")
 
 
-def open_endpoint(config: Config) -> Endpoint | None:
+def open_endpoint(config: Config, leases: Leases | None = None) -> Endpoint | None:
     """Open your endpoint on the configured port, or on one of the next ones when another user's runner on this
     machine has it, and write its port and key in your private folder; None when the config has none.
     """
@@ -139,7 +181,7 @@ def open_endpoint(config: Config) -> Endpoint | None:
         key = secrets.token_urlsafe(32)
     for tried in range(port, port + TRIES):
         try:
-            endpoint = Endpoint(config, key, tried)
+            endpoint = Endpoint(config, key, tried, leases)
         except OSError:
             continue
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -246,11 +288,18 @@ class EndpointHandler(BaseHTTPRequestHandler):
 
     def local(self, model: LocalModel, path: str, request: dict[str, Any]) -> None:
         """Pass `request` on to a server of local `model`, which speaks both APIs, and its answer back as it comes."""
-        server = self.server.places.server(model)
         if path in ANTHROPIC:  # such as Claude Code's, whose system messages among the turns a template refuses
             request = normalized(request)
         request["model"] = model.name
-        self.forward(f"{server.root}{path}", request, {}, None)
+        if path == "/v1/messages/count_tokens":  # no generation: no slot
+            self.forward(f"{self.server.places.server(model).root}{path}", request, {}, None)
+            return
+        lease = self.server.take(model.name)  # a slot of the GPU pcs, in your fair share
+        try:
+            server = self.server.places.server(model)
+            self.forward(f"{server.root}{path}", request, {}, None)
+        finally:
+            self.server.give_back(lease)
 
     def cern(self, model: CernModel, path: str, request: dict[str, Any]) -> None:
         """Pass `request` on to the CERN AI Gateway as OpenAI's, translated from Anthropic's, and its answer back."""

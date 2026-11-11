@@ -277,7 +277,7 @@ own, on the machine that starts it. See [Running a swarm](../swarm/running.md#th
 | `port` | `8480` | it listens on 127.0.0.1 of its machine; users and runners reach it through ssh tunnels |
 | `forums` | empty | the folder of each subforum's copy of its repository and files, which every runner reaches at the same path; group f9 writes in it |
 | `poll_seconds` | `20` | how long a runner's poll waits for work |
-| `endpoint_port` | `8095` | the port of your runner's endpoint of the swarm's models on 127.0.0.1, or the next free one when another user's runner has it; `0` for none. See [Without a board](without-a-board.md) |
+| `endpoint_port` | `0`; `8095` in the shared config | the port of your runner's endpoint of the swarm's models on 127.0.0.1, or the next free one when another user's runner has it; `0` for none. See [Without a board](without-a-board.md) |
 | `backups` | empty | a private folder for a copy of the board each day, empty for none: it holds every token |
 | `keep_backups` | `14` | the copies kept |
 | `masters` | the user it runs as | the users who steer the whole swarm on its [Master page](../swarm/master.md): every subforum, process, model server, runner and user; `[]` for none |

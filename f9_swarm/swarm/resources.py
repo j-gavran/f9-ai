@@ -7,11 +7,6 @@ Gateway or of Claude.
 """
 
 import json
-import os
-import secrets
-import signal
-import subprocess
-import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -195,8 +190,6 @@ class AssistantTools(ResourceTools):
         super().__init__(workdir or Path.cwd(), "none", config.tools, client, atlas)
         self.swarm = config
         self.config_file = config_file
-        self.directory = config.state_dir / "agents"  # each agent's task, its output and its log
-        self.run_command = [sys.executable, "-m", "f9_swarm.cli.main", "run"]  # an agent is a run of its own
 
     def schemas(self) -> list[dict[str, Any]]:
         """Return the shared sources, and the tools of the agents."""
@@ -228,117 +221,64 @@ class AssistantTools(ResourceTools):
         return models_text(self.swarm)
 
     def _start_agent(self, task: str, model: str = "", mode: str = "read", workdir: str = "", effort: str = "") -> str:
-        if not task.strip():
-            raise ToolError("Give the agent its task.")
+        if self.client is None:
+            raise ToolError("Log in first, with f9-swarm login: your agents come from the swarm's pledge.")
         if mode not in MODE_TOOLS:
             raise ToolError(f"The mode is one of {', '.join(MODE_TOOLS)}, not {mode}.")
-        if model and model not in self.swarm.models:
-            raise ToolError(f"There is no model {model}: models lists them.")
-        where = Path(workdir or self.workdir).expanduser().resolve()
-        if not where.is_dir():
-            raise ToolError(f"The working directory {where} does not exist.")
-        self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        agent = secrets.token_hex(4)
-        task_file = self.directory / f"{agent}.task"
-        task_file.write_text(task)
-        task_file.chmod(0o600)
-        command = [
-            *self.run_command, "--config", str(self.config_file), "--json", "-m", mode, "-C", str(where),
-            "-f", str(task_file), *(["--model", model] if model else []), *(["--effort", effort] if effort else []),
-        ]  # fmt: skip
-        output = self.directory / f"{agent}.json"
-        log = self.directory / f"{agent}.log"
-        with open(output, "wb") as out, open(log, "wb") as err:
-            process = subprocess.Popen(
-                command, stdout=out, stderr=err, stdin=subprocess.DEVNULL, start_new_session=True
-            )
-        about = {"id": agent, "pid": process.pid, "model": model or "default", "mode": mode, "workdir": str(where),
-                 "started": time.time(), "task": task[:200]}  # fmt: skip
-        (self.directory / f"{agent}.agent").write_text(json.dumps(about))
-        return f"Started agent {agent} on {about['model']}, mode {mode}, in {where}. agent_status shows it."
+        folder = ""
+        if mode != "none":
+            where = Path(workdir or self.workdir).expanduser().resolve()
+            if not where.is_dir():
+                raise ToolError(f"The working directory {where} does not exist.")
+            folder = str(where)
+        data = {"task": task, "model": model, "mode": mode, "workdir": folder, "effort": effort}
+        try:
+            agent = self.client.post("/api/subagents", data)
+        except HubError as e:
+            raise ToolError(str(e)) from e
+        place = f"in {folder}" if folder else "with no files, on any runner of the pledge"
+        return f"Started agent {agent['id']} on {agent['model']}, mode {mode}, {place}: {agent['status']}. agent_status shows it."
 
     def _agent_status(self, ids: list[str] | None = None, wait: float = 0) -> str:
-        chosen = [str(agent) for agent in ids or []] or sorted(
-            (path.stem for path in self.directory.glob("*.agent")), key=lambda name: self.started(name)
-        )
-        if not chosen:
-            return "You started no agent."
+        if self.client is None:
+            raise ToolError("Log in first, with f9-swarm login.")
+        wanted = [str(agent) for agent in ids or []]
         deadline = time.time() + min(max(float(wait), 0.0), WAIT_MAX)
-        while time.time() < deadline and any(self.state(agent)["status"] == "running" for agent in chosen):
+        while True:
+            agents = [agent for agent in self.client.get("/api/subagents") if not wanted or agent["id"] in wanted]
+            if not any(agent["status"] in ("waiting", "running") for agent in agents) or time.time() >= deadline:
+                break
             time.sleep(POLL)
-        return "\n\n".join(self.describe(agent) for agent in chosen)
+        missing = [agent for agent in wanted if agent not in {found["id"] for found in agents}]
+        lines = [describe(agent) for agent in agents]
+        lines += [f"Agent {agent}: no agent of yours, or over for long." for agent in missing]
+        return "\n\n".join(lines) or "You started no agent."
 
     def _stop_agent(self, id: str) -> str:  # noqa: A002  the name the model sees
-        about = self.about(id)
-        if self.state(id)["status"] != "running":
-            return f"Agent {id} is over already."
+        if self.client is None:
+            raise ToolError("Log in first, with f9-swarm login.")
         try:
-            os.killpg(int(about["pid"]), signal.SIGTERM)
-        except ProcessLookupError:
-            pass
-        (self.directory / f"{id}.stopped").touch()
-        return f"Agent {id} stops: its transcript stays."
-
-    def about(self, agent: str) -> dict[str, Any]:
-        """Return what was started as agent `agent`."""
-        try:
-            return dict(json.loads((self.directory / f"{agent}.agent").read_text()))
-        except (OSError, ValueError) as e:
-            raise ToolError(f"There is no agent {agent} of yours.") from e
-
-    def started(self, agent: str) -> float:
-        """Return when agent `agent` started, 0 when it is unknown."""
-        try:
-            return float(self.about(agent)["started"])
-        except (ToolError, KeyError, ValueError):
-            return 0.0
-
-    def state(self, agent: str) -> dict[str, Any]:
-        """Return the state of agent `agent`: running while its process lives, else its result, as `run --json`
-        printed it.
-        """
-        about = self.about(agent)
-        if alive(int(about["pid"])):
-            return {"status": "running"}
-        try:
-            result = json.loads((self.directory / f"{agent}.json").read_text())
-        except (OSError, ValueError):
-            result = {}
-        if (self.directory / f"{agent}.stopped").exists():
-            return {**result, "status": "stopped"}
-        if not result:
-            log = (self.directory / f"{agent}.log").read_text(errors="replace").strip().splitlines()
-            return {"status": "failed", "final": log[-1] if log else "it ended with no report"}
-        return result
-
-    def describe(self, agent: str) -> str:
-        """Return agent `agent` as agent_status shows it: running, or its report."""
-        about = self.about(agent)
-        found = self.state(agent)
-        head = f"Agent {agent} on {found.get('model') or about['model']}, mode {about['mode']}, in {about['workdir']}"
-        if found["status"] == "running":
-            minutes = (time.time() - float(about["started"])) / 60
-            return f"{head}: running for {minutes:.0f} minutes. Task: {about['task']}"
-        files = ", ".join(found.get("files_changed") or []) or "none"
-        cost = f", ${float(found['cost_usd']):.3f}" if found.get("cost_usd") else ""
-        run = f", run {found['id']}" if found.get("id") else ""
-        return f"{head}: {found['status']}{run}{cost}. Files changed: {files}.\n{found.get('final') or ''}".rstrip()
+            agent = self.client.post(f"/api/subagents/{id}/stop", {})
+        except HubError as e:
+            raise ToolError(str(e)) from e
+        return f"Agent {id} is {agent['status']}: its transcript stays where it ran."
 
 
-def alive(pid: int) -> bool:
-    """Return whether process `pid` still runs: not a zombie of ours, which is reaped here."""
-    try:
-        done, _ = os.waitpid(pid, os.WNOHANG)
-    except ChildProcessError:  # not ours: another server started it
-        done = 0
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return False
-        except PermissionError:
-            return True
-        return True
-    return done == 0
+def describe(agent: dict[str, Any]) -> str:
+    """Return a subagent as agent_status shows it: waiting, running, or its report."""
+    where = f"in {agent['workdir']}" if agent.get("workdir") else "with no files"
+    runner = f", on the runner of {agent['runner']}" if agent.get("runner") else ""
+    head = f"Agent {agent['id']} on {agent['model']}, mode {agent['mode']}, {where}{runner}"
+    if agent["status"] == "waiting":
+        return f"{head}: waiting for its turn in your fair share. Task: {agent['task']}"
+    if agent["status"] == "running":
+        minutes = (time.time() - float(agent["started"])) / 60
+        return f"{head}: running for {minutes:.0f} minutes. Task: {agent['task']}"
+    found = agent.get("result") or {}
+    files = ", ".join(found.get("files_changed") or []) or "none"
+    cost = f", ${float(found['cost_usd']):.3f}" if found.get("cost_usd") else ""
+    run = f", run {found['id']}" if found.get("id") else ""
+    return f"{head}: {agent['status']}{run}{cost}. Files changed: {files}.\n{found.get('final') or ''}".rstrip()
 
 
 def models_text(config: Config) -> str:

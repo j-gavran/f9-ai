@@ -42,6 +42,7 @@ from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm import forums as folders
 from f9_swarm.swarm.board import VECTOR_KINDS, Board, BoardError, topics_of
 from f9_swarm.swarm.client import HubError
+from f9_swarm.swarm.crew import capacity_of
 from f9_swarm.swarm.hub import LOGO, Hub, NotFound, check_crew, crew_options, route
 from f9_swarm.swarm.knowledge import FIND, Knowledge, KnowledgeError
 from f9_swarm.swarm.lifecycle import ADMIN_MODES, check_time, files_of
@@ -50,6 +51,7 @@ from f9_swarm.swarm.master import Master
 from f9_swarm.swarm.pool import MAX_PLEDGE, MIN_CLAUDE, Pool, PoolExecutor
 from f9_swarm.swarm.powers import Actor, Forbidden
 from f9_swarm.swarm.roles import RESERVED
+from f9_swarm.swarm.subagents import Subagents
 from f9_swarm.web import WEB, page
 
 OPEN = ("starting", "running", "paused")  # a subforum in one of these states has its hub running
@@ -62,6 +64,7 @@ GZIP_BYTES = 32_000  # an answer this long goes compressed, to a client that tak
 RUN_ON = ("any", "owner")
 BACKUP_SECONDS = 86400.0  # a copy of the board a day
 FOLDER_SECONDS = 600.0  # for a runner to make the folder of a new subforum, with the copy of its repository
+LEASE_WAIT = 3.0  # seconds a runner waits to ask again for a lease of a slot, its user's turn not come yet
 
 
 def listed(value: Any) -> list[str]:
@@ -102,6 +105,7 @@ class Swarm:
         (self.directory / "board.db").chmod(0o600)
         self.pool = Pool(config.models, self.board, self.settings.poll_seconds)
         self.hosts = [host for host in config.make_hosts() if host.name not in config.swarm.skip_hosts]
+        self.subagents = Subagents(self.pool, config, self.capacity)  # of the users without a board
         self.hubs: dict[str, Hub] = {}  # the open subforums
         self.master = Master(self)  # what the swarm's masters see and do
         self._views: dict[str, Hub] = {}  # the hubs that show a closed subforum on the website, and run nothing
@@ -433,9 +437,29 @@ class Swarm:
         logger.info(f"The board is backed up to {path}")
         return path
 
+    def capacity(self, model: LocalModel) -> int:
+        """Return how many requests the servers of local `model` take at once, by the runners' latest probe: those
+        that run, and those that could start; not on the pcs the masters took out of it.
+        """
+        report = host_report(self.hosts, self.pool.states(self.hosts))
+        return capacity_of(model, report, self.pool.allocations.out, self.config.swarm.skip_hosts)
+
+    def lease(self, token: str, model: str) -> dict[str, Any]:
+        """Return a lease of a slot of local `model` for a request of a user's session without a board, which their
+        runner makes, in their fair share; or how long to wait for their turn.
+        """
+        found = self.config.models.get(model)
+        if not isinstance(found, LocalModel):
+            raise BoardError(f"{model} is no local model: only the GPU pcs' slots are leased.")
+        key = self.pool.lease(token, model, self.capacity(found))
+        return {"lease": key} if key is not None else {"wait": LEASE_WAIT}
+
     def tick(self) -> None:
-        """Do one round: the pool's upkeep, then the round of every open subforum, each in turn going first."""
+        """Do one round: the pool's upkeep, the subagents of the users, then the round of every open subforum, each in
+        turn going first.
+        """
         self.pool.upkeep()
+        self.subagents.step()
         try:
             self.back_up()
         except (OSError, sqlite3.Error) as e:
@@ -660,6 +684,9 @@ class Swarm:
         """
         found = self.board.find_actor(token)
         if found is None:
+            agent = self.subagents.of_token(token)
+            if agent is not None:  # a user's subagent: it reads, as the agents of a board do, and writes nothing
+                return f"subagent {agent.id} of {agent.user}", "", set()
             return self.user(token), "", None
         forum, actor = found
         if actor["rank"] == "admin":
@@ -828,6 +855,19 @@ class DaemonHandler(BaseHTTPRequestHandler):
                 user = swarm.user(token)
                 self._json(200, swarm.set_pledge(user, data) if method == "POST" else swarm.pledge(user))
                 return
+            if parts == ["api", "subagents", "report"] and method == "POST":
+                self._json(200, swarm.subagents.report(token, data))
+                return
+            if parts[:2] == ["api", "subagents"]:
+                user = swarm.user(token)
+                if parts == ["api", "subagents"]:
+                    answer = swarm.subagents.start(user, data) if method == "POST" else swarm.subagents.listing(user)
+                    self._json(200, answer)
+                elif len(parts) == 4 and parts[3] == "stop" and method == "POST":
+                    self._json(200, swarm.subagents.stop(user, parts[2]))
+                else:
+                    raise NotFound(f"No {method} {url.path}.")
+                return
             if parts == ["api", "user"]:
                 user = swarm.user(token)
                 self._json(200, {"user": user, "master": swarm.is_master(user)})
@@ -943,6 +983,11 @@ class DaemonHandler(BaseHTTPRequestHandler):
         if parts == ["result"]:
             pool.result(token, str(data.get("id", "")), list(data.get("result") or ["fail", None, "no result"]))
             return {"taken": True}
+        if parts == ["lease"]:
+            return swarm.lease(token, str(data.get("model", "")))
+        if parts == ["release"]:
+            pool.release(token, str(data.get("lease", "")))
+            return {"released": True}
         if parts == ["bye"]:
             pool.bye(token)
             return {"bye": True}

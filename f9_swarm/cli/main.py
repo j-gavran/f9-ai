@@ -418,8 +418,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "endpoint":
         return chat_commands.endpoint(args, config)
     if args.command == "mcp":
+        client = user_client(config)
+        if client is None:
+            sys.stderr.write(f"{chat_commands.LOG_IN}\n")
+            return 1
         workdir = Path(args.workdir).expanduser().resolve() if args.workdir else None
-        tools = AssistantTools(config, path.resolve(), user_client(config), atlas_tools(config), workdir)
+        tools = AssistantTools(config, path.resolve(), client, atlas_tools(config), workdir)
         BoardServer(tools).serve(sys.stdin, sys.stdout)
         return 0
     if args.command == "server":

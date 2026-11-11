@@ -202,6 +202,16 @@ class Runner:
         given = ", ".join(f"{name} x{count}" for name, count in (answer.get("pledge") or {}).items())
         logger.info(f"Signed in with the swarm, giving {given or 'nothing but the GPU pcs'}: your pledge")
 
+    def lease(self, model: str) -> dict[str, Any]:
+        """Ask the daemon's pool for a lease of a slot of local `model`, for a request of your endpoint: in your fair
+        share, or how long to wait.
+        """
+        return dict(self.link.call("POST", "/runner/lease", self.runner, {"model": model}))
+
+    def release(self, key: str) -> None:
+        """Give lease `key` back to the daemon's pool: its request is over."""
+        self.link.call("POST", "/runner/release", self.runner, {"lease": key})
+
     def stop(self) -> None:
         """Ask the runner to stop."""
         self._stopping.set()
@@ -211,7 +221,7 @@ class Runner:
         prepare_shared()
         self.proxy = Proxy(self.link)
         threading.Thread(target=self.proxy.serve_forever, daemon=True, name="proxy").start()
-        self.endpoint = open_endpoint(self.config)
+        self.endpoint = open_endpoint(self.config, self)
         if self.endpoint is not None:
             threading.Thread(target=self.endpoint.serve_forever, daemon=True, name="endpoint").start()
         self.hello()
@@ -334,8 +344,10 @@ class Runner:
         if job.get("owner") != self.user:
             env[SANDBOX_VARIABLE] = str(self.forums / str(job["forum"]))
             env[HIDE_VARIABLE] = str(self.config.cern.private())  # the private folder, wherever the config puts it
+        log = Path(str(job["log"]).replace("{user}", self.user))  # a subagent's: on this machine, as its user
+        log.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         try:
-            self.executor.start(key, str(job["module"]), [str(arg) for arg in job["args"]], env, Path(job["log"]))
+            self.executor.start(key, str(job["module"]), [str(arg) for arg in job["args"]], env, log)
         except (OSError, RuntimeError) as e:
             logger.warning(f"Could not start {key}: {e}")
             with self._lock:

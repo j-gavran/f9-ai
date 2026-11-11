@@ -15,8 +15,13 @@ from f9_swarm.cern.gateway import CernModel
 from f9_swarm.compute.hosts import LocalModel
 from f9_swarm.config import Config, Model
 from f9_swarm.swarm.endpoint import chat_models, default_model, endpoint_file, endpoint_of
+from f9_swarm.swarm.resources import user_client
 from f9_swarm.swarm.roles import slots
 
+LOG_IN = (
+    "Log in first, with `f9-swarm login`: it sets your pledge and starts your runner, and the swarm then shares its "
+    "models, yours among them, fairly."
+)
 NOTE = (
     "You run in f9-swarm chat, on {model}, a model of the F9 swarm of the F9 group, in place of Claude. The f9-swarm "
     "tools give you the group's shared sources, its knowledge base and arXiv, and ATLAS Search when the user added "
@@ -150,6 +155,8 @@ def chat_command(
 
 def chat(args: argparse.Namespace, config: Config, config_file: Path) -> NoReturn:
     """Run Claude Code's terminal on the model of `args`, or the one picked, in place of this process."""
+    if user_client(config) is None:
+        raise ValueError(LOG_IN)
     name = args.model or pick(config)
     model = config.model(name)
     small = config.model(args.small_model) if args.small_model else model

@@ -56,9 +56,7 @@ class DaemonConfig:
     keep_backups: int = 14  # the copies kept
     timeout: float = 60.0  # seconds for one call
     masters: list[str] | None = None  # who steers every subforum, job, pc and user; None: the user it runs as
-    endpoint_port: int = (
-        8095  # your runner's endpoint of the swarm's models on 127.0.0.1, or the next free one; 0: none
-    )
+    endpoint_port: int = 0  # your runner's endpoint of the swarm's models on 127.0.0.1, or the next free port; 0: none
 
     def __post_init__(self) -> None:
         if self.masters is not None:
