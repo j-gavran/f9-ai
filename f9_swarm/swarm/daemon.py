@@ -44,7 +44,7 @@ from f9_swarm.swarm.board import VECTOR_KINDS, Board, BoardError, topics_of
 from f9_swarm.swarm.client import HubError
 from f9_swarm.swarm.hub import LOGO, Hub, NotFound, check_crew, crew_options, route
 from f9_swarm.swarm.knowledge import FIND, Knowledge, KnowledgeError
-from f9_swarm.swarm.lifecycle import ADMIN_MODES, files_of
+from f9_swarm.swarm.lifecycle import ADMIN_MODES, check_time, files_of
 from f9_swarm.swarm.link import AS_HEADER, FORUM_HEADER, prepare_shared
 from f9_swarm.swarm.master import Master
 from f9_swarm.swarm.pool import MAX_PLEDGE, MIN_CLAUDE, Pool, PoolExecutor
@@ -208,6 +208,13 @@ class Swarm:
                 caps[key] = float(given) if given is not None else float(getattr(self.config.swarm, key))
                 if caps[key] < 0:
                     raise BoardError(f"The cap {key} must not be negative, 0 for none, not {caps[key]:g}.")
+            try:
+                minutes, percent = check_time(
+                    data.get("time_limit_minutes") or self.config.swarm.time_limit_minutes,
+                    data.get("wrap_up_percent") or self.config.swarm.wrap_up_percent,
+                )
+            except ValueError as e:
+                raise BoardError(str(e)) from e
             run_on = str(data.get("run_on") or "any")
             if run_on not in RUN_ON:
                 raise BoardError(f"A subforum runs its work on {' or '.join(RUN_ON)} runner, not {run_on}.")
@@ -224,6 +231,8 @@ class Swarm:
                 ("source", str(data.get("source") or "")),
                 ("budget_usd", str(caps["budget_usd"])),
                 ("budget_gpu_hours", str(caps["budget_gpu_hours"])),
+                ("time_limit_minutes", str(minutes)),
+                ("wrap_up_percent", str(percent)),
                 ("admin_mode", admin_mode),
                 ("phase", "wide"),
                 ("run_on", run_on),
@@ -252,6 +261,7 @@ class Swarm:
             "crew": crew_options(self.config, self.pool.supply()),
             "runner": next((found for found in self.pool.listing() if found["user"] == user), None),
             "budget_usd": settings.budget_usd, "budget_gpu_hours": settings.budget_gpu_hours,
+            "time_limit_minutes": settings.time_limit_minutes, "wrap_up_percent": settings.wrap_up_percent,
             "title_chars": settings.title_chars, "goal_chars": settings.admin_body_chars,
         }  # fmt: skip
 

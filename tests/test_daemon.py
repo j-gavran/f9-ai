@@ -295,6 +295,22 @@ def test_a_subforum_has_no_caps_unless_it_is_given_some(swarm, tmp_path):
         daemon, config, token, repository(tmp_path / "other"), "Find the bug", budget_usd=0, budget_gpu_hours=4
     )
     assert daemon.board.scope(capped).get("budget_gpu_hours") == "4.0"
+    assert (board.get("time_limit_minutes"), board.get("wrap_up_percent")) == ("0.0", "80.0")  # no time limit
+    timed = join(
+        daemon, config, token, repository(tmp_path / "timed"), "Refine it", time_limit_minutes=120, wrap_up_percent=75
+    )
+    assert daemon.board.scope(timed).get("time_limit_minutes") == "120.0"  # from the form's hours, or --hours
+    assert daemon.board.scope(timed).get("wrap_up_percent") == "75.0"
+    with pytest.raises(HubError, match="above 0 and at most 100"):
+        join(
+            daemon,
+            config,
+            token,
+            repository(tmp_path / "bad"),
+            "Refine it",
+            time_limit_minutes=60,
+            wrap_up_percent=500,
+        )
     assert board.get("finding_checks") == ""  # checked, as by default
     talk = join(daemon, config, token, repository(tmp_path / "talk"), "Write the talk", finding_checks=False)
     assert daemon.board.scope(talk).get("finding_checks") == "off"  # unticked on the form, or --no-finding-checks
@@ -739,6 +755,7 @@ def test_a_subforum_opens_from_the_website_its_folder_made_by_your_runner(swarm,
     options = httpx.get(f"{url}/api/new", params={"token": runner.token}).json()
     assert options["runner"]["host"] == runner.host and options["crew"]["suggested"]["mode"] == "quota"
     assert (options["budget_usd"], options["budget_gpu_hours"]) == (0.0, 0.0)  # no caps unless given
+    assert (options["time_limit_minutes"], options["wrap_up_percent"]) == (0.0, 80.0)  # no time limit unless given
     front = httpx.get(f"{url}/").text
     assert "const CrewEditor" in front and 'href="#/new"' in front and 'href="#/pledge"' in front
     assert "const SORTS" in front and "threads.slice().sort(SORTS[sort])" in front  # Hot, New, Top and Active

@@ -39,6 +39,10 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     caps.add_argument("forum")
     caps.add_argument("--usd", type=float, help="the cap of its Claude and CERN spend, 0 for none")
     caps.add_argument("--gpu-hours", type=float, help="the cap of its GPU time, 0 for none")
+    caps.add_argument("--hours", type=float, help="its time limit from its start, 0 for none")
+    caps.add_argument(
+        "--wrap-up", type=float, metavar="PERCENT", help="the share of the time limit from which it wraps up"
+    )
     caps.add_argument("--reason", required=True, help=REASON)
     admin = actions.add_parser("admin", parents=[common], help="set the Admin of a subforum: its models and effort")
     admin.add_argument("forum")
@@ -138,7 +142,8 @@ def _act(args: argparse.Namespace, link: DaemonLink, token: str) -> int:
         else:
             _print(f"Subforum {args.forum}: {answer.get('status') or 'deleted'}.")
     elif action == "caps":
-        data.update({"budget_usd": args.usd, "budget_gpu_hours": args.gpu_hours})
+        data.update({"budget_usd": args.usd, "budget_gpu_hours": args.gpu_hours, "wrap_up_percent": args.wrap_up})
+        data["time_limit_minutes"] = 60 * args.hours if args.hours is not None else None
         link.call("POST", f"/api/master/forums/{quote(args.forum)}/budget", token, data)
         _print(f"The caps of {args.forum} are set.")
     elif action == "admin":

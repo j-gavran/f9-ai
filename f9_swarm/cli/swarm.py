@@ -67,6 +67,17 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     start.add_argument("--budget-usd", type=float, help="a cap of the subforum's Claude spend (default: none)")
     start.add_argument("--gpu-hours", type=float, help="a cap of the subforum's GPU time (default: none)")
     start.add_argument(
+        "--hours",
+        type=float,
+        help="the time limit of the subforum from its start, for its Admin to plan by (default: none)",
+    )
+    start.add_argument(
+        "--wrap-up",
+        type=float,
+        metavar="PERCENT",
+        help="the share of the time limit from which the Admin wraps up (default: 80)",
+    )
+    start.add_argument(
         "--specialists", help="the specialists file: roles the Admin may hire by name (default: the config's)"
     )
     start.add_argument(
@@ -341,6 +352,13 @@ def swarm_files(args: argparse.Namespace) -> dict[str, Path]:
     return files
 
 
+def time_note(args: argparse.Namespace) -> str:
+    """Return what `start` says of the time limit it was given, if any."""
+    if not args.hours:
+        return ""
+    return f" Time limit: {args.hours:g} hours, wrap up from {args.wrap_up or 80:g}% of it."
+
+
 def manual(config: Config) -> int:
     """Print the Admin's manual with its skills, as every Admin of a subforum has them, and the commands that stand
     for its tools.
@@ -383,6 +401,7 @@ def join(args: argparse.Namespace, config: Config, config_file: Path) -> int:
     data = {
         "forum": forum, "goal": args.goal, "source": str(workdir), "budget_usd": budget_usd,
         "budget_gpu_hours": gpu_hours, "admin_mode": admin,
+        "time_limit_minutes": 60 * args.hours if args.hours else None, "wrap_up_percent": args.wrap_up,
         "check": args.check, "check_before": args.check_before, "run_on": args.run_on, "topics": args.topic,
         "finding_checks": not args.no_finding_checks,
     }  # fmt: skip
@@ -401,7 +420,7 @@ def join(args: argparse.Namespace, config: Config, config_file: Path) -> int:
     else:
         _print(f"{workdir} is no git repository: the work runs on your runner alone, in it.")
     _print("Your runner started: it gives the swarm your pledge." if started else "Your runner runs already.")
-    _print(f"Caps: {lifecycle.caps_text(budget_usd, gpu_hours)}.")
+    _print(f"Caps: {lifecycle.caps_text(budget_usd, gpu_hours)}.{time_note(args)}")
     if admin == "manual":
         _print(
             "You are the Admin: run `f9-swarm wait` in the background; it returns when a decision waits, such as the"
@@ -440,15 +459,19 @@ def start(args: argparse.Namespace, config: Config, config_file: Path) -> int:
         _print(f"Agents on {', '.join(names)} wait until this is fixed: {why}")
     # A Claude Code session that starts a swarm is its Admin; Claude Code marks the commands it runs.
     admin = args.admin or ("manual" if os.environ.get("CLAUDECODE") == "1" else config.swarm.admin_mode)
-    directory = lifecycle.create(
-        config.swarm, args.goal, workdir, budget_usd, gpu_hours, config.files, admin, args.check, args.check_before,
-    )  # fmt: skip
+    try:
+        directory = lifecycle.create(
+            config.swarm, args.goal, workdir, budget_usd, gpu_hours, config.files, admin, args.check, args.check_before,
+            60 * args.hours if args.hours else config.swarm.time_limit_minutes, args.wrap_up,
+        )  # fmt: skip
+    except ValueError as e:
+        raise HubError(str(e)) from e
     lifecycle.start_hub(directory, config_file)
     lifecycle.set_current(config.swarm, directory)
     client = HubClient.admin(directory)
     goal = client.post("/api/goal", {"text": args.goal})["id"]
     _print(f"Swarm {directory.name} started, goal pinned as post {goal}.")
-    _print(f"Caps: {lifecycle.caps_text(budget_usd, gpu_hours)}.")
+    _print(f"Caps: {lifecycle.caps_text(budget_usd, gpu_hours)}.{time_note(args)}")
     if admin == "manual":
         _print("You are the Admin. Hire the crew first: `f9-swarm agents` lists the roles and models, `f9-swarm hire`")
         _print("hires. Then run `f9-swarm wait` in the background; it returns when a decision waits.")

@@ -19,7 +19,7 @@ from f9_swarm.swarm.checks import checks_lines, facts, integration_line
 from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.closures import summary
 from f9_swarm.swarm.crew import Crew
-from f9_swarm.swarm.lifecycle import caps_text, spend_text
+from f9_swarm.swarm.lifecycle import caps_text, spend_text, time_left, time_text
 from f9_swarm.swarm.roles import DeskModels
 
 URGENT = 3  # items of these stakes wake the Admin at once, such as blockers for it, challenged conclusions, the report
@@ -102,6 +102,10 @@ in the briefing.
 shows a post whole. Read the board only where a decision needs it.
 - The dollars a wake may spend are for that wake alone: every wake gets them anew. They are not the budget of the \
 subforum, whose caps the briefing shows.
+- Your user may give the subforum a time limit. The briefing shows the minutes left, in all and in percent of the \
+limit, and the share of it from which you wrap up. Plan the whole work to fit in it, from your first wake. From the \
+wrap-up share, start no new part of the work: finish what runs, have the areas rolled up, and have the final report \
+drafted in time. When the time is up, sign the report off and stop the swarm.
 - Every decision needs a short reason. The whole swarm reads it.
 - Before you finish, save your notes with notes: what you decided, what you wait for, and what to check next time. \
 Saving replaces them: keep what still holds. Then reply to your user in a few lines: what you did, and what the user \
@@ -120,9 +124,9 @@ reviews are enough there.
 3. Design the swarm. Cut the goal into parts that can go on side by side: for each, what it delivers, what it needs \
 from the others, and how its result is checked. Make an area for each part, or for parts that belong together, with \
 one owner for each deliverable: their number has no limit. Only a goal that one or two agents do alone stays without \
-areas. Then choose the roles, as step 4 says, and record the design with design: the parts and the kinds of know-how \
-each takes, the areas, and the role for each kind of know-how. The hub hires no crew before the design, and every \
-briefing shows it.
+areas. With a time limit, design for what can be done in it, the most important parts first. Then choose the roles, \
+as step 4 says, and record the design with design: the parts and the kinds of know-how each takes, the areas, and \
+the role for each kind of know-how. The hub hires no crew before the design, and every briefing shows it.
 4. Hire the whole crew now, all that the quota allows. Hiring is free: an agent uses its model only while it works \
 on a task. A task without an agent waits until you wake again and hire. If your user picked the agents one by one, \
 the hub hires them: skip this step.
@@ -176,6 +180,7 @@ hire a planner, and the hub gives it the area.
 the repository.
 - picked: your user changed the crew. Hire within the new quota, and retire the agents it no longer allows.
 - checkpoint: approve it with approve_checkpoint when it says rightly what is established and what is open.
+- time: the wrap-up share of the time limit is reached, or the limit itself: wrap up, as How you work says.
 - budget: a cap of your user is near or reached. More money is the user's decision: say so in your reply.
 - progress: nothing was accepted for long. Stop the swarm, or change its course with tasks or guidance.
 - done, report: when the goal is met, have the final report written with draft_report. Read it in full. Then sign it \
@@ -927,6 +932,7 @@ def state_lines(crew: Crew) -> list[str]:
     lines = [
         f"- Status: {board.get('status')}, {board.get('phase') or 'wide'}, round {board.get('round') or '0'}.",
         f"- Spend: {spend_text(spend['usd'], spend['gpu_hours'], *caps)}.",
+        f"- Time: {time_text(time_left(board, crew.settings.max_hours))}",
         f"- Tasks: {tasks}.",
         f"- Established: {established(board)} conclusions accepted; epoch {board.get('epoch') or '0'}.",
     ]

@@ -60,7 +60,7 @@ from f9_swarm.swarm.checks import Checker, before_of, check_text, command_of, cu
 from f9_swarm.swarm.closures import labels_of, register, status, table
 from f9_swarm.swarm.crew import PLANNING_KINDS, TASK_TOOLS, Crew, efforts_of
 from f9_swarm.swarm.executor import Executor
-from f9_swarm.swarm.lifecycle import discard, files_of
+from f9_swarm.swarm.lifecycle import check_time, discard, files_of, time_left, time_text
 from f9_swarm.swarm.powers import Actor, Forbidden, PowersConfig
 from f9_swarm.swarm.reputation import Reputation
 from f9_swarm.swarm.roles import NAME, SKILL_TOOLS, CrewFile, slots, spec_of
@@ -353,6 +353,8 @@ class Hub:
             "goal": board.get_post(int(goal)) if goal else None,
             "budget_usd": float(board.get("budget_usd", "0")),
             "budget_gpu_hours": float(board.get("budget_gpu_hours", "0")),
+            "time_limit_minutes": float(board.get("time_limit_minutes") or 0),
+            "wrap_up_percent": float(board.get("wrap_up_percent") or 0) or self.settings.wrap_up_percent,
             "spend": spend,
             "tasks": tasks,
             "agents": len(self.crew.agents()),
@@ -1475,6 +1477,23 @@ class Hub:
         if self.board.get("status") == "paused" and not self.board.get("paused_by"):  # a master's pause holds
             self.board.set("status", "running")
 
+    def set_time(self, by: str, minutes: float | None, percent: float | None) -> None:
+        """Set the time limit of the subforum from its start, in minutes with 0 for none, and the share of it in
+        percent from which its Admin wraps up, for `by`, a master of the swarm; None keeps one. The Admin hears of
+        a new limit as of the old one, as what it was told goes by the limit.
+        """
+        found = time_left(self.board, self.settings.max_hours)
+        try:
+            minutes, percent = check_time(
+                found["limit"] if minutes is None else minutes, found["wrap_percent"] if percent is None else percent
+            )
+        except ValueError as e:
+            raise BoardError(str(e)) from e
+        self.board.set("time_limit_minutes", str(minutes))
+        self.board.set("wrap_up_percent", str(percent))
+        limit = f"{minutes:g} minutes from its start" if minutes > 0 else "none"
+        self.board.log("budget", by, "swarm", f"time limit {limit}, wrap up from {percent:g}% of it")
+
     def pause(self, by: str, reason: str) -> None:
         """Pause the swarm for `by`, a master of the swarm, and `reason`: the tasks that run finish, and nothing new
         starts until it resumes; a change of the budget does not resume it.
@@ -1558,6 +1577,28 @@ class Hub:
             elif used >= self.settings.notify_at * cap and self.board.get(f"notified_{kind}") != str(cap):
                 self.board.set(f"notified_{kind}", str(cap))
                 self.board.raise_item("admin", "budget", f"{used:g} of {cap:g} {unit} used.", stakes=2)
+
+    def check_time(self) -> None:
+        """Wake the Admin once when the subforum reaches the wrap-up share of its time limit, and once when the limit
+        is over: it plans for the time, and the hub stops nothing for it.
+        """
+        if self.board.get("status") != "running":
+            return
+        found = time_left(self.board, self.settings.max_hours)
+        if found["phase"] not in ("wrap", "over"):
+            return
+        told = f"{found['phase']} {found['limit']:g}"
+        if self.board.get("time_told") == told:
+            return
+        self.board.set("time_told", told)
+        if found["phase"] == "wrap":
+            subject = (
+                f"{found['wrap_percent']:g}% of the time limit is used: {time_text(found)} Start no new part of the "
+                "work: finish what runs, have the areas rolled up, and have the final report drafted in time."
+            )
+        else:
+            subject = f"The time is up: {time_text(found)}"
+        self.board.raise_item("admin", "time", subject, stakes=3)
 
     def check_progress(self) -> None:
         """Ask the Admin to stop or continue when no conclusion was accepted for `stall_hours`."""
@@ -1733,6 +1774,7 @@ class Hub:
         if self.shared or time.time() - self._last_meter >= self.settings.meter_every:  # the pool probes for it
             self.meter()
         self.check_caps()
+        self.check_time()
         for name in self.board.expire_statuses():
             self.board.log("unmute", "hub", name, "The mute ran out.")
         self.check_progress()

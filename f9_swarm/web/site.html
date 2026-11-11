@@ -735,8 +735,16 @@ function budgets() {
   };
   const of = (cap, text) => (cap ? ` of ${text}` : "");
   const kwh = spend.kwh ? `, ${spend.kwh.toFixed(2)} kWh` : "";
+  // The time since the start, against its limit if it has one, with the share from which the Admin wraps up.
+  const used = Math.max(0, (Date.now() / 1000 - state.created) / 60);
+  const limit = state.time_limit_minutes;
+  const clock = (minutes) => (minutes >= 60 ? `${Math.floor(minutes / 60)} h ${Math.round(minutes % 60)} min` : `${Math.round(minutes)} min`);
+  const time = limit
+    ? `<div class="meta">Time: ${clock(used)} of ${clock(limit)}, ${Math.max(0, Math.round(100 * (1 - used / limit)))}% left; wrap up from ${state.wrap_up_percent}%</div>${meter(used, limit)}`
+    : `<div class="meta">Time: ${clock(used)}, no limit</div>`;
   return `<div class="meta">Claude: $${spend.usd.toFixed(2)}${of(state.budget_usd, `$${state.budget_usd}`)}${state.budget_usd ? "" : ", no cap"}</div>${meter(spend.usd, state.budget_usd)}
-    <div class="meta">GPU: ${spend.gpu_hours.toFixed(2)}${of(state.budget_gpu_hours, state.budget_gpu_hours)} GPU-hours${kwh}${state.budget_gpu_hours ? "" : ", no cap"}</div>${meter(spend.gpu_hours, state.budget_gpu_hours)}`;
+    <div class="meta">GPU: ${spend.gpu_hours.toFixed(2)}${of(state.budget_gpu_hours, state.budget_gpu_hours)} GPU-hours${kwh}${state.budget_gpu_hours ? "" : ", no cap"}</div>${meter(spend.gpu_hours, state.budget_gpu_hours)}
+    ${time}`;
 }
 
 async function viewGraph() {

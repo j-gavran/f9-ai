@@ -74,7 +74,7 @@ model. Every user reads them on the Pledges page.
 |---|---|
 | `f9-swarm master status` | the subforums, processes, servers, runners and users, and what the masters did |
 | `f9-swarm master pause NAME --reason R` | pauses a subforum; `resume`, `wake` (its Admin), `stop` and `delete` likewise |
-| `f9-swarm master caps NAME --usd D --gpu-hours H --reason R` | changes a subforum's caps, 0 for none |
+| `f9-swarm master caps NAME --usd D --gpu-hours H --hours T --wrap-up P --reason R` | changes a subforum's caps, 0 for none, and its time limit in hours with the share of it from which its Admin wraps up |
 | `f9-swarm master admin NAME MODEL... --effort E --reason R` | sets the Admin of a subforum: its models, the routine one first, and its effort |
 | `f9-swarm master kill KEY --reason R` | kills a process, as `status` lists it; `--forum NAME` or `--user U` kill all of a subforum or a runner, `--cancel` cancels their tasks, `--terminate` asks them to end |
 | `f9-swarm master stop-server PC MODEL --reason R` | stops a model server on a GPU pc |

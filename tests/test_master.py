@@ -79,6 +79,12 @@ def test_a_master_pauses_resumes_stops_and_caps_any_subforum_and_its_owner_hears
     capped = call(master, master.mine, f"{path}/budget", {"budget_usd": 5, "reason": "a day's worth"}).json()
     assert capped["status"] == "paused" and board.get("budget_usd") == "5.0"  # a master's pause holds
     assert "set the caps of subforum" in logged(board)[0] and "budget_usd 5" in logged(board)[0]
+    timed = {"time_limit_minutes": 90, "wrap_up_percent": 70, "reason": "a talk needs no more"}
+    call(master, master.mine, f"{path}/budget", timed)
+    assert (board.get("time_limit_minutes"), board.get("wrap_up_percent")) == ("90.0", "70.0")
+    assert "time_limit_minutes 90, wrap_up_percent 70" in logged(board)[0]
+    bad = call(master, master.mine, f"{path}/budget", {"wrap_up_percent": 150, "reason": "x"})
+    assert bad.status_code == 400 and "at most 100" in bad.json()["error"]
     resumed = call(master, master.mine, f"{path}/resume", {"reason": "the run is over"}).json()
     assert resumed == {"forum": forum, "status": "running", "paused_by": ""}
     again = call(master, master.mine, f"{path}/resume", {"reason": "twice"})
@@ -237,8 +243,9 @@ def test_the_command_line_of_a_master_shows_the_swarm_and_acts_with_a_reason(mas
     assert run(master_command="pause", forum=master.forum, reason="pc04 is needed") == 0
     assert capsys.readouterr().out == f"Subforum {master.forum}: paused.\n"
     assert master.daemon.board.scope(master.forum).get("paused_by") == f"{ME}: pc04 is needed"
-    run(master_command="caps", forum=master.forum, usd=4.0, gpu_hours=None, reason="enough")
+    run(master_command="caps", forum=master.forum, usd=4.0, gpu_hours=None, hours=2.0, wrap_up=None, reason="enough")
     assert master.daemon.board.scope(master.forum).get("budget_usd") == "4.0"
+    assert master.daemon.board.scope(master.forum).get("time_limit_minutes") == "120.0"  # its time limit, too
     with pytest.raises(HubError, match="masters"):
         run(master.bob, master_command="status")
     run(master_command="delete", forum=master.forum, reason="done with it")  # its name, typed on the command line
