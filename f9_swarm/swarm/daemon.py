@@ -625,8 +625,8 @@ class Swarm:
                 bucket["tools"][row["via"]] += int(row["n"] or 0)
         loads: dict[str, list[dict[str, float] | None]] = {}
         for row in raw["load"]:
-            if (bucket := at(row)) is None:
-                continue
+            if (bucket := at(row)) is None or row["model"] not in self.config.models:
+                continue  # a model taken out of the config, whose old samples tell nothing now
             cells = loads.setdefault(row["model"], [None] * len(buckets))
             cells[index[row["b"]]] = {
                 key: round(float(row[key] or 0), 2) for key in ("running", "capacity", "waiting", "most")

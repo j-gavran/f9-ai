@@ -1105,3 +1105,12 @@ def test_each_subforum_has_a_tab_of_its_final_report():
     assert '<a href="#/report">Final report</a>' in page and "report: viewReport" in page
     view = page[page.index("async function viewReport(") : page.index("// The crew: its owner picks it here")]
     assert 'api("/api/report")' in view and "markdown(found.text)" in view and "found.path" in view
+
+
+def test_how_full_each_model_was_draws_every_model_or_the_one_its_viewer_picks():
+    page = FRONT.read_text()
+    chart = page[page.index("function modelsChart(") : page.index("// The subforums of the range")]
+    assert '<option value="">All models</option>' in chart and "select data-load-model" in chart  # a dropdown
+    assert "heatChart(" in chart and "columnChart(" in chart  # every model as a heat map, or one as a chart of its own
+    assert 'overlay: {name: "all it had"' in chart  # against all it had
+    assert "sessionStorage.setItem(MODEL_KEY, homeModel)" in page and "modelsChart(history)," in page  # kept in the tab

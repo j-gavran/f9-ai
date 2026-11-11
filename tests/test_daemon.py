@@ -322,7 +322,8 @@ def test_the_front_page_draws_the_history_of_any_range(swarm, runner, tmp_path):
                                 "ended": now, "files": 0})  # fmt: skip  # started days ago, done today
     daemon.board.keep_session("0123456789abcdef", ME, "mcp", "VS Code", calls=2)
     pc = {"host": "pc01", "utilization": 50, "used_mib": 1000, "total_mib": 8000, "swarm_mib": 900, "power_w": 100.0}
-    daemon.board.record_samples([pc], [{"model": "m", "running": 1, "capacity": 2, "waiting": 1}])
+    gone = {"model": "gone-model", "running": 0, "capacity": 4, "waiting": 0}  # taken out of the config since
+    daemon.board.record_samples([pc], [{"model": "m", "running": 1, "capacity": 2, "waiting": 1}, gone])
     midnight = dt.datetime.now(dt.UTC).astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
     start = (midnight - dt.timedelta(days=29)).timestamp()
     end = (midnight + dt.timedelta(days=1)).timestamp()
@@ -376,6 +377,7 @@ def test_the_front_page_draws_the_history_of_any_range(swarm, runner, tmp_path):
     assert days["pcs"][0]["host"] == "pc01" and days["pcs"][0]["cells"][-1]["utilization"] == 50.0
     assert [row for row in days["load"] if row["model"] == "m"] == [{"model": "m", "tier": "local", "cells": [None] * 29 + [
         {"running": 1.0, "capacity": 2.0, "waiting": 1.0, "most": 1.0}]}]  # fmt: skip  # beside the daemon's own samples
+    assert "gone-model" not in {row["model"] for row in days["load"]}  # nor in the slots of the GPU pcs above
     hour = now // 60 * 60 + 60
     minutes = history(**{"from": hour - 3600, "to": hour, "step": 60}).json()
     assert len(minutes["buckets"]) == 60 and minutes["buckets"][-1]["end"] == hour  # an hour, by the minute

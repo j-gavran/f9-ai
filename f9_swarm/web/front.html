@@ -200,12 +200,14 @@ const MOST_STEPS = 400;  // the most steps the daemon draws
 const LONGEST = 360 * DAY;  // the longest range
 const SHORTEST = 300;  // the shortest range, in seconds: five steps of a minute
 const RANGE_KEY = "f9-swarm-home-range";  // where this tab keeps the range its viewer picked
+const MODEL_KEY = "f9-swarm-home-model";  // and the model its viewer picked of How full each model was, or none
 const HEAT = 6;  // the steps of a heat map, from little to all: its color ever stronger
 const MOST_LANES = 14;  // subforums on the chart of the subforums, the latest
 // The charts of time share their geometry, so that their times line up, one above the other.
 const TIME = {width: 760, left: 150, right: 10};
 TIME.plot = TIME.width - TIME.left - TIME.right;
 let homeRange = loadRange();
+let homeModel = (() => { try { return sessionStorage.getItem(MODEL_KEY) || ""; } catch (error) { return ""; } })();
 let homeDrawn = null;  // the range drawn last, with its steps, which a drag or a click on a chart zooms into
 let dragging = false;  // a range is being picked on a chart: the page does not redraw under the pointer
 let brush = null;  // that drag: its chart, its band, and where it started
@@ -541,8 +543,7 @@ function homeHistory(history, now) {
     chartSection("The subforums", "", "", "No subforum in this range.", lanesChart(history, now)),
     chartSection("How busy each GPU pc was", "", "", "No samples in this range: the daemon samples the GPU pcs every minute.",
       heatChart(history.pcs.map((row) => ({name: row.host, tier: "local", cells: row.cells})), history, pcCell, "Each GPU pc's work in each step", "busy")),
-    chartSection("How full each model was", "", "each in its own color", "No samples in this range: the daemon samples the models every minute.",
-      heatChart(history.load.map((row) => ({name: row.model, tier: row.tier, cells: row.cells})), history, modelCell, "Each model's slots in use in each step", "in use")),
+    modelsChart(history),
   ];
   return `<div class="card home" id="history"><div class="label">History</div><h2 class="home-title">What the swarm did</h2>
     ${rangeControls(bounds)}${charts.join("")}<div class="home-grid">${homeBreakdowns(history)}</div>${homeOutsideHistory(history)}</div>`;
@@ -676,6 +677,34 @@ function slotsChart(history) {
       rows: (bucket) => [["line-cap", "up or free to start", bucket.slots.capacity.toFixed(1)], ["", "shares waiting, on average", bucket.slots.waiting.toFixed(1)]]}});
   return chartSection("Slots of the GPU pcs: in use, of all", latest ? `${latest.slots.running.toFixed(0)} of ${latest.slots.capacity.toFixed(0)}` : "",
     latest ? "in the latest step, on average" : "", "No samples in this range: the daemon samples the models' slots every minute.", chart);
+}
+
+// How full each model was: a heat map of every model, or the chart of the one its viewer picks: its slots, or the
+// agents its pledges gave at once, in use in each step, on average, against all it had, with the shares that waited.
+function modelsChart(history) {
+  const rows = history.load;
+  const picked = rows.find((row) => row.model === homeModel);
+  const empty = "No samples in this range: the daemon samples the models every minute.";
+  if (!rows.length) return chartSection("How full each model was", "", "", empty, null);
+  const options = [`<option value="">All models</option>`, ...rows.map((row) =>
+    `<option value="${esc(row.model)}" ${row === picked ? "selected" : ""}>${esc(row.model)}</option>`)].join("");
+  const picker = `<label class="meta model-pick">Model <select data-load-model aria-label="The model drawn">${options}</select></label>`;
+  if (!picked) {
+    const heat = heatChart(rows.map((row) => ({name: row.model, tier: row.tier, cells: row.cells})), history, modelCell, "Each model's slots in use in each step", "in use");
+    return chartSection("How full each model was", "", "each in its own color", empty, picker + (heat || `<div class="empty-note">${esc(empty)}</div>`));
+  }
+  const index = new Map(history.buckets.map((bucket, position) => [bucket, position]));
+  const cell = (bucket) => picked.cells[index.get(bucket)] || {running: 0, capacity: 0, waiting: 0, most: 0};
+  const figure = (amount) => (Number.isInteger(amount) ? String(amount) : amount.toFixed(1));
+  const chart = columnChart(history, {label: picked.model, series: [["running", "in use, on average", `tier-${picked.tier}`]],
+    value: (bucket) => cell(bucket).running, format: figure,
+    overlay: {name: "all it had", css: "line-cap", value: (bucket) => cell(bucket).capacity,
+      rows: (bucket) => [["line-cap", "all it had, on average", figure(cell(bucket).capacity)], ["", "shares waiting, on average", figure(cell(bucket).waiting)],
+        ["", "shares waiting, at most", figure(cell(bucket).most)]]}});
+  const latest = picked.cells.slice().reverse().find(Boolean);
+  return chartSection("How full each model was", latest ? `${figure(latest.running)} of ${figure(latest.capacity)}` : "",
+    `${picked.model}, on ${TIER_NAMES[picked.tier] || picked.tier}: ${picked.tier === "local" ? "its slots on the GPU pcs" : "the agents its pledges gave at once"}, in the latest step`,
+    empty, picker + (chart || `<div class="empty-note">No use of ${esc(picked.model)} in this range.</div>`));
 }
 
 // The subforums of the range: each a lane from its start to its close, or now, with its accepted conclusions on it.
@@ -914,6 +943,11 @@ document.addEventListener("click", (event) => {
 });
 document.addEventListener("change", (event) => {
   if (event.target.matches?.("select[data-step]")) setRange({...homeRange, step: Number(event.target.value)});
+  if (event.target.matches?.("select[data-load-model]")) {
+    homeModel = event.target.value;
+    try { sessionStorage.setItem(MODEL_KEY, homeModel); } catch (error) {}
+    refresh(true);
+  }
 });
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Enter") return;
