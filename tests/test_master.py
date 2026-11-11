@@ -4,6 +4,7 @@ reason that their log keeps and the subforum concerned hears.
 
 import argparse
 import json
+import time
 from types import SimpleNamespace
 
 import httpx
@@ -291,3 +292,39 @@ def test_its_owner_from_its_page_or_a_master_wakes_the_admin_now(master):
     board.set("admin_mode", "manual")
     refused = call(master, master.mine, f"/api/master/forums/{forum}/wake", {"reason": "again"})
     assert refused.status_code == 400 and "no Admin of its own" in refused.json()["error"]
+
+
+def test_a_master_resets_every_cost_of_the_swarm_to_zero_once_reset_is_typed(master, capsys):
+    daemon, forum = master.daemon, master.forum
+    board = daemon.board.scope(forum)
+    board.record_usage("w1", "claude", "claude", input_tokens=1000, output_tokens=100, usd=1.5, runner="bob")
+    board.record_gpu("pc01", 3600.0, True, 90, 200.0)
+    gone = join(daemon, master.config, master.bob, repository(daemon.forums.parent / "gone"), goal="An old goal")
+    daemon.board.scope(gone).record_usage("w2", "claude", "claude", output_tokens=10, usd=0.25, runner="bob")
+    call(master, master.mine, f"/api/master/forums/{gone}/delete", {"reason": "over", "confirm": gone})
+    assert daemon.costs()["total"]["usd"] == 1.75 and gone in daemon.board.forum_names()  # its name kept by its books
+    daemon.pool._spent["bob"] = (time.time(), 1.75)  # the dollars bob's pledge paid today, as the pool reuses them
+    path = "/api/master/costs/reset"
+    assert call(master, master.bob, path, {"reason": "mine", "confirm": "reset"}).status_code == 403
+    unsure = call(master, master.mine, path, {"reason": "a new month"})
+    assert unsure.status_code == 400 and "Type reset to clear every cost of the swarm" in unsure.json()["error"]
+    assert daemon.costs()["total"]["usd"] == 1.75  # nothing cleared yet
+    done = call(master, master.mine, path, {"reason": "a new month", "confirm": "reset"}).json()
+    assert done == {"reset": True, "calls": 2, "gpu": 1}
+    costs = daemon.costs()
+    assert costs["total"] == {"usd": 0, "gpu_hours": 0, "kwh": 0, "tokens": 0}  # the Costs tab, all zero
+    assert costs["by_forum"] == costs["by_model"] == costs["by_user"] == []
+    assert board.spend()["usd"] == 0 and board.spend()["gpu_hours"] == 0  # the subforum's own costs, and its caps
+    assert daemon.pool.spent_today("bob") == 0.0  # each pledge's spend today
+    assert gone in daemon.board.forum_names()  # a deleted subforum's name stays taken
+    heard = f"The swarm's master {ME} reset every cost of the swarm to zero (2 calls and 1 records of GPU time cleared)"
+    assert logged(daemon.board)[0].startswith(heard) and logged(daemon.board)[0].endswith(": a new month")
+    assert logged(board)[0] == logged(daemon.board)[0]  # the open subforum hears it: its caps count anew
+    seen = call(master, master.mine, "/api/master").json()
+    assert {user["name"]: user["usd"] for user in seen["users"]}["bob"] == 0.0
+    link = DaemonLink(master.config.daemon, [], master.config.state_dir, base=master.url)
+    board.record_usage("w1", "claude", "claude", output_tokens=1, usd=0.5, runner="bob")
+    args = argparse.Namespace(master_command="reset-costs", reason="again")
+    assert master_commands._act(args, link, master.mine) == 0  # the command is the word
+    assert capsys.readouterr().out == "Every cost of the swarm is zero now: 1 calls and 0 GPU records cleared.\n"
+    assert daemon.costs()["total"]["usd"] == 0

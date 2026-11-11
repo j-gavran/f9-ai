@@ -135,7 +135,11 @@ def test_the_master_page_shows_to_the_masters_alone_and_asks_why():
         in front
     )
     assert "prompt(`${link.textContent}: why?" in front and "if (!reason || !reason.trim()) return;" in front
-    assert "prompt(`Type ${extra.confirm} to delete" in front  # a delete asks for the subforum's name
+    assert "prompt(extra.ask || `Type ${extra.confirm} to delete" in front  # a delete asks for the subforum's name
+    assert 'data-master="costs/reset"' in front and '{confirm: "reset", ask: RESET_ASK}' in front  # a reset, "reset"
+    costs = front[front.index("async function viewCosts() {") : front.index("// The Master page, for the swarm's")]
+    assert '${front.master ? `<div class="acts" style="margin-top:8px">${resetCostsLink()}' in costs  # masters'
+    assert '<div class="card"><h3>Costs</h3><div class="acts">${resetCostsLink()}</div>' in front  # and the Master page
     assert 'open ? `<a href="#/master/crew/${name}">Crew</a>` : ""' in front  # the crew editor of the subforum
     crew = front[
         front.index("async function viewMasterCrew(forum) {") : front.index("// A master's action on the Master page")

@@ -36,6 +36,7 @@ MESSAGE_KINDS = ("message", "instruction", "notice")  # an instruction comes fro
 # A message that waits for its answer: a message to one agent, not an answer itself, and not answered yet.
 WAITING = "kind = 'message' AND reply_to IS NULL AND answer IS NULL AND recipient NOT IN ('all', 'admin')"
 EVERYWHERE = "*"  # the meta rows of the whole board, such as its version, under this name of no subforum
+FORMER = "former_forums"  # the names of the deleted subforums, kept when the books are cleared: none is used again
 # Progress alone, such as a task's turns and heartbeat, the spend and the GPU time, which come several times a second
 # in a busy subforum, reaches the website at most this often: every change shows it anyway.
 PROGRESS_SECONDS = 30.0
@@ -1155,7 +1156,8 @@ class Board:
         still name.
         """
         rows = self._all("SELECT forum FROM meta UNION SELECT forum FROM usage UNION SELECT forum FROM gpu")
-        return frozenset(str(row["forum"]) for row in rows) - {"", EVERYWHERE}
+        former = {str(name) for name in json.loads(self.swarm_setting(FORMER) or "[]")}
+        return (frozenset(str(row["forum"]) for row in rows) | former) - {"", EVERYWHERE}
 
     def forums(self) -> list[str]:
         """Return the names of every named subforum with a row of settings, in the order they came: not the board's
@@ -1597,6 +1599,22 @@ class Board:
             " COUNT(*) AS calls FROM usage WHERE forum NOT IN ('', '*') GROUP BY runner ORDER BY usd DESC, tokens DESC"
         )
         return {"total": total, "by_forum": by_forum, "by_model": by_model, "by_user": by_user}
+
+    def clear_costs(self) -> dict[str, int]:
+        """Clear the books of the whole board, from its first call on: what every subforum and every session without a
+        board spent, in dollars, tokens, GPU time and energy. The Costs tab, each subforum's costs and what its caps
+        count, and each pledge's spend today all start again from zero. The names of the deleted subforums, which only
+        the books still held, stay taken. Return how many records went: of calls, and of GPU time.
+        """
+        former = sorted(self.forum_names() - set(self.forums()))
+        with self._write() as db:
+            calls = db.execute("DELETE FROM usage").rowcount
+            gpu = db.execute("DELETE FROM gpu").rowcount
+            db.execute(
+                "INSERT INTO meta (forum, key, value) VALUES (?, ?, ?) ON CONFLICT(forum, key) DO UPDATE SET value = ?",
+                (EVERYWHERE, FORMER, json.dumps(former), json.dumps(former)),
+            )
+        return {"calls": calls, "gpu": gpu}
 
     def spent_by(self, runner: str, since: float) -> float:
         """Return the dollars that the pledge of user `runner` paid since `since`, in every subforum."""

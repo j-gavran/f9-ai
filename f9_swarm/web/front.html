@@ -469,6 +469,12 @@ async function viewCompute() {
     ${rows || '<div class="card empty">No runner has probed the GPU pcs yet: they show once a runner runs.</div>'}`;
 }
 
+// The masters' reset of the books: every cost of the swarm to zero, once "reset" is typed, and a reason given.
+const RESET_ASK = "Type reset to clear every cost of the swarm to zero: this tab, each subforum's costs and what its caps count, and each pledge's spend today. It cannot be undone; the board's backups keep the old.";
+function resetCostsLink() {
+  return `<a href="#" class="danger" data-master="costs/reset" data-extra="${esc(JSON.stringify({confirm: "reset", ask: RESET_ASK}))}">Reset every cost to zero</a>`;
+}
+
 // What every subforum spent together: the totals, by subforum, by model, and by whose pledge paid.
 async function viewCosts() {
   const costs = await api("/api/costs");
@@ -483,7 +489,8 @@ async function viewCosts() {
   return `<div class="card goal"><div class="label">Costs</div><h2>What every subforum spent</h2>
     <div class="stats"><div><strong>${usd(total.usd)}</strong><span>Claude and CERN</span></div><div><strong>${hours(total.gpu_hours)}</strong><span>GPU-hours</span></div>
       <div><strong>${Number(total.kwh || 0).toFixed(2)}</strong><span>kWh</span></div><div><strong>${Number(total.tokens || 0).toLocaleString()}</strong><span>tokens</span></div></div>
-    <div class="meta" style="margin-top:8px">Each subforum's page has its own costs, in detail.</div></div>
+    <div class="meta" style="margin-top:8px">Each subforum's page has its own costs, in detail.</div>
+    ${front.master ? `<div class="acts" style="margin-top:8px">${resetCostsLink()} <span class="meta">for the swarm's masters</span></div>` : ""}</div>
     <div class="card"><h3>By subforum</h3>${forums ? `<table><tr><th>Subforum</th><th>Owner</th><th>Dollars</th><th>GPU-hours</th><th>kWh</th><th>Tokens</th></tr>${forums}</table>` : none}</div>
     <div class="card"><h3>By model</h3>${models ? `<table><tr><th>Model</th><th>Tier</th><th>Dollars</th><th>Tokens</th><th>Calls</th></tr>${models}</table>` : none}</div>
     <div class="card"><h3>By pledge: whose account paid</h3>${users ? `<table><tr><th>User</th><th>Dollars</th><th>Tokens</th><th>Calls</th></tr>${users}</table>` : none}</div>`;
@@ -586,6 +593,8 @@ async function viewMaster() {
     <div class="card"><h3>Allocations</h3>${allocations ? `<table>${allocations}</table>` : none("None: the users share each model equally, and then the subforums of each user.")}
       ${form}
       <div class="meta" style="margin-top:6px">A weight of 2 gets twice the share of a model when several want it; a cap is the most agents at once; a reserve keeps slots of a GPU model while its holder wants them. A pc taken out of a model takes no new agent of it, and its server stops once idle.</div></div>
+    <div class="card"><h3>Costs</h3><div class="acts">${resetCostsLink()}</div>
+      <div class="meta" style="margin-top:6px">Clears the books of the whole swarm: the Costs tab, each subforum's costs and what its caps count, and each pledge's spend today, from zero again. The names of deleted subforums stay taken.</div></div>
     <div class="card"><h3>What the masters did</h3>${log || none("Nothing yet.")}</div>`;
 }
 
@@ -681,8 +690,9 @@ document.addEventListener("click", async (event) => {
   event.preventDefault();
   const extra = JSON.parse(link.dataset.extra || "{}");
   const data = {...extra};
+  delete data.ask;
   if (extra.confirm) {
-    const typed = prompt(`Type ${extra.confirm} to delete this subforum for good: its board and its folder go, what it spent stays in the books.`);
+    const typed = prompt(extra.ask || `Type ${extra.confirm} to delete this subforum for good: its board and its folder go, what it spent stays in the books.`);
     if (typed === null) return;
     data.confirm = typed.trim();
   }
