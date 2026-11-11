@@ -26,10 +26,9 @@ def test_repo_config_loads():
         "glm-4.7-flash",
         "nemotron-3.5-bolt-74b-a9b",
     ]  # one at a time
-    mayas = ["glm-5.3-flash-maya-xs", "glm-5.3-flash-maya-s24"]  # Project Maya, on pc12 alone
     assert served == {
         "pc02": ["qwen3.5-9b", "granite-docling-258m"], "pc04": big, "pc10": ["qwen3.5-9b", "granite-docling-258m"],
-        "pc11": ["granite-docling-258m", "qwen3-embedding-0.6b"], "pc12": [*big, *mayas], "pc13": big, "pc14": big,
+        "pc11": ["granite-docling-258m", "qwen3-embedding-0.6b"], "pc12": big, "pc13": big, "pc14": big,
         "pc16": big, "pc17": big, "pc18": big,
     }  # fmt: skip
     small = ["qwen3.5-9b", "qwen3-embedding-0.6b", "granite-docling-258m"]
@@ -49,11 +48,7 @@ def test_repo_config_loads():
     assert all(config.models[name].hosts[-2:] == ["pc17", "pc12"] for name in big[1:])  # pc17 late, its owner's too
     launcher = Path(__file__).resolve().parents[1] / "f9_swarm/compute/maya-serve.sh"
     assert os.access(launcher, os.X_OK)
-    for name in mayas:
-        maya = config.models[name]
-        assert isinstance(maya, LocalModel) and maya.binary and maya.gpu_process and maya.ram_mib
-        assert maya.hosts == ["pc12"] and maya.file.startswith("/data0/")  # its weights are on pc12's own disk
-        assert maya.binary.endswith("/f9_swarm/compute/maya-serve.sh") and maya.args[2].endswith(".json")
+    assert not any("maya" in name for name in config.models)  # Project Maya's models are commented out, for now
     assert list(config.roles) == ["planner", "inspector", "deputy", "scribe", "worker"]
     kinds = {name: role.kinds for name, role in config.roles.items()}
     assert kinds == {
