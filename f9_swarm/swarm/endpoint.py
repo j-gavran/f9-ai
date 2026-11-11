@@ -8,10 +8,12 @@ your own key, or, when your runner has none, on the key of a pledge with room, w
 relays it, in your fair share. A Claude model is not served here: a Claude login serves Claude Code alone, so
 `f9-swarm chat` runs Claude on your own login, and agents on Claude run whole on the runners of its pledges.
 
-Only you reach it: it answers a request with your key, from the file that `endpoint_file` names, in your private
+Only you reach it: it answers a connection of your own user on this machine, such as VS Code's or your editor's,
+whatever key it gives; another user's needs your key, from the file that `endpoint_file` names, in your private
 folder, as a bearer token or Anthropic's x-api-key.
 """
 
+import contextlib
 import hmac
 import json
 import os
@@ -44,6 +46,37 @@ READ_SECONDS = 1800.0  # a long answer of a slow model
 PATIENCE = 900.0  # seconds a request waits for its turn at a local model, in its user's fair share
 ANTHROPIC = ("/v1/messages", "/v1/messages/count_tokens")
 OPENAI = ("/v1/chat/completions", "/v1/completions")
+
+
+TCP_TABLES = (Path("/proc/net/tcp"), Path("/proc/net/tcp6"))  # every connection of this machine, with its user
+
+
+def peer_uid(table: str, client: int, server: int) -> int | None:
+    """Return the user of the connection from local port `client` to port `server` in a `/proc/net/tcp` table, its
+    client's side: whoever connected; None when it is not there.
+    """
+    for line in table.splitlines():
+        fields = line.split()
+        # fields[1] and fields[2] are the local and remote addresses as HEXIP:HEXPORT, fields[3] the state, 01 is
+        # ESTABLISHED, fields[7] the uid.
+        if len(fields) < 8 or fields[3] != "01":
+            continue
+        try:
+            local, remote = (int(address.rsplit(":", 1)[1], 16) for address in fields[1:3])
+        except (ValueError, IndexError):
+            continue
+        if local == client and remote == server:
+            return int(fields[7])
+    return None
+
+
+def tcp_tables() -> str:
+    """Return the connections of this machine, as /proc has them."""
+    found = []
+    for table in TCP_TABLES:
+        with contextlib.suppress(OSError):
+            found.append(table.read_text())
+    return "\n".join(found)
 
 
 def endpoint_file(config: Config) -> Path:
@@ -383,12 +416,16 @@ class EndpointHandler(BaseHTTPRequestHandler):
     timeout = READ_SECONDS
 
     def allowed(self) -> bool:
-        """Return whether the request has your key."""
+        """Return whether the request is yours: from your own user on this machine, whatever key it gives, such as
+        VS Code's, which asks for one; or with your key.
+        """
         given = self.headers.get("x-api-key") or ""
         bearer = self.headers.get("Authorization") or ""
         if bearer.startswith("Bearer "):
             given = given or bearer[7:]
-        return bool(given) and hmac.compare_digest(given.encode(), self.server.key.encode())
+        if given and hmac.compare_digest(given.encode(), self.server.key.encode()):
+            return True
+        return peer_uid(tcp_tables(), self.client_address[1], self.server.server_address[1]) == os.getuid()
 
     def reply(self, status: int, answer: Any) -> None:
         """Send a whole JSON answer."""
@@ -418,7 +455,7 @@ class EndpointHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         if not self.allowed():
-            self.error(401, "Your endpoint needs your key: f9-swarm endpoint shows how to use it.")
+            self.error(401, "This endpoint is another user's: it answers its user alone, or their key.")
             return
         if self.path.split("?")[0] != "/v1/models":
             self.error(404, f"No page {self.path}.")
@@ -433,7 +470,7 @@ class EndpointHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         path = self.path.split("?")[0]
         if not self.allowed():
-            self.error(401, "Your endpoint needs your key: f9-swarm endpoint shows how to use it.")
+            self.error(401, "This endpoint is another user's: it answers its user alone, or their key.")
             return
         if path not in ANTHROPIC and path not in OPENAI:
             self.error(404, f"No page {path}: the endpoint answers {', '.join([*ANTHROPIC, *OPENAI])} and /v1/models.")

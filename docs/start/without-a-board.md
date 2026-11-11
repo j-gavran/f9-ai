@@ -110,7 +110,8 @@ same lines meanwhile, it says where the patch is. `--host` runs on that pc direc
 ## VS Code's own chat, and your runner's endpoint
 
 Your runner serves the swarm's local and CERN models on `127.0.0.1` of its machine, port 8095 or the next free one,
-for your key alone, with OpenAI's API and Anthropic's. VS Code's own chat uses them as models of its own, from its
+for you alone, with OpenAI's API and Anthropic's: it answers your own user on this machine whatever key a program
+gives, and another user's program only with your key, of `f9-swarm endpoint --show-key`. VS Code's own chat uses them as models of its own, from its
 model picker: no other extension, and no GitHub account (VS Code 1.122 or later).
 
 ```bash
@@ -118,18 +119,20 @@ f9-swarm endpoint --json     # the swarm's models for VS Code, to paste
 f9-swarm endpoint --vscode   # or written into VS Code's settings here, when VS Code runs on this machine
 ```
 
-- **Paste them:** in VS Code, run **Chat: Manage Language Models**, then **Add Models** and **Custom Endpoint**,
-  and paste what `--json` prints into the `chatLanguageModels.json` it opens. Its models then show in the chat's
-  model picker as `qwen3.8-27b (F9, local)`, `cern-glm-5.3-flash (F9, CERN)` and so on, each with the tokens of
-  one request on a free GPU, and tools. `--vscode PATH` writes them into the `chatLanguageModels.json`, or the
-  `User` folder of VS Code's settings, at PATH, in place of an earlier list of the swarm's.
-- **Over Remote-SSH**, VS Code keeps its settings on your laptop: paste them there. If its chat does not reach the
-  endpoint, forward port 8095 in VS Code's Ports view.
+- **Paste them:** in VS Code, run **Chat: Manage Language Models**, then **Add Models** and **Custom Endpoint**. It
+  asks for a name, such as `F9 Swarm`; an API key: any word, such as `f9`, as the endpoint knows you by your user;
+  and the API type: **Chat Completions**. In the `chatLanguageModels.json` it then opens, put what `--json` prints
+  in place of its new entry. Its models then show in the chat's model picker as `qwen3.8-27b (F9, local)`,
+  `cern-glm-5.3-flash (F9, CERN)` and so on, each with the tokens of one request on a free GPU, and tools.
+- **`--vscode`** writes them itself, when VS Code runs on this machine: into its `~/.config/Code/User`, or the
+  `chatLanguageModels.json` or `User` folder at PATH, in place of an earlier list of the swarm's.
+- **Over Remote-SSH**, VS Code keeps its settings on your laptop, not on the pc: paste them there, as above. If its
+  chat does not reach the endpoint, forward port 8095 in VS Code's Ports view.
 - **Without a GitHub account**, VS Code's titles and commit messages take a model of its own: set
   `chat.utilityModel` and `chat.utilitySmallModel` to models of the swarm, such as qwen3.5-9b.
 - **Claude Code** on a model of the swarm: `f9-swarm chat`.
-- **Another assistant of OpenAI's API**, such as Continue or Cline: base URL `http://127.0.0.1:8095/v1`, the key
-  of `f9-swarm endpoint --show-key`, and a model of `f9-swarm endpoint`.
+- **Another assistant of OpenAI's API**, such as Continue or Cline: base URL `http://127.0.0.1:8095/v1`, any key,
+  and a model of `f9-swarm endpoint`.
 
 A request names a model. A local one starts on a free GPU when it is not up, as for `f9-swarm run`, and its server
 answers through the ssh tunnel: llama.cpp speaks both APIs. A CERN one goes to the gateway through the eduVPN

@@ -51,8 +51,15 @@ NOT_LOCAL = (
 )  # fmt: skip
 REPLY_TOKENS = 16_384  # the most a reply of a local model takes: Claude Code keeps that much of the window free
 VSCODE = "F9 Swarm"  # the provider of the swarm's models in VS Code's chatLanguageModels.json
+ANY_KEY = "f9"  # the key VS Code asks for: any word, as the endpoint knows you by your user on this machine
 VSCODE_FILE = "chatLanguageModels.json"
 VSCODE_HERE = Path.home() / ".config" / "Code" / "User"  # VS Code's settings, when it runs on this machine
+VSCODE_SERVER = Path.home() / ".vscode-server"  # VS Code's side here, when it runs elsewhere over Remote-SSH
+LAPTOP = {
+    "a Mac": "~/Library/Application Support/Code/User/",
+    "Windows": "%APPDATA%\\Code\\User\\",
+    "Linux": "~/.config/Code/User/",
+}  # fmt: skip: where VS Code keeps chatLanguageModels.json on the machine it runs on
 DEFAULT_TOKENS = 32_768  # of a model whose args set no context
 
 
@@ -80,7 +87,9 @@ def add_commands(subcommands: Any, common: argparse.ArgumentParser) -> None:
         parents=[common],
         help="show your runner's endpoint of the swarm's models, and how your editor uses it",
     )
-    endpoint.add_argument("--show-key", action="store_true", help="print its key too, for another editor's settings")
+    endpoint.add_argument(
+        "--show-key", action="store_true", help="print its key too, for a program of another user, which needs it"
+    )
     endpoint.add_argument(
         "--vscode",
         nargs="?",
@@ -243,7 +252,7 @@ def chat(args: argparse.Namespace, config: Config, config_file: Path) -> NoRetur
 def vscode_provider(config: Config, found: dict[str, Any]) -> dict[str, Any]:
     """Return the swarm's models as a provider of VS Code's own chat, a Custom Endpoint in its chatLanguageModels.json:
     your runner's endpoint `found`, with OpenAI's API and every tool, each model with the tokens of one request on a
-    free GPU, its reply's of them kept apart.
+    free GPU, its reply's of them kept apart. Its key is any word: the endpoint knows you by your user here.
     """
     url = f"http://127.0.0.1:{found['port']}/v1/chat/completions"
     models = []
@@ -255,19 +264,27 @@ def vscode_provider(config: Config, found: dict[str, Any]) -> dict[str, Any]:
             "id": model.name, "name": f"{model.name} (F9, {where})", "url": url, "toolCalling": True, "vision": False,
             "maxInputTokens": tokens - reply, "maxOutputTokens": reply,
         })  # fmt: skip
-    return {"name": VSCODE, "vendor": "customendpoint", "apiKey": str(found["key"]), "apiType": "chat-completions",
+    return {"name": VSCODE, "vendor": "customendpoint", "apiKey": ANY_KEY, "apiType": "chat-completions",
             "models": models}  # fmt: skip
 
 
 def write_vscode(target: Path, provider: dict[str, Any]) -> Path:
     """Put `provider` in VS Code's chatLanguageModels.json at `target`, or in the User folder `target`, in place of
-    an earlier one of the swarm's, the others kept; return the file. It holds your endpoint's key: yours alone.
+    an earlier one of the swarm's, the others kept; return the file, yours alone.
     """
-    path = target / VSCODE_FILE if target.is_dir() else target
+    # A folder, VS Code's User folder; else a file of its own name. Never a file in place of a missing folder.
+    path = target / VSCODE_FILE if target.is_dir() or target.suffix != ".json" else target
     if not path.parent.is_dir():
+        where = ", ".join(f"on {system} {folder}" for system, folder in LAPTOP.items())
+        remote = (
+            " Your VS Code runs on another machine, such as your laptop over Remote-SSH: ~/.vscode-server is here."
+            if VSCODE_SERVER.is_dir()
+            else ""
+        )
         raise ValueError(
-            f"No folder {path.parent}: VS Code keeps its settings on the machine it runs on. Paste what "
-            "`f9-swarm endpoint --json` prints in its Chat: Manage Language Models > Add Models > Custom Endpoint."
+            f"No folder {path.parent}: VS Code keeps its settings on the machine it runs on ({where}).{remote} In "
+            "VS Code, run Chat: Manage Language Models, Add Models, Custom Endpoint, and paste what "
+            "`f9-swarm endpoint --json` prints in the chatLanguageModels.json it opens."
         )
     entries: Any = []
     if path.is_file() and path.read_text().strip():
@@ -307,20 +324,24 @@ def endpoint(args: argparse.Namespace, config: Config) -> int:
     url = f"http://127.0.0.1:{found['port']}"
     names = [model.name for model in chat_models(config)]
     first = default_model(config)
-    key = str(found["key"]) if args.show_key else "of f9-swarm endpoint --show-key"
+    key = str(found["key"])
     sys.stdout.write(
-        f"Your endpoint: {url}, on this machine, for your key alone: the swarm's models\n"
+        f"Your endpoint: {url}, on this machine, for you alone: the swarm's models\n"
         f"  {', '.join(names)}.\n\n"
         "VS Code's own chat, with no other extension and no GitHub account (VS Code 1.122 or later):\n"
-        "  f9-swarm endpoint --json    prints them for VS Code: run Chat: Manage Language Models, Add Models,\n"
-        "                              Custom Endpoint, and paste it in the chatLanguageModels.json it opens.\n"
-        "  f9-swarm endpoint --vscode  writes them there itself, when VS Code runs on this machine;\n"
-        "                              --vscode PATH, in the chatLanguageModels.json or the User folder at PATH.\n"
+        "  In VS Code, run Chat: Manage Language Models, Add Models, Custom Endpoint. It asks for a name, such as\n"
+        f"  F9 Swarm, an API key: any word, such as {ANY_KEY}, as the endpoint knows you by your user on this machine;\n"
+        "  and the API type: Chat Completions. In the chatLanguageModels.json it then opens, put in place of its\n"
+        "  new entry what this prints:\n"
+        "      f9-swarm endpoint --json\n"
+        "  Or, when VS Code runs on this machine: f9-swarm endpoint --vscode, which writes it there itself;\n"
+        "  --vscode PATH, in the chatLanguageModels.json or the User folder at PATH.\n"
         f"  VS Code on another machine, such as over Remote-SSH: if its chat does not reach the endpoint, forward\n"
         f"  port {found['port']} in VS Code's Ports view.\n\n"
         "Claude Code on a model of the swarm: f9-swarm chat.\n"
-        f"Another assistant of OpenAI's API, such as Continue or Cline: base URL {url}/v1, the key {key},\n"
-        f"and a model above; a request for another model gets {first.name if first else 'none'}.\n"
+        f"Another assistant of OpenAI's API, such as Continue or Cline: base URL {url}/v1, any key, and a model\n"
+        f"above; a request for another model gets {first.name if first else 'none'}.\n"
+        + (f"Your key, for a program of another user: {key}\n" if args.show_key else "")
     )
     return 0
 

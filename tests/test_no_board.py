@@ -216,8 +216,13 @@ def test_the_endpoint_serves_local_and_cern_models_to_your_key_alone(config, ups
     threading.Thread(target=endpoint.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{endpoint.server_address[1]}"
     try:
-        refused = httpx.post(f"{url}/v1/messages", json={"model": "m"})
-        assert refused.status_code == 401 and refused.json()["error"]["type"] == "authentication_error"
+        mine = httpx.get(f"{url}/v1/models", headers={"Authorization": "Bearer any"})
+        assert mine.status_code == 200  # your own user's connection, as /proc/net/tcp has it: whatever key
+        with monkeypatch.context() as other:
+            other.setattr(endpoint_module, "peer_uid", lambda table, client, server: os.getuid() + 1)
+            refused = httpx.post(f"{url}/v1/messages", json={"model": "m"})  # another user's, without your key
+            assert refused.status_code == 401 and refused.json()["error"]["type"] == "authentication_error"
+            assert httpx.get(f"{url}/v1/models", headers={"x-api-key": "secret"}).status_code == 200  # with it
         key = {"x-api-key": "secret"}
         listed = httpx.get(f"{url}/v1/models", headers={"Authorization": "Bearer secret"}).json()
         assert [model["id"] for model in listed["data"]] == ["m", "small", "glm"]  # local and CERN, never Claude
@@ -762,13 +767,20 @@ def test_the_endpoint_command_gives_the_swarms_models_to_vs_codes_own_chat(confi
     assert cli.main(args) == 0
     out = capsys.readouterr().out
     assert "Your endpoint: http://127.0.0.1:18095" in out and "Custom Endpoint" in out and "Remote-SSH" in out
+    assert "an API key: any word, such as f9, as the endpoint knows you by your user on this machine" in out
     assert "the-key" not in out  # unless asked
-    assert cli.main([*args, "--show-key"]) == 0 and "the key the-key" in capsys.readouterr().out
+    assert (
+        cli.main([*args, "--show-key"]) == 0
+        and "Your key, for a program of another user: the-key" in capsys.readouterr().out
+    )
     assert cli.main([*args, "--json"]) == 0
     provider = json.loads(capsys.readouterr().out)
     assert {key: provider[key] for key in ("name", "vendor", "apiKey", "apiType")} == {
-        "name": "F9 Swarm", "vendor": "customendpoint", "apiKey": "the-key", "apiType": "chat-completions"
-    }  # fmt: skip
+        "name": "F9 Swarm",
+        "vendor": "customendpoint",
+        "apiKey": "f9",
+        "apiType": "chat-completions",
+    }  # fmt: skip: your key stays in your private folder
     models = {model["id"]: model for model in provider["models"]}
     assert list(models) == ["m", "small", "glm"]  # its local and CERN models, never Claude
     assert models["glm"] == {
@@ -785,6 +797,9 @@ def test_the_endpoint_command_gives_the_swarms_models_to_vs_codes_own_chat(confi
     assert stat.S_IMODE(written.stat().st_mode) == 0o600  # it holds your key
     assert cli.main([*args, "--vscode", str(tmp_path / "laptop" / "chatLanguageModels.json")]) == 1
     assert "VS Code keeps its settings on the machine it runs on" in capsys.readouterr().err
+    (tmp_path / "Code2").mkdir()  # VS Code's folder, with no User folder: it runs elsewhere
+    assert cli.main([*args, "--vscode", str(tmp_path / "Code2" / "User")]) == 1
+    assert "No folder" in capsys.readouterr().err and list((tmp_path / "Code2").iterdir()) == []  # nothing written
     (user / "chatLanguageModels.json").write_text("// a comment\n[]")
     assert (
         cli.main([*args, "--vscode", str(user)]) == 1 and "add what `--json` prints by hand" in capsys.readouterr().err
@@ -992,3 +1007,14 @@ def test_the_chat_says_the_window_it_gives_claude_code(config, tmp_path, monkeyp
         chat_module.chat(args, config, tmp_path / "config.yaml")
     assert "m: 100,000 tokens a request, as you set it" in capsys.readouterr().err
     assert started[-1]["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] == "100000"
+
+
+def test_the_endpoint_knows_the_user_of_a_connection_on_its_machine():
+    table = (
+        "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
+        "   0: 0100007F:1F9F 00000000:0000 0A 00000000:00000000 00:00000000 00000000  3448        0 1\n"  # listening
+        "   1: 0100007F:1F9F 0100007F:D431 01 00000000:00000000 00:00000000 00000000  3448        0 2\n"  # its side
+        "   2: 0100007F:D431 0100007F:1F9F 01 00000000:00000000 00:00000000 00000000  4001        0 3\n"  # the client's
+    )
+    assert endpoint_module.peer_uid(table, 0xD431, 8095) == 4001  # whoever connected, not the endpoint's user
+    assert endpoint_module.peer_uid(table, 0xD432, 8095) is None
