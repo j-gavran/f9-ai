@@ -56,7 +56,7 @@ The swarm without a board, see [Without a board](without-a-board.md).
 
 | Command | What it does |
 |---|---|
-| `f9-swarm chat [--model M] [--small-model S] [-C DIR] [-- CLAUDE OPTIONS]` | Claude Code's terminal on model M of the swarm, local, CERN, or Claude on your own login, picked from a list without `--model`, with the swarm's tools; its quick tasks on S |
+| `f9-swarm chat [--model M] [--small-model S] [-C DIR] [--window N] [-- CLAUDE OPTIONS]` | Claude Code's terminal on model M of the swarm, local, CERN, or Claude on your own login, picked from a list without `--model`, with the swarm's tools; its quick tasks on S; N tokens a request, by default those of its servers that run now |
 | `f9-swarm mcp [-C DIR]` | the swarm's tools for your own Claude Code, as an MCP server over stdio: the knowledge base, arXiv, ATLAS Search, and agents on the swarm's models; add it with `claude mcp add f9-swarm -- f9-swarm mcp` |
 | `f9-swarm endpoint [--show-key]` | your runner's endpoint of the swarm's local and CERN models, OpenAI's and Anthropic's APIs on 127.0.0.1, and how Claude Code and your editor use it |
 

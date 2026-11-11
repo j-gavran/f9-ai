@@ -153,17 +153,38 @@ def answer(
             yield 200, "text/event-stream", stream_events(found.iter_lines(), model.name)
 
 
-def window(model: Model) -> int | None:
+def window(model: Model, largest: bool = False) -> int | None:
     """Return the context of one request of `model`: of a CERN model, as its config says; of a local one, the
-    smallest its server may start with, by the free GPU, shared by its slots unless they share their memory; None
-    when its args set none.
+    smallest its server may start with, by the free GPU, or the `largest`, a free GPU's, shared by its slots unless
+    they share their memory; None when its args set none.
     """
     if isinstance(model, CernModel):
         return model.context
     if not isinstance(model, LocalModel) or model.context is None:
         return None
-    least = min([model.context, *(context for context, _ in model.fallbacks)])
-    return least if "--kv-unified" in model.args or "-kvu" in model.args else least // slots(model.args)
+    contexts = [model.context, *(context for context, _ in model.fallbacks)]
+    found = max(contexts) if largest else min(contexts)
+    return found if "--kv-unified" in model.args or "-kvu" in model.args else found // slots(model.args)
+
+
+def too_long(body: bytes) -> bytes | None:
+    """Return llama.cpp's error of a request longer than its slot as Anthropic's API says it, which Claude Code
+    knows as a context too full; None for another error.
+    """
+    text = body.decode(errors="replace")
+    if "exceed" not in text or "context" not in text:
+        return None
+    try:
+        found = json.loads(text)
+    except ValueError:
+        found = {}
+    error = found.get("error") if isinstance(found, dict) else None
+    error = error if isinstance(error, dict) else {}
+    tokens, most = error.get("n_prompt_tokens"), error.get("n_ctx")
+    message = "prompt is too long"
+    if isinstance(tokens, int) and isinstance(most, int):
+        message = f"prompt is too long: {tokens} tokens > {most} maximum"
+    return json.dumps({"type": "error", "error": {"type": "invalid_request_error", "message": message}}).encode()
 
 
 class EndpointClient:
@@ -457,6 +478,10 @@ class EndpointHandler(BaseHTTPRequestHandler):
         try:
             server = self.server.places.server(model)
             with answer(self.server.config, model, path, request, root=server.root) as (status, kind, chunks):
+                if status == 400 and path in ANTHROPIC:  # such as a request longer than the server's slot
+                    body = b"".join(chunks)
+                    self.write(status, "application/json", [too_long(body) or body])
+                    return
                 self.write(status, kind, chunks)
         finally:
             self.server.give_back(lease)

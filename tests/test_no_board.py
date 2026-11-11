@@ -64,6 +64,16 @@ class UpstreamHandler(BaseHTTPRequestHandler):
         self.server.seen.append(
             (self.path, {**body, "auth": self.headers.get("Authorization"), "key": self.headers.get("x-api-key")})
         )
+        if self.path == "/v1/messages" and "far too long" in json.dumps(body):  # longer than llama.cpp's slot
+            error = {"code": 400, "message": "the request exceeds the available context size, try increasing it",
+                     "type": "exceed_context_size_error", "n_prompt_tokens": 9000, "n_ctx": 8192}  # fmt: skip
+            data = json.dumps({"error": error}).encode()
+            self.send_response(400)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if self.path == "/v1/messages":  # llama.cpp's Anthropic API, or Anthropic's own: a stream of its own
             start = {"type": "message_start", "message": {"usage": {"input_tokens": 1000, "output_tokens": 1}}}
             data = (
@@ -217,6 +227,11 @@ def test_the_endpoint_serves_local_and_cern_models_to_your_key_alone(config, ups
         assert upstream.seen[-1][1]["system"] == "On main." and len(upstream.seen[-1][1]["messages"]) == 1
         httpx.post(f"{url}/v1/messages", json={"model": "claude-haiku-4", "messages": []}, headers=key)
         assert [found["model"] for path, found in upstream.seen] == ["m", "m"]  # Claude Code's small model: the default
+        long = {"model": "m", "messages": [{"role": "user", "content": "far too long"}]}
+        overflow = httpx.post(f"{url}/v1/messages", json=long, headers=key)  # as Anthropic's API says it: Claude Code
+        assert overflow.status_code == 400 and overflow.json()["error"] == {  # knows its context is too full
+            "type": "invalid_request_error", "message": "prompt is too long: 9000 tokens > 8192 maximum"
+        }  # fmt: skip
         stream = {"model": "glm", "stream": True, "max_tokens": 100, "messages": [{"role": "user", "content": "Hi"}]}
         cern = httpx.post(f"{url}/v1/messages", json=stream, headers=key)
         path, sent = upstream.seen[-1]
@@ -654,6 +669,7 @@ def test_chat_runs_claude_codes_terminal_on_a_model_of_the_swarm(config, tmp_pat
     (bin_dir / "claude").chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "yours")
+    monkeypatch.delenv("CLAUDE_CODE_MAX_OUTPUT_TOKENS", raising=False)  # as you may have set it for Claude
     models = config.models
     with pytest.raises(ValueError, match="Your runner serves the swarm's models to the chat"):
         chat_module.chat_command(config, tmp_path / "config.yaml", models["m"], models["m"], tmp_path, [])
@@ -664,6 +680,16 @@ def test_chat_runs_claude_codes_terminal_on_a_model_of_the_swarm(config, tmp_pat
         config, tmp_path / "config.yaml", models["glm"], models["small"], tmp_path, ["--", "--resume"]
     )
     assert argv[0] == str(bin_dir / "claude") and argv[-1] == "--resume" and "--" not in argv
+    assert argv[1:3] == ["--disallowedTools", "WebSearch"] and argv[3].startswith("--")  # no model here searches so
+    assert "CLAUDE_CODE_MAX_OUTPUT_TOKENS" not in env  # a CERN model's window is large: Claude Code as it is
+    local, room = chat_module.chat_command(
+        config, tmp_path / "config.yaml", models["m"], models["m"], tmp_path, [], 81920
+    )
+    assert room["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] == "81920" and room["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] == "16384"
+    assert local[local.index("--disallowedTools") + 1 : local.index("--mcp-config")] == [
+        "WebSearch",
+        *chat_module.NOT_LOCAL,
+    ]
     assert env["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:18095" and env["ANTHROPIC_AUTH_TOKEN"] == "k"  # noqa: S105  a test's key
     assert (env["ANTHROPIC_MODEL"], env["ANTHROPIC_DEFAULT_HAIKU_MODEL"], env["CLAUDE_CODE_SUBAGENT_MODEL"]) == (
         "glm", "small", "glm"
@@ -709,7 +735,22 @@ def test_the_chat_compacts_within_the_context_of_one_request_of_a_local_model(co
     }
     found = load_config(config_file(models=models)).models
     assert chat_module.window(found["pair"]) == 4096  # its smallest context, by the free GPU, in one of two slots
+    assert chat_module.window(found["pair"], largest=True) == 8192  # what a free GPU starts it with
     assert chat_module.window(found["shared"]) == 16384  # slots that share their memory: the whole of it
+
+    class Daemon:  # the GPU pcs, as the runners last saw them
+        def __init__(self, servers: list[dict[str, Any]]) -> None:
+            self.servers = servers
+
+        def get(self, path: str, **params: Any) -> Any:
+            assert path == "/api/compute"
+            return [{"name": "pc04", "servers": self.servers}]
+
+    running = [{"name": "pair", "healthy": True, "slots": [{"n_ctx": 6144}, {"n_ctx": 6144}]},
+               {"name": "pair", "healthy": False, "slots": []}, {"name": "shared", "healthy": True, "slots": [{"n_ctx": 99}]}]  # fmt: skip
+    assert chat_module.served(found["pair"], Daemon(running)) == (6144, "of its servers that run now")
+    assert chat_module.served(found["pair"], Daemon([])) == (8192, "of a free GPU")  # none runs: a free GPU's
+    assert chat_module.served(found["pair"], None) == (8192, "of a free GPU")
 
 
 def test_the_endpoint_command_says_how_your_editor_uses_it(config, tmp_path, capsys):
@@ -891,3 +932,38 @@ def test_a_claude_subagent_on_another_users_runner_is_sandboxed(config_file, tmp
     sandbox = json.loads(Path(seen[-1].settings).read_text())["sandbox"]
     assert sandbox["enabled"] and not sandbox["allowUnsandboxedCommands"]
     assert str(copy) in sandbox["filesystem"]["allowWrite"]  # its copy, and no folder of that user's
+
+
+def test_the_chat_says_the_window_it_gives_claude_code(config, tmp_path, monkeypatch, capsys):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "claude").write_text("#!/bin/sh\n")
+    (bin_dir / "claude").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.chdir(tmp_path)  # the chat moves to its folder: back after the test
+    path = endpoint_module.endpoint_file(config)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"port": 18095, "key": "k", "pid": os.getpid()}))
+
+    class Daemon:  # you, logged in, and the GPU pcs as the runners last saw them
+        def get(self, path: str, **params: Any) -> Any:
+            return [{"name": "pc04", "servers": [{"name": "m", "healthy": True, "slots": [{"n_ctx": 40960}]}]}]
+
+    monkeypatch.setattr(chat_module, "user_client", lambda config: Daemon())
+    started: list[dict[str, str]] = []
+
+    def run(path: str, argv: list[str], env: dict[str, str]) -> None:
+        started.append(env)
+        raise SystemExit(0)  # in place of Claude Code's terminal
+
+    monkeypatch.setattr(chat_module.os, "execvpe", run)
+    args = SimpleNamespace(model="m", small_model=None, workdir=str(tmp_path), claude_args=[], window=None)
+    with pytest.raises(SystemExit):
+        chat_module.chat(args, config, tmp_path / "config.yaml")
+    assert "m: 40,960 tokens a request, of its servers that run now; Claude Code compacts" in capsys.readouterr().err
+    assert started[-1]["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] == "40960"
+    args.window = 100_000
+    with pytest.raises(SystemExit):
+        chat_module.chat(args, config, tmp_path / "config.yaml")
+    assert "m: 100,000 tokens a request, as you set it" in capsys.readouterr().err
+    assert started[-1]["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] == "100000"
