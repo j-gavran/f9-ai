@@ -21,7 +21,7 @@ from f9_swarm.config import Config, Model
 from f9_swarm.log import logger
 from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.copies import patched_files, repo_root
-from f9_swarm.swarm.endpoint import chat_models, default_model, endpoint_env, endpoint_file, endpoint_of, window
+from f9_swarm.swarm.endpoint import chat_models, default_model, endpoint_env, endpoint_of, window
 from f9_swarm.swarm.resources import fetch_patch, start_subagent, user_client
 from f9_swarm.swarm.runner import claude_login
 
@@ -50,6 +50,10 @@ NOT_LOCAL = (
     "ExitWorktree", "ReportFindings", "ListAgents", "TaskStop", "NotebookEdit",
 )  # fmt: skip
 REPLY_TOKENS = 16_384  # the most a reply of a local model takes: Claude Code keeps that much of the window free
+VSCODE = "F9 Swarm"  # the provider of the swarm's models in VS Code's chatLanguageModels.json
+VSCODE_FILE = "chatLanguageModels.json"
+VSCODE_HERE = Path.home() / ".config" / "Code" / "User"  # VS Code's settings, when it runs on this machine
+DEFAULT_TOKENS = 32_768  # of a model whose args set no context
 
 
 def add_commands(subcommands: Any, common: argparse.ArgumentParser) -> None:
@@ -76,7 +80,18 @@ def add_commands(subcommands: Any, common: argparse.ArgumentParser) -> None:
         parents=[common],
         help="show your runner's endpoint of the swarm's models, and how your editor uses it",
     )
-    endpoint.add_argument("--show-key", action="store_true", help="print its key too, for your editor's settings")
+    endpoint.add_argument("--show-key", action="store_true", help="print its key too, for another editor's settings")
+    endpoint.add_argument(
+        "--vscode",
+        nargs="?",
+        const=str(VSCODE_HERE),
+        metavar="PATH",
+        help="add the swarm's models to VS Code's own chat: its chatLanguageModels.json, or the User folder that holds "
+        f"it, at PATH (default: {VSCODE_HERE}, when VS Code runs here)",
+    )
+    endpoint.add_argument(
+        "--json", action="store_true", help="print the swarm's models for VS Code's chatLanguageModels.json, to paste"
+    )
 
 
 def offered(config: Config) -> list[Model]:
@@ -225,32 +240,87 @@ def chat(args: argparse.Namespace, config: Config, config_file: Path) -> NoRetur
     os.execvpe(argv[0], argv, env)  # noqa: S606  Claude Code's terminal, as the user asked
 
 
+def vscode_provider(config: Config, found: dict[str, Any]) -> dict[str, Any]:
+    """Return the swarm's models as a provider of VS Code's own chat, a Custom Endpoint in its chatLanguageModels.json:
+    your runner's endpoint `found`, with OpenAI's API and every tool, each model with the tokens of one request on a
+    free GPU, its reply's of them kept apart.
+    """
+    url = f"http://127.0.0.1:{found['port']}/v1/chat/completions"
+    models = []
+    for model in chat_models(config):
+        tokens = window(model, largest=True) or DEFAULT_TOKENS
+        reply = min(REPLY_TOKENS, tokens // 4)
+        where = "local" if isinstance(model, LocalModel) else "CERN"
+        models.append({
+            "id": model.name, "name": f"{model.name} (F9, {where})", "url": url, "toolCalling": True, "vision": False,
+            "maxInputTokens": tokens - reply, "maxOutputTokens": reply,
+        })  # fmt: skip
+    return {"name": VSCODE, "vendor": "customendpoint", "apiKey": str(found["key"]), "apiType": "chat-completions",
+            "models": models}  # fmt: skip
+
+
+def write_vscode(target: Path, provider: dict[str, Any]) -> Path:
+    """Put `provider` in VS Code's chatLanguageModels.json at `target`, or in the User folder `target`, in place of
+    an earlier one of the swarm's, the others kept; return the file. It holds your endpoint's key: yours alone.
+    """
+    path = target / VSCODE_FILE if target.is_dir() else target
+    if not path.parent.is_dir():
+        raise ValueError(
+            f"No folder {path.parent}: VS Code keeps its settings on the machine it runs on. Paste what "
+            "`f9-swarm endpoint --json` prints in its Chat: Manage Language Models > Add Models > Custom Endpoint."
+        )
+    entries: Any = []
+    if path.is_file() and path.read_text().strip():
+        try:
+            entries = json.loads(path.read_text())
+        except ValueError:
+            entries = None
+    if not isinstance(entries, list):
+        raise ValueError(f"{path} is not a JSON list, as VS Code writes it: add what `--json` prints by hand.")
+    entries = [entry for entry in entries if not (isinstance(entry, dict) and entry.get("name") == VSCODE)]
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w") as file:
+        file.write(json.dumps([*entries, provider], indent=2) + "\n")
+    path.chmod(0o600)  # an earlier file too
+    return path
+
+
 def endpoint(args: argparse.Namespace, config: Config) -> int:
-    """Print your runner's endpoint, its models, and how Claude Code and the editors use it."""
+    """Print your runner's endpoint and its models, and give them to VS Code's own chat."""
     found = endpoint_of(config)
     if found is None:
         sys.stdout.write(
             "Your runner does not run here, or serves no endpoint: start it with `f9-swarm runner start`.\n"
         )
         return 1
+    provider = vscode_provider(config, found)
+    if args.json:
+        sys.stdout.write(json.dumps(provider, indent=2) + "\n")
+        return 0
+    if args.vscode:
+        path = write_vscode(Path(args.vscode).expanduser(), provider)
+        sys.stdout.write(
+            f"The swarm's models are in VS Code's chat now, from {path}: pick one in its model picker, such as "
+            f"{provider['models'][0]['name']}. A reload of VS Code shows them, if it does not yet.\n"
+        )
+        return 0
     url = f"http://127.0.0.1:{found['port']}"
-    key = (
-        str(found["key"])
-        if args.show_key
-        else f"(your key: f9-swarm endpoint --show-key, or in {endpoint_file(config)})"
-    )
     names = [model.name for model in chat_models(config)]
     first = default_model(config)
+    key = str(found["key"]) if args.show_key else "of f9-swarm endpoint --show-key"
     sys.stdout.write(
-        f"Your endpoint: {url}, on this machine, for your key alone.\n"
-        f"It speaks OpenAI's API ({url}/v1/chat/completions) and Anthropic's ({url}/v1/messages).\n"
-        f"Models: {', '.join(names)}; a request for another model gets {first.name if first else 'none'}.\n\n"
-        "Claude Code, in a terminal or in VS Code, on a model of the swarm in place of Claude:\n"
-        f"  ANTHROPIC_BASE_URL={url}\n  ANTHROPIC_AUTH_TOKEN={key}\n  ANTHROPIC_MODEL={first.name if first else ''}\n"
-        "  ENABLE_TOOL_SEARCH=false\n  CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1\n"
-        "  In VS Code, set them in the setting claudeCode.environmentVariables. f9-swarm chat sets them for you.\n\n"
-        "An assistant that speaks OpenAI's API, such as Continue or Cline, or Copilot's own models:\n"
-        f"  base URL {url}/v1, API key {key}, and a model above.\n"
+        f"Your endpoint: {url}, on this machine, for your key alone: the swarm's models\n"
+        f"  {', '.join(names)}.\n\n"
+        "VS Code's own chat, with no other extension and no GitHub account (VS Code 1.122 or later):\n"
+        "  f9-swarm endpoint --json    prints them for VS Code: run Chat: Manage Language Models, Add Models,\n"
+        "                              Custom Endpoint, and paste it in the chatLanguageModels.json it opens.\n"
+        "  f9-swarm endpoint --vscode  writes them there itself, when VS Code runs on this machine;\n"
+        "                              --vscode PATH, in the chatLanguageModels.json or the User folder at PATH.\n"
+        f"  VS Code on another machine, such as over Remote-SSH: if its chat does not reach the endpoint, forward\n"
+        f"  port {found['port']} in VS Code's Ports view.\n\n"
+        "Claude Code on a model of the swarm: f9-swarm chat.\n"
+        f"Another assistant of OpenAI's API, such as Continue or Cline: base URL {url}/v1, the key {key},\n"
+        f"and a model above; a request for another model gets {first.name if first else 'none'}.\n"
     )
     return 0
 

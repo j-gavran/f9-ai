@@ -92,7 +92,7 @@ Like every use of the swarm's models, a run comes after `f9-swarm login`, in you
 ```bash
 f9-swarm chat                                          # Claude Code's terminal on a model of the swarm
 claude mcp add f9-swarm -- f9-swarm mcp                # the swarm's sources and agents in your own Claude Code
-f9-swarm endpoint                                      # your runner's endpoint, for your editor
+f9-swarm endpoint --json                               # the swarm's models for VS Code's own chat
 ```
 
 The swarm's models, local, CERN or Claude, with its knowledge base, arXiv and ATLAS Search, used the classical

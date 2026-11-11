@@ -448,7 +448,11 @@ def main(argv: list[str] | None = None) -> int:
         except (ValueError, EOFError) as e:
             parser.error(str(e))
     if args.command == "endpoint":
-        return chat_commands.endpoint(args, config)
+        try:
+            return chat_commands.endpoint(args, config)
+        except ValueError as e:
+            sys.stderr.write(f"{e}\n")
+            return 1
     if args.command == "mcp":
         client = user_client(config)
         if client is None:

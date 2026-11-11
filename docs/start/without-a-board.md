@@ -39,7 +39,7 @@ share of yours, beside your subforums, under the masters' allocations.
 |---|---|---|
 | `f9-swarm chat` | Claude Code's terminal, on a model of the swarm | local, CERN, or Claude on your login |
 | `f9-swarm mcp` | the swarm's tools for your own Claude Code | your Claude, plus agents on the swarm's models |
-| your runner's endpoint | OpenAI's and Anthropic's APIs, for your editor | local and CERN |
+| VS Code's own chat, through your runner's endpoint | the swarm's models in VS Code's model picker; OpenAI's and Anthropic's APIs for other editors | local and CERN |
 | `f9-swarm run` | one agent on a task | local, CERN or Claude |
 
 All four give the knowledge base, arXiv and, when you added it, ATLAS Search.
@@ -107,21 +107,34 @@ your own Claude login, as before. Without one, it runs on a pledge of the model,
 copy of its folder, whose changes it applies to the folder at its end; when they no longer apply, as you changed the
 same lines meanwhile, it says where the patch is. `--host` runs on that pc directly.
 
-## Your runner's endpoint: your editor
+## VS Code's own chat, and your runner's endpoint
 
 Your runner serves the swarm's local and CERN models on `127.0.0.1` of its machine, port 8095 or the next free one,
-for your key alone. `f9-swarm endpoint` shows its address and how to use it, and `--show-key` its key.
+for your key alone, with OpenAI's API and Anthropic's. VS Code's own chat uses them as models of its own, from its
+model picker: no other extension, and no GitHub account (VS Code 1.122 or later).
 
-- **A request names a model.** A local one starts on a free GPU when it is not up, as for `f9-swarm run`, and its
-  server answers through the ssh tunnel: llama.cpp speaks both APIs. A CERN one goes to the gateway through the
-  eduVPN tunnel, Anthropic's API translated to OpenAI's on the way. A request for a model the endpoint has not,
-  such as Claude Code's own small one, gets the first of `agent.models`.
-- **Claude Code in VS Code** on a model of the swarm: set `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` and
-  `ANTHROPIC_MODEL`, as `f9-swarm endpoint` prints them, in the setting `claudeCode.environmentVariables`.
-  Its subagents run on the same models. Open VS Code on the machine of your runner, such as over Remote-SSH.
-- **An assistant that speaks OpenAI's API**, such as Continue or Cline: base URL `http://127.0.0.1:8095/v1`, your
-  key as the API key, and a model of `f9-swarm endpoint`.
+```bash
+f9-swarm endpoint --json     # the swarm's models for VS Code, to paste
+f9-swarm endpoint --vscode   # or written into VS Code's settings here, when VS Code runs on this machine
+```
 
-The endpoint leases each slot of the GPU pcs from the pool, and takes it on a server that runs, or starts one where
-the GPU is free; an idle server stops by itself. It asks the pool where each request to a CERN model runs: on your
-own key, or on a pledge whose runner answers it, through the daemon. `daemon.endpoint_port` sets the port, `0` none.
+- **Paste them:** in VS Code, run **Chat: Manage Language Models**, then **Add Models** and **Custom Endpoint**,
+  and paste what `--json` prints into the `chatLanguageModels.json` it opens. Its models then show in the chat's
+  model picker as `qwen3.8-27b (F9, local)`, `cern-glm-5.3-flash (F9, CERN)` and so on, each with the tokens of
+  one request on a free GPU, and tools. `--vscode PATH` writes them into the `chatLanguageModels.json`, or the
+  `User` folder of VS Code's settings, at PATH, in place of an earlier list of the swarm's.
+- **Over Remote-SSH**, VS Code keeps its settings on your laptop: paste them there. If its chat does not reach the
+  endpoint, forward port 8095 in VS Code's Ports view.
+- **Without a GitHub account**, VS Code's titles and commit messages take a model of its own: set
+  `chat.utilityModel` and `chat.utilitySmallModel` to models of the swarm, such as qwen3.5-9b.
+- **Claude Code** on a model of the swarm: `f9-swarm chat`.
+- **Another assistant of OpenAI's API**, such as Continue or Cline: base URL `http://127.0.0.1:8095/v1`, the key
+  of `f9-swarm endpoint --show-key`, and a model of `f9-swarm endpoint`.
+
+A request names a model. A local one starts on a free GPU when it is not up, as for `f9-swarm run`, and its server
+answers through the ssh tunnel: llama.cpp speaks both APIs. A CERN one goes to the gateway through the eduVPN
+tunnel, Anthropic's API translated to OpenAI's on the way. A request for a model the endpoint has not, such as
+Claude Code's own small one, gets the first of `agent.models`. The endpoint leases each slot of the GPU pcs from
+the pool, and takes it on a server that runs, or starts one where the GPU is free; an idle server stops by itself.
+It asks the pool where each request to a CERN model runs: on your own key, or on a pledge whose runner answers it,
+through the daemon. `daemon.endpoint_port` sets the port, `0` none.

@@ -58,7 +58,7 @@ The swarm without a board, see [Without a board](without-a-board.md).
 |---|---|
 | `f9-swarm chat [--model M] [--small-model S] [-C DIR] [--window N] [-- CLAUDE OPTIONS]` | Claude Code's terminal on model M of the swarm, local, CERN, or Claude on your own login, picked from a list without `--model`, with the swarm's tools; its quick tasks on S; N tokens a request, by default those of its servers that run now |
 | `f9-swarm mcp [-C DIR]` | the swarm's tools for your own Claude Code, as an MCP server over stdio: the knowledge base, arXiv, ATLAS Search, and agents on the swarm's models; add it with `claude mcp add f9-swarm -- f9-swarm mcp` |
-| `f9-swarm endpoint [--show-key]` | your runner's endpoint of the swarm's local and CERN models, OpenAI's and Anthropic's APIs on 127.0.0.1, and how Claude Code and your editor use it |
+| `f9-swarm endpoint [--json] [--vscode [PATH]] [--show-key]` | your runner's endpoint of the swarm's local and CERN models, OpenAI's and Anthropic's APIs on 127.0.0.1; `--json` prints them for VS Code's own chat, `--vscode` writes them into its settings |
 
 `f9-swarm run` needs your login in the shared config. On a local or CERN model its agent goes through your runner's
 endpoint, in your fair share; on Claude it runs on your Claude login, or without one on a pledge of the model, on a

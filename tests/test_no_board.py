@@ -753,7 +753,7 @@ def test_the_chat_compacts_within_the_context_of_one_request_of_a_local_model(co
     assert chat_module.served(found["pair"], None) == (8192, "of a free GPU")
 
 
-def test_the_endpoint_command_says_how_your_editor_uses_it(config, tmp_path, capsys):
+def test_the_endpoint_command_gives_the_swarms_models_to_vs_codes_own_chat(config, tmp_path, capsys):
     path = endpoint_module.endpoint_file(config)
     args = ["endpoint", "--config", str(tmp_path / "config.yaml")]
     assert cli.main(args) == 1  # no runner serves one
@@ -761,9 +761,34 @@ def test_the_endpoint_command_says_how_your_editor_uses_it(config, tmp_path, cap
     path.write_text(json.dumps({"port": 18095, "key": "the-key", "pid": os.getpid()}))
     assert cli.main(args) == 0
     out = capsys.readouterr().out
-    assert "Your endpoint: http://127.0.0.1:18095" in out and "ANTHROPIC_BASE_URL=http://127.0.0.1:18095" in out
+    assert "Your endpoint: http://127.0.0.1:18095" in out and "Custom Endpoint" in out and "Remote-SSH" in out
     assert "the-key" not in out  # unless asked
-    assert cli.main([*args, "--show-key"]) == 0 and "ANTHROPIC_AUTH_TOKEN=the-key" in capsys.readouterr().out
+    assert cli.main([*args, "--show-key"]) == 0 and "the key the-key" in capsys.readouterr().out
+    assert cli.main([*args, "--json"]) == 0
+    provider = json.loads(capsys.readouterr().out)
+    assert {key: provider[key] for key in ("name", "vendor", "apiKey", "apiType")} == {
+        "name": "F9 Swarm", "vendor": "customendpoint", "apiKey": "the-key", "apiType": "chat-completions"
+    }  # fmt: skip
+    models = {model["id"]: model for model in provider["models"]}
+    assert list(models) == ["m", "small", "glm"]  # its local and CERN models, never Claude
+    assert models["glm"] == {
+        "id": "glm", "name": "glm (F9, CERN)", "url": "http://127.0.0.1:18095/v1/chat/completions", "toolCalling": True,
+        "vision": False, "maxInputTokens": 6144, "maxOutputTokens": 2048,
+    }  # fmt: skip
+    user = tmp_path / "Code" / "User"  # VS Code's, on the machine it runs on
+    user.mkdir(parents=True)
+    (user / "chatLanguageModels.json").write_text(json.dumps([{"name": "Mistral"}, {"name": "F9 Swarm", "old": 1}]))
+    assert cli.main([*args, "--vscode", str(user)]) == 0
+    assert "The swarm's models are in VS Code's chat now" in capsys.readouterr().out
+    written = user / "chatLanguageModels.json"
+    assert json.loads(written.read_text()) == [{"name": "Mistral"}, provider]  # the others kept, the old one replaced
+    assert stat.S_IMODE(written.stat().st_mode) == 0o600  # it holds your key
+    assert cli.main([*args, "--vscode", str(tmp_path / "laptop" / "chatLanguageModels.json")]) == 1
+    assert "VS Code keeps its settings on the machine it runs on" in capsys.readouterr().err
+    (user / "chatLanguageModels.json").write_text("// a comment\n[]")
+    assert (
+        cli.main([*args, "--vscode", str(user)]) == 1 and "add what `--json` prints by hand" in capsys.readouterr().err
+    )
 
 
 def test_the_daemon_leases_slots_and_runs_your_subagents_through_its_api(swarm, runner, monkeypatch, tmp_path):  # noqa: F811
