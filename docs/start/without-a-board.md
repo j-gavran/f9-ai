@@ -53,6 +53,7 @@ that holds what others must not read. A copy is removed a day after its agent en
 f9-swarm chat                       # pick a model from the list
 f9-swarm chat --model qwen3.8-27b   # or name it
 f9-swarm chat --model cern-glm-5.3-flash -C ~/proj -- --resume
+f9-swarm chat --model qwen3.8-27b --window 65536   # the tokens of one request, which it compacts before
 ```
 
 It opens Claude Code's terminal, and it works as Claude Code does: the same commands, tools, permissions and
@@ -68,6 +69,15 @@ subagents. Only the model differs:
 Either way the chat has the swarm's tools, from `f9-swarm mcp`: the shared sources, and agents on the swarm's
 models, Claude's too, which it starts to work side by side. Options after `--` go to `claude`. Claude Code must be
 installed, see [Setup](install.md).
+
+**Its window.** Claude Code compacts the conversation before it fills the context of one request: it keeps the
+room of its longest reply free, and some more. A local model's server shares its context between its slots, such as
+qwen3.8-27b's two, 81,920 tokens each on a free GPU, so the chat says at its start how many tokens one request of
+its model holds: those of the model's servers that run now, else a free GPU's; `--window` sets it. On a local
+model the chat also leaves out the tools of Claude Code's background work, cron, worktrees and teams, some 10,000
+tokens of every request, and keeps replies under 16,384 tokens. No model of the endpoint runs Claude Code's web
+search, which is Anthropic's own; its WebFetch works. A request longer than its server's slot comes back as the
+context too full, as Anthropic's API says it.
 
 ## `f9-swarm mcp`: your own Claude Code
 

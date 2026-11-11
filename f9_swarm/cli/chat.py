@@ -41,6 +41,15 @@ NO_CLAUDE = (
     "agents on Claude do come from the pledges, as a board's do: start them with start_agent."
 )
 POLL_SECONDS = 5.0  # how often a run on a pledge looks at its agent
+# Claude Code's tools that no model of the endpoint runs: Anthropic's own search, on its servers.
+NO_ENDPOINT = ("WebSearch",)
+# And those of its own background work, cron, worktrees and teams, some 10,000 tokens in every request: on a local
+# model, whose request holds few, the chat leaves them out.
+NOT_LOCAL = (
+    "Monitor", "SendMessage", "Workflow", "ScheduleWakeup", "CronCreate", "CronDelete", "CronList", "EnterWorktree",
+    "ExitWorktree", "ReportFindings", "ListAgents", "TaskStop", "NotebookEdit",
+)  # fmt: skip
+REPLY_TOKENS = 16_384  # the most a reply of a local model takes: Claude Code keeps that much of the window free
 
 
 def add_commands(subcommands: Any, common: argparse.ArgumentParser) -> None:
@@ -55,6 +64,12 @@ def add_commands(subcommands: Any, common: argparse.ArgumentParser) -> None:
         "--small-model", help="the model of Claude Code's quick tasks, such as titles (default: the chat's model)"
     )
     chat.add_argument("-C", "--workdir", help="the folder it works in (default: cwd)")
+    chat.add_argument(
+        "--window",
+        type=int,
+        help="the tokens of one request of the chat's model, which Claude Code compacts before (default: those of its "
+        "servers that run now, else a free GPU's)",
+    )
     chat.add_argument("claude_args", nargs=argparse.REMAINDER, help="after --, options passed on to claude")
     endpoint = subcommands.add_parser(
         "endpoint",
@@ -94,6 +109,27 @@ def pick(config: Config) -> str:
     return models[int(answer) - 1].name
 
 
+def served(model: Model, client: Any) -> tuple[int | None, str]:
+    """Return the tokens of one request of `model`, and whence: for a local model, the smallest slot of its servers
+    that run now, as the runners last saw the pcs, else the slot a free GPU starts it with; a CERN model's own.
+    """
+    if not isinstance(model, LocalModel):
+        return window(model), "the model's"
+    try:
+        hosts = client.get("/api/compute") if client is not None else []
+    except HubError:
+        hosts = []
+    sizes = [
+        int(slot["n_ctx"])
+        for host in hosts for server in host.get("servers") or []
+        if server.get("name") == model.name and server.get("healthy")
+        for slot in server.get("slots") or [] if slot.get("n_ctx")
+    ]  # fmt: skip
+    if sizes:
+        return min(sizes), "of its servers that run now"
+    return window(model, largest=True), "of a free GPU"
+
+
 def mcp_config(config: Config, config_file: Path, workdir: Path) -> Path:
     """Write the MCP config of the chat, which gives it the swarm's tools, readable by you alone; return its file."""
     directory = config.state_dir / "chat"
@@ -107,10 +143,16 @@ def mcp_config(config: Config, config_file: Path, workdir: Path) -> Path:
 
 
 def chat_command(
-    config: Config, config_file: Path, model: Model, small: Model, workdir: Path, extra: list[str]
+    config: Config,
+    config_file: Path,
+    model: Model,
+    small: Model,
+    workdir: Path,
+    extra: list[str],
+    tokens: int | None = None,
 ) -> tuple[list[str], dict[str, str]]:
     """Return the command line and the environment of Claude Code for a chat on `model`, its quick tasks on `small`:
-    on your own Claude login for a Claude model, else on your runner's endpoint.
+    on your own Claude login for a Claude model, else on your runner's endpoint, with `tokens` in one request.
     """
     command = shutil.which(config.claude.command)
     if command is None:
@@ -150,9 +192,15 @@ def chat_command(
             # without Claude Code's warning that they are.
             "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
         })  # fmt: skip
-        tokens = window(model)
+        tokens = tokens or window(model)
         if tokens is not None:  # Claude Code knows no window of the swarm's names: it compacts in time with it
             env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] = str(tokens)
+        leave = list(NO_ENDPOINT)
+        if isinstance(model, LocalModel):  # a request holds few tokens: Claude Code keeps less free, needs fewer
+            leave += NOT_LOCAL
+            if tokens is not None:
+                env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = str(min(REPLY_TOKENS, tokens // 4))
+        argv[1:1] = ["--disallowedTools", *leave]  # before an option, which ends its list
     return [*argv, *[arg for arg in extra if arg != "--"]], env
 
 
@@ -166,7 +214,13 @@ def chat(args: argparse.Namespace, config: Config, config_file: Path) -> NoRetur
     workdir = Path(args.workdir or os.getcwd()).expanduser().resolve()
     if not workdir.is_dir():
         raise ValueError(f"The folder {workdir} does not exist.")
-    argv, env = chat_command(config, config_file, model, small, workdir, args.claude_args)
+    tokens, whence = (args.window, "as you set it") if args.window else served(model, user_client(config))
+    argv, env = chat_command(config, config_file, model, small, workdir, args.claude_args, tokens)
+    if tokens and not isinstance(model, ClaudeModel):
+        sys.stderr.write(
+            f"{model.name}: {tokens:,} tokens a request, {whence}; Claude Code compacts before that, and --window "
+            "sets it.\n"
+        )
     os.chdir(workdir)
     os.execvpe(argv[0], argv, env)  # noqa: S606  Claude Code's terminal, as the user asked
 
