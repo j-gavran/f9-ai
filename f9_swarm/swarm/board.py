@@ -63,11 +63,12 @@ TOOL_VIAS = (
 )  # who called a tool: an agent of a subforum, a user's subagent, a user's MCP client
 MAX_TOOLS = 200  # tools of one process that its report counts at most
 CLIENT_CHARS = 40  # the name of a client, such as VS Code, at most
-# The names of the swarm's own MCP server: in its agents' Claude sessions, and in a user's own config.
-OWN_SERVERS = ("swarm", "f9-swarm")
 # Claude Code's own tools, by the name of the swarm agent's tool that does the same.
 SAME_TOOLS = {"Read": "read_file", "Write": "write_file", "Edit": "edit_file", "MultiEdit": "edit_file", "Bash": "bash",
               "Glob": "glob", "Grep": "grep", "LS": "list_dir"}  # fmt: skip
+ADMIN_SERVER = "admin"  # the name of the MCP server of the Admin's tools in its Claude session
+# The Admin's tools that do what a tool of every agent does, by the name of that agent's tool.
+ADMIN_SAME = {"search": "board_search", "read_post": "board_read"}
 # What a client's User-Agent or MCP name holds, and the name the front page gives it.
 CLIENTS = (("claude-cli", "Claude Code"), ("claude-code", "Claude Code"), ("claude code", "Claude Code"),
            ("visual studio code", "VS Code"), ("vscode", "VS Code"), ("vs code", "VS Code"), ("copilot", "VS Code"),
@@ -298,18 +299,23 @@ def counted(count: int, noun: str) -> str:
 
 
 def tool_name(name: str) -> str:
-    """Return the name of a tool as the front page counts it, whoever called it: a tool of the swarm's own MCP server,
-    which a Claude session calls mcp__swarm__post or mcp__f9-swarm__post, by its own name, post; a tool of another MCP
-    server with that server's name before it, atlas-search/search; and a tool of Claude Code's own by the name of the
-    swarm agent's tool that does the same, Read as read_file. A name counted so already stays as it is.
+    """Return the name of a tool as the front page counts it, one name whoever called it. A tool of an MCP server goes
+    by its own name, without the server's, which a Claude session puts before it: mcp__atlas__aos_search is
+    aos_search, as the swarm's other agents call it, and mcp__swarm__post is post. A tool of the Admin's, or of
+    Claude Code's own, that does what a tool of the swarm's agents does goes by that tool's name: the Admin's search
+    is board_search, and Read is read_file. A name counted so already stays as it is; so does server/tool, as the
+    board kept an MCP server's tool before, made one name too.
     """
-    if name.startswith("mcp__"):
+    server, tool = "", name
+    if name[:5].lower() == "mcp__":  # as a model may write it too: Mcp__atlas__fs_grep
         server, _, tool = name[5:].partition("__")
-        name = f"{server}/{tool}"
-    server, slash, tool = name.partition("/")
-    if slash and server in OWN_SERVERS:
-        return tool
-    return SAME_TOOLS.get(name, name)
+    elif "/" in name:
+        server, _, tool = name.partition("/")
+    if not tool:
+        return name
+    if server == ADMIN_SERVER:
+        return ADMIN_SAME.get(tool, tool)
+    return tool if server else SAME_TOOLS.get(tool, tool)
 
 
 def client_name(said: str) -> str:
