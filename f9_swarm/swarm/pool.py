@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from f9_swarm.cern.gateway import CernModel
 from f9_swarm.compute.hosts import GpuInfo, GpuProcess, Host, HostState, LocalModel, ServerState, SlotState
 from f9_swarm.log import logger
 from f9_swarm.swarm.allocations import ALL, SETTING, Allocations, who_of
@@ -38,6 +39,9 @@ MAX_PLEDGE = 20  # agents at once a user may pledge on one model
 MIN_CLAUDE = 5  # agents at once in all, on the Claude models, of a pledge of a Claude account
 GPU_OWNER = "F9"  # who pledges the GPU pcs to every subforum: they are the department's
 EMBED_SECONDS = 60.0  # how long the board waits for a runner's embeddings, its server's start included
+LEASE_SECONDS = 1800.0  # a lease that is not given back for this long is over: a request takes no longer
+YOURS = "~"  # the share of a user's own use without a board, by its name: ~jang, beside their subforums
+ROUTE_WAIT = 3.0  # seconds a session waits to ask again for a pledge of a model, its turn not come yet
 
 
 def state_to_json(state: HostState) -> dict[str, Any]:
@@ -110,6 +114,7 @@ class Process:
     own: bool = False  # on its owner's own account, such as the Admin's wake: no pledge pays for it
     owner: str = ""  # the owner of its subforum, in whose fair share it counts
     started: float = field(default_factory=time.time)  # when the pool handed it to its runner
+    lease: bool = False  # a slot leased to a request of its user's own session, which their runner makes itself
 
 
 @dataclass
@@ -251,7 +256,10 @@ class Pool:
             running = set(report.get("running") or [])
             for key, process in self.processes.items():
                 # A process it started, and neither runs nor reported over, died with an earlier run of the runner.
-                if process.runner == token and process.delivered and process.code is None and key not in running:
+                if (
+                    process.runner == token and process.delivered and process.code is None and key not in running
+                    and not process.lease
+                ):  # fmt: skip
                     process.code = GONE
             for key in running:
                 known = self.processes.get(key)
@@ -300,6 +308,9 @@ class Pool:
             for wanted, (when, _) in list(self.demand.items()):
                 if now - when > DEMAND_SECONDS:
                     del self.demand[wanted]
+            for name, process in list(self.processes.items()):
+                if process.lease and now - process.started > LEASE_SECONDS:
+                    del self.processes[name]  # never given back: its request is long over
             self._changed.notify_all()
 
     def _drop(self, runner: Runner, replaced: bool = False) -> None:
@@ -512,6 +523,93 @@ class Pool:
                 self.demand[(forum, model)] = (now, owner)
             return room
 
+    def lease(self, token: str, model: str, slots: int | None) -> str | None:
+        """Return a lease of a slot of local `model`, whose servers have `slots`, for a request of the session of the
+        user of runner `token` without a board, such as their chat: in their fair share, as one more share of theirs
+        beside their subforums, under the masters' allocations; None while it waits for its turn.
+        """
+        with self._lock:
+            runner = self.runners.get(token)
+            if runner is None:
+                raise RuntimeError("Unknown runner: say hello again.")
+            user = runner.user
+        forum = f"{YOURS}{user}"
+        if not self.admits(forum, user, model, slots, owner_only=True):
+            return None
+        with self._changed:
+            key = f"lease-{secrets.token_hex(6)}"
+            self.processes[f"{forum}/{key}"] = Process(
+                forum, key, model, token, user, delivered=True, owner=user, lease=True
+            )
+            self._changed.notify_all()
+            return key
+
+    def route(self, token: str, model: str) -> dict[str, Any]:
+        """Return where a request of the session of the user of runner `token` to CERN `model` runs: on their own
+        runner when it is ready for the model, as their own use; else on the runner of a pledge with room, in their
+        fair share, with a lease of that pledge, which the daemon relays; or how long to wait for their turn.
+        """
+        if not isinstance(self.models.get(model), CernModel):
+            raise ValueError(f"{model} is no CERN model: no session's request to it is routed.")
+        with self._lock:
+            runner = self.runners.get(token)
+            if runner is None:
+                raise RuntimeError("Unknown runner: say hello again.")
+            user = runner.user
+            if self._serves(runner, model):
+                return {"runner": "self"}
+        forum = f"{YOURS}{user}"
+        if not self.admits(forum, user, model, None):
+            return {"wait": ROUTE_WAIT}
+        with self._changed:
+            candidates = [
+                (-self._takes(other, model), other.started, other)
+                for other in self.runners.values()
+                if other.token != token and self._serves(other, model) and self._takes(other, model) > 0
+            ]
+            if not candidates:
+                self.demand[(forum, model)] = (time.time(), user)
+                return {"wait": ROUTE_WAIT}
+            other = min(candidates, key=lambda candidate: candidate[:2])[2]
+            key = f"lease-{secrets.token_hex(6)}"
+            self.processes[f"{forum}/{key}"] = Process(
+                forum, key, model, other.token, other.user, delivered=True, owner=user, lease=True
+            )
+            self._changed.notify_all()
+            return {"lease": key, "runner": other.user}
+
+    def _serves(self, runner: Runner, model: str) -> bool:
+        """Return whether `runner` answers a session's request to `model` itself, under the lock: a CERN model ready
+        there. Never Claude: a Claude login serves Claude Code alone, and an agent on Claude runs whole on a runner.
+        """
+        return isinstance(self.models.get(model), CernModel) and runner.ready.get(model) is None
+
+    def send(self, token: str, job: dict[str, Any]) -> bool:
+        """Give runner `token` `job` at its next poll, at once; False when it is gone."""
+        with self._changed:
+            runner = self.runners.get(token)
+            if runner is None:
+                return False
+            runner.jobs.append(job)
+            self._changed.notify_all()
+            return True
+
+    def end_lease(self, user: str, key: str) -> None:
+        """End lease `key` of user `user`, whatever runner holds it: its request is over."""
+        with self._changed:
+            self.processes.pop(f"{YOURS}{user}/{key}", None)
+            self._changed.notify_all()
+
+    def release(self, token: str, key: str) -> None:
+        """Give back lease `key` of the user of runner `token`: its request is over."""
+        with self._changed:
+            runner = self.runners.get(token)
+            name = f"{YOURS}{runner.user}/{key}" if runner is not None else ""
+            process = self.processes.get(name)
+            if process is not None and process.lease and process.runner == token:
+                del self.processes[name]
+                self._changed.notify_all()
+
     def atlas_user(self, user: str) -> bool:
         """Return whether `user` added ATLAS Search: their runner has their token."""
         with self._lock:
@@ -561,11 +659,12 @@ class Pool:
 
     def start(
         self, forum: str, owner: str, key: str, module: str, args: list[str], env: dict[str, str], log: Path,
-        model: str, owner_only: bool, own: bool = False,
+        model: str, owner_only: bool, own: bool = False, sandbox: str = "",
     ) -> str:  # fmt: skip
         """Hand process `key` of subforum `forum` to a runner, the owner's first, else the one with the most room;
         return the runner's user. A process `own` runs on the owner's runner and account, such as the Admin's wake:
-        it needs the model ready there, and no pledge.
+        it needs the model ready there, and no pledge. On another user's runner it is sandboxed, and writes the
+        subforum's folder alone, or the folder `sandbox` when given, such as the copy of a subagent.
         """
         name = f"{forum}/{key}"
         with self._changed:
@@ -592,7 +691,7 @@ class Pool:
             self.processes[name] = Process(forum, key, model, runner.token, runner.user, own=own, owner=owner)
             runner.jobs.append({
                 "kind": "start", "key": name, "forum": forum, "owner": owner, "module": module, "args": args,
-                "env": env, "log": str(log), "model": model,
+                "env": env, "log": str(log), "model": model, "sandbox": sandbox,
             })  # fmt: skip
             self._changed.notify_all()
             return runner.user

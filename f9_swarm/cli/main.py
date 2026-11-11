@@ -11,6 +11,7 @@ import socket
 import sys
 from pathlib import Path
 from types import FrameType
+from typing import Any
 
 import yaml
 
@@ -18,9 +19,10 @@ from f9_swarm.agents.agent import Agent, AgentConfig, system_prompt
 from f9_swarm.agents.claude import ClaudeModel, ClaudeSession
 from f9_swarm.agents.model import ChatModel, ModelClient
 from f9_swarm.agents.runs import Run, RunStore
-from f9_swarm.agents.tools import MODE_TOOLS, Tools
+from f9_swarm.agents.tools import MODE_TOOLS
 from f9_swarm.cern import cli as cern_commands
 from f9_swarm.cern.gateway import CernClient, CernModel
+from f9_swarm.cli import chat as chat_commands
 from f9_swarm.cli import daemon as daemon_commands
 from f9_swarm.cli import knowledge as knowledge_commands
 from f9_swarm.cli import master as master_commands
@@ -29,6 +31,11 @@ from f9_swarm.compute.hosts import Host, HostUnavailable, LocalModel, Server, ch
 from f9_swarm.config import Config, Model, check_effort, config_path, load_config
 from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm.client import HubError
+from f9_swarm.swarm.copies import CopyError
+from f9_swarm.swarm.endpoint import EndpointClient, endpoint_of
+from f9_swarm.swarm.mcp import BoardServer
+from f9_swarm.swarm.resources import AssistantTools, ResourceTools, atlas_tools, user_client
+from f9_swarm.swarm.runner import claude_login
 
 EPILOG = """examples:
   f9-swarm run "Summarise what src/foo.py does"               read-only (default mode)
@@ -94,6 +101,12 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--no-guard", action="store_true", help="disable the bash command guard")
     run.add_argument("--json", action="store_true", help="print the result as JSON")
 
+    mcp = subcommands.add_parser(
+        "mcp",
+        parents=[common],
+        help="serve the swarm's models and shared sources to your own Claude Code, as an MCP server over stdio",
+    )
+    mcp.add_argument("-C", "--workdir", help="the default working directory of the agents it starts (default: cwd)")
     subcommands.add_parser("runs", parents=[common], help="list your recent runs")
     subcommands.add_parser("hosts", parents=[common], help="show the state of every host, one line each")
     check = subcommands.add_parser(
@@ -105,6 +118,7 @@ def build_parser() -> argparse.ArgumentParser:
     server.add_argument("host", help="a host name from the config")
     server.add_argument("--model", help="only the server of this model (default: every model of the host)")
     commands.add_commands(subcommands, common)
+    chat_commands.add_commands(subcommands, common)
     cern_commands.add_commands(subcommands, common)
     daemon_commands.add_commands(subcommands, common)
     knowledge_commands.add_commands(subcommands, common)
@@ -240,8 +254,12 @@ def execute(
     config: Config,
     settings: AgentConfig,
     args: argparse.Namespace,
+    endpoint: dict[str, Any] | None = None,
 ) -> str:
-    """Run the agent of `run` on the first of `models` that can serve, and return its report."""
+    """Run the agent of `run` on the first of `models` that can serve, and return its report: a local or CERN model
+    through your runner's `endpoint`, when it serves one, in your fair share and from the whole pool, else directly;
+    Claude on your own login.
+    """
     first = models[0]
     if isinstance(first, ClaudeModel):
         run.host = "claude"
@@ -250,7 +268,12 @@ def execute(
         logger.info(f"run {run.id}  model={first.name}  mode={run.mode}  workdir={run.workdir}")
         return ClaudeSession(config.claude, first, args.effort or first.effort).execute(run, store)
     client: ChatModel
-    if isinstance(first, CernModel):
+    if endpoint is not None:
+        run.host = "pool"
+        run.model = first.name
+        effort = args.effort or first.effort
+        client = EndpointClient(endpoint, first, settings.max_tokens, effort, settings.request_timeout)
+    elif isinstance(first, CernModel):
         run.host = "cern"
         run.model = first.name
         client = CernClient(config.cern, first, settings.max_tokens, args.effort or first.effort)
@@ -271,7 +294,10 @@ def execute(
         effort = args.effort or server.model.effort
         client = ModelClient(server, settings.max_tokens, effort, settings.request_timeout)
     tools_config = dataclasses.replace(config.tools, guard=False) if args.no_guard else config.tools
-    tools = Tools(Path(run.workdir), run.mode, tools_config, args.allow_outside)
+    # The shared sources too, the knowledge base and arXiv when you are logged in, and ATLAS Search when you added it.
+    tools = ResourceTools(
+        Path(run.workdir), run.mode, tools_config, user_client(config), atlas_tools(config), args.allow_outside
+    )
     logger.info(f"run {run.id}  host={run.host}  model={run.model}  mode={run.mode}  workdir={run.workdir}")
     return Agent(run, client, tools, store, settings).execute()
 
@@ -293,12 +319,31 @@ def cmd_run(args: argparse.Namespace, config: Config, parser: argparse.ArgumentP
         run.client = socket.gethostname()  # with the pid, tells a run whose process died
         run.pid = os.getpid()
         candidates = [find_host(hosts, args.host)] if args.host else hosts
+        endpoint = None if args.host else endpoint_of(config)  # a run on a pc you name goes there directly
+        if config.daemon.login_first and user_client(config) is None:
+            raise ValueError(chat_commands.LOG_IN)
+        claude = isinstance(models[0], ClaudeModel)  # on your login, or whole on a pledge: no endpoint
+        if config.daemon.login_first and endpoint is None and not args.host and not claude:
+            raise ValueError(
+                "Your runner shares the swarm's models with your runs, and it does not run here: start it with "
+                "`f9-swarm runner start`."
+            )
     except ValueError as e:
         parser.error(str(e))
 
     signal.signal(signal.SIGTERM, _interrupt)
+    if claude and claude_login(config.claude.command) is not None:
+        # No Claude login of yours here: the agent runs whole on a pledge of the model, as a board's agent does.
+        client = user_client(config)
+        if client is None:
+            parser.error(chat_commands.LOG_IN)
+        try:
+            return chat_commands.pool_run(config, client, run, models[0], args.effort, args.json)
+        except (HubError, CopyError) as e:
+            logger.error(f"Run failed: {e}")
+            return 1
     try:
-        final = execute(run, models, candidates, store, config, settings, args)
+        final = execute(run, models, candidates, store, config, settings, args, endpoint)
     except KeyboardInterrupt:
         run.status = "interrupted"
         store.save(run)
@@ -397,6 +442,22 @@ def main(argv: list[str] | None = None) -> int:
         return daemon_commands.main(args, config, path.resolve())
     if args.command == "run":
         return cmd_run(args, config, parser)
+    if args.command == "chat":
+        try:
+            return chat_commands.chat(args, config, path.resolve())
+        except (ValueError, EOFError) as e:
+            parser.error(str(e))
+    if args.command == "endpoint":
+        return chat_commands.endpoint(args, config)
+    if args.command == "mcp":
+        client = user_client(config)
+        if client is None:
+            sys.stderr.write(f"{chat_commands.LOG_IN}\n")
+            return 1
+        workdir = Path(args.workdir).expanduser().resolve() if args.workdir else None
+        tools = AssistantTools(config, path.resolve(), client, atlas_tools(config), workdir)
+        BoardServer(tools).serve(sys.stdin, sys.stdout)
+        return 0
     if args.command == "server":
         return cmd_server(args, config, parser)
     if args.command == "runs":
@@ -406,3 +467,7 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "check":
         check_hosts(config.make_hosts(), args.json)
     return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

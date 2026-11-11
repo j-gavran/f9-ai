@@ -29,6 +29,8 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import FrameType
@@ -39,7 +41,7 @@ import httpx
 from f9_swarm.agents.claude import ClaudeModel
 from f9_swarm.agents.sandbox import HIDE_VARIABLE, SANDBOX_VARIABLE
 from f9_swarm.cern import vpn
-from f9_swarm.cern.gateway import CernModel, ready
+from f9_swarm.cern.gateway import CernModel, GatewayError, ready
 from f9_swarm.compute.docling import markdown
 from f9_swarm.compute.embed import embed
 from f9_swarm.compute.hosts import HostUnavailable, probe_all
@@ -47,9 +49,11 @@ from f9_swarm.config import Config, config_path, load_config
 from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm import forums
 from f9_swarm.swarm.client import API_VARIABLE, HubError
+from f9_swarm.swarm.endpoint import Endpoint, answer, open_endpoint
 from f9_swarm.swarm.executor import LocalExecutor
 from f9_swarm.swarm.link import AS_HEADER, FORUM_HEADER, DaemonLink, prepare_shared, user_token
 from f9_swarm.swarm.pool import ATLAS, DOCLING, LOCAL, state_to_json
+from f9_swarm.swarm.translate import usage_of
 
 OUTPUT_CHARS = 200_000  # of a check's output, sent back
 READY_SECONDS = 120.0  # how often the runner says again what is ready
@@ -61,6 +65,8 @@ NO_ANSWER = (
 SYNC_SECONDS = 60.0  # how often it brings the branches of your subforums into your checkouts
 BUSY_WAIT = 5.0  # seconds a poll waits while processes run, so their ends are told soon
 RETRY_SECONDS = 5.0  # how long the runner waits for a daemon that does not answer before it polls again
+RELAY_BYTES = 16_384  # a relayed answer goes back in batches of this many bytes at most
+RELAY_SECONDS = 0.2  # or of what came in this long
 
 
 def claude_login(command: str) -> str | None:
@@ -173,6 +179,7 @@ class Runner:
         self.making: set[str] = set()  # the folders of new subforums it makes, by job
         self.runner = ""  # its token with the daemon
         self.proxy: Proxy | None = None
+        self.endpoint: Endpoint | None = None  # the swarm's models behind OpenAI's and Anthropic's APIs, for you
         self._lock = threading.Lock()
         self._stopping = threading.Event()
         self._probing = False
@@ -200,6 +207,68 @@ class Runner:
         given = ", ".join(f"{name} x{count}" for name, count in (answer.get("pledge") or {}).items())
         logger.info(f"Signed in with the swarm, giving {given or 'nothing but the GPU pcs'}: your pledge")
 
+    def lease(self, model: str) -> dict[str, Any]:
+        """Ask the daemon's pool for a lease of a slot of local `model`, for a request of your endpoint: in your fair
+        share, or how long to wait.
+        """
+        return dict(self.link.call("POST", "/runner/lease", self.runner, {"model": model}))
+
+    def release(self, key: str) -> None:
+        """Give lease `key` back to the daemon's pool: its request is over."""
+        self.link.call("POST", "/runner/release", self.runner, {"lease": key})
+
+    def route(self, model: str) -> dict[str, Any]:
+        """Ask the daemon's pool where a request of your session to CERN `model` runs: on your own key, on a
+        pledger's, with a lease, or how long to wait for your turn.
+        """
+        return dict(self.link.call("POST", "/runner/route", self.runner, {"model": model}))
+
+    @contextmanager
+    def relay(
+        self, lease: str, model: str, path: str, request: dict[str, Any]
+    ) -> Iterator[tuple[int, str, Iterator[bytes]]]:
+        """Yield the answer that a pledger's runner makes on `lease` for your request, as the daemon relays it."""
+        data = {"lease": lease, "model": model, "path": path, "body": request}
+        with self.link.stream("/runner/relay", self.runner, data) as found:
+            yield found.status_code, found.headers.get("Content-Type", "application/json"), found.iter_bytes()
+
+    def relayed(self, job: dict[str, Any]) -> None:
+        """Make the answer of a request to a CERN model that the daemon relays from another user's session, on this
+        runner's key, and send it back as it comes, in batches, with what it used at the end.
+        """
+        key = str(job["key"])
+        sent = bytearray()  # the whole answer, for its usage at the end
+        started = False
+
+        def send(data: bytes, **more: Any) -> None:
+            self.link.call(
+                "POST", "/runner/relayed", self.runner, {"id": key, "data": base64.b64encode(data).decode(), **more}
+            )
+
+        try:
+            model = self.config.models[str(job["model"])]
+            with answer(self.config, model, str(job["path"]), dict(job["body"])) as (status, kind, chunks):
+                send(b"", status=status, kind=kind)
+                started = True
+                batch, last = bytearray(), time.monotonic()
+                for chunk in chunks:
+                    batch += chunk
+                    sent += chunk
+                    if len(batch) >= RELAY_BYTES or time.monotonic() - last >= RELAY_SECONDS:
+                        send(bytes(batch))
+                        batch, last = bytearray(), time.monotonic()
+                send(bytes(batch), done=True, usage=usage_of(bytes(sent)))
+        except (KeyError, ValueError, HostUnavailable, GatewayError, httpx.HTTPError, HubError, OSError) as e:
+            logger.warning(f"The relayed request {key} failed: {e}")
+            error = json.dumps(
+                {"type": "error", "error": {"type": "api_error", "message": f"The pledger's runner: {e}"}}
+            )
+            with contextlib.suppress(HubError):
+                if started:  # its status went: the error ends its stream, as Anthropic's API sends one
+                    send(f"event: error\ndata: {error}\n\n".encode(), done=True, usage=usage_of(bytes(sent)))
+                else:
+                    send(error.encode(), status=502, kind="application/json", done=True, usage={})
+
     def stop(self) -> None:
         """Ask the runner to stop."""
         self._stopping.set()
@@ -209,6 +278,9 @@ class Runner:
         prepare_shared()
         self.proxy = Proxy(self.link)
         threading.Thread(target=self.proxy.serve_forever, daemon=True, name="proxy").start()
+        self.endpoint = open_endpoint(self.config, self)
+        if self.endpoint is not None:
+            threading.Thread(target=self.endpoint.serve_forever, daemon=True, name="endpoint").start()
         self.hello()
         if self.state is not None:
             self.state.write_text(json.dumps({"pid": os.getpid(), "api": self.api, "started": time.time()}))
@@ -303,6 +375,8 @@ class Runner:
             threading.Thread(target=self.convert, args=(job,), daemon=True, name=f"convert-{job['id']}").start()
         elif kind == "stop_server":
             threading.Thread(target=self.stop_server, args=(job,), daemon=True, name="stop-server").start()
+        elif kind == "relay":
+            threading.Thread(target=self.relayed, args=(job,), daemon=True, name=f"relay-{job['key']}").start()
 
     def stop_server(self, job: dict[str, Any]) -> None:
         """Stop the server of a model on a GPU pc that a master asked to stop, when it is ours: it runs as the user
@@ -326,11 +400,13 @@ class Runner:
         scratch = self.scratch / key.replace("/", "-")
         scratch.mkdir(parents=True, exist_ok=True)
         env["TMPDIR"] = str(scratch)
-        if job.get("owner") != self.user:
-            env[SANDBOX_VARIABLE] = str(self.forums / str(job["forum"]))
+        if job.get("owner") != self.user:  # its subforum's folder, or the copy of a subagent: what it may write
+            env[SANDBOX_VARIABLE] = str(job.get("sandbox") or self.forums / str(job["forum"]))
             env[HIDE_VARIABLE] = str(self.config.cern.private())  # the private folder, wherever the config puts it
+        log = Path(str(job["log"]).replace("{user}", self.user))  # a subagent's: on this machine, as its user
+        log.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         try:
-            self.executor.start(key, str(job["module"]), [str(arg) for arg in job["args"]], env, Path(job["log"]))
+            self.executor.start(key, str(job["module"]), [str(arg) for arg in job["args"]], env, log)
         except (OSError, RuntimeError) as e:
             logger.warning(f"Could not start {key}: {e}")
             with self._lock:
@@ -468,9 +544,10 @@ class Runner:
         if self.runner:
             with contextlib.suppress(HubError):
                 self.link.call("POST", "/runner/bye", self.runner, {}, timeout=10)
-        if self.proxy is not None:
-            self.proxy.shutdown()
-            self.proxy.server_close()
+        for server in (self.proxy, self.endpoint):
+            if server is not None:
+                server.shutdown()
+                server.server_close()
         if self.state is not None:
             self.state.unlink(missing_ok=True)
         self.link.close()

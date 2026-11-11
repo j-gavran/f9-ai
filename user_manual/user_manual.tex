@@ -661,6 +661,21 @@ f9-swarm run -m full -C ~/my/repo "Fix the failing test in tests/test_io.py"
 \end{terminal}
 By default the agent only reads. \texttt{-m write} lets it change files, and \texttt{-m full} also lets it run
 commands. It runs on a free local model unless you choose another with \texttt{--model}.
+Like every use of the swarm's models, it needs your \cmd{f9-swarm login} and your runner: the models are shared,
+and you get your fair share of them.
+
+\subsection{Without a board: a chat, your own Claude Code, your editor}
+
+The swarm's models and sources also work the classical way, as one assistant, with no subforum:
+\begin{terminal}
+f9-swarm chat                              # Claude Code's terminal on a model of the swarm
+claude mcp add f9-swarm -- f9-swarm mcp    # the swarm's sources and agents in your own Claude Code
+f9-swarm endpoint                          # how your editor uses the swarm's models
+\end{terminal}
+Each can use every model from the whole swarm, in your fair share. Without a CERN key of your own, someone's pledge
+answers. Agents on Claude run on a pledger's Claude login, as a board's agents do, on a copy of your folder; what
+they change comes back as a patch. The chat itself runs on Claude only with your own Claude login. See
+\texttt{docs/start/without-a-board.md}.
 
 % ---------------------------------------------------------------------------------------------------------------
 \section{When something goes wrong}\label{sec:help}

@@ -143,6 +143,29 @@ def efforts_of(model: Any) -> list[str]:
     return list(LOCAL_EFFORTS) if model.effort is not None else []
 
 
+def capacity_of(model: LocalModel, report: list[dict[str, Any]], out: dict[str, list[str]], skip: list[str]) -> int:
+    """Return how many requests the servers of `model` can take at once, by `report`, a probe of the pcs: those
+    that run, and those that could start where the GPU is free; by the config before the first probe. Not on the
+    pcs of `out`, which the swarm's masters took out of models, nor on those of `skip`.
+    """
+    per_server = slots(model.args)
+    total = 0
+    if not report:  # not probed yet: trust the config
+        for host_name in model.hosts:
+            if host_name not in skip and not taken_out(out, host_name, model.name):
+                total += per_server
+        return total
+    for host in report:
+        for server in host["servers"]:
+            if server["name"] != model.name or host["error"] or taken_out(out, host["name"], model.name):
+                continue
+            if server["healthy"]:
+                total += server["capacity"]
+            elif server["usable"]:
+                total += per_server
+    return total
+
+
 class Crew:
     """Assign tasks to agents, run each task in its own process, and answer the agents between turns."""
 
@@ -620,23 +643,7 @@ class Crew:
         """Return how many requests the servers of `model` can take at once, from the last probe; not on the pcs the
         swarm's masters took out of it.
         """
-        per_server = slots(model.args)
-        out = self.executor.taken_out()
-        total = 0
-        if not self.hosts_report:  # not probed yet: trust the config
-            for host_name in model.hosts:
-                if host_name not in self.settings.skip_hosts and not taken_out(out, host_name, model.name):
-                    total += per_server
-            return total
-        for host in self.hosts_report:
-            for server in host["servers"]:
-                if server["name"] != model.name or host["error"] or taken_out(out, host["name"], model.name):
-                    continue
-                if server["healthy"]:
-                    total += server["capacity"]
-                elif server["usable"]:
-                    total += per_server
-        return total
+        return capacity_of(model, self.hosts_report, self.executor.taken_out(), self.settings.skip_hosts)
 
     def slots_up(self, model: LocalModel) -> int:
         """Return the slots of the servers of `model` that run now, from the last probe; none before it, nor on a pc

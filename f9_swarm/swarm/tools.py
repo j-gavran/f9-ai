@@ -554,7 +554,94 @@ def render(post: dict[str, Any], forum: str | None = None) -> str:
     return text
 
 
-class SwarmTools(Tools):
+class SourceTools:
+    """The tools that read the swarm's shared sources, with or without a board: its knowledge base and arXiv, through
+    `client`, a client of the daemon or of a hub, and ATLAS Search, through `atlas`, when the agent may read it.
+    """
+
+    client: Any
+    atlas: AtlasTools | None
+    config: ToolsConfig
+
+    def _atlas(self, name: str, arguments: str) -> str:
+        """Run tool `name` of ATLAS Search with `arguments`, a JSON object, on its server."""
+        try:
+            kwargs = json.loads(arguments or "{}")
+        except json.JSONDecodeError as e:
+            return f"Error: arguments are not valid JSON ({e}): {arguments[:500]}"
+        if not isinstance(kwargs, dict) or self.atlas is None:
+            return "Error: arguments must be a JSON object."
+        try:
+            return truncate(self.atlas.call(name, kwargs), self.config.max_output_chars)
+        except McpError as e:
+            return f"Error: {e}"
+
+    def _knowledge_search(self, query: str, k: int = 8, topic: str = "") -> str:
+        if not query.strip():
+            raise ToolError("Give words to look for, or a question.")
+        lines = []
+        for found in self.client.get("/api/knowledge/search", q=query, k=int(k), topic=topic):
+            year = f" {found['year']}" if found.get("year") else ""
+            tags = "".join(f" #{tag}" for tag in (found.get("topics") or [])[:TAGS])
+            where = f" ({found['section']})" if found.get("section") else ""
+            lines.append(f"{found['id']}{year} [{found['kind']}] {found['title']}{tags}{where}: {found['passage']}")
+        of = f" of topic {topic}" if topic.strip() else ""
+        return "\n".join(lines) or f"Nothing in the knowledge base{of} matches."
+
+    def _knowledge_read(self, document: str, file: str = "", offset: int = 0, find: str = "") -> str:
+        if find.strip():
+            passages = self.client.get(f"/api/knowledge/documents/{document}/find", q=find)
+            if not passages:
+                return f"Nothing in {document} matches {find}."
+            lines = [f"The passages of {document} that match, the best first:"]
+            for number, found in enumerate(passages, 1):
+                at = f", at offset {found['offset']} of text.md" if found.get("offset") is not None else ""
+                lines.append(f"\n[{number}] {found['section'] or 'start'}{at}:\n{found['text']}")
+            lines.append("\nRead on from a passage with knowledge_read, file text.md and its offset.")
+            return "\n".join(lines)
+        if file:
+            return str(self.client.get(f"/api/knowledge/documents/{document}/file", file=file, offset=int(offset)))
+        found = self.client.get(f"/api/knowledge/documents/{document}")
+        lines = [f"{found['id']} [{found.get('kind', '')}] {found.get('title', '')}"]
+        for key in ("authors", "year", "journal", "url", "source", "topics"):
+            value = found.get(key)
+            if value:
+                lines.append(f"{key}: {', '.join(value) if isinstance(value, list) else value}")
+        lines.append(f"added by: {added_by(found)}")
+        lines.append(f"folder: {found['folder']}")
+        if found.get("abstract"):
+            lines.append(f"\nAbstract: {found['abstract']}")
+        lines.append(f"\n{found['summary']}" if found.get("summary") else "\nNo summary yet.")
+        lines.append("\nFiles: " + ", ".join(f"{entry['path']} ({entry['bytes']} bytes)" for entry in found["files"]))
+        images = found.get("images") or []
+        if images:
+            pages = sum(1 for name in images if name.startswith("pages/"))
+            lines.append(
+                f"Images: {len(images) - pages} figure(s) and {pages} page(s), such as {', '.join(images[:4])}: a "
+                "Claude agent looks at them with Read, in the folder."
+            )
+        if found.get("links"):
+            lines.append(
+                "Connects to: "
+                + "; ".join(
+                    f"{link['id']} ({link['kind']}{f', {link["score"]:.2f}' if 'score' in link else ''}) {link['title']}"
+                    for link in found["links"]
+                )
+            )
+        return "\n".join(lines)
+
+    def _arxiv_search(self, query: str, max: int = 10) -> str:  # noqa: A002  the name the model sees
+        lines = []
+        for paper in self.client.get("/api/knowledge/arxiv", q=query, max=int(max)):
+            have = " [in the knowledge base]" if paper.get("in_base") else ""
+            authors = ", ".join(paper["authors"][:4]) + (" et al." if len(paper["authors"]) > 4 else "")
+            lines.append(
+                f"arXiv:{paper['id']} ({paper['year']}) {paper['title']}{have}; {authors}\n  {paper['abstract']}"
+            )
+        return "\n".join(lines) or "arXiv has nothing for that search."
+
+
+class SwarmTools(SourceTools, Tools):
     """The file tools of `mode`, plus the board, messages and the report of task `task`."""
 
     def __init__(
@@ -623,19 +710,6 @@ class SwarmTools(Tools):
         except TypeError as e:
             return f"Error: wrong arguments for {name}: {e}"
 
-    def _atlas(self, name: str, arguments: str) -> str:
-        """Run tool `name` of ATLAS Search with `arguments`, a JSON object, on its server."""
-        try:
-            kwargs = json.loads(arguments or "{}")
-        except json.JSONDecodeError as e:
-            return f"Error: arguments are not valid JSON ({e}): {arguments[:500]}"
-        if not isinstance(kwargs, dict) or self.atlas is None:
-            return "Error: arguments must be a JSON object."
-        try:
-            return truncate(self.atlas.call(name, kwargs), self.config.max_output_chars)
-        except McpError as e:
-            return f"Error: {e}"
-
     def _board_search(self, query: str = "", topic: str = "", everywhere: bool = False) -> str:
         if not query.strip() and not topic.strip():
             raise ToolError("Give words to look for, a topic, or both.")
@@ -651,70 +725,6 @@ class SwarmTools(Tools):
             name = f"#{post['id']}" if post.get("forum", mine) == mine else f"f/{post['forum']}/{post['id']}"
             lines.append(f"{name} [{post['type']}]{verdict} {post['title']} ({post['author']})")
         return "\n".join(lines) or "Nothing on the board matches."
-
-    def _knowledge_search(self, query: str, k: int = 8, topic: str = "") -> str:
-        if not query.strip():
-            raise ToolError("Give words to look for, or a question.")
-        lines = []
-        for found in self.client.get("/api/knowledge/search", q=query, k=int(k), topic=topic):
-            year = f" {found['year']}" if found.get("year") else ""
-            tags = "".join(f" #{tag}" for tag in (found.get("topics") or [])[:TAGS])
-            where = f" ({found['section']})" if found.get("section") else ""
-            lines.append(f"{found['id']}{year} [{found['kind']}] {found['title']}{tags}{where}: {found['passage']}")
-        of = f" of topic {topic}" if topic.strip() else ""
-        return "\n".join(lines) or f"Nothing in the knowledge base{of} matches."
-
-    def _knowledge_read(self, document: str, file: str = "", offset: int = 0, find: str = "") -> str:
-        if find.strip():
-            passages = self.client.get(f"/api/knowledge/documents/{document}/find", q=find)
-            if not passages:
-                return f"Nothing in {document} matches {find}."
-            lines = [f"The passages of {document} that match, the best first:"]
-            for number, found in enumerate(passages, 1):
-                at = f", at offset {found['offset']} of text.md" if found.get("offset") is not None else ""
-                lines.append(f"\n[{number}] {found['section'] or 'start'}{at}:\n{found['text']}")
-            lines.append("\nRead on from a passage with knowledge_read, file text.md and its offset.")
-            return "\n".join(lines)
-        if file:
-            return str(self.client.get(f"/api/knowledge/documents/{document}/file", file=file, offset=int(offset)))
-        found = self.client.get(f"/api/knowledge/documents/{document}")
-        lines = [f"{found['id']} [{found.get('kind', '')}] {found.get('title', '')}"]
-        for key in ("authors", "year", "journal", "url", "source", "topics"):
-            value = found.get(key)
-            if value:
-                lines.append(f"{key}: {', '.join(value) if isinstance(value, list) else value}")
-        lines.append(f"added by: {added_by(found)}")
-        lines.append(f"folder: {found['folder']}")
-        if found.get("abstract"):
-            lines.append(f"\nAbstract: {found['abstract']}")
-        lines.append(f"\n{found['summary']}" if found.get("summary") else "\nNo summary yet.")
-        lines.append("\nFiles: " + ", ".join(f"{entry['path']} ({entry['bytes']} bytes)" for entry in found["files"]))
-        images = found.get("images") or []
-        if images:
-            pages = sum(1 for name in images if name.startswith("pages/"))
-            lines.append(
-                f"Images: {len(images) - pages} figure(s) and {pages} page(s), such as {', '.join(images[:4])}: a "
-                "Claude agent looks at them with Read, in the folder."
-            )
-        if found.get("links"):
-            lines.append(
-                "Connects to: "
-                + "; ".join(
-                    f"{link['id']} ({link['kind']}{f', {link["score"]:.2f}' if 'score' in link else ''}) {link['title']}"
-                    for link in found["links"]
-                )
-            )
-        return "\n".join(lines)
-
-    def _arxiv_search(self, query: str, max: int = 10) -> str:  # noqa: A002  the name the model sees
-        lines = []
-        for paper in self.client.get("/api/knowledge/arxiv", q=query, max=int(max)):
-            have = " [in the knowledge base]" if paper.get("in_base") else ""
-            authors = ", ".join(paper["authors"][:4]) + (" et al." if len(paper["authors"]) > 4 else "")
-            lines.append(
-                f"arXiv:{paper['id']} ({paper['year']}) {paper['title']}{have}; {authors}\n  {paper['abstract']}"
-            )
-        return "\n".join(lines) or "arXiv has nothing for that search."
 
     def _knowledge_add(self, source: str) -> str:
         found = self.client.post("/api/knowledge/documents", {"source": source})
