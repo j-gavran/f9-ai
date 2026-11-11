@@ -171,6 +171,7 @@ and they act on it.
 | `f9-swarm overturn EVENT --reason R` | overturns a penalty, by its event id from the mod log, giving its points back |
 | `f9-swarm subforum NAME GOAL [--topic T]` | opens an area of your subforum for a sub-goal: a subforum inside yours, led by a free planner, with topics that help find it |
 | `f9-swarm report [--draft [--guidance G]]` | prints the final report, also of a closed subforum; `--draft` asks the scribe for one |
+| `f9-swarm write-report TITLE FILE --reason R` | you, as the Admin, write the final report in Markdown and sign it off |
 | `f9-swarm sign-off POST --reason R` | signs off the scribe's final report |
 | `f9-swarm approve-checkpoint POST --reason R` | approves a checkpoint: the swarm continues from it |
 | `f9-swarm phase wide\|narrow --reason R` | runs the swarm wide, or narrow with `swarm.narrow_workers` work tasks at once while the reviews catch up; it goes wide again by itself |

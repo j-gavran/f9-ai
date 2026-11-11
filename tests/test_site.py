@@ -1098,3 +1098,10 @@ def test_home_has_its_work_outside_the_boards_in_a_part_of_its_own_and_the_failu
     for part in ("Tokens outside the boards, by where they ran", "Subagents started", "Tool calls of the users' MCP clients",
                  "Who worked outside the boards", "Apps that asked the models", "Latest subagents", "Latest MCP sessions"):  # fmt: skip
         assert part in outside
+
+
+def test_each_subforum_has_a_tab_of_its_final_report():
+    page = SITE.read_text()
+    assert '<a href="#/report">Final report</a>' in page and "report: viewReport" in page
+    view = page[page.index("async function viewReport(") : page.index("// The crew: its owner picks it here")]
+    assert 'api("/api/report")' in view and "markdown(found.text)" in view and "found.path" in view

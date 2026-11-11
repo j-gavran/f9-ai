@@ -892,10 +892,12 @@ class Board:
         review: str = "",
         long: bool = False,
         topics: list[str] | None = None,
+        whole: bool = False,
     ) -> int:
         """Add a post and return its id in this subforum, which numbers its posts from 1, with up to MAX_TOPICS
         `topics` that help find it. A reply joins the thread of the post it answers. It cites `refs`: #12 of this
-        subforum, or f/<subforum>/12 of another.
+        subforum, or f/<subforum>/12 of another. A post `long` may be LONG times as long as another; one `whole`, such
+        as the Admin's final report, as long as it is.
         """
         title = " ".join(title.split())
         if not title:
@@ -903,7 +905,7 @@ class Board:
         if len(title) > self.title_chars:
             raise BoardError(f"The title has {len(title)} characters, the limit is {self.title_chars}.")
         limit = (self.admin_body_chars if author == "admin" else self.body_chars) * (LONG if long else 1)
-        if len(body) > limit:
+        if not whole and len(body) > limit:
             raise BoardError(f"The body has {len(body)} characters, the limit is {limit}: say less, or cite posts.")
         tagged = json.dumps(topics_of(topics))
         with self._write() as db:

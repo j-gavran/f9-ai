@@ -36,7 +36,7 @@ have other names:
 - read_post: `f9-swarm read`; close_item: `f9-swarm close`; cancel_task: `f9-swarm cancel`
 - crew: `f9-swarm agents`; message: `f9-swarm say`; post with pin: `f9-swarm post guidance TITLE --pin`
 - set_phase: `f9-swarm phase`; finding_checks: `f9-swarm finding-checks`
-- draft_report: `f9-swarm report --draft`; sign_off: `f9-swarm sign-off`; stop_swarm: `f9-swarm stop`
+- write_report: `f9-swarm write-report TITLE FILE`, the report in a Markdown file; stop_swarm: `f9-swarm stop`
 - approve_checkpoint: `f9-swarm approve-checkpoint`
 - files: list the folders yourself, in the copy of the repository that `f9-swarm status` names
 - notes, design: you keep them yourself; your reply goes to your user in this session
@@ -245,6 +245,12 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     )
     report.add_argument("--draft", action="store_true", help="ask the scribe to draft it from the accepted conclusions")
     report.add_argument("--guidance", default="", help="what the draft should do better")
+    write = commands.add_parser(
+        "write-report", parents=[which], help="write the final report yourself, in Markdown, and sign it off"
+    )
+    write.add_argument("title")
+    write.add_argument("file", type=Path, help="the report, in Markdown")
+    write.add_argument("--reason", required=True, help="why, for the moderation log")
     sign = commands.add_parser("sign-off", parents=[which], help="sign off the final report")
     sign.add_argument("post", type=int)
     sign.add_argument("--reason", required=True, help="why, for the moderation log")
@@ -728,6 +734,10 @@ def act(args: argparse.Namespace, config: Config, directory: Path) -> int:
     elif command == "subforum":
         task = client.post("/api/subforums", {"name": args.name, "goal": args.goal, "topics": args.topic})["task"]
         _print(f"Opened f/{args.name}; its lead plans it in task {task_ref(task)}.")
+    elif command == "write-report":
+        data = {"title": args.title, "text": args.file.read_text(), "reason": args.reason}
+        answer = client.post("/api/report/write", data)
+        _print(f"Signed off the final report #{answer['post']}. It is in {answer['path']}.")
     elif command == "sign-off":
         client.post("/api/report/sign", {"post": args.post, "reason": args.reason})
         _print(f"Signed off #{args.post}.")
