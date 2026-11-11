@@ -9,7 +9,6 @@ import os
 import shutil
 import subprocess
 import sys
-import textwrap
 import time
 from pathlib import Path
 from typing import Any, NoReturn
@@ -56,6 +55,8 @@ ANY_KEY = "f9"  # the key VS Code asks for: any word, as the endpoint knows you 
 VSCODE_FILE = "chatLanguageModels.json"
 VSCODE_HERE = Path.home() / ".config" / "Code" / "User"  # VS Code's settings, when it runs on this machine
 VSCODE_SERVER = Path.home() / ".vscode-server"  # VS Code's side here, when it runs elsewhere over Remote-SSH
+# The MCP servers of VS Code's chat connected to this machine, and of Copilot's other tools here: in Copilot's format.
+COPILOT_MCP = Path.home() / ".copilot" / "mcp-config.json"
 LAPTOP = {
     "a Mac": "~/Library/Application Support/Code/User/",
     "Windows": "%APPDATA%\\Code\\User\\",
@@ -101,6 +102,14 @@ def add_commands(subcommands: Any, common: argparse.ArgumentParser) -> None:
     )
     endpoint.add_argument(
         "--json", action="store_true", help="print the swarm's models for VS Code's chatLanguageModels.json, to paste"
+    )
+    endpoint.add_argument(
+        "--tools",
+        nargs="?",
+        const=str(COPILOT_MCP),
+        metavar="PATH",
+        help="give VS Code's chat connected to this machine the swarm's tools: their server in Copilot's "
+        f"mcp-config.json at PATH (default: {COPILOT_MCP})",
     )
 
 
@@ -269,13 +278,38 @@ def vscode_provider(config: Config, found: dict[str, Any]) -> dict[str, Any]:
             "models": models}  # fmt: skip
 
 
-def mcp_servers() -> dict[str, Any]:
-    """Return the swarm's tools as VS Code's mcp.json has a server: `f9-swarm mcp`, by the command that runs it here,
-    which reaches the same files on every pc of the group.
+def mcp_server() -> dict[str, Any]:
+    """Return the swarm's tools as Copilot's mcp-config.json has a server: `f9-swarm mcp`, by the command that runs
+    it here, which reaches the same files on every pc of the group.
     """
     found = shutil.which("f9-swarm")
     command, args = (found, ["mcp"]) if found else (sys.executable, ["-m", "f9_swarm.cli.main", "mcp"])
-    return {"servers": {"f9-swarm": {"type": "stdio", "command": command, "args": args}}}
+    return {"type": "local", "command": command, "args": args, "env": {}, "tools": ["*"]}
+
+
+def write_tools(path: Path) -> Path:
+    """Put the swarm's tool server in Copilot's mcp-config.json at `path`, which VS Code's chat connected to this
+    machine reads, in place of an earlier one, the other servers kept; return the file.
+    """
+    data: Any = {}
+    if path.is_file() and path.read_text().strip():
+        try:
+            data = json.loads(path.read_text())
+        except ValueError:
+            data = None
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} is not a JSON object, as Copilot reads it: add the server by hand.")
+    stale = data.get("servers")  # VS Code's own format, which Copilot does not read, such as a pasted one
+    if isinstance(stale, dict):
+        stale.pop("f9-swarm", None)
+        if not stale:
+            data.pop("servers")
+    data["mcpServers"] = {**(data.get("mcpServers") or {}), "f9-swarm": mcp_server()}
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w") as file:
+        file.write(json.dumps(data, indent=2) + "\n")
+    return path
 
 
 def write_vscode(target: Path, provider: dict[str, Any]) -> Path:
@@ -324,6 +358,13 @@ def endpoint(args: argparse.Namespace, config: Config) -> int:
     if args.json:
         sys.stdout.write(json.dumps(provider, indent=2) + "\n")
         return 0
+    if args.tools:
+        path = write_tools(Path(args.tools).expanduser())
+        sys.stdout.write(
+            f"The swarm's tools are in {path}, which VS Code's chat connected to this machine reads: reload VS Code's "
+            "window, and MCP: List Servers shows f9-swarm; they show among the chat's tools in its Agent mode.\n"
+        )
+        return 0
     if args.vscode:
         path = write_vscode(Path(args.vscode).expanduser(), provider)
         sys.stdout.write(
@@ -335,8 +376,6 @@ def endpoint(args: argparse.Namespace, config: Config) -> int:
     names = [model.name for model in chat_models(config)]
     first = default_model(config)
     key = str(found["key"])
-    server = json.dumps(mcp_servers()["servers"]["f9-swarm"])  # on one line: the block is short to paste
-    tools = textwrap.indent(f'{{\n  "servers": {{\n    "f9-swarm": {server}\n  }}\n}}', "       ")
     sys.stdout.write(
         f"Your endpoint: {url}, on this machine, for you alone: the swarm's models\n"
         f"  {', '.join(names)}.\n\n"
@@ -348,11 +387,11 @@ def endpoint(args: argparse.Namespace, config: Config) -> int:
         "     what this prints:\n"
         "         f9-swarm endpoint --json\n"
         "     They then show in the chat's model picker, such as qwen3.8-27b (F9, local).\n\n"
-        "  2. The swarm's tools: its knowledge base, arXiv, ATLAS Search and agents.\n"
-        "     Run MCP: Open Remote User Configuration, so that they run on this machine, and put this in the\n"
-        "     mcp.json it opens, or add f9-swarm to its servers:\n"
-        f"{tools}\n"
-        "     They then show among the chat's tools in its Agent mode; MCP: List Servers shows the server.\n\n"
+        "  2. The swarm's tools: its knowledge base, arXiv, ATLAS Search and agents. Run here:\n"
+        "         f9-swarm endpoint --tools\n"
+        f"     It adds their server to {COPILOT_MCP}, which VS Code's chat connected to this machine\n"
+        "     reads, as MCP: Open Remote User Configuration shows. Reload VS Code's window: MCP: List Servers then\n"
+        "     shows f9-swarm, and its tools show among the chat's tools in its Agent mode.\n\n"
         f"  If the chat does not reach the endpoint, forward port {found['port']} in VS Code's Ports view. VS Code on\n"
         "  this machine itself: f9-swarm endpoint --vscode writes the models into its settings.\n\n"
         "Claude Code on a model of the swarm, with its tools: f9-swarm chat.\n"

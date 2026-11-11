@@ -768,10 +768,20 @@ def test_the_endpoint_command_gives_the_swarms_models_to_vs_codes_own_chat(confi
     out = capsys.readouterr().out
     assert "Your endpoint: http://127.0.0.1:18095" in out and "Custom Endpoint" in out and "Remote-SSH" in out
     assert "an API key: any word, such as f9, as the endpoint knows you by your user here" in out
-    assert "MCP: Open Remote User Configuration" in out and '"f9-swarm": {' in out  # and the swarm's tools
-    block = out[out.index("{", out.index("mcp.json it opens")) : out.index("They then show among the chat's tools")]
-    server = json.loads(block)["servers"]["f9-swarm"]
-    assert server["type"] == "stdio" and server["args"][-1] == "mcp"  # f9-swarm mcp, as it runs here
+    assert "f9-swarm endpoint --tools" in out and "MCP: Open Remote User Configuration" in out  # and the swarm's tools
+    tools = tmp_path / "copilot" / "mcp-config.json"  # Copilot's, which VS Code's chat connected here reads
+    tools.parent.mkdir()
+    pasted = {"type": "stdio", "command": "f9-swarm", "args": ["mcp"]}  # VS Code's format, which Copilot ignores
+    tools.write_text(json.dumps({"servers": {"f9-swarm": pasted}, "mcpServers": {"github": {"type": "http"}}}))
+    assert (
+        cli.main([*args, "--tools", str(tools)]) == 0 and "MCP: List Servers shows f9-swarm" in capsys.readouterr().out
+    )
+    written = json.loads(tools.read_text())
+    assert "servers" not in written and written["mcpServers"]["github"] == {"type": "http"}  # the others kept
+    server = written["mcpServers"]["f9-swarm"]
+    assert (server["type"], server["args"][-1], server["tools"]) == ("local", "mcp", ["*"])  # f9-swarm mcp, all tools
+    tools.write_text("[]")
+    assert cli.main([*args, "--tools", str(tools)]) == 1 and "add the server by hand" in capsys.readouterr().err
     assert "the-key" not in out  # unless asked
     assert (
         cli.main([*args, "--show-key"]) == 0
