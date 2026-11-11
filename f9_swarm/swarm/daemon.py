@@ -3,8 +3,8 @@
 It holds the one board, with a subforum for each goal a user brings, and runs a hub for each open subforum: its
 scheduling, its Admin's inbox, the reputation of its agents and its decisions. The users' runners run the work:
 the pool hands them the processes, as fairly as it can between the users. It serves the website, whose front
-page draws what the swarm does and did, with the posts of every subforum beside, and the API of the agents, the runners
-and the users.
+page draws what the swarm does and did, on the board and without one, and the API of the agents, the runners and the
+users.
 
 It listens on 127.0.0.1 of its machine; users and runners reach it through ssh tunnels of their own. A user signs
 in once, through its login socket, which knows them by their user on the machine:
@@ -17,9 +17,11 @@ import datetime as dt
 import gzip
 import json
 import logging
+import math
 import os
 import pwd
 import queue
+import re
 import shutil
 import signal
 import socket
@@ -44,15 +46,25 @@ from f9_swarm.compute.hosts import LocalModel, host_report
 from f9_swarm.config import Config, config_path, load_config
 from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm import forums as folders
-from f9_swarm.swarm.board import VECTOR_KINDS, Board, BoardError, topics_of
+from f9_swarm.swarm.board import (
+    CLIENT_CHARS,
+    TOOL_VIAS,
+    VECTOR_KINDS,
+    Board,
+    BoardError,
+    client_name,
+    tool_counts,
+    topics_of,
+)
 from f9_swarm.swarm.client import HubError
 from f9_swarm.swarm.crew import capacity_of
+from f9_swarm.swarm.executor import task_key
 from f9_swarm.swarm.hub import LOGO, Hub, NotFound, check_crew, crew_options, route
 from f9_swarm.swarm.knowledge import FIND, Knowledge, KnowledgeError
 from f9_swarm.swarm.lifecycle import ADMIN_MODES, check_time, files_of, time_left
 from f9_swarm.swarm.link import AS_HEADER, FORUM_HEADER, prepare_shared
 from f9_swarm.swarm.master import Master
-from f9_swarm.swarm.pool import MAX_PLEDGE, MIN_CLAUDE, Pool, PoolExecutor
+from f9_swarm.swarm.pool import MAX_PLEDGE, MIN_CLAUDE, YOURS, Pool, PoolExecutor
 from f9_swarm.swarm.powers import Actor, Forbidden
 from f9_swarm.swarm.relays import FIRST_SECONDS, IDLE_SECONDS, Relays
 from f9_swarm.swarm.roles import RESERVED
@@ -60,11 +72,22 @@ from f9_swarm.swarm.subagents import Subagents
 from f9_swarm.web import WEB, page
 
 OPEN = ("starting", "running", "paused")  # a subforum in one of these states has its hub running
-FRONT_THREADS = 100  # threads on the front page, the latest active of every subforum, which it sorts
+FRONT_THREADS = 100  # threads of a topic in every subforum, the latest active, which its page sorts
 FRONT_SECONDS = 2.0  # the front page is made again at most this often
-ACTIVITY_DAYS = 30  # the days of the swarm's history that the front page draws
-ACTIVITY_SECONDS = 60.0  # that history is made again at most this often
+DAY = 86400  # the step of the history by local day
+STEPS = (60, 300, 900, 3600, 3 * 3600, 6 * 3600, DAY)  # the steps of history the front page may ask for, in seconds
+MAX_BUCKETS = 400  # steps of one range of history at most
+MAX_DAYS = 400  # days that one range of history spans at most
+HISTORY_SECONDS = 60.0  # a range of history is made again at most this often
+HISTORY_KEPT = 24  # ranges of history kept made, those asked for last
+SAMPLE_SECONDS = 60.0  # how busy the pcs and the models are is sampled this often, for its history
+PROBE_FRESH = 300.0  # a probe of the pcs by the runners is sampled while at most this old
+SESSION_SECONDS = 300.0  # an MCP session that told nothing for this long is over
+SESSION_ID = re.compile(r"[0-9a-f]{16}")  # the id an MCP session gives itself
 RESULTS = 8  # the latest accepted conclusions on the front page
+FORUM_ROWS = 12  # the subforums that used the most in a range of history, on the front page
+TOOL_ROWS = 25  # the tools called the most in a range of history
+FAILURE_ROWS = 15  # the latest failures in a range of history
 TIERS = ("local", "cern", "claude")  # where a model runs: the GPU pcs, the CERN AI Gateway, Claude
 BODY_LIMIT = 4_000_000  # bytes of a request
 KATEX = WEB / "katex"  # KaTeX, which typesets the knowledge base's math on the website
@@ -114,7 +137,7 @@ class Swarm:
         (self.directory / "board.db").chmod(0o600)
         self.pool = Pool(config.models, self.board, self.settings.poll_seconds)
         self.hosts = [host for host in config.make_hosts() if host.name not in config.swarm.skip_hosts]
-        self.subagents = Subagents(self.pool, config, self.capacity)  # of the users without a board
+        self.subagents = Subagents(self.pool, config, self.capacity, self.board)  # of the users without a board
         self.relays = Relays(self.pool, self.board, config)  # their sessions' requests to the pledges of others
         self.hubs: dict[str, Hub] = {}  # the open subforums
         self.master = Master(self)  # what the swarm's masters see and do
@@ -123,7 +146,8 @@ class Swarm:
         self._stopping = threading.Event()
         self._read_wait = ""  # why Docling waits, said in the log once
         self._front: tuple[float, int, dict[str, Any]] | None = None
-        self._activity: tuple[float, dict[str, Any]] | None = None
+        self._histories: dict[tuple[float, float, int], tuple[float, dict[str, Any]]] = {}  # ranges, when made
+        self._sampled = 0.0  # when the pcs and the models were last sampled
         self._turn = 0  # the subforum whose hub goes first in the next round, in turn
         self._backed_up = 0.0
         # The knowledge base: its folder for everyone to read, its index on the daemon's disk, beside the board.
@@ -382,86 +406,276 @@ class Swarm:
         return recorded if recorded in TIERS else "other"
 
     def activity(self) -> dict[str, Any]:
-        """Return what the swarm does now and did in its last ACTIVITY_DAYS days, for the pictures of the front page:
-        the processes that run; each day's tokens by where they ran, its dollars, GPU-hours, tasks done and
-        conclusions accepted; the last day's tokens by hour; the subforums; and the latest accepted conclusions.
+        """Return what the swarm does now, for the front page: every process that runs; the open subforums, each with
+        its crew, every agent at work or not, and whether its Admin is awake; the subagents and the sessions of the
+        users without a board; how busy each model is; the runners; today's tokens and dollars, and those of each of
+        the last 24 hours; and the latest accepted conclusions.
         """
         now = time.time()
-        cached = self._activity
-        if cached is None or now - cached[0] > ACTIVITY_SECONDS:
-            self._activity = cached = (now, self._history(now))
         running = []
         for job in self.pool.running():
             process = job["process"]
             what = "session" if process.startswith("lease-") else "admin" if process == "wake" else "task"
-            if job["forum"].startswith("~") and what == "task":
+            if job["forum"].startswith(YOURS) and what == "task":
                 what = "agent"  # a user's agent without a board
             tier = self.tier(job["model"]) if job["model"] else "other"
-            running.append({"forum": job["forum"], "model": job["model"], "tier": tier, "user": job["user"],
-                            "since": job["since"], "what": what})  # fmt: skip
-        return {**cached[1], "running": running, "now": now}
-
-    def _history(self, now: float) -> dict[str, Any]:
-        """Return the swarm's history for `activity`, by local day and by hour."""
-        today = (
-            dt.datetime.fromtimestamp(now, tz=dt.UTC).astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
-        )
-        dates = [(today - dt.timedelta(days=back)).date() for back in range(ACTIVITY_DAYS - 1, -1, -1)]
-        since = dt.datetime.combine(dates[0], dt.time(), tzinfo=today.tzinfo).timestamp()
-        hourly = (now // 3600 - 23) * 3600
-        raw = self.board.activity(since, hourly)
-        days: dict[str, dict[str, Any]] = {
-            day.isoformat(): {
-                "day": day.isoformat(), "tokens": dict.fromkeys((*TIERS, "other"), 0), "usd": 0.0, "calls": 0,
-                "gpu_hours": 0.0, "kwh": 0.0, "tasks": 0, "accepted": 0,
-            }
-            for day in dates
+            running.append({"forum": job["forum"], "process": process, "model": job["model"], "tier": tier,
+                            "user": job["user"], "since": job["since"], "what": what})  # fmt: skip
+        keys = {(job["forum"], job["process"]) for job in running}
+        with self._lock:
+            hubs = dict(self.hubs)
+        forums = []
+        for forum in self.listed_forums():
+            if forum["status"] not in OPEN:
+                continue
+            hub = hubs.get(forum["forum"])
+            crew = []
+            for actor in hub.crew.agents() if hub is not None else []:
+                task = actor["task"]
+                crew.append({
+                    "name": actor["name"], "role": actor["role"], "model": actor["model"],
+                    "tier": self.tier(actor["model"]), "task": task,
+                    "working": task is not None and (forum["forum"], task_key(int(task))) in keys,
+                })  # fmt: skip
+            awake = (forum["forum"], "wake") in keys
+            forums.append({**forum, "crew": crew, "admin_awake": awake})
+        agents = []
+        for agent in self.subagents.active():
+            agents.append({
+                "user": agent.user, "model": agent.model, "tier": self.tier(agent.model), "status": agent.status,
+                "mode": agent.mode, "client": agent.client, "since": agent.started or agent.created,
+            })  # fmt: skip
+        today = dt.datetime.fromtimestamp(now, tz=dt.UTC).astimezone()
+        midnight = today.replace(hour=0, minute=0, second=0, microsecond=0)
+        day = self.history(midnight.timestamp(), (midnight + dt.timedelta(days=1)).timestamp(), DAY)
+        hour = now // 3600 * 3600
+        hours = self.history(hour - 23 * 3600, hour + 3600, 3600)
+        owners = {forum["forum"]: forum["owner"] for forum in self.listed_forums()}
+        results = [{**post, "owner": owners.get(post["forum"], "")} for post in self.board.accepted(RESULTS)]
+        return {
+            "now": now, "running": running, "forums": forums, "subagents": agents,
+            "sessions": self.board.open_sessions(now - SESSION_SECONDS), "models": self.loads(),
+            "runners": self.pool.listing(), "today": day["buckets"][0], "hours": hours["buckets"],
+            "results": results,
         }  # fmt: skip
-        for row in raw["calls"]:
-            if row["day"] in days:
-                entry = days[row["day"]]
-                entry["tokens"][self.tier(row["model"], row["tier"])] += int(row["tokens"] or 0)
-                entry["usd"] += float(row["usd"] or 0)
-                entry["calls"] += int(row["calls"] or 0)
+
+    def listed_forums(self) -> list[dict[str, Any]]:
+        """Return every subforum as `forums_of` does, made again at most every FRONT_SECONDS or when the board
+        changed.
+        """
+        return list(self.front_data()["forums"])
+
+    def loads(self) -> list[dict[str, Any]]:
+        """Return how busy each chat model is now: the processes on it, its slots or the agents its pledges give at once
+        on the runners there are, and the shares that wait for it; the models that have none of these left out.
+        """
+        loads = self.pool.loads()
+        report = host_report(self.hosts, self.pool.states(self.hosts))
+        supply = self.pool.supply()
+        found = []
+        for name, model in self.config.models.items():
+            if isinstance(model, LocalModel):
+                if model.kind != "chat":
+                    continue
+                capacity = capacity_of(model, report, self.pool.allocations.out, self.config.swarm.skip_hosts)
+            else:
+                capacity = int((supply.get(name) or {}).get("online") or 0)
+            load = loads.get(name, {"running": 0, "waiting": 0})
+            if capacity or load["running"] or load["waiting"]:
+                found.append({"model": name, "tier": self.tier(name), "capacity": capacity, **load})
+        return found
+
+    def sample(self) -> None:
+        """Record, every SAMPLE_SECONDS, how busy the GPU pcs and the models are, for their history on the front page:
+        each pc's GPU work, memory and power by the runners' latest probe, while it is fresh; each model's slots.
+        """
+        now = time.time()
+        if now - self._sampled < SAMPLE_SECONDS:
+            return
+        self._sampled = now
+        pcs = []
+        if now - self.pool.probe[0] < PROBE_FRESH:
+            for host in self.compute():
+                gpus = host.get("gpus") or []
+                if host.get("error") or not gpus:
+                    continue
+                busy = [gpu["utilization"] for gpu in gpus if gpu.get("utilization") is not None]
+                power = [gpu["power_w"] for gpu in gpus if gpu.get("power_w") is not None]
+                pcs.append({
+                    "host": host["name"], "utilization": sum(busy) / len(busy) if busy else None,
+                    "used_mib": sum(gpu.get("used_mib") or 0 for gpu in gpus),
+                    "total_mib": sum(gpu.get("total_mib") or 0 for gpu in gpus),
+                    "swarm_mib": sum(p.get("used_mib") or 0 for p in host.get("processes") or [] if p.get("swarm")),
+                    "power_w": sum(power) if power else None,
+                })  # fmt: skip
+        self.board.record_samples(pcs, self.loads())
+
+    def history(self, start: float, end: float, step: int) -> dict[str, Any]:
+        """Return the swarm's history from `start` to `end` in buckets of `step` seconds, one of STEPS, local days for
+        DAY, for the pictures of the front page: made again at most every HISTORY_SECONDS.
+        """
+        if step not in STEPS:
+            raise BoardError(f"A step is one of {', '.join(str(step) for step in STEPS)} seconds.")
+        if not 0 < end - start <= MAX_DAYS * DAY:
+            raise BoardError(f"A range of history ends after it starts, at most {MAX_DAYS} days later.")
+        if (end - start) / step > MAX_BUCKETS:
+            raise BoardError(f"A range of history has at most {MAX_BUCKETS} steps: take longer ones.")
+        key = (start, end, step)
+        now = time.time()
+        with self._lock:
+            cached = self._histories.get(key)
+        if cached is not None and now - cached[0] < HISTORY_SECONDS:
+            return cached[1]
+        found = self._history(start, end, step)
+        with self._lock:
+            self._histories[key] = (now, found)
+            for old in sorted(self._histories, key=lambda each: self._histories[each][0])[:-HISTORY_KEPT]:
+                del self._histories[old]
+        return found
+
+    def _history(self, start: float, end: float, step: int) -> dict[str, Any]:
+        """Return the swarm's history for `history`."""
+        if step == DAY:  # local days, which are 23 or 25 hours long when the clocks change
+            first = dt.datetime.fromtimestamp(start, tz=dt.UTC).astimezone().date()
+            last = dt.datetime.fromtimestamp(end - 1, tz=dt.UTC).astimezone().date()
+            dates = [first + dt.timedelta(days=back) for back in range((last - first).days + 1)]
+            edges = [
+                dt.datetime.combine(date, dt.time()).astimezone().timestamp()
+                for date in [*dates, last + dt.timedelta(days=1)]
+            ]
+            keys: list[Any] = [date.isoformat() for date in dates]
+            start, end = edges[0], edges[-1]
+            raw = self.board.history(start, end, None)
+        else:
+            count = math.ceil((end - start) / step)
+            edges = [start + index * step for index in range(count + 1)]
+            keys = list(range(count))
+            raw = self.board.history(start, end, step)
+        index = {key: position for position, key in enumerate(keys)}
+        buckets = [
+            {
+                "start": edges[position], "end": edges[position + 1], "tokens": dict.fromkeys((*TIERS, "other"), 0),
+                "own": 0, "usd": 0.0, "requests": 0, "gpu_hours": 0.0, "kwh": 0.0, "done": 0, "failed": 0,
+                "accepted": 0, "subagents": 0, "tools": dict.fromkeys(TOOL_VIAS, 0),
+                "slots": {"running": 0.0, "capacity": 0.0, "waiting": 0.0},
+            }
+            for position in range(len(keys))
+        ]  # fmt: skip
+
+        def at(row: dict[str, Any]) -> dict[str, Any] | None:
+            position = index.get(row["b"])
+            return buckets[position] if position is not None else None
+
+        for row in raw["usage"]:
+            if (bucket := at(row)) is not None:
+                tokens = int(row["tokens"] or 0)
+                bucket["tokens"][self.tier(row["model"], row["tier"])] += tokens
+                bucket["own"] += tokens if row["own"] else 0
+                bucket["usd"] += float(row["usd"] or 0)
+                bucket["requests"] += int(row["requests"] or 0)
         for row in raw["gpu"]:
-            if row["day"] in days:
-                days[row["day"]]["gpu_hours"] += float(row["gpu_hours"] or 0)
-                days[row["day"]]["kwh"] += float(row["kwh"] or 0)
-        for row in raw["done"]:
-            if row["day"] in days:
-                days[row["day"]]["tasks"] += int(row["tasks"] or 0)
-        accepted: dict[str, list[float]] = {}
-        for post in raw["accepted"]:
-            day = dt.datetime.fromtimestamp(post["created"], tz=today.tzinfo).date().isoformat()
-            if day in days:
-                days[day]["accepted"] += 1
-            accepted.setdefault(post["forum"], []).append(float(post["created"]))
-        hours = [dict.fromkeys((*TIERS, "other"), 0) for _ in range(24)]
-        for row in raw["hours"]:
-            if 0 <= int(row["hour"]) < 24:
-                hours[int(row["hour"])][self.tier(row["model"], row["tier"])] += int(row["tokens"] or 0)
-        forums = [{**forum, "accepted": accepted.get(forum["forum"], [])} for forum in self.forums_of()]
+            if (bucket := at(row)) is not None:
+                bucket["gpu_hours"] += float(row["gpu_hours"] or 0)
+                bucket["kwh"] += float(row["kwh"] or 0)
+        for row in raw["tasks"]:
+            if (bucket := at(row)) is not None:
+                bucket["done" if row["status"] == "done" else "failed"] += int(row["n"] or 0)
+        marks: dict[str, list[float]] = {}
+        for row in raw["accepted"]:
+            if (bucket := at(row)) is not None:
+                bucket["accepted"] += 1
+            marks.setdefault(row["forum"], []).append(float(row["created"]))
+        for row in raw["subagents"]:
+            if (bucket := at(row)) is not None:
+                bucket["subagents"] += int(row["n"] or 0)
+        for row in raw["tools"]:
+            if (bucket := at(row)) is not None and row["via"] in bucket["tools"]:
+                bucket["tools"][row["via"]] += int(row["n"] or 0)
+        loads: dict[str, list[dict[str, float] | None]] = {}
+        for row in raw["load"]:
+            if (bucket := at(row)) is None:
+                continue
+            cells = loads.setdefault(row["model"], [None] * len(buckets))
+            cells[index[row["b"]]] = {
+                key: round(float(row[key] or 0), 2) for key in ("running", "capacity", "waiting", "most")
+            }
+            if self.tier(row["model"]) == "local":
+                for key in ("running", "capacity", "waiting"):
+                    bucket["slots"][key] += float(row[key] or 0)
+        pcs: dict[str, list[dict[str, float] | None]] = {}
+        for row in raw["pcs"]:
+            if at(row) is None:
+                continue
+            cells = pcs.setdefault(row["host"], [None] * len(buckets))
+            cells[index[row["b"]]] = {
+                key: round(float(row[key]), 1) for key in ("utilization", "used_mib", "total_mib", "swarm_mib")
+                if row[key] is not None
+            }  # fmt: skip
+        forums = self.listed_forums()
         owners = {forum["forum"]: forum["owner"] for forum in forums}
-        results = [{**post, "owner": owners.get(post["forum"], "")} for post in raw["accepted"][:RESULTS]]
-        return {"days": list(days.values()), "hours": hours, "hourly": hourly, "since": since, "forums": forums,
-                "results": results}  # fmt: skip
+        users: dict[str, dict[str, Any]] = {}
+        listed = []
+        for row in raw["by_forum"]:
+            forum = str(row["forum"])
+            own = forum.startswith(YOURS)
+            user = forum[len(YOURS) :] if own else owners.get(forum) or "(deleted subforums)"
+            entry = users.setdefault(user, {"user": user, "board": 0, "own": 0, "usd": 0.0, "requests": 0})
+            entry["own" if own else "board"] += int(row["tokens"] or 0)
+            entry["usd"] += float(row["usd"] or 0)
+            entry["requests"] += int(row["requests"] or 0)
+            if not own and forum not in ("", "*"):
+                listed.append({"forum": forum, "owner": owners.get(forum, ""), "tokens": int(row["tokens"] or 0),
+                               "usd": float(row["usd"] or 0)})  # fmt: skip
+        tools: dict[str, dict[str, Any]] = {}
+        for row in raw["by_tool"]:
+            entry = tools.setdefault(row["tool"], {"tool": row["tool"], "calls": 0, **dict.fromkeys(TOOL_VIAS, 0)})
+            if row["via"] in TOOL_VIAS:
+                entry[row["via"]] += int(row["n"] or 0)
+                entry["calls"] += int(row["n"] or 0)
+        models = []
+        for row in raw["by_model"]:
+            models.append({**row, "tier": self.tier(row["model"], row["tier"]),
+                           "tokens": int(row["input"] or 0) + int(row["cached"] or 0) + int(row["output"] or 0)})  # fmt: skip
+        failures = [{"kind": "task", **row} for row in raw["failed_tasks"]]
+        failures += [{"kind": "subagent", **row} for row in raw["failed_agents"]]
+        failures += [{"kind": "error", **row} for row in raw["errors"]]
+        lanes = [
+            {**forum, "accepted": marks.get(forum["forum"], [])}
+            for forum in forums
+            if forum["created"] < end and (forum["closed"] or time.time()) >= start
+        ]
+        return {
+            "start": start, "end": end, "step": step, "buckets": buckets, "lanes": lanes,
+            "load": [{"model": model, "tier": self.tier(model), "cells": cells} for model, cells in sorted(loads.items())],
+            "pcs": [{"host": host, "cells": cells} for host, cells in sorted(pcs.items())],
+            "models": sorted(models, key=lambda row: -row["tokens"]),
+            "users": sorted(users.values(), key=lambda row: -(row["board"] + row["own"])),
+            "forums": sorted(listed, key=lambda row: -row["tokens"])[:FORUM_ROWS],
+            "clients": sorted(raw["by_client"], key=lambda row: -int(row["requests"] or 0)),
+            "tools": sorted(tools.values(), key=lambda row: -row["calls"])[:TOOL_ROWS],
+            "subagents": raw["by_subagent"], "sessions": raw["by_session"],
+            "failures": sorted(failures, key=lambda row: -float(row["time"] or 0))[:FAILURE_ROWS],
+        }  # fmt: skip
 
     def front(self, user: str) -> dict[str, Any]:
-        """Return the front page's data: the posts, with the latest active threads of every subforum, which it sorts
-        Hot, New, Top or Active, its topics, the subforums and the runners.
+        """Return what every page of the website shows, for `user`: the subforums, the topics of every subforum, the
+        runners, the pledges, the spend and the masters' allocations.
         """
+        return {**self.front_data(), "user": user, "master": self.is_master(user)}
+
+    def front_data(self) -> dict[str, Any]:
+        """Return what `front` shows every user: made again at most every FRONT_SECONDS, or when the board changed."""
         version = self.board.everywhere_version
         cached = self._front
         if cached is None or cached[1] != version or time.time() - cached[0] > FRONT_SECONDS:
-            threads = self.board.threads(limit=FRONT_THREADS, everywhere=True)
             front = {
-                "forums": self.forums_of(), "threads": threads, "topics": self.board.topics(30, everywhere=True),
+                "forums": self.forums_of(), "topics": self.board.topics(30, everywhere=True),
                 "runners": self.pool.listing(), "pledges": self.board.pledges(), "supply": self.pool.supply(),
                 "spend": self.board.costs()["total"], "allocations": self.pool.allocations.as_dict(),
                 "version": version, "refresh": self.config.swarm.refresh,
             }  # fmt: skip
             self._front = cached = (time.time(), version, front)
-        return {**cached[2], "user": user, "master": self.is_master(user)}
+        return cached[2]
 
     def topic_threads(self, topic: str) -> list[dict[str, Any]]:
         """Return the latest active threads of topic `topic` in every subforum, FRONT_THREADS of them, for the front
@@ -542,12 +756,56 @@ class Swarm:
         key = self.pool.lease(token, model, self.capacity(found))
         return {"lease": key} if key is not None else {"wait": LEASE_WAIT}
 
+    def used(self, token: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Record what a request of the session of the user of runner `token` used of a local or CERN model, made on
+        their own runner, such as one of VS Code to their endpoint: as their own use without a board.
+        """
+        runner = self.pool.runner(token)
+        if runner is None:
+            raise NotFound("Unknown runner: say hello again.")
+        model = str(data.get("model") or "")
+        if not isinstance(self.config.models.get(model), LocalModel | CernModel):
+            raise BoardError(f"{model} is no model of the endpoints: a local or CERN one.")
+        given = data.get("usage")
+        usage: dict[str, Any] = given if isinstance(given, dict) else {}
+
+        def count(key: str) -> int:
+            value = usage.get(key)
+            return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
+
+        seconds = data.get("seconds")
+        self.board.scope(f"{YOURS}{runner.user}").record_usage(
+            runner.user, model, self.tier(model), input_tokens=count("input_tokens") + count("cache_creation_input_tokens"),
+            cached_tokens=count("cache_read_input_tokens"), output_tokens=count("output_tokens"),
+            seconds=float(seconds) if isinstance(seconds, int | float) and seconds > 0 else 0.0, role="session",
+            runner=runner.user, client=client_name(str(data.get("client") or "")), requests=1,
+        )  # fmt: skip
+        return {"taken": True}
+
+    def mcp(self, user: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Take what the MCP session of a client of `user`, such as VS Code's, tells: that it opened, that it is still
+        open with the tool calls since it last told, or that it ended.
+        """
+        ident = str(data.get("session") or "")
+        if not SESSION_ID.fullmatch(ident):
+            raise BoardError("A session names itself by 16 hexadecimal digits.")
+        client = client_name(str(data.get("client") or ""))[:CLIENT_CHARS]
+        tools = tool_counts(data.get("tools"))
+        self.board.scope(f"{YOURS}{user}").record_tools(user, tools, "mcp", client)
+        ended = data.get("event") == "close"
+        self.board.keep_session(ident, user, "mcp", client, calls=sum(tools.values()), ended=ended)
+        return {"taken": True}
+
     def tick(self) -> None:
         """Do one round: the pool's upkeep, the subagents of the users, then the round of every open subforum, each in
         turn going first.
         """
         self.pool.upkeep()
         self.subagents.step()
+        try:
+            self.sample()
+        except (OSError, sqlite3.Error) as e:
+            logger.warning(f"How busy the pcs and the models are was not sampled: {e}")
         try:
             self.back_up()
         except (OSError, sqlite3.Error) as e:
@@ -949,6 +1207,12 @@ class DaemonHandler(BaseHTTPRequestHandler):
             if parts == ["api", "subagents", "report"] and method == "POST":
                 self._json(200, swarm.subagents.report(token, data))
                 return
+            if parts == ["api", "subagents", "progress"] and method == "POST":
+                self._json(200, swarm.subagents.progress(token, data))
+                return
+            if parts == ["api", "mcp"] and method == "POST":
+                self._json(200, swarm.mcp(swarm.user(token), data))
+                return
             if parts[:2] == ["api", "subagents"]:
                 user = swarm.user(token)
                 if parts == ["api", "subagents"]:
@@ -985,6 +1249,16 @@ class DaemonHandler(BaseHTTPRequestHandler):
             if parts == ["api", "activity"]:
                 swarm.user(token)
                 self._json(200, swarm.activity())
+                return
+            if parts == ["api", "history"]:
+                swarm.user(token)
+                try:
+                    start, end, step = float(query["from"]), float(query["to"]), int(query["step"])
+                except (KeyError, ValueError) as e:
+                    raise BoardError(
+                        "A range of history needs its from and to, in seconds since 1970, and its step."
+                    ) from e
+                self._json(200, swarm.history(start, end, step))
                 return
             if parts == ["api", "new"]:
                 self._json(200, swarm.options(swarm.user(token)))
@@ -1092,6 +1366,8 @@ class DaemonHandler(BaseHTTPRequestHandler):
         if parts == ["release"]:
             pool.release(token, str(data.get("lease", "")))
             return {"released": True}
+        if parts == ["used"]:
+            return swarm.used(token, data)
         if parts == ["bye"]:
             pool.bye(token)
             return {"bye": True}

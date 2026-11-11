@@ -13,7 +13,7 @@ from typing import Any
 
 from f9_swarm.config import Config, Model
 from f9_swarm.log import logger
-from f9_swarm.swarm.board import Board, BoardError, counted, plural, task_number, task_ref
+from f9_swarm.swarm.board import Board, BoardError, counted, plural, task_number, task_ref, tool_counts
 from f9_swarm.swarm.branches import accepted_tree, git, integration_tree
 from f9_swarm.swarm.checks import checks_lines, facts, integration_line
 from f9_swarm.swarm.client import HubClient, HubError
@@ -1241,8 +1241,9 @@ class AdminDesk:
                 "admin", model, "admin", input_tokens=int(result.get("input_tokens") or 0),
                 cached_tokens=int(result.get("cached_tokens") or 0), output_tokens=int(result.get("output_tokens") or 0),
                 usd=float(result.get("usd") or 0.0), seconds=float(result.get("seconds") or 0.0), role="admin",
-                runner="" if own else runner,
+                runner="" if own else runner, requests=int(result.get("turns") or 0),
             )  # fmt: skip
+            self.board.record_tools("admin", tool_counts(result.get("tools")), "board")
         if result.get("status") == "done":
             self.board.set("admin_handled", str(started))
         last = {"run": result.get("run"), "model": model, "status": result.get("status"), "usd": result.get("usd", 0.0)}

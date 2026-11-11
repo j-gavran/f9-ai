@@ -4,7 +4,7 @@ import time
 import pytest
 
 from f9_swarm.swarm import board as board_module
-from f9_swarm.swarm.board import Board, BoardError, counted, mentioned, plural
+from f9_swarm.swarm.board import SAMPLE_DAYS, Board, BoardError, counted, mentioned, plural
 from f9_swarm.swarm.powers import ADMIN_ONLY, POWERS, Actor, Forbidden, PowersConfig
 
 
@@ -284,3 +284,15 @@ def test_a_board_from_before_keeps_the_numbers_of_its_posts_and_tasks_and_number
     again = Board(path, 100, 1500)  # once moved, it stays
     assert [post["id"] for post in again.scope("a").latest_posts()] == [6, 5, 1]
     again.close()
+
+
+def test_the_board_keeps_the_samples_of_the_pcs_and_the_models_for_90_days(tmp_path):
+    board = Board(tmp_path / "board.db")
+    old = time.time() - (SAMPLE_DAYS + 1) * 86400
+    board._db.execute("INSERT INTO pcs (time, host) VALUES (?, 'pc01')", (old,))
+    board._db.execute("INSERT INTO load (time, model, running, capacity, waiting) VALUES (?, 'm', 0, 0, 0)", (old,))
+    board.record_samples(
+        [{"host": "pc02", "utilization": 5.0}], [{"model": "m", "running": 1, "capacity": 2, "waiting": 0}]
+    )
+    assert board._all("SELECT host, utilization FROM pcs") == [{"host": "pc02", "utilization": 5.0}]  # the old one went
+    assert board._all("SELECT model, running FROM load") == [{"model": "m", "running": 1}]

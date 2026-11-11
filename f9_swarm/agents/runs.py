@@ -76,6 +76,16 @@ class Run:
             return False
         return True
 
+    def tool_counts(self) -> dict[str, int]:
+        """Return the tool calls of the run so far, by tool: those before its compactions too."""
+        counts: dict[str, int] = {}
+        for message in [*self.earlier, *self.messages]:
+            for call in message.get("tool_calls") or []:
+                name = str((call.get("function") or {}).get("name") or "")
+                if name:
+                    counts[name] = counts.get(name, 0) + 1
+        return counts
+
     @property
     def task(self) -> str:
         """Return the first user message."""

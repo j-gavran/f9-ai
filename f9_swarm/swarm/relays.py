@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from f9_swarm.config import Config
-from f9_swarm.swarm.board import Board, BoardError
+from f9_swarm.swarm.board import CLIENT_CHARS, Board, BoardError
 from f9_swarm.swarm.pool import YOURS, Pool
 
 FIRST_SECONDS = 120.0  # the pledger's runner takes the request at its next poll, and answers within this
@@ -33,6 +33,7 @@ class Relay:
     model: str
     runner: str  # the token of the pledger's runner
     pledger: str  # its user, whose pledge pays
+    client: str = ""  # what asked, such as VS Code or Claude Code
     batches: "queue.Queue[dict[str, Any]]" = field(default_factory=queue.Queue)
     started: float = field(default_factory=time.time)
 
@@ -61,7 +62,10 @@ class Relays:
             pledger = self.pool.runners.get(process.runner) if held and process is not None else None
         if process is None or pledger is None:  # not a lease of yours that runs
             raise BoardError(f"No lease {lease} of yours runs: ask for a route again.")
-        relay = Relay(secrets.token_hex(8), asker.user, lease, process.model, pledger.token, pledger.user)
+        relay = Relay(
+            secrets.token_hex(8), asker.user, lease, process.model, pledger.token, pledger.user,
+            client=str(data.get("client") or "")[:CLIENT_CHARS],
+        )  # fmt: skip
         with self._lock:
             self.items[relay.id] = relay
         job = {
@@ -95,5 +99,5 @@ class Relays:
             relay.user, relay.model, "cern",
             input_tokens=usage.get("input_tokens", 0) + usage.get("cache_creation_input_tokens", 0),
             cached_tokens=usage.get("cache_read_input_tokens", 0), output_tokens=usage.get("output_tokens", 0),
-            seconds=time.time() - relay.started, role="session", runner=relay.pledger,
+            seconds=time.time() - relay.started, role="session", runner=relay.pledger, client=relay.client, requests=1,
         )  # fmt: skip

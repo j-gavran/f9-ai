@@ -1,5 +1,6 @@
 """One swarm for every user: the daemon holds the board and a hub per subforum, the runners run the work."""
 
+import datetime as dt
 import getpass
 import json
 import shutil
@@ -10,6 +11,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -30,6 +32,7 @@ from f9_swarm.swarm.board import BoardError
 from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.daemon import Swarm
 from f9_swarm.swarm.link import AS_HEADER, FORUM_HEADER, DaemonConfig, DaemonLink, ask
+from f9_swarm.swarm.mcp import Session
 from f9_swarm.swarm.pool import GONE, MAX_PLEDGE, Pool, check_pledge, state_to_json
 from f9_swarm.swarm.powers import Actor
 from f9_swarm.swarm.runner import Runner
@@ -246,48 +249,173 @@ def test_checks_run_on_the_owners_runner(swarm, runner, tmp_path):
     assert (status, code, output) == ("fail", 3, "checked\n")
 
 
-def test_the_front_page_draws_what_the_swarm_does_now_and_did(swarm, runner, tmp_path):
+def test_the_front_page_draws_what_the_swarm_does_now(swarm, runner, tmp_path):
     daemon, config, url = swarm
     forum = join(daemon, config, runner.token, repository(tmp_path / "a"), goal="Find the NaN")
+    hub = daemon.hubs[forum]
+    names = hub.crew.hire("admin", "worker", "claude", count=2)
+    task = hub.add_task(Actor("admin", "admin"), {"title": "Find the NaN", "role": "worker"})
+    wait_for(lambda: FakeProcess.started)
     board = daemon.board.scope(forum)
-    board.record_usage("w1", "m", "local", input_tokens=900, output_tokens=100, role="worker")
-    board.record_usage("w2", "claude", "claude", input_tokens=50, cached_tokens=40, output_tokens=10, usd=0.25)
-    board.record_usage("admin", "gone-model", "admin", output_tokens=7)  # a model no longer in the config
-    board.record_gpu("pc01", 7200.0, True, 80, 200.0)
-    board.update_task(board.add_task("admin", "Fix it"), status="done")
-    board.add_task("admin", "Still open")  # not done: not counted
-    post = daemon.hubs[forum].post(Actor("admin", "admin"), {"type": "conclusion", "title": "It was the fp16 softmax"})
+    board.record_usage("w1", "m", "local", input_tokens=900, output_tokens=100, role="worker", requests=3)
+    post = hub.post(Actor("admin", "admin"), {"type": "conclusion", "title": "It was the fp16 softmax"})
     board.update_post(post, verdict="accepted")
-    daemon.pool.start(forum, ME, "t9", "f9_swarm.swarm.member", [], {}, Path("log"), "claude", False)
+    agent = daemon.subagents.start(
+        ME, {"task": "Read the papers.", "model": "claude", "mode": "none", "client": "VS Code"}
+    )
+    daemon.board.keep_session("0123456789abcdef", ME, "mcp", "VS Code", calls=2)
     found = httpx.get(f"{url}/api/activity", params={"token": runner.token}).json()
-    today = found["days"][-1]
-    assert len(found["days"]) == 30 and today["day"] == time.strftime("%Y-%m-%d")  # the last 30 days, today last
-    assert today["tokens"] == {"local": 1000, "cern": 0, "claude": 100, "other": 7}  # by where each model runs
-    assert (today["usd"], today["gpu_hours"], today["kwh"], today["tasks"], today["accepted"]) == (0.25, 2.0, 0.4, 1, 1)
-    assert sum(hour["local"] for hour in found["hours"]) == 1000  # this hour, among the last 24
-    [mine] = [item for item in found["forums"] if item["forum"] == forum]
-    assert len(mine["accepted"]) == 1 and mine["tasks"] == {"done": 1, "open": 1} and mine["time"]["phase"] == "none"
+    [mine] = found["forums"]
+    working = hub.board.get_task(task)["assignee"]
+    assert {(agent["name"], agent["working"]) for agent in mine["crew"]} == {(name, name == working) for name in names}
+    assert {agent["tier"] for agent in mine["crew"]} == {"claude"} and not mine["admin_awake"]  # idle ones too
+    assert mine["tasks"] == {"working": 1} and mine["time"]["phase"] == "none"
+    assert found["today"]["tokens"]["local"] == 1000 and found["today"]["requests"] == 3
+    assert len(found["hours"]) == 24 and sum(hour["tokens"]["local"] for hour in found["hours"]) == 1000
     assert found["results"][0]["title"] == "It was the fp16 softmax" and found["results"][0]["owner"] == ME
-    assert found["running"] == [
-        {
-            "forum": forum,
-            "model": "claude",
-            "tier": "claude",
-            "user": ME,
-            "since": found["running"][0]["since"],
-            "what": "task",
-        }
-    ]  # what runs now, of every subforum
-    board.record_usage("w1", "m", "local", input_tokens=5)
-    again = httpx.get(f"{url}/api/activity", params={"token": runner.token}).json()
-    assert again["days"][-1]["tokens"]["local"] == 1000  # the history is made again at most once a minute
+    assert [(job["forum"], job["what"], job["tier"]) for job in found["running"]] == [
+        (forum, "task", "claude"), (f"~{ME}", "agent", "claude")
+    ]  # fmt: skip  # what runs now, in every subforum and without a board
+    [subagent] = found["subagents"]
+    assert (subagent["user"], subagent["client"], subagent["status"]) == (ME, "VS Code", "running") == (
+        ME, agent["client"], agent["status"]
+    )  # fmt: skip
+    assert [(session["user"], session["client"], session["calls"]) for session in found["sessions"]] == [
+        (ME, "VS Code", 2)
+    ]
+    assert {"model": "claude", "tier": "claude", "capacity": 2, "running": 2, "waiting": 0} in found["models"]
+    assert [found_runner["user"] for found_runner in found["runners"]] == [ME]
     assert httpx.get(f"{url}/api/activity", params={"token": "nope"}).status_code == 403
     page = httpx.get(f"{url}/").text
     assert "async function viewHome()" in page and "return viewHome();" in page  # the home page of the website
-    assert '<a href="#/" data-view="">Home</a><a href="#/posts" data-view="posts">Posts</a>' in page  # every post apart
+    assert '<a href="#/" data-view="">Home</a><a href="#/forums"' in page and "#/posts" not in page  # no posts of all
 
 
-def test_the_posts_of_the_front_page_are_the_threads_of_every_subforum(swarm, runner, tmp_path):
+def test_the_front_page_draws_the_history_of_any_range(swarm, runner, tmp_path):
+    daemon, config, url = swarm
+    forum = join(daemon, config, runner.token, repository(tmp_path / "a"), goal="Find the NaN")
+    board = daemon.board.scope(forum)
+    own = daemon.board.scope(f"~{ME}")
+    board.record_usage("w1", "m", "local", input_tokens=900, output_tokens=100, role="worker", requests=3)
+    board.record_usage(
+        "w2", "claude", "claude", input_tokens=50, cached_tokens=40, output_tokens=10, usd=0.25, requests=1
+    )
+    board.record_usage("admin", "gone-model", "admin", output_tokens=7)  # a model no longer in the config
+    own.record_usage(ME, "m", "local", input_tokens=20, role="session", client="VS Code", requests=1)
+    board.record_gpu("pc01", 7200.0, True, 80, 200.0)
+    board.update_task(board.add_task("admin", "Fix it"), status="done")
+    board.update_task(board.add_task("admin", "Break it"), status="failed")
+    board.add_task("admin", "Still open")  # neither done nor failed: not counted
+    post = daemon.hubs[forum].post(Actor("admin", "admin"), {"type": "conclusion", "title": "It was the fp16 softmax"})
+    board.update_post(post, verdict="accepted")
+    board.log("error", "hub", "swarm", "The Admin's wake failed: boom")
+    board.record_tools("w1", {"read_file": 3, "post": 1}, "board")
+    own.record_tools(ME, {"knowledge_search": 2}, "mcp", "VS Code")
+    now = time.time()
+    daemon.board.keep_subagent({"id": "a1", "user": ME, "model": "claude", "mode": "none", "client": "VS Code",
+                                "runner": ME, "status": "failed", "created": now, "started": now, "ended": now,
+                                "files": 2})  # fmt: skip
+    daemon.board.keep_session("0123456789abcdef", ME, "mcp", "VS Code", calls=2)
+    pc = {"host": "pc01", "utilization": 50, "used_mib": 1000, "total_mib": 8000, "swarm_mib": 900, "power_w": 100.0}
+    daemon.board.record_samples([pc], [{"model": "m", "running": 1, "capacity": 2, "waiting": 1}])
+    midnight = dt.datetime.now(dt.UTC).astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
+    start = (midnight - dt.timedelta(days=29)).timestamp()
+    end = (midnight + dt.timedelta(days=1)).timestamp()
+
+    def history(**params: Any) -> httpx.Response:
+        return httpx.get(f"{url}/api/history", params={"token": runner.token, **params})
+
+    days = history(**{"from": start, "to": end, "step": 86400}).json()
+    assert len(days["buckets"]) == 30 and days["buckets"][-1]["start"] == midnight.timestamp()  # today, last
+    today = days["buckets"][-1]
+    assert today["tokens"] == {"local": 1020, "cern": 0, "claude": 100, "other": 7} and today["own"] == 20
+    assert (today["usd"], today["requests"], today["gpu_hours"], today["kwh"]) == (0.25, 5, 2.0, 0.4)
+    assert (today["done"], today["failed"], today["accepted"], today["subagents"]) == (1, 1, 1, 1)
+    assert today["tools"] == {"board": 4, "agent": 0, "mcp": 2}
+    assert today["slots"] == {"running": 1.0, "capacity": 2.0, "waiting": 1.0}  # of the GPU pcs' models
+    [lane] = [lane for lane in days["lanes"] if lane["forum"] == forum]
+    assert len(lane["accepted"]) == 1 and lane["owner"] == ME
+    assert [(row["tool"], row["calls"]) for row in days["tools"]] == [
+        ("read_file", 3),
+        ("knowledge_search", 2),
+        ("post", 1),
+    ]
+    assert days["tools"][1]["mcp"] == 2
+    users = {row["user"]: row for row in days["users"]}
+    assert (users[ME]["board"], users[ME]["own"]) == (1107, 20)
+    assert days["forums"] == [{"forum": forum, "owner": ME, "tokens": 1107, "usd": 0.25}]
+    assert {(row["model"], row["tier"]) for row in days["models"]} == {
+        ("m", "local"),
+        ("claude", "claude"),
+        ("gone-model", "other"),
+    }
+    assert days["clients"] == [{"client": "VS Code", "tokens": 20, "requests": 1}]
+    assert days["subagents"] == [{"status": "failed", "model": "claude", "client": "VS Code", "n": 1, "files": 2}]
+    assert days["sessions"] == [{"kind": "mcp", "client": "VS Code", "n": 1, "calls": 2}]
+    assert {row["kind"] for row in days["failures"]} == {"task", "subagent", "error"}
+    assert days["pcs"][0]["host"] == "pc01" and days["pcs"][0]["cells"][-1]["utilization"] == 50.0
+    assert [row for row in days["load"] if row["model"] == "m"] == [{"model": "m", "tier": "local", "cells": [None] * 29 + [
+        {"running": 1.0, "capacity": 2.0, "waiting": 1.0, "most": 1.0}]}]  # fmt: skip  # beside the daemon's own samples
+    hour = now // 60 * 60 + 60
+    minutes = history(**{"from": hour - 3600, "to": hour, "step": 60}).json()
+    assert len(minutes["buckets"]) == 60 and minutes["buckets"][-1]["end"] == hour  # an hour, by the minute
+    assert sum(sum(bucket["tokens"].values()) for bucket in minutes["buckets"]) == 1127  # the same tokens
+    before = history(**{"from": start - 86400, "to": start, "step": 3600}).json()
+    assert sum(sum(bucket["tokens"].values()) for bucket in before["buckets"]) == 0  # a day before them: none
+    assert before["users"] == [] and before["forums"] == [] and before["models"] == [] and before["tools"] == []
+    assert history(**{"from": start, "to": end, "step": 7}).json()["error"].startswith("A step is one of")
+    assert history(**{"from": end, "to": start, "step": 3600}).status_code == 400  # it ends before it starts
+    assert "at most 400 steps" in history(**{"from": now - 3 * 86400, "to": now, "step": 60}).json()["error"]
+    assert history(**{"from": now - 500 * 86400, "to": now, "step": 86400}).status_code == 400
+    assert history(**{"to": now, "step": 60}).status_code == 400
+    assert history(**{"from": start, "to": end, "step": 86400, "token": "nope"}).status_code == 403
+    board.record_usage("w1", "m", "local", input_tokens=5)
+    again = history(**{"from": start, "to": end, "step": 86400}).json()
+    assert again["buckets"][-1]["tokens"]["local"] == 1020  # a range is made again at most once a minute
+
+
+def test_the_daemon_hears_what_runs_without_a_board(swarm, runner):
+    daemon, _, url = swarm
+    runner.used("m", "VS Code", {"input_tokens": 10, "cache_read_input_tokens": 5, "output_tokens": 2, "x": "y"}, 1.5)
+    used = daemon.board._all(
+        "SELECT forum, actor, model, tier, input_tokens, cached_tokens, output_tokens, role, client, requests, runner"
+        " FROM usage"
+    )
+    assert used == [
+        {"forum": f"~{ME}", "actor": ME, "model": "m", "tier": "local", "input_tokens": 10, "cached_tokens": 5,
+         "output_tokens": 2, "role": "session", "client": "VS Code", "requests": 1, "runner": ME},
+    ]  # fmt: skip  # a request of your endpoint, as your own use without a board
+    with pytest.raises(HubError, match="is no model of the endpoints"):
+        runner.used("claude", "VS Code", {"output_tokens": 2}, 1.0)
+    session = Session(HubClient(0, runner.token, base=url))
+    session.opened("Visual Studio Code")
+    session.called("knowledge_search")
+    session.called("knowledge_search")
+    session.closed()
+    sessions = daemon.board._all("SELECT user, kind, client, calls, ended FROM sessions")
+    assert [{**row, "ended": bool(row["ended"])} for row in sessions] == [
+        {"user": ME, "kind": "mcp", "client": "VS Code", "calls": 2, "ended": True}
+    ]  # fmt: skip
+    tools = daemon.board._all("SELECT forum, tool, calls, via, client FROM tools")
+    assert tools == [{"forum": f"~{ME}", "tool": "knowledge_search", "calls": 2, "via": "mcp", "client": "VS Code"}]
+    bob = HubClient(0, daemon.board.user_token("bob"), base=url)
+    bob.post("/api/mcp", {"session": session.id, "event": "beat", "tools": {"knowledge_search": 5}})
+    assert daemon.board._all("SELECT user, calls FROM sessions") == [{"user": ME, "calls": 2}]  # yours, not bob's
+    bad = httpx.post(f"{url}/api/mcp", params={"token": runner.token}, json={"session": "../x", "event": "open"})
+    assert bad.status_code == 400
+    daemon._sampled = 0.0
+    daemon.sample()
+    latest = "SELECT model, running, capacity, waiting FROM load WHERE time = (SELECT MAX(time) FROM load)"
+    assert daemon.board._all(latest) == [
+        {"model": "claude", "running": 0, "capacity": 2, "waiting": 0}
+    ]  # fmt: skip  # the models with slots, or pledges, now; no pc while no runner probed them
+    assert daemon.board._all("SELECT host FROM pcs") == []
+    samples = len(daemon.board._all("SELECT model FROM load"))
+    daemon.sample()  # once a minute at most
+    assert len(daemon.board._all("SELECT model FROM load")) == samples
+
+
+def test_every_page_has_the_subforums_their_topics_and_the_runners(swarm, runner, tmp_path):
     daemon, config, url = swarm
     first = join(daemon, config, runner.token, repository(tmp_path / "a"), goal="Find the NaN", topics=["nan"])
     second = join(
@@ -295,11 +423,8 @@ def test_the_posts_of_the_front_page_are_the_threads_of_every_subforum(swarm, ru
     )
     daemon.hubs[second].post(Actor("admin", "admin"), {"type": "guidance", "title": "Profile first", "topics": ["io"]})
     front = httpx.get(f"{url}/api/front", params={"token": runner.token}).json()
-    assert front["user"] == ME
+    assert front["user"] == ME and "threads" not in front  # the posts are each subforum's own, and a topic's
     assert {forum["forum"] for forum in front["forums"]} == {first, second}
-    assert {(thread["forum"], thread["title"]) for thread in front["threads"]} >= {(second, "Profile first")}
-    assert {thread["forum"] for thread in front["threads"]} == {first, second}  # the threads of every subforum
-    assert all("replies" in thread and "citations" in thread and "ups" in thread for thread in front["threads"])
     assert {forum["owner"] for forum in front["forums"]} == {ME, "bob"}
     assert front["runners"][0]["user"] == ME and front["runners"][0]["pledge"] == {"claude": 2}
     assert "io" in {item["topic"] for item in front["topics"]}
@@ -898,9 +1023,7 @@ def test_a_subforum_s_tasks_take_their_share_of_what_the_gpus_draw(swarm, tmp_pa
     )
 
 
-def test_a_topic_shows_its_threads_of_every_subforum_not_only_those_on_the_front_page(
-    swarm, runner, tmp_path, monkeypatch
-):
+def test_a_topic_shows_its_latest_threads_of_every_subforum(swarm, runner, tmp_path, monkeypatch):
     daemon, config, url = swarm
     monkeypatch.setattr(daemon_module, "FRONT_THREADS", 2)
     forum = join(daemon, config, runner.token, repository(tmp_path / "a"))
@@ -916,7 +1039,6 @@ def test_a_topic_shows_its_threads_of_every_subforum_not_only_those_on_the_front
         daemon.hubs[forum].post(admin, {"type": "guidance", "title": title, "topics": topics})
     front = httpx.get(f"{url}/api/front", params={"token": runner.token}).json()
     assert "io" in {item["topic"] for item in front["topics"]}
-    assert [thread["title"] for thread in front["threads"]] == ["Newer", "Unrelated"]  # the latest active alone
     threads = httpx.get(f"{url}/api/topic", params={"token": runner.token, "topic": "io"}).json()
     assert [thread["title"] for thread in threads] == ["Then cache", "Profile first"]  # the latest active of them
     assert httpx.get(f"{url}/api/topic", params={"token": "nope", "topic": "io"}).status_code == 403

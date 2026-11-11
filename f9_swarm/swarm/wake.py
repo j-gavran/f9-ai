@@ -73,6 +73,7 @@ def wake(directory: Path, stamp: str) -> dict[str, Any]:
         "run": run.id, "model": model.name, "status": run.status, "usd": run.cost_usd, "turns": run.turns,
         "final": run.final or run.error, "error": run.error, "input_tokens": run.prompt_tokens,
         "cached_tokens": run.cached_tokens, "output_tokens": run.completion_tokens, "seconds": run.elapsed_s,
+        "tools": run.tool_counts(),
     }  # fmt: skip
 
 

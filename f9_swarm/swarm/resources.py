@@ -202,6 +202,7 @@ class AssistantTools(ResourceTools):
         self.config_file = config_file
         self.given = workdir  # the folder of `f9-swarm mcp -C`, such as the chat's
         self.roots: Callable[[], list[Path]] = list  # the client's workspace folders, as its server asks for them
+        self.asker: Callable[[], str] = str  # the name of the client, such as VS Code, as its server heard it
 
     def folder(self, workdir: str) -> Path:
         """Return the folder an agent with files works on a copy of: `workdir`, else that of `f9-swarm mcp -C`, such
@@ -251,7 +252,7 @@ class AssistantTools(ResourceTools):
             raise ToolError(f"The mode is one of {', '.join(MODE_TOOLS)}, not {mode}.")
         folder = self.folder(workdir) if mode != "none" else None
         try:
-            agent = start_subagent(self.swarm, self.client, task, model, mode, folder, effort)
+            agent = start_subagent(self.swarm, self.client, task, model, mode, folder, effort, self.asker())
         except (HubError, CopyError) as e:
             raise ToolError(str(e)) from e
         place = f"on a copy of {folder}" if folder else "with no files"
@@ -283,10 +284,10 @@ class AssistantTools(ResourceTools):
 
 
 def start_subagent(
-    config: Config, client: HubClient, task: str, model: str, mode: str, folder: Path | None, effort: str
+    config: Config, client: HubClient, task: str, model: str, mode: str, folder: Path | None, effort: str, asker: str
 ) -> dict[str, Any]:
-    """Start a subagent of yours on the swarm's pledge, on a copy of `folder` in the shared folder when it has files;
-    return it as the daemon has it.
+    """Start a subagent of yours on the swarm's pledge, on a copy of `folder` in the shared folder when it has files,
+    for client `asker`, such as VS Code; return it as the daemon has it.
     """
     copy, subdir = None, ""
     if mode != "none":
@@ -298,7 +299,7 @@ def start_subagent(
         copy, subdir = make_copy(Path(config.daemon.subagents), getpass.getuser(), folder)
     data = {
         "task": task, "model": model, "mode": mode, "workdir": str(folder) if folder else "",
-        "copy": str(copy) if copy else "", "subdir": subdir, "effort": effort,
+        "copy": str(copy) if copy else "", "subdir": subdir, "effort": effort, "client": asker,
     }  # fmt: skip
     try:
         return dict(client.post("/api/subagents", data))

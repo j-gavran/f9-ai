@@ -88,6 +88,28 @@ def test_a_changed_config_changes_the_budgets_the_hub_holds(crew, monkeypatch):
     assert crew.board.events()[0]["reason"].startswith("The changed config does not load")
 
 
+def test_the_heartbeats_meter_the_requests_and_the_tool_calls_of_a_task(crew):
+    task = add_task(crew, "Find the NaN")
+    crew.crew.schedule()
+    agent = Actor(crew.board.get_task(task)["assignee"], "member")
+    beat = {"task": task, "attempt": 1, "turns": 2, "prompt_tokens": 100, "completion_tokens": 10,
+            "tools": {"mcp__f9-swarm__post": 1, "Read": 2, "mcp__atlas-search__search": 1}}  # fmt: skip
+    crew.crew.heartbeat(agent, beat)
+    crew.crew.heartbeat(agent, beat)  # the same again: nothing more
+    tools = {"mcp__f9-swarm__post": 1, "Read": 5, "Bash": 1, "mcp__atlas-search__search": 1, "x": -3, "y": True}
+    crew.crew.heartbeat(agent, {**beat, "prompt_tokens": 150, "turns": 3, "tools": tools})
+    used = crew.board._all("SELECT input_tokens, output_tokens, requests FROM usage ORDER BY id")
+    assert used == [
+        {"input_tokens": 100, "output_tokens": 10, "requests": 2},
+        {"input_tokens": 50, "output_tokens": 0, "requests": 1},
+    ]
+    calls = crew.board._all("SELECT tool, SUM(calls) AS n, via FROM tools GROUP BY tool ORDER BY tool")
+    assert calls == [
+        {"tool": "Bash", "n": 1, "via": "board"}, {"tool": "Read", "n": 5, "via": "board"},
+        {"tool": "atlas-search/search", "n": 1, "via": "board"}, {"tool": "post", "n": 1, "via": "board"},
+    ]  # fmt: skip  # the swarm's own tools by their names, another server's under its name; no count but a whole one
+
+
 def test_an_agent_hears_when_its_budget_runs_low(crew):
     task = add_task(crew, "Find the NaN")
     crew.crew.schedule()

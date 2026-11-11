@@ -7,26 +7,32 @@ Claude Code starts it with the agent's token, or the Admin's, in `$F9_SWARM_TOKE
 
 It speaks JSON-RPC 2.0, one message per line, and answers only what a tool server needs: initialize,
 tools/list, tools/call and ping. It asks a client that has them for its roots, its workspace folders, when a tool
-needs to know where the user works, as VS Code's chat has them.
+needs to know where the user works, as VS Code's chat has them. As a user's own server, `f9-swarm mcp`, it tells the
+daemon of its session, for the front page: that it opened, its tool calls, and that it ended.
 """
 
 import json
 import os
+import secrets
 import sys
+import threading
 from collections import deque
 from pathlib import Path
 from typing import Any, Protocol, TextIO
 from urllib.parse import unquote, urlparse
 
 from f9_swarm.agents.tools import ToolsConfig
+from f9_swarm.log import logger
 from f9_swarm.swarm.admin import AdminTools
-from f9_swarm.swarm.client import API_VARIABLE, HubClient, api_client
+from f9_swarm.swarm.client import API_VARIABLE, HubClient, HubError, api_client
 from f9_swarm.swarm.member import Changes
 from f9_swarm.swarm.resources import ResourceTools
 from f9_swarm.swarm.tools import SwarmTools
 
 PROTOCOL = "2025-06-18"  # answered when the client asks for none
 ROOT_SCHEMES = ("file", "vscode-remote")  # the roots whose paths are folders of this machine
+BEAT_SECONDS = 60.0  # a user's session tells the daemon that it is open, with its tool calls since, this often
+CLOSE_SECONDS = 5.0  # the last word of a session that ends waits for the daemon at most this long
 
 
 class ToolSet(Protocol):
@@ -35,6 +41,58 @@ class ToolSet(Protocol):
     def schemas(self) -> list[dict[str, Any]]: ...
 
     def call(self, name: str, arguments: str) -> str: ...
+
+
+class Session:
+    """The MCP session of a user's own client, such as VS Code's chat, as the daemon hears of it: that it opened, its
+    tool calls every BEAT_SECONDS, and that it ended; told in a thread of its own, which no tool waits for.
+    """
+
+    def __init__(self, client: HubClient) -> None:
+        self.client = client
+        self.id = secrets.token_hex(8)
+        self.name = ""  # the client's, as it said at its start
+        self.counts: dict[str, int] = {}  # the tool calls not told yet
+        self._lock = threading.Lock()
+        self._ended = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def opened(self, name: str) -> None:
+        """Tell the daemon that the session of client `name` opened, and go on telling it while it is open."""
+        self.name = name
+        if self._thread is None:
+            self._thread = threading.Thread(target=self._beat, daemon=True, name="session")
+            self._thread.start()
+
+    def called(self, tool: str) -> None:
+        """Count a call of `tool`, told at the next beat."""
+        with self._lock:
+            self.counts[tool] = self.counts.get(tool, 0) + 1
+
+    def closed(self) -> None:
+        """Tell the daemon that the session ended, with its last tool calls."""
+        if self._thread is None:
+            return  # it never opened
+        self._ended.set()
+        self._thread.join(CLOSE_SECONDS)
+        self._tell("close", CLOSE_SECONDS)
+
+    def _beat(self) -> None:
+        self._tell("open")
+        while not self._ended.wait(BEAT_SECONDS):
+            self._tell("beat")
+
+    def _tell(self, event: str, timeout: float = BEAT_SECONDS) -> None:
+        with self._lock:
+            counts, self.counts = self.counts, {}
+        data = {"session": self.id, "event": event, "client": self.name, "tools": counts}
+        try:
+            self.client.post("/api/mcp", data, timeout=timeout)
+        except HubError as e:  # such as the daemon's restart: told at the next beat
+            with self._lock:
+                for name, count in counts.items():
+                    self.counts[name] = self.counts.get(name, 0) + count
+            logger.info(f"The daemon did not hear of this MCP session: {e}")
 
 
 class BoardServer:
@@ -50,6 +108,8 @@ class BoardServer:
         self._stdin: TextIO | None = None
         self._stdout: TextIO | None = None
         self._pending: deque[str] = deque()  # what the client sent while a tool waited for its roots
+        self.client_name = ""  # the client's, as it said at its start, such as Visual Studio Code
+        self.session: Session | None = None  # a user's own server's, which the daemon hears of
 
     def roots(self) -> list[Path]:
         """Return the client's roots, the folders it works in, such as VS Code's workspace folder: asked for once, and
@@ -110,6 +170,9 @@ class BoardServer:
         params = request.get("params") or {}
         if method == "initialize":
             self.client_roots = "roots" in (params.get("capabilities") or {})
+            self.client_name = str((params.get("clientInfo") or {}).get("name") or "")
+            if self.session is not None:
+                self.session.opened(self.client_name)
             result: dict[str, Any] = {
                 "protocolVersion": params.get("protocolVersion", PROTOCOL),
                 "capabilities": {"tools": {}},
@@ -118,8 +181,11 @@ class BoardServer:
         elif method == "tools/list":
             result = {"tools": self.tool_list()}
         elif method == "tools/call":
-            text = self.tools.call(str(params.get("name", "")), json.dumps(params.get("arguments") or {}))
+            name = str(params.get("name", ""))
+            text = self.tools.call(name, json.dumps(params.get("arguments") or {}))
             result = {"content": [{"type": "text", "text": text}], "isError": text.startswith("Error")}
+            if self.session is not None:
+                self.session.called(name)
         elif method == "ping":
             result = {}
         else:
@@ -145,6 +211,8 @@ class BoardServer:
                 response = self.answer(request)
             if response is not None:
                 self._send(response)
+        if self.session is not None:
+            self.session.closed()
 
 
 def main(argv: list[str]) -> int:

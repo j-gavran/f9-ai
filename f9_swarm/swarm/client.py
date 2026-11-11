@@ -39,17 +39,18 @@ class HubClient:
         """Return the answer to GET `path`."""
         return self._call("GET", path, params=params)
 
-    def post(self, path: str, data: dict[str, Any]) -> Any:
-        """Return the answer to POST `path` with `data`."""
-        return self._call("POST", path, data=data)
+    def post(self, path: str, data: dict[str, Any], timeout: float = TIMEOUT) -> Any:
+        """Return the answer to POST `path` with `data`, within `timeout` seconds."""
+        return self._call("POST", path, data=data, timeout=timeout)
 
     def _call(
-        self, method: str, path: str, params: dict[str, Any] | None = None, data: dict[str, Any] | None = None
-    ) -> Any:
+        self, method: str, path: str, params: dict[str, Any] | None = None, data: dict[str, Any] | None = None,
+        timeout: float = TIMEOUT,
+    ) -> Any:  # fmt: skip
         headers = {"Authorization": f"Bearer {self.token}", **self.headers}
         try:
             response = httpx.request(
-                method, f"{self.base}{path}", params=params, json=data, headers=headers, timeout=TIMEOUT
+                method, f"{self.base}{path}", params=params, json=data, headers=headers, timeout=timeout
             )
         except httpx.HTTPError as e:
             raise HubError(f"The hub at {self.base} did not answer: {e}") from e

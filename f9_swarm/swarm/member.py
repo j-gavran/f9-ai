@@ -314,7 +314,7 @@ def heartbeat(client: HubClient, task: dict[str, Any], model: str) -> Any:
                 "task": task["id"], "attempt": task["attempts"], "model": model, "run": run.id, "turns": run.turns,
                 "prompt_tokens": run.prompt_tokens, "cached_tokens": run.cached_tokens,
                 "completion_tokens": run.completion_tokens, "usd": run.cost_usd, "calls": calls[-5:],
-                "work_tokens": run.work_tokens,
+                "work_tokens": run.work_tokens, "tools": run.tool_counts(),
             },
         )  # fmt: skip
         return Directive(messages=answer["messages"], stop=answer["stop"], cancelled=answer["cancelled"])

@@ -19,9 +19,12 @@ import os
 import socket
 import sys
 import tempfile
+import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
-from f9_swarm.agents.agent import Agent, system_prompt
+from f9_swarm.agents.agent import Agent, Directive, system_prompt
 from f9_swarm.agents.claude import ClaudeModel, ClaudeSession, SessionOptions
 from f9_swarm.agents.model import ChatModel, ModelClient
 from f9_swarm.agents.runs import Run, RunStore
@@ -35,6 +38,8 @@ from f9_swarm.swarm.client import API_VARIABLE, HubClient, HubError
 from f9_swarm.swarm.copies import REPO, CopyError, write_changes
 from f9_swarm.swarm.resources import SOURCE_SPECS, ResourceTools, atlas_tools
 from f9_swarm.swarm.subagents import TASK_VARIABLE
+
+PROGRESS_SECONDS = 30.0  # the daemon hears what a subagent used at most this often, and at its end
 
 
 def sources_config(config: Config, folder: Path) -> Path:
@@ -55,6 +60,35 @@ def sources_config(config: Config, folder: Path) -> Path:
     with os.fdopen(descriptor, "w") as file:
         file.write(json.dumps({"mcpServers": servers}))
     return path
+
+
+def used(run: Run) -> dict[str, Any]:
+    """Return what `run` used so far, as the daemon records it: tokens, dollars, requests and tool calls."""
+    return {
+        "prompt_tokens": run.prompt_tokens, "cached_tokens": run.cached_tokens,
+        "completion_tokens": run.completion_tokens, "usd": run.cost_usd, "turns": run.turns,
+        "tools": run.tool_counts(),
+    }  # fmt: skip
+
+
+def progress(client: HubClient) -> Callable[[Run], Directive]:
+    """Return the before-turn hook that tells the daemon what the subagent used so far, at most every
+    PROGRESS_SECONDS, and passes on whether to stop.
+    """
+    last = [time.monotonic()]
+
+    def beat(run: Run) -> Directive:
+        if time.monotonic() - last[0] < PROGRESS_SECONDS:
+            return Directive()
+        last[0] = time.monotonic()
+        try:
+            answer = client.post("/api/subagents/progress", used(run))
+        except HubError as e:  # such as the daemon's restart: it hears all at the next beat, or at the end
+            logger.info(f"The daemon did not hear what the subagent used: {e}")
+            return Directive()
+        return Directive(stop=answer.get("stop"))
+
+    return beat
 
 
 def work(
@@ -80,7 +114,8 @@ def work(
         options = SessionOptions(
             mcp_config=sources_config(config, scratch), mcp_tools=allowed, write_dirs=[str(scratch)], settings=settings
         )
-        return run, ClaudeSession(config.claude, model, effort or model.effort, options).execute(run, store)
+        session = ClaudeSession(config.claude, model, effort or model.effort, options, before_turn=progress(client))
+        return run, session.execute(run, store)
     chat: ChatModel
     if isinstance(model, CernModel):
         run.host, run.model = "cern", model.name
@@ -92,7 +127,7 @@ def work(
     else:
         raise ValueError(f"{model_name} is no chat model.")
     tools = ResourceTools(folder, mode, config.tools, client, atlas_tools(config))
-    return run, Agent(run, chat, tools, store, config.agent).execute()
+    return run, Agent(run, chat, tools, store, config.agent, before_turn=progress(client)).execute()
 
 
 def main(argv: list[str]) -> int:
@@ -122,7 +157,7 @@ def main(argv: list[str]) -> int:
         "id": run.id if run is not None else "", "status": status, "model": model_name,
         "host": run.host if run is not None else "", "files_changed": run.files_changed if run is not None else [],
         "cost_usd": run.cost_usd if run is not None else 0.0, "final": final,
-        "patch": str(patch) if patch is not None else "",
+        "patch": str(patch) if patch is not None else "", **(used(run) if run is not None else {}),
     }  # fmt: skip
     try:
         client.post("/api/subagents/report", report)

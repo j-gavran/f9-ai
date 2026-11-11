@@ -18,11 +18,13 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from f9_swarm.agents.claude import ClaudeModel
 from f9_swarm.agents.tools import MODE_TOOLS
+from f9_swarm.cern.gateway import CernModel
 from f9_swarm.compute.hosts import LocalModel
 from f9_swarm.config import Config
 from f9_swarm.log import logger
-from f9_swarm.swarm.board import BoardError
+from f9_swarm.swarm.board import CLIENT_CHARS, Board, BoardError, tool_counts
 from f9_swarm.swarm.copies import NAME, is_copy
 from f9_swarm.swarm.hub import NotFound
 from f9_swarm.swarm.pool import GONE, YOURS, Pool
@@ -55,20 +57,39 @@ class Subagent:
     ended: float = 0.0
     runner: str = ""  # whose runner runs it, whose pledge gives its model
     result: dict[str, Any] = field(default_factory=dict)  # as `f9-swarm run --json` has it
+    client: str = ""  # what started it: Claude Code, VS Code, f9-swarm run
+    used: tuple[int, int, int, float, int] = (0, 0, 0, 0.0, 0)  # tokens in, cached and out, dollars, requests: as told
+    tools: dict[str, int] = field(default_factory=dict)  # its tool calls, as it last told them
 
     def shown(self) -> dict[str, Any]:
         """Return it as its user sees it: without its token, its task in short."""
-        found = {key: value for key, value in asdict(self).items() if key != "token"}
+        found = {key: value for key, value in asdict(self).items() if key not in ("token", "used", "tools")}
         found["task"] = self.task[:300]
         return found
+
+    def kept(self) -> dict[str, Any]:
+        """Return what the board keeps of it, for the history of the front page."""
+        files = self.result.get("files_changed") or []
+        return {
+            "id": self.id, "user": self.user, "model": self.model, "mode": self.mode, "client": self.client,
+            "runner": self.runner, "status": self.status, "created": self.created, "started": self.started or None,
+            "ended": self.ended or None, "files": len(files) if isinstance(files, list) else 0,
+        }  # fmt: skip
+
+
+def tier_of(config: Config, model: str) -> str:
+    """Return where `model` runs: on Claude, the CERN AI Gateway or the GPU pcs."""
+    found = config.models.get(model)
+    return "claude" if isinstance(found, ClaudeModel) else "cern" if isinstance(found, CernModel) else "local"
 
 
 class Subagents:
     """The subagents of every user: started when the pool admits them, and their reports."""
 
-    def __init__(self, pool: Pool, config: Config, capacity: Callable[[LocalModel], int]) -> None:
+    def __init__(self, pool: Pool, config: Config, capacity: Callable[[LocalModel], int], board: Board) -> None:
         self.pool = pool
         self.config = config
+        self.board = board  # which keeps every subagent, and what each used, for the front page
         self.capacity = capacity  # the slots of a local model on the pcs, from the latest probe
         self.agents: dict[str, Subagent] = {}
         self._lock = threading.Lock()
@@ -101,10 +122,11 @@ class Subagents:
             copy, subdir = "", ""
         agent = Subagent(
             secrets.token_hex(4), user, name, mode, workdir, str(data.get("effort") or ""), task, copy=copy,
-            subdir=subdir,
+            subdir=subdir, client=str(data.get("client") or "")[:CLIENT_CHARS],
         )  # fmt: skip
         with self._lock:
             self.agents[agent.id] = agent
+        self.board.keep_subagent(agent.kept())
         self.place(agent)
         return agent.shown()
 
@@ -127,6 +149,7 @@ class Subagents:
         except RuntimeError:
             return  # no runner takes it now: at a later round
         agent.status, agent.started = "running", time.time()
+        self.board.keep_subagent(agent.kept())
 
     def step(self) -> None:
         """Start the subagents that wait, when the pool admits them; mark those whose process ended without a report;
@@ -153,6 +176,7 @@ class Subagents:
                 if agent.status == "running":  # its process ended, and sent no report
                     agent.status, agent.ended = "failed", now
                     agent.result = {"final": f"Its process ended with code {code} and sent no report."}
+                    self.board.keep_subagent(agent.kept())
                 self.pool.forget(f"{YOURS}{agent.user}", agent.id)
                 agent.started = 0.0 if agent.status != "running" else agent.started
             if agent.status != "running" and now - agent.ended > KEEP_SECONDS:
@@ -186,13 +210,52 @@ class Subagents:
             raise Forbidden("No subagent has this token.")
         if agent.status not in ("running", "waiting"):
             return {"taken": False}
+        self.meter(agent, data)
         agent.result = {
             key: data.get(key)
             for key in ("id", "status", "model", "host", "files_changed", "cost_usd", "final", "patch")
         }
         agent.status = "done" if data.get("status") == "done" else "failed"
         agent.ended = time.time()
+        self.board.keep_subagent(agent.kept())
         return {"taken": True}
+
+    def progress(self, token: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Take what the subagent whose token is `token` used so far, and tell it whether to stop."""
+        agent = self.of_token(token)
+        if agent is None:
+            raise Forbidden("No subagent has this token.")
+        self.meter(agent, data)
+        return {"stop": None}
+
+    def meter(self, agent: Subagent, data: dict[str, Any]) -> None:
+        """Record what `agent` used since it last told, as its user's own use without a board: its tokens, dollars
+        and requests on its model, on the pledge of the runner that runs it, and its tool calls.
+        """
+        board = self.board.scope(f"{YOURS}{agent.user}")
+        tools = tool_counts(data.get("tools"))
+        board.record_tools(
+            agent.id, {name: count - agent.tools.get(name, 0) for name, count in tools.items()}, "agent", agent.client
+        )
+        agent.tools = {**agent.tools, **tools}
+        counts = (
+            int(data.get("prompt_tokens") or 0), int(data.get("cached_tokens") or 0),
+            int(data.get("completion_tokens") or 0), float(data.get("usd") or 0.0), int(data.get("turns") or 0),
+        )  # fmt: skip
+        last = agent.used
+        if counts == last or any(now < before for now, before in zip(counts, last, strict=True)):
+            return
+        board.record_usage(
+            agent.id, agent.model, tier_of(self.config, agent.model), input_tokens=counts[0] - last[0],
+            cached_tokens=counts[1] - last[1], output_tokens=counts[2] - last[2], usd=counts[3] - last[3],
+            role="subagent", runner=agent.runner, client=agent.client, requests=counts[4] - last[4],
+        )  # fmt: skip
+        agent.used = counts
+
+    def active(self) -> list[Subagent]:
+        """Return the subagents of every user that wait for their turn or run, the oldest first."""
+        with self._lock:
+            return [agent for agent in self.agents.values() if agent.status in ("waiting", "running")]
 
     def listing(self, user: str) -> list[dict[str, Any]]:
         """Return the subagents of `user`, the oldest first."""
@@ -208,6 +271,7 @@ class Subagents:
             self.pool.signal(f"{YOURS}{user}", agent.id, "terminate")
         if agent.status in ("waiting", "running"):
             agent.status, agent.ended = "stopped", time.time()
+            self.board.keep_subagent(agent.kept())
         return agent.shown()
 
     def of_token(self, token: str) -> Subagent | None:
