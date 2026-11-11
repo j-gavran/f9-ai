@@ -63,6 +63,11 @@ TOOL_VIAS = (
 )  # who called a tool: an agent of a subforum, a user's subagent, a user's MCP client
 MAX_TOOLS = 200  # tools of one process that its report counts at most
 CLIENT_CHARS = 40  # the name of a client, such as VS Code, at most
+# The names of the swarm's own MCP server: in its agents' Claude sessions, and in a user's own config.
+OWN_SERVERS = ("swarm", "f9-swarm")
+# Claude Code's own tools, by the name of the swarm agent's tool that does the same.
+SAME_TOOLS = {"Read": "read_file", "Write": "write_file", "Edit": "edit_file", "MultiEdit": "edit_file", "Bash": "bash",
+              "Glob": "glob", "Grep": "grep", "LS": "list_dir"}  # fmt: skip
 # What a client's User-Agent or MCP name holds, and the name the front page gives it.
 CLIENTS = (("claude-cli", "Claude Code"), ("claude-code", "Claude Code"), ("claude code", "Claude Code"),
            ("visual studio code", "VS Code"), ("vscode", "VS Code"), ("vs code", "VS Code"), ("copilot", "VS Code"),
@@ -293,14 +298,18 @@ def counted(count: int, noun: str) -> str:
 
 
 def tool_name(name: str) -> str:
-    """Return the name of a tool as the front page counts it: a tool of the swarm's own MCP server, which a Claude
-    session calls mcp__f9-swarm__post, by its own name, post; a tool of another MCP server with that server's name
-    before it, atlas-search/search.
+    """Return the name of a tool as the front page counts it, whoever called it: a tool of the swarm's own MCP server,
+    which a Claude session calls mcp__swarm__post or mcp__f9-swarm__post, by its own name, post; a tool of another MCP
+    server with that server's name before it, atlas-search/search; and a tool of Claude Code's own by the name of the
+    swarm agent's tool that does the same, Read as read_file. A name counted so already stays as it is.
     """
     if name.startswith("mcp__"):
         server, _, tool = name[5:].partition("__")
-        return tool if server == "f9-swarm" else f"{server}/{tool}"
-    return name
+        name = f"{server}/{tool}"
+    server, slash, tool = name.partition("/")
+    if slash and server in OWN_SERVERS:
+        return tool
+    return SAME_TOOLS.get(name, name)
 
 
 def client_name(said: str) -> str:

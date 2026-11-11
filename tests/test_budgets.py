@@ -93,10 +93,11 @@ def test_the_heartbeats_meter_the_requests_and_the_tool_calls_of_a_task(crew):
     crew.crew.schedule()
     agent = Actor(crew.board.get_task(task)["assignee"], "member")
     beat = {"task": task, "attempt": 1, "turns": 2, "prompt_tokens": 100, "completion_tokens": 10,
-            "tools": {"mcp__f9-swarm__post": 1, "Read": 2, "mcp__atlas-search__search": 1}}  # fmt: skip
+            "tools": {"mcp__swarm__post": 1, "Read": 2, "mcp__atlas-search__search": 1}}  # fmt: skip
     crew.crew.heartbeat(agent, beat)
     crew.crew.heartbeat(agent, beat)  # the same again: nothing more
-    tools = {"mcp__f9-swarm__post": 1, "Read": 5, "Bash": 1, "mcp__atlas-search__search": 1, "x": -3, "y": True}
+    tools = {"mcp__swarm__post": 1, "Read": 5, "Bash": 1, "mcp__atlas-search__search": 1, "mcp__f9-swarm__post": 2, "x": -3,
+             "y": True}  # fmt: skip
     crew.crew.heartbeat(agent, {**beat, "prompt_tokens": 150, "turns": 3, "tools": tools})
     used = crew.board._all("SELECT input_tokens, output_tokens, requests FROM usage ORDER BY id")
     assert used == [
@@ -105,9 +106,10 @@ def test_the_heartbeats_meter_the_requests_and_the_tool_calls_of_a_task(crew):
     ]
     calls = crew.board._all("SELECT tool, SUM(calls) AS n, via FROM tools GROUP BY tool ORDER BY tool")
     assert calls == [
-        {"tool": "Bash", "n": 1, "via": "board"}, {"tool": "Read", "n": 5, "via": "board"},
-        {"tool": "atlas-search/search", "n": 1, "via": "board"}, {"tool": "post", "n": 1, "via": "board"},
-    ]  # fmt: skip  # the swarm's own tools by their names, another server's under its name; no count but a whole one
+        {"tool": "atlas-search/search", "n": 1, "via": "board"}, {"tool": "bash", "n": 1, "via": "board"},
+        {"tool": "post", "n": 3, "via": "board"}, {"tool": "read_file", "n": 5, "via": "board"},
+    ]  # fmt: skip  # the swarm's own tools by their names, by either name of its server; Claude Code's own by the
+    # swarm agent's that does the same; another server's under its name; no count but a whole one
 
 
 def test_an_agent_hears_when_its_budget_runs_low(crew):

@@ -309,6 +309,7 @@ def test_the_front_page_draws_the_history_of_any_range(swarm, runner, tmp_path):
     board.update_post(post, verdict="accepted")
     board.log("error", "hub", "swarm", "The Admin's wake failed: boom")
     board.record_tools("w1", {"read_file": 3, "post": 1}, "board")
+    board.record_tools("w2", {"swarm/post": 2}, "board")  # as the board kept a Claude agent's call at first
     own.record_tools(ME, {"knowledge_search": 2}, "mcp", "VS Code")
     now = time.time()
     daemon.board.keep_subagent({"id": "a1", "user": ME, "model": "claude", "mode": "none", "client": "VS Code",
@@ -332,16 +333,12 @@ def test_the_front_page_draws_the_history_of_any_range(swarm, runner, tmp_path):
     assert today["requests_by"] == {"local": 4, "cern": 0, "claude": 1, "other": 0}  # by where they ran
     assert today["usd_by"] == {"local": 0.0, "cern": 0.0, "claude": 0.25, "other": 0.0}
     assert (today["done"], today["failed"], today["accepted"], today["subagents"]) == (1, 1, 1, 1)
-    assert today["tools"] == {"board": 4, "agent": 0, "mcp": 2}
+    assert today["tools"] == {"board": 6, "agent": 0, "mcp": 2}
     assert today["slots"] == {"running": 1.0, "capacity": 2.0, "waiting": 1.0}  # of the GPU pcs' models
     [lane] = [lane for lane in days["lanes"] if lane["forum"] == forum]
     assert len(lane["accepted"]) == 1 and lane["owner"] == ME
-    assert [(row["tool"], row["calls"]) for row in days["tools"]] == [
-        ("read_file", 3),
-        ("knowledge_search", 2),
-        ("post", 1),
-    ]
-    assert days["tools"][1]["mcp"] == 2
+    assert {row["tool"]: row["calls"] for row in days["tools"]} == {"read_file": 3, "post": 3, "knowledge_search": 2}
+    assert [row["mcp"] for row in days["tools"] if row["tool"] == "knowledge_search"] == [2]  # one tool, whoever called
     users = {row["user"]: row for row in days["users"]}
     assert (users[ME]["board"], users[ME]["own"]) == (1107, 20)
     assert days["forums"] == [{"forum": forum, "owner": ME, "tokens": 1107, "usd": 0.25}]
