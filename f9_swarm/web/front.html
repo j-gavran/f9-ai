@@ -358,7 +358,7 @@ async function viewHome() {
   const range = `/api/history?${new URLSearchParams({from: bounds.from, to: bounds.to, step: bounds.step})}`;
   const [now, history, hosts] = await Promise.all([api("/api/activity"), apiQuery(range), api("/api/compute").catch(() => [])]);
   homeDrawn = {from: history.start, to: history.end, step: history.step, buckets: history.buckets};
-  return homeNow(now, hosts) + homeModels(now) + homeGpus(hosts) + homeHistory(history, now) + homeResults(now);
+  return homeNow(now, hosts) + homeModels(now) + homeGpus(hosts) + homeHistory(history, now) + homeResults(now) + homeLatestFailures(history);
 }
 
 // A GET of the daemon's API at `path`, which has its own query already.
@@ -534,9 +534,6 @@ function homeHistory(history, now) {
         more: (bucket) => [["", "subagents done", compact(bucket.done_own || 0)], ["", "subagents failed", compact(bucket.failed_own || 0)]]})),
     chartSection("Conclusions accepted", compact(sum((bucket) => bucket.accepted)), "", "No conclusion accepted in this range.",
       columnChart(history, {label: "Conclusions accepted", series: [["accepted", "conclusions accepted", "s-count"]], value: (bucket) => bucket.accepted, whole: true})),
-    chartSection("Subagents started", compact(sum((bucket) => bucket.subagents)), "by the users' chats, their VS Code and f9-swarm run",
-      "No subagent started in this range.",
-      columnChart(history, {label: "Subagents started", series: [["subagents", "subagents started", "s-count"]], value: (bucket) => bucket.subagents, whole: true})),
     chartSection("Tool calls", compact(sum(viaSum)), "by the agents of the subforums, the subagents and the users' MCP clients",
       "No tool call in this range.",
       columnChart(history, {label: "Tool calls", series: [["tools", "tool calls", "s-count"]], value: viaSum, whole: true,
@@ -548,7 +545,7 @@ function homeHistory(history, now) {
       heatChart(history.load.map((row) => ({name: row.model, tier: row.tier, cells: row.cells})), history, modelCell, "Each model's slots in use in each step", "in use")),
   ];
   return `<div class="card home" id="history"><div class="label">History</div><h2 class="home-title">What the swarm did</h2>
-    ${rangeControls(bounds)}${charts.join("")}<div class="home-grid">${homeBreakdowns(history)}</div></div>`;
+    ${rangeControls(bounds)}${charts.join("")}<div class="home-grid">${homeBreakdowns(history)}</div>${homeOutsideHistory(history)}</div>`;
 }
 
 // A measure of the history: its heading with its total in the range, a note under it, and its chart, or `empty` when
@@ -765,7 +762,7 @@ function modelCell(cell) {
   return {share, rows, waiting: cell.most > 0};
 }
 
-// What the range holds by model, user, subforum, tool and client, and its failures.
+// What the range holds by model, user, subforum and tool.
 function homeBreakdowns(history) {
   const models = rankedBars(history.models.slice(0, 12), (row) => row.model, (row) => row.tokens,
     (row) => `${compact(row.tokens)}${row.usd ? ` · ${dollars(row.usd)}` : ""}`,
@@ -781,24 +778,73 @@ function homeBreakdowns(history) {
   return `<section><h3 class="home-sub">Models</h3>${legend(TIER_ORDER.filter((tier) => history.models.some((row) => row.tier === tier)).map((tier) => [`tier-${tier}`, TIER_NAMES[tier]]))}${models}</section>
     <section><h3 class="home-sub">Who used the swarm</h3><div class="meta sub-note">tokens, on the boards and outside them</div>${users}</section>
     <section><h3 class="home-sub">Subforums</h3><div class="meta sub-note">tokens, and dollars</div>${forums}</section>
-    <section><h3 class="home-sub">Tools called</h3><div class="meta sub-note">by the agents of the subforums, the subagents and the users' MCP clients</div>${tools}</section>
-    <section><h3 class="home-sub">Outside the boards</h3>${homeOutsideHistory(history)}</section>
-    <section><h3 class="home-sub">Failures</h3>${homeFailures(history)}</section>`;
+    <section><h3 class="home-sub">Tools called</h3><div class="meta sub-note">by the agents of the subforums, the subagents and the users' MCP clients</div>${tools}</section>`;
 }
 
+// The work outside the boards in the range: each user's own use, by their chats, VS Code, Claude Code and f9-swarm
+// run, their subagents and their MCP clients. Its charts of time, lined up with those above; then who did it, with
+// which apps, and the latest subagents and MCP sessions.
 function homeOutsideHistory(history) {
+  const sum = (pick) => history.buckets.reduce((total, bucket) => total + pick(bucket), 0);
+  const fromClients = (bucket) => Object.entries(bucket.own_clients || {}).sort((a, b) => b[1] - a[1]).map(([client, n]) => ["", `from ${client}`, compact(n)]);
+  const charts = [
+    chartSection("Tokens outside the boards, by where they ran", compact(sum((bucket) => bucket.own)),
+      `${plural(sum((bucket) => bucket.own_requests || 0), "request")} to the models · ${(sum((bucket) => bucket.gpu_own || 0)).toFixed(1)} GPU-hours`,
+      "No tokens outside the boards in this range.",
+      columnChart(history, {label: "Tokens outside the boards", series: TIER_SERIES, value: (bucket, key) => (bucket.own_by || {})[key] || 0, keyed: true,
+        more: (bucket) => [["", "requests", compact(bucket.own_requests || 0)], ...fromClients(bucket)]})),
+    chartSection("Subagents started", compact(sum((bucket) => bucket.subagents)), `${compact(sum((bucket) => bucket.done_own || 0))} done, ${compact(sum((bucket) => bucket.failed_own || 0))} failed`,
+      "No subagent started in this range.",
+      columnChart(history, {label: "Subagents started", series: [["subagents", "subagents started", "s-count"]], value: (bucket) => bucket.subagents, whole: true,
+        more: (bucket) => [["", "done", compact(bucket.done_own || 0)], ["", "failed", compact(bucket.failed_own || 0)]]})),
+    chartSection("Tool calls of the users' MCP clients", compact(sum((bucket) => bucket.tools.mcp || 0)), `${plural(sum((bucket) => bucket.opened || 0), "MCP session")} opened`,
+      "No MCP tool call in this range.",
+      columnChart(history, {label: "MCP tool calls", series: [["mcp", "MCP tool calls", "s-count"]], value: (bucket) => bucket.tools.mcp || 0, whole: true,
+        more: (bucket) => [["", "sessions opened", compact(bucket.opened || 0)]]})),
+  ];
+  const states = (row) => AGENT_STATES.filter(([status]) => row.subagents[status]).map(([status, , name]) => ["", `subagents ${name}`, compact(row.subagents[status])]);
+  const users = rankedBars(history.outside || [], (row) => row.user, (row) => row.tokens, (row) => `${compact(row.tokens)} · ${plural(row.requests, "request")}`,
+    (row) => tipOf(`${row.user}, outside the boards`, [["", "tokens", compact(row.tokens)], ["", "requests to the models", compact(row.requests)], ["", "spent", dollars(row.usd)],
+      ["", "GPU-hours", row.gpu_hours.toFixed(2)], ...states(row), ["", "MCP sessions", compact(row.sessions)], ["", "their tool calls", compact(row.session_calls)]]));
   const clients = rankedBars(history.clients, (row) => row.client, (row) => row.requests, (row) => `${compact(row.requests)} · ${compact(row.tokens)} tokens`,
     (row) => tipOf(row.client, [["", "requests to the models", compact(row.requests)], ["", "tokens", compact(row.tokens)]]));
-  const states = {};
-  for (const row of history.subagents) states[row.status] = (states[row.status] || 0) + row.n;
-  const started = Object.values(states).reduce((sum, n) => sum + n, 0);
-  const parts = AGENT_STATES.map(([status, key, name]) => [key, name, states[status] || 0]);
+  const counts = {};
+  for (const row of history.subagents) counts[row.status] = (counts[row.status] || 0) + row.n;
+  const parts = AGENT_STATES.map(([status, key, name]) => [key, name, counts[status] || 0]);
   const files = history.subagents.reduce((sum, row) => sum + (row.files || 0), 0);
-  const sessions = history.sessions.map((row) => `${esc(row.client || "unknown")} <span class="meta">${plural(row.n, "session")}, ${plural(row.calls, "tool call")}</span>`).join("<br>");
-  return `<div class="meta sub-note">requests to the models, by client</div>${clients}
-    <div class="meta sub-note">subagents: ${started ? `${compact(started)} started, ${plural(files, "file")} changed` : "none started"}</div>
-    ${started ? `${legend(parts.filter(([, , n]) => n).map(([key, name]) => [`p-${key}`, name]))}${thinBar(parts, "Subagents started in this range")}` : ""}
-    <div class="meta sub-note">MCP sessions</div>${sessions || '<div class="empty-note">None in this range.</div>'}`;
+  const mark = (status) => status === "done" ? '<span class="tick-ok" aria-hidden="true">&#10003;</span>'
+    : status === "failed" ? '<span class="fail-mark" aria-hidden="true">&#10007;</span>' : '<span class="run-mark" aria-hidden="true">&bull;</span>';
+  const agents = (history.latest_subagents || []).map((row) => `<li>${mark(row.status)}<b>${esc(row.user)}</b>'s subagent, ${esc(row.status)}
+    <span class="meta">on <i class="box tier-${esc(row.tier)}"></i>${esc(row.model)}, ${esc(row.mode)} mode${row.client ? `, from ${esc(row.client)}` : ""}${row.ended ? `, ${lasted(row.ended - (row.started || row.created))}` : ""}${row.files ? `, ${plural(row.files, "file")} changed` : ""} &middot; ${ago(row.created)}</span></li>`).join("");
+  const sessions = (history.latest_sessions || []).map((row) => `<li>${mark(row.ended ? "ended" : "open")}<b>${esc(row.user)}</b>'s ${esc(row.client || "MCP client")}
+    <span class="meta">${plural(row.calls, "tool call")}, ${row.ended ? lasted(row.ended - row.started) : `open ${lasted(row.seen - row.started)}`} &middot; ${ago(row.started)}</span></li>`).join("");
+  return `<h2 class="home-title home-part">Outside the boards</h2>
+    <div class="meta sub-note">each user's own use, not of a subforum: their chats, VS Code, Claude Code and f9-swarm run, their subagents and their MCP clients</div>
+    ${charts.join("")}
+    <div class="home-grid">
+      <section><h3 class="home-sub">Who worked outside the boards</h3><div class="meta sub-note">tokens, and requests to the models</div>${users}</section>
+      <section><h3 class="home-sub">Apps that asked the models</h3><div class="meta sub-note">requests, and tokens</div>${clients}</section>
+      <section><h3 class="home-sub">Latest subagents</h3><div class="meta sub-note">${compact(parts.reduce((total, [, , n]) => total + n, 0))} started, ${plural(files, "file")} changed</div>
+        ${parts.some(([, , n]) => n) ? `${legend(parts.filter(([, , n]) => n).map(([key, name]) => [`p-${key}`, name]))}${thinBar(parts, "Subagents started in this range")}` : ""}
+        ${agents ? `<ul class="results outside-list">${agents}</ul>` : '<div class="empty-note">None in this range.</div>'}</section>
+      <section><h3 class="home-sub">Latest MCP sessions</h3>
+        ${sessions ? `<ul class="results outside-list">${sessions}</ul>` : '<div class="empty-note">None in this range.</div>'}</section>
+    </div>`;
+}
+
+// How long something lasted, in short: 40 s, 12 min, 3 h 5 min.
+function lasted(seconds) {
+  const s = Math.max(0, Math.round(seconds || 0));
+  if (s < 60) return `${s} s`;
+  if (s < 3600) return `${Math.round(s / 60)} min`;
+  const minutes = Math.round((s % 3600) / 60);
+  return `${Math.floor(s / 3600)} h${minutes ? ` ${minutes} min` : ""}`;
+}
+
+// The latest failures of the range picked above: of tasks, subagents and the swarm itself, the latest first.
+function homeLatestFailures(history) {
+  return `<div class="card home"><div class="label">Failures</div><h3 class="home-sub">The latest failures</h3>
+    <div class="meta sub-note">${esc(rangeName({from: history.start, to: history.end, step: history.step}))}</div>${homeFailures(history)}</div>`;
 }
 
 function homeFailures(history) {

@@ -566,7 +566,8 @@ class Swarm:
                 "start": edges[position], "end": edges[position + 1], "tokens": dict.fromkeys((*TIERS, "other"), 0),
                 "requests_by": dict.fromkeys((*TIERS, "other"), 0), "usd_by": dict.fromkeys((*TIERS, "other"), 0.0),
                 "own": 0, "usd": 0.0, "requests": 0, "gpu_hours": 0.0, "kwh": 0.0, "gpu_own": 0.0, "done": 0,
-                "failed": 0, "done_own": 0, "failed_own": 0, "accepted": 0, "subagents": 0, "tools": dict.fromkeys(TOOL_VIAS, 0),
+                "failed": 0, "done_own": 0, "failed_own": 0, "accepted": 0, "own_by": dict.fromkeys((*TIERS, "other"), 0),
+                "own_requests": 0, "own_clients": {}, "opened": 0, "subagents": 0, "tools": dict.fromkeys(TOOL_VIAS, 0),
                 "slots": {"running": 0.0, "capacity": 0.0, "waiting": 0.0},
             }
             for position in range(len(keys))
@@ -584,6 +585,9 @@ class Swarm:
                 bucket["requests_by"][tier] += requests
                 bucket["usd_by"][tier] += usd
                 bucket["own"] += tokens if row["own"] else 0
+                if row["own"]:
+                    bucket["own_by"][tier] += tokens
+                    bucket["own_requests"] += requests
                 bucket["usd"] += usd
                 bucket["requests"] += requests
         for row in raw["gpu"]:
@@ -591,6 +595,13 @@ class Swarm:
                 bucket["gpu_hours"] += float(row["gpu_hours"] or 0)
                 bucket["kwh"] += float(row["kwh"] or 0)
                 bucket["gpu_own"] += float(row["gpu_hours"] or 0) if row["own"] else 0.0
+        for row in raw["own_clients"]:
+            if (bucket := at(row)) is not None and int(row["n"] or 0):
+                client = str(row["client"] or "other")
+                bucket["own_clients"][client] = bucket["own_clients"].get(client, 0) + int(row["n"] or 0)
+        for row in raw["opened"]:
+            if (bucket := at(row)) is not None:
+                bucket["opened"] += int(row["n"] or 0)
         for row in raw["tasks"]:
             if (bucket := at(row)) is not None:
                 bucket["done" if row["status"] == "done" else "failed"] += int(row["n"] or 0)
@@ -656,6 +667,7 @@ class Swarm:
         for row in raw["by_model"]:
             models.append({**row, "tier": self.tier(row["model"], row["tier"]),
                            "tokens": int(row["input"] or 0) + int(row["cached"] or 0) + int(row["output"] or 0)})  # fmt: skip
+        outside = self.outside(raw, users)
         failures = [{"kind": "task", **row} for row in raw["failed_tasks"]]
         failures += [{"kind": "subagent", **row} for row in raw["failed_agents"]]
         failures += [{"kind": "error", **row} for row in raw["errors"]]
@@ -673,9 +685,44 @@ class Swarm:
             "forums": sorted(listed, key=lambda row: -row["tokens"])[:FORUM_ROWS],
             "clients": sorted(raw["by_client"], key=lambda row: -int(row["requests"] or 0)),
             "tools": sorted(tools.values(), key=lambda row: -row["calls"])[:TOOL_ROWS],
-            "subagents": raw["by_subagent"], "sessions": raw["by_session"],
+            "subagents": raw["by_subagent"], "sessions": raw["by_session"], "outside": outside,
+            "latest_subagents": [{**row, "tier": self.tier(row["model"])} for row in raw["latest_subagents"]],
+            "latest_sessions": raw["latest_sessions"],
             "failures": sorted(failures, key=lambda row: -float(row["time"] or 0))[:FAILURE_ROWS],
         }  # fmt: skip
+
+    @staticmethod
+    def outside(raw: dict[str, list[dict[str, Any]]], users: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+        """Return what each user did outside the boards in the range of history `raw`, the most tokens first: their
+        tokens, requests and dollars there, as `users` counts them, their GPU-hours, their subagents by state, their
+        MCP sessions with their tool calls, and the tool calls of their subagents and MCP clients.
+        """
+        found: dict[str, dict[str, Any]] = {}
+
+        def of(user: str) -> dict[str, Any]:
+            used = users.get(user, {})
+            return found.setdefault(user, {
+                "user": user, "tokens": int(used.get("own") or 0), "requests": 0, "usd": 0.0, "gpu_hours": 0.0,
+                "subagents": {}, "sessions": 0, "session_calls": 0, "tool_calls": 0,
+            })  # fmt: skip
+
+        for row in raw["by_forum"]:
+            if str(row["forum"]).startswith(YOURS):
+                entry = of(str(row["forum"])[len(YOURS) :])
+                entry["requests"] += int(row["requests"] or 0)
+                entry["usd"] += float(row["usd"] or 0)
+        for row in raw["own_gpu"]:
+            of(str(row["forum"])[len(YOURS) :])["gpu_hours"] += float(row["gpu_hours"] or 0)
+        for row in raw["own_tools"]:
+            of(str(row["forum"])[len(YOURS) :])["tool_calls"] += int(row["n"] or 0)
+        for row in raw["user_subagents"]:
+            states = of(str(row["user"]))["subagents"]
+            states[row["status"]] = states.get(row["status"], 0) + int(row["n"] or 0)
+        for row in raw["user_sessions"]:
+            entry = of(str(row["user"]))
+            entry["sessions"] += int(row["n"] or 0)
+            entry["session_calls"] += int(row["calls"] or 0)
+        return sorted(found.values(), key=lambda row: (-row["tokens"], -row["requests"], row["user"]))
 
     def front(self, user: str) -> dict[str, Any]:
         """Return what every page of the website shows, for `user`: the subforums, the topics of every subforum, the

@@ -1832,6 +1832,7 @@ class Board:
         by_update, updated = bucket("updated")
         by_created, created = bucket("created")
         by_end, ended = bucket("ended")
+        by_start, opened = bucket("started")
         return {
             "usage": self._all(
                 f"SELECT {by_time} AS b, model, tier, substr(forum, 1, 1) = '~' AS own, {tokens} AS tokens,"  # noqa: S608  our text
@@ -1929,6 +1930,57 @@ class Board:
             "by_session": self._all(
                 "SELECT kind, client, COUNT(*) AS n, SUM(calls) AS calls FROM sessions WHERE started < ? AND seen >= ?"
                 " GROUP BY kind, client",
+                end,
+                start,
+            ),
+            # Outside the boards, a user's own use: by bucket, the requests of each client and the MCP sessions
+            # opened; by user, what each used; the latest subagents and MCP sessions.
+            "own_clients": self._all(
+                f"SELECT {by_time} AS b, client, SUM(requests) AS n FROM usage WHERE {span}"  # noqa: S608  our text
+                f" AND substr(forum, 1, 1) = '{YOURS}' GROUP BY b, client",
+                *at,
+                start,
+                end,
+            ),
+            "opened": self._all(
+                f"SELECT {by_start} AS b, COUNT(*) AS n FROM sessions WHERE started >= ? AND started < ? GROUP BY b",  # noqa: S608  our text
+                *opened,
+                start,
+                end,
+            ),
+            "own_gpu": self._all(
+                "SELECT forum, SUM(CASE WHEN serving THEN seconds ELSE 0 END) / 3600.0 AS gpu_hours FROM gpu"  # noqa: S608  our text
+                f" WHERE {span} AND substr(forum, 1, 1) = '{YOURS}' GROUP BY forum",
+                start,
+                end,
+            ),
+            "own_tools": self._all(
+                f"SELECT forum, SUM(calls) AS n FROM tools WHERE {span} AND substr(forum, 1, 1) = '{YOURS}'"  # noqa: S608  our text
+                " GROUP BY forum",
+                start,
+                end,
+            ),
+            "user_subagents": self._all(
+                "SELECT user, status, COUNT(*) AS n FROM subagents WHERE created >= ? AND created < ?"
+                " GROUP BY user, status",
+                start,
+                end,
+            ),
+            "user_sessions": self._all(
+                "SELECT user, COUNT(*) AS n, SUM(calls) AS calls FROM sessions WHERE started < ? AND seen >= ?"
+                " GROUP BY user",
+                end,
+                start,
+            ),
+            "latest_subagents": self._all(
+                "SELECT id, user, model, mode, client, status, created, started, ended, files FROM subagents"
+                " WHERE created >= ? AND created < ? ORDER BY created DESC LIMIT 12",
+                start,
+                end,
+            ),
+            "latest_sessions": self._all(
+                "SELECT user, kind, client, started, seen, ended, calls FROM sessions WHERE started < ? AND seen >= ?"
+                " ORDER BY started DESC LIMIT 12",
                 end,
                 start,
             ),
