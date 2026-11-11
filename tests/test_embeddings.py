@@ -212,3 +212,34 @@ def test_the_embedding_model_embeds_texts_in_their_order_and_searches_as_questio
     assert embed_module.embed(config, ["first", "second"], query=True) == [vec(1, 0), vec(0, 1)]
     assert sent[0][0].startswith("Instruct: ") and sent[0][0].endswith("Query: first")
     assert embed_module.embed(config, ["first", "second"]) == [vec(1, 0), vec(0, 1)] and sent[1] == ["first", "second"]
+
+
+def test_a_text_too_long_for_the_embedders_context_is_cut_to_fit_and_the_others_keep_theirs(config_file, monkeypatch):
+    config = load_config(config_file())
+    config.models["qwen3-embedding-0.6b"] = SimpleNamespace(kind="embedding", name="qwen3-embedding-0.6b")
+    monkeypatch.setattr(embed_module, "LocalModel", SimpleNamespace)
+    monkeypatch.setattr(embed_module, "_server", lambda config, model: SimpleNamespace(root="http://127.0.0.1:1"))
+    sent = []
+
+    def post(url, json, timeout):  # as llama.cpp: a token each two characters, as code makes, and a context of 100
+        sent.append([len(text) for text in json["input"]])
+        request = httpx.Request("POST", url)
+        longest = max(len(text) // 2 for text in json["input"])
+        if longest > 100:
+            error = {"code": 400, "type": "exceed_context_size_error", "n_prompt_tokens": longest, "n_ctx": 100}
+            return httpx.Response(400, json={"error": error}, request=request)
+        data = [{"index": index, "embedding": [float(len(text))]} for index, text in enumerate(json["input"])]
+        return httpx.Response(200, json={"data": data}, request=request)
+
+    monkeypatch.setattr(embed_module.httpx, "post", post)
+    vectors = embed_module.embed(config, ["short", "x" * 600, "also short"])
+    assert sent[0] == [5, 600, 10]  # the batch, refused
+    assert [struct.unpack("f", vector)[0] for vector in vectors] == [5.0, 180.0, 10.0]  # 600 cut to 0.9 of the context
+    assert sent[1:] == [[5], [600], [180], [10]]  # then each alone, the long one refused and cut to fit
+
+    def refused(url, json, timeout):
+        return httpx.Response(400, json={"error": {"type": "invalid_request"}}, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(embed_module.httpx, "post", refused)
+    with pytest.raises(httpx.HTTPStatusError):  # any other refusal is the caller's to hear
+        embed_module.embed(config, ["short"])
