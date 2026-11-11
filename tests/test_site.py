@@ -1085,3 +1085,16 @@ def test_the_charts_of_home_have_round_ticks_whole_ones_for_a_count(tmp_path):
     done = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60)
     assert json.loads(done.stdout) == [[0, 1, 2, 3], [0, 0.1, 0.2, 0.3], [0, 1], [0, 5, 10, 15, 20], [0, 1]]
     assert "Show as a table" not in front and "sparkline" not in front  # every measure a chart of its own
+
+
+def test_home_has_its_work_outside_the_boards_in_a_part_of_its_own_and_the_failures_after_the_results():
+    page = FRONT.read_text()
+    assert "+ homeResults(now) + homeLatestFailures(history);" in page  # the latest failures, after the results
+    breakdowns = page[page.index("function homeBreakdowns(") : page.index("function homeOutsideHistory(")]
+    assert "Failures" not in breakdowns and "Outside the boards" not in breakdowns
+    history = page[page.index("function homeHistory(") : page.index("function chartSection(")]
+    assert "${homeOutsideHistory(history)}" in history and "Subagents started" not in history
+    outside = page[page.index("function homeOutsideHistory(") : page.index("function lasted(")]
+    for part in ("Tokens outside the boards, by where they ran", "Subagents started", "Tool calls of the users' MCP clients",
+                 "Who worked outside the boards", "Apps that asked the models", "Latest subagents", "Latest MCP sessions"):  # fmt: skip
+        assert part in outside

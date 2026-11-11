@@ -340,6 +340,16 @@ def test_the_front_page_draws_the_history_of_any_range(swarm, runner, tmp_path):
     assert today["usd_by"] == {"local": 0.0, "cern": 0.0, "claude": 0.25, "other": 0.0}
     assert (today["done"], today["failed"], today["accepted"], today["subagents"]) == (2, 2, 1, 1)  # with subagents
     assert (today["done_own"], today["failed_own"]) == (1, 1)
+    assert today["own_by"] == {"local": 20, "cern": 0, "claude": 0, "other": 0}  # outside the boards, by where it ran
+    assert (today["own_requests"], today["own_clients"], today["opened"]) == (1, {"VS Code": 1}, 1)
+    assert days["outside"] == [{
+        "user": ME, "tokens": 20, "requests": 1, "usd": 0.0, "gpu_hours": 1.0, "subagents": {"done": 1, "failed": 1},
+        "sessions": 1, "session_calls": 2, "tool_calls": 2,
+    }]  # fmt: skip  # what each user did outside the boards
+    assert [(row["id"], row["status"], row["tier"]) for row in days["latest_subagents"]] == [
+        ("a1", "failed", "claude"), ("a2", "done", "local"),
+    ]  # fmt: skip  # the latest started first
+    assert [(row["user"], row["client"], row["calls"]) for row in days["latest_sessions"]] == [(ME, "VS Code", 2)]
     assert today["tools"] == {"board": 11, "agent": 0, "mcp": 2}
     assert today["slots"] == {"running": 1.0, "capacity": 2.0, "waiting": 1.0}  # of the GPU pcs' models
     [lane] = [lane for lane in days["lanes"] if lane["forum"] == forum]
