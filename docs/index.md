@@ -4,8 +4,6 @@ hide:
   - toc
 ---
 
-![F9 Swarm: agentic swarm framework for high energy physics research](images/banner.png){ .f9-banner .off-glb }
-
 <div class="f9-hero" markdown>
 
 <div class="f9-hero__text" markdown>
