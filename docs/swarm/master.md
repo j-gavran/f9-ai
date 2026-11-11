@@ -46,6 +46,10 @@ alone. Its page shows, and refreshes as they change:
   with `f9-swarm login`. Their runner goes on.
 - **Block** a user: nothing they ask is done, and their runner stops, until a master unblocks them. A master is
   never blocked.
+- **Reset every cost to zero**, on the Costs tab or the Master page: clears the books of the whole swarm, once you
+  type `reset`. The Costs tab, each subforum's costs and what its caps count, and each pledge's spend today all
+  start again from zero; every open subforum hears of it on its log. It cannot be undone: the board's daily
+  backups keep the old books. The names of deleted subforums stay taken.
 
 A master also acts as the Admin of any subforum from the command line, with `--swarm NAME`, as its owner does: to
 hire, retire, or cancel a task, for example. The subforum's log keeps each such action of a master.
@@ -85,3 +89,4 @@ model. Every user reads them on the Pledges page.
 | `f9-swarm master alloc reserve WHO MODEL [N] --reason R` | keeps N slots of a GPU model for WHO; without N it lifts the reserve |
 | `f9-swarm master alloc gpu NAME off --reason R` | keeps a subforum off the GPU pcs; `on` lets it back |
 | `f9-swarm master alloc pc PC MODEL out --reason R` | takes a pc out of a model, or `*` for every one; `in` puts it back |
+| `f9-swarm master reset-costs --reason R` | resets every cost of the swarm to zero |

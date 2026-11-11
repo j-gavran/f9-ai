@@ -101,6 +101,13 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     user.add_argument("action", choices=["signout", "block", "unblock"])
     user.add_argument("name")
     user.add_argument("--reason", required=True, help=REASON)
+    reset = actions.add_parser(
+        "reset-costs",
+        parents=[common],
+        help="clear every cost of the swarm to zero: the Costs tab, each subforum's costs and what its caps count, "
+        "and each pledge's spend today",
+    )
+    reset.add_argument("--reason", required=True, help=REASON)
 
 
 def _print(text: str) -> None:
@@ -180,6 +187,10 @@ def _act(args: argparse.Namespace, link: DaemonLink, token: str) -> int:
     elif action == "runner":
         link.call("POST", f"/api/master/runners/{quote(args.user)}/{args.action}", token, data)
         _print(f"The runner of {args.user}: {args.action}.")
+    elif action == "reset-costs":
+        data["confirm"] = "reset"  # the command is the word
+        answer = link.call("POST", "/api/master/costs/reset", token, data)
+        _print(f"Every cost of the swarm is zero now: {answer['calls']} calls and {answer['gpu']} GPU records cleared.")
     else:
         answer = link.call("POST", f"/api/master/users/{quote(args.name)}/{args.action}", token, data)
         _print(

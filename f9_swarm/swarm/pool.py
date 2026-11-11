@@ -417,6 +417,11 @@ class Pool:
 
     # What a subforum may start, and where.
 
+    def forget_spend(self) -> None:
+        """Forget the dollars each pledge paid today, as reused: the books were cleared."""
+        with self._lock:
+            self._spent.clear()
+
     def spent_today(self, user: str) -> float:
         """Return the dollars the pledge of `user` paid since midnight, reused for SPEND_SECONDS."""
         now = time.time()

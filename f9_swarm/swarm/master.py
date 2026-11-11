@@ -1,8 +1,9 @@
 """The swarm's masters: the users who steer the whole swarm, such as the one who runs its daemon.
 
 A master pauses, resumes, stops or deletes any subforum and changes its caps; kills the processes the runners run;
-stops a model server on a GPU pc; drains or disconnects a runner; signs a user out, or blocks them. Every action
-needs a reason: the master's log keeps it, and the subforum concerned hears of it on its own log.
+stops a model server on a GPU pc; drains or disconnects a runner; signs a user out, or blocks them; resets every cost
+of the swarm to zero. Every action needs a reason: the master's log keeps it, and the subforum concerned hears of it
+on its own log.
 """
 
 import json
@@ -30,6 +31,7 @@ RUNNER_ACTIONS = {
 }
 USER_ACTIONS = ("signout", "block", "unblock")
 ALLOCATION_ACTIONS = ("weight", "cap", "reserve", "gpu", "pc")
+RESET = "reset"  # what a master types to clear the books of the swarm
 
 
 def _number(value: Any, name: str) -> float:
@@ -117,7 +119,31 @@ class Master:
             return self.user(master, parts[1], parts[2], reason)
         if len(parts) == 2 and parts[0] == "allocations" and parts[1] in ALLOCATION_ACTIONS:
             return self.allocate(master, parts[1], reason, data)
+        if parts == ["costs", "reset"]:
+            return self.reset_costs(master, reason, data)
         raise NotFound(f"No action of the masters {'/'.join(parts)}.")
+
+    def reset_costs(self, master: str, reason: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Clear the books of the whole swarm to zero, once the master typed RESET: the Costs tab, each subforum's
+        costs and what its caps count, and each pledge's spend today. Every open subforum hears of it.
+        """
+        if str(data.get("confirm") or "").strip() != RESET:
+            raise BoardError(
+                f"Type {RESET} to clear every cost of the swarm to zero: the Costs tab, each subforum's costs and what "
+                "its caps count, and each pledge's spend today. It cannot be undone; the board's backups keep the old."
+            )
+        swarm = self.swarm
+        cleared = swarm.board.clear_costs()
+        swarm.pool.forget_spend()
+        did = (
+            f"reset every cost of the swarm to zero ({cleared['calls']} calls and {cleared['gpu']} records of GPU time "
+            "cleared): each subforum's costs and what its caps count start again from zero"
+        )
+        self.record(master, did, reason)
+        text = f"The swarm's master {master} {did}: {reason}"
+        for forum in list(swarm.hubs):  # the open ones, whose caps count anew
+            swarm.board.scope(forum).log(KIND, master, "swarm", text)
+        return {"reset": True, **cleared}
 
     def forum(self, master: str, forum: str, action: str, reason: str, data: dict[str, Any]) -> dict[str, Any]:
         """Pause, resume, stop or delete subforum `forum` of any user, or change its caps."""
