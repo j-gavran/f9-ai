@@ -24,6 +24,7 @@ from f9_swarm.agents.claude import ClaudeModel, ClaudeSession, SessionOptions
 from f9_swarm.agents.runs import Run, RunStore
 from f9_swarm.config import Config, load_config
 from f9_swarm.swarm.admin import SHARED, SPECS, AdminTools, manual_of, order_file, result_file, write_private
+from f9_swarm.swarm.board import ADMIN_SERVER
 from f9_swarm.swarm.client import api_client, api_env
 from f9_swarm.swarm.lifecycle import files_of
 from f9_swarm.swarm.member import connect, taken
@@ -99,8 +100,8 @@ def session(
     # In a file only its owner reads: on the command line, the token would show in everyone's `ps`.
     config_file = directory / "logs" / "mcp-admin.json"
     config_file.unlink(missing_ok=True)
-    write_private(config_file, json.dumps({"mcpServers": {"admin": server}}))
-    options = SessionOptions(instructions(config), config_file, [f"mcp__admin__{name}" for name in SPECS])
+    write_private(config_file, json.dumps({"mcpServers": {ADMIN_SERVER: server}}))
+    options = SessionOptions(instructions(config), config_file, [f"mcp__{ADMIN_SERVER}__{name}" for name in SPECS])
     claude = dataclasses.replace(config.claude, run_usd=float(order["budget"]))
     ClaudeSession(claude, model, order["effort"], options).execute(run, store)
 
