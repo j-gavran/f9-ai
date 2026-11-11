@@ -520,14 +520,18 @@ function homeHistory(history, now) {
     chartSection("Dollars spent, by where they ran", dollars(sum((bucket) => bucket.usd)), "the GPU pcs and the CERN AI Gateway are free",
       "Nothing spent in this range.",
       columnChart(history, {label: "Dollars", series: TIER_SERIES, value: (bucket, key) => (bucket.usd_by || {})[key] || 0, format: dollars, keyed: true})),
-    chartSection("GPU-hours of the swarm's servers", sum((bucket) => bucket.gpu_hours).toFixed(1), kwh ? `${kwh.toFixed(1)} kWh` : "",
+    chartSection("GPU-hours of the swarm's servers", sum((bucket) => bucket.gpu_hours).toFixed(1),
+      [kwh ? `${kwh.toFixed(1)} kWh` : "", `${sum((bucket) => bucket.gpu_own || 0).toFixed(1)} of them outside the boards`].filter(Boolean).join(" · "),
       "No GPU time in this range.",
       columnChart(history, {label: "GPU-hours", series: [["gpu", "GPU-hours", "tier-local"]], value: (bucket) => bucket.gpu_hours,
-        format: (value) => value.toFixed(value && value < 1 ? 2 : 1), more: (bucket) => [["", "kWh", bucket.kwh.toFixed(2)]]})),
+        format: (value) => value.toFixed(value && value < 1 ? 2 : 1),
+        more: (bucket) => [["", "kWh", bucket.kwh.toFixed(2)], ["", "outside the boards", (bucket.gpu_own || 0).toFixed(2)]]})),
     slotsChart(history),
-    chartSection("Tasks, done and failed", `${compact(sum((bucket) => bucket.done))} done`, `${compact(sum((bucket) => bucket.failed))} failed`,
-      "No task done or failed in this range.",
-      columnChart(history, {label: "Tasks", series: [["done", "done", "s-done"], ["failed", "failed", "s-failed"]], value: (bucket, key) => bucket[key], whole: true})),
+    chartSection("Tasks and subagents, done and failed", `${compact(sum((bucket) => bucket.done))} done`,
+      `${compact(sum((bucket) => bucket.failed))} failed · ${compact(sum((bucket) => (bucket.done_own || 0) + (bucket.failed_own || 0)))} of them subagents, outside the boards`,
+      "No task or subagent done or failed in this range.",
+      columnChart(history, {label: "Tasks and subagents", series: [["done", "done", "s-done"], ["failed", "failed", "s-failed"]], value: (bucket, key) => bucket[key], whole: true,
+        more: (bucket) => [["", "subagents done", compact(bucket.done_own || 0)], ["", "subagents failed", compact(bucket.failed_own || 0)]]})),
     chartSection("Conclusions accepted", compact(sum((bucket) => bucket.accepted)), "", "No conclusion accepted in this range.",
       columnChart(history, {label: "Conclusions accepted", series: [["accepted", "conclusions accepted", "s-count"]], value: (bucket) => bucket.accepted, whole: true})),
     chartSection("Subagents started", compact(sum((bucket) => bucket.subagents)), "by the users' chats, their VS Code and f9-swarm run",
@@ -1278,7 +1282,9 @@ async function viewCosts() {
   const usd = (value) => `$${Number(value || 0).toFixed(2)}`;
   const hours = (value) => Number(value || 0).toFixed(2);
   const total = costs.total;
-  const forums = costs.by_forum.map((row) => `<tr><td>${row.status === "deleted" ? esc(row.forum) : `<a href="${forumLink(row.forum, "#/costs")}">${esc(row.forum)}</a>`} ${statusPill(row.status)}</td>
+  const named = (row) => row.status === "outside" ? `<i>outside the boards</i>`
+    : `${row.status === "deleted" ? esc(row.forum) : `<a href="${forumLink(row.forum, "#/costs")}">${esc(row.forum)}</a>`} ${statusPill(row.status)}`;
+  const forums = costs.by_forum.map((row) => `<tr><td>${named(row)}</td>
     <td>${esc(row.owner)}</td><td>${usd(row.usd)}</td><td>${hours(row.gpu_hours)}</td><td>${Number(row.kwh || 0).toFixed(2)}</td><td>${row.tokens || 0}</td></tr>`).join("");
   const models = costs.by_model.map((row) => `<tr><td>${esc(row.model)}</td><td>${esc(row.tier)}</td><td>${usd(row.usd)}</td><td>${row.tokens || 0}</td><td>${row.calls}</td></tr>`).join("");
   const users = costs.by_user.map((row) => `<tr><td>${esc(row.user || "unknown")}</td><td>${usd(row.usd)}</td><td>${row.tokens || 0}</td><td>${row.calls}</td></tr>`).join("");

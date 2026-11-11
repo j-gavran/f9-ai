@@ -302,6 +302,7 @@ def test_the_front_page_draws_the_history_of_any_range(swarm, runner, tmp_path):
     board.record_usage("admin", "gone-model", "admin", output_tokens=7)  # a model no longer in the config
     own.record_usage(ME, "m", "local", input_tokens=20, role="session", client="VS Code", requests=1)
     board.record_gpu("pc01", 7200.0, True, 80, 200.0)
+    own.record_gpu("m", 3600.0, True, None, 100.0)  # your subagents and chats on the GPU pcs
     board.update_task(board.add_task("admin", "Fix it"), status="done")
     board.update_task(board.add_task("admin", "Break it"), status="failed")
     board.add_task("admin", "Still open")  # neither done nor failed: not counted
@@ -316,6 +317,9 @@ def test_the_front_page_draws_the_history_of_any_range(swarm, runner, tmp_path):
     daemon.board.keep_subagent({"id": "a1", "user": ME, "model": "claude", "mode": "none", "client": "VS Code",
                                 "runner": ME, "status": "failed", "created": now, "started": now, "ended": now,
                                 "files": 2})  # fmt: skip
+    daemon.board.keep_subagent({"id": "a2", "user": ME, "model": "m", "mode": "none", "client": "VS Code",
+                                "runner": ME, "status": "done", "created": now - 5 * 86400, "started": now - 5 * 86400,
+                                "ended": now, "files": 0})  # fmt: skip  # started days ago, done today
     daemon.board.keep_session("0123456789abcdef", ME, "mcp", "VS Code", calls=2)
     pc = {"host": "pc01", "utilization": 50, "used_mib": 1000, "total_mib": 8000, "swarm_mib": 900, "power_w": 100.0}
     daemon.board.record_samples([pc], [{"model": "m", "running": 1, "capacity": 2, "waiting": 1}])
@@ -330,10 +334,12 @@ def test_the_front_page_draws_the_history_of_any_range(swarm, runner, tmp_path):
     assert len(days["buckets"]) == 30 and days["buckets"][-1]["start"] == midnight.timestamp()  # today, last
     today = days["buckets"][-1]
     assert today["tokens"] == {"local": 1020, "cern": 0, "claude": 100, "other": 7} and today["own"] == 20
-    assert (today["usd"], today["requests"], today["gpu_hours"], today["kwh"]) == (0.25, 5, 2.0, 0.4)
+    assert (today["usd"], today["requests"], today["gpu_hours"], today["kwh"]) == (0.25, 5, 3.0, 0.5)
+    assert today["gpu_own"] == 1.0  # of them outside the boards
     assert today["requests_by"] == {"local": 4, "cern": 0, "claude": 1, "other": 0}  # by where they ran
     assert today["usd_by"] == {"local": 0.0, "cern": 0.0, "claude": 0.25, "other": 0.0}
-    assert (today["done"], today["failed"], today["accepted"], today["subagents"]) == (1, 1, 1, 1)
+    assert (today["done"], today["failed"], today["accepted"], today["subagents"]) == (2, 2, 1, 1)  # with subagents
+    assert (today["done_own"], today["failed_own"]) == (1, 1)
     assert today["tools"] == {"board": 11, "agent": 0, "mcp": 2}
     assert today["slots"] == {"running": 1.0, "capacity": 2.0, "waiting": 1.0}  # of the GPU pcs' models
     [lane] = [lane for lane in days["lanes"] if lane["forum"] == forum]
@@ -351,7 +357,10 @@ def test_the_front_page_draws_the_history_of_any_range(swarm, runner, tmp_path):
         ("gone-model", "other"),
     }
     assert days["clients"] == [{"client": "VS Code", "tokens": 20, "requests": 1}]
-    assert days["subagents"] == [{"status": "failed", "model": "claude", "client": "VS Code", "n": 1, "files": 2}]
+    assert days["subagents"] == [
+        {"status": "done", "model": "m", "client": "VS Code", "n": 1, "files": 0},
+        {"status": "failed", "model": "claude", "client": "VS Code", "n": 1, "files": 2},
+    ]
     assert days["sessions"] == [{"kind": "mcp", "client": "VS Code", "n": 1, "calls": 2}]
     assert {row["kind"] for row in days["failures"]} == {"task", "subagent", "error"}
     assert days["pcs"][0]["host"] == "pc01" and days["pcs"][0]["cells"][-1]["utilization"] == 50.0
@@ -1048,7 +1057,7 @@ def test_a_topic_shows_its_threads_of_every_subforum_and_of_one_tag_if_asked(swa
     assert httpx.get(f"{url}/api/topic", params={"token": "nope", "topic": "io"}).status_code == 403
 
 
-def test_the_front_page_has_the_costs_of_every_subforum(swarm, tmp_path):
+def test_the_front_page_has_the_costs_of_every_subforum_and_outside_the_boards(swarm, tmp_path, monkeypatch):
     daemon, config, url = swarm
     token = sign_in(daemon)
     mine = join(daemon, config, token, repository(tmp_path / "a"), goal="Find the NaN")
@@ -1059,13 +1068,18 @@ def test_the_front_page_has_the_costs_of_every_subforum(swarm, tmp_path):
     daemon.board.scope(theirs).record_usage("worker-1", "claude", "claude", output_tokens=500, usd=0.5, runner="bob")
     daemon.board.scope(theirs).record_usage("worker-2", "m", "local", output_tokens=200, runner=ME)
     daemon.board.scope(theirs).record_gpu("m", 7200, True, None, 100.0)
+    daemon.board.scope(f"~{ME}").record_usage(ME, "m", "local", output_tokens=100, role="session", runner=ME)
+    monkeypatch.setattr(daemon.pool, "meter", lambda: {(f"~{ME}", "m"): 3600.0, (theirs, "m"): 1800.0})
+    daemon.meter(fresh=False)  # your chats' slots on the GPU pcs, and the wakes of bob's Admin there
     costs = httpx.get(f"{url}/api/costs", params={"token": token}).json()
-    assert costs["total"] == {"usd": 2.0, "gpu_hours": 2.0, "kwh": 0.2, "tokens": 1700}
+    assert costs["total"] == {"usd": 2.0, "gpu_hours": 3.5, "kwh": 0.2, "tokens": 1800}  # no probe: no power known
     assert [(row["forum"], row["owner"], row["usd"]) for row in costs["by_forum"]] == [
         (mine, ME, 1.5),
         (theirs, "bob", 0.5),
+        (f"~{ME}", ME, 0.0),
     ]
-    assert costs["by_forum"][1]["gpu_hours"] == 2.0 and costs["by_forum"][0]["status"] == "running"
+    assert (costs["by_forum"][2]["status"], costs["by_forum"][2]["gpu_hours"]) == ("outside", 1.0)  # outside the boards
+    assert costs["by_forum"][1]["gpu_hours"] == 2.5 and costs["by_forum"][0]["status"] == "running"
     assert [(row["model"], row["usd"]) for row in costs["by_model"]] == [("claude", 2.0), ("m", 0.0)]
     assert [(row["user"], row["usd"]) for row in costs["by_user"]] == [(ME, 1.5), ("bob", 0.5)]
     daemon._front = None

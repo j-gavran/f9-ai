@@ -1812,9 +1812,9 @@ class Board:
     def history(self, start: float, end: float, step: float | None) -> dict[str, list[dict[str, Any]]]:
         """Return what the whole board recorded from `start` to `end`, for the front page's pictures: by bucket `b`,
         of `step` seconds from `start` or the local date when `step` is None, the tokens, dollars and requests by model
-        and tier, in a subforum or outside every board (`own`); the GPU-hours and kWh; the tasks done and failed; the
-        conclusions accepted; the subagents started; the tool calls; and the samples of the pcs and of the models'
-        slots. Of the whole range besides: the usage by subforum, by model and by client; the tool calls by tool;
+        and tier, in a subforum or outside every board (`own`); the GPU-hours and kWh, alike; the tasks done and
+        failed, and the subagents that ended so; the conclusions accepted; the subagents started; the tool calls; and
+        the samples of the pcs and of the models' slots. Of the whole range besides: the usage by subforum, by model and by client; the tool calls by tool;
         the subagents by status, model and client; the sessions by client; and the latest failures.
         """
 
@@ -1828,6 +1828,7 @@ class Board:
         by_time, at = bucket("time")
         by_update, updated = bucket("updated")
         by_created, created = bucket("created")
+        by_end, ended = bucket("ended")
         return {
             "usage": self._all(
                 f"SELECT {by_time} AS b, model, tier, substr(forum, 1, 1) = '~' AS own, {tokens} AS tokens,"  # noqa: S608  our text
@@ -1837,9 +1838,10 @@ class Board:
                 end,
             ),
             "gpu": self._all(
-                f"SELECT {by_time} AS b, SUM(CASE WHEN serving THEN seconds ELSE 0 END) / 3600.0 AS gpu_hours,"  # noqa: S608  our text
+                f"SELECT {by_time} AS b, substr(forum, 1, 1) = '~' AS own,"  # noqa: S608  our text
+                " SUM(CASE WHEN serving THEN seconds ELSE 0 END) / 3600.0 AS gpu_hours,"
                 " SUM(CASE WHEN serving AND power_w IS NOT NULL THEN power_w * seconds ELSE 0 END) / 3.6e6 AS kwh"
-                f" FROM gpu WHERE {span} GROUP BY b",
+                f" FROM gpu WHERE {span} GROUP BY b, own",
                 *at,
                 start,
                 end,
@@ -1848,6 +1850,13 @@ class Board:
                 f"SELECT {by_update} AS b, status, COUNT(*) AS n FROM tasks WHERE status IN ('done', 'failed')"  # noqa: S608  our text
                 " AND updated >= ? AND updated < ? GROUP BY b, status",
                 *updated,
+                start,
+                end,
+            ),
+            "ended": self._all(
+                f"SELECT {by_end} AS b, status, COUNT(*) AS n FROM subagents WHERE status IN ('done', 'failed')"  # noqa: S608  our text
+                " AND ended >= ? AND ended < ? GROUP BY b, status",
+                *ended,
                 start,
                 end,
             ),
