@@ -159,7 +159,8 @@ def test_the_hub_takes_topics_and_lists_them(running):
     post = worker.post("/api/posts", {"type": "finding", "title": "Loss is NaN", "topics": ["PyTorch", "nan"]})["id"]
     worker.post("/api/posts", {"type": "finding", "title": "Slow GPU", "topics": ["gpu"]})
     assert hub.board.get_post(post)["topics"] == ["pytorch", "nan"]
-    assert [thread["id"] for thread in admin.get("/api/threads", topic="pytorch")] == [post]
+    board = admin.get("/api/threads", topic="pytorch")
+    assert [thread["id"] for thread in board["threads"]] == [post] and board["types"] == {"finding": 1}
     assert {item["topic"] for item in admin.get("/api/topics")} == {"pytorch", "nan", "gpu"}
     assert [found["id"] for found in worker.get("/api/search", q="", topic="nan")] == [post]
     assert {item["topic"] for item in admin.get("/api/state")["topics"]} == {"pytorch", "nan", "gpu"}

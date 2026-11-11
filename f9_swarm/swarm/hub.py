@@ -1889,8 +1889,12 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
     if method == "GET":
         if parts == ["state"]:
             return hub.state()
-        if parts == ["threads"]:
-            return board.threads(query.get("subforum"), topic=query.get("topic") or None)
+        if parts == ["threads"]:  # the board's threads, of one type if asked, and how many threads have each type
+            subforum, topic = query.get("subforum"), query.get("topic") or None
+            return {
+                "threads": board.threads(subforum, topic=topic, kind=query.get("type") or None),
+                "types": board.thread_types(subforum, topic=topic),
+            }
         if parts == ["topics"]:
             return board.topics(everywhere=bool(query.get("everywhere")))
         if len(parts) == 2 and parts[0] == "threads":

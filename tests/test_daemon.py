@@ -1024,24 +1024,27 @@ def test_a_subforum_s_tasks_take_their_share_of_what_the_gpus_draw(swarm, tmp_pa
     )
 
 
-def test_a_topic_shows_its_latest_threads_of_every_subforum(swarm, runner, tmp_path, monkeypatch):
+def test_a_topic_shows_its_threads_of_every_subforum_and_of_one_tag_if_asked(swarm, runner, tmp_path):
     daemon, config, url = swarm
-    monkeypatch.setattr(daemon_module, "FRONT_THREADS", 2)
     forum = join(daemon, config, runner.token, repository(tmp_path / "a"))
     admin = Actor("admin", "admin")
     posts = (
-        ("An old one", ["io"]),
-        ("Profile first", ["io"]),
-        ("Then cache", ["io"]),
-        ("Unrelated", []),
-        ("Newer", []),
+        ("An old one", "guidance", ["io"]),
+        ("Profile first", "finding", ["io"]),
+        ("Then cache", "guidance", ["io"]),
+        ("Unrelated", "guidance", []),
+        ("Newer", "finding", []),
     )
-    for title, topics in posts:
-        daemon.hubs[forum].post(admin, {"type": "guidance", "title": title, "topics": topics})
+    for title, kind, topics in posts:
+        daemon.hubs[forum].post(admin, {"type": kind, "title": title, "body": "Why.", "topics": topics})
     front = httpx.get(f"{url}/api/front", params={"token": runner.token}).json()
     assert "io" in {item["topic"] for item in front["topics"]}
-    threads = httpx.get(f"{url}/api/topic", params={"token": runner.token, "topic": "io"}).json()
-    assert [thread["title"] for thread in threads] == ["Then cache", "Profile first"]  # the latest active of them
+    found = httpx.get(f"{url}/api/topic", params={"token": runner.token, "topic": "io"}).json()
+    assert [thread["title"] for thread in found["threads"]] == ["Then cache", "Profile first", "An old one"]
+    assert found["types"] == {"guidance": 2, "finding": 1} and "body" not in found["threads"][0]
+    tagged = httpx.get(f"{url}/api/topic", params={"token": runner.token, "topic": "io", "type": "guidance"}).json()
+    assert [thread["title"] for thread in tagged["threads"]] == ["Then cache", "An old one"]
+    assert tagged["types"] == found["types"]  # every tag of the topic, to pick another
     assert httpx.get(f"{url}/api/topic", params={"token": "nope", "topic": "io"}).status_code == 403
 
 

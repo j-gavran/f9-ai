@@ -73,7 +73,6 @@ from f9_swarm.swarm.subagents import Subagents
 from f9_swarm.web import WEB, page
 
 OPEN = ("starting", "running", "paused")  # a subforum in one of these states has its hub running
-FRONT_THREADS = 100  # threads of a topic in every subforum, the latest active, which its page sorts
 FRONT_SECONDS = 2.0  # the front page is made again at most this often
 DAY = 86400  # the step of the history by local day
 STEPS = (60, 300, 900, 3600, 3 * 3600, 6 * 3600, DAY)  # the steps of history the front page may ask for, in seconds
@@ -680,11 +679,14 @@ class Swarm:
             self._front = cached = (time.time(), version, front)
         return cached[2]
 
-    def topic_threads(self, topic: str) -> list[dict[str, Any]]:
-        """Return the latest active threads of topic `topic` in every subforum, FRONT_THREADS of them, for the front
-        page.
+    def topic_threads(self, topic: str, kind: str | None = None) -> dict[str, Any]:
+        """Return the threads of topic `topic` in every subforum, the latest active first, of type `kind` alone if
+        given, and how many threads of the topic have each type, for the front page.
         """
-        return self.board.threads(limit=FRONT_THREADS, topic=topic, everywhere=True)
+        return {
+            "threads": self.board.threads(topic=topic, everywhere=True, kind=kind),
+            "types": self.board.thread_types(topic=topic, everywhere=True),
+        }
 
     def compute(self) -> list[dict[str, Any]]:
         """Return the GPU pcs, as the runners saw them at their latest probe, for the front page."""
@@ -1194,7 +1196,7 @@ class DaemonHandler(BaseHTTPRequestHandler):
                 return
             if parts == ["api", "topic"]:
                 swarm.user(token)
-                self._json(200, swarm.topic_threads(query.get("topic", "")))
+                self._json(200, swarm.topic_threads(query.get("topic", ""), query.get("type") or None))
                 return
             if parts[:2] == ["api", "knowledge"] and parts[2:3] == ["documents"] and parts[4:] == ["raw"]:
                 body, kind = swarm.knowledge_image(token, parts[3], query.get("file", ""))

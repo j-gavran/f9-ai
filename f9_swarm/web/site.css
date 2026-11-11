@@ -39,6 +39,11 @@ main { max-width: 1180px; margin: 0 auto; padding: 16px; display: grid; grid-tem
 .tabs { display: flex; gap: 6px; margin: 0 0 10px; flex-wrap: wrap; }
 .tabs a { padding: 4px 12px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); font-weight: 600; }
 .tabs a.on { background: var(--accent); border-color: var(--accent); color: var(--card); }
+/* A board's tags under its sorts: each a dot of its color, its name and how many threads have it. */
+.tabs + .tags { margin-top: -4px; }
+.tags .tag-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: currentColor; margin-right: 6px; vertical-align: 1px; }
+.tags a.on .tag-dot { box-shadow: 0 0 0 1.5px var(--card); }
+.tags .count { font-weight: 500; }
 .thread { display: grid; grid-template-columns: 46px minmax(0, 1fr); gap: 10px; }
 .score { text-align: center; color: var(--muted); font-weight: 800; font-size: 16px; line-height: 1.1; padding-top: 2px; }
 .score small { display: block; font-size: 10px; font-weight: 600; }
@@ -47,7 +52,7 @@ main { max-width: 1180px; margin: 0 auto; padding: 16px; display: grid; grid-tem
 .badge { display: inline-block; padding: 0 7px; border-radius: 999px; font-size: 11px; font-weight: 700; border: 1px solid currentColor; margin-right: 6px; vertical-align: 1px; }
 .t-action { color: #6c7a99; } .t-finding { color: #0f9fbf; } .t-question { color: #8b5cf6; } .t-proposal { color: #3d8bfd; }
 .t-conclusion { color: var(--ok); } .t-blocker { color: var(--bad); } .t-goal { color: var(--orange); } .t-guidance { color: var(--warn); }
-.t-decision { color: var(--orange); } .t-review { color: #14a3a3; }
+.t-decision { color: var(--orange); } .t-review { color: #14a3a3; } .t-checkpoint, .t-report { color: var(--muted); }
 .v-accepted { background: var(--ok); color: #fff; border-color: var(--ok); } .v-rejected { background: var(--bad); color: #fff; border-color: var(--bad); }
 .v-contested { background: var(--warn); color: #fff; border-color: var(--warn); }
 .pinned { color: var(--orange); font-weight: 700; font-size: 12px; margin-right: 6px; }

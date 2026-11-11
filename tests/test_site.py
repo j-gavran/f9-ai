@@ -115,8 +115,62 @@ def test_the_boards_sort_threads_hot_new_top_and_active(tmp_path):
     }
     for page in (SITE.read_text(), FRONT.read_text()):  # a board and a topic sort with them, as the address names
         assert "SORTS[sort]" in page and "const SORTS" not in page
-    assert 'return viewTopic(sortOf(parts[2]), decodeURIComponent(parts[1] || ""));' in FRONT.read_text()  # a topic
+    topic = (
+        'return viewTopic(sortOf(parts[2]), decodeURIComponent(parts[1] || ""), decodeURIComponent(parts[3] || ""));'
+    )
+    assert topic in FRONT.read_text()  # a topic, its sort and its tag
     assert "viewBoard" not in FRONT.read_text()  # no view of every post: Home draws what the swarm does
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_a_board_shows_the_threads_of_a_tag_a_page_at_a_time(tmp_path):
+    page = SITE.read_text()
+    esc = page[page.index("const esc = ") :].split("\n", 1)[0]
+    script = tmp_path / "tags.js"
+    script.write_text(
+        "const document = {addEventListener() {}};\n"  # the pages' clicks, which a test does not make
+        f"{esc}\n{(SITE.parent / 'pages.js').read_text()}\n{SORTS.read_text()}\n"
+        """const chips = (html) => [...html.split('<div class="tabs tags">')[1].matchAll(/<a href="([^"]*)" class="(on)?">(.*?)<\\/a>/g)]
+  .map((m) => [m[1], m[2] || "", m[3].replace(/<[^>]+>/g, "")]);
+const tabs = boardTabs({finding: 30, conclusion: 12, question: 1}, "#/f/train%20set/", "top", "conclusion");
+const sorts = [...tabs.split('<div class="tabs tags">')[0].matchAll(/<a href="([^"]*)" class="(on)?">/g)].map((m) => [m[1], m[2] || ""]);
+const threads = Array.from({length: 12}, (_, i) => ({id: i + 1}));
+const first = boardPage(threads, {conclusion: 12}, "#/f/x/", "top", "conclusion");
+const capped = boardPage(threads.slice(0, 10), {finding: 30, question: 2}, "#/", "new", "");
+const hostile = boardTabs({}, "#/", "hot", '"><img src=x>');
+process.stdout.write(JSON.stringify({sorts, chips: chips(tabs), gone: chips(boardTabs({finding: 2}, "#/", "hot", "blocker")),
+  shown: first.shown.map((thread) => thread.id), pages: first.controls.includes("1&ndash;10 of 12"), note: first.note,
+  capped: capped.note, hostile: hostile.includes("<img")}));
+"""
+    )
+    done = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60)
+    found = json.loads(done.stdout)
+    assert found["sorts"] == [  # each sort keeps the tag
+        ["#/f/train%20set/hot/conclusion", ""], ["#/f/train%20set/new/conclusion", ""],
+        ["#/f/train%20set/top/conclusion", "on"], ["#/f/train%20set/active/conclusion", ""],
+    ]  # fmt: skip
+    assert found["chips"] == [  # each tag keeps the sort, the most used first, after All
+        ["#/f/train%20set/top", "", "All 43"], ["#/f/train%20set/top/finding", "", "finding 30"],
+        ["#/f/train%20set/top/conclusion", "on", "conclusion 12"], ["#/f/train%20set/top/question", "", "question 1"],
+    ]  # fmt: skip
+    assert found["gone"] == [
+        ["#/hot", "", "All 2"],
+        ["#/hot/finding", "", "finding 2"],
+        ["#/hot/blocker", "on", "blocker 0"],
+    ]
+    assert found["shown"] == list(range(1, 11)) and found["pages"]  # a page at a time, with the next
+    assert found["note"] == ""  # every thread of the tag listed
+    assert found["capped"] == '<div class="meta">The latest 10 active of 32: search for the others.</div>'
+    assert not found["hostile"]  # a tag from the address is escaped
+    board = page[page.index("async function viewBoard(") : page.index("// The crew: its owner picks it here")]
+    assert "boardTabs(types, base, sort, tag)" in board and "shown.map(" in board  # a page of the board's threads
+    for address in (  # the whole board's, an area's and a topic's, each with its sort and its tag
+        'return viewBoard(parts[0], "", "", decodeURIComponent(parts[1] || ""));',
+        'return viewBoard(sortOf(parts[2]), decodeURIComponent(parts[1] || ""), "", decodeURIComponent(parts[3] || ""));',
+        'return viewBoard(sortOf(parts[2]), "", decodeURIComponent(parts[1] || ""), decodeURIComponent(parts[3] || ""));',
+    ):
+        assert address in page
+    assert "const openKept = new Set();" in page  # where it stands is closed until its viewer opens it
 
 
 def test_the_master_page_shows_to_the_masters_alone_and_asks_why():

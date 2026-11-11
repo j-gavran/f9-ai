@@ -48,6 +48,7 @@ MAX_TOPICS = 5  # topics of a post or a subforum
 TOPIC_CHARS = 64
 # A post that has topic `?`.
 HAS_TOPIC = "EXISTS (SELECT 1 FROM json_each(p.topics) t WHERE t.value = ?)"
+MAX_THREADS = 1000  # threads a board lists at most, the latest active first: its page shows them a page at a time
 # The columns added since the first boards, which a board made before them gets when it opens: table, column, type.
 ADDED = (
     ("tasks", "failures", "INTEGER NOT NULL DEFAULT 0"),
@@ -972,13 +973,9 @@ class Board:
             self.forum,
         )
 
-    def threads(
-        self, subforum: str | None = None, limit: int = 100, topic: str | None = None, everywhere: bool = False
-    ) -> list[dict[str, Any]]:
-        """Return the visible threads, the pinned first and then the latest active, of one area `subforum` or topic
-        if given, with their replies, endorsements, challenges and citations counted: of this subforum, or the latest
-        active of every one if `everywhere`, where a pin is its subforum's. Only the `limit` threads returned are
-        counted, and their citations in one pass.
+    def _threads_where(self, subforum: str | None, topic: str | None, everywhere: bool) -> tuple[str, list[Any]]:
+        """Return the condition that a post `p` starts a visible thread of one area `subforum` or topic if given, of
+        this subforum or of every one if `everywhere`, and its arguments.
         """
         where = "p.id = p.thread AND p.state = 'visible'"
         args: list[Any] = []
@@ -991,6 +988,26 @@ class Board:
         if topic:
             where += f" AND {HAS_TOPIC}"
             args.append(topic)
+        return where, args
+
+    def threads(
+        self,
+        subforum: str | None = None,
+        limit: int = MAX_THREADS,
+        topic: str | None = None,
+        everywhere: bool = False,
+        kind: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Return the visible threads, the pinned first and then the latest active, of one area `subforum`, topic and
+        type `kind`, such as conclusion, if given, with their replies, endorsements, challenges and citations
+        counted: of this subforum, or the latest active of every one if `everywhere`, where a pin is its subforum's.
+        Only the `limit` threads returned are counted, and their citations in one pass. They come without their
+        bodies: a list shows their titles.
+        """
+        where, args = self._threads_where(subforum, topic, everywhere)
+        if kind:
+            where += " AND p.type = ?"
+            args.append(kind)
         pinned = "" if everywhere else "p.pinned DESC, "
         query = f"""
             WITH picked AS (
@@ -1015,7 +1032,23 @@ class Board:
             FROM picked JOIN posts p ON p.key = picked.key LEFT JOIN cited ON cited.root = p.key
             ORDER BY {pinned}picked.active DESC
         """  # noqa: S608  where and pinned are built from fixed text
-        return self._posts(query, *args, limit)
+        threads = self._posts(query, *args, limit)
+        for thread in threads:
+            del thread["body"]
+        return threads
+
+    def thread_types(
+        self, subforum: str | None = None, topic: str | None = None, everywhere: bool = False
+    ) -> dict[str, int]:
+        """Return how many visible threads have each type, such as conclusion, the most first: of one area
+        `subforum` or topic if given, of this subforum or of every one if `everywhere`.
+        """
+        where, args = self._threads_where(subforum, topic, everywhere)
+        rows = self._all(
+            f"SELECT p.type, COUNT(*) AS threads FROM posts p WHERE {where} GROUP BY p.type ORDER BY threads DESC, p.type",  # noqa: S608  fixed text
+            *args,
+        )
+        return {row["type"]: row["threads"] for row in rows}
 
     def search(
         self,
