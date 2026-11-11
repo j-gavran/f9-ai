@@ -6,14 +6,17 @@ Claude Code starts it with the agent's token, or the Admin's, in `$F9_SWARM_TOKE
     python -m f9_swarm.swarm.mcp SWARM_DIR admin
 
 It speaks JSON-RPC 2.0, one message per line, and answers only what a tool server needs: initialize,
-tools/list, tools/call and ping.
+tools/list, tools/call and ping. It asks a client that has them for its roots, its workspace folders, when a tool
+needs to know where the user works, as VS Code's chat has them.
 """
 
 import json
 import os
 import sys
+from collections import deque
 from pathlib import Path
 from typing import Any, Protocol, TextIO
+from urllib.parse import unquote, urlparse
 
 from f9_swarm.agents.tools import ToolsConfig
 from f9_swarm.swarm.admin import AdminTools
@@ -23,6 +26,7 @@ from f9_swarm.swarm.resources import ResourceTools
 from f9_swarm.swarm.tools import SwarmTools
 
 PROTOCOL = "2025-06-18"  # answered when the client asks for none
+ROOT_SCHEMES = ("file", "vscode-remote")  # the roots whose paths are folders of this machine
 
 
 class ToolSet(Protocol):
@@ -40,6 +44,47 @@ class BoardServer:
 
     def __init__(self, tools: ToolSet) -> None:
         self.tools = tools
+        self.client_roots = False  # whether the client has roots to give
+        self._roots: list[Path] | None = None  # as the client last gave them
+        self._asked = 0
+        self._stdin: TextIO | None = None
+        self._stdout: TextIO | None = None
+        self._pending: deque[str] = deque()  # what the client sent while a tool waited for its roots
+
+    def roots(self) -> list[Path]:
+        """Return the client's roots, the folders it works in, such as VS Code's workspace folder: asked for once, and
+        again when they change; [] when it has none to give.
+        """
+        if self._roots is not None:
+            return self._roots
+        self._roots = []
+        if not self.client_roots or self._stdin is None or self._stdout is None:
+            return self._roots
+        self._asked += 1
+        ident = f"f9-swarm-roots-{self._asked}"
+        self._send({"jsonrpc": "2.0", "id": ident, "method": "roots/list"})
+        while True:
+            line = self._stdin.readline()
+            if not line:
+                break
+            try:
+                message = json.loads(line)
+            except json.JSONDecodeError:
+                message = None
+            if isinstance(message, dict) and message.get("id") == ident and "method" not in message:
+                for root in (message.get("result") or {}).get("roots") or []:
+                    found = urlparse(str(root.get("uri") or ""))
+                    path = Path(unquote(found.path))
+                    if found.scheme in ROOT_SCHEMES and path.is_dir():
+                        self._roots.append(path)
+                break
+            self._pending.append(line)  # answered after the tool's call
+        return self._roots
+
+    def _send(self, message: dict[str, Any]) -> None:
+        assert self._stdout is not None  # noqa: S101  only while it serves
+        self._stdout.write(json.dumps(message) + "\n")
+        self._stdout.flush()
 
     def tool_list(self) -> list[dict[str, Any]]:
         """Return the tools in the shape MCP wants."""
@@ -58,10 +103,13 @@ class BoardServer:
     def answer(self, request: dict[str, Any]) -> dict[str, Any] | None:
         """Return the response to `request`, or None for a notification."""
         method = request.get("method")
+        if method == "notifications/roots/list_changed":
+            self._roots = None  # asked for again when a tool needs them
         if "id" not in request:
             return None  # notifications, such as notifications/initialized, get no answer
         params = request.get("params") or {}
         if method == "initialize":
+            self.client_roots = "roots" in (params.get("capabilities") or {})
             result: dict[str, Any] = {
                 "protocolVersion": params.get("protocolVersion", PROTOCOL),
                 "capabilities": {"tools": {}},
@@ -80,7 +128,11 @@ class BoardServer:
 
     def serve(self, stdin: TextIO, stdout: TextIO) -> None:
         """Answer requests from `stdin` on `stdout` until stdin closes."""
-        for line in stdin:
+        self._stdin, self._stdout = stdin, stdout
+        while True:
+            line = self._pending.popleft() if self._pending else stdin.readline()
+            if not line:
+                break
             if not line.strip():
                 continue
             try:
@@ -92,8 +144,7 @@ class BoardServer:
             else:
                 response = self.answer(request)
             if response is not None:
-                stdout.write(json.dumps(response) + "\n")
-                stdout.flush()
+                self._send(response)
 
 
 def main(argv: list[str]) -> int:

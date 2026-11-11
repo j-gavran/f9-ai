@@ -460,7 +460,9 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         workdir = Path(args.workdir).expanduser().resolve() if args.workdir else None
         tools = AssistantTools(config, path.resolve(), client, atlas_tools(config), workdir)
-        BoardServer(tools).serve(sys.stdin, sys.stdout)
+        server = BoardServer(tools)
+        tools.roots = server.roots  # VS Code's workspace folders, for the agents' default folder
+        server.serve(sys.stdin, sys.stdout)
         return 0
     if args.command == "server":
         return cmd_server(args, config, parser)

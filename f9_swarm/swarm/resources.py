@@ -10,6 +10,7 @@ import getpass
 import json
 import shutil
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -153,7 +154,11 @@ ASSISTANT_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
                 "enum": list(MODE_TOOLS),
                 "description": "none (no files), read (the default: read-only), write (edits its copy) or full (also bash)",
             },
-            "workdir": {"type": "string", "description": "The folder it works on a copy of, by its full path"},
+            "workdir": {
+                "type": "string",
+                "description": "The folder it works on a copy of, by its full path: the project's (default: the "
+                "workspace folder); never the home folder",
+            },
             "effort": {
                 "type": "string",
                 "description": "Its reasoning effort, such as low or high; empty for the model's",
@@ -195,6 +200,20 @@ class AssistantTools(ResourceTools):
         super().__init__(workdir or Path.cwd(), "none", config.tools, client, atlas)
         self.swarm = config
         self.config_file = config_file
+        self.given = workdir  # the folder of `f9-swarm mcp -C`, such as the chat's
+        self.roots: Callable[[], list[Path]] = list  # the client's workspace folders, as its server asks for them
+
+    def folder(self, workdir: str) -> Path:
+        """Return the folder an agent with files works on a copy of: `workdir`, else that of `f9-swarm mcp -C`, such
+        as the chat's, else the client's workspace folder, such as VS Code's, else where the server runs. The copy
+        refuses your home folder, and one that holds it.
+        """
+        roots = [] if workdir or self.given else self.roots()
+        found = Path(workdir).expanduser() if workdir else self.given or (roots[0] if roots else self.workdir)
+        found = found.resolve()
+        if not found.is_dir():
+            raise ToolError(f"The working directory {found} does not exist.")
+        return found
 
     def schemas(self) -> list[dict[str, Any]]:
         """Return the shared sources, and the tools of the agents."""
@@ -230,11 +249,7 @@ class AssistantTools(ResourceTools):
             raise ToolError("Log in first, with f9-swarm login: your agents come from the swarm's pledge.")
         if mode not in MODE_TOOLS:
             raise ToolError(f"The mode is one of {', '.join(MODE_TOOLS)}, not {mode}.")
-        folder = None
-        if mode != "none":
-            folder = Path(workdir or self.workdir).expanduser().resolve()
-            if not folder.is_dir():
-                raise ToolError(f"The working directory {folder} does not exist.")
+        folder = self.folder(workdir) if mode != "none" else None
         try:
             agent = start_subagent(self.swarm, self.client, task, model, mode, folder, effort)
         except (HubError, CopyError) as e:

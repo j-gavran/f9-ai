@@ -29,6 +29,10 @@ share of yours, beside your subforums, under the masters' allocations.
       folder is in, with its history, your uncommitted changes and new files; or, when the folder is in none, the
       folder alone, in a repository of its own. Repositories nested in it come along as plain files of the copy, so
       that one repository holds every change. What a repository ignores stays out of it.
+    - **Its folder** is the one it is given; else the chat's, or the folder of `f9-swarm mcp -C`; else your
+      editor's workspace folder, which VS Code gives the swarm's tools when they ask; else where they run. Never
+      your home folder, nor one that holds it, in any mode: its copy would be too large, and readable by the
+      group. Such an agent, or a run, is refused, with the folder to give instead: your project's.
     - **What it changed comes back as a patch**, beside your runs (`~/.local/state/f9-swarm/subagents/`). Your
       session reviews it and applies it with `git apply` at the top, which reaches into the nested repositories
       too, and works in a folder without git as well; a run on a pledge applies it at its end. Your folder itself
