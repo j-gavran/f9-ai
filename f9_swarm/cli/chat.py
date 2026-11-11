@@ -9,6 +9,7 @@ import os
 import shutil
 import subprocess
 import sys
+import textwrap
 import time
 from pathlib import Path
 from typing import Any, NoReturn
@@ -268,6 +269,15 @@ def vscode_provider(config: Config, found: dict[str, Any]) -> dict[str, Any]:
             "models": models}  # fmt: skip
 
 
+def mcp_servers() -> dict[str, Any]:
+    """Return the swarm's tools as VS Code's mcp.json has a server: `f9-swarm mcp`, by the command that runs it here,
+    which reaches the same files on every pc of the group.
+    """
+    found = shutil.which("f9-swarm")
+    command, args = (found, ["mcp"]) if found else (sys.executable, ["-m", "f9_swarm.cli.main", "mcp"])
+    return {"servers": {"f9-swarm": {"type": "stdio", "command": command, "args": args}}}
+
+
 def write_vscode(target: Path, provider: dict[str, Any]) -> Path:
     """Put `provider` in VS Code's chatLanguageModels.json at `target`, or in the User folder `target`, in place of
     an earlier one of the swarm's, the others kept; return the file, yours alone.
@@ -325,20 +335,27 @@ def endpoint(args: argparse.Namespace, config: Config) -> int:
     names = [model.name for model in chat_models(config)]
     first = default_model(config)
     key = str(found["key"])
+    server = json.dumps(mcp_servers()["servers"]["f9-swarm"])  # on one line: the block is short to paste
+    tools = textwrap.indent(f'{{\n  "servers": {{\n    "f9-swarm": {server}\n  }}\n}}', "       ")
     sys.stdout.write(
         f"Your endpoint: {url}, on this machine, for you alone: the swarm's models\n"
         f"  {', '.join(names)}.\n\n"
-        "VS Code's own chat, with no other extension and no GitHub account (VS Code 1.122 or later):\n"
-        "  In VS Code, run Chat: Manage Language Models, Add Models, Custom Endpoint. It asks for a name, such as\n"
-        f"  F9 Swarm, an API key: any word, such as {ANY_KEY}, as the endpoint knows you by your user on this machine;\n"
-        "  and the API type: Chat Completions. In the chatLanguageModels.json it then opens, put in place of its\n"
-        "  new entry what this prints:\n"
-        "      f9-swarm endpoint --json\n"
-        "  Or, when VS Code runs on this machine: f9-swarm endpoint --vscode, which writes it there itself;\n"
-        "  --vscode PATH, in the chatLanguageModels.json or the User folder at PATH.\n"
-        f"  VS Code on another machine, such as over Remote-SSH: if its chat does not reach the endpoint, forward\n"
-        f"  port {found['port']} in VS Code's Ports view.\n\n"
-        "Claude Code on a model of the swarm: f9-swarm chat.\n"
+        "VS Code's own chat, with no other extension and no GitHub account (VS Code 1.122 or later), connected to\n"
+        "this machine, such as over Remote-SSH:\n\n"
+        "  1. The swarm's models. Run Chat: Manage Language Models, Add Models, Custom Endpoint. It asks for a name:\n"
+        f"     F9 Swarm; an API key: any word, such as {ANY_KEY}, as the endpoint knows you by your user here; and the\n"
+        "     API type: Chat Completions. In the chatLanguageModels.json it then opens, put in place of its new entry\n"
+        "     what this prints:\n"
+        "         f9-swarm endpoint --json\n"
+        "     They then show in the chat's model picker, such as qwen3.8-27b (F9, local).\n\n"
+        "  2. The swarm's tools: its knowledge base, arXiv, ATLAS Search and agents.\n"
+        "     Run MCP: Open Remote User Configuration, so that they run on this machine, and put this in the\n"
+        "     mcp.json it opens, or add f9-swarm to its servers:\n"
+        f"{tools}\n"
+        "     They then show among the chat's tools in its Agent mode; MCP: List Servers shows the server.\n\n"
+        f"  If the chat does not reach the endpoint, forward port {found['port']} in VS Code's Ports view. VS Code on\n"
+        "  this machine itself: f9-swarm endpoint --vscode writes the models into its settings.\n\n"
+        "Claude Code on a model of the swarm, with its tools: f9-swarm chat.\n"
         f"Another assistant of OpenAI's API, such as Continue or Cline: base URL {url}/v1, any key, and a model\n"
         f"above; a request for another model gets {first.name if first else 'none'}.\n"
         + (f"Your key, for a program of another user: {key}\n" if args.show_key else "")

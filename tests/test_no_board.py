@@ -767,7 +767,11 @@ def test_the_endpoint_command_gives_the_swarms_models_to_vs_codes_own_chat(confi
     assert cli.main(args) == 0
     out = capsys.readouterr().out
     assert "Your endpoint: http://127.0.0.1:18095" in out and "Custom Endpoint" in out and "Remote-SSH" in out
-    assert "an API key: any word, such as f9, as the endpoint knows you by your user on this machine" in out
+    assert "an API key: any word, such as f9, as the endpoint knows you by your user here" in out
+    assert "MCP: Open Remote User Configuration" in out and '"f9-swarm": {' in out  # and the swarm's tools
+    block = out[out.index("{", out.index("mcp.json it opens")) : out.index("They then show among the chat's tools")]
+    server = json.loads(block)["servers"]["f9-swarm"]
+    assert server["type"] == "stdio" and server["args"][-1] == "mcp"  # f9-swarm mcp, as it runs here
     assert "the-key" not in out  # unless asked
     assert (
         cli.main([*args, "--show-key"]) == 0

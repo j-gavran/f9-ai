@@ -124,6 +124,9 @@ f9-swarm endpoint --vscode   # or written into VS Code's settings here, when VS 
   and the API type: **Chat Completions**. In the `chatLanguageModels.json` it then opens, put what `--json` prints
   in place of its new entry. Its models then show in the chat's model picker as `qwen3.8-27b (F9, local)`,
   `cern-glm-5.3-flash (F9, CERN)` and so on, each with the tokens of one request on a free GPU, and tools.
+- **The swarm's tools**, its knowledge base, arXiv, ATLAS Search and agents, in the chat's Agent mode: run
+  **MCP: Open Remote User Configuration**, so that they run on the pc, and put in the `mcp.json` it opens the
+  server that `f9-swarm endpoint` prints, `f9-swarm mcp`. **MCP: List Servers** shows it running.
 - **`--vscode`** writes them itself, when VS Code runs on this machine: into its `~/.config/Code/User`, or the
   `chatLanguageModels.json` or `User` folder at PATH, in place of an earlier list of the swarm's.
 - **Over Remote-SSH**, VS Code keeps its settings on your laptop, not on the pc: paste them there, as above. If its
