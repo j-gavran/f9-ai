@@ -122,6 +122,13 @@ def make_copy(shared: Path, user: str, workdir: Path) -> tuple[Path, str]:
         raise CopyError(f"The folder of {shared}, the swarm's copies for agents with files, is missing.")
     root = repo_root(workdir)
     top = root if root is not None else workdir
+    home = Path.home().resolve()
+    if top.resolve() == home or home.is_relative_to(top.resolve()):  # in every mode: an agent's, a run's, a chat's
+        where = str(top) if top == workdir else f"{workdir} is in the repository at {top}, which"
+        raise CopyError(
+            f"{where} holds your home folder: an agent with files works on a copy of its folder, which would be too "
+            "large, and readable by the group. Give it the folder of the project instead."
+        )
     mine = copies_of(shared, user)
     for folder in (shared, mine):
         if not folder.is_dir():

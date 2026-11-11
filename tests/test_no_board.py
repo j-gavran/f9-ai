@@ -2,6 +2,7 @@
 `f9-swarm chat`."""
 
 import base64
+import io
 import json
 import os
 import stat
@@ -1032,3 +1033,66 @@ def test_the_endpoint_knows_the_user_of_a_connection_on_its_machine():
     )
     assert endpoint_module.peer_uid(table, 0xD431, 8095) == 4001  # whoever connected, not the endpoint's user
     assert endpoint_module.peer_uid(table, 0xD432, 8095) is None
+
+
+def test_no_copy_takes_your_home_folder_in_any_mode(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    (home / "proj").mkdir(parents=True)
+    (home / "proj" / "a.py").write_text("x = 1\n")
+    monkeypatch.setenv("HOME", str(home))
+    shared = tmp_path / "subagents"
+    for folder in (home, tmp_path):  # your home, or a folder that holds it
+        with pytest.raises(copies.CopyError, match="holds your home folder"):
+            copies.make_copy(shared, ME, folder)
+    copy, _ = copies.make_copy(shared, ME, home / "proj")  # a project in it is fine
+    assert (copy / "repo" / "a.py").is_file()
+    subprocess.run(["git", "init", "-q", str(home)], check=True)  # such as a repository of your dotfiles
+    with pytest.raises(copies.CopyError, match=f"{home / 'proj'} is in the repository at {home}, which holds"):
+        copies.make_copy(shared, ME, home / "proj")
+
+
+def test_vs_codes_workspace_folder_is_the_agents_folder(config, tmp_path, monkeypatch):
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    (proj / "a.py").write_text("x = 1\n")
+    started: list[dict[str, Any]] = []
+
+    class Daemon:  # the daemon's API of your subagents, as you
+        def post(self, path: str, data: dict[str, Any]) -> Any:
+            started.append(data)
+            return {**data, "id": f"a{len(started)}", "status": "waiting"}
+
+    monkeypatch.chdir(proj)  # where the server runs, when the client gives no root
+    tools = AssistantTools(config, tmp_path / "config.yaml", Daemon())  # as VS Code starts it: no -C
+    server = BoardServer(tools)
+    tools.roots = server.roots
+    call = {"name": "start_agent", "arguments": {"task": "Fix a.py", "mode": "write"}}
+    roots = {"roots": [{"uri": proj.as_uri(), "name": "proj"}]}
+    lines = [
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {"capabilities": {"roots": {"listChanged": True}}},
+        },
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": call},
+        {"jsonrpc": "2.0", "id": 3, "method": "ping"},  # while the server waits for its roots: answered after
+        {"jsonrpc": "2.0", "id": "f9-swarm-roots-1", "result": roots},
+        {"jsonrpc": "2.0", "method": "notifications/roots/list_changed"},
+        {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": call},
+        {"jsonrpc": "2.0", "id": "f9-swarm-roots-2", "result": {"roots": []}},  # none now
+    ]
+    out = io.StringIO()
+    server.serve(io.StringIO("".join(json.dumps(line) + "\n" for line in lines)), out)
+    sent = [json.loads(line) for line in out.getvalue().splitlines()]
+    assert [message.get("method") or message.get("id") for message in sent] == [
+        1, "roots/list", 2, 3, "roots/list", 4
+    ]  # fmt: skip
+    assert started[0]["workdir"] == str(proj) and "on a copy of" in sent[2]["result"]["content"][0]["text"]
+    assert sent[3] == {"jsonrpc": "2.0", "id": 3, "result": {}}  # the ping, in its turn
+    assert started[1]["workdir"] == str(proj)  # no root: where the server runs
+    monkeypatch.setenv("HOME", str(tmp_path))  # a server started in your home, as VS Code starts it there
+    monkeypatch.chdir(tmp_path)
+    plain = AssistantTools(config, tmp_path / "config.yaml", Daemon())
+    said = plain.call("start_agent", json.dumps({"task": "Read a.py", "mode": "read"}))
+    assert said.startswith(f"Error: {tmp_path} holds your home folder") and len(started) == 2  # nothing copied
