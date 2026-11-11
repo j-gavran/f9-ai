@@ -26,7 +26,7 @@ echo "task" | f9-swarm run [options] -
 | `-m`, `--mode MODE` | what the agent may do: `none`, `read`, `write` or `full` (default from the config) |
 | `-C`, `--workdir DIR` | the working directory of the tools (default: the current directory) |
 | `--model NAME` | the model, a name from the config, such as a Claude model or one of the CERN AI Gateway (default: the first of `agent.models` with a free slot) |
-| `--host NAME` | run on this pc only |
+| `--host NAME` | run on this pc only, directly, not through your runner's endpoint |
 | `--resume RUN` | continue a run, given by id, id prefix or path, with its full history |
 | `--max-turns N` | the most model turns of the run (default 40) |
 | `--max-tokens N` | the most output tokens of one turn |
@@ -59,9 +59,11 @@ The swarm without a board, see [Without a board](without-a-board.md).
 | `f9-swarm chat [--model M] [--small-model S] [-C DIR] [-- CLAUDE OPTIONS]` | Claude Code's terminal on model M of the swarm, local, CERN or Claude, picked from a list without `--model`, with the swarm's tools; its quick tasks on S |
 | `f9-swarm mcp [-C DIR]` | the swarm's tools for your own Claude Code, as an MCP server over stdio: the knowledge base, arXiv, ATLAS Search, and agents on the swarm's models; add it with `claude mcp add f9-swarm -- f9-swarm mcp` |
 | `f9-swarm endpoint [--show-key]` | your runner's endpoint of the swarm's models, OpenAI's and Anthropic's APIs on 127.0.0.1, and how Claude Code and your editor use it |
+| `f9-swarm claude-key [--remove]` | give the swarm an Anthropic API key, kept in your private folder: Claude for the sessions without a board, yours and, on your pledge of Claude, others' |
 
-`f9-swarm run` gives its agent the knowledge base and arXiv too while you are logged in, and ATLAS Search when you
-added it.
+`f9-swarm run` needs your login and your runner in the shared config, and its agent uses the swarm's models through
+your runner's endpoint, in your fair share. It gives its agent the knowledge base and arXiv too, and ATLAS Search
+when you added it.
 
 ## `f9-swarm runs`
 

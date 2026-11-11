@@ -19,6 +19,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from f9_swarm.agents.claude import ClaudeModel
+from f9_swarm.cern.gateway import CernModel
 from f9_swarm.compute.hosts import GpuInfo, GpuProcess, Host, HostState, LocalModel, ServerState, SlotState
 from f9_swarm.log import logger
 from f9_swarm.swarm.allocations import ALL, SETTING, Allocations, who_of
@@ -33,6 +35,7 @@ GONE = -1  # the exit code of a process whose runner left
 LOCAL = "local"  # the readiness of the GPU pcs, for a runner: Kerberos to reach them
 ATLAS = "atlas-search"  # the readiness of ATLAS Search, for a runner: its user's token
 DOCLING = "docling"  # the readiness of Docling, for a runner: of a version that reads PDFs, with Docling installed
+CLAUDE_API = "claude-api"  # the readiness of an Anthropic API key, for a runner: Claude for others' sessions
 UNLIMITED = 1_000_000
 MAX_PLEDGE = 20  # agents at once a user may pledge on one model
 MIN_CLAUDE = 5  # agents at once in all, on the Claude models, of a pledge of a Claude account
@@ -40,6 +43,7 @@ GPU_OWNER = "F9"  # who pledges the GPU pcs to every subforum: they are the depa
 EMBED_SECONDS = 60.0  # how long the board waits for a runner's embeddings, its server's start included
 LEASE_SECONDS = 1800.0  # a lease that is not given back for this long is over: a request takes no longer
 YOURS = "~"  # the share of a user's own use without a board, by its name: ~jang, beside their subforums
+ROUTE_WAIT = 3.0  # seconds a session waits to ask again for a pledge of a model, its turn not come yet
 
 
 def state_to_json(state: HostState) -> dict[str, Any]:
@@ -541,6 +545,71 @@ class Pool:
             )
             self._changed.notify_all()
             return key
+
+    def route(self, token: str, model: str) -> dict[str, Any]:
+        """Return where a request of the session of the user of runner `token` to CERN or Claude `model` runs: on their
+        own runner when it is ready for the model, as their own use; else on the runner of a pledge with room, in their
+        fair share, with a lease of that pledge, which the daemon relays; or how long to wait for their turn.
+        """
+        with self._lock:
+            runner = self.runners.get(token)
+            if runner is None:
+                raise RuntimeError("Unknown runner: say hello again.")
+            user = runner.user
+            if self._serves(runner, model):
+                return {"runner": "self"}
+        forum = f"{YOURS}{user}"
+        if not self.admits(forum, user, model, None):
+            return {"wait": ROUTE_WAIT}
+        with self._changed:
+            candidates = [
+                (-self._takes(other, model), other.started, other)
+                for other in self.runners.values()
+                if other.token != token and self._serves(other, model) and self._takes(other, model) > 0
+            ]
+            if not candidates:  # such as Claude, pledged by logins alone, which serve Claude Code alone
+                self.demand[(forum, model)] = (time.time(), user)
+                return {"wait": ROUTE_WAIT}
+            other = min(candidates, key=lambda candidate: candidate[:2])[2]
+            key = f"lease-{secrets.token_hex(6)}"
+            self.processes[f"{forum}/{key}"] = Process(
+                forum, key, model, other.token, other.user, delivered=True, owner=user, lease=True
+            )
+            self._changed.notify_all()
+            return {"lease": key, "runner": other.user}
+
+    def gives(self, user: str, model: str) -> bool:
+        """Return whether the runner of `user` gives `model`: their pledge has it, and it is ready there."""
+        with self._lock:
+            return any(
+                runner.user == user and runner.pledge.get(model, 0) > 0 and self._ready(runner, model)
+                for runner in self.runners.values()
+            )
+
+    def _serves(self, runner: Runner, model: str) -> bool:
+        """Return whether `runner` answers a session's request to `model` itself, under the lock: a CERN model ready
+        there; a Claude model with an Anthropic API key there, as a Claude login serves Claude Code alone.
+        """
+        found = self.models.get(model)
+        if isinstance(found, ClaudeModel):
+            return runner.ready.get(model) is None and runner.ready.get(CLAUDE_API) is None
+        return isinstance(found, CernModel) and runner.ready.get(model) is None
+
+    def send(self, token: str, job: dict[str, Any]) -> bool:
+        """Give runner `token` `job` at its next poll, at once; False when it is gone."""
+        with self._changed:
+            runner = self.runners.get(token)
+            if runner is None:
+                return False
+            runner.jobs.append(job)
+            self._changed.notify_all()
+            return True
+
+    def end_lease(self, user: str, key: str) -> None:
+        """End lease `key` of user `user`, whatever runner holds it: its request is over."""
+        with self._changed:
+            self.processes.pop(f"{YOURS}{user}/{key}", None)
+            self._changed.notify_all()
 
     def release(self, token: str, key: str) -> None:
         """Give back lease `key` of the user of runner `token`: its request is over."""

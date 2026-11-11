@@ -29,6 +29,8 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import FrameType
@@ -39,7 +41,7 @@ import httpx
 from f9_swarm.agents.claude import ClaudeModel
 from f9_swarm.agents.sandbox import HIDE_VARIABLE, SANDBOX_VARIABLE
 from f9_swarm.cern import vpn
-from f9_swarm.cern.gateway import CernModel, ready
+from f9_swarm.cern.gateway import CernModel, GatewayError, ready
 from f9_swarm.compute.docling import markdown
 from f9_swarm.compute.embed import embed
 from f9_swarm.compute.hosts import HostUnavailable, probe_all
@@ -47,10 +49,11 @@ from f9_swarm.config import Config, config_path, load_config
 from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm import forums
 from f9_swarm.swarm.client import API_VARIABLE, HubError
-from f9_swarm.swarm.endpoint import Endpoint, open_endpoint
+from f9_swarm.swarm.endpoint import Endpoint, answer, claude_key, open_endpoint
 from f9_swarm.swarm.executor import LocalExecutor
 from f9_swarm.swarm.link import AS_HEADER, FORUM_HEADER, DaemonLink, prepare_shared, user_token
-from f9_swarm.swarm.pool import ATLAS, DOCLING, LOCAL, state_to_json
+from f9_swarm.swarm.pool import ATLAS, CLAUDE_API, DOCLING, LOCAL, state_to_json
+from f9_swarm.swarm.translate import usage_of
 
 OUTPUT_CHARS = 200_000  # of a check's output, sent back
 READY_SECONDS = 120.0  # how often the runner says again what is ready
@@ -62,6 +65,8 @@ NO_ANSWER = (
 SYNC_SECONDS = 60.0  # how often it brings the branches of your subforums into your checkouts
 BUSY_WAIT = 5.0  # seconds a poll waits while processes run, so their ends are told soon
 RETRY_SECONDS = 5.0  # how long the runner waits for a daemon that does not answer before it polls again
+RELAY_BYTES = 16_384  # a relayed answer goes back in batches of this many bytes at most
+RELAY_SECONDS = 0.2  # or of what came in this long
 
 
 def claude_login(command: str) -> str | None:
@@ -99,6 +104,11 @@ def readiness(config: Config) -> dict[str, str | None]:
     has = config.atlas.token(config.cern.private()) is not None
     found[ATLAS] = None if has else "no token of ATLAS Search: `f9-swarm login` adds it"
     found[DOCLING] = None if importlib.util.find_spec("docling") else "Docling is not installed: `uv sync` adds it"
+    found[CLAUDE_API] = (
+        None
+        if claude_key(config)
+        else "no Anthropic API key: `f9-swarm claude-key` stores one; a Claude login serves Claude Code alone"
+    )
     return found
 
 
@@ -212,6 +222,60 @@ class Runner:
         """Give lease `key` back to the daemon's pool: its request is over."""
         self.link.call("POST", "/runner/release", self.runner, {"lease": key})
 
+    def route(self, model: str) -> dict[str, Any]:
+        """Ask the daemon's pool where a request of your session to CERN or Claude `model` runs: on your own account,
+        on a pledger's, with a lease, or how long to wait for your turn.
+        """
+        return dict(self.link.call("POST", "/runner/route", self.runner, {"model": model}))
+
+    @contextmanager
+    def relay(
+        self, lease: str, model: str, path: str, request: dict[str, Any], headers: dict[str, str]
+    ) -> Iterator[tuple[int, str, Iterator[bytes]]]:
+        """Yield the answer that a pledger's runner makes on `lease` for your request, as the daemon relays it."""
+        data = {"lease": lease, "model": model, "path": path, "body": request, "headers": headers}
+        with self.link.stream("/runner/relay", self.runner, data) as found:
+            yield found.status_code, found.headers.get("Content-Type", "application/json"), found.iter_bytes()
+
+    def relayed(self, job: dict[str, Any]) -> None:
+        """Make the answer of a request that the daemon relays from another user's session, on this runner's
+        account, and send it back as it comes, in batches, with what it used at the end.
+        """
+        key = str(job["key"])
+        sent = bytearray()  # the whole answer, for its usage at the end
+        started = False
+
+        def send(data: bytes, **more: Any) -> None:
+            self.link.call(
+                "POST", "/runner/relayed", self.runner, {"id": key, "data": base64.b64encode(data).decode(), **more}
+            )
+
+        try:
+            model = self.config.models[str(job["model"])]
+            with answer(self.config, model, str(job["path"]), dict(job["body"]), headers=dict(job.get("headers") or {})) as (
+                status, kind, chunks
+            ):  # fmt: skip
+                send(b"", status=status, kind=kind)
+                started = True
+                batch, last = bytearray(), time.monotonic()
+                for chunk in chunks:
+                    batch += chunk
+                    sent += chunk
+                    if len(batch) >= RELAY_BYTES or time.monotonic() - last >= RELAY_SECONDS:
+                        send(bytes(batch))
+                        batch, last = bytearray(), time.monotonic()
+                send(bytes(batch), done=True, usage=usage_of(bytes(sent)))
+        except (KeyError, ValueError, HostUnavailable, GatewayError, httpx.HTTPError, HubError, OSError) as e:
+            logger.warning(f"The relayed request {key} failed: {e}")
+            error = json.dumps(
+                {"type": "error", "error": {"type": "api_error", "message": f"The pledger's runner: {e}"}}
+            )
+            with contextlib.suppress(HubError):
+                if started:  # its status went: the error ends its stream, as Anthropic's API sends one
+                    send(f"event: error\ndata: {error}\n\n".encode(), done=True, usage=usage_of(bytes(sent)))
+                else:
+                    send(error.encode(), status=502, kind="application/json", done=True, usage={})
+
     def stop(self) -> None:
         """Ask the runner to stop."""
         self._stopping.set()
@@ -318,6 +382,8 @@ class Runner:
             threading.Thread(target=self.convert, args=(job,), daemon=True, name=f"convert-{job['id']}").start()
         elif kind == "stop_server":
             threading.Thread(target=self.stop_server, args=(job,), daemon=True, name="stop-server").start()
+        elif kind == "relay":
+            threading.Thread(target=self.relayed, args=(job,), daemon=True, name=f"relay-{job['key']}").start()
 
     def stop_server(self, job: dict[str, Any]) -> None:
         """Stop the server of a model on a GPU pc that a master asked to stop, when it is ours: it runs as the user

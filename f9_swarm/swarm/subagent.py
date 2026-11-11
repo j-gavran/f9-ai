@@ -6,7 +6,8 @@ with its token and the URL of the API in its environment, as every process of a 
 there too, which other users do not see, as they would its arguments. A dash stands for no folder, or no effort.
 
 It runs the agent as `f9-swarm run` does, on the runner's resources: a local model on the GPU pcs, a CERN one on
-the runner's key, Claude on the runner's login. Its tools are those of its mode in its folder, and the shared sources
+the runner's key, Claude on the runner's login; or, when the daemon says so, its model through the runner's endpoint,
+from the pledges of others, for an agent with files on a model that its user's own pledge lacks. Its tools are those of its mode in its folder, and the shared sources
 with its own token: the knowledge base and arXiv, and ATLAS Search when the runner's user added it. Its report goes to
 the daemon, where its user reads it.
 """
@@ -25,12 +26,13 @@ from f9_swarm.agents.model import ChatModel, ModelClient
 from f9_swarm.agents.runs import Run, RunStore
 from f9_swarm.atlas.search import SERVER, claude_server
 from f9_swarm.cern.gateway import CernClient, CernModel
-from f9_swarm.compute.hosts import LocalModel, choose_server
+from f9_swarm.compute.hosts import HostUnavailable, LocalModel, choose_server
 from f9_swarm.config import Config, config_path, load_config
 from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm.client import API_VARIABLE, HubClient, HubError
+from f9_swarm.swarm.endpoint import EndpointClient, endpoint_of, use_endpoint
 from f9_swarm.swarm.resources import SOURCE_SPECS, ResourceTools, atlas_tools
-from f9_swarm.swarm.subagents import TASK_VARIABLE
+from f9_swarm.swarm.subagents import POOLED_VARIABLE, TASK_VARIABLE
 
 
 def sources_config(config: Config, folder: Path) -> Path:
@@ -62,6 +64,13 @@ def work(
     run.client = socket.gethostname()
     run.pid = os.getpid()
     model = config.model(model_name)
+    endpoint = None
+    if os.environ.get(POOLED_VARIABLE):
+        endpoint = endpoint_of(config)
+        if endpoint is None:
+            raise HostUnavailable("the runner serves no endpoint, through which the pledges of others answer")
+        if isinstance(model, ClaudeModel):
+            use_endpoint(endpoint)
     if isinstance(model, ClaudeModel):
         run.host, run.model = "claude", model.name
         store.save(run)
@@ -74,7 +83,12 @@ def work(
         )
         return run, ClaudeSession(config.claude, model, effort or model.effort, options).execute(run, store)
     chat: ChatModel
-    if isinstance(model, CernModel):
+    if endpoint is not None:
+        run.host, run.model = "pool", model.name
+        chat = EndpointClient(
+            endpoint, model, config.agent.max_tokens, effort or model.effort, config.agent.request_timeout
+        )
+    elif isinstance(model, CernModel):
         run.host, run.model = "cern", model.name
         chat = CernClient(config.cern, model, config.agent.max_tokens, effort or model.effort)
     elif isinstance(model, LocalModel):

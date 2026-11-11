@@ -4,8 +4,10 @@ and under the masters' allocations.
 
 A subagent with no file tools runs on any runner whose pledge gives its model: on a pledger's Claude or CERN account,
 or, for a local model, on any runner, which reaches the GPU pcs. One that reads or changes files works in its user's
-folder, which only their own runner reaches: it runs there, in their share all the same. Each one sends its report
-to the daemon, with a token of its own, never its user's, and its user reads it there.
+folder, which only their own runner reaches: it runs there, in their share all the same; on a CERN or Claude model
+that their own pledge lacks, its requests go through their runner's endpoint to the pledges of others, each in their
+fair share. Each one sends its report to the daemon, with a token of its own, never its user's, and its user reads it
+there.
 """
 
 import secrets
@@ -26,6 +28,7 @@ from f9_swarm.swarm.powers import Forbidden
 
 MODULE = "f9_swarm.swarm.subagent"  # the process of a subagent, on the runner the pool picks
 TASK_VARIABLE = "F9_SWARM_SUBAGENT_TASK"  # its task: in its environment, which other users do not see, unlike its args
+POOLED_VARIABLE = "F9_SWARM_SUBAGENT_POOLED"  # set: its model through its runner's endpoint, from others' pledges
 KEEP_SECONDS = 24 * 3600.0  # an agent that ended is kept this long, for its report
 TASK_CHARS = 100_000  # the longest task
 
@@ -91,18 +94,21 @@ class Subagents:
 
     def place(self, agent: Subagent) -> None:
         """Start waiting `agent` on a runner, when the pool admits it: in the fair share of its user; with files, on
-        its user's runner alone.
+        its user's runner alone, and on a CERN or Claude model that their pledge lacks, its requests to the model
+        through that runner's endpoint, which takes them from the pledges of others, one by one, in their fair share.
         """
         model = self.config.models[agent.model]
         slots = self.capacity(model) if isinstance(model, LocalModel) else None
         forum, mine = f"{YOURS}{agent.user}", agent.mode != "none"
-        if not self.pool.admits(forum, agent.user, agent.model, slots, owner_only=mine):
+        pooled = mine and not isinstance(model, LocalModel) and not self.pool.gives(agent.user, agent.model)
+        if not pooled and not self.pool.admits(forum, agent.user, agent.model, slots, owner_only=mine):
             return
         args = [agent.id, agent.model, agent.mode, agent.workdir or "-", agent.effort or "-"]
-        env = {"F9_SWARM_TOKEN": agent.token, TASK_VARIABLE: agent.task}
+        env = {"F9_SWARM_TOKEN": agent.token, TASK_VARIABLE: agent.task, **({POOLED_VARIABLE: "1"} if pooled else {})}
         log = Path(f"/tmp/f9-swarm-{{user}}/subagents/{agent.id}.log")  # noqa: S108  on its runner's machine, as its user
+        placed = "" if pooled else agent.model  # pooled: each request takes its own share
         try:
-            agent.runner = self.pool.start(forum, agent.user, agent.id, MODULE, args, env, log, agent.model, mine)
+            agent.runner = self.pool.start(forum, agent.user, agent.id, MODULE, args, env, log, placed, mine)
         except RuntimeError:
             return  # no runner takes it now: at a later round
         agent.status, agent.started = "running", time.time()

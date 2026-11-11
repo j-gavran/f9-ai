@@ -11,6 +11,8 @@ import socket
 import subprocess
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -25,6 +27,7 @@ if TYPE_CHECKING:
 
 TOKEN_FILE = "swarm.token"  # noqa: S105  the name of the file in your private folder, not a token
 RETRY_SECONDS = 120.0  # a call waits this long for a daemon that restarts, or a tunnel that opens again
+STREAM_SECONDS = 1800.0  # an answer relayed from another runner, of a slow model, comes this long at most
 RETRY_WAIT = 2.0
 CHECK_SECONDS = 6.0  # a command that checks whether the daemon runs waits this long
 FORUM_HEADER = "X-F9-Forum"  # the subforum a user acts in
@@ -57,6 +60,9 @@ class DaemonConfig:
     timeout: float = 60.0  # seconds for one call
     masters: list[str] | None = None  # who steers every subforum, job, pc and user; None: the user it runs as
     endpoint_port: int = 0  # your runner's endpoint of the swarm's models on 127.0.0.1, or the next free port; 0: none
+    login_first: bool = (
+        False  # every use of the swarm's models needs your login: they are shared by pledge and fair share
+    )
 
     def __post_init__(self) -> None:
         if self.masters is not None:
@@ -70,6 +76,7 @@ class DaemonConfig:
         self.keep_backups = int(self.keep_backups)
         self.port = int(self.port)
         self.endpoint_port = int(self.endpoint_port)
+        self.login_first = bool(self.login_first)
         if self.endpoint_port < 0:
             raise ValueError(f"daemon.endpoint_port must be a port, or 0 for none, got {self.endpoint_port}.")
         self.poll_seconds = float(self.poll_seconds)
@@ -131,6 +138,16 @@ class DaemonLink:
         """
         headers = {**({"Authorization": f"Bearer {token}"} if token else {}), **(headers or {})}
         return self._send(method, path, headers, timeout, retry, json=data)
+
+    @contextmanager
+    def stream(self, path: str, token: str, data: Any) -> Iterator[httpx.Response]:
+        """Send POST `path` with `data` to the daemon, and yield its response to read as it comes: an answer that it
+        relays from another runner.
+        """
+        timeout = httpx.Timeout(STREAM_SECONDS, connect=self.settings.timeout)
+        headers = {"Authorization": f"Bearer {token}"}
+        with self._client.stream("POST", f"{self.base()}{path}", json=data, headers=headers, timeout=timeout) as found:
+            yield found
 
     def forward(self, method: str, path: str, headers: dict[str, str], body: bytes | None) -> httpx.Response:
         """Pass a request of a process on this machine on to the daemon, as it came, and return the response."""

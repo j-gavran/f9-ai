@@ -309,3 +309,24 @@ def count_tokens(request: dict[str, Any]) -> int:
     """Return about how many tokens Anthropic `request` takes: a quarter of its characters."""
     text = json.dumps([request.get("system") or "", request.get("messages") or [], request.get("tools") or []])
     return max(1, len(text) // 4)
+
+
+def usage_of(answer: bytes) -> dict[str, int]:
+    """Return the tokens that an answer of Anthropic's API used, a stream or whole: in, read from the cache, written to
+    it, and out; none it does not say.
+    """
+    found: dict[str, int] = {}
+    text = answer.decode(errors="replace")
+    datas = [line[5:].strip() for line in text.splitlines() if line.startswith("data:")] or [text]
+    for data in datas:
+        try:
+            item = json.loads(data)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(item, dict):
+            continue
+        usage = item.get("usage") or (item.get("message") or {}).get("usage") or {}
+        for key in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens"):
+            if usage.get(key) is not None:
+                found[key] = max(found.get(key, 0), int(usage[key]))
+    return found

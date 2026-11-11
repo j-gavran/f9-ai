@@ -1,10 +1,14 @@
 """The swarm without a board: its shared sources and models for one agent, your own Claude Code, your editor and
 `f9-swarm chat`."""
 
+import base64
+import io
 import json
 import os
 import stat
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,14 +23,16 @@ from f9_swarm.cli import chat as chat_module
 from f9_swarm.cli import main as cli
 from f9_swarm.config import load_config
 from f9_swarm.swarm import endpoint as endpoint_module
+from f9_swarm.swarm import runner as runner_module
 from f9_swarm.swarm import subagent as subagent_module
 from f9_swarm.swarm import translate
 from f9_swarm.swarm.board import Board, BoardError
 from f9_swarm.swarm.endpoint import Endpoint, endpoint_of, open_endpoint
 from f9_swarm.swarm.hub import NotFound
 from f9_swarm.swarm.mcp import BoardServer
-from f9_swarm.swarm.pool import Pool
+from f9_swarm.swarm.pool import CLAUDE_API, ROUTE_WAIT, Pool
 from f9_swarm.swarm.powers import Forbidden
+from f9_swarm.swarm.relays import Relays
 from f9_swarm.swarm.resources import AssistantTools, ResourceTools, user_client
 from f9_swarm.swarm.subagents import Subagents
 
@@ -53,9 +59,16 @@ class UpstreamHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        self.server.seen.append((self.path, {**body, "auth": self.headers.get("Authorization")}))
-        if self.path == "/v1/messages":  # llama.cpp's Anthropic API: a stream of its own
-            data = b'event: message_start\ndata: {"type": "message_start"}\n\nevent: message_stop\ndata: {}\n\n'
+        self.server.seen.append(
+            (self.path, {**body, "auth": self.headers.get("Authorization"), "key": self.headers.get("x-api-key")})
+        )
+        if self.path == "/v1/messages":  # llama.cpp's Anthropic API, or Anthropic's own: a stream of its own
+            start = {"type": "message_start", "message": {"usage": {"input_tokens": 1000, "output_tokens": 1}}}
+            data = (
+                f"event: message_start\ndata: {json.dumps(start)}\n\n"
+                'event: message_delta\ndata: {"type": "message_delta", "usage": {"output_tokens": 100}}\n\n'
+                "event: message_stop\ndata: {}\n\n"
+            ).encode()
             kind = "text/event-stream"
         elif body.get("stream") and self.server.plain:  # a plain answer, streamed
             chunks: list[dict[str, Any]] = [{"choices": [{"delta": {"content": "Hi"}, "finish_reason": "stop"}]}]
@@ -184,8 +197,10 @@ def test_claude_codes_system_messages_among_the_turns_go_to_the_system_prompt():
     assert loaded["tools"] == [{"name": "mcp__f9-swarm__models", "input_schema": {}}]  # every tool at once
 
 
-def test_the_endpoint_serves_local_and_cern_models_to_your_key_alone(config, upstream, monkeypatch):
+def test_the_endpoint_serves_the_swarms_models_to_your_key_alone(config, upstream, monkeypatch):
     monkeypatch.setattr(endpoint_module.Places, "server", lambda places, model: upstream)  # a server that is up
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setattr(endpoint_module, "ANTHROPIC_API", upstream.root)  # Anthropic's API, here
     endpoint = Endpoint(config, "secret", 0)
     threading.Thread(target=endpoint.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{endpoint.server_address[1]}"
@@ -194,7 +209,7 @@ def test_the_endpoint_serves_local_and_cern_models_to_your_key_alone(config, ups
         assert refused.status_code == 401 and refused.json()["error"]["type"] == "authentication_error"
         key = {"x-api-key": "secret"}
         listed = httpx.get(f"{url}/v1/models", headers={"Authorization": "Bearer secret"}).json()
-        assert [model["id"] for model in listed["data"]] == ["m", "small", "glm"]  # local and CERN, not Claude
+        assert [model["id"] for model in listed["data"]] == ["m", "small", "claude", "glm"]  # local, Claude, CERN
         among = [{"role": "user", "content": "Hi"}, {"role": "system", "content": "On main."}]
         local = httpx.post(f"{url}/v1/messages", json={"model": "m", "stream": True, "messages": among}, headers=key)
         assert local.status_code == 200 and "event: message_start" in local.text  # llama.cpp's own answer
@@ -218,6 +233,22 @@ def test_the_endpoint_serves_local_and_cern_models_to_your_key_alone(config, ups
         assert openai.json()["choices"][0]["message"]["content"] == "Hi"  # OpenAI's API, passed on as it is
         counted = httpx.post(f"{url}/v1/messages/count_tokens", json={"model": "glm", "messages": []}, headers=key)
         assert counted.json()["input_tokens"] >= 1
+        claude = {"model": "claude-test", "max_tokens": 5, "stream": True, "messages": []}  # by its id, as Claude Code
+        none = httpx.post(f"{url}/v1/messages", json=claude, headers=key)
+        assert none.status_code == 503 and "no Anthropic API key stored here" in none.json()["error"]["message"]
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "your-own")  # never given to the swarm: the environment's
+        assert httpx.post(f"{url}/v1/messages", json=claude, headers=key).status_code == 503
+        config.cern.private().mkdir(parents=True, exist_ok=True)
+        (config.cern.private() / "anthropic-api-key").write_text("yours\n")  # f9-swarm claude-key stored it
+        answer = httpx.post(f"{url}/v1/messages", json=claude, headers={**key, "anthropic-beta": "b1"})
+        assert answer.status_code == 200 and "event: message_delta" in answer.text
+        path, sent = upstream.seen[-1]
+        assert path == "/v1/messages" and sent["model"] == "claude-test" and sent["key"] == "yours"  # your own key
+        wrong = httpx.post(f"{url}/v1/chat/completions", json={"model": "claude", "messages": []}, headers=key)
+        assert wrong.status_code == 400 and "answers Anthropic's API" in wrong.json()["error"]["message"]
+        monkeypatch.delenv("CERN_API_KEY")
+        keyless = httpx.post(f"{url}/v1/messages", json=stream, headers=key)
+        assert keyless.status_code == 503 and "No CERN API key" in keyless.json()["error"]["message"]
     finally:
         endpoint.shutdown()
 
@@ -319,7 +350,7 @@ def pool(config_file, tmp_path):
     found = Pool(config.models, board)
     mine = found.hello(ME, "pc", {}, None)
     bobs = found.hello("bob", "pc2", {}, None)
-    yield SimpleNamespace(pool=found, config=config, mine=mine, bobs=bobs)
+    yield SimpleNamespace(pool=found, config=config, board=board, mine=mine, bobs=bobs)
     board.close()
 
 
@@ -343,6 +374,44 @@ def test_your_own_session_leases_slots_of_the_gpu_pcs_in_your_fair_share(pool):
     assert found.processes[f"~{ME}/{second}"].code is None
 
 
+def test_a_session_gets_cern_and_claude_from_the_pledges_of_others_in_its_fair_share(pool):
+    found = pool.pool
+    carol = found.hello("carol", "pc3", {"glm": "no key", "claude": "no login", CLAUDE_API: "no key"}, None)
+    assert found.route(pool.mine.token, "glm") == {"runner": "self"}  # on your own key
+    first = found.route(carol.token, "glm")
+    assert first["runner"] == ME and found.processes[f"~carol/{first['lease']}"].lease  # on your pledge of two
+    assert found.route(carol.token, "glm")["runner"] == ME
+    assert found.route(carol.token, "glm") == {"wait": ROUTE_WAIT}  # both in use: carol waits
+    found.end_lease("carol", first["lease"])
+    assert found.route(carol.token, "glm")["runner"] == ME
+    pool.bobs.ready[CLAUDE_API] = "no key"
+    assert found.route(carol.token, "claude") == {"wait": ROUTE_WAIT}  # bob's login serves his Claude Code alone
+    pool.bobs.ready[CLAUDE_API] = None
+    assert found.route(carol.token, "claude")["runner"] == "bob"  # bob's API key serves others' sessions too
+
+
+def test_the_daemon_relays_an_answer_and_puts_what_it_used_on_the_pledge(pool):
+    found = pool.pool
+    carol = found.hello("carol", "pc3", {"claude": "no login", CLAUDE_API: "no key"}, None)
+    relays = Relays(found, pool.board, pool.config)
+    with pytest.raises(BoardError, match="No lease nope of yours runs"):
+        relays.open(carol.token, {"lease": "nope"})
+    lease = found.route(carol.token, "claude")["lease"]
+    body = {"model": "claude-test", "messages": [{"role": "user", "content": "Hi"}]}
+    relay = relays.open(carol.token, {"lease": lease, "path": "/v1/messages", "body": body, "headers": {}})
+    [job] = pool.bobs.jobs  # bob's runner makes the answer
+    assert job == {"kind": "relay", "key": relay.id, "model": "claude", "path": "/v1/messages", "body": body,
+                   "headers": {}}  # fmt: skip
+    with pytest.raises(BoardError, match="No such relayed request of this runner"):
+        relays.put(carol.token, {"id": relay.id, "data": ""})  # only the pledger's runner answers it
+    relays.put(pool.bobs.token, {"id": relay.id, "status": 200, "data": base64.b64encode(b"event: x\n\n").decode()})
+    assert relay.batches.get_nowait()["data"] == b"event: x\n\n"
+    relays.close(relay, {"input_tokens": 1000, "output_tokens": 100})
+    assert f"~carol/{lease}" not in found.processes  # its lease is over
+    assert pool.board.spent_by("bob", 0) == pytest.approx(0.0015)  # on bob's pledge, against its dollars a day
+    assert pool.board.costs()["by_forum"][0]["forum"] == "~carol"  # as carol's own use
+
+
 def test_the_daemon_places_your_subagents_on_the_whole_pledge(pool):
     found = pool.pool
     agents = Subagents(found, pool.config, lambda model: 2)
@@ -362,9 +431,9 @@ def test_the_daemon_places_your_subagents_on_the_whole_pledge(pool):
     coding = agents.start(ME, {"task": "Fix a.py", "model": "glm", "mode": "write", "workdir": "/data0/me/proj"})
     assert coding["runner"] == ME  # with your files: on your runner, in your pledge
     claude = agents.start(ME, {"task": "Fix b.py", "model": "claude", "mode": "write", "workdir": "/data0/me/proj"})
-    assert (
-        claude["status"] == "waiting"
-    )  # never on bob's Claude: only your runner reaches your files, and has no Claude
+    assert claude["runner"] == ME  # with your files, on your runner: its Claude, which your pledge lacks, from others'
+    pooled = pool.mine.jobs[-1]
+    assert pooled["model"] == "" and pooled["env"]["F9_SWARM_SUBAGENT_POOLED"] == "1"  # request by request
     agents.stop(ME, claude["id"])
     waiting = agents.start(ME, {"task": "And b.py", "model": "glm", "mode": "write", "workdir": "/data0/me/proj"})
     agents.start(ME, {"task": "And c.py", "model": "glm", "mode": "write", "workdir": "/data0/me/proj"})
@@ -415,6 +484,21 @@ def test_a_subagent_runs_on_its_runners_resources_and_sends_its_report(config_fi
     assert where == "/api/subagents/report" and report["status"] == "done" and report["final"] == "Hi"
     assert report["host"] == "cern" and report["model"] == "glm"  # on the runner's own CERN key
     assert upstream.seen[-1][1]["auth"] == "Bearer cern-key"
+    monkeypatch.setenv("F9_SWARM_SUBAGENT_POOLED", "1")  # with files, on a model its user's pledge lacks
+    assert subagent_module.main(["a2", "glm", "read", str(tmp_path), "-"]) == 2
+    assert sent[-1][1]["final"] == (
+        "HostUnavailable: the runner serves no endpoint, through which the pledges of others answer"
+    )
+    endpoint = Endpoint(load_config(path), "secret", 0)
+    threading.Thread(target=endpoint.serve_forever, daemon=True).start()
+    try:
+        found = endpoint_module.endpoint_file(load_config(path))
+        found.parent.mkdir(parents=True, exist_ok=True)
+        found.write_text(json.dumps({"port": endpoint.server_address[1], "key": "secret", "pid": os.getpid()}))
+        assert subagent_module.main(["a3", "glm", "read", str(tmp_path), "-"]) == 0
+        assert sent[-1][1]["host"] == "pool" and sent[-1][1]["final"] == "Hi"  # through the runner's endpoint
+    finally:
+        endpoint.shutdown()
 
 
 def test_the_endpoint_waits_for_its_lease_and_gives_it_back(config, upstream, monkeypatch):
@@ -430,6 +514,19 @@ def test_the_endpoint_waits_for_its_lease_and_gives_it_back(config, upstream, mo
         def release(self, key: str) -> None:
             asked.append(f"release {key}")
 
+        def route(self, model: str) -> dict[str, Any]:
+            asked.append(f"route {model}")
+            if model == "glm":
+                return {"runner": "self"}
+            return {"lease": "r1", "runner": "bob"} if asked.count("route claude") > 1 else {"wait": 1}
+
+        @contextmanager
+        def relay(
+            self, lease: str, model: str, path: str, request: dict[str, Any], headers: dict[str, str]
+        ) -> Iterator[tuple[int, str, Iterator[bytes]]]:
+            asked.append(f"relay {lease} {model} {path} {headers}")
+            yield 200, "text/event-stream", iter([b"event: message_start\n\n", b"event: message_stop\n\n"])
+
     endpoint = Endpoint(config, "secret", 0, Runner())
     threading.Thread(target=endpoint.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{endpoint.server_address[1]}"
@@ -437,8 +534,17 @@ def test_the_endpoint_waits_for_its_lease_and_gives_it_back(config, upstream, mo
         key = {"x-api-key": "secret"}
         answer = httpx.post(f"{url}/v1/messages", json={"model": "m", "messages": []}, headers=key)
         assert answer.status_code == 200 and asked == ["lease m", "lease m", "release l1"]  # its turn, then back
+        asked.clear()
         httpx.post(f"{url}/v1/messages", json={"model": "glm", "max_tokens": 5, "messages": []}, headers=key)
-        assert asked == ["lease m", "lease m", "release l1"]  # CERN on your own key: no slot of the pcs
+        assert asked == ["route glm"] and upstream.seen[-1][1]["auth"] == "Bearer cern-key"  # on your own CERN key
+        httpx.post(f"{url}/v1/messages/count_tokens", json={"model": "glm", "messages": []}, headers=key)
+        assert asked == ["route glm"]  # an estimate, made here: no pledge needed
+        asked.clear()
+        relayed = httpx.post(
+            f"{url}/v1/messages", json={"model": "claude", "messages": []}, headers={**key, "anthropic-beta": "b1"}
+        )
+        assert relayed.text == "event: message_start\n\nevent: message_stop\n\n"  # bob's answer, as it came
+        assert asked == ["route claude", "route claude", "relay r1 claude /v1/messages {'anthropic-beta': 'b1'}"]
     finally:
         endpoint.shutdown()
 
@@ -484,9 +590,16 @@ def test_chat_runs_claude_codes_terminal_on_a_model_of_the_swarm(config, tmp_pat
         config, tmp_path / "config.yaml", models["claude"], models["claude"], tmp_path, []
     )
     assert claude[-2:] == ["--model", "claude-test"] and "ANTHROPIC_BASE_URL" not in env  # your own Claude login
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "no-login"))
+    pledged, env = chat_module.chat_command(
+        config, tmp_path / "config.yaml", models["claude"], models["claude"], tmp_path, []
+    )
+    assert "--model" not in pledged and env["ANTHROPIC_MODEL"] == "claude-test"  # no login: from a pledge of the pool
+    assert env["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:18095" and "CLAUDE_CODE_MAX_CONTEXT_TOKENS" not in env
     monkeypatch.setattr("builtins.input", lambda prompt: "")
     assert chat_module.pick(config) == "m"  # the default, as the list offers it first
-    monkeypatch.setattr("builtins.input", lambda prompt: "3")
+    monkeypatch.setattr("builtins.input", lambda prompt: "4")
     assert chat_module.pick(config) == "glm"
     monkeypatch.setattr("builtins.input", lambda prompt: "9")
     with pytest.raises(ValueError, match="Pick a number from 1 to 4"):
@@ -508,6 +621,21 @@ def test_the_chat_compacts_within_the_context_of_one_request_of_a_local_model(co
     found = load_config(config_file(models=models)).models
     assert chat_module.window(found["pair"]) == 4096  # its smallest context, by the free GPU, in one of two slots
     assert chat_module.window(found["shared"]) == 16384  # slots that share their memory: the whole of it
+
+
+def test_claude_key_gives_the_swarm_your_anthropic_api_key_in_your_private_folder(
+    config, tmp_path, monkeypatch, capsys
+):
+    args = ["claude-key", "--config", str(tmp_path / "config.yaml")]
+    monkeypatch.setattr("sys.stdin", io.StringIO("not a key\n"))
+    assert cli.main(args) == 1 and "That is not an API key" in capsys.readouterr().err
+    monkeypatch.setattr("sys.stdin", io.StringIO("sk-test\n"))
+    assert cli.main(args) == 0 and "which only you can read" in capsys.readouterr().out
+    path = config.cern.private() / "anthropic-api-key"
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600 and endpoint_module.claude_key(config) == "sk-test"
+    assert runner_module.readiness(config)[CLAUDE_API] is None  # your runner says so: Claude for others' sessions
+    assert cli.main([*args, "--remove"]) == 0 and endpoint_module.claude_key(config) is None
+    assert "f9-swarm claude-key" in str(runner_module.readiness(config)[CLAUDE_API])
 
 
 def test_the_endpoint_command_says_how_your_editor_uses_it(config, tmp_path, capsys):
@@ -550,3 +678,77 @@ def test_the_daemon_leases_slots_and_runs_your_subagents_through_its_api(swarm, 
     assert httpx.get(f"{url}/api/subagents", headers=you).json()[0]["result"]["final"] == "Read."
     nope = {"Authorization": "Bearer nope"}
     assert httpx.post(f"{url}/api/subagents/report", json={}, headers=nope).status_code == 403
+
+
+def test_a_run_uses_the_swarms_models_through_your_runner_once_you_are_logged_in(
+    config_file, tmp_path, upstream, monkeypatch, capsys
+):
+    monkeypatch.setenv("CERN_API_KEY", "cern-key")
+    models = {**BASE["models"], "glm": GLM}
+    cern = {"url": f"{upstream.root}/v1", "private_dir": str(tmp_path / "private"), "proxy": ""}
+    path = config_file(models=models, cern=cern, daemon={"login_first": True}, agent={"models": ["m"]})
+    config = load_config(path)
+    run = ["run", "--config", str(path), "--model", "glm", "-m", "none", "Done?"]
+    with pytest.raises(SystemExit):
+        cli.main(run)
+    assert "Log in first, with `f9-swarm login`" in capsys.readouterr().err  # every use of the models is shared
+    monkeypatch.setattr(cli, "user_client", lambda config: object())  # logged in
+    with pytest.raises(SystemExit):
+        cli.main(run)
+    assert "start it with `f9-swarm runner start`" in capsys.readouterr().err
+    endpoint = Endpoint(config, "secret", 0)
+    threading.Thread(target=endpoint.serve_forever, daemon=True).start()
+    try:
+        found = endpoint_module.endpoint_file(config)
+        found.parent.mkdir(parents=True, exist_ok=True)
+        found.write_text(json.dumps({"port": endpoint.server_address[1], "key": "secret", "pid": os.getpid()}))
+        upstream.plain = True
+        assert cli.main(run) == 0 and capsys.readouterr().out == "Hi\n"
+        assert upstream.seen[-1][0] == "/v1/chat/completions"  # through your runner's endpoint, to the gateway
+        stored = json.loads(next((tmp_path / "state" / "runs").glob("*.json")).read_text())
+        assert (stored["host"], stored["model"], stored["status"]) == ("pool", "glm", "done")
+        seen: dict[str, str] = {}
+
+        class Session:  # Claude Code, without a login of yours
+            def __init__(self, *args: Any) -> None:
+                seen.update({name: os.environ.get(name, "") for name in ("ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY")})
+
+            def execute(self, run: Any, store: Any) -> str:
+                run.status = "done"
+                return "Done."
+
+        monkeypatch.setattr(cli, "ClaudeSession", Session)
+        monkeypatch.setattr(cli, "claude_login", lambda command: "Claude Code is not logged in here")
+        for name in ("ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"):
+            monkeypatch.setenv(name, "")  # set back after the test
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "")
+        assert cli.main(["run", "--config", str(path), "--model", "claude", "Done?"]) == 0
+        assert seen == {"ANTHROPIC_BASE_URL": f"http://127.0.0.1:{endpoint.server_address[1]}", "ANTHROPIC_API_KEY": ""}
+    finally:
+        endpoint.shutdown()
+
+
+def test_a_pledges_claude_is_relayed_to_a_session_without_an_account(swarm, runner, upstream, monkeypatch):  # noqa: F811
+    daemon, config, url = swarm
+    config.cern.private().mkdir(parents=True, exist_ok=True)
+    (config.cern.private() / "anthropic-api-key").write_text("pledger-key\n")  # beside your login: for others too
+    monkeypatch.setattr(endpoint_module, "ANTHROPIC_API", upstream.root)
+    [mine] = daemon.pool.runners.values()
+    mine.ready[CLAUDE_API] = None
+    carol = daemon.pool.hello("carol", "pc9", {"claude": "no login", CLAUDE_API: "no key"}, None)
+    theirs = {"Authorization": f"Bearer {carol.token}"}
+    assert httpx.post(f"{url}/runner/route", json={"model": "m"}, headers=theirs).status_code == 400  # leased slots
+    routed = httpx.post(f"{url}/runner/route", json={"model": "claude"}, headers=theirs).json()
+    assert routed["runner"] == ME and routed["lease"].startswith("lease-")
+    body = {"model": "claude-test", "stream": True, "messages": [{"role": "user", "content": "Hi"}]}
+    request = {"lease": routed["lease"], "model": "claude", "path": "/v1/messages", "body": body, "headers": {}}
+    relayed = httpx.post(f"{url}/runner/relay", json=request, headers=theirs, timeout=30)
+    assert relayed.status_code == 200 and relayed.headers["content-type"] == "text/event-stream"
+    assert "event: message_start" in relayed.text and "event: message_stop" in relayed.text  # all of it, in order
+    path, sent = upstream.seen[-1]
+    assert path == "/v1/messages" and sent["key"] == "pledger-key" and sent["model"] == "claude-test"
+    wait_for(lambda: daemon.board.spent_by(ME, 0) > 0)
+    assert daemon.board.spent_by(ME, 0) == pytest.approx(0.0015)  # on your pledge: 1000 tokens in, 100 out
+    assert not any(process.lease for process in daemon.pool.processes.values())  # the lease is over
+    again = httpx.post(f"{url}/runner/relay", json=request, headers=theirs)
+    assert again.status_code == 400 and "ask for a route again" in again.text

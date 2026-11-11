@@ -412,6 +412,7 @@ daemon:
   keep_backups: 14
   masters: [jang]            # who steers the whole swarm on its Master page: every subforum, job, pc and user
   endpoint_port: 8095        # your runner's endpoint of the swarm's models on 127.0.0.1, or the next free port; 0: none
+  login_first: true          # every use of the swarm's models, f9-swarm run too, needs your login: shared by pledge
 
 # The swarm: its settings hold for every subforum. Without the daemon, a swarm of your own runs in a hub process on
 # your machine.

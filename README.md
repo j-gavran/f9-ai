@@ -85,6 +85,8 @@ f9-swarm run -m full -C ~/proj "Fix the failing test in tests/test_io.py and run
 f9-swarm run --model claude-haiku-5.5 -C ~/proj "Review the diff" # on Claude
 ```
 
+Like every use of the swarm's models, a run comes after `f9-swarm login`, through your runner, in your fair share.
+
 ### Without a board: chat, your Claude Code, your editor
 
 ```bash

@@ -11,6 +11,7 @@ import socket
 import sys
 from pathlib import Path
 from types import FrameType
+from typing import Any
 
 import yaml
 
@@ -30,8 +31,10 @@ from f9_swarm.compute.hosts import Host, HostUnavailable, LocalModel, Server, ch
 from f9_swarm.config import Config, Model, check_effort, config_path, load_config
 from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm.client import HubError
+from f9_swarm.swarm.endpoint import EndpointClient, endpoint_of, use_endpoint
 from f9_swarm.swarm.mcp import BoardServer
 from f9_swarm.swarm.resources import AssistantTools, ResourceTools, atlas_tools, user_client
+from f9_swarm.swarm.runner import claude_login
 
 EPILOG = """examples:
   f9-swarm run "Summarise what src/foo.py does"               read-only (default mode)
@@ -250,9 +253,14 @@ def execute(
     config: Config,
     settings: AgentConfig,
     args: argparse.Namespace,
+    endpoint: dict[str, Any] | None = None,
 ) -> str:
-    """Run the agent of `run` on the first of `models` that can serve, and return its report."""
+    """Run the agent of `run` on the first of `models` that can serve, and return its report: through your runner's
+    `endpoint`, when it serves one, in your fair share and from the whole pool, else directly.
+    """
     first = models[0]
+    if isinstance(first, ClaudeModel) and endpoint is not None and claude_login(config.claude.command) is not None:
+        use_endpoint(endpoint)  # no Claude login of yours: through your endpoint, on a pledge with an Anthropic API key
     if isinstance(first, ClaudeModel):
         run.host = "claude"
         run.model = first.name
@@ -260,7 +268,12 @@ def execute(
         logger.info(f"run {run.id}  model={first.name}  mode={run.mode}  workdir={run.workdir}")
         return ClaudeSession(config.claude, first, args.effort or first.effort).execute(run, store)
     client: ChatModel
-    if isinstance(first, CernModel):
+    if endpoint is not None:
+        run.host = "pool"
+        run.model = first.name
+        effort = args.effort or first.effort
+        client = EndpointClient(endpoint, first, settings.max_tokens, effort, settings.request_timeout)
+    elif isinstance(first, CernModel):
         run.host = "cern"
         run.model = first.name
         client = CernClient(config.cern, first, settings.max_tokens, args.effort or first.effort)
@@ -306,12 +319,20 @@ def cmd_run(args: argparse.Namespace, config: Config, parser: argparse.ArgumentP
         run.client = socket.gethostname()  # with the pid, tells a run whose process died
         run.pid = os.getpid()
         candidates = [find_host(hosts, args.host)] if args.host else hosts
+        endpoint = None if args.host else endpoint_of(config)  # a run on a pc you name goes there directly
+        if config.daemon.login_first and user_client(config) is None:
+            raise ValueError(chat_commands.LOG_IN)
+        if config.daemon.login_first and endpoint is None and not args.host:
+            raise ValueError(
+                "Your runner shares the swarm's models with your runs, and it does not run here: start it with "
+                "`f9-swarm runner start`."
+            )
     except ValueError as e:
         parser.error(str(e))
 
     signal.signal(signal.SIGTERM, _interrupt)
     try:
-        final = execute(run, models, candidates, store, config, settings, args)
+        final = execute(run, models, candidates, store, config, settings, args, endpoint)
     except KeyboardInterrupt:
         run.status = "interrupted"
         store.save(run)
@@ -417,6 +438,12 @@ def main(argv: list[str] | None = None) -> int:
             parser.error(str(e))
     if args.command == "endpoint":
         return chat_commands.endpoint(args, config)
+    if args.command == "claude-key":
+        try:
+            return chat_commands.store_claude_key(args, config)
+        except ValueError as e:
+            sys.stderr.write(f"{e}\n")
+            return 1
     if args.command == "mcp":
         client = user_client(config)
         if client is None:

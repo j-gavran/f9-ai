@@ -3,6 +3,7 @@ runner for your editor: the swarm's resources used the classical way, without a 
 """
 
 import argparse
+import getpass
 import json
 import os
 import shutil
@@ -12,11 +13,20 @@ from typing import Any, NoReturn
 
 from f9_swarm.agents.claude import ClaudeModel
 from f9_swarm.cern.gateway import CernModel
+from f9_swarm.cern.vpn import write_private
 from f9_swarm.compute.hosts import LocalModel
 from f9_swarm.config import Config, Model
-from f9_swarm.swarm.endpoint import chat_models, default_model, endpoint_file, endpoint_of
+from f9_swarm.swarm.endpoint import (
+    CLAUDE_KEY_FILE,
+    chat_models,
+    default_model,
+    endpoint_env,
+    endpoint_file,
+    endpoint_of,
+    window,
+)
 from f9_swarm.swarm.resources import user_client
-from f9_swarm.swarm.roles import slots
+from f9_swarm.swarm.runner import claude_login
 
 LOG_IN = (
     "Log in first, with `f9-swarm login`: it sets your pledge and starts your runner, and the swarm then shares its "
@@ -49,12 +59,18 @@ def add_commands(subcommands: Any, common: argparse.ArgumentParser) -> None:
         help="show your runner's endpoint of the swarm's models, and how your editor uses it",
     )
     endpoint.add_argument("--show-key", action="store_true", help="print its key too, for your editor's settings")
+    key = subcommands.add_parser(
+        "claude-key",
+        parents=[common],
+        help="give the swarm an Anthropic API key, read from stdin or typed unseen: Claude for the sessions without "
+        "a board, yours and, on your pledge, others'",
+    )
+    key.add_argument("--remove", action="store_true", help="take it back")
 
 
 def offered(config: Config) -> list[Model]:
-    """Return the models a chat may run on: those of the endpoint, local and of CERN, then Claude's."""
-    claude = [model for model in config.models.values() if isinstance(model, ClaudeModel)]
-    return [*chat_models(config), *claude]
+    """Return the models a chat may run on: those of the endpoint, local, of CERN and Claude's."""
+    return chat_models(config)
 
 
 def model_line(model: Model) -> str:
@@ -64,7 +80,10 @@ def model_line(model: Model) -> str:
     if isinstance(model, CernModel):
         return f"{model.name}: CERN AI Gateway, free; what you write goes to CERN"
     assert isinstance(model, ClaudeModel)  # noqa: S101  the models of a chat are of these three kinds
-    return f"{model.name}: Claude, on your own Claude login: costs ${model.input_usd:g}/${model.output_usd:g} per Mtok"
+    return (
+        f"{model.name}: Claude, on your Claude login, or a pledge's API key: ${model.input_usd:g}/${model.output_usd:g} "
+        "per Mtok"
+    )
 
 
 def pick(config: Config) -> str:
@@ -81,17 +100,9 @@ def pick(config: Config) -> str:
     return models[int(answer) - 1].name
 
 
-def window(model: Model) -> int | None:
-    """Return the context of one request of `model`: of a CERN model, as its config says; of a local one, the
-    smallest its server may start with, by the free GPU, shared by its slots unless they share their memory; None
-    when its args set none.
-    """
-    if isinstance(model, CernModel):
-        return model.context
-    if not isinstance(model, LocalModel) or model.context is None:
-        return None
-    least = min([model.context, *(context for context, _ in model.fallbacks)])
-    return least if "--kv-unified" in model.args or "-kvu" in model.args else least // slots(model.args)
+def called(model: Model) -> str:
+    """Return the name Claude Code gives `model`: a Claude model's id, which it knows, else the swarm's name."""
+    return model.id if isinstance(model, ClaudeModel) else model.name
 
 
 def mcp_config(config: Config, config_file: Path, workdir: Path) -> Path:
@@ -121,9 +132,9 @@ def chat_command(
     note = NOTE.format(model=model.name)
     argv = [command, "--mcp-config", str(mcp_config(config, config_file, workdir)), "--append-system-prompt", note]
     env = dict(os.environ)
-    if isinstance(model, ClaudeModel):
-        argv += ["--model", model.id]
-    else:
+    if isinstance(model, ClaudeModel) and claude_login(config.claude.command) is None:
+        argv += ["--model", model.id]  # on your own login
+    else:  # through your runner's endpoint: a local or CERN model, or Claude from a pledge with an API key
         endpoint = endpoint_of(config)
         if endpoint is None:
             raise ValueError(
@@ -131,21 +142,19 @@ def chat_command(
                 "`f9-swarm runner start`."
             )
         if small not in chat_models(config):
-            raise ValueError(f"{small.name} is not a local or CERN model: the quick tasks run on the endpoint too.")
+            raise ValueError(f"{small.name} is no model of the endpoint: the quick tasks run on it too.")
         for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_CUSTOM_HEADERS"):  # your own Claude's, which would win
             env.pop(name, None)
+        env.update(endpoint_env(endpoint))
         env.update({
-            "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{endpoint['port']}",
-            "ANTHROPIC_AUTH_TOKEN": str(endpoint["key"]),
-            "ANTHROPIC_MODEL": model.name,
-            "ANTHROPIC_DEFAULT_OPUS_MODEL": model.name,
-            "ANTHROPIC_DEFAULT_SONNET_MODEL": model.name,
-            "ANTHROPIC_DEFAULT_HAIKU_MODEL": small.name,
-            "CLAUDE_CODE_SUBAGENT_MODEL": model.name,
+            "ANTHROPIC_MODEL": called(model),
+            "ANTHROPIC_DEFAULT_OPUS_MODEL": called(model),
+            "ANTHROPIC_DEFAULT_SONNET_MODEL": called(model),
+            "ANTHROPIC_DEFAULT_HAIKU_MODEL": called(small),
+            "CLAUDE_CODE_SUBAGENT_MODEL": called(model),
             "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY": "1",  # its /model lists the swarm's, from the endpoint
             "ENABLE_TOOL_SEARCH": "false",  # every tool at once: only Anthropic's API loads a tool later
             "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS": "1",  # nor the fields of its betas, which the models lack
-            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",  # nothing goes to Anthropic
         })  # fmt: skip
         tokens = window(model)
         if tokens is not None:  # Claude Code knows no window of the swarm's names: it compacts in time with it
@@ -194,5 +203,29 @@ def endpoint(args: argparse.Namespace, config: Config) -> int:
         "  In VS Code, set them in the setting claudeCode.environmentVariables. f9-swarm chat sets them for you.\n\n"
         "An assistant that speaks OpenAI's API, such as Continue or Cline, or Copilot's own models:\n"
         f"  base URL {url}/v1, API key {key}, and a model above.\n"
+    )
+    return 0
+
+
+def store_claude_key(args: argparse.Namespace, config: Config) -> int:
+    """Keep the Anthropic API key read from stdin in your private folder, or remove it; your runner sees the change
+    when it next says what is ready.
+    """
+    path = config.cern.private() / CLAUDE_KEY_FILE
+    if args.remove:
+        path.unlink(missing_ok=True)
+        sys.stdout.write("Removed: your runner answers Claude for no session without a board now.\n")
+        return 0
+    if sys.stdin.isatty():
+        key = getpass.getpass("Anthropic API key, from console.anthropic.com (not shown): ")
+    else:
+        key = sys.stdin.readline()
+    key = key.strip()
+    if not key or any(char.isspace() for char in key) or not key.isprintable():
+        raise ValueError("That is not an API key: one word, without spaces.")
+    write_private(config.cern, CLAUDE_KEY_FILE, f"{key}\n")
+    sys.stdout.write(
+        f"Stored in {path}, which only you can read. With your pledge of Claude, your runner answers the sessions "
+        "without a board of others on it too, within your dollars a day.\n"
     )
     return 0
