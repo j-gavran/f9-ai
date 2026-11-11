@@ -1616,6 +1616,42 @@ class Board:
             )
         return {"calls": calls, "gpu": gpu}
 
+    def activity(self, since: float, hourly: float) -> dict[str, Any]:
+        """Return what the whole board recorded since `since`, for the front page's pictures: the tokens, dollars and
+        calls of each local day by model and tier, and the tokens of each hour since `hourly`; the GPU-hours and kWh
+        of each day; the tasks done each day; and the accepted conclusions, the latest first.
+        """
+        day = "date(time, 'unixepoch', 'localtime')"
+        tokens = "SUM(input_tokens + cached_tokens + output_tokens)"
+        return {
+            "calls": self._all(
+                f"SELECT {day} AS day, model, tier, {tokens} AS tokens, SUM(usd) AS usd, COUNT(*) AS calls FROM usage"  # noqa: S608  our text
+                " WHERE time >= ? GROUP BY day, model, tier",
+                since,
+            ),
+            "hours": self._all(
+                f"SELECT CAST((time - ?) / 3600 AS INTEGER) AS hour, model, tier, {tokens} AS tokens FROM usage"  # noqa: S608  our text
+                " WHERE time >= ? GROUP BY hour, model, tier",
+                hourly,
+                hourly,
+            ),
+            "gpu": self._all(
+                f"SELECT {day} AS day, SUM(CASE WHEN serving THEN seconds ELSE 0 END) / 3600.0 AS gpu_hours,"  # noqa: S608  our text
+                " SUM(CASE WHEN serving AND power_w IS NOT NULL THEN power_w * seconds ELSE 0 END) / 3.6e6 AS kwh"
+                " FROM gpu WHERE time >= ? GROUP BY day",
+                since,
+            ),
+            "done": self._all(
+                "SELECT date(updated, 'unixepoch', 'localtime') AS day, COUNT(*) AS tasks FROM tasks"
+                " WHERE status = 'done' AND updated >= ? GROUP BY day",
+                since,
+            ),
+            "accepted": self._all(
+                "SELECT forum, id, title, created FROM posts WHERE type = 'conclusion' AND verdict = 'accepted'"
+                " ORDER BY created DESC LIMIT 500"
+            ),
+        }
+
     def spent_by(self, runner: str, since: float) -> float:
         """Return the dollars that the pledge of user `runner` paid since `since`, in every subforum."""
         row = self._one("SELECT SUM(usd) AS usd FROM usage WHERE runner = ? AND time >= ?", runner, since)

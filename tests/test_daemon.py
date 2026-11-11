@@ -246,7 +246,48 @@ def test_checks_run_on_the_owners_runner(swarm, runner, tmp_path):
     assert (status, code, output) == ("fail", 3, "checked\n")
 
 
-def test_the_front_page_is_the_main_board_of_every_subforum(swarm, runner, tmp_path):
+def test_the_front_page_draws_what_the_swarm_does_now_and_did(swarm, runner, tmp_path):
+    daemon, config, url = swarm
+    forum = join(daemon, config, runner.token, repository(tmp_path / "a"), goal="Find the NaN")
+    board = daemon.board.scope(forum)
+    board.record_usage("w1", "m", "local", input_tokens=900, output_tokens=100, role="worker")
+    board.record_usage("w2", "claude", "claude", input_tokens=50, cached_tokens=40, output_tokens=10, usd=0.25)
+    board.record_usage("admin", "gone-model", "admin", output_tokens=7)  # a model no longer in the config
+    board.record_gpu("pc01", 7200.0, True, 80, 200.0)
+    board.update_task(board.add_task("admin", "Fix it"), status="done")
+    board.add_task("admin", "Still open")  # not done: not counted
+    post = daemon.hubs[forum].post(Actor("admin", "admin"), {"type": "conclusion", "title": "It was the fp16 softmax"})
+    board.update_post(post, verdict="accepted")
+    daemon.pool.start(forum, ME, "t9", "f9_swarm.swarm.member", [], {}, Path("log"), "claude", False)
+    found = httpx.get(f"{url}/api/activity", params={"token": runner.token}).json()
+    today = found["days"][-1]
+    assert len(found["days"]) == 30 and today["day"] == time.strftime("%Y-%m-%d")  # the last 30 days, today last
+    assert today["tokens"] == {"local": 1000, "cern": 0, "claude": 100, "other": 7}  # by where each model runs
+    assert (today["usd"], today["gpu_hours"], today["kwh"], today["tasks"], today["accepted"]) == (0.25, 2.0, 0.4, 1, 1)
+    assert sum(hour["local"] for hour in found["hours"]) == 1000  # this hour, among the last 24
+    [mine] = [item for item in found["forums"] if item["forum"] == forum]
+    assert len(mine["accepted"]) == 1 and mine["tasks"] == {"done": 1, "open": 1} and mine["time"]["phase"] == "none"
+    assert found["results"][0]["title"] == "It was the fp16 softmax" and found["results"][0]["owner"] == ME
+    assert found["running"] == [
+        {
+            "forum": forum,
+            "model": "claude",
+            "tier": "claude",
+            "user": ME,
+            "since": found["running"][0]["since"],
+            "what": "task",
+        }
+    ]  # what runs now, of every subforum
+    board.record_usage("w1", "m", "local", input_tokens=5)
+    again = httpx.get(f"{url}/api/activity", params={"token": runner.token}).json()
+    assert again["days"][-1]["tokens"]["local"] == 1000  # the history is made again at most once a minute
+    assert httpx.get(f"{url}/api/activity", params={"token": "nope"}).status_code == 403
+    page = httpx.get(f"{url}/").text
+    assert "async function viewHome()" in page and "return viewHome();" in page  # the home page of the website
+    assert '<a href="#/" data-view="">Home</a><a href="#/posts" data-view="posts">Posts</a>' in page  # every post apart
+
+
+def test_the_posts_of_the_front_page_are_the_threads_of_every_subforum(swarm, runner, tmp_path):
     daemon, config, url = swarm
     first = join(daemon, config, runner.token, repository(tmp_path / "a"), goal="Find the NaN", topics=["nan"])
     second = join(

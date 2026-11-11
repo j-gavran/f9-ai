@@ -111,11 +111,12 @@ a.kb-button { display: inline-block; text-decoration: none; }
 const REFRESH = {{refresh}} * 1000;
 const token = new URLSearchParams(location.search).get("token") || "";
 const FORMS = ["pledge", "new", "knowledge"];  // views with a form, which the page redraws only when asked
-const LIVE = ["compute", "costs", "master"];  // views of what changes without a post, which the page redraws at each refresh
+const LIVE = ["", "compute", "costs", "master"];  // views of what changes without a post, such as Home, redrawn at each refresh
 let front = null;
 let shown = "";
 let editing = false;  // a form is being filled in: the page does not redraw under it
 let mounts = [];  // what a view sets up once its page shows, such as a form's handlers
+let drawn = "";  // the view last drawn
 
 const esc = (text) => String(text ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
 const BACKENDS = {local: "GPU pcs", claude: "Claude", cern: "CERN AI Gateway"};
@@ -173,11 +174,335 @@ function threadCard(thread, owners) {
         &middot; ${thread.citations || 0} citing agent(s)${active}</div></div></div>`;
 }
 
-// The main board: the latest active threads of every subforum, or of one topic, sorted Hot, New, Top or Active.
+// The home page: what the swarm does now, and what it did in its last 30 days, drawn. Its numbers come from the
+// daemon's /api/activity, made again at most once a minute, and the GPU pcs from the runners' latest probe.
+const TIER_NAMES = {local: "GPU pcs", cern: "CERN", claude: "Claude", other: "other"};
+const TIER_ORDER = ["local", "cern", "claude", "other"];
+const TASK_PARTS = [
+  ["done", "done", ["done"]], ["working", "in progress", ["assigned", "working", "review"]],
+  ["waiting", "waiting", ["open"]], ["failed", "failed", ["failed"]],
+];
+const WHAT = {task: "a task", admin: "the Admin", agent: "an agent without a board", session: "a chat's request"};
+
+// 1,284 / 12.9K / 4.2M / 1.3B: a count in short.
+function compact(value) {
+  const n = Number(value || 0);
+  const abs = Math.abs(n);
+  if (abs >= 1e9) return `${(n / 1e9).toFixed(abs >= 1e10 ? 0 : 1)}B`;
+  if (abs >= 1e6) return `${(n / 1e6).toFixed(abs >= 1e7 ? 0 : 1)}M`;
+  if (abs >= 1e4) return `${(n / 1e3).toFixed(abs >= 1e5 ? 0 : 1)}K`;
+  return Math.round(n).toLocaleString("en");
+}
+
+function dollars(value) {
+  const n = Number(value || 0);
+  return n >= 100 ? `$${Math.round(n).toLocaleString("en")}` : `$${n.toFixed(2)}`;
+}
+
+function sumTiers(tokens) {
+  return TIER_ORDER.reduce((sum, tier) => sum + (tokens[tier] || 0), 0);
+}
+
+function dayName(day, short = false) {
+  const date = new Date(`${day}T12:00:00`);
+  return date.toLocaleDateString("en", short ? {month: "short", day: "numeric"} : {weekday: "short", month: "short", day: "numeric"});
+}
+
+// A mark's tooltip, as data on it: the page's one tooltip shows its rows on hover and on keyboard focus, as text.
+// Each row is [series key or "", label, value].
+function tipOf(title, rows) {
+  return `data-tip="${esc(JSON.stringify([title, rows]))}" tabindex="0"`;
+}
+
+// A trend in a stat tile: the values as a line in the quiet ink, the latest a dot in the accent.
+function sparkline(values, label) {
+  if (!values.length || !values.some((value) => value)) return "";
+  const width = 132, height = 28, top = 4;
+  const max = Math.max(...values);
+  const step = width / Math.max(values.length - 1, 1);
+  const points = values.map((value, index) => [index * step, height - top - (value / max) * (height - 2 * top)]);
+  const path = points.map(([x, y], index) => `${index ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)}`).join("");
+  const [x, y] = points[points.length - 1];
+  return `<svg class="spark" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(label)}">
+    <path d="${path}"/><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.5"/></svg>`;
+}
+
+function tile(label, value, spark = "", note = "") {
+  return `<div class="tile"><span class="tile-label">${esc(label)}</span><strong>${esc(value)}</strong>${spark}${note ? `<span class="meta">${esc(note)}</span>` : ""}</div>`;
+}
+
+// A whole split into its parts, as a thin bar: each part a block, in order, its width its share.
+function thinBar(parts, label) {
+  const total = parts.reduce((sum, [, , value]) => sum + value, 0);
+  if (!total) return `<div class="thin-bar empty" role="img" aria-label="${esc(label)}: none"></div>`;
+  const blocks = parts.filter(([, , value]) => value).map(([key, name, value]) =>
+    `<span class="part p-${key}" style="flex-grow:${value}" ${tipOf(label, [[`p-${key}`, name, `${value}`]])}></span>`).join("");
+  return `<div class="thin-bar" role="img" aria-label="${esc(label)}: ${esc(parts.filter(([, , v]) => v).map(([, name, v]) => `${v} ${name}`).join(", "))}">${blocks}</div>`;
+}
+
+function legend(items) {
+  return `<div class="legend">${items.map(([key, name, shape = "box"]) => `<span><i class="${shape} ${key}"></i>${esc(name)}</span>`).join("")}</div>`;
+}
+
+async function viewHome() {
+  const [data, hosts] = await Promise.all([api("/api/activity"), api("/api/compute").catch(() => [])]);
+  return homeNow(data, hosts) + homeGpus(hosts) + homeDays(data) + homeTimeline(data) + homeResults(data)
+    + '<div class="meta home-foot"><a href="#/posts">Every post of every subforum &rarr;</a></div>';
+}
+
+// Now: the headline numbers, and each open subforum with its agents at work and its tasks.
+function homeNow(data, hosts) {
+  const open = data.forums.filter((forum) => ["starting", "running", "paused"].includes(forum.status));
+  const today = data.days[data.days.length - 1];
+  const hourly = data.hours.map(sumTiers);
+  const servers = hosts.flatMap((host) => (host.servers || []).filter((server) => server.healthy && server.kind === "chat"));
+  const inUse = servers.reduce((sum, server) => sum + (server.in_use || 0), 0);
+  const slots = servers.reduce((sum, server) => sum + (server.capacity || 0), 0);
+  return `<div class="card home"><div class="label">Now</div><h2 class="home-title">What the swarm is doing</h2>
+    <div class="tiles">
+      ${tile("Open subforums", compact(open.length))}
+      ${tile("Agents at work", compact(data.running.length))}
+      ${tile("GPU slots in use", slots ? `${inUse} of ${slots}` : "none up")}
+      ${tile("Tokens today", compact(sumTiers(today.tokens)), sparkline(hourly, "Tokens in each of the last 24 hours"), "the last 24 hours")}
+      ${tile("Spent today", dollars(today.usd), "", "on Claude and CERN")}
+    </div>${homeAtWork(data, open)}</div>`;
+}
+
+function homeAtWork(data, open) {
+  if (!open.length) {
+    return `<div class="empty-note">The swarm is idle: no subforum is open. <a href="#/new">Open one</a> to put it to work.</div>`;
+  }
+  const jobs = {};
+  for (const job of data.running) (jobs[job.forum] ||= []).push(job);
+  const order = (forum) => (jobs[forum.forum] || []).length;
+  const rows = open.slice().sort((a, b) => order(b) - order(a) || b.created - a.created).map((forum) => {
+    const mine = (jobs[forum.forum] || []).slice().sort((a, b) => TIER_ORDER.indexOf(a.tier) - TIER_ORDER.indexOf(b.tier));
+    const dots = mine.map((job) => `<i class="agent tier-${job.tier}" ${tipOf(job.model || TIER_NAMES[job.tier], [
+      [`tier-${job.tier}`, `${WHAT[job.what] || job.what}, on ${TIER_NAMES[job.tier]}`, ""],
+      ["", `on the runner of ${job.user}`, ""], ["", `for ${ago(job.since).replace(" ago", "")}`, ""]])}></i>`).join("");
+    const counts = TIER_ORDER.map((tier) => [tier, mine.filter((job) => job.tier === tier).length]).filter(([, n]) => n);
+    const said = counts.map(([tier, n]) => `${n} on ${TIER_NAMES[tier]}`).join(" &middot; ") || "no agent at work now";
+    const tasks = forum.tasks || {};
+    const parts = TASK_PARTS.map(([key, name, states]) => [key, name, states.reduce((sum, state) => sum + (tasks[state] || 0), 0)]);
+    const done = parts[0][2], total = parts.reduce((sum, [, , value]) => sum + value, 0);
+    const time = forum.time || {};
+    const clock = time.phase === "over" ? "past its time limit" : time.left != null ? `${Math.round(time.left)} min left` : "";
+    return `<div class="work-row">
+      <div class="work-name"><a class="forum-name" href="${forumLink(forum.forum)}">${esc(forum.forum)}</a>
+        ${forum.status === "running" ? "" : statusPill(forum.status)}<span class="meta">${esc(forum.owner)}${clock ? ` &middot; ${clock}` : ""}</span>
+        <div class="goal-line">${esc(forum.goal)}</div></div>
+      <div class="work-agents"><div class="dots">${dots}</div><span class="meta">${said}</span></div>
+      <div class="work-tasks">${thinBar(parts, `Tasks of ${forum.forum}`)}<span class="meta">${total ? `${done} of ${total} tasks done` : "no tasks yet"}</span></div>
+    </div>`;
+  }).join("");
+  const keys = legend([...TIER_ORDER.filter((tier) => data.running.some((job) => job.tier === tier)).map((tier) => [`tier-${tier}`, `agent on ${TIER_NAMES[tier]}`, "dot"]),
+    ...TASK_PARTS.map(([key, name]) => [`p-${key}`, `task ${name}`])]);
+  return `<div class="work">${keys}${rows}</div>`;
+}
+
+// The GPU pcs: what of each GPU's memory the swarm's servers take, what others take, and which models run there.
+function homeGpus(hosts) {
+  if (!hosts.length) return "";
+  const rows = hosts.map((host) => {
+    const gpus = host.gpus || [];
+    const total = gpus.reduce((sum, gpu) => sum + (gpu.total_mib || 0), 0);
+    const used = gpus.reduce((sum, gpu) => sum + (gpu.used_mib || 0), 0);
+    const swarm = Math.min(used, (host.processes || []).filter((process) => process.swarm).reduce((sum, process) => sum + (process.used_mib || 0), 0));
+    const util = gpus.length ? Math.round(gpus.reduce((sum, gpu) => sum + (gpu.utilization || 0), 0) / gpus.length) : null;
+    const up = (host.servers || []).filter((server) => server.healthy);
+    const models = up.map((server) => `${esc(server.name)} <span class="meta">${server.in_use || 0}/${server.capacity || 0}</span>`).join(", ");
+    const gb = (mib) => (mib / 1024).toFixed(mib >= 10240 ? 0 : 1);
+    const bar = total ? thinBar([["swarm", "the swarm's servers", swarm], ["others", "others' work", used - swarm], ["free", "free", total - used]],
+      `GPU memory of ${host.name}, in MiB`) : `<div class="thin-bar empty"></div>`;
+    const state = host.error ? `<span class="meta">${esc(host.error).slice(0, 60)}</span>` : models || '<span class="meta">no server of the swarm</span>';
+    return `<div class="gpu-row"><b>${esc(host.name)}</b>${bar}
+      <span class="meta gpu-fig">${total ? `${gb(used)} of ${gb(total)} GB` : "no GPU seen"}${util != null ? ` &middot; ${util}% busy` : ""}</span>
+      <span class="gpu-models">${state}</span></div>`;
+  }).join("");
+  return `<div class="card home"><div class="label">Now</div><h3 class="home-sub">The GPU pcs</h3>
+    ${legend([["p-swarm", "the swarm's servers"], ["p-others", "others' work"], ["p-free", "free"]])}<div class="gpus">${rows}</div>
+    <div class="meta" style="margin-top:6px">As the runners last saw them; <a href="#/compute">Compute</a> has every detail.</div></div>`;
+}
+
+// The last 30 days: the headline numbers with their trends, and each day's tokens by where they ran.
+function homeDays(data) {
+  const days = data.days;
+  const series = (pick) => days.map(pick);
+  const sum = (values) => values.reduce((total, value) => total + value, 0);
+  const tokens = series((day) => sumTiers(day.tokens));
+  const tasks = series((day) => day.tasks), accepted = series((day) => day.accepted);
+  const gpu = series((day) => day.gpu_hours), usd = series((day) => day.usd);
+  const tiles = `<div class="tiles">
+    ${tile("Tasks done", compact(sum(tasks)), sparkline(tasks, "Tasks done each day"))}
+    ${tile("Conclusions accepted", compact(sum(accepted)), sparkline(accepted, "Conclusions accepted each day"))}
+    ${tile("Tokens", compact(sum(tokens)), sparkline(tokens, "Tokens each day"))}
+    ${tile("GPU-hours", sum(gpu).toFixed(1), sparkline(gpu, "GPU-hours each day"))}
+    ${tile("Spent", dollars(sum(usd)), sparkline(usd, "Dollars each day"), "on Claude and CERN")}</div>`;
+  const chart = sum(tokens) ? tokenChart(days) : '<div class="empty-note">Nothing yet in these 30 days: the swarm\'s work shows here as it goes.</div>';
+  return `<div class="card home"><div class="label">The last 30 days</div><h2 class="home-title">What the swarm did</h2>${tiles}
+    <h3 class="home-sub">Tokens a day, by where they ran</h3>${chart}</div>`;
+}
+
+// Nice round ticks from 0 to past `max`: four or five of them.
+function ticks(max) {
+  if (max <= 0) return [0, 1];
+  const rough = max / 4;
+  const power = 10 ** Math.floor(Math.log10(rough));
+  const step = [1, 2, 2.5, 5, 10].map((factor) => factor * power).find((candidate) => candidate >= rough);
+  const found = [];
+  for (let value = 0; value < max + step; value += step) found.push(value);
+  return found;
+}
+
+function tokenChart(days) {
+  const width = 760, height = 230, left = 46, right = 10, top = 12, bottom = 24;
+  const plotW = width - left - right, plotH = height - top - bottom;
+  const tiers = TIER_ORDER.filter((tier) => days.some((day) => day.tokens[tier]));
+  const totals = days.map((day) => sumTiers(day.tokens));
+  const scale = ticks(Math.max(...totals));
+  const max = scale[scale.length - 1];
+  const y = (value) => top + plotH - (value / max) * plotH;
+  const band = plotW / days.length, barW = Math.min(18, band - 4);
+  const grid = scale.map((value) => `<line class="grid" x1="${left}" x2="${width - right}" y1="${y(value)}" y2="${y(value)}"/>
+    <text class="tick" x="${left - 6}" y="${y(value) + 4}" text-anchor="end">${compact(value)}</text>`).join("");
+  const peak = totals.indexOf(Math.max(...totals));
+  const columns = days.map((day, index) => {
+    const x = left + index * band + (band - barW) / 2;
+    let base = y(0);
+    const present = tiers.filter((tier) => day.tokens[tier]);
+    const segments = present.map((tier, order) => {
+      const h = (day.tokens[tier] / max) * plotH;
+      const topY = base - h, last = order === present.length - 1;
+      const drawn = Math.max(h - (last ? 0 : 2), 0.8);  // a 2px gap of the surface between the parts
+      base = topY;
+      const r = last ? Math.min(4, drawn) : 0;
+      const yy = last ? topY : topY + 2;
+      return `<path class="tier-${tier}" d="M${x},${yy + drawn}V${yy + r}${r ? `Q${x},${yy} ${x + r},${yy}` : ""}H${x + barW - r}${r ? `Q${x + barW},${yy} ${x + barW},${yy + r}` : ""}V${yy + drawn}Z"/>`;
+    }).join("");
+    const rows = [...tiers.map((tier) => [`tier-${tier}`, TIER_NAMES[tier], compact(day.tokens[tier])]), ["", "in all", compact(totals[index])]];
+    const label = index === peak && totals[index] ? `<text class="value" x="${x + barW / 2}" y="${y(totals[index]) - 5}" text-anchor="middle">${compact(totals[index])}</text>` : "";
+    const tick = index % 5 === (days.length - 1) % 5 ? `<text class="tick" x="${x + barW / 2}" y="${height - 6}" text-anchor="middle">${index === days.length - 1 ? "today" : dayName(day.day, true)}</text>` : "";
+    return `<g class="col"><rect class="hit" x="${left + index * band}" y="${top}" width="${band}" height="${plotH}" ${tipOf(dayName(day.day), rows)}/>${segments}${label}${tick}</g>`;
+  }).join("");
+  const table = `<details class="table-view"><summary class="meta">Show as a table</summary><table><tr><th>Day</th>${tiers.map((tier) => `<th>${TIER_NAMES[tier]}</th>`).join("")}<th>In all</th></tr>
+    ${days.slice().reverse().map((day) => `<tr><td>${dayName(day.day)}</td>${tiers.map((tier) => `<td>${(day.tokens[tier] || 0).toLocaleString("en")}</td>`).join("")}<td>${sumTiers(day.tokens).toLocaleString("en")}</td></tr>`).join("")}</table></details>`;
+  return `${legend(tiers.map((tier) => [`tier-${tier}`, TIER_NAMES[tier]]))}
+    <svg class="chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="Tokens a day of the last 30 days, by where they ran">
+      ${grid}<line class="axis" x1="${left}" x2="${width - right}" y1="${y(0)}" y2="${y(0)}"/>${columns}</svg>${table}`;
+}
+
+// The subforums over the last 30 days: each a lane from its start to its close, or now, with its accepted
+// conclusions on it.
+function homeTimeline(data) {
+  const now = data.now, since = data.since;
+  const lanes = data.forums.filter((forum) => (forum.closed || now) >= since).slice(0, 12);
+  if (!lanes.length) {
+    return `<div class="card home"><h3 class="home-sub">The subforums</h3><div class="empty-note">No subforum in these 30 days yet.</div></div>`;
+  }
+  const width = 760, labelW = 168, right = 10, laneH = 26, top = 6, axisH = 22;
+  const plotW = width - labelW - right, height = top + lanes.length * laneH + axisH;
+  const x = (time) => labelW + ((Math.max(time, since) - since) / (now - since)) * plotW;
+  const rows = lanes.map((forum, index) => {
+    const yy = top + index * laneH;
+    const open = ["starting", "running", "paused"].includes(forum.status);
+    const start = x(forum.created), end = Math.max(x(forum.closed || now), start + 6);
+    const name = forum.forum.length > 24 ? `${forum.forum.slice(0, 23)}…` : forum.forum;
+    const tasks = forum.tasks || {};
+    const done = tasks.done || 0, total = Object.values(tasks).reduce((sum, value) => sum + value, 0);
+    const tip = tipOf(forum.forum, [["", "of", forum.owner], ["", "opened", new Date(forum.created * 1000).toLocaleString("en")],
+      ["", forum.closed ? "closed" : "is", forum.closed ? new Date(forum.closed * 1000).toLocaleString("en") : forum.status],
+      ["", "tasks done", `${done} of ${total}`], ["", "conclusions accepted", `${forum.accepted.length}`]]);
+    const marks = forum.accepted.filter((time) => time >= since).map((time) =>
+      `<circle class="mark" cx="${x(time)}" cy="${yy + laneH / 2}" r="4" ${tipOf(forum.forum, [["", "conclusion accepted", new Date(time * 1000).toLocaleString("en")]])}/>`).join("");
+    return `<a href="${forumLink(forum.forum)}"><text class="lane-name" x="${labelW - 10}" y="${yy + laneH / 2 + 4}" text-anchor="end">${esc(name)}</text></a>
+      <rect class="lane ${open ? "lane-open" : "lane-closed"}" x="${start}" y="${yy + 7}" width="${end - start}" height="${laneH - 14}" rx="4" ${tip}/>${marks}`;
+  }).join("");
+  const axis = [0, 7, 14, 21, 29].map((back) => {
+    const time = now - back * 86400;
+    return `<text class="tick" x="${x(time)}" y="${height - 6}" text-anchor="middle">${back ? dayName(new Date(time * 1000).toISOString().slice(0, 10), true) : "today"}</text>`;
+  }).join("");
+  const table = `<details class="table-view"><summary class="meta">Show as a table</summary><table><tr><th>Subforum</th><th>Owner</th><th>Opened</th><th>Closed</th><th>Conclusions accepted</th></tr>
+    ${lanes.map((forum) => `<tr><td>${esc(forum.forum)}</td><td>${esc(forum.owner)}</td><td>${new Date(forum.created * 1000).toLocaleDateString("en")}</td>
+      <td>${forum.closed ? new Date(forum.closed * 1000).toLocaleDateString("en") : esc(forum.status)}</td><td>${forum.accepted.length}</td></tr>`).join("")}</table></details>`;
+  return `<div class="card home"><h3 class="home-sub">The subforums of these 30 days</h3>
+    ${legend([["lane-open", "open"], ["lane-closed", "closed"], ["mark", "conclusion accepted", "dot"]])}
+    <svg class="chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="Each subforum of the last 30 days, from its start to its close">
+      <line class="grid" x1="${labelW}" x2="${labelW}" y1="${top}" y2="${height - axisH}"/>${rows}${axis}</svg>${table}</div>`;
+}
+
+// The latest results: the conclusions the Admins accepted, newest first, each opening on its board.
+function homeResults(data) {
+  const items = data.results.map((post) => `<li><span class="tick-ok" aria-hidden="true">&#10003;</span>
+    <a href="${forumLink(post.forum, `#/t/${post.id}`)}">${mathHtml(post.title)}</a>
+    <span class="meta">in ${esc(post.forum)}${post.owner ? ` (${esc(post.owner)})` : ""} &middot; ${ago(post.created)}</span></li>`).join("");
+  return `<div class="card home"><div class="label">Results</div><h3 class="home-sub">The latest accepted conclusions</h3>
+    ${items ? `<ul class="results">${items}</ul>` : '<div class="empty-note">No conclusion accepted yet: an Admin accepts one when its subforum has found something.</div>'}</div>`;
+}
+
+// The page's one tooltip, for every mark with data-tip: on hover and on keyboard focus, its rows as text.
+const vizTip = document.createElement("div");
+vizTip.className = "viz-tip";
+vizTip.hidden = true;
+document.body.append(vizTip);
+
+function showTip(target, clientX, clientY) {
+  let title, rows;
+  try {
+    [title, rows] = JSON.parse(target.dataset.tip);
+  } catch (error) {
+    return;
+  }
+  vizTip.replaceChildren();
+  const head = document.createElement("div");
+  head.className = "viz-tip-title";
+  head.textContent = title;
+  vizTip.append(head);
+  for (const [key, label, value] of rows) {
+    const row = document.createElement("div");
+    row.className = "viz-tip-row";
+    if (key) {
+      const swatch = document.createElement("i");
+      swatch.className = `line ${key}`;
+      row.append(swatch);
+    }
+    if (value !== "") {  // values lead, labels follow; a row of words alone has no value
+      const strong = document.createElement("b");
+      strong.textContent = value;
+      row.append(strong);
+    }
+    const name = document.createElement("span");
+    name.textContent = label;
+    row.append(name);
+    vizTip.append(row);
+  }
+  vizTip.hidden = false;
+  const box = vizTip.getBoundingClientRect();
+  const left = Math.min(Math.max(8, clientX + 14), window.innerWidth - box.width - 8);
+  const top = clientY + 14 + box.height > window.innerHeight ? clientY - box.height - 10 : clientY + 14;
+  vizTip.style.left = `${left}px`;
+  vizTip.style.top = `${Math.max(8, top)}px`;
+}
+
+document.addEventListener("pointermove", (event) => {
+  const target = event.target.closest?.("[data-tip]");
+  if (target) showTip(target, event.clientX, event.clientY);
+  else vizTip.hidden = true;
+});
+document.addEventListener("focusin", (event) => {
+  const target = event.target.closest?.("[data-tip]");
+  if (!target) return;
+  const box = target.getBoundingClientRect();
+  showTip(target, box.left + box.width / 2, box.top + box.height / 2);
+});
+document.addEventListener("focusout", () => { vizTip.hidden = true; });
+document.addEventListener("scroll", () => { vizTip.hidden = true; }, true);
+
+
+// Every post: the latest active threads of every subforum, or of one topic, sorted Hot, New, Top or Active.
 async function viewBoard(sort, topic) {
   const owners = Object.fromEntries(front.forums.map((forum) => [forum.forum, forum.owner]));
   let threads = front.threads;
-  if (topic) {  // its threads in every subforum, not only those of the main board
+  if (topic) {  // its threads in every subforum, not only the latest of every subforum
     try {
       threads = await kbApi("/api/topic", {topic});
     } catch (error) {
@@ -186,10 +511,10 @@ async function viewBoard(sort, topic) {
   }
   threads = threads.slice().sort(SORTS[sort]);
   const head = topic
-    ? `<div class="card goal"><div class="label">Topic</div><h2>${esc(topic)}</h2><div class="meta">its threads in every subforum &middot; <a href="#/">the main board</a></div></div>`
-    : `<div class="card goal"><div class="label">The main board</div><h2>Every subforum of the swarm</h2>
-       <div class="meta">Each goal a user brings is a subforum, with its own Admin and crew. Open one with <a href="#/new">New subforum</a>.</div></div>`;
-  const base = topic ? `#/topic/${encodeURIComponent(topic)}/` : "#/";
+    ? `<div class="card goal"><div class="label">Topic</div><h2>${esc(topic)}</h2><div class="meta">its threads in every subforum &middot; <a href="#/posts">every post</a></div></div>`
+    : `<div class="card goal"><div class="label">Posts</div><h2>The threads of every subforum</h2>
+       <div class="meta">Each goal a user brings is a subforum, with its own Admin and crew; <a href="#/">Home</a> shows what they do. Open one with <a href="#/new">New subforum</a>.</div></div>`;
+  const base = topic ? `#/topic/${encodeURIComponent(topic)}/` : "#/posts/";
   const tabs = Object.keys(SORTS).map((name) => `<a href="${base}${name}" class="${name === sort ? "on" : ""}">${name[0].toUpperCase() + name.slice(1)}</a>`).join("");
   return `${head}<div class="tabs">${tabs}</div>` + (threads.map((thread) => threadCard(thread, owners)).join("") || '<div class="empty">No threads yet.</div>');
 }
@@ -1982,8 +2307,9 @@ function renderSide() {
 
 async function route() {
   const parts = (location.hash.slice(1) || "/").split("/").filter(Boolean);
+  const posts = parts[0] === "posts" || parts[0] === "topic" || Object.hasOwn(SORTS, parts[0] || "");
   for (const link of document.querySelectorAll("#nav a")) {
-    link.classList.toggle("on", link.dataset.view === (parts[0] === "topic" || Object.hasOwn(SORTS, parts[0] || "") ? "" : parts[0] || ""));
+    link.classList.toggle("on", link.dataset.view === (posts ? "posts" : parts[0] || ""));
   }
   if (parts[0] === "forums") return viewForums();
   if (parts[0] === "topics") return viewTopics();
@@ -1995,7 +2321,9 @@ async function route() {
   if (parts[0] === "new") return viewNew();
   if (parts[0] === "master") return parts[1] === "crew" ? viewMasterCrew(decodeURIComponent(parts[2] || "")) : viewMaster();
   if (parts[0] === "topic") return viewBoard(sortOf(parts[2]), decodeURIComponent(parts[1] || ""));
-  return viewBoard(sortOf(parts[0]), "");
+  if (parts[0] === "posts") return viewBoard(sortOf(parts[1]), "");
+  if (Object.hasOwn(SORTS, parts[0] || "")) return viewBoard(sortOf(parts[0]), "");  // the links of before
+  return viewHome();
 }
 
 async function refresh(force) {
@@ -2013,6 +2341,8 @@ async function refresh(force) {
     mounts = [];
     const html = await route();
     document.querySelector("main").classList.toggle("wide", location.hash.startsWith("#/knowledge"));  // its graph wide
+    if (html === drawn && !force) return;  // a live view that did not change: no redraw under the pointer
+    drawn = html;
     document.getElementById("view").innerHTML = html;
     for (const mount of mounts) mount();
     TableSort.apply(document.getElementById("view"));
