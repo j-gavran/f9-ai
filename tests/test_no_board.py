@@ -672,6 +672,7 @@ def test_chat_runs_claude_codes_terminal_on_a_model_of_the_swarm(config, tmp_pat
     assert env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] == "8192"  # it compacts in time: the window of the model is its own
     assert env["CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"] == "1"  # its /model picker lists the swarm's
     assert env["ENABLE_TOOL_SEARCH"] == "false"  # the swarm's tools at once: no model here loads them later
+    assert env["ENABLE_CLAUDEAI_MCP_SERVERS"] == "false"  # no claude.ai connectors without the claude.ai login
     assert chat_module.window(models["m"]) is None  # a local model whose args set no context
     servers = json.loads(Path(argv[argv.index("--mcp-config") + 1]).read_text())["mcpServers"]
     assert servers["f9-swarm"]["args"][:3] == ["-m", "f9_swarm.cli.main", "mcp"]  # the swarm's tools in the chat
@@ -680,6 +681,7 @@ def test_chat_runs_claude_codes_terminal_on_a_model_of_the_swarm(config, tmp_pat
         config, tmp_path / "config.yaml", models["claude"], models["claude"], tmp_path, []
     )
     assert claude[-2:] == ["--model", "claude-test"] and "ANTHROPIC_BASE_URL" not in env  # your own Claude login
+    assert "ENABLE_CLAUDEAI_MCP_SERVERS" not in env  # with your claude.ai connectors
     monkeypatch.delenv("ANTHROPIC_API_KEY")
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "no-login"))
     with pytest.raises(ValueError, match="Claude in the chat runs on your own Claude Code login"):
