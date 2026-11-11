@@ -312,8 +312,8 @@ def count_tokens(request: dict[str, Any]) -> int:
 
 
 def usage_of(answer: bytes) -> dict[str, int]:
-    """Return the tokens that an answer of Anthropic's API used, a stream or whole: in, read from the cache, written to
-    it, and out; none it does not say.
+    """Return the tokens that an answer of Anthropic's API or OpenAI's used, a stream or whole, as Anthropic's API
+    names them: in, read from the cache, written to it, and out; none it does not say.
     """
     found: dict[str, int] = {}
     text = answer.decode(errors="replace")
@@ -326,6 +326,14 @@ def usage_of(answer: bytes) -> dict[str, int]:
         if not isinstance(item, dict):
             continue
         usage = item.get("usage") or (item.get("message") or {}).get("usage") or {}
+        if not isinstance(usage, dict):
+            continue
+        if "prompt_tokens" in usage or "completion_tokens" in usage:  # OpenAI's API, as Anthropic's names it
+            cached = int((usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0)
+            usage = {
+                "input_tokens": max(int(usage.get("prompt_tokens") or 0) - cached, 0),
+                "cache_read_input_tokens": cached, "output_tokens": int(usage.get("completion_tokens") or 0),
+            }  # fmt: skip
         for key in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens"):
             if usage.get(key) is not None:
                 found[key] = max(found.get(key, 0), int(usage[key]))

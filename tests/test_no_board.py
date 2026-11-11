@@ -22,6 +22,7 @@ from conftest import BASE
 from test_crew import FakeProcess
 from test_daemon import ME, repository, runner, sign_in, swarm, wait_for  # noqa: F401  the fixtures
 
+from f9_swarm.agents.runs import Run
 from f9_swarm.cern.gateway import CernModel
 from f9_swarm.cli import chat as chat_module
 from f9_swarm.cli import main as cli
@@ -29,10 +30,10 @@ from f9_swarm.config import load_config
 from f9_swarm.swarm import copies, translate
 from f9_swarm.swarm import endpoint as endpoint_module
 from f9_swarm.swarm import subagent as subagent_module
-from f9_swarm.swarm.board import Board, BoardError
+from f9_swarm.swarm.board import Board, BoardError, client_name
 from f9_swarm.swarm.endpoint import Endpoint, endpoint_of, open_endpoint
 from f9_swarm.swarm.hub import NotFound
-from f9_swarm.swarm.mcp import BoardServer
+from f9_swarm.swarm.mcp import BoardServer, Session
 from f9_swarm.swarm.pool import ROUTE_WAIT, Pool
 from f9_swarm.swarm.powers import Forbidden
 from f9_swarm.swarm.relays import Relays
@@ -238,6 +239,8 @@ def test_the_endpoint_serves_local_and_cern_models_to_your_key_alone(config, ups
         assert overflow.status_code == 400 and overflow.json()["error"] == {  # knows its context is too full
             "type": "invalid_request_error", "message": "prompt is too long: 9000 tokens > 8192 maximum"
         }  # fmt: skip
+        httpx.post(f"{url}/v1/chat/completions", json={"model": "m", "stream": True, "messages": among}, headers=key)
+        assert upstream.seen[-1][1]["stream_options"] == {"include_usage": True}  # its last event says what it used
         stream = {"model": "glm", "stream": True, "max_tokens": 100, "messages": [{"role": "user", "content": "Hi"}]}
         cern = httpx.post(f"{url}/v1/messages", json=stream, headers=key)
         path, sent = upstream.seen[-1]
@@ -340,7 +343,7 @@ def test_your_claude_starts_agents_from_the_swarms_pledge_and_waits_for_their_re
     assert said == "Started agent a1 on glm, mode none, with no files: waiting. agent_status shows it."
     assert started[0] == {
         "task": "Find the charm paper.", "model": "glm", "mode": "none", "workdir": "", "copy": "", "subdir": "",
-        "effort": "",
+        "effort": "", "client": "",
     }  # fmt: skip
     report = tools.call("agent_status", json.dumps({"ids": ["a1", "zz"], "wait": 5}))
     assert "Agent a1 on glm, mode none, with no files, on the runner of bob: done, run r1.\narxiv-1" in report
@@ -358,6 +361,13 @@ def test_your_claude_starts_agents_from_the_swarms_pledge_and_waits_for_their_re
     )
     served = BoardServer(tools).answer({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
     assert served is not None and "start_agent" in [tool["name"] for tool in served["result"]["tools"]]
+    server = BoardServer(tools)  # as `f9-swarm mcp` wires it: the client that starts an agent is told
+    tools.asker = lambda: client_name(server.client_name)
+    server.answer(
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"clientInfo": {"name": "Visual Studio Code"}}}
+    )
+    tools.call("start_agent", json.dumps({"task": "Find the bottom paper.", "model": "glm", "mode": "none"}))
+    assert started[-1]["client"] == "VS Code"
 
 
 def test_a_copy_holds_your_folder_as_it_is_and_brings_back_the_agents_changes(tmp_path, monkeypatch):
@@ -498,7 +508,7 @@ def test_the_daemon_relays_an_answer_and_puts_what_it_used_on_the_pledge(pool):
         relays.open(carol.token, {"lease": "nope"})
     lease = found.route(carol.token, "glm")["lease"]
     body = {"model": "glm", "messages": [{"role": "user", "content": "Hi"}]}
-    relay = relays.open(carol.token, {"lease": lease, "path": "/v1/messages", "body": body})
+    relay = relays.open(carol.token, {"lease": lease, "path": "/v1/messages", "body": body, "client": "VS Code"})
     [job] = pool.mine.jobs  # your runner makes the answer, on your key
     assert job == {"kind": "relay", "key": relay.id, "model": "glm", "path": "/v1/messages", "body": body}
     with pytest.raises(BoardError, match="No such relayed request of this runner"):
@@ -510,11 +520,13 @@ def test_the_daemon_relays_an_answer_and_puts_what_it_used_on_the_pledge(pool):
     [used] = pool.board.costs()["by_forum"]
     assert (used["forum"], used["tokens"], used["usd"]) == ("~carol", 19, 0.0)  # carol's own use, on your free key
     assert pool.board.costs()["by_user"][0]["user"] == ME  # on your pledge
+    [row] = pool.board._all("SELECT client, requests, role FROM usage")
+    assert row == {"client": "VS Code", "requests": 1, "role": "session"}  # one request of carol's VS Code
 
 
 def test_the_daemon_places_your_subagents_on_the_whole_pledge(pool):
     found = pool.pool
-    agents = Subagents(found, pool.config, lambda model: 2)
+    agents = Subagents(found, pool.config, lambda model: 2, pool.board)
     yours = Path(pool.config.daemon.subagents) / ME
 
     def copy(name: str) -> str:  # as f9-swarm makes it, on your machine
@@ -530,8 +542,11 @@ def test_the_daemon_places_your_subagents_on_the_whole_pledge(pool):
         agents.start(ME, {**write, "copy": copy("0000000000bb"), "subdir": "../x"})
     with pytest.raises(BoardError, match="no chat model nope"):
         agents.start(ME, {"task": "x", "model": "nope", "mode": "none"})
-    research = agents.start(ME, {"task": "Read the charm papers.", "model": "claude", "mode": "none"})
+    research = agents.start(
+        ME, {"task": "Read the charm papers.", "model": "claude", "mode": "none", "client": "VS Code"}
+    )
     assert research["status"] == "running" and research["runner"] == "bob"  # on bob's pledge of Claude
+    assert "used" not in research and "tools" not in research and research["client"] == "VS Code"
     assert "token" not in research  # its token is its own, never shown
     [job] = pool.bobs.jobs
     assert (job["module"], job["forum"], job["owner"], job["args"]) == (
@@ -552,7 +567,25 @@ def test_the_daemon_places_your_subagents_on_the_whole_pledge(pool):
     agents.start(ME, {**write, "copy": copy("0000000000ff")})
     assert agents.agents[waiting["id"]].status == "running" and agents.listing(ME)[-1]["status"] == "waiting"
     token = agents.agents[research["id"]].token
-    assert agents.report(token, {"id": "r1", "status": "done", "final": "Three papers."}) == {"taken": True}
+    told = {"prompt_tokens": 100, "cached_tokens": 50, "completion_tokens": 10, "usd": 0.5, "turns": 2,
+            "tools": {"mcp__f9-swarm__knowledge_search": 2, "Read": 1}}  # fmt: skip
+    assert agents.progress(token, told) == {"stop": None}
+    assert agents.progress(token, told) == {"stop": None}  # the same again: nothing more
+    with pytest.raises(Forbidden):
+        agents.progress("not-a-token", told)
+    final = {**told, "prompt_tokens": 300, "usd": 0.75, "turns": 3, "tools": {**told["tools"], "Read": 4}}
+    assert agents.report(token, {"id": "r1", "status": "done", "final": "Three papers.", **final}) == {"taken": True}
+    used = pool.board._all(
+        "SELECT forum, actor, model, tier, input_tokens, usd, requests, role, runner, client FROM usage"
+    )
+    assert used == [
+        {"forum": f"~{ME}", "actor": research["id"], "model": "claude", "tier": "claude", "input_tokens": 100,
+         "usd": 0.5, "requests": 2, "role": "subagent", "runner": "bob", "client": "VS Code"},
+        {"forum": f"~{ME}", "actor": research["id"], "model": "claude", "tier": "claude", "input_tokens": 200,
+         "usd": 0.25, "requests": 1, "role": "subagent", "runner": "bob", "client": "VS Code"},
+    ]  # fmt: skip  # as your own use, on bob's pledge, which pays it
+    calls = pool.board._all("SELECT tool, SUM(calls) AS n, via FROM tools GROUP BY tool, via ORDER BY tool")
+    assert calls == [{"tool": "Read", "n": 4, "via": "agent"}, {"tool": "knowledge_search", "n": 2, "via": "agent"}]
     with pytest.raises(Forbidden):
         agents.report("not-a-token", {})
     assert (
@@ -568,6 +601,14 @@ def test_the_daemon_places_your_subagents_on_the_whole_pledge(pool):
     agents.step()
     assert agents.agents[waiting["id"]].status == "failed"
     assert agents.listing(ME)[-1]["status"] == "running"  # the one that waited starts in its place
+    kept = {
+        row["id"]: row for row in pool.board._all("SELECT id, status, runner, client, started, ended FROM subagents")
+    }
+    assert (
+        kept[research["id"]]["status"] == "done" and kept[research["id"]]["client"] == "VS Code"
+    )  # for the front page
+    assert kept[waiting["id"]]["status"] == "failed" and kept[coding["id"]]["status"] == "stopped"
+    assert kept[claude["id"]]["ended"] and len(kept) == 5  # every one it started
     agents.agents[claude["id"]].ended = time.time() - KEEP_SECONDS - 1
     agents.step()
     assert claude["id"] not in agents.agents
@@ -636,28 +677,106 @@ def test_the_endpoint_waits_for_its_lease_and_gives_it_back(config, upstream, mo
 
         @contextmanager
         def relay(
-            self, lease: str, model: str, path: str, request: dict[str, Any]
+            self, lease: str, model: str, path: str, request: dict[str, Any], client: str
         ) -> Iterator[tuple[int, str, Iterator[bytes]]]:
-            asked.append(f"relay {lease} {model} {path}")
+            asked.append(f"relay {lease} {model} {path} for {client}")
             yield 200, "text/event-stream", iter([b"event: message_start\n\n", b"event: message_stop\n\n"])
 
+        def used(self, model: str, client: str, usage: dict[str, int], seconds: float) -> None:
+            told.append((model, client, usage))
+
+    told: list[tuple[str, str, dict[str, int]]] = []
     endpoint = Endpoint(config, "secret", 0, Runner())
     threading.Thread(target=endpoint.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{endpoint.server_address[1]}"
     try:
-        key = {"x-api-key": "secret"}
+        key = {"x-api-key": "secret", "User-Agent": "claude-cli/2.1.322 (external, cli)"}
         answer = httpx.post(f"{url}/v1/messages", json={"model": "m", "messages": []}, headers=key)
         assert answer.status_code == 200 and asked == ["lease m", "lease m", "release l1"]  # its turn, then back
+        wait_for(lambda: told)
+        assert told == [("m", "Claude Code", {"input_tokens": 1000, "output_tokens": 100})]  # for the swarm's books
         asked.clear()
         httpx.post(f"{url}/v1/messages", json={"model": "glm", "max_tokens": 5, "messages": []}, headers=key)
         assert asked == ["route glm"] and upstream.seen[-1][1]["auth"] == "Bearer cern-key"  # on your own CERN key
+        wait_for(lambda: len(told) == 2)
+        assert told[1][:2] == ("glm", "Claude Code") and told[1][2]["output_tokens"] > 0  # told too
         httpx.post(f"{url}/v1/messages/count_tokens", json={"model": "glm", "messages": []}, headers=key)
         assert asked == ["route glm"]  # an estimate, made here: no pledge needed
         relayed = httpx.post(f"{url}/v1/messages", json={"model": "glm", "messages": []}, headers=key)
         assert relayed.text == "event: message_start\n\nevent: message_stop\n\n"  # bob's answer, as it came
-        assert asked == ["route glm", "route glm", "route glm", "relay r1 glm /v1/messages"]  # after its turn came
+        assert asked == [
+            "route glm",
+            "route glm",
+            "route glm",
+            "relay r1 glm /v1/messages for Claude Code",
+        ]  # its turn came
     finally:
         endpoint.shutdown()
+
+
+def test_the_endpoint_finds_what_an_answer_used_as_it_passes():
+    stream = endpoint_module.Metered()
+    chunks = [
+        b'data: {"choices": [{"delta": {"content": "Hi"}}]}\n\nda',
+        b'ta: {"choices": [], "usage": {"prompt_tokens": 120, "completion_tokens": 7,',
+        b' "prompt_tokens_details": {"cached_tokens": 100}}}\n\ndata: [DONE]\n\n',
+    ]
+    assert b"".join(stream.watch(iter(chunks), "text/event-stream")) == b"".join(chunks)  # passed on as it came
+    assert stream.usage() == {"input_tokens": 20, "cache_read_input_tokens": 100, "output_tokens": 7}  # as Anthropic's
+    whole = endpoint_module.Metered()
+    body = json.dumps({"content": [], "usage": {"input_tokens": 5, "output_tokens": 2}}).encode()
+    assert b"".join(whole.watch(iter([body[:10], body[10:]]), "application/json")) == body
+    assert whole.usage() == {"input_tokens": 5, "output_tokens": 2}
+    said = ("claude-cli/2.1.322 (external, cli)", "GitHubCopilotChat/0.31.0", "Visual Studio Code", "f9-swarm",
+            "VS Code", "Claude Code", "curl/8.5.0", "")  # fmt: skip
+    assert [client_name(name) for name in said] == [
+        "Claude Code", "VS Code", "VS Code", "f9-swarm run", "VS Code", "Claude Code", "curl", "other"
+    ]  # fmt: skip  # named once, and the same when named again
+    run = Run.new("x", "none", Path("."), "")
+    run.earlier = [{"role": "assistant", "tool_calls": [{"function": {"name": "read"}}]}]  # before a compaction
+    run.messages.append(
+        {"role": "assistant", "tool_calls": [{"function": {"name": "read"}}, {"function": {"name": "bash"}}]}
+    )
+    assert run.tool_counts() == {"read": 2, "bash": 1}
+
+
+def test_your_mcp_server_tells_the_daemon_of_its_session():
+    told: list[dict[str, Any]] = []
+
+    class Daemon:  # the daemon's API, as you
+        def post(self, path: str, data: dict[str, Any], timeout: float = 60.0) -> Any:
+            told.append({**data, "path": path})
+            return {"taken": True}
+
+    class Tools:
+        def schemas(self) -> list[dict[str, Any]]:
+            return []
+
+        def call(self, name: str, arguments: str) -> str:
+            return "ok"
+
+    server = BoardServer(Tools())
+    server.session = Session(Daemon())  # as `f9-swarm mcp` has it
+    asked = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"clientInfo": {"name": "claude-code"}}},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "knowledge_search", "arguments": {}}},
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "knowledge_search", "arguments": {}}},
+    ]
+    server.serve(io.StringIO("".join(json.dumps(message) + "\n" for message in asked)), io.StringIO())
+    assert [message["event"] for message in told] == ["open", "close"] and {message["path"] for message in told} == {
+        "/api/mcp"
+    }
+    assert {message["client"] for message in told} == {"claude-code"} and len(
+        {message["session"] for message in told}
+    ) == 1
+    counted: dict[str, int] = {}
+    for message in told:
+        for name, count in message["tools"].items():
+            counted[name] = counted.get(name, 0) + count
+    assert counted == {"knowledge_search": 2}  # every call, told once
+    quiet = BoardServer(Tools())  # the server of an agent's own tools tells nothing: its heartbeats do
+    quiet.serve(io.StringIO(json.dumps(asked[1]) + "\n"), io.StringIO())
+    assert len(told) == 2
 
 
 def test_chat_and_the_mcp_server_need_you_logged_in(config, tmp_path, monkeypatch, capsys):
@@ -962,8 +1081,9 @@ def test_a_claude_subagent_on_another_users_runner_is_sandboxed(config_file, tmp
     seen: list[Any] = []
 
     class Session:  # Claude Code, on the runner's Claude login
-        def __init__(self, settings: Any, model: Any, effort: Any, options: Any) -> None:
+        def __init__(self, settings: Any, model: Any, effort: Any, options: Any, before_turn: Any = None) -> None:
             seen.append(options)
+            assert before_turn is not None  # it tells the daemon what it used as it goes
 
         def execute(self, run: Any, store: Any) -> str:
             run.status = "done"

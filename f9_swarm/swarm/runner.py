@@ -225,12 +225,21 @@ class Runner:
 
     @contextmanager
     def relay(
-        self, lease: str, model: str, path: str, request: dict[str, Any]
+        self, lease: str, model: str, path: str, request: dict[str, Any], client: str
     ) -> Iterator[tuple[int, str, Iterator[bytes]]]:
-        """Yield the answer that a pledger's runner makes on `lease` for your request, as the daemon relays it."""
-        data = {"lease": lease, "model": model, "path": path, "body": request}
+        """Yield the answer that a pledger's runner makes on `lease` for your request of `client`, as the daemon
+        relays it.
+        """
+        data = {"lease": lease, "model": model, "path": path, "body": request, "client": client}
         with self.link.stream("/runner/relay", self.runner, data) as found:
             yield found.status_code, found.headers.get("Content-Type", "application/json"), found.iter_bytes()
+
+    def used(self, model: str, client: str, usage: dict[str, int], seconds: float) -> None:
+        """Tell the daemon what a request of your endpoint, of `client`, used of `model` on this runner, for the
+        swarm's books: as your own use without a board.
+        """
+        data = {"model": model, "client": client, "usage": usage, "seconds": seconds}
+        self.link.call("POST", "/runner/used", self.runner, data)
 
     def relayed(self, job: dict[str, Any]) -> None:
         """Make the answer of a request to a CERN model that the daemon relays from another user's session, on this

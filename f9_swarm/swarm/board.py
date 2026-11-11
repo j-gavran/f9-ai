@@ -53,7 +53,21 @@ ADDED = (
     ("tasks", "failures", "INTEGER NOT NULL DEFAULT 0"),
     ("users", "blocked", "TEXT NOT NULL DEFAULT ''"),
     ("tasks", "tools", "TEXT NOT NULL DEFAULT '[]'"),
+    ("usage", "client", "TEXT NOT NULL DEFAULT ''"),
+    ("usage", "requests", "INTEGER NOT NULL DEFAULT 0"),
 )
+TOOL_VIAS = (
+    "board",
+    "agent",
+    "mcp",
+)  # who called a tool: an agent of a subforum, a user's subagent, a user's MCP client
+MAX_TOOLS = 200  # tools of one process that its report counts at most
+CLIENT_CHARS = 40  # the name of a client, such as VS Code, at most
+# What a client's User-Agent or MCP name holds, and the name the front page gives it.
+CLIENTS = (("claude-cli", "Claude Code"), ("claude-code", "Claude Code"), ("claude code", "Claude Code"),
+           ("visual studio code", "VS Code"), ("vscode", "VS Code"), ("vs code", "VS Code"), ("copilot", "VS Code"),
+           ("f9-swarm", "f9-swarm run"))  # fmt: skip
+SAMPLE_DAYS = 90  # the samples of the pcs and of the models' slots are kept this long
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -122,10 +136,34 @@ CREATE TABLE IF NOT EXISTS usage (
     cached_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0,
     usd REAL NOT NULL DEFAULT 0, seconds REAL NOT NULL DEFAULT 0
 );
+CREATE INDEX IF NOT EXISTS usage_time ON usage(time);
 CREATE TABLE IF NOT EXISTS gpu (
     id INTEGER PRIMARY KEY, forum TEXT NOT NULL DEFAULT '', time REAL NOT NULL, host TEXT NOT NULL, seconds REAL NOT NULL,
     serving INTEGER NOT NULL, utilization INTEGER, power_w REAL
 );
+CREATE INDEX IF NOT EXISTS gpu_time ON gpu(time);
+CREATE TABLE IF NOT EXISTS tools (
+    id INTEGER PRIMARY KEY, forum TEXT NOT NULL DEFAULT '', time REAL NOT NULL, actor TEXT NOT NULL, tool TEXT NOT NULL,
+    calls INTEGER NOT NULL, via TEXT NOT NULL, client TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS tools_time ON tools(time);
+CREATE TABLE IF NOT EXISTS subagents (
+    id TEXT PRIMARY KEY, user TEXT NOT NULL, model TEXT NOT NULL, mode TEXT NOT NULL, client TEXT NOT NULL DEFAULT '',
+    runner TEXT NOT NULL DEFAULT '', status TEXT NOT NULL, created REAL NOT NULL, started REAL, ended REAL,
+    files INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    id TEXT PRIMARY KEY, user TEXT NOT NULL, kind TEXT NOT NULL, client TEXT NOT NULL DEFAULT '', started REAL NOT NULL,
+    seen REAL NOT NULL, ended REAL, calls INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS pcs (
+    time REAL NOT NULL, host TEXT NOT NULL, utilization REAL, used_mib REAL, total_mib REAL, swarm_mib REAL, power_w REAL
+);
+CREATE INDEX IF NOT EXISTS pcs_time ON pcs(time);
+CREATE TABLE IF NOT EXISTS load (
+    time REAL NOT NULL, model TEXT NOT NULL, running INTEGER NOT NULL, capacity INTEGER NOT NULL, waiting INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS load_time ON load(time);
 CREATE TABLE IF NOT EXISTS checks (
     id INTEGER PRIMARY KEY, forum TEXT NOT NULL DEFAULT '', post INTEGER, base TEXT NOT NULL, heads TEXT NOT NULL DEFAULT '[]',
     command TEXT NOT NULL DEFAULT '', status TEXT NOT NULL, conflicts TEXT NOT NULL DEFAULT '[]',
@@ -252,6 +290,42 @@ def plural(noun: str) -> str:
 def counted(count: int, noun: str) -> str:
     """Return `count` of `noun` in words: 1 deputy, 5 deputies."""
     return f"{count} {noun if count == 1 else plural(noun)}"
+
+
+def tool_name(name: str) -> str:
+    """Return the name of a tool as the front page counts it: a tool of the swarm's own MCP server, which a Claude
+    session calls mcp__f9-swarm__post, by its own name, post; a tool of another MCP server with that server's name
+    before it, atlas-search/search.
+    """
+    if name.startswith("mcp__"):
+        server, _, tool = name[5:].partition("__")
+        return tool if server == "f9-swarm" else f"{server}/{tool}"
+    return name
+
+
+def client_name(said: str) -> str:
+    """Return the name of the client that `said` names, a User-Agent or the name an MCP client gives: Claude Code,
+    VS Code or f9-swarm run; else its first word, "other" for none.
+    """
+    low = said.lower()
+    for mark, name in CLIENTS:
+        if mark in low:
+            return name
+    return said.split("/")[0].split(" ")[0].strip()[:CLIENT_CHARS] or "other"
+
+
+def tool_counts(found: Any) -> dict[str, int]:
+    """Return the tool calls that a process told, by tool, as `tool_name` names them: at most MAX_TOOLS tools, only
+    counts that are whole numbers above zero.
+    """
+    counts: dict[str, int] = {}
+    if not isinstance(found, dict):
+        return counts
+    for name, count in list(found.items())[:MAX_TOOLS]:
+        if isinstance(name, str) and isinstance(count, int) and not isinstance(count, bool) and count > 0:
+            key = tool_name(name)[:64]
+            counts[key] = counts.get(key, 0) + count
+    return counts
 
 
 def task_number(value: Any) -> int | None:
@@ -1552,15 +1626,86 @@ class Board:
         role: str = "",
         task: int | None = None,
         runner: str = "",
+        client: str = "",
+        requests: int = 0,
     ) -> None:
-        """Record what one call or session used, on the pledge of user `runner` whose runner ran it, if any."""
+        """Record what one call or session used, on the pledge of user `runner` whose runner ran it, if any: its
+        `requests` to the model, and the `client` that made them for a session without a board, such as VS Code.
+        """
         with self._write(progress=True) as db:
             db.execute(
                 "INSERT INTO usage (forum, runner, time, actor, role, task, model, tier, input_tokens, cached_tokens,"
-                " output_tokens, usd, seconds) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " output_tokens, usd, seconds, client, requests) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (self.forum, runner, time.time(), actor, role, task, model, tier, input_tokens, cached_tokens,
-                 output_tokens, usd, seconds),
+                 output_tokens, usd, seconds, client, requests),
             )  # fmt: skip
+
+    def record_tools(self, actor: str, counts: dict[str, int], via: str, client: str = "") -> None:
+        """Record the tool calls that `actor` made since it last told: how many of each tool, `via` one of TOOL_VIAS,
+        and by which MCP `client`, such as VS Code.
+        """
+        rows = [(name[:64], int(count)) for name, count in counts.items() if name and int(count) > 0]
+        if not rows:
+            return
+        now = time.time()
+        with self._write(progress=True) as db:
+            db.executemany(
+                "INSERT INTO tools (forum, time, actor, tool, calls, via, client) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [(self.forum, now, actor, name, count, via, client) for name, count in rows],
+            )
+
+    def keep_subagent(self, agent: dict[str, Any]) -> None:
+        """Keep subagent `agent` of a user, as it starts, runs and ends, for the history of the front page."""
+        with self._write(progress=True) as db:
+            db.execute(
+                "INSERT INTO subagents (id, user, model, mode, client, runner, status, created, started, ended, files)"
+                " VALUES (:id, :user, :model, :mode, :client, :runner, :status, :created, :started, :ended, :files)"
+                " ON CONFLICT(id) DO UPDATE SET runner = :runner, status = :status, started = :started,"
+                " ended = :ended, files = :files",
+                {key: agent.get(key) for key in ("id", "user", "model", "mode", "client", "runner", "status", "created",
+                                                  "started", "ended", "files")},
+            )  # fmt: skip
+
+    def keep_session(self, ident: str, user: str, kind: str, client: str, calls: int = 0, ended: bool = False) -> None:
+        """Keep session `ident` of `user`, such as their MCP client's: seen now, with `calls` more tool calls, and
+        ended when it is.
+        """
+        now = time.time()
+        with self._write(progress=True) as db:
+            db.execute(
+                "INSERT INTO sessions (id, user, kind, client, started, seen, ended, calls) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+                " ON CONFLICT(id) DO UPDATE SET seen = excluded.seen, ended = excluded.ended,"
+                " calls = sessions.calls + excluded.calls WHERE sessions.user = excluded.user",
+                (ident, user, kind, client[:64], now, now, now if ended else None, calls),
+            )
+
+    def open_sessions(self, since: float) -> list[dict[str, Any]]:
+        """Return the sessions seen since `since` that did not end, the latest first."""
+        return self._all(
+            "SELECT id, user, kind, client, started, seen, calls FROM sessions WHERE ended IS NULL AND seen >= ?"
+            " ORDER BY started DESC",
+            since,
+        )
+
+    def record_samples(self, pcs: list[dict[str, Any]], load: list[dict[str, Any]]) -> None:
+        """Record one sample of the pcs, each GPU's work and memory, and of the models, each one's slots: running,
+        all of them, and how many shares wait for one; and forget those older than SAMPLE_DAYS.
+        """
+        now = time.time()
+        with self._write(progress=True) as db:
+            db.executemany(
+                "INSERT INTO pcs (time, host, utilization, used_mib, total_mib, swarm_mib, power_w)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [(now, pc["host"], pc.get("utilization"), pc.get("used_mib"), pc.get("total_mib"), pc.get("swarm_mib"),
+                  pc.get("power_w")) for pc in pcs],
+            )  # fmt: skip
+            db.executemany(
+                "INSERT INTO load (time, model, running, capacity, waiting) VALUES (?, ?, ?, ?, ?)",
+                [(now, row["model"], row["running"], row["capacity"], row["waiting"]) for row in load],
+            )
+            old = now - SAMPLE_DAYS * 86400
+            db.execute("DELETE FROM pcs WHERE time < ?", (old,))
+            db.execute("DELETE FROM load WHERE time < ?", (old,))
 
     def costs(self) -> dict[str, Any]:
         """Return what every subforum spent together: the totals, and the spend by subforum, by model and by the user
@@ -1616,41 +1761,144 @@ class Board:
             )
         return {"calls": calls, "gpu": gpu}
 
-    def activity(self, since: float, hourly: float) -> dict[str, Any]:
-        """Return what the whole board recorded since `since`, for the front page's pictures: the tokens, dollars and
-        calls of each local day by model and tier, and the tokens of each hour since `hourly`; the GPU-hours and kWh
-        of each day; the tasks done each day; and the accepted conclusions, the latest first.
+    def history(self, start: float, end: float, step: float | None) -> dict[str, list[dict[str, Any]]]:
+        """Return what the whole board recorded from `start` to `end`, for the front page's pictures: by bucket `b`,
+        of `step` seconds from `start` or the local date when `step` is None, the tokens, dollars and requests by model
+        and tier, in a subforum or outside every board (`own`); the GPU-hours and kWh; the tasks done and failed; the
+        conclusions accepted; the subagents started; the tool calls; and the samples of the pcs and of the models'
+        slots. Of the whole range besides: the usage by subforum, by model and by client; the tool calls by tool;
+        the subagents by status, model and client; the sessions by client; and the latest failures.
         """
-        day = "date(time, 'unixepoch', 'localtime')"
+
+        def bucket(column: str) -> tuple[str, list[Any]]:
+            if step is None:
+                return f"date({column}, 'unixepoch', 'localtime')", []
+            return f"CAST(({column} - ?) / ? AS INTEGER)", [start, step]
+
         tokens = "SUM(input_tokens + cached_tokens + output_tokens)"
+        span = "time >= ? AND time < ?"
+        by_time, at = bucket("time")
+        by_update, updated = bucket("updated")
+        by_created, created = bucket("created")
         return {
-            "calls": self._all(
-                f"SELECT {day} AS day, model, tier, {tokens} AS tokens, SUM(usd) AS usd, COUNT(*) AS calls FROM usage"  # noqa: S608  our text
-                " WHERE time >= ? GROUP BY day, model, tier",
-                since,
-            ),
-            "hours": self._all(
-                f"SELECT CAST((time - ?) / 3600 AS INTEGER) AS hour, model, tier, {tokens} AS tokens FROM usage"  # noqa: S608  our text
-                " WHERE time >= ? GROUP BY hour, model, tier",
-                hourly,
-                hourly,
+            "usage": self._all(
+                f"SELECT {by_time} AS b, model, tier, substr(forum, 1, 1) = '~' AS own, {tokens} AS tokens,"  # noqa: S608  our text
+                f" SUM(usd) AS usd, SUM(requests) AS requests FROM usage WHERE {span} GROUP BY b, model, tier, own",
+                *at,
+                start,
+                end,
             ),
             "gpu": self._all(
-                f"SELECT {day} AS day, SUM(CASE WHEN serving THEN seconds ELSE 0 END) / 3600.0 AS gpu_hours,"  # noqa: S608  our text
+                f"SELECT {by_time} AS b, SUM(CASE WHEN serving THEN seconds ELSE 0 END) / 3600.0 AS gpu_hours,"  # noqa: S608  our text
                 " SUM(CASE WHEN serving AND power_w IS NOT NULL THEN power_w * seconds ELSE 0 END) / 3.6e6 AS kwh"
-                " FROM gpu WHERE time >= ? GROUP BY day",
-                since,
+                f" FROM gpu WHERE {span} GROUP BY b",
+                *at,
+                start,
+                end,
             ),
-            "done": self._all(
-                "SELECT date(updated, 'unixepoch', 'localtime') AS day, COUNT(*) AS tasks FROM tasks"
-                " WHERE status = 'done' AND updated >= ? GROUP BY day",
-                since,
+            "tasks": self._all(
+                f"SELECT {by_update} AS b, status, COUNT(*) AS n FROM tasks WHERE status IN ('done', 'failed')"  # noqa: S608  our text
+                " AND updated >= ? AND updated < ? GROUP BY b, status",
+                *updated,
+                start,
+                end,
             ),
             "accepted": self._all(
-                "SELECT forum, id, title, created FROM posts WHERE type = 'conclusion' AND verdict = 'accepted'"
-                " ORDER BY created DESC LIMIT 500"
+                f"SELECT {by_created} AS b, forum, id, title, created FROM posts WHERE type = 'conclusion'"  # noqa: S608  our text
+                " AND verdict = 'accepted' AND created >= ? AND created < ? ORDER BY created DESC LIMIT 2000",
+                *created,
+                start,
+                end,
+            ),
+            "subagents": self._all(
+                f"SELECT {by_created} AS b, COUNT(*) AS n FROM subagents WHERE created >= ? AND created < ? GROUP BY b",  # noqa: S608  our text
+                *created,
+                start,
+                end,
+            ),
+            "tools": self._all(
+                f"SELECT {by_time} AS b, via, SUM(calls) AS n FROM tools WHERE {span} GROUP BY b, via",  # noqa: S608  our text
+                *at,
+                start,
+                end,
+            ),
+            "pcs": self._all(
+                f"SELECT {by_time} AS b, host, AVG(utilization) AS utilization, AVG(used_mib) AS used_mib,"  # noqa: S608  our text
+                f" MAX(total_mib) AS total_mib, AVG(swarm_mib) AS swarm_mib FROM pcs WHERE {span} GROUP BY b, host",
+                *at,
+                start,
+                end,
+            ),
+            "load": self._all(
+                f"SELECT {by_time} AS b, model, AVG(running) AS running, AVG(capacity) AS capacity,"  # noqa: S608  our text
+                f" AVG(waiting) AS waiting, MAX(waiting) AS most FROM load WHERE {span} GROUP BY b, model",
+                *at,
+                start,
+                end,
+            ),
+            "by_forum": self._all(
+                f"SELECT forum, {tokens} AS tokens, SUM(usd) AS usd, SUM(requests) AS requests FROM usage"  # noqa: S608  our text
+                f" WHERE {span} GROUP BY forum",
+                start,
+                end,
+            ),
+            "by_model": self._all(
+                "SELECT model, tier, SUM(input_tokens) AS input, SUM(cached_tokens) AS cached,"  # noqa: S608  our text
+                " SUM(output_tokens) AS output, SUM(usd) AS usd, SUM(requests) AS requests FROM usage"
+                f" WHERE {span} GROUP BY model, tier",
+                start,
+                end,
+            ),
+            "by_client": self._all(
+                f"SELECT client, {tokens} AS tokens, SUM(requests) AS requests FROM usage WHERE client != ''"  # noqa: S608  our text
+                f" AND {span} GROUP BY client",
+                start,
+                end,
+            ),
+            "by_tool": self._all(
+                f"SELECT tool, via, SUM(calls) AS n FROM tools WHERE {span} GROUP BY tool, via",  # noqa: S608  our text
+                start,
+                end,
+            ),
+            "by_subagent": self._all(
+                "SELECT status, model, client, COUNT(*) AS n, SUM(files) AS files FROM subagents"
+                " WHERE created >= ? AND created < ? GROUP BY status, model, client",
+                start,
+                end,
+            ),
+            "by_session": self._all(
+                "SELECT kind, client, COUNT(*) AS n, SUM(calls) AS calls FROM sessions WHERE started < ? AND seen >= ?"
+                " GROUP BY kind, client",
+                end,
+                start,
+            ),
+            "failed_tasks": self._all(
+                "SELECT forum, id, title, model, updated AS time FROM tasks WHERE status = 'failed'"
+                " AND updated >= ? AND updated < ? ORDER BY updated DESC LIMIT 12",
+                start,
+                end,
+            ),
+            "failed_agents": self._all(
+                "SELECT id, user, model, client, ended AS time FROM subagents WHERE status = 'failed'"
+                " AND ended >= ? AND ended < ? ORDER BY ended DESC LIMIT 12",
+                start,
+                end,
+            ),
+            "errors": self._all(
+                "SELECT forum, actor, reason, created AS time FROM events WHERE kind = 'error'"
+                " AND created >= ? AND created < ? ORDER BY created DESC LIMIT 12",
+                start,
+                end,
             ),
         }
+
+    def accepted(self, limit: int) -> list[dict[str, Any]]:
+        """Return the latest `limit` conclusions accepted in every subforum, the latest first."""
+        return self._all(
+            "SELECT forum, id, title, created FROM posts WHERE type = 'conclusion' AND verdict = 'accepted'"
+            " ORDER BY created DESC LIMIT ?",
+            limit,
+        )
 
     def spent_by(self, runner: str, since: float) -> float:
         """Return the dollars that the pledge of user `runner` paid since `since`, in every subforum."""

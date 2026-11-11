@@ -30,10 +30,11 @@ from f9_swarm.cli import swarm as commands
 from f9_swarm.compute.hosts import Host, HostUnavailable, LocalModel, Server, choose_server, host_report, probe_all
 from f9_swarm.config import Config, Model, check_effort, config_path, load_config
 from f9_swarm.log import logger, setup_logging
+from f9_swarm.swarm.board import client_name
 from f9_swarm.swarm.client import HubError
 from f9_swarm.swarm.copies import CopyError
 from f9_swarm.swarm.endpoint import EndpointClient, endpoint_of
-from f9_swarm.swarm.mcp import BoardServer
+from f9_swarm.swarm.mcp import BoardServer, Session
 from f9_swarm.swarm.resources import AssistantTools, ResourceTools, atlas_tools, user_client
 from f9_swarm.swarm.runner import claude_login
 
@@ -462,6 +463,8 @@ def main(argv: list[str] | None = None) -> int:
         tools = AssistantTools(config, path.resolve(), client, atlas_tools(config), workdir)
         server = BoardServer(tools)
         tools.roots = server.roots  # VS Code's workspace folders, for the agents' default folder
+        tools.asker = lambda: client_name(server.client_name)  # what starts the agents, for the front page
+        server.session = Session(client)  # the daemon hears of it, for the front page
         server.serve(sys.stdin, sys.stdout)
         return 0
     if args.command == "server":

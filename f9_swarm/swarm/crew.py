@@ -18,7 +18,7 @@ from f9_swarm.cern.gateway import CernModel, ready
 from f9_swarm.compute.hosts import LOCAL_EFFORTS, LocalModel
 from f9_swarm.config import Config, check_effort
 from f9_swarm.swarm.allocations import taken_out
-from f9_swarm.swarm.board import Board, BoardError, counted, mentioned, plural, task_ref
+from f9_swarm.swarm.board import Board, BoardError, counted, mentioned, plural, task_ref, tool_counts
 from f9_swarm.swarm.checks import endorsed as endorsed_post
 from f9_swarm.swarm.checks import facts, hold
 from f9_swarm.swarm.closures import table
@@ -188,7 +188,8 @@ class Crew:
         self.hosts_report: list[dict[str, Any]] = []  # the hub's last probe, for the free slots
         self.executor = executor or LocalExecutor()  # where the processes of the tasks run
         # Per attempt at a task: its tokens and dollars at its last heartbeat.
-        self._last: dict[tuple[int, int], tuple[int, int, int, float]] = {}
+        self._last: dict[tuple[int, int], tuple[int, int, int, float, int]] = {}
+        self._tools: dict[tuple[int, int], dict[str, int]] = {}  # each attempt's tool calls, as it last told
         self._round_checked = 0.0  # when the hub last counted the new posts for a round of its own
         (directory / "logs").mkdir(exist_ok=True)
 
@@ -2153,14 +2154,24 @@ class Crew:
         return {"messages": news, "stop": stop, "cancelled": False}
 
     def meter(self, actor: Actor, task: dict[str, Any], attempt: int, model_name: str, data: dict[str, Any]) -> None:
-        """Record what attempt `attempt` at `task` spent on `model_name` since its last heartbeat."""
+        """Record what attempt `attempt` at `task` spent on `model_name` since its last heartbeat, its requests to the
+        model and its tool calls.
+        """
+        key = (task["id"], attempt)
+        tools = tool_counts(data.get("tools"))
+        before = self._tools.get(key, {})
+        self.board.record_tools(
+            actor.name, {name: count - before.get(name, 0) for name, count in tools.items()}, "board"
+        )
+        self._tools[key] = {**before, **tools}
         counts = (
             int(data.get("prompt_tokens") or 0),
             int(data.get("cached_tokens") or 0),
             int(data.get("completion_tokens") or 0),
             float(data.get("usd") or 0.0),
+            int(data.get("turns") or 0),
         )
-        last = self._last.get((task["id"], attempt), (0, 0, 0, 0.0))
+        last = self._last.get(key, (0, 0, 0, 0.0, 0))
         if counts == last:
             return
         model = self.config.models.get(model_name)
@@ -2168,9 +2179,9 @@ class Crew:
         self.board.record_usage(
             actor.name, model_name, tier, input_tokens=counts[0] - last[0], cached_tokens=counts[1] - last[1],
             output_tokens=counts[2] - last[2], usd=counts[3] - last[3], role=self.spec_of(actor.name).role,
-            task=task["id"], runner=self.executor.where(task_key(task["id"])),
+            task=task["id"], runner=self.executor.where(task_key(task["id"])), requests=max(counts[4] - last[4], 0),
         )  # fmt: skip
-        self._last[(task["id"], attempt)] = counts
+        self._last[key] = counts
 
     def split_hint(self, name: str, task: dict[str, Any], turns: int) -> list[str]:
         """Return the news that agents of the role of `task` have nothing to do, so that agent `name` hands them

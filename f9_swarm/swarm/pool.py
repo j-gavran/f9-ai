@@ -359,6 +359,21 @@ class Pool:
             ]  # fmt: skip
         return sorted(found, key=lambda process: process["since"])
 
+    def loads(self) -> dict[str, dict[str, int]]:
+        """Return how busy each model is now: the processes that run on it, the leases of sessions too, and how many
+        shares, of subforums or of users without a board, waited for it lately.
+        """
+        with self._lock:
+            now = time.time()
+            found: dict[str, dict[str, int]] = {}
+            for process in self.processes.values():
+                if process.code is None and process.model:
+                    found.setdefault(process.model, {"running": 0, "waiting": 0})["running"] += 1
+            for (_, model), (when, _) in self.demand.items():
+                if now - when < DEMAND_SECONDS:
+                    found.setdefault(model, {"running": 0, "waiting": 0})["waiting"] += 1
+            return found
+
     def kill(self, kind: str = "kill", key: str = "", forum: str = "", user: str = "") -> list[str]:
         """Tell the runners to kill, or with `kind` terminate, the processes that run: process `key`, as
         "subforum/key", or every one of subforum `forum`, or of the runner of `user`; return their keys.

@@ -1,8 +1,11 @@
+import datetime as dt
 import json
+import os
 import shutil
 import subprocess
 import time
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -110,10 +113,10 @@ def test_the_boards_sort_threads_hot_new_top_and_active(tmp_path):
         "active": [1, 2, 3],
         "named": ["top", "hot", "hot", "hot", "active"],
     }
-    for page in (SITE.read_text(), FRONT.read_text()):  # both boards sort with them, as the address names
+    for page in (SITE.read_text(), FRONT.read_text()):  # a board and a topic sort with them, as the address names
         assert "SORTS[sort]" in page and "const SORTS" not in page
-    assert 'return viewBoard(sortOf(parts[0]), "");' in FRONT.read_text()  # #/top, and #/ for Hot
-    assert 'return viewBoard(sortOf(parts[2]), decodeURIComponent(parts[1] || ""));' in FRONT.read_text()  # a topic
+    assert 'return viewTopic(sortOf(parts[2]), decodeURIComponent(parts[1] || ""));' in FRONT.read_text()  # a topic
+    assert "viewBoard" not in FRONT.read_text()  # no view of every post: Home draws what the swarm does
 
 
 def test_the_master_page_shows_to_the_masters_alone_and_asks_why():
@@ -899,3 +902,118 @@ def test_the_map_names_the_biggest_topics_and_the_documents_cited_most_and_color
     assert found["far"] <= 12 and found["top"]  # zoomed out, the documents cited most alone
     assert found["near"] > found["far"]  # closer, more
     assert found["colors"] == ["#f28e2b", None, "#4e79a7"]  # the first of its topics with a color; grey without
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_the_home_page_cuts_a_range_into_steps_on_the_clock(tmp_path):
+    front = FRONT.read_text()
+
+    def part(start: str, end: str = "\n}\n") -> str:
+        at = front.index(start)
+        return front[at : front.index(end, at) + len(end)]
+
+    code = "".join(
+        [part("const DAY = ", "\n"), part("const STEP_NAMES = ", "\n"), part("const COLUMNS = ", "\n"),
+         part("const MOST_STEPS = ", "\n"), part("function stepsFor("), part("function stepOf("), part("function boundsOf(")]
+    )  # fmt: skip
+    steps = """
+const utc = (...parts) => Date.UTC(...parts) / 1000;
+Date.now = () => utc(2026, 10, 11, 13, 47) * 1000;  // 14:47 in Ljubljana
+const at = (range) => { const found = boundsOf({end: null, step: null, ...range}); return [found.from, found.to, found.step]; };
+process.stdout.write(JSON.stringify({
+  days: at({span: 30 * DAY}), hours: at({span: DAY}), minutes: at({span: 3600}), week: at({span: 7 * DAY}),
+  picked: at({span: DAY, step: 900}), refused: at({span: DAY, step: 60}), steps: stepsFor(30 * DAY).map(([step]) => step),
+  autumn: at({span: 2 * DAY, end: utc(2026, 9, 26, 12), step: 6 * 3600}),
+}));
+"""
+    script = tmp_path / "ranges.js"
+    script.write_text(code + steps)
+    env = {**os.environ, "TZ": "Europe/Ljubljana"}
+    done = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60, env=env)
+    found = json.loads(done.stdout)
+    zone = ZoneInfo("Europe/Ljubljana")
+
+    def local(year: int, month: int, day: int, hour: int = 0, minute: int = 0) -> float:
+        return dt.datetime(year, month, day, hour, minute, tzinfo=zone).timestamp()
+
+    assert found["days"] == [local(2026, 10, 13), local(2026, 11, 12), 86400]  # 30 local days, today last, over the
+    # change of the clocks on October 25
+    assert found["hours"] == [local(2026, 11, 10, 15), local(2026, 11, 11, 15), 3600]  # by the hour, this one last
+    assert found["minutes"] == [local(2026, 11, 11, 13, 47), local(2026, 11, 11, 14, 47), 60]
+    assert found["week"] == [local(2026, 11, 4, 15), local(2026, 11, 11, 15), 3 * 3600]  # at most 60 steps
+    assert found["picked"] == [local(2026, 11, 10, 15), local(2026, 11, 11, 15), 900]  # the step its viewer picked
+    assert found["refused"][2] == 3600  # one of 1,440 steps is more than the daemon draws: its own step then
+    assert found["steps"] == [3 * 3600, 6 * 3600, 86400]
+    assert found["autumn"] == [local(2026, 10, 26, 18) - 48 * 3600, local(2026, 10, 26, 18), 6 * 3600]  # on the clock
+
+
+def test_the_dots_of_home_and_the_rows_of_a_subforums_side_panel_have_classes_of_their_own():
+    css = SITE.with_name("site.css").read_text()
+    assert css.count(".agent {") == 1 and ".crew-dot {" in css  # a row of agents is not squeezed into a dot
+    assert 'class="crew-dot tier-' in FRONT.read_text() and 'class="agent"' not in FRONT.read_text()
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_a_long_list_comes_a_page_at_a_time_of_the_size_its_viewer_picks(tmp_path):
+    fake = """const handlers = {};
+const stored = {};
+const localStorage = {getItem: (key) => stored[key] ?? null, setItem: (key, value) => { stored[key] = String(value); }};
+const document = {addEventListener: (kind, handler) => { handlers[kind] = handler; }};
+const window = {scrollTo() {}};
+"""
+    steps = """
+const items = Array.from({length: 57}, (_, index) => index + 1);
+let draws = 0;
+Pager.onChange(() => { draws += 1; });
+const seen = [];
+const look = () => {
+  const {shown, controls} = Pager.slice("forums", items);
+  seen.push([shown[0], shown[shown.length - 1], shown.length, (controls.match(/(\\d+)&ndash;(\\d+) of (\\d+)/) || []).slice(1).join(" ")]);
+  return controls;
+};
+const pager = () => ({dataset: {pager: "forums"}});
+const press = (turn) => handlers.click({target: {closest: () => ({disabled: false, dataset: {turn: String(turn)}, closest: pager})}});
+const pick = (value) => handlers.change({target: {closest: () => ({value: String(value), closest: pager})}});
+seen.push(look().includes('data-turn="-1" disabled'));
+press(1); look();
+for (let i = 0; i < 5; i++) press(1);
+look();  // past the last page: the last
+pick(25); look();  // 25 at once: the page that has the first one shown before
+press(-1); press(-1); press(-1); look();
+seen.push(Pager.slice("short", [1, 2, 3]).controls, draws, stored["f9-swarm-page-size"]);
+process.stdout.write(JSON.stringify(seen));
+"""
+    script = tmp_path / "pages.js"
+    script.write_text(fake + SITE.with_name("pages.js").read_text() + steps)
+    done = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60)
+    assert json.loads(done.stdout) == [
+        [1, 10, 10, "1 10 57"], True, [11, 20, 10, "11 20 57"], [51, 57, 7, "51 57 57"], [51, 57, 7, "51 57 57"],
+        [1, 25, 25, "1 25 57"], "", 10, "25",
+    ]  # fmt: skip  # ten at first; a short list has no pages
+    assert '"pages.js"' in SITE.with_name("__init__.py").read_text()  # on every page
+    for page, list_name in ((FRONT.read_text(), '"forums"'), (SITE.read_text(), '"areas"')):
+        assert f"Pager.slice({list_name}" in page and "Pager.onChange(() => refresh(true));" in page
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_a_subforums_side_panel_lists_its_first_agents_and_areas_and_the_rest_on_a_click(tmp_path):
+    site = SITE.read_text()
+    start = site.index("function sideList(")
+    code = (
+        'const openKept = new Set(["side-areas"]);\n'
+        + site[site.index("const SIDE_ROWS = ") : site.index("\n", site.index("const SIDE_ROWS = ")) + 1]
+        + site[start : site.index("\n}\n", start) + 3]
+    )
+    steps = """
+const rows = Array.from({length: 11}, (_, index) => `<div class="agent">a${index}</div>`);
+process.stdout.write(JSON.stringify({few: sideList("side-agents", rows.slice(0, 8)), many: sideList("side-agents", rows),
+  open: sideList("side-areas", rows)}));
+"""
+    script = tmp_path / "side.js"
+    script.write_text(code + steps)
+    done = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60)
+    found = json.loads(done.stdout)
+    assert "<details" not in found["few"] and found["few"].count('class="agent"') == 8
+    head, rest = found["many"].split("<details", 1)
+    assert head.count('class="agent"') == 8 and "3 more" in rest and rest.count('class="agent"') == 3
+    assert 'data-keep="side-agents" >' in found["many"] and 'data-keep="side-areas" open>' in found["open"]  # as left

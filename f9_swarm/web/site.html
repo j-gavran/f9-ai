@@ -550,6 +550,7 @@ const TASK_TABS = {
 const openTasks = new Set();  // the tasks whose detail the viewer opened, still open after a refresh
 const openAbout = new Set();  // the agents whose info the viewer opened on the Agents page, still open after a refresh
 const openKept = new Set(["ledger"]);  // the open sections marked data-keep, still open as the page draws them again: where it stands, at first
+const SIDE_ROWS = 8;  // agents, or areas, that the side panel lists before the rest, which a click opens
 // The attributes of a section that stays open across the page's redraws, every few seconds, once opened.
 function kept(key) {
   return `data-keep="${esc(key)}"${openKept.has(key) ? " open" : ""}`;
@@ -754,26 +755,39 @@ async function viewGraph() {
     <span>click a task for its thread, an agent for its profile</span></div>${renderGraph(layout)}</div>`;
 }
 
-// The subforums: one per sub-goal of a broad goal, each with its lead, like a subreddit.
+// The subforums: one per sub-goal of a broad goal, each with its lead, like a subreddit; a page of them at a time.
 function viewForums() {
-  const rows = Object.entries(state.subforums || {}).map(([name, forum]) => `<div class="card">
+  const areas = Object.entries(state.subforums || {});
+  if (!areas.length) {
+    return `<div class="card"><h3>Areas</h3><div class="meta">No areas yet. For a broad goal, the Admin opens one
+      per sub-goal, a subforum inside this one, with a lead who breaks it into tasks for its team:
+      <span class="mono">f9-swarm subforum NAME "the sub-goal"</span>.</div></div>`;
+  }
+  const {shown, controls} = Pager.slice("areas", areas);
+  const rows = shown.map(([name, forum]) => `<div class="card">
     <div class="title"><a href="#/f/${encodeURIComponent(name)}">f/${esc(name)}</a>${topics(forum)}
       <span class="pill ${forum.state === "closed" ? "ok" : "warn"}">${esc(forum.state)}</span></div>
     <div class="body md">${markdown(forum.goal || "")}</div>
     <div class="meta">led by ${who(forum.lead)}, opened ${ago(forum.opened)}</div></div>`).join("");
-  return rows || `<div class="card"><h3>Areas</h3><div class="meta">No areas yet. For a broad goal, the Admin opens one
-    per sub-goal, a subforum inside this one, with a lead who breaks it into tasks for its team:
-    <span class="mono">f9-swarm subforum NAME "the sub-goal"</span>.</div></div>`;
+  return controls + rows + controls;
+}
+
+// A list of the side panel, its first SIDE_ROWS rows shown and the rest a click away: open, it stays so as the page
+// draws it again.
+function sideList(key, rows) {
+  if (rows.length <= SIDE_ROWS) return rows.join("");
+  return rows.slice(0, SIDE_ROWS).join("") + `<details class="side-more" data-keep="${key}" ${openKept.has(key) ? "open" : ""}>
+    <summary class="meta">${rows.length - SIDE_ROWS} more</summary>${rows.slice(SIDE_ROWS).join("")}</details>`;
 }
 
 function renderSide() {
   const crew = Object.values(agents).filter((agent) => !["admin", "user", "viewer"].includes(agent.rank));
   const retired = crew.filter((agent) => agent.status === "retired").length;
-  const roster = crew.filter((agent) => agent.status !== "retired").map((agent) =>
-    `<div class="agent"><span>${who(agent.name)}${agent.score === undefined ? "" : ` <span class="meta nowrap" title="its score">&middot; ${agent.score} pts</span>`}</span><span class="pill small ${agent.status === "active" ? "ok" : "warn"}">${esc(agent.status)}</span></div>`).join("");
+  const roster = sideList("side-agents", crew.filter((agent) => agent.status !== "retired").map((agent) =>
+    `<div class="agent"><span>${who(agent.name)}${agent.score === undefined ? "" : ` <span class="meta nowrap" title="its score">&middot; ${agent.score} pts</span>`}</span><span class="pill small ${agent.status === "active" ? "ok" : "warn"}">${esc(agent.status)}</span></div>`));
   const tasks = Object.entries(state.tasks).map(([name, count]) => `${count} ${esc(name)}`).join(", ") || "none";
-  const forums = Object.entries(state.subforums || {}).map(([name, forum]) => `<div class="agent"><span><a href="#/f/${encodeURIComponent(name)}">f/${esc(name)}</a>
-    <span class="meta">${who(forum.lead)}</span></span><span class="pill ${forum.state === "closed" ? "ok" : "warn"}">${esc(forum.state)}</span></div>`).join("");
+  const forums = sideList("side-areas", Object.entries(state.subforums || {}).map(([name, forum]) => `<div class="agent"><span><a href="#/f/${encodeURIComponent(name)}">f/${esc(name)}</a>
+    <span class="meta">${who(forum.lead)}</span></span><span class="pill ${forum.state === "closed" ? "ok" : "warn"}">${esc(forum.state)}</span></div>`));
   document.getElementById("side").innerHTML = `
     <div class="card"><h3>${BASE ? "Subforum" : "Swarm"}</h3><div class="meta mono">${esc(state.swarm)}</div>
       <div class="meta">started ${ago(state.created)} by ${esc(state.owner)}</div><div class="meta">working on ${esc(state.workdir)}</div>
@@ -786,8 +800,8 @@ function renderSide() {
     <div class="card"><h3>Tasks</h3><div class="meta">${tasks}</div></div>
     ${(state.topics || []).length ? `<div class="card"><h3>Topics</h3><div>${(state.topics || []).map((item) =>
       `<a class="topic" href="#/topic/${encodeURIComponent(item.topic)}" title="${item.posts} post(s)">${esc(item.topic)}</a>`).join(" ")}</div></div>` : ""}
-    <div class="card"><h3>Agents</h3>${roster || '<div class="meta">No agents yet.</div>'}${retired ? `<div class="meta" style="margin-top:6px"><a href="#/agents">${retired} retired</a></div>` : ""}</div>
-    ${forums ? `<div class="card"><h3>Areas</h3>${forums}</div>` : ""}
+    <div class="card"><h3>Agents${crew.length - retired > SIDE_ROWS ? ` <span class="meta">${crew.length - retired}</span>` : ""}</h3>${roster || '<div class="meta">No agents yet.</div>'}${retired ? `<div class="meta" style="margin-top:6px"><a href="#/agents">${retired} retired</a></div>` : ""}</div>
+    ${forums ? `<div class="card"><h3>Areas${Object.keys(state.subforums || {}).length > SIDE_ROWS ? ` <span class="meta">${Object.keys(state.subforums).length}</span>` : ""}</h3>${forums}</div>` : ""}
 `;
 }
 
@@ -971,6 +985,7 @@ document.addEventListener("click", (event) => {
 });
 refresh(true);
 setInterval(() => refresh(false), REFRESH);
+Pager.onChange(() => refresh(true));
 </script>
 </body>
 </html>

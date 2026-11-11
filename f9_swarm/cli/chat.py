@@ -21,7 +21,7 @@ from f9_swarm.config import Config, Model
 from f9_swarm.log import logger
 from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.copies import patched_files, repo_root
-from f9_swarm.swarm.endpoint import chat_models, default_model, endpoint_env, endpoint_of, window
+from f9_swarm.swarm.endpoint import AGENT, chat_models, default_model, endpoint_env, endpoint_of, window
 from f9_swarm.swarm.resources import fetch_patch, start_subagent, user_client
 from f9_swarm.swarm.runner import claude_login
 
@@ -410,7 +410,7 @@ def pool_run(config: Config, client: HubClient, run: Run, model: Model, effort: 
     workdir = Path(run.workdir)
     task = str(run.messages[-1]["content"])
     folder = workdir if run.mode != "none" else None
-    agent = start_subagent(config, client, task, model.name, run.mode, folder, effort or "")
+    agent = start_subagent(config, client, task, model.name, run.mode, folder, effort or "", AGENT)
     logger.info(f"No Claude login of yours here: agent {agent['id']} runs on a pledge of {model.name}")
     status, found = "", agent
     try:

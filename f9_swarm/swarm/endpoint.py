@@ -36,9 +36,10 @@ from f9_swarm.cern.gateway import CernModel, GatewayError, api_key, proxy_url
 from f9_swarm.compute.hosts import HostUnavailable, LocalModel, Server, choose_server
 from f9_swarm.config import Config, Model
 from f9_swarm.log import logger
+from f9_swarm.swarm.board import client_name
 from f9_swarm.swarm.client import HubError
 from f9_swarm.swarm.roles import slots
-from f9_swarm.swarm.translate import count_tokens, from_openai, normalized, stream_events, to_openai
+from f9_swarm.swarm.translate import count_tokens, from_openai, normalized, stream_events, to_openai, usage_of
 
 ENDPOINT_FILE = "endpoint.json"  # the port and key of your endpoint, in your private folder
 TRIES = 20  # ports tried from the configured one, when another user's runner on the machine has it
@@ -46,6 +47,9 @@ READ_SECONDS = 1800.0  # a long answer of a slow model
 PATIENCE = 900.0  # seconds a request waits for its turn at a local model, in its user's fair share
 ANTHROPIC = ("/v1/messages", "/v1/messages/count_tokens")
 OPENAI = ("/v1/chat/completions", "/v1/completions")
+COUNT = "/v1/messages/count_tokens"  # an estimate, which no model makes
+WHOLE_BYTES = 4_000_000  # of an answer that is no stream, the first bytes, where it says what it used
+AGENT = "f9-swarm"  # the User-Agent of f9-swarm's own requests, such as those of `f9-swarm run`
 
 
 TCP_TABLES = (Path("/proc/net/tcp"), Path("/proc/net/tcp6"))  # every connection of this machine, with its user
@@ -150,6 +154,8 @@ def answer(
     timeout = httpx.Timeout(READ_SECONDS, connect=30.0)
     if isinstance(model, LocalModel):
         body = {**(normalized(request) if path in ANTHROPIC else request), "model": model.name}
+        if path in OPENAI and body.get("stream"):  # its last event says what it used, for the swarm's books
+            body["stream_options"] = {**(body.get("stream_options") or {}), "include_usage": True}
         with httpx.Client(timeout=timeout) as http, http.stream("POST", f"{root}{path}", json=body) as found:
             yield found.status_code, found.headers.get("Content-Type", "application/json"), found.iter_bytes()
         return
@@ -235,7 +241,11 @@ class EndpointClient:
         self.max_tokens = min(max_tokens, model.max_tokens) if isinstance(model, CernModel) else max_tokens
         self.effort = effort
         self._client = openai.OpenAI(
-            base_url=f"http://127.0.0.1:{found['port']}/v1", api_key=str(found["key"]), timeout=timeout, max_retries=0
+            base_url=f"http://127.0.0.1:{found['port']}/v1",
+            api_key=str(found["key"]),
+            timeout=timeout,
+            max_retries=0,
+            default_headers={"User-Agent": AGENT},
         )
 
     def chat(
@@ -295,9 +305,37 @@ class Places:
             return server
 
 
+class Metered:
+    """What an answer used, found as it passes: the lines of a stream that say it, or the start of a whole answer."""
+
+    def __init__(self) -> None:
+        self.found: list[bytes] = []
+        self.stream = False
+
+    def watch(self, chunks: Iterable[bytes], kind: str) -> Iterator[bytes]:
+        """Yield `chunks`, an answer of `kind`, keeping what says what it used."""
+        self.stream = "event-stream" in kind
+        tail, kept = b"", 0
+        for chunk in chunks:
+            if self.stream:
+                lines = (tail + chunk).split(b"\n")
+                tail = lines.pop()
+                self.found.extend(line for line in lines if b'"usage"' in line)
+            elif kept < WHOLE_BYTES:
+                self.found.append(chunk)
+                kept += len(chunk)
+            yield chunk
+        if self.stream and b'"usage"' in tail:
+            self.found.append(tail)
+
+    def usage(self) -> dict[str, int]:
+        """Return the tokens the answer used, as Anthropic's API names them; none it does not say."""
+        return usage_of((b"\n" if self.stream else b"").join(self.found))
+
+
 class Leases(Protocol):
     """Your runner, which asks the daemon's pool for the slots of local models, and for the pledges of the others,
-    in your fair share, and relays the answers they make.
+    in your fair share, relays the answers they make, and tells the daemon what your requests used.
     """
 
     def lease(self, model: str) -> dict[str, Any]: ...
@@ -307,8 +345,10 @@ class Leases(Protocol):
     def route(self, model: str) -> dict[str, Any]: ...
 
     def relay(
-        self, lease: str, model: str, path: str, request: dict[str, Any]
+        self, lease: str, model: str, path: str, request: dict[str, Any], client: str
     ) -> AbstractContextManager[tuple[int, str, Iterator[bytes]]]: ...
+
+    def used(self, model: str, client: str, usage: dict[str, int], seconds: float) -> None: ...
 
 
 class Endpoint(ThreadingHTTPServer):
@@ -366,11 +406,29 @@ class Endpoint(ThreadingHTTPServer):
             time.sleep(float(found.get("wait") or 3.0))
 
     def relay(
-        self, lease: str, model: str, path: str, request: dict[str, Any]
+        self, lease: str, model: str, path: str, request: dict[str, Any], client: str
     ) -> AbstractContextManager[tuple[int, str, Iterator[bytes]]]:
-        """Return the answer that a pledger's runner makes on lease `lease`, relayed by the daemon."""
+        """Return the answer that a pledger's runner makes on lease `lease`, for `client`, relayed by the daemon,
+        which records what it used.
+        """
         assert self.leases is not None  # noqa: S101  route gave a lease: there are leases
-        return self.leases.relay(lease, model, path, request)
+        return self.leases.relay(lease, model, path, request, client)
+
+    def used(self, model: Model, client: str, usage: dict[str, int], seconds: float) -> None:
+        """Tell the daemon, by your runner, what a request of `client` used of `model`, made here in `seconds`: in a
+        thread of its own, which the answer does not wait for.
+        """
+        if self.leases is None or not usage:
+            return
+        leases = self.leases
+
+        def tell() -> None:
+            try:
+                leases.used(model.name, client, usage, seconds)
+            except HubError as e:  # such as the daemon's restart: these tokens go unrecorded
+                logger.info(f"The daemon did not hear what a request to {model.name} used: {e}")
+
+        threading.Thread(target=tell, daemon=True, name="used").start()
 
     def give_back(self, key: str | None) -> None:
         """Give lease `key` back, when there is one."""
@@ -507,11 +565,16 @@ class EndpointHandler(BaseHTTPRequestHandler):
                 except OSError:
                     pass
 
+    def client(self) -> str:
+        """Return the name of the client that asks, by its User-Agent: Claude Code, VS Code or f9-swarm run."""
+        return client_name(self.headers.get("User-Agent") or "")
+
     def local(self, model: LocalModel, path: str, request: dict[str, Any]) -> None:
         """Pass `request` on to a server of local `model`, which speaks both APIs, and its answer back as it comes:
         after a lease of a slot of the GPU pcs, in your fair share, unless it only counts tokens.
         """
-        lease = None if path == "/v1/messages/count_tokens" else self.server.take(model.name)
+        lease = None if path == COUNT else self.server.take(model.name)
+        started, meter, status = time.monotonic(), Metered(), 0
         try:
             server = self.server.places.server(model)
             with answer(self.server.config, model, path, request, root=server.root) as (status, kind, chunks):
@@ -519,21 +582,26 @@ class EndpointHandler(BaseHTTPRequestHandler):
                     body = b"".join(chunks)
                     self.write(status, "application/json", [too_long(body) or body])
                     return
-                self.write(status, kind, chunks)
+                self.write(status, kind, meter.watch(chunks, kind))
         finally:
             self.server.give_back(lease)
+        if status == 200 and path != COUNT:
+            self.server.used(model, self.client(), meter.usage(), time.monotonic() - started)
 
     def pooled(self, model: Model, path: str, request: dict[str, Any]) -> None:
         """Answer `request` to a CERN model from the whole pool: on your own key when your runner has one, else on that
         of a pledger whose pledge has room, in your fair share, its answer relayed by the daemon.
         """
-        own = isinstance(model, CernModel) and path == "/v1/messages/count_tokens"  # an estimate, made here
+        own = isinstance(model, CernModel) and path == COUNT  # an estimate, made here
         route = None if own else self.server.route(model.name)
         if route is None:  # your own
+            started, meter = time.monotonic(), Metered()
             with answer(self.server.config, model, path, request) as (status, kind, chunks):
-                self.write(status, kind, chunks)
+                self.write(status, kind, meter.watch(chunks, kind))
+            if status == 200 and path != COUNT:
+                self.server.used(model, self.client(), meter.usage(), time.monotonic() - started)
             return
-        with self.server.relay(route, model.name, path, request) as (status, kind, chunks):
+        with self.server.relay(route, model.name, path, request, self.client()) as (status, kind, chunks):
             self.write(status, kind, chunks)
 
     def write(self, status: int, kind: str, chunks: Iterable[bytes]) -> None:
