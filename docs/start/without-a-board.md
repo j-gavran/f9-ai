@@ -60,7 +60,8 @@ subagents. Only the model differs:
 
 - **A local or CERN model** runs behind your runner's endpoint. The chat, Claude Code's subagents and its quick
   tasks all run on it; `--small-model` gives the quick tasks, such as titles, a smaller one. Nothing goes to
-  Anthropic. A local model is free and stays in the F9 network; a CERN model is free, and what you write goes to
+  Anthropic, and your claude.ai connectors are off: they need your claude.ai login, for which the endpoint's key
+  stands in. A local model is free and stays in the F9 network; a CERN model is free, and what you write goes to
   CERN.
 - **A Claude model** runs on your own Claude login, as `claude` does, and costs what Claude costs.
 

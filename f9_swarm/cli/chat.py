@@ -146,6 +146,9 @@ def chat_command(
             "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY": "1",  # its /model lists the swarm's, from the endpoint
             "ENABLE_TOOL_SEARCH": "false",  # every tool at once: only Anthropic's API loads a tool later
             "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS": "1",  # nor the fields of its betas, which the models lack
+            # The claude.ai connectors need your claude.ai login, which the endpoint's key stands in for here: off,
+            # without Claude Code's warning that they are.
+            "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
         })  # fmt: skip
         tokens = window(model)
         if tokens is not None:  # Claude Code knows no window of the swarm's names: it compacts in time with it
