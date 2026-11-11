@@ -22,6 +22,7 @@ from typing import Any
 from f9_swarm.cern.gateway import CernModel
 from f9_swarm.compute.hosts import GpuInfo, GpuProcess, Host, HostState, LocalModel, ServerState, SlotState
 from f9_swarm.log import logger
+from f9_swarm.swarm.admin import WAKE
 from f9_swarm.swarm.allocations import ALL, SETTING, Allocations, who_of
 from f9_swarm.swarm.board import Board
 from f9_swarm.swarm.executor import Executor
@@ -115,6 +116,7 @@ class Process:
     owner: str = ""  # the owner of its subforum, in whose fair share it counts
     started: float = field(default_factory=time.time)  # when the pool handed it to its runner
     lease: bool = False  # a slot leased to a request of its user's own session, which their runner makes itself
+    metered: float = 0.0  # until when its GPU time is counted, of a slot of a local model outside the boards
 
 
 @dataclass
@@ -162,6 +164,7 @@ class Pool:
         self.demand: dict[tuple[str, str], tuple[float, str]] = {}  # (forum, model): when it was last refused, whose
         self.probe: tuple[float, list[dict[str, Any]], list[str]] = (0.0, [], [])  # when, states, host names
         self._spent: dict[str, tuple[float, float]] = {}  # user: (when, dollars today)
+        self._unmetered: dict[tuple[str, str], float] = {}  # GPU-seconds outside the boards, by (forum, model)
         self.allocations = Allocations.load(board.swarm_setting(SETTING))  # what the masters allocate
 
     def allocate(self, allocations: Allocations) -> None:
@@ -252,6 +255,7 @@ class Pool:
             for key, code in (report.get("exits") or {}).items():
                 process = self.processes.get(key)
                 if process is not None and process.runner == token and process.code is None:
+                    self._count(process)
                     process.code = int(code)
             running = set(report.get("running") or [])
             for key, process in self.processes.items():
@@ -260,6 +264,7 @@ class Pool:
                     process.runner == token and process.delivered and process.code is None and key not in running
                     and not process.lease
                 ):  # fmt: skip
+                    self._count(process)
                     process.code = GONE
             for key in running:
                 known = self.processes.get(key)
@@ -320,6 +325,7 @@ class Pool:
         self.runners.pop(runner.token, None)
         for process in self.processes.values():
             if process.runner == runner.token and process.code is None:
+                self._count(process)
                 process.code = GONE
         for job_id, job in list(self.jobs.items()):
             if job.runner == runner.token:
@@ -617,7 +623,9 @@ class Pool:
     def end_lease(self, user: str, key: str) -> None:
         """End lease `key` of user `user`, whatever runner holds it: its request is over."""
         with self._changed:
-            self.processes.pop(f"{YOURS}{user}/{key}", None)
+            process = self.processes.pop(f"{YOURS}{user}/{key}", None)
+            if process is not None:
+                self._count(process)
             self._changed.notify_all()
 
     def release(self, token: str, key: str) -> None:
@@ -627,8 +635,35 @@ class Pool:
             name = f"{YOURS}{runner.user}/{key}" if runner is not None else ""
             process = self.processes.get(name)
             if process is not None and process.lease and process.runner == token:
+                self._count(process)
                 del self.processes[name]
                 self._changed.notify_all()
+
+    def meter(self) -> dict[tuple[str, str], float]:
+        """Return the GPU-seconds of the local models' slots, since the last meter, that no hub counts as its tasks', by
+        (forum, model): of the work outside the boards, the users' subagents and their sessions' requests; and of the
+        Admins' wakes. A process that holds a slot of a server with n slots for t seconds takes t/n of its GPU's time.
+        """
+        with self._lock:
+            for process in self.processes.values():
+                if process.code is None:
+                    self._count(process)
+            found, self._unmetered = self._unmetered, {}
+            return found
+
+    def _count(self, process: Process) -> None:
+        """Count the GPU time of `process` up to now, under the lock, when it holds a slot of a local model that no hub
+        counts: its last part as it ends, or gives its lease back.
+        """
+        model = self.models.get(process.model)
+        if not (process.forum.startswith(YOURS) or process.key == WAKE) or not isinstance(model, LocalModel):
+            return
+        now = time.time()
+        since = max(process.started, process.metered)
+        process.metered = now
+        if now > since:
+            key = (process.forum, model.name)
+            self._unmetered[key] = self._unmetered.get(key, 0.0) + (now - since) / slots(model.args)
 
     def atlas_user(self, user: str) -> bool:
         """Return whether `user` added ATLAS Search: their runner has their token."""
@@ -751,7 +786,9 @@ class Pool:
     def forget(self, forum: str, key: str) -> None:
         """Forget process `key` of `forum`."""
         with self._lock:
-            self.processes.pop(f"{forum}/{key}", None)
+            process = self.processes.pop(f"{forum}/{key}", None)
+            if process is not None and process.code is None:
+                self._count(process)
 
     def where(self, forum: str, key: str) -> str:
         """Return the user whose runner runs process `key` of `forum`, or ""."""

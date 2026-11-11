@@ -29,7 +29,7 @@ from f9_swarm.agents.claude import ClaudeModel
 from f9_swarm.agents.runs import RunStore
 from f9_swarm.agents.transcript import RUN_ID, run_events
 from f9_swarm.compute.embed import embed, embedding_model
-from f9_swarm.compute.hosts import Host, HostState, HostUnavailable, LocalModel, host_report
+from f9_swarm.compute.hosts import Host, HostState, HostUnavailable, LocalModel, host_report, model_power
 from f9_swarm.config import Config, check_effort, config_path, load_config, parse_crew
 from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm.admin import AdminDesk, briefing
@@ -1537,27 +1537,13 @@ class Hub:
         """Record the GPU time of the subforum's tasks on local models, since every subforum shares the servers: a task
         that holds one of a server's slots for `seconds` takes that share of its GPU's time, and of what it draws.
 
-        Which pc a task's server is on is the runner's to know, so the GPU draws what the GPUs of the model's servers
-        draw on average: those with a slot in use, or all of them when the probe saw none in use.
+        Its GPU draws what `model_power` says.
         """
-        drawn: dict[str, tuple[list[float], list[float]]] = {}  # by model: the power of busy GPUs, of all of them
-        for state in states:
-            power = state.gpus[0].power_w if state.gpus else None  # none when the probe failed
-            if power is None:
-                continue
-            for name, server in state.servers.items():
-                if server.healthy:
-                    busy, every = drawn.setdefault(name, ([], []))
-                    every.append(power)
-                    if server.in_use:
-                        busy.append(power)
+        power = model_power(states)
         for task in self.board.tasks("working"):
             model = self.config.models.get(task["model"])
             if isinstance(model, LocalModel):
-                busy, every = drawn.get(model.name, ([], []))
-                watts = busy or every
-                power = sum(watts) / len(watts) if watts else None
-                self.board.record_gpu(model.name, seconds / slots(model.args), True, None, power)
+                self.board.record_gpu(model.name, seconds / slots(model.args), True, None, power.get(model.name))
 
     def check_caps(self) -> None:
         """Tell the Admin at `notify_at` of a cap, and pause the swarm at the cap itself."""

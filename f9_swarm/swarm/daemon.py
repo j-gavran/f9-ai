@@ -42,7 +42,7 @@ from f9_swarm.agents.claude import ClaudeModel
 from f9_swarm.cern.gateway import CernModel
 from f9_swarm.compute import docling
 from f9_swarm.compute.embed import embedding_model
-from f9_swarm.compute.hosts import LocalModel, host_report
+from f9_swarm.compute.hosts import LocalModel, host_report, model_power
 from f9_swarm.config import Config, config_path, load_config
 from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm import forums as folders
@@ -484,7 +484,8 @@ class Swarm:
 
     def sample(self) -> None:
         """Record, every SAMPLE_SECONDS, how busy the GPU pcs and the models are, for their history on the front page:
-        each pc's GPU work, memory and power by the runners' latest probe, while it is fresh; each model's slots.
+        each pc's GPU work, memory and power by the runners' latest probe, while it is fresh; each model's slots; and
+        the GPU time that no hub counts, by `meter`.
         """
         now = time.time()
         if now - self._sampled < SAMPLE_SECONDS:
@@ -506,6 +507,17 @@ class Swarm:
                     "power_w": sum(power) if power else None,
                 })  # fmt: skip
         self.board.record_samples(pcs, self.loads())
+        self.meter(fresh=now - self.pool.probe[0] < PROBE_FRESH)
+
+    def meter(self, fresh: bool) -> None:
+        """Record the GPU time of the local models' slots that no hub counts as its tasks': each user's own, of their
+        subagents and their sessions' requests outside the boards, and each subforum's of its Admin's wakes. Its GPU
+        draws what `model_power` says, by the runners' latest probe while it is `fresh`.
+        """
+        used = self.pool.meter()
+        power = model_power(self.pool.states(self.hosts)) if used and fresh else {}
+        for (forum, model), seconds in used.items():
+            self.board.scope(forum).record_gpu(model, seconds, True, None, power.get(model))
 
     def history(self, start: float, end: float, step: int) -> dict[str, Any]:
         """Return the swarm's history from `start` to `end` in buckets of `step` seconds, one of STEPS, local days for
@@ -553,8 +565,8 @@ class Swarm:
             {
                 "start": edges[position], "end": edges[position + 1], "tokens": dict.fromkeys((*TIERS, "other"), 0),
                 "requests_by": dict.fromkeys((*TIERS, "other"), 0), "usd_by": dict.fromkeys((*TIERS, "other"), 0.0),
-                "own": 0, "usd": 0.0, "requests": 0, "gpu_hours": 0.0, "kwh": 0.0, "done": 0, "failed": 0,
-                "accepted": 0, "subagents": 0, "tools": dict.fromkeys(TOOL_VIAS, 0),
+                "own": 0, "usd": 0.0, "requests": 0, "gpu_hours": 0.0, "kwh": 0.0, "gpu_own": 0.0, "done": 0,
+                "failed": 0, "done_own": 0, "failed_own": 0, "accepted": 0, "subagents": 0, "tools": dict.fromkeys(TOOL_VIAS, 0),
                 "slots": {"running": 0.0, "capacity": 0.0, "waiting": 0.0},
             }
             for position in range(len(keys))
@@ -578,9 +590,15 @@ class Swarm:
             if (bucket := at(row)) is not None:
                 bucket["gpu_hours"] += float(row["gpu_hours"] or 0)
                 bucket["kwh"] += float(row["kwh"] or 0)
+                bucket["gpu_own"] += float(row["gpu_hours"] or 0) if row["own"] else 0.0
         for row in raw["tasks"]:
             if (bucket := at(row)) is not None:
                 bucket["done" if row["status"] == "done" else "failed"] += int(row["n"] or 0)
+        for row in raw["ended"]:  # the subagents, the work outside the boards, with the tasks
+            if (bucket := at(row)) is not None:
+                status = "done" if row["status"] == "done" else "failed"
+                bucket[status] += int(row["n"] or 0)
+                bucket[f"{status}_own"] += int(row["n"] or 0)
         marks: dict[str, list[float]] = {}
         for row in raw["accepted"]:
             if (bucket := at(row)) is not None:
@@ -693,10 +711,15 @@ class Swarm:
         return host_report(self.hosts, self.pool.states(self.hosts))
 
     def costs(self) -> dict[str, Any]:
-        """Return what every subforum spent together, for the front page, with the owner and state of each."""
+        """Return what every subforum spent together, for the front page, with the owner and state of each; and what
+        each user spent outside the boards, as state outside.
+        """
         found = self.board.costs()
         known = {forum["forum"]: forum for forum in self.forums_of()}
         for row in found["by_forum"]:
+            if row["forum"].startswith(YOURS):  # a user's own use, outside the boards
+                row.update(owner=row["forum"][len(YOURS) :], status="outside")
+                continue
             forum = known.get(row["forum"], {})
             row.update(owner=forum.get("owner") or "", status=forum.get("status") or "deleted")
         return found

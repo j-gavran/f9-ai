@@ -741,6 +741,25 @@ class Server:
         raise HostUnavailable(f"{self.name} on {host} did not answer within {timeout:.0f} s.")
 
 
+def model_power(states: list[HostState]) -> dict[str, float]:
+    """Return what a GPU of each model's servers draws, in watts, on average: of the GPUs with a slot of the model in
+    use, or of all of them when the probe saw none in use. Which pc a slot is on is its runner's to know, so a slot
+    of a model takes the share of what its GPUs draw on average.
+    """
+    drawn: dict[str, tuple[list[float], list[float]]] = {}  # by model: the power of busy GPUs, of all of them
+    for state in states:
+        power = state.gpus[0].power_w if state.gpus else None  # none when the probe failed
+        if power is None:
+            continue
+        for name, server in state.servers.items():
+            if server.healthy:
+                busy, every = drawn.setdefault(name, ([], []))
+                every.append(power)
+                if server.in_use:
+                    busy.append(power)
+    return {name: sum(busy or every) / len(busy or every) for name, (busy, every) in drawn.items()}
+
+
 def host_report(hosts: list[Host], states: list[HostState]) -> list[dict[str, Any]]:
     """Return the probe results as JSON-ready dicts: each host with its servers, GPU and verdicts."""
     report = []

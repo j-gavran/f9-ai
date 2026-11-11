@@ -2,6 +2,7 @@
 `f9-swarm chat`."""
 
 import base64
+import dataclasses
 import io
 import json
 import os
@@ -29,6 +30,7 @@ from f9_swarm.cli import main as cli
 from f9_swarm.config import load_config
 from f9_swarm.swarm import copies, translate
 from f9_swarm.swarm import endpoint as endpoint_module
+from f9_swarm.swarm import pool as pool_module
 from f9_swarm.swarm import subagent as subagent_module
 from f9_swarm.swarm.board import Board, BoardError, client_name
 from f9_swarm.swarm.endpoint import Endpoint, endpoint_of, open_endpoint
@@ -484,6 +486,42 @@ def test_your_own_session_leases_slots_of_the_gpu_pcs_in_your_fair_share(pool):
     assert f"~{ME}/{first}" not in found.processes  # given back
     found.poll(pool.mine.token, {"running": []}, 0)  # your runner's poll does not end a lease: it runs no process
     assert found.processes[f"~{ME}/{second}"].code is None
+
+
+def test_the_pool_counts_the_gpu_time_that_no_hub_counts(pool, monkeypatch):
+    found = pool.pool
+    found.models = {**found.models, "m": dataclasses.replace(found.models["m"], args=["--parallel", "2"])}
+    clock = SimpleNamespace(now=1000.0)
+    monkeypatch.setattr(pool_module, "time", SimpleNamespace(time=lambda: clock.now, monotonic=time.monotonic))
+    lease = found.lease(pool.mine.token, "m", 4)
+    log = Path("log")
+    found.start(f"~{ME}", ME, "a1", "f9_swarm.swarm.subagent", [], {}, log, "m", True)  # your subagent
+    found.start("talk", "bob", "t1", "f9_swarm.swarm.member", [], {}, log, "m", False)  # a task: its hub counts it
+    found.start("talk", "bob", "wake", "f9_swarm.swarm.wake", [], {}, log, "m", False, own=True)  # its Admin's wake
+    carol = found.hello("carol", "pc3", {"glm": "no key"}, None)
+    assert "lease" in found.route(carol.token, "glm")  # on CERN: no GPU of ours
+    for process in found.processes.values():
+        process.started = 1000.0
+    clock.now = 1030.0
+    found.release(pool.mine.token, lease)  # given back after 30 s
+    clock.now = 1060.0
+    assert found.meter() == {(f"~{ME}", "m"): 45.0, ("talk", "m"): 30.0}  # of a server's two slots, one each
+    clock.now = 1090.0
+    subagent = found.processes[f"~{ME}/a1"]
+    found.poll(subagent.runner, {"exits": {f"~{ME}/a1": 0}, "running": []}, 0)  # it ends
+    found.forget(f"~{ME}", "a1")
+    clock.now = 1120.0
+    assert found.meter() == {(f"~{ME}", "m"): 15.0, ("talk", "m"): 30.0}  # to its end, and the wake goes on
+    assert found.meter() == {}  # nothing more till time goes on
+    other = found.lease(pool.mine.token, "m", 4)
+    found.start(f"~{ME}", ME, "a2", "f9_swarm.swarm.subagent", [], {}, log, "m", True)
+    found.processes[f"~{ME}/{other}"].started = found.processes[f"~{ME}/a2"].started = 1120.0
+    clock.now = 1130.0
+    found.end_lease(ME, other)  # its request over
+    found.forget(f"~{ME}", "a2")  # stopped before its runner told
+    found.bye(pool.bobs.token)  # bob's runner leaves: the wake is over
+    clock.now = 1200.0
+    assert found.meter() == {(f"~{ME}", "m"): 10.0, ("talk", "m"): 5.0}
 
 
 def test_a_session_gets_cern_from_the_pledges_of_others_in_its_fair_share(pool):
