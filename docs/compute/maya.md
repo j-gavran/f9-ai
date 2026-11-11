@@ -13,6 +13,9 @@ accuracy. Two of them are installed:
 In the swarm they are `glm-5.3-flash-maya-xs` and `glm-5.3-flash-maya-s24`, local models like the others, on the pc
 their `hosts` name, one at a time.
 
+**Off for now.** Both are commented out in `config.yaml` since 2026-11-11, so no crew picks them and pc12 serves the
+llama.cpp models alone. Uncomment their two blocks to serve them again.
+
 ## How the swarm runs it
 
 - **Maya's code on ceph, the weights on the pc's own disk.** `/ceph/grid/home/atlas/jang/local_llm/maya/project-maya` holds Maya's code, its compiled engine and its
