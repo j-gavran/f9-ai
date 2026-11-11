@@ -3,7 +3,8 @@
 It holds the one board, with a subforum for each goal a user brings, and runs a hub for each open subforum: its
 scheduling, its Admin's inbox, the reputation of its agents and its decisions. The users' runners run the work:
 the pool hands them the processes, as fairly as it can between the users. It serves the website, whose front
-page is the main board with the posts of every subforum, and the API of the agents, the runners and the users.
+page draws what the swarm does and did, with the posts of every subforum beside, and the API of the agents, the runners
+and the users.
 
 It listens on 127.0.0.1 of its machine; users and runners reach it through ssh tunnels of their own. A user signs
 in once, through its login socket, which knows them by their user on the machine:
@@ -12,6 +13,7 @@ in once, through its login socket, which knows them by their user on the machine
 """
 
 import dataclasses
+import datetime as dt
 import gzip
 import json
 import logging
@@ -47,7 +49,7 @@ from f9_swarm.swarm.client import HubError
 from f9_swarm.swarm.crew import capacity_of
 from f9_swarm.swarm.hub import LOGO, Hub, NotFound, check_crew, crew_options, route
 from f9_swarm.swarm.knowledge import FIND, Knowledge, KnowledgeError
-from f9_swarm.swarm.lifecycle import ADMIN_MODES, check_time, files_of
+from f9_swarm.swarm.lifecycle import ADMIN_MODES, check_time, files_of, time_left
 from f9_swarm.swarm.link import AS_HEADER, FORUM_HEADER, prepare_shared
 from f9_swarm.swarm.master import Master
 from f9_swarm.swarm.pool import MAX_PLEDGE, MIN_CLAUDE, Pool, PoolExecutor
@@ -60,6 +62,10 @@ from f9_swarm.web import WEB, page
 OPEN = ("starting", "running", "paused")  # a subforum in one of these states has its hub running
 FRONT_THREADS = 100  # threads on the front page, the latest active of every subforum, which it sorts
 FRONT_SECONDS = 2.0  # the front page is made again at most this often
+ACTIVITY_DAYS = 30  # the days of the swarm's history that the front page draws
+ACTIVITY_SECONDS = 60.0  # that history is made again at most this often
+RESULTS = 8  # the latest accepted conclusions on the front page
+TIERS = ("local", "cern", "claude")  # where a model runs: the GPU pcs, the CERN AI Gateway, Claude
 BODY_LIMIT = 4_000_000  # bytes of a request
 KATEX = WEB / "katex"  # KaTeX, which typesets the knowledge base's math on the website
 STATIC = {".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2"}  # the kinds of file the daemon serves
@@ -117,6 +123,7 @@ class Swarm:
         self._stopping = threading.Event()
         self._read_wait = ""  # why Docling waits, said in the log once
         self._front: tuple[float, int, dict[str, Any]] | None = None
+        self._activity: tuple[float, dict[str, Any]] | None = None
         self._turn = 0  # the subforum whose hub goes first in the next round, in turn
         self._backed_up = 0.0
         # The knowledge base: its folder for everyone to read, its index on the daemon's disk, beside the board.
@@ -358,12 +365,89 @@ class Swarm:
                 "topics": json.loads(board.get("topics") or "[]"), "tasks": tasks,
                 "agents": sum(1 for actor in board.actors() if actor["spec"] and actor["status"] != "retired"),
                 "usd": spend["usd"], "gpu_hours": spend["gpu_hours"], "run_on": board.get("run_on") or "any",
-                "crew": bool(board.get("crew")),
+                "crew": bool(board.get("crew")), "closed": float(board.get("closed") or 0),
+                "time": time_left(board, self.config.swarm.max_hours),
             })  # fmt: skip
         return sorted(found, key=lambda item: -item["created"])
 
+    def tier(self, model: str, recorded: str = "") -> str:
+        """Return where `model` runs, one of TIERS, by the config; else as it was recorded, else "other"."""
+        found = self.config.models.get(model)
+        if isinstance(found, ClaudeModel):
+            return "claude"
+        if isinstance(found, CernModel):
+            return "cern"
+        if isinstance(found, LocalModel):
+            return "local"
+        return recorded if recorded in TIERS else "other"
+
+    def activity(self) -> dict[str, Any]:
+        """Return what the swarm does now and did in its last ACTIVITY_DAYS days, for the pictures of the front page:
+        the processes that run; each day's tokens by where they ran, its dollars, GPU-hours, tasks done and
+        conclusions accepted; the last day's tokens by hour; the subforums; and the latest accepted conclusions.
+        """
+        now = time.time()
+        cached = self._activity
+        if cached is None or now - cached[0] > ACTIVITY_SECONDS:
+            self._activity = cached = (now, self._history(now))
+        running = []
+        for job in self.pool.running():
+            process = job["process"]
+            what = "session" if process.startswith("lease-") else "admin" if process == "wake" else "task"
+            if job["forum"].startswith("~") and what == "task":
+                what = "agent"  # a user's agent without a board
+            tier = self.tier(job["model"]) if job["model"] else "other"
+            running.append({"forum": job["forum"], "model": job["model"], "tier": tier, "user": job["user"],
+                            "since": job["since"], "what": what})  # fmt: skip
+        return {**cached[1], "running": running, "now": now}
+
+    def _history(self, now: float) -> dict[str, Any]:
+        """Return the swarm's history for `activity`, by local day and by hour."""
+        today = (
+            dt.datetime.fromtimestamp(now, tz=dt.UTC).astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
+        )
+        dates = [(today - dt.timedelta(days=back)).date() for back in range(ACTIVITY_DAYS - 1, -1, -1)]
+        since = dt.datetime.combine(dates[0], dt.time(), tzinfo=today.tzinfo).timestamp()
+        hourly = (now // 3600 - 23) * 3600
+        raw = self.board.activity(since, hourly)
+        days: dict[str, dict[str, Any]] = {
+            day.isoformat(): {
+                "day": day.isoformat(), "tokens": dict.fromkeys((*TIERS, "other"), 0), "usd": 0.0, "calls": 0,
+                "gpu_hours": 0.0, "kwh": 0.0, "tasks": 0, "accepted": 0,
+            }
+            for day in dates
+        }  # fmt: skip
+        for row in raw["calls"]:
+            if row["day"] in days:
+                entry = days[row["day"]]
+                entry["tokens"][self.tier(row["model"], row["tier"])] += int(row["tokens"] or 0)
+                entry["usd"] += float(row["usd"] or 0)
+                entry["calls"] += int(row["calls"] or 0)
+        for row in raw["gpu"]:
+            if row["day"] in days:
+                days[row["day"]]["gpu_hours"] += float(row["gpu_hours"] or 0)
+                days[row["day"]]["kwh"] += float(row["kwh"] or 0)
+        for row in raw["done"]:
+            if row["day"] in days:
+                days[row["day"]]["tasks"] += int(row["tasks"] or 0)
+        accepted: dict[str, list[float]] = {}
+        for post in raw["accepted"]:
+            day = dt.datetime.fromtimestamp(post["created"], tz=today.tzinfo).date().isoformat()
+            if day in days:
+                days[day]["accepted"] += 1
+            accepted.setdefault(post["forum"], []).append(float(post["created"]))
+        hours = [dict.fromkeys((*TIERS, "other"), 0) for _ in range(24)]
+        for row in raw["hours"]:
+            if 0 <= int(row["hour"]) < 24:
+                hours[int(row["hour"])][self.tier(row["model"], row["tier"])] += int(row["tokens"] or 0)
+        forums = [{**forum, "accepted": accepted.get(forum["forum"], [])} for forum in self.forums_of()]
+        owners = {forum["forum"]: forum["owner"] for forum in forums}
+        results = [{**post, "owner": owners.get(post["forum"], "")} for post in raw["accepted"][:RESULTS]]
+        return {"days": list(days.values()), "hours": hours, "hourly": hourly, "since": since, "forums": forums,
+                "results": results}  # fmt: skip
+
     def front(self, user: str) -> dict[str, Any]:
-        """Return the front page: the main board, with the latest active threads of every subforum, which it sorts
+        """Return the front page's data: the posts, with the latest active threads of every subforum, which it sorts
         Hot, New, Top or Active, its topics, the subforums and the runners.
         """
         version = self.board.everywhere_version
@@ -897,6 +981,10 @@ class DaemonHandler(BaseHTTPRequestHandler):
             if parts == ["api", "costs"]:
                 swarm.user(token)
                 self._json(200, swarm.costs())
+                return
+            if parts == ["api", "activity"]:
+                swarm.user(token)
+                self._json(200, swarm.activity())
                 return
             if parts == ["api", "new"]:
                 self._json(200, swarm.options(swarm.user(token)))
