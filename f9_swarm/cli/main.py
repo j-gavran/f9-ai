@@ -18,9 +18,10 @@ from f9_swarm.agents.agent import Agent, AgentConfig, system_prompt
 from f9_swarm.agents.claude import ClaudeModel, ClaudeSession
 from f9_swarm.agents.model import ChatModel, ModelClient
 from f9_swarm.agents.runs import Run, RunStore
-from f9_swarm.agents.tools import MODE_TOOLS, Tools
+from f9_swarm.agents.tools import MODE_TOOLS
 from f9_swarm.cern import cli as cern_commands
 from f9_swarm.cern.gateway import CernClient, CernModel
+from f9_swarm.cli import chat as chat_commands
 from f9_swarm.cli import daemon as daemon_commands
 from f9_swarm.cli import knowledge as knowledge_commands
 from f9_swarm.cli import master as master_commands
@@ -29,6 +30,8 @@ from f9_swarm.compute.hosts import Host, HostUnavailable, LocalModel, Server, ch
 from f9_swarm.config import Config, Model, check_effort, config_path, load_config
 from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm.client import HubError
+from f9_swarm.swarm.mcp import BoardServer
+from f9_swarm.swarm.resources import AssistantTools, ResourceTools, atlas_tools, user_client
 
 EPILOG = """examples:
   f9-swarm run "Summarise what src/foo.py does"               read-only (default mode)
@@ -94,6 +97,12 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--no-guard", action="store_true", help="disable the bash command guard")
     run.add_argument("--json", action="store_true", help="print the result as JSON")
 
+    mcp = subcommands.add_parser(
+        "mcp",
+        parents=[common],
+        help="serve the swarm's models and shared sources to your own Claude Code, as an MCP server over stdio",
+    )
+    mcp.add_argument("-C", "--workdir", help="the default working directory of the agents it starts (default: cwd)")
     subcommands.add_parser("runs", parents=[common], help="list your recent runs")
     subcommands.add_parser("hosts", parents=[common], help="show the state of every host, one line each")
     check = subcommands.add_parser(
@@ -105,6 +114,7 @@ def build_parser() -> argparse.ArgumentParser:
     server.add_argument("host", help="a host name from the config")
     server.add_argument("--model", help="only the server of this model (default: every model of the host)")
     commands.add_commands(subcommands, common)
+    chat_commands.add_commands(subcommands, common)
     cern_commands.add_commands(subcommands, common)
     daemon_commands.add_commands(subcommands, common)
     knowledge_commands.add_commands(subcommands, common)
@@ -271,7 +281,10 @@ def execute(
         effort = args.effort or server.model.effort
         client = ModelClient(server, settings.max_tokens, effort, settings.request_timeout)
     tools_config = dataclasses.replace(config.tools, guard=False) if args.no_guard else config.tools
-    tools = Tools(Path(run.workdir), run.mode, tools_config, args.allow_outside)
+    # The shared sources too, the knowledge base and arXiv when you are logged in, and ATLAS Search when you added it.
+    tools = ResourceTools(
+        Path(run.workdir), run.mode, tools_config, user_client(config), atlas_tools(config), args.allow_outside
+    )
     logger.info(f"run {run.id}  host={run.host}  model={run.model}  mode={run.mode}  workdir={run.workdir}")
     return Agent(run, client, tools, store, settings).execute()
 
@@ -397,6 +410,18 @@ def main(argv: list[str] | None = None) -> int:
         return daemon_commands.main(args, config, path.resolve())
     if args.command == "run":
         return cmd_run(args, config, parser)
+    if args.command == "chat":
+        try:
+            return chat_commands.chat(args, config, path.resolve())
+        except (ValueError, EOFError) as e:
+            parser.error(str(e))
+    if args.command == "endpoint":
+        return chat_commands.endpoint(args, config)
+    if args.command == "mcp":
+        workdir = Path(args.workdir).expanduser().resolve() if args.workdir else None
+        tools = AssistantTools(config, path.resolve(), user_client(config), atlas_tools(config), workdir)
+        BoardServer(tools).serve(sys.stdin, sys.stdout)
+        return 0
     if args.command == "server":
         return cmd_server(args, config, parser)
     if args.command == "runs":
@@ -406,3 +431,7 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "check":
         check_hosts(config.make_hosts(), args.json)
     return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

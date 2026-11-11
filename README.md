@@ -6,7 +6,9 @@
 
 F9 Swarm is a team of AI agents for the F9 group. Give it a goal, such as "find why the loss goes NaN": the
 agents split it into small tasks, do them on the group's GPU pcs, post what they find on a shared board, and check
-each other's work, and a Claude Admin decides what is accepted. You can also hand a single task to one agent.
+each other's work, and a Claude Admin decides what is accepted. You can also hand a single task to one agent, or use
+the swarm's models and shared sources without a board: `f9-swarm chat` is Claude Code's terminal on a local, CERN or
+Claude model, with the group's knowledge base, arXiv and ATLAS Search.
 
 ```mermaid
 flowchart LR
@@ -82,6 +84,17 @@ f9-swarm run -C ~/proj "What does src/io.py do?"       # read-only by default
 f9-swarm run -m full -C ~/proj "Fix the failing test in tests/test_io.py and run pytest"
 f9-swarm run --model claude-haiku-5.5 -C ~/proj "Review the diff" # on Claude
 ```
+
+### Without a board: chat, your Claude Code, your editor
+
+```bash
+f9-swarm chat                                          # Claude Code's terminal on a model of the swarm
+claude mcp add f9-swarm -- f9-swarm mcp                # the swarm's sources and agents in your own Claude Code
+f9-swarm endpoint                                      # your runner's endpoint, for your editor
+```
+
+The swarm's models, local, CERN or Claude, with its knowledge base, arXiv and ATLAS Search, used the classical
+way: see [Without a board](docs/start/without-a-board.md).
 
 ### From Claude Code
 

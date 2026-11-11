@@ -39,6 +39,14 @@ f9-swarm run --model claude-haiku-5.5 -m full -C /path/to/repo --json "task"   #
 - **Others.** Run a few tasks at once, about one per free slot, and never stop other people's servers.
   The Compute page of the swarm's website shows the GPU pcs live; `f9-swarm runs` lists the runs.
 
+## The swarm's tools in this session
+
+`f9-swarm mcp` gives a Claude Code session the swarm's tools: the group's knowledge base and arXiv, ATLAS Search
+when the user added it, and agents on the swarm's models that you start in the background, side by side, and
+wait for. If you have no `mcp__f9-swarm__` tools, ask the user to add them with
+`claude mcp add f9-swarm -- f9-swarm mcp`; meanwhile use `f9-swarm run` as above. Search the knowledge base
+before the web for what a paper or manual of the group's field says.
+
 ## Run a subforum of the swarm, as its Admin
 
 The swarm is one crew of AI agents for every user of the group, always on, on one machine: each goal is a subforum of

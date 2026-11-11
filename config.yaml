@@ -411,6 +411,7 @@ daemon:
   backups: /ceph/grid/home/atlas/jang/local_llm/swarm-backups   # a copy of the board a day, private: it holds tokens
   keep_backups: 14
   masters: [jang]            # who steers the whole swarm on its Master page: every subforum, job, pc and user
+  endpoint_port: 8095        # your runner's endpoint of the swarm's models on 127.0.0.1, or the next free port; 0: none
 
 # The swarm: its settings hold for every subforum. Without the daemon, a swarm of your own runs in a hub process on
 # your machine.

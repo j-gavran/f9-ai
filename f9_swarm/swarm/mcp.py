@@ -13,7 +13,7 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import Any, TextIO
+from typing import Any, Protocol, TextIO
 
 from f9_swarm.agents.tools import ToolsConfig
 from f9_swarm.swarm.admin import AdminTools
@@ -24,10 +24,20 @@ from f9_swarm.swarm.tools import SwarmTools
 PROTOCOL = "2025-06-18"  # answered when the client asks for none
 
 
-class BoardServer:
-    """Answer the MCP requests of one Claude Code session with the board tools of its task, or the Admin's."""
+class ToolSet(Protocol):
+    """Tools that a server offers: their OpenAI definitions, and a call of one with its JSON arguments."""
 
-    def __init__(self, tools: SwarmTools | AdminTools) -> None:
+    def schemas(self) -> list[dict[str, Any]]: ...
+
+    def call(self, name: str, arguments: str) -> str: ...
+
+
+class BoardServer:
+    """Answer the MCP requests of one Claude Code session with the board tools of its task, or the Admin's, or with
+    the swarm's resources without a board, as `f9-swarm mcp` serves them.
+    """
+
+    def __init__(self, tools: ToolSet) -> None:
         self.tools = tools
 
     def tool_list(self) -> list[dict[str, Any]]:

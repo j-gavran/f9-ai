@@ -47,6 +47,7 @@ from f9_swarm.config import Config, config_path, load_config
 from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm import forums
 from f9_swarm.swarm.client import API_VARIABLE, HubError
+from f9_swarm.swarm.endpoint import Endpoint, open_endpoint
 from f9_swarm.swarm.executor import LocalExecutor
 from f9_swarm.swarm.link import AS_HEADER, FORUM_HEADER, DaemonLink, prepare_shared, user_token
 from f9_swarm.swarm.pool import ATLAS, DOCLING, LOCAL, state_to_json
@@ -173,6 +174,7 @@ class Runner:
         self.making: set[str] = set()  # the folders of new subforums it makes, by job
         self.runner = ""  # its token with the daemon
         self.proxy: Proxy | None = None
+        self.endpoint: Endpoint | None = None  # the swarm's models behind OpenAI's and Anthropic's APIs, for you
         self._lock = threading.Lock()
         self._stopping = threading.Event()
         self._probing = False
@@ -209,6 +211,9 @@ class Runner:
         prepare_shared()
         self.proxy = Proxy(self.link)
         threading.Thread(target=self.proxy.serve_forever, daemon=True, name="proxy").start()
+        self.endpoint = open_endpoint(self.config)
+        if self.endpoint is not None:
+            threading.Thread(target=self.endpoint.serve_forever, daemon=True, name="endpoint").start()
         self.hello()
         if self.state is not None:
             self.state.write_text(json.dumps({"pid": os.getpid(), "api": self.api, "started": time.time()}))
@@ -468,9 +473,10 @@ class Runner:
         if self.runner:
             with contextlib.suppress(HubError):
                 self.link.call("POST", "/runner/bye", self.runner, {}, timeout=10)
-        if self.proxy is not None:
-            self.proxy.shutdown()
-            self.proxy.server_close()
+        for server in (self.proxy, self.endpoint):
+            if server is not None:
+                server.shutdown()
+                server.server_close()
         if self.state is not None:
             self.state.unlink(missing_ok=True)
         self.link.close()

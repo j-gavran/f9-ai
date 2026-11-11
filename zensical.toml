@@ -15,6 +15,7 @@ nav = [
     { Quickstart = "start/quickstart.md" },
     { "Command Reference" = "start/commands.md" },
     { "YAML Configuration" = "start/config.md" },
+    { "Without a Board" = "start/without-a-board.md" },
     { "For AI Assistants" = "start/assistants.md" },
   ] },
   { Swarm = [

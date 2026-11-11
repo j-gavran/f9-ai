@@ -50,6 +50,19 @@ On a Claude model the same modes give the Claude Code tools `Read`, `Glob` and `
 Exit codes: `0` done, `1` error, `2` turn limit or full context reached (a report is still printed),
 `130` interrupted.
 
+## `f9-swarm chat`, `mcp` and `endpoint`
+
+The swarm without a board, see [Without a board](without-a-board.md).
+
+| Command | What it does |
+|---|---|
+| `f9-swarm chat [--model M] [--small-model S] [-C DIR] [-- CLAUDE OPTIONS]` | Claude Code's terminal on model M of the swarm, local, CERN or Claude, picked from a list without `--model`, with the swarm's tools; its quick tasks on S |
+| `f9-swarm mcp [-C DIR]` | the swarm's tools for your own Claude Code, as an MCP server over stdio: the knowledge base, arXiv, ATLAS Search, and agents on the swarm's models; add it with `claude mcp add f9-swarm -- f9-swarm mcp` |
+| `f9-swarm endpoint [--show-key]` | your runner's endpoint of the swarm's models, OpenAI's and Anthropic's APIs on 127.0.0.1, and how Claude Code and your editor use it |
+
+`f9-swarm run` gives its agent the knowledge base and arXiv too while you are logged in, and ATLAS Search when you
+added it.
+
 ## `f9-swarm runs`
 
 Lists your twenty most recent runs, oldest first: id, status, pc, model, mode, turns and the first line

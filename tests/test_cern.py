@@ -818,6 +818,17 @@ def test_cern_vpn_login_signs_in_and_starts_the_tunnel(config_file, tmp_path, fa
     assert "Tunnel stopped." in capsys.readouterr().out
 
 
+def test_a_run_reads_the_shared_sources_while_you_are_logged_in(config_file, tmp_path, fake_gateway, monkeypatch):
+    path = cern_config(config_file, tmp_path, fake_gateway.url)
+    store_key(tmp_path)
+    assert cli.main(["run", "--config", str(path), "--model", "glm", "-m", "none", "Done?"]) == 0
+    assert not fake_gateway.requests[-1].get("tools")  # not logged in: no tools in mode none
+    monkeypatch.setattr(cli, "user_client", lambda config: object())  # logged in
+    assert cli.main(["run", "--config", str(path), "--model", "glm", "-m", "none", "Done?"]) == 0
+    names = {tool["function"]["name"] for tool in fake_gateway.requests[-1].get("tools") or []}
+    assert names == {"knowledge_search", "knowledge_read", "arxiv_search"}  # the knowledge base and arXiv, no board
+
+
 def test_run_on_a_model_of_the_gateway(config_file, tmp_path, fake_gateway, capsys):
     path = cern_config(config_file, tmp_path, fake_gateway.url)
     store_key(tmp_path)

@@ -56,6 +56,9 @@ class DaemonConfig:
     keep_backups: int = 14  # the copies kept
     timeout: float = 60.0  # seconds for one call
     masters: list[str] | None = None  # who steers every subforum, job, pc and user; None: the user it runs as
+    endpoint_port: int = (
+        8095  # your runner's endpoint of the swarm's models on 127.0.0.1, or the next free one; 0: none
+    )
 
     def __post_init__(self) -> None:
         if self.masters is not None:
@@ -68,6 +71,9 @@ class DaemonConfig:
         self.backups = str(self.backups or "")
         self.keep_backups = int(self.keep_backups)
         self.port = int(self.port)
+        self.endpoint_port = int(self.endpoint_port)
+        if self.endpoint_port < 0:
+            raise ValueError(f"daemon.endpoint_port must be a port, or 0 for none, got {self.endpoint_port}.")
         self.poll_seconds = float(self.poll_seconds)
         self.timeout = float(self.timeout)
         if self.host and (not Path(self.dir).is_absolute() or not Path(self.forums).is_absolute()):
