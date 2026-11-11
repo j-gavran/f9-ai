@@ -73,7 +73,9 @@ def test_numbers_and_versions_count_per_subforum_and_versions_in_all(boards):
     assert alpha.version == 1 and beta.version == 1 and alpha.everywhere_version == 2
     alpha.set("status", "running")
     assert alpha.version == 2 and beta.version == 1 and beta.everywhere_version == 3
-    assert alpha.forums() == ["alpha", "beta"]
+    alpha.scope("~ann").record_tools("ann", {"post": 1}, "mcp", "VS Code")  # a user's own use outside the boards
+    assert alpha.scope("~ann").version == 1  # counts its version
+    assert alpha.forums() == ["alpha", "beta"]  # and is no subforum
 
 
 def test_tokens_are_known_in_their_own_subforum_only(boards):
