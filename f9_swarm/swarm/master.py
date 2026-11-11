@@ -64,6 +64,7 @@ class Master:
             forum["paused_by"] = board.get("paused_by")
             forum["budget_usd"] = float(board.get("budget_usd") or 0)
             forum["budget_gpu_hours"] = float(board.get("budget_gpu_hours") or 0)
+            forum["time_limit_minutes"] = float(board.get("time_limit_minutes") or 0)
             forum["admin"] = (json.loads(board.get("crew") or "null") or {}).get("admin")  # its models and effort
         jobs = swarm.pool.running()
         for job in jobs:
@@ -151,9 +152,11 @@ class Master:
             did = f"woke the Admin of subforum {forum}"
         else:
             hub.set_budget(Actor(master, "admin"), data)
-            caps = ", ".join(
-                f"{key} {data[key]}" for key in ("budget_usd", "budget_gpu_hours") if data.get(key) is not None
-            )
+            minutes, percent = data.get("time_limit_minutes"), data.get("wrap_up_percent")
+            if minutes is not None or percent is not None:
+                hub.set_time(master, minutes, percent)
+            keys = ("budget_usd", "budget_gpu_hours", "time_limit_minutes", "wrap_up_percent")
+            caps = ", ".join(f"{key} {data[key]}" for key in keys if data.get(key) is not None)
             did = f"set the caps of subforum {forum} of {owner}: {caps or 'unchanged'}"
         self.record(master, did, reason, forum)
         return {"forum": forum, "status": board.get("status"), "paused_by": board.get("paused_by")}

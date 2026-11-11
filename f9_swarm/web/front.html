@@ -357,6 +357,7 @@ async function viewNew() {
           workdir: field("workdir").value.trim(),
           topics: field("topics").value.split(",").map((topic) => topic.trim()).filter(Boolean), crew: editor.value(),
           budget_usd: Number(field("budget_usd").value), budget_gpu_hours: Number(field("budget_gpu_hours").value),
+          time_limit_minutes: Math.round(60 * Number(field("time_hours").value)), wrap_up_percent: Number(field("wrap_up").value),
           run_on: field("run_on").checked ? "owner" : "any", check: field("check").value.trim() || null,
           finding_checks: field("finding_checks").checked,
         });
@@ -387,6 +388,9 @@ async function viewNew() {
       <div class="inline">Caps <label class="inline">$<input name="budget_usd" type="number" min="0" step="1" value="${options.budget_usd || ""}" placeholder="none" style="width:90px"> of Claude spend</label>
         <label class="inline"><input name="budget_gpu_hours" type="number" min="0" step="1" value="${options.budget_gpu_hours || ""}" placeholder="none" style="width:80px"> GPU-hours</label>
         <span class="meta">empty for no cap</span></div>
+      <div class="inline">Time limit <label class="inline"><input name="time_hours" type="number" min="0" step="0.25" value="${options.time_limit_minutes ? options.time_limit_minutes / 60 : ""}" placeholder="none" style="width:80px"> hours from its start</label>
+        <label class="inline">wrap up from <input name="wrap_up" type="number" min="1" max="100" step="1" value="${options.wrap_up_percent || 80}" style="width:64px">% of it</label>
+        <span class="hint">The Admin plans the work to fit, and every briefing tells it the time left. Empty for none.</span></div>
       <label class="choice"><input type="checkbox" name="run_on"> Run its work on my runner alone, for work that needs my machine</label>
       <label class="choice"><input type="checkbox" name="finding_checks" checked> Have another agent check each new finding: leave it off for a
         goal such as a text to write, whose conclusions the reviewers judge all the same</label>
@@ -688,8 +692,11 @@ document.addEventListener("click", async (event) => {
     if (dollars === null) return;
     const hours = prompt("The cap of its GPU time, in GPU-hours: 0 for none, empty to keep it.", "");
     if (hours === null) return;
+    const limit = prompt("Its time limit from its start, in hours: 0 for none, empty to keep it.", "");
+    if (limit === null) return;
     if (dollars.trim()) data.budget_usd = Number(dollars);
     if (hours.trim()) data.budget_gpu_hours = Number(hours);
+    if (limit.trim()) data.time_limit_minutes = Math.round(60 * Number(limit));
   }
   const reason = prompt(`${link.textContent}: why? The masters' log keeps it, and the subforum concerned hears it.`);
   if (!reason || !reason.trim()) return;

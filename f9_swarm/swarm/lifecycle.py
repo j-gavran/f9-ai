@@ -13,6 +13,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from f9_swarm.swarm.board import Board
 from f9_swarm.swarm.roles import RESERVED
@@ -37,6 +38,8 @@ class SwarmConfig:
     budget_usd: float = 0.0  # the default cap of a subforum's Claude spend: 0 for none
     budget_gpu_hours: float = 0.0  # the default cap of a subforum's GPU time: 0 for none
     notify_at: float = 0.8  # the share of a cap at which the Admin is told
+    time_limit_minutes: float = 0.0  # the default time limit of a subforum, from its start: 0 for none
+    wrap_up_percent: float = 80.0  # the share of its time limit from which the Admin of a subforum wraps up
     title_chars: int = 100
     body_chars: int = 1500
     admin_body_chars: int = 6000  # the Admin's posts may be longer: its goal, guidance, decisions and notes
@@ -145,6 +148,7 @@ class SwarmConfig:
             )
         if self.notify_at > 1:
             raise ValueError(f"swarm.notify_at is a share of the cap, at most 1, got {self.notify_at}.")
+        self.time_limit_minutes, self.wrap_up_percent = check_time(self.time_limit_minutes, self.wrap_up_percent)
 
     def directory(self) -> Path:
         """Return the directory of this user's swarms."""
@@ -155,6 +159,59 @@ def new_id(goal: str) -> str:
     """Return a new swarm id: the start time, a slug of the goal and a random suffix."""
     slug = re.sub(r"[^a-z0-9]+", "-", goal.lower()).strip("-")[:24].strip("-") or "swarm"
     return f"{dt.datetime.now().astimezone():%Y%m%d-%H%M%S}-{slug}-{secrets.token_hex(2)}"
+
+
+def check_time(minutes: Any, percent: Any) -> tuple[float, float]:
+    """Return the time limit of a subforum in minutes, 0 for none, and the share of it in percent from which its
+    Admin wraps up, as numbers; ValueError when one is not a number, or out of range.
+    """
+    try:
+        minutes, percent = float(minutes), float(percent)
+    except (TypeError, ValueError) as e:
+        raise ValueError(f"The time limit and its wrap-up share are numbers, not {minutes!r} and {percent!r}.") from e
+    if minutes < 0:
+        raise ValueError(f"The time limit must not be negative, 0 for none, not {minutes:g} minutes.")
+    if not 0 < percent <= 100:
+        raise ValueError(f"The wrap-up share is a percent of the time limit, above 0 and at most 100, not {percent:g}.")
+    return minutes, percent
+
+
+def time_left(board: Board, max_hours: float, now: float | None = None) -> dict[str, Any]:
+    """Return the time of subforum `board` since its start: the minutes used, its time limit and wrap-up share if
+    it has a limit, the minutes and the percent of the limit left, the minutes until it wraps up, and its phase:
+    plan before the wrap-up share, wrap from it, over past the limit; none without a limit. A subforum closes by
+    itself after `max_hours` all the same.
+    """
+    now = time.time() if now is None else now
+    used = max(0.0, (now - float(board.get("created") or now)) / 60)
+    limit = float(board.get("time_limit_minutes") or 0)
+    percent = float(board.get("wrap_up_percent") or 0) or 100.0
+    found: dict[str, Any] = {"used": used, "limit": limit, "wrap_percent": percent, "close": max_hours * 60}
+    if limit <= 0:
+        return {**found, "phase": "none", "left": None, "left_percent": None, "wrap_in": None}
+    left = limit - used
+    wrap_in = limit * percent / 100 - used
+    phase = "over" if left <= 0 else "wrap" if wrap_in <= 0 else "plan"
+    return {**found, "phase": phase, "left": left, "left_percent": 100 * left / limit, "wrap_in": wrap_in}
+
+
+def time_text(found: dict[str, Any]) -> str:
+    """Return the time of a subforum, as `time_left` gives it, in a sentence for its Admin."""
+    if found["phase"] == "none":
+        return (
+            f"{found['used']:.0f} minutes since the start. No time limit: the subforum closes by itself after "
+            f"{found['close']:.0f} minutes."
+        )
+    limit, percent = found["limit"], found["wrap_percent"]
+    if found["phase"] == "over":
+        return (
+            f"the time limit of {limit:.0f} minutes is over, by {-found['left']:.0f} minutes: have the final report "
+            "drafted, sign it off and stop the swarm."
+        )
+    left = f"{found['left']:.0f} of {limit:.0f} minutes left ({found['left_percent']:.0f}% of the time limit)"
+    if found["phase"] == "wrap":
+        return f"{left}. Wrap up now: {percent:g}% of the time limit is used."
+    return f"{left}. Wrap up from {percent:g}% of it used, in {found['wrap_in']:.0f} minutes."
 
 
 def caps_text(usd: float, gpu_hours: float) -> str:
@@ -183,13 +240,17 @@ def create(
     admin_mode: str | None = None,
     check: str | None = None,
     check_before: str | None = None,
+    time_limit_minutes: float = 0.0,
+    wrap_up_percent: float | None = None,
 ) -> Path:
     """Make the directory and the board of a new swarm, with the Admin's and the viewer's tokens, and return it.
 
     A copy of each of `files`, its crew, specialists and skills files, goes into the directory: the swarm keeps them
     while the files change. `check` is its check command, and `check_before` its command that runs the tests of a
-    piece of work on the code before it, when it has its own.
+    piece of work on the code before it, when it has its own. `time_limit_minutes` is its time limit from its start,
+    0 for none, and `wrap_up_percent` the share of it from which its Admin wraps up.
     """
+    minutes, percent = check_time(time_limit_minutes, wrap_up_percent or settings.wrap_up_percent)
     admin_mode = admin_mode or settings.admin_mode
     if admin_mode not in ADMIN_MODES:
         raise ValueError(f"The Admin is {' or '.join(ADMIN_MODES)}, not {admin_mode}.")
@@ -204,6 +265,8 @@ def create(
             ("workdir", str(workdir)),
             ("budget_usd", str(budget_usd)),
             ("budget_gpu_hours", str(budget_gpu_hours)),
+            ("time_limit_minutes", str(minutes)),
+            ("wrap_up_percent", str(percent)),
             ("admin_mode", admin_mode),
             ("phase", "wide"),
         ):

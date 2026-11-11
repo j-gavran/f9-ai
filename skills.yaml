@@ -479,7 +479,8 @@ swarm-architect:
     - Constraints.
     - Available resources: the models of the quota, the repository, the knowledge base.
     - Required capabilities.
-    - Time constraints.
+    - Time constraints: the time limit that the briefing shows, if any, and the share of it from which you wrap
+      up. Design for what can be done in it, the most important workstreams first.
     - Quality requirements.
     - Risk level.
     - Completion conditions.

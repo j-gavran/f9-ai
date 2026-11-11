@@ -144,6 +144,48 @@ def test_the_design_is_in_every_briefing_and_the_hub_says_when_most_of_the_crew_
     assert "# Your design of the swarm" in briefing(hub.crew)  # a design that is there shows, also for a picked crew
 
 
+def test_the_admin_knows_its_time_left_and_wakes_to_wrap_up_and_when_the_time_is_up(hub, monkeypatch):
+    assert "\n- Time: " in briefing(hub.crew) and "No time limit: the subforum closes by itself after" in briefing(
+        hub.crew
+    )
+    hub.set_time("jang", 240, 80)
+    started = float(hub.board.get("created"))
+    found = lifecycle.time_left(hub.board, 24, now=started + 108 * 60)
+    assert (found["phase"], round(found["left"]), round(found["left_percent"]), round(found["wrap_in"])) == (
+        "plan", 132, 55, 84
+    )  # fmt: skip
+    assert lifecycle.time_text(found) == (
+        "132 of 240 minutes left (55% of the time limit). Wrap up from 80% of it used, in 84 minutes."
+    )
+    wrap = lifecycle.time_left(hub.board, 24, now=started + 210 * 60)
+    assert (
+        lifecycle.time_text(wrap)
+        == "30 of 240 minutes left (12% of the time limit). Wrap up now: 80% of the time limit is used."
+    )
+    over = lifecycle.time_text(lifecycle.time_left(hub.board, 24, now=started + 255 * 60))
+    assert over.startswith("the time limit of 240 minutes is over, by 15 minutes: have the final report drafted")
+    hub.check_time()
+    assert [item for item in hub.board.inbox("admin") if item["kind"] == "time"] == []  # in time: nothing to say
+    assert "\n- Time: 240 of 240 minutes left (100% of the time limit). Wrap up from 80%" in briefing(hub.crew)
+    hub.board.set("created", str(time.time() - 200 * 60))  # 200 of 240 minutes are used
+    monkeypatch.setattr(hub, "meter", lambda: None)
+    hub.tick()  # each round of the hub checks the time
+    assert [item["kind"] for item in hub.board.inbox("admin")].count("time") == 1
+    hub.check_time()
+    [item] = [item for item in hub.board.inbox("admin") if item["kind"] == "time"]  # once
+    assert item["stakes"] == 3 and item["subject"].startswith("80% of the time limit is used: 40 of 240 minutes left")
+    assert "Start no new part of the work" in item["subject"]
+    hub.board.set("created", str(time.time() - 250 * 60))
+    hub.check_time()
+    told = [item for item in hub.board.inbox("admin") if item["kind"] == "time"]
+    assert len(told) == 2 and told[-1]["subject"].startswith("The time is up: the time limit of 240 minutes is over")
+    hub.set_time("jang", 300, None)  # a master gives it more time: the Admin hears of the new limit as of the old
+    hub.check_time()
+    assert len([item for item in hub.board.inbox("admin") if item["kind"] == "time"]) == 3
+    with pytest.raises(BoardError, match="must not be negative"):
+        hub.set_time("jang", -1, None)
+
+
 def test_items_about_one_post_show_it_once(hub):
     hub.crew.hire("admin", "worker", "m")
     conclusion = hub.post(WORKER, {"type": "conclusion", "title": "x is 2", "body": "calc.py sets x = 2."})
@@ -559,7 +601,8 @@ def test_the_manual_is_plain_and_starts_the_admin_on_a_wide_course():
     assert "every wake gets them anew" in manual  # the dollars of a wake: no budget of the subforum
     later = manual[parts[2] : parts[3]]
     for kind in ("user", "conclusion, marked ready", "blocker, question, mention, message", "hire", "idle",
-                 "failed, tools", "subforum", "check", "picked", "checkpoint", "budget", "progress", "done, report"):  # fmt: skip
+                 "failed, tools", "subforum", "check", "picked", "checkpoint", "time", "budget", "progress",
+                 "done, report"):  # fmt: skip
         assert f"\n- {kind}: " in later  # what to do with each kind of item that waits
     for tool in ("design", "notes", "files", "checks", "finding_checks", "add_task", "open_subforum", "hold", "post", "close_item",
                  "accept", "read_post", "message", "approve_checkpoint", "draft_report", "sign_off", "stop_swarm",

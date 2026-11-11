@@ -201,9 +201,10 @@ def test_the_commands_run_a_whole_swarm(config_file, tmp_path, capsys, monkeypat
     monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: HostState(error="no ssh in tests"))
     swarm = {"dir": str(tmp_path / "swarms"), "refresh": 0.2}
     config = ["--config", str(config_file(roles={"worker": {}}, swarm=swarm))]
-    assert cli.main(["start", "Find the NaN", "--admin", "manual", "--check", "true", *config]) == 0
+    assert cli.main(["start", "Find the NaN", "--admin", "manual", "--check", "true", "--hours", "1.5", *config]) == 0
     out = capsys.readouterr().out
     assert "goal pinned as post 1" in out
+    assert "Caps: none. Time limit: 1.5 hours, wrap up from 80% of it." in out  # for its Admin to plan by
     assert "You are the Admin. Hire the crew first" in out
     assert "Your link to the swarm's website, which signs you in" in out and "    http://127.0.0.1:" in out
     try:
@@ -211,6 +212,8 @@ def test_the_commands_run_a_whole_swarm(config_file, tmp_path, capsys, monkeypat
         assert cli.main(["wait", "--timeout", "0", *config]) == 0  # the crew waits to be hired
         assert cli.main(["agents", *config]) == 0
         assert "Roles you may hire" in capsys.readouterr().out
+        assert cli.main(["brief", *config]) == 0
+        assert "\n- Time: 90 of 90 minutes left (100% of the time limit). Wrap up from 80%" in capsys.readouterr().out
         assert cli.main(["hire", "worker", "--model", "m", "-n", "2", *config]) == 0
         assert "Hired worker-1, worker-2." in capsys.readouterr().out
         assert cli.main(["leaderboard", *config]) == 0
