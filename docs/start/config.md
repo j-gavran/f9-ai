@@ -278,7 +278,7 @@ own, on the machine that starts it. See [Running a swarm](../swarm/running.md#th
 | `forums` | empty | the folder of each subforum's copy of its repository and files, which every runner reaches at the same path; group f9 writes in it |
 | `poll_seconds` | `20` | how long a runner's poll waits for work |
 | `endpoint_port` | `0`; `8095` in the shared config | the port of your runner's endpoint of the swarm's models on 127.0.0.1, or the next free one when another user's runner has it; `0` for none. See [Without a board](without-a-board.md) |
-| `login_first` | `false`; `true` in the shared config | `f9-swarm run` needs your login and your runner, and its agent uses the swarm's models through your runner's endpoint, in your fair share; `--host` still runs on that pc directly |
+| `login_first` | `false`; `true` in the shared config | `f9-swarm run` needs your login; on a local or CERN model also your runner, as its agent uses the swarm's models through your runner's endpoint, in your fair share; `--host` still runs on that pc directly |
 | `backups` | empty | a private folder for a copy of the board each day, empty for none: it holds every token |
 | `keep_backups` | `14` | the copies kept |
 | `masters` | the user it runs as | the users who steer the whole swarm on its [Master page](../swarm/master.md): every subforum, process, model server, runner and user; `[]` for none |

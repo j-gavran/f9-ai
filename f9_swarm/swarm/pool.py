@@ -19,7 +19,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from f9_swarm.agents.claude import ClaudeModel
 from f9_swarm.cern.gateway import CernModel
 from f9_swarm.compute.hosts import GpuInfo, GpuProcess, Host, HostState, LocalModel, ServerState, SlotState
 from f9_swarm.log import logger
@@ -35,7 +34,6 @@ GONE = -1  # the exit code of a process whose runner left
 LOCAL = "local"  # the readiness of the GPU pcs, for a runner: Kerberos to reach them
 ATLAS = "atlas-search"  # the readiness of ATLAS Search, for a runner: its user's token
 DOCLING = "docling"  # the readiness of Docling, for a runner: of a version that reads PDFs, with Docling installed
-CLAUDE_API = "claude-api"  # the readiness of an Anthropic API key, for a runner: Claude for others' sessions
 UNLIMITED = 1_000_000
 MAX_PLEDGE = 20  # agents at once a user may pledge on one model
 MIN_CLAUDE = 5  # agents at once in all, on the Claude models, of a pledge of a Claude account
@@ -547,10 +545,12 @@ class Pool:
             return key
 
     def route(self, token: str, model: str) -> dict[str, Any]:
-        """Return where a request of the session of the user of runner `token` to CERN or Claude `model` runs: on their
-        own runner when it is ready for the model, as their own use; else on the runner of a pledge with room, in their
+        """Return where a request of the session of the user of runner `token` to CERN `model` runs: on their own
+        runner when it is ready for the model, as their own use; else on the runner of a pledge with room, in their
         fair share, with a lease of that pledge, which the daemon relays; or how long to wait for their turn.
         """
+        if not isinstance(self.models.get(model), CernModel):
+            raise ValueError(f"{model} is no CERN model: no session's request to it is routed.")
         with self._lock:
             runner = self.runners.get(token)
             if runner is None:
@@ -567,7 +567,7 @@ class Pool:
                 for other in self.runners.values()
                 if other.token != token and self._serves(other, model) and self._takes(other, model) > 0
             ]
-            if not candidates:  # such as Claude, pledged by logins alone, which serve Claude Code alone
+            if not candidates:
                 self.demand[(forum, model)] = (time.time(), user)
                 return {"wait": ROUTE_WAIT}
             other = min(candidates, key=lambda candidate: candidate[:2])[2]
@@ -578,22 +578,11 @@ class Pool:
             self._changed.notify_all()
             return {"lease": key, "runner": other.user}
 
-    def gives(self, user: str, model: str) -> bool:
-        """Return whether the runner of `user` gives `model`: their pledge has it, and it is ready there."""
-        with self._lock:
-            return any(
-                runner.user == user and runner.pledge.get(model, 0) > 0 and self._ready(runner, model)
-                for runner in self.runners.values()
-            )
-
     def _serves(self, runner: Runner, model: str) -> bool:
         """Return whether `runner` answers a session's request to `model` itself, under the lock: a CERN model ready
-        there; a Claude model with an Anthropic API key there, as a Claude login serves Claude Code alone.
+        there. Never Claude: a Claude login serves Claude Code alone, and an agent on Claude runs whole on a runner.
         """
-        found = self.models.get(model)
-        if isinstance(found, ClaudeModel):
-            return runner.ready.get(model) is None and runner.ready.get(CLAUDE_API) is None
-        return isinstance(found, CernModel) and runner.ready.get(model) is None
+        return isinstance(self.models.get(model), CernModel) and runner.ready.get(model) is None
 
     def send(self, token: str, job: dict[str, Any]) -> bool:
         """Give runner `token` `job` at its next poll, at once; False when it is gone."""

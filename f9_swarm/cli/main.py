@@ -31,7 +31,8 @@ from f9_swarm.compute.hosts import Host, HostUnavailable, LocalModel, Server, ch
 from f9_swarm.config import Config, Model, check_effort, config_path, load_config
 from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm.client import HubError
-from f9_swarm.swarm.endpoint import EndpointClient, endpoint_of, use_endpoint
+from f9_swarm.swarm.copies import CopyError
+from f9_swarm.swarm.endpoint import EndpointClient, endpoint_of
 from f9_swarm.swarm.mcp import BoardServer
 from f9_swarm.swarm.resources import AssistantTools, ResourceTools, atlas_tools, user_client
 from f9_swarm.swarm.runner import claude_login
@@ -255,12 +256,11 @@ def execute(
     args: argparse.Namespace,
     endpoint: dict[str, Any] | None = None,
 ) -> str:
-    """Run the agent of `run` on the first of `models` that can serve, and return its report: through your runner's
-    `endpoint`, when it serves one, in your fair share and from the whole pool, else directly.
+    """Run the agent of `run` on the first of `models` that can serve, and return its report: a local or CERN model
+    through your runner's `endpoint`, when it serves one, in your fair share and from the whole pool, else directly;
+    Claude on your own login.
     """
     first = models[0]
-    if isinstance(first, ClaudeModel) and endpoint is not None and claude_login(config.claude.command) is not None:
-        use_endpoint(endpoint)  # no Claude login of yours: through your endpoint, on a pledge with an Anthropic API key
     if isinstance(first, ClaudeModel):
         run.host = "claude"
         run.model = first.name
@@ -322,7 +322,8 @@ def cmd_run(args: argparse.Namespace, config: Config, parser: argparse.ArgumentP
         endpoint = None if args.host else endpoint_of(config)  # a run on a pc you name goes there directly
         if config.daemon.login_first and user_client(config) is None:
             raise ValueError(chat_commands.LOG_IN)
-        if config.daemon.login_first and endpoint is None and not args.host:
+        claude = isinstance(models[0], ClaudeModel)  # on your login, or whole on a pledge: no endpoint
+        if config.daemon.login_first and endpoint is None and not args.host and not claude:
             raise ValueError(
                 "Your runner shares the swarm's models with your runs, and it does not run here: start it with "
                 "`f9-swarm runner start`."
@@ -331,6 +332,16 @@ def cmd_run(args: argparse.Namespace, config: Config, parser: argparse.ArgumentP
         parser.error(str(e))
 
     signal.signal(signal.SIGTERM, _interrupt)
+    if claude and claude_login(config.claude.command) is not None:
+        # No Claude login of yours here: the agent runs whole on a pledge of the model, as a board's agent does.
+        client = user_client(config)
+        if client is None:
+            parser.error(chat_commands.LOG_IN)
+        try:
+            return chat_commands.pool_run(config, client, run, models[0], args.effort, args.json)
+        except (HubError, CopyError) as e:
+            logger.error(f"Run failed: {e}")
+            return 1
     try:
         final = execute(run, models, candidates, store, config, settings, args, endpoint)
     except KeyboardInterrupt:
@@ -438,12 +449,6 @@ def main(argv: list[str] | None = None) -> int:
             parser.error(str(e))
     if args.command == "endpoint":
         return chat_commands.endpoint(args, config)
-    if args.command == "claude-key":
-        try:
-            return chat_commands.store_claude_key(args, config)
-        except ValueError as e:
-            sys.stderr.write(f"{e}\n")
-            return 1
     if args.command == "mcp":
         client = user_client(config)
         if client is None:

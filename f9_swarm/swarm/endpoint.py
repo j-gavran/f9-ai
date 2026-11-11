@@ -3,8 +3,10 @@
 
 A request names a model of the swarm. A local one starts on a free GPU of the pcs when it is not up, as for
 `f9-swarm run`, and the request goes to its server through the ssh tunnel: llama.cpp speaks both APIs. One of the
-CERN AI Gateway gets the request through the eduVPN tunnel, as OpenAI's, which Anthropic's become on the way. A
-Claude model is not served here: `f9-swarm chat` runs it on your own Claude login.
+CERN AI Gateway gets the request through the eduVPN tunnel, as OpenAI's, which Anthropic's become on the way: on
+your own key, or, when your runner has none, on the key of a pledge with room, whose runner answers it and the daemon
+relays it, in your fair share. A Claude model is not served here: a Claude login serves Claude Code alone, so
+`f9-swarm chat` runs Claude on your own login, and agents on Claude run whole on the runners of its pledges.
 
 Only you reach it: it answers a request with your key, from the file that `endpoint_file` names, in your private
 folder, as a bearer token or Anthropic's x-api-key.
@@ -26,7 +28,6 @@ from typing import Any, Protocol
 import httpx
 import openai
 
-from f9_swarm.agents.claude import ClaudeModel
 from f9_swarm.agents.model import Reply, stream_reply
 from f9_swarm.agents.runs import Run, RunStore
 from f9_swarm.cern.gateway import CernModel, GatewayError, api_key, proxy_url
@@ -43,8 +44,6 @@ READ_SECONDS = 1800.0  # a long answer of a slow model
 PATIENCE = 900.0  # seconds a request waits for its turn at a local model, in its user's fair share
 ANTHROPIC = ("/v1/messages", "/v1/messages/count_tokens")
 OPENAI = ("/v1/chat/completions", "/v1/completions")
-API_KEY = "ANTHROPIC_API_KEY"  # your own Anthropic API key, in your environment, which Claude Code would use first
-CLAUDE_KEY_FILE = "anthropic-api-key"  # the Anthropic API key you give the swarm, in your private folder
 
 
 def endpoint_file(config: Config) -> Path:
@@ -69,21 +68,9 @@ def endpoint_of(config: Config) -> dict[str, Any] | None:
     return dict(found)
 
 
-def claude_key(config: Config) -> str | None:
-    """Return the Anthropic API key you gave the swarm, with `f9-swarm claude-key`: your runner answers Claude with
-    it, for your sessions and, on your pledge, for those of others. Never from the environment, which your runner's
-    processes inherit, sandboxed tasks of others' subforums among them.
-    """
-    try:
-        key = (config.cern.private() / CLAUDE_KEY_FILE).read_text().strip()
-    except OSError:
-        return None
-    return key or None
-
-
 def endpoint_env(found: dict[str, Any]) -> dict[str, str]:
     """Return the environment of Claude Code on your runner's endpoint `found`, as `endpoint_of` gives it, in place of
-    Anthropic's API; your own ANTHROPIC_API_KEY, which would win, goes.
+    Anthropic's API.
     """
     return {
         "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{found['port']}", "ANTHROPIC_AUTH_TOKEN": str(found["key"]),
@@ -91,17 +78,11 @@ def endpoint_env(found: dict[str, Any]) -> dict[str, str]:
     }  # fmt: skip
 
 
-def use_endpoint(found: dict[str, Any]) -> None:
-    """Point the Claude Code that this process starts at your runner's endpoint `found`."""
-    os.environ.pop(API_KEY, None)
-    os.environ.update(endpoint_env(found))
-
-
 def chat_models(config: Config) -> list[Model]:
-    """Return the models the endpoint serves: the local chat models, those of the CERN AI Gateway and Claude's."""
+    """Return the models the endpoint serves: the local chat models, and those of the CERN AI Gateway."""
     found: list[Model] = []
     for model in config.models.values():
-        if (isinstance(model, LocalModel) and model.kind == "chat") or isinstance(model, CernModel | ClaudeModel):
+        if (isinstance(model, LocalModel) and model.kind == "chat") or isinstance(model, CernModel):
             found.append(model)
     return found
 
@@ -115,19 +96,9 @@ def default_model(config: Config) -> Model | None:
     return next(iter(served.values()), None)
 
 
-PASSED = ("anthropic-version", "anthropic-beta")  # the headers of a request that Anthropic's API reads
-ANTHROPIC_API = "https://api.anthropic.com"
-
-
 def model_named(config: Config, name: str) -> Model | None:
-    """Return the model of the swarm a request names: by its name, or a Claude model by its id, as Claude Code names
-    it; None for one the swarm has not.
-    """
+    """Return the model of the endpoint a request names, None for one it has not."""
     found = config.models.get(name)
-    if found is None:
-        found = next(
-            (model for model in config.models.values() if isinstance(model, ClaudeModel) and model.id == name), None
-        )
     return found if found is not None and found in chat_models(config) else None
 
 
@@ -138,31 +109,16 @@ def answer(
     path: str,
     request: dict[str, Any],
     root: str = "",
-    headers: dict[str, str] | None = None,
 ) -> Iterator[tuple[int, str, Iterator[bytes]]]:
     """Yield the answer of `model` to `request` at `path`, made here: its status, its kind and its body as it comes.
     A local model's from its server at `root`, which speaks both APIs; a CERN one's from the gateway on this user's
-    key, Anthropic's API translated to OpenAI's; a Claude one's from Anthropic's API on this user's API key, with
-    the request's `headers` of that API.
+    key, Anthropic's API translated to OpenAI's.
     """
     timeout = httpx.Timeout(READ_SECONDS, connect=30.0)
     if isinstance(model, LocalModel):
         body = {**(normalized(request) if path in ANTHROPIC else request), "model": model.name}
         with httpx.Client(timeout=timeout) as http, http.stream("POST", f"{root}{path}", json=body) as found:
             yield found.status_code, found.headers.get("Content-Type", "application/json"), found.iter_bytes()
-        return
-    if isinstance(model, ClaudeModel):
-        key = claude_key(config)
-        if key is None:
-            raise HostUnavailable("no Anthropic API key stored here, with f9-swarm claude-key")
-        if path not in ANTHROPIC:
-            raise ValueError(f"{model.name} answers Anthropic's API, {', '.join(ANTHROPIC)}, alone.")
-        sent = {"x-api-key": key, "anthropic-version": "2023-06-01", **(headers or {})}
-        with httpx.Client(timeout=timeout) as http:
-            with http.stream(
-                "POST", f"{ANTHROPIC_API}{path}", json={**request, "model": model.id}, headers=sent
-            ) as found:
-                yield found.status_code, found.headers.get("Content-Type", "application/json"), found.iter_bytes()
         return
     if not isinstance(model, CernModel):
         raise ValueError(f"{model.name} is no chat model.")
@@ -212,8 +168,8 @@ def window(model: Model) -> int | None:
 
 class EndpointClient:
     """Chat with a local or CERN model of the swarm through your runner's endpoint, `found` as `endpoint_of` gives
-    it, as `ModelClient` does with a server: its slots leased in your fair share, the pledges of others when yours
-    has no room or none.
+    it, as `ModelClient` does with a server: a local one's slots leased in your fair share, a CERN one on your key or
+    a pledge's.
     """
 
     def __init__(
@@ -297,7 +253,7 @@ class Leases(Protocol):
     def route(self, model: str) -> dict[str, Any]: ...
 
     def relay(
-        self, lease: str, model: str, path: str, request: dict[str, Any], headers: dict[str, str]
+        self, lease: str, model: str, path: str, request: dict[str, Any]
     ) -> AbstractContextManager[tuple[int, str, Iterator[bytes]]]: ...
 
 
@@ -335,8 +291,8 @@ class Endpoint(ThreadingHTTPServer):
             time.sleep(float(answer.get("wait") or 3.0))
 
     def route(self, model: str) -> str | None:
-        """Return the lease of a pledger's runner that answers a request to CERN or Claude `model` for you, waiting
-        for your turn in your fair share; None when your own account does, as without leases.
+        """Return the lease of a pledger's runner that answers a request to CERN `model` for you, waiting for your
+        turn in your fair share; None when your own key does, as without leases.
         """
         if self.leases is None:
             return None
@@ -356,11 +312,11 @@ class Endpoint(ThreadingHTTPServer):
             time.sleep(float(found.get("wait") or 3.0))
 
     def relay(
-        self, lease: str, model: str, path: str, request: dict[str, Any], headers: dict[str, str]
+        self, lease: str, model: str, path: str, request: dict[str, Any]
     ) -> AbstractContextManager[tuple[int, str, Iterator[bytes]]]:
         """Return the answer that a pledger's runner makes on lease `lease`, relayed by the daemon."""
         assert self.leases is not None  # noqa: S101  route gave a lease: there are leases
-        return self.leases.relay(lease, model, path, request, headers)
+        return self.leases.relay(lease, model, path, request)
 
     def give_back(self, key: str | None) -> None:
         """Give lease `key` back, when there is one."""
@@ -448,13 +404,7 @@ class EndpointHandler(BaseHTTPRequestHandler):
             return
         listed = []
         for model in chat_models(self.server.config):
-            where = (
-                "local"
-                if isinstance(model, LocalModel)
-                else "CERN AI Gateway"
-                if isinstance(model, CernModel)
-                else "Claude"
-            )
+            where = "local" if isinstance(model, LocalModel) else "CERN AI Gateway"
             listed.append({"id": model.name, "object": "model", "type": "model", "owned_by": "f9-swarm",
                            "display_name": f"{model.name} ({where})", "created": 0})  # fmt: skip
         self.reply(200, {"object": "list", "data": listed, "has_more": False})
@@ -482,12 +432,11 @@ class EndpointHandler(BaseHTTPRequestHandler):
             if model is None:
                 self.error(400, f"No model {named} here, and the swarm serves none.")
                 return
-        headers = {name: str(self.headers[name]) for name in PASSED if self.headers.get(name)}
         try:
             if isinstance(model, LocalModel):
                 self.local(model, path, request)
             else:
-                self.pooled(model, path, request, headers)
+                self.pooled(model, path, request)
         except (HostUnavailable, GatewayError) as e:  # such as no CERN key of yours
             self.error(503, f"{model.name} cannot answer now: {e}")
         except ValueError as e:
@@ -512,18 +461,17 @@ class EndpointHandler(BaseHTTPRequestHandler):
         finally:
             self.server.give_back(lease)
 
-    def pooled(self, model: Model, path: str, request: dict[str, Any], headers: dict[str, str]) -> None:
-        """Answer `request` to a CERN or Claude model from the whole pool: on your own account when your runner is
-        ready for it, else on that of a pledger whose pledge has room, in your fair share, its answer relayed by the
-        daemon.
+    def pooled(self, model: Model, path: str, request: dict[str, Any]) -> None:
+        """Answer `request` to a CERN model from the whole pool: on your own key when your runner has one, else on that
+        of a pledger whose pledge has room, in your fair share, its answer relayed by the daemon.
         """
         own = isinstance(model, CernModel) and path == "/v1/messages/count_tokens"  # an estimate, made here
         route = None if own else self.server.route(model.name)
         if route is None:  # your own
-            with answer(self.server.config, model, path, request, headers=headers) as (status, kind, chunks):
+            with answer(self.server.config, model, path, request) as (status, kind, chunks):
                 self.write(status, kind, chunks)
             return
-        with self.server.relay(route, model.name, path, request, headers) as (status, kind, chunks):
+        with self.server.relay(route, model.name, path, request) as (status, kind, chunks):
             self.write(status, kind, chunks)
 
     def write(self, status: int, kind: str, chunks: Iterable[bytes]) -> None:

@@ -43,7 +43,9 @@ f9-swarm run --model claude-haiku-5.5 -m full -C /path/to/repo --json "task"   #
 
 `f9-swarm mcp` gives a Claude Code session the swarm's tools: the group's knowledge base and arXiv, ATLAS Search
 when the user added it, and agents on the swarm's models that you start in the background, side by side, and
-wait for: they come from the whole pledge of the swarm, in the user's fair share, as a board's agents do. If you have no `mcp__f9-swarm__` tools, ask the user to add them with
+wait for: they come from the whole pledge of the swarm, in the user's fair share, as a board's agents do. An agent
+with files works on its own copy of the folder; what it changed comes back as a patch, which you review and apply
+with `git apply` when it is right. If you have no `mcp__f9-swarm__` tools, ask the user to add them with
 `claude mcp add f9-swarm -- f9-swarm mcp`; meanwhile use `f9-swarm run` as above. Search the knowledge base
 before the web for what a paper or manual of the group's field says.
 

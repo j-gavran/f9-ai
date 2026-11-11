@@ -56,14 +56,14 @@ The swarm without a board, see [Without a board](without-a-board.md).
 
 | Command | What it does |
 |---|---|
-| `f9-swarm chat [--model M] [--small-model S] [-C DIR] [-- CLAUDE OPTIONS]` | Claude Code's terminal on model M of the swarm, local, CERN or Claude, picked from a list without `--model`, with the swarm's tools; its quick tasks on S |
+| `f9-swarm chat [--model M] [--small-model S] [-C DIR] [-- CLAUDE OPTIONS]` | Claude Code's terminal on model M of the swarm, local, CERN, or Claude on your own login, picked from a list without `--model`, with the swarm's tools; its quick tasks on S |
 | `f9-swarm mcp [-C DIR]` | the swarm's tools for your own Claude Code, as an MCP server over stdio: the knowledge base, arXiv, ATLAS Search, and agents on the swarm's models; add it with `claude mcp add f9-swarm -- f9-swarm mcp` |
-| `f9-swarm endpoint [--show-key]` | your runner's endpoint of the swarm's models, OpenAI's and Anthropic's APIs on 127.0.0.1, and how Claude Code and your editor use it |
-| `f9-swarm claude-key [--remove]` | give the swarm an Anthropic API key, kept in your private folder: Claude for the sessions without a board, yours and, on your pledge of Claude, others' |
+| `f9-swarm endpoint [--show-key]` | your runner's endpoint of the swarm's local and CERN models, OpenAI's and Anthropic's APIs on 127.0.0.1, and how Claude Code and your editor use it |
 
-`f9-swarm run` needs your login and your runner in the shared config, and its agent uses the swarm's models through
-your runner's endpoint, in your fair share. It gives its agent the knowledge base and arXiv too, and ATLAS Search
-when you added it.
+`f9-swarm run` needs your login in the shared config. On a local or CERN model its agent goes through your runner's
+endpoint, in your fair share; on Claude it runs on your Claude login, or without one on a pledge of the model, on a
+copy of its folder whose changes it applies at its end. It gives its agent the knowledge base and arXiv too, and
+ATLAS Search when you added it.
 
 ## `f9-swarm runs`
 

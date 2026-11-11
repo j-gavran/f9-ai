@@ -6,7 +6,9 @@ of your login, and an agent you start here runs as `f9-swarm run` does, on a mod
 Gateway or of Claude.
 """
 
+import getpass
 import json
+import shutil
 import time
 from pathlib import Path
 from typing import Any
@@ -19,6 +21,7 @@ from f9_swarm.compute.hosts import LocalModel
 from f9_swarm.config import Config
 from f9_swarm.log import logger
 from f9_swarm.swarm.client import HubClient, HubError
+from f9_swarm.swarm.copies import CopyError, make_copy, patched_files, repo_root
 from f9_swarm.swarm.link import DaemonLink, token_path
 from f9_swarm.swarm.tools import SKILL_SPECS, SPECS, SourceTools
 
@@ -135,8 +138,10 @@ ASSISTANT_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     ),
     "start_agent": (
         "Start an agent of the F9 swarm on a task, in the background, and return its id at once: a subagent that "
-        "runs on a model of the swarm, local by default, with the tools of its mode in a working directory, and "
-        "the knowledge base, arXiv and ATLAS Search. Start several to work side by side, then wait for them with "
+        "runs on a model of the swarm, local by default, on the runner of a user who pledges it, with the tools of "
+        "its mode and the knowledge base, arXiv and ATLAS Search. With files, it works on its own copy of the "
+        "working directory as it is now, your uncommitted changes with it, and what it changes comes back as a "
+        "patch that you review and apply. Start several to work side by side, then wait for them with "
         "agent_status. The agent sees only the task text and the files it reads: name the files, say what done "
         "means and how to check it, and what must not change. One goal per task. A local model is slower and "
         "weaker than you, and a task that fails costs only time: check every result.",
@@ -146,9 +151,9 @@ ASSISTANT_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
             "mode": {
                 "type": "string",
                 "enum": list(MODE_TOOLS),
-                "description": "none, read (the default: read-only), write (edits in workdir) or full (also bash)",
+                "description": "none (no files), read (the default: read-only), write (edits its copy) or full (also bash)",
             },
-            "workdir": {"type": "string", "description": "The working directory of its tools, by its full path"},
+            "workdir": {"type": "string", "description": "The folder it works on a copy of, by its full path"},
             "effort": {
                 "type": "string",
                 "description": "Its reasoning effort, such as low or high; empty for the model's",
@@ -157,9 +162,9 @@ ASSISTANT_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         ["task"],
     ),
     "agent_status": (
-        "Show the agents you started: each one running, or its report once it is over, with its status, the files "
-        "it changed and its cost. With wait, it waits up to that many seconds, at most 600, until those of ids are "
-        "all over.",
+        "Show the agents you started: each one running, or its report once it is over, with its status, its cost "
+        "and the patch of what it changed, a file of yours to review and apply with git apply. With wait, it waits "
+        "up to that many seconds, at most 600, until those of ids are all over.",
         {
             "ids": {"type": "array", "items": {"type": "string"}, "description": "The agents; empty for all"},
             "wait": {"type": "number", "description": "Seconds to wait for them to end, 0 by default"},
@@ -225,18 +230,16 @@ class AssistantTools(ResourceTools):
             raise ToolError("Log in first, with f9-swarm login: your agents come from the swarm's pledge.")
         if mode not in MODE_TOOLS:
             raise ToolError(f"The mode is one of {', '.join(MODE_TOOLS)}, not {mode}.")
-        folder = ""
+        folder = None
         if mode != "none":
-            where = Path(workdir or self.workdir).expanduser().resolve()
-            if not where.is_dir():
-                raise ToolError(f"The working directory {where} does not exist.")
-            folder = str(where)
-        data = {"task": task, "model": model, "mode": mode, "workdir": folder, "effort": effort}
+            folder = Path(workdir or self.workdir).expanduser().resolve()
+            if not folder.is_dir():
+                raise ToolError(f"The working directory {folder} does not exist.")
         try:
-            agent = self.client.post("/api/subagents", data)
-        except HubError as e:
+            agent = start_subagent(self.swarm, self.client, task, model, mode, folder, effort)
+        except (HubError, CopyError) as e:
             raise ToolError(str(e)) from e
-        place = f"in {folder}" if folder else "with no files, on any runner of the pledge"
+        place = f"on a copy of {folder}" if folder else "with no files"
         return f"Started agent {agent['id']} on {agent['model']}, mode {mode}, {place}: {agent['status']}. agent_status shows it."
 
     def _agent_status(self, ids: list[str] | None = None, wait: float = 0) -> str:
@@ -250,7 +253,7 @@ class AssistantTools(ResourceTools):
                 break
             time.sleep(POLL)
         missing = [agent for agent in wanted if agent not in {found["id"] for found in agents}]
-        lines = [describe(agent) for agent in agents]
+        lines = [describe(agent, fetch_patch(self.swarm, agent)) for agent in agents]
         lines += [f"Agent {agent}: no agent of yours, or over for long." for agent in missing]
         return "\n\n".join(lines) or "You started no agent."
 
@@ -264,9 +267,53 @@ class AssistantTools(ResourceTools):
         return f"Agent {id} is {agent['status']}: its transcript stays where it ran."
 
 
-def describe(agent: dict[str, Any]) -> str:
-    """Return a subagent as agent_status shows it: waiting, running, or its report."""
-    where = f"in {agent['workdir']}" if agent.get("workdir") else "with no files"
+def start_subagent(
+    config: Config, client: HubClient, task: str, model: str, mode: str, folder: Path | None, effort: str
+) -> dict[str, Any]:
+    """Start a subagent of yours on the swarm's pledge, on a copy of `folder` in the shared folder when it has files;
+    return it as the daemon has it.
+    """
+    copy, subdir = None, ""
+    if mode != "none":
+        assert folder is not None  # noqa: S101  an agent with files has its folder
+        if not config.daemon.forums:
+            raise CopyError(
+                "The swarm has no shared folder (daemon.forums): an agent with files works in a copy there."
+            )
+        copy, subdir = make_copy(Path(config.daemon.forums), getpass.getuser(), folder)
+    data = {
+        "task": task, "model": model, "mode": mode, "workdir": str(folder) if folder else "",
+        "copy": str(copy) if copy else "", "subdir": subdir, "effort": effort,
+    }  # fmt: skip
+    try:
+        return dict(client.post("/api/subagents", data))
+    except HubError:
+        if copy is not None:
+            shutil.rmtree(copy, ignore_errors=True)
+        raise
+
+
+def fetch_patch(config: Config, agent: dict[str, Any]) -> Path | None:
+    """Return the patch of what `agent` changed, kept among your files once it is over; None when it changed nothing,
+    or is not over.
+    """
+    found = str((agent.get("result") or {}).get("patch") or "")
+    if not found:
+        return None
+    mine = config.state_dir / "subagents" / f"{agent['id']}.patch"
+    if not mine.is_file():
+        mine.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        try:
+            shutil.copyfile(found, mine)
+        except OSError as e:
+            logger.warning(f"The patch of agent {agent['id']} is out of reach: {e}")
+            return None
+    return mine
+
+
+def describe(agent: dict[str, Any], patch: Path | None = None) -> str:
+    """Return a subagent as agent_status shows it: waiting, running, or its report, with its `patch`."""
+    where = f"on a copy of {agent['workdir']}" if agent.get("workdir") else "with no files"
     runner = f", on the runner of {agent['runner']}" if agent.get("runner") else ""
     head = f"Agent {agent['id']} on {agent['model']}, mode {agent['mode']}, {where}{runner}"
     if agent["status"] == "waiting":
@@ -275,10 +322,22 @@ def describe(agent: dict[str, Any]) -> str:
         minutes = (time.time() - float(agent["started"])) / 60
         return f"{head}: running for {minutes:.0f} minutes. Task: {agent['task']}"
     found = agent.get("result") or {}
-    files = ", ".join(found.get("files_changed") or []) or "none"
     cost = f", ${float(found['cost_usd']):.3f}" if found.get("cost_usd") else ""
     run = f", run {found['id']}" if found.get("id") else ""
-    return f"{head}: {agent['status']}{run}{cost}. Files changed: {files}.\n{found.get('final') or ''}".rstrip()
+    changes = "It changed nothing."
+    if patch is not None:
+        top = repo_root(Path(agent["workdir"])) or agent["workdir"]
+        changes = (
+            f"Its changes, to {', '.join(patched_files(patch))}: the patch {patch}. Review it, and apply it in {top} "
+            f"with `git apply {patch}` when you want them."
+        )
+    elif found.get("patch"):
+        changes = f"Its patch, {found['patch']}, is out of reach here."
+    text = f"{head}: {agent['status']}{run}{cost}."
+    if agent.get("workdir"):
+        text += f" {changes}"
+    final = str(found.get("final") or "")
+    return f"{text}\n{final}" if final else text
 
 
 def models_text(config: Config) -> str:

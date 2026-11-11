@@ -994,8 +994,10 @@ class DaemonHandler(BaseHTTPRequestHandler):
             return swarm.lease(token, str(data.get("model", "")))
         if parts == ["route"]:
             model = str(data.get("model", ""))
-            if not isinstance(swarm.config.models.get(model), ClaudeModel | CernModel):
-                raise BoardError(f"{model} is no CERN or Claude model: a local one's slots are leased.")
+            if not isinstance(swarm.config.models.get(model), CernModel):
+                raise BoardError(
+                    f"{model} is no CERN model: a local one's slots are leased, and Claude runs whole on a runner."
+                )
             return pool.route(token, model)
         if parts == ["relayed"]:
             return swarm.relays.put(token, data)

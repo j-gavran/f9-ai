@@ -1,7 +1,10 @@
-"""The requests that the daemon relays from a user's session without a board to the runner of a pledge with room, and
-their answers back: so that everyone, in every mode, uses the CERN and Claude models of the whole pool, in their fair
-share. The pledger's runner makes the answer on its own account and sends it in batches; the daemon passes them on as
-they come, and records what the answer used on that pledge, against its cap of dollars a day.
+"""The requests to CERN models that the daemon relays from a user's session without a board to the runner of a pledge
+with room, and their answers back: so that everyone, in every mode, uses the CERN models of the whole pool, in their
+fair share, without a key of their own. The pledger's runner makes the answer on its own key and sends it in batches;
+the daemon passes them on as they come, and records what the answer used on that pledge.
+
+Claude is never relayed: a Claude login serves Claude Code alone. An agent on Claude runs whole on a pledger's runner,
+as a board's agent does.
 """
 
 import base64
@@ -12,7 +15,6 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from f9_swarm.agents.claude import ClaudeModel, price
 from f9_swarm.config import Config
 from f9_swarm.swarm.board import Board, BoardError
 from f9_swarm.swarm.pool import YOURS, Pool
@@ -64,7 +66,7 @@ class Relays:
             self.items[relay.id] = relay
         job = {
             "kind": "relay", "key": relay.id, "model": relay.model, "path": str(data.get("path") or ""),
-            "body": dict(data.get("body") or {}), "headers": dict(data.get("headers") or {}),
+            "body": dict(data.get("body") or {}),
         }  # fmt: skip
         if not self.pool.send(pledger.token, job):
             self.close(relay, {})
@@ -81,18 +83,17 @@ class Relays:
         return {"taken": True}
 
     def close(self, relay: Relay, usage: dict[str, int]) -> None:
-        """End `relay`: its lease of the pledge ends, and what it used goes on that pledge, as its user's own use."""
+        """End `relay`: its lease of the pledge ends, and what it used goes on that pledge, as its user's own use: free,
+        as the gateway is, in tokens.
+        """
         with self._lock:
             self.items.pop(relay.id, None)
         self.pool.end_lease(relay.user, relay.lease)
         if not usage:
             return
-        model = self.config.models.get(relay.model)
-        tier = "claude" if isinstance(model, ClaudeModel) else "cern"
-        usd = price(model, usage) if isinstance(model, ClaudeModel) else 0.0
         self.board.scope(f"{YOURS}{relay.user}").record_usage(
-            relay.user, relay.model, tier,
+            relay.user, relay.model, "cern",
             input_tokens=usage.get("input_tokens", 0) + usage.get("cache_creation_input_tokens", 0),
             cached_tokens=usage.get("cache_read_input_tokens", 0), output_tokens=usage.get("output_tokens", 0),
-            usd=usd, seconds=time.time() - relay.started, role="session", runner=relay.pledger,
+            seconds=time.time() - relay.started, role="session", runner=relay.pledger,
         )  # fmt: skip

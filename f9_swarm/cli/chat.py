@@ -1,31 +1,28 @@
-"""`f9-swarm chat`, Claude Code's terminal on a model of the swarm, and `f9-swarm endpoint`, the endpoint of your
-runner for your editor: the swarm's resources used the classical way, without a board.
+"""`f9-swarm chat`, Claude Code's terminal on a model of the swarm, `f9-swarm endpoint`, the endpoint of your runner
+for your editor, and a run on a pledge of Claude: the swarm's resources used the classical way, without a board.
 """
 
 import argparse
-import getpass
+import contextlib
 import json
 import os
 import shutil
+import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any, NoReturn
 
 from f9_swarm.agents.claude import ClaudeModel
+from f9_swarm.agents.runs import Run
 from f9_swarm.cern.gateway import CernModel
-from f9_swarm.cern.vpn import write_private
 from f9_swarm.compute.hosts import LocalModel
 from f9_swarm.config import Config, Model
-from f9_swarm.swarm.endpoint import (
-    CLAUDE_KEY_FILE,
-    chat_models,
-    default_model,
-    endpoint_env,
-    endpoint_file,
-    endpoint_of,
-    window,
-)
-from f9_swarm.swarm.resources import user_client
+from f9_swarm.log import logger
+from f9_swarm.swarm.client import HubClient, HubError
+from f9_swarm.swarm.copies import patched_files, repo_root
+from f9_swarm.swarm.endpoint import chat_models, default_model, endpoint_env, endpoint_file, endpoint_of, window
+from f9_swarm.swarm.resources import fetch_patch, start_subagent, user_client
 from f9_swarm.swarm.runner import claude_login
 
 LOG_IN = (
@@ -38,6 +35,12 @@ NOTE = (
     "it, and agents on the swarm's other models: start several with start_agent to work side by side, wait for them "
     "with agent_status, and check what they report. Your own subagents run on the swarm's models too."
 )
+NO_CLAUDE = (
+    "Claude in the chat runs on your own Claude Code login, and this machine has none: run `claude`, then /login, or "
+    "pick a local or CERN model. A Claude login serves Claude Code alone, so no pledge serves your chat; the chat's "
+    "agents on Claude do come from the pledges, as a board's do: start them with start_agent."
+)
+POLL_SECONDS = 5.0  # how often a run on a pledge looks at its agent
 
 
 def add_commands(subcommands: Any, common: argparse.ArgumentParser) -> None:
@@ -59,18 +62,12 @@ def add_commands(subcommands: Any, common: argparse.ArgumentParser) -> None:
         help="show your runner's endpoint of the swarm's models, and how your editor uses it",
     )
     endpoint.add_argument("--show-key", action="store_true", help="print its key too, for your editor's settings")
-    key = subcommands.add_parser(
-        "claude-key",
-        parents=[common],
-        help="give the swarm an Anthropic API key, read from stdin or typed unseen: Claude for the sessions without "
-        "a board, yours and, on your pledge, others'",
-    )
-    key.add_argument("--remove", action="store_true", help="take it back")
 
 
 def offered(config: Config) -> list[Model]:
-    """Return the models a chat may run on: those of the endpoint, local, of CERN and Claude's."""
-    return chat_models(config)
+    """Return the models a chat may run on: those of the endpoint, local and of CERN, then Claude's."""
+    claude = [model for model in config.models.values() if isinstance(model, ClaudeModel)]
+    return [*chat_models(config), *claude]
 
 
 def model_line(model: Model) -> str:
@@ -80,10 +77,7 @@ def model_line(model: Model) -> str:
     if isinstance(model, CernModel):
         return f"{model.name}: CERN AI Gateway, free; what you write goes to CERN"
     assert isinstance(model, ClaudeModel)  # noqa: S101  the models of a chat are of these three kinds
-    return (
-        f"{model.name}: Claude, on your Claude login, or a pledge's API key: ${model.input_usd:g}/${model.output_usd:g} "
-        "per Mtok"
-    )
+    return f"{model.name}: Claude, on your own Claude login: costs ${model.input_usd:g}/${model.output_usd:g} per Mtok"
 
 
 def pick(config: Config) -> str:
@@ -98,11 +92,6 @@ def pick(config: Config) -> str:
     if not answer.isdigit() or not 1 <= int(answer) <= len(models):
         raise ValueError(f"Pick a number from 1 to {len(models)}, not {answer!r}.")
     return models[int(answer) - 1].name
-
-
-def called(model: Model) -> str:
-    """Return the name Claude Code gives `model`: a Claude model's id, which it knows, else the swarm's name."""
-    return model.id if isinstance(model, ClaudeModel) else model.name
 
 
 def mcp_config(config: Config, config_file: Path, workdir: Path) -> Path:
@@ -132,9 +121,11 @@ def chat_command(
     note = NOTE.format(model=model.name)
     argv = [command, "--mcp-config", str(mcp_config(config, config_file, workdir)), "--append-system-prompt", note]
     env = dict(os.environ)
-    if isinstance(model, ClaudeModel) and claude_login(config.claude.command) is None:
+    if isinstance(model, ClaudeModel):
+        if claude_login(config.claude.command) is not None:
+            raise ValueError(NO_CLAUDE)
         argv += ["--model", model.id]  # on your own login
-    else:  # through your runner's endpoint: a local or CERN model, or Claude from a pledge with an API key
+    else:  # through your runner's endpoint: a local or CERN model
         endpoint = endpoint_of(config)
         if endpoint is None:
             raise ValueError(
@@ -142,16 +133,16 @@ def chat_command(
                 "`f9-swarm runner start`."
             )
         if small not in chat_models(config):
-            raise ValueError(f"{small.name} is no model of the endpoint: the quick tasks run on it too.")
+            raise ValueError(f"{small.name} is not a local or CERN model: the quick tasks run on the endpoint too.")
         for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_CUSTOM_HEADERS"):  # your own Claude's, which would win
             env.pop(name, None)
         env.update(endpoint_env(endpoint))
         env.update({
-            "ANTHROPIC_MODEL": called(model),
-            "ANTHROPIC_DEFAULT_OPUS_MODEL": called(model),
-            "ANTHROPIC_DEFAULT_SONNET_MODEL": called(model),
-            "ANTHROPIC_DEFAULT_HAIKU_MODEL": called(small),
-            "CLAUDE_CODE_SUBAGENT_MODEL": called(model),
+            "ANTHROPIC_MODEL": model.name,
+            "ANTHROPIC_DEFAULT_OPUS_MODEL": model.name,
+            "ANTHROPIC_DEFAULT_SONNET_MODEL": model.name,
+            "ANTHROPIC_DEFAULT_HAIKU_MODEL": small.name,
+            "CLAUDE_CODE_SUBAGENT_MODEL": model.name,
             "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY": "1",  # its /model lists the swarm's, from the endpoint
             "ENABLE_TOOL_SEARCH": "false",  # every tool at once: only Anthropic's API loads a tool later
             "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS": "1",  # nor the fields of its betas, which the models lack
@@ -207,25 +198,52 @@ def endpoint(args: argparse.Namespace, config: Config) -> int:
     return 0
 
 
-def store_claude_key(args: argparse.Namespace, config: Config) -> int:
-    """Keep the Anthropic API key read from stdin in your private folder, or remove it; your runner sees the change
-    when it next says what is ready.
+def pool_run(config: Config, client: HubClient, run: Run, model: Model, effort: str | None, as_json: bool) -> int:
+    """Run the agent of `run` on a pledge of Claude `model`, as a board's agent runs, for you have no Claude login
+    here: whole, on the runner of a user who pledges the model, in your fair share, on a copy of its folder. Print
+    its report, apply its changes to the folder, and return the exit code of `f9-swarm run`.
     """
-    path = config.cern.private() / CLAUDE_KEY_FILE
-    if args.remove:
-        path.unlink(missing_ok=True)
-        sys.stdout.write("Removed: your runner answers Claude for no session without a board now.\n")
-        return 0
-    if sys.stdin.isatty():
-        key = getpass.getpass("Anthropic API key, from console.anthropic.com (not shown): ")
+    workdir = Path(run.workdir)
+    task = str(run.messages[-1]["content"])
+    folder = workdir if run.mode != "none" else None
+    agent = start_subagent(config, client, task, model.name, run.mode, folder, effort or "")
+    logger.info(f"No Claude login of yours here: agent {agent['id']} runs on a pledge of {model.name}")
+    status, found = "", agent
+    try:
+        while True:
+            listed = [item for item in client.get("/api/subagents") if item["id"] == agent["id"]]
+            if not listed:
+                raise HubError(f"The daemon has no agent {agent['id']} any more: it restarted.")
+            found = listed[0]
+            if found["status"] != status:
+                status = str(found["status"])
+                runner = f" on the runner of {found['runner']}" if found.get("runner") else ""
+                logger.info(f"agent {agent['id']}: {status}{runner}")
+            if status not in ("waiting", "running"):
+                break
+            time.sleep(POLL_SECONDS)
+    except KeyboardInterrupt:
+        with contextlib.suppress(HubError):
+            client.post(f"/api/subagents/{agent['id']}/stop", {})
+        logger.warning(f"Interrupted: agent {agent['id']} is stopped")
+        return 130
+    result = dict(found.get("result") or {})
+    patch = fetch_patch(config, found)
+    if patch is not None:
+        top = repo_root(workdir) or workdir
+        applied = subprocess.run(
+            ["git", "apply", "--whitespace=nowarn", str(patch)], cwd=top, capture_output=True, text=True, check=False
+        )
+        if applied.returncode == 0:
+            logger.info(f"Its changes are applied in {top}: {', '.join(patched_files(patch))}")
+        else:
+            logger.warning(f"Its changes did not apply in {top} ({applied.stderr.strip()[:300]}): they are in {patch}")
+    final = str(result.get("final") or "")
+    if as_json:
+        shown = {**result, "final": final, "patch": str(patch) if patch is not None else ""}
+        sys.stdout.write(f"{json.dumps(shown, indent=1, ensure_ascii=False)}\n")
     else:
-        key = sys.stdin.readline()
-    key = key.strip()
-    if not key or any(char.isspace() for char in key) or not key.isprintable():
-        raise ValueError("That is not an API key: one word, without spaces.")
-    write_private(config.cern, CLAUDE_KEY_FILE, f"{key}\n")
-    sys.stdout.write(
-        f"Stored in {path}, which only you can read. With your pledge of Claude, your runner answers the sessions "
-        "without a board of others on it too, within your dollars a day.\n"
-    )
-    return 0
+        sys.stdout.write(f"{final}\n")
+    if status == "done":
+        return 0
+    return 1 if result.get("status") in (None, "", "error") else 2

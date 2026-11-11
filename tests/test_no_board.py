@@ -2,11 +2,12 @@
 `f9-swarm chat`."""
 
 import base64
-import io
 import json
 import os
 import stat
+import subprocess
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -17,24 +18,24 @@ from typing import Any
 import httpx
 import pytest
 from conftest import BASE
-from test_daemon import ME, runner, sign_in, swarm, wait_for  # noqa: F401  the fixtures
+from test_daemon import ME, repository, runner, sign_in, swarm, wait_for  # noqa: F401  the fixtures
 
+from f9_swarm.cern.gateway import CernModel
 from f9_swarm.cli import chat as chat_module
 from f9_swarm.cli import main as cli
 from f9_swarm.config import load_config
+from f9_swarm.swarm import copies, translate
 from f9_swarm.swarm import endpoint as endpoint_module
-from f9_swarm.swarm import runner as runner_module
 from f9_swarm.swarm import subagent as subagent_module
-from f9_swarm.swarm import translate
 from f9_swarm.swarm.board import Board, BoardError
 from f9_swarm.swarm.endpoint import Endpoint, endpoint_of, open_endpoint
 from f9_swarm.swarm.hub import NotFound
 from f9_swarm.swarm.mcp import BoardServer
-from f9_swarm.swarm.pool import CLAUDE_API, ROUTE_WAIT, Pool
+from f9_swarm.swarm.pool import ROUTE_WAIT, Pool
 from f9_swarm.swarm.powers import Forbidden
 from f9_swarm.swarm.relays import Relays
 from f9_swarm.swarm.resources import AssistantTools, ResourceTools, user_client
-from f9_swarm.swarm.subagents import Subagents
+from f9_swarm.swarm.subagents import KEEP_SECONDS, Subagents
 
 GLM = {"backend": "cern", "family": "glm", "id": "glm-x", "context": 8192, "max_tokens": 4096}
 
@@ -121,11 +122,13 @@ def upstream():
 
 @pytest.fixture
 def config(config_file, tmp_path, upstream, monkeypatch):
-    """Return a config with the base models, a CERN one on the fake gateway, and an endpoint port."""
+    """Return a config with the base models, a CERN one on the fake gateway, an endpoint port and a shared folder."""
     monkeypatch.setenv("CERN_API_KEY", "cern-key")
     models = {**BASE["models"], "glm": GLM}
     cern = {"url": f"{upstream.root}/v1", "private_dir": str(tmp_path / "private"), "proxy": ""}
-    path = config_file(models=models, cern=cern, daemon={"endpoint_port": 18095}, agent={"models": ["m"]})
+    (tmp_path / "forums").mkdir()
+    daemon = {"endpoint_port": 18095, "forums": str(tmp_path / "forums")}
+    path = config_file(models=models, cern=cern, daemon=daemon, agent={"models": ["m"]})
     return load_config(path)
 
 
@@ -197,10 +200,8 @@ def test_claude_codes_system_messages_among_the_turns_go_to_the_system_prompt():
     assert loaded["tools"] == [{"name": "mcp__f9-swarm__models", "input_schema": {}}]  # every tool at once
 
 
-def test_the_endpoint_serves_the_swarms_models_to_your_key_alone(config, upstream, monkeypatch):
+def test_the_endpoint_serves_local_and_cern_models_to_your_key_alone(config, upstream, monkeypatch):
     monkeypatch.setattr(endpoint_module.Places, "server", lambda places, model: upstream)  # a server that is up
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    monkeypatch.setattr(endpoint_module, "ANTHROPIC_API", upstream.root)  # Anthropic's API, here
     endpoint = Endpoint(config, "secret", 0)
     threading.Thread(target=endpoint.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{endpoint.server_address[1]}"
@@ -209,7 +210,7 @@ def test_the_endpoint_serves_the_swarms_models_to_your_key_alone(config, upstrea
         assert refused.status_code == 401 and refused.json()["error"]["type"] == "authentication_error"
         key = {"x-api-key": "secret"}
         listed = httpx.get(f"{url}/v1/models", headers={"Authorization": "Bearer secret"}).json()
-        assert [model["id"] for model in listed["data"]] == ["m", "small", "claude", "glm"]  # local, Claude, CERN
+        assert [model["id"] for model in listed["data"]] == ["m", "small", "glm"]  # local and CERN, never Claude
         among = [{"role": "user", "content": "Hi"}, {"role": "system", "content": "On main."}]
         local = httpx.post(f"{url}/v1/messages", json={"model": "m", "stream": True, "messages": among}, headers=key)
         assert local.status_code == 200 and "event: message_start" in local.text  # llama.cpp's own answer
@@ -233,19 +234,8 @@ def test_the_endpoint_serves_the_swarms_models_to_your_key_alone(config, upstrea
         assert openai.json()["choices"][0]["message"]["content"] == "Hi"  # OpenAI's API, passed on as it is
         counted = httpx.post(f"{url}/v1/messages/count_tokens", json={"model": "glm", "messages": []}, headers=key)
         assert counted.json()["input_tokens"] >= 1
-        claude = {"model": "claude-test", "max_tokens": 5, "stream": True, "messages": []}  # by its id, as Claude Code
-        none = httpx.post(f"{url}/v1/messages", json=claude, headers=key)
-        assert none.status_code == 503 and "no Anthropic API key stored here" in none.json()["error"]["message"]
-        monkeypatch.setenv("ANTHROPIC_API_KEY", "your-own")  # never given to the swarm: the environment's
-        assert httpx.post(f"{url}/v1/messages", json=claude, headers=key).status_code == 503
-        config.cern.private().mkdir(parents=True, exist_ok=True)
-        (config.cern.private() / "anthropic-api-key").write_text("yours\n")  # f9-swarm claude-key stored it
-        answer = httpx.post(f"{url}/v1/messages", json=claude, headers={**key, "anthropic-beta": "b1"})
-        assert answer.status_code == 200 and "event: message_delta" in answer.text
-        path, sent = upstream.seen[-1]
-        assert path == "/v1/messages" and sent["model"] == "claude-test" and sent["key"] == "yours"  # your own key
-        wrong = httpx.post(f"{url}/v1/chat/completions", json={"model": "claude", "messages": []}, headers=key)
-        assert wrong.status_code == 400 and "answers Anthropic's API" in wrong.json()["error"]["message"]
+        httpx.post(f"{url}/v1/messages", json={"model": "claude", "messages": []}, headers=key)
+        assert upstream.seen[-1][1]["model"] == "m"  # Claude is not served here: the default answers
         monkeypatch.delenv("CERN_API_KEY")
         keyless = httpx.post(f"{url}/v1/messages", json=stream, headers=key)
         assert keyless.status_code == 503 and "No CERN API key" in keyless.json()["error"]["message"]
@@ -290,47 +280,58 @@ def test_an_agent_reads_the_shared_sources_when_you_are_logged_in(config, tmp_pa
 def test_your_claude_starts_agents_from_the_swarms_pledge_and_waits_for_their_reports(config, tmp_path):
     started: list[dict[str, Any]] = []
     agents: dict[str, dict[str, Any]] = {}
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    (proj / "a.py").write_text("x = 1\n")
 
     class Daemon:  # the daemon's API of your subagents, as you
         def post(self, path: str, data: dict[str, Any]) -> Any:
             if path == "/api/subagents":
                 started.append(data)
-                agent = {**data, "id": "a1", "status": "waiting", "runner": "", "started": 0, "result": {}}
-                agents["a1"] = agent
-                return agent
+                name = f"a{len(started)}"
+                agents[name] = {**data, "id": name, "status": "waiting", "runner": "", "started": 0, "result": {}}
+                return agents[name]
             assert path == "/api/subagents/a1/stop"
             agents["a1"]["status"] = "stopped"
             return agents["a1"]
 
         def get(self, path: str, **params: Any) -> Any:
             assert path == "/api/subagents"
-            found = agents.get("a1")
-            if found is not None and found["status"] == "waiting":
-                found.update(status="done", runner="bob", result={"id": "r1", "files_changed": [], "final": "arxiv-1"})
+            for found in agents.values():
+                if found["status"] != "waiting":
+                    continue
+                result = {"id": "r1", "final": "arxiv-1"}
+                if found["copy"]:  # the agent, on bob's runner, changes its copy
+                    (Path(found["copy"]) / "repo" / "a.py").write_text("x = 2\n")
+                    result = {"id": "r2", "final": "Fixed.", "patch": str(copies.write_changes(Path(found["copy"])))}
+                found.update(status="done", runner="bob", result=result)
             return list(agents.values())
 
-    tools = AssistantTools(config, tmp_path / "config.yaml", None, workdir=tmp_path)
+    tools = AssistantTools(config, tmp_path / "config.yaml", None, workdir=proj)
     assert tools.call("start_agent", json.dumps({"task": "x"})).startswith("Error: Log in first, with f9-swarm login")
-    tools = AssistantTools(config, tmp_path / "config.yaml", Daemon(), workdir=tmp_path)
+    tools = AssistantTools(config, tmp_path / "config.yaml", Daemon(), workdir=proj)
     names = [schema["function"]["name"] for schema in tools.schemas()]
     assert {"models", "start_agent", "agent_status", "stop_agent", "knowledge_search"} <= set(names)
     listed = tools.call("models", "{}")
     assert "- m (local, free, family f)" in listed and "- glm (CERN AI Gateway, free" in listed
     assert "- claude (Claude, $1 and $5 per million tokens" in listed and "default of an agent: m" in listed
     said = tools.call("start_agent", json.dumps({"task": "Find the charm paper.", "model": "glm", "mode": "none"}))
-    assert (
-        said
-        == "Started agent a1 on glm, mode none, with no files, on any runner of the pledge: waiting. agent_status shows it."
-    )
-    assert started[0] == {"task": "Find the charm paper.", "model": "glm", "mode": "none", "workdir": "", "effort": ""}
+    assert said == "Started agent a1 on glm, mode none, with no files: waiting. agent_status shows it."
+    assert started[0] == {
+        "task": "Find the charm paper.", "model": "glm", "mode": "none", "workdir": "", "copy": "", "subdir": "",
+        "effort": "",
+    }  # fmt: skip
     report = tools.call("agent_status", json.dumps({"ids": ["a1", "zz"], "wait": 5}))
-    assert (
-        "Agent a1 on glm, mode none, with no files, on the runner of bob: done, run r1. Files changed: none.\narxiv-1"
-        in report
-    )
+    assert "Agent a1 on glm, mode none, with no files, on the runner of bob: done, run r1.\narxiv-1" in report
     assert "Agent zz: no agent of yours, or over for long." in report
-    tools.call("start_agent", json.dumps({"task": "Fix a.py", "mode": "write"}))
-    assert started[1]["workdir"] == str(tmp_path)  # with files: its folder, which your runner reaches
+    said = tools.call("start_agent", json.dumps({"task": "Fix a.py", "model": "claude", "mode": "write"}))
+    assert said.startswith(f"Started agent a2 on claude, mode write, on a copy of {proj}: waiting.")
+    copy = Path(started[1]["copy"])
+    assert started[1]["workdir"] == str(proj) and copy.parent == tmp_path / "forums" / f"~{ME}"  # in the shared folder
+    report = tools.call("agent_status", json.dumps({"ids": ["a2"]}))
+    patch = config.state_dir / "subagents" / "a2.patch"  # yours, kept beside your runs
+    assert f"Its changes, to a.py: the patch {patch}. Review it, and apply it in {proj}" in report
+    assert patch.is_file() and (proj / "a.py").read_text() == "x = 1\n"  # your folder stays as it is, till you apply
     assert (
         tools.call("stop_agent", json.dumps({"id": "a1"})) == "Agent a1 is stopped: its transcript stays where it ran."
     )
@@ -338,12 +339,55 @@ def test_your_claude_starts_agents_from_the_swarms_pledge_and_waits_for_their_re
     assert served is not None and "start_agent" in [tool["name"] for tool in served["result"]["tools"]]
 
 
+def test_a_copy_holds_your_folder_as_it_is_and_brings_back_the_agents_changes(tmp_path, monkeypatch):
+    proj = repository(tmp_path / "proj")
+    (proj / "calc.py").write_text("x = 2\n")  # not committed
+    (proj / "new.py").write_text("y = 1\n")  # not added
+    (proj / ".gitignore").write_text("data/\n")
+    (proj / "data").mkdir()
+    (proj / "data" / "big.root").write_text("events")  # ignored: never copied
+    (proj / "src").mkdir()
+    (proj / "src" / "m.py").write_text("m = 1\n")
+    refs = subprocess.run(["git", "-C", str(proj), "for-each-ref"], capture_output=True, text=True).stdout
+    forums = tmp_path / "forums"
+    forums.mkdir()
+    copy, subdir = copies.make_copy(forums, ME, proj / "src")
+    repo = copy / "repo"
+    assert subdir == "src" and (repo / "calc.py").read_text() == "x = 2\n" and (repo / "new.py").is_file()
+    assert (repo / "src" / "m.py").is_file() and not (repo / "data").exists()
+    assert stat.S_IMODE(copy.stat().st_mode) & 0o070 == 0o070  # the group's: a pledger's runner works in it
+    assert subprocess.run(["git", "-C", str(proj), "for-each-ref"], capture_output=True, text=True).stdout == refs
+    assert subprocess.run(["git", "-C", str(proj), "status", "--short"], capture_output=True, text=True).stdout == (
+        " M calc.py\n?? .gitignore\n?? new.py\n?? src/\n"
+    )  # yours untouched: its index, branches and stashes as they were
+    (repo / "src" / "m.py").write_text("m = 2\n")
+    git = ["git", "-C", str(repo), "-c", "user.name=a", "-c", "user.email=a@a"]
+    subprocess.run([*git, "commit", "-qam", "The agent's commit"], check=True)
+    (repo / "added.py").write_text("z = 1\n")
+    patch = copies.write_changes(copy)
+    assert patch is not None and copies.patched_files(patch) == ["added.py", "src/m.py"]  # committed or not
+    subprocess.run(["git", "-C", str(proj), "apply", str(patch)], check=True)
+    assert (proj / "src" / "m.py").read_text() == "m = 2\n" and (proj / "added.py").is_file()
+    plain = tmp_path / "plain"  # in no repository
+    plain.mkdir()
+    (plain / "notes.txt").write_text("a\n")
+    other, inside = copies.make_copy(forums, ME, plain)
+    assert inside == "" and (other / "repo" / "notes.txt").is_file() and copies.write_changes(other) is None
+    monkeypatch.setattr(copies, "MAX_FILES", 0)
+    with pytest.raises(copies.CopyError, match="too many to copy for an agent"):
+        copies.make_copy(forums, ME, plain)
+    assert sorted(path.name for path in (forums / f"~{ME}").iterdir()) == sorted([copy.name, other.name])
+
+
 @pytest.fixture
 def pool(config_file, tmp_path):
     """Return a pool of the test models with two runners: yours, which pledges two agents on glm, and bob's, which
     pledges three on Claude.
     """
-    config = load_config(config_file(models={**BASE["models"], "glm": GLM}))
+    (tmp_path / "forums").mkdir()
+    config = load_config(
+        config_file(models={**BASE["models"], "glm": GLM}, daemon={"forums": str(tmp_path / "forums")})
+    )
     board = Board(tmp_path / "board.db", 100, 1500)
     board.set_pledge(ME, {"glm": 2}, 0.0)
     board.set_pledge("bob", {"claude": 3}, 0.0)
@@ -374,9 +418,9 @@ def test_your_own_session_leases_slots_of_the_gpu_pcs_in_your_fair_share(pool):
     assert found.processes[f"~{ME}/{second}"].code is None
 
 
-def test_a_session_gets_cern_and_claude_from_the_pledges_of_others_in_its_fair_share(pool):
+def test_a_session_gets_cern_from_the_pledges_of_others_in_its_fair_share(pool):
     found = pool.pool
-    carol = found.hello("carol", "pc3", {"glm": "no key", "claude": "no login", CLAUDE_API: "no key"}, None)
+    carol = found.hello("carol", "pc3", {"glm": "no key"}, None)
     assert found.route(pool.mine.token, "glm") == {"runner": "self"}  # on your own key
     first = found.route(carol.token, "glm")
     assert first["runner"] == ME and found.processes[f"~carol/{first['lease']}"].lease  # on your pledge of two
@@ -384,39 +428,48 @@ def test_a_session_gets_cern_and_claude_from_the_pledges_of_others_in_its_fair_s
     assert found.route(carol.token, "glm") == {"wait": ROUTE_WAIT}  # both in use: carol waits
     found.end_lease("carol", first["lease"])
     assert found.route(carol.token, "glm")["runner"] == ME
-    pool.bobs.ready[CLAUDE_API] = "no key"
-    assert found.route(carol.token, "claude") == {"wait": ROUTE_WAIT}  # bob's login serves his Claude Code alone
-    pool.bobs.ready[CLAUDE_API] = None
-    assert found.route(carol.token, "claude")["runner"] == "bob"  # bob's API key serves others' sessions too
+    with pytest.raises(ValueError, match="claude is no CERN model"):
+        found.route(carol.token, "claude")  # a Claude login serves Claude Code alone: an agent runs whole instead
 
 
 def test_the_daemon_relays_an_answer_and_puts_what_it_used_on_the_pledge(pool):
     found = pool.pool
-    carol = found.hello("carol", "pc3", {"claude": "no login", CLAUDE_API: "no key"}, None)
+    carol = found.hello("carol", "pc3", {"glm": "no key"}, None)
     relays = Relays(found, pool.board, pool.config)
     with pytest.raises(BoardError, match="No lease nope of yours runs"):
         relays.open(carol.token, {"lease": "nope"})
-    lease = found.route(carol.token, "claude")["lease"]
-    body = {"model": "claude-test", "messages": [{"role": "user", "content": "Hi"}]}
-    relay = relays.open(carol.token, {"lease": lease, "path": "/v1/messages", "body": body, "headers": {}})
-    [job] = pool.bobs.jobs  # bob's runner makes the answer
-    assert job == {"kind": "relay", "key": relay.id, "model": "claude", "path": "/v1/messages", "body": body,
-                   "headers": {}}  # fmt: skip
+    lease = found.route(carol.token, "glm")["lease"]
+    body = {"model": "glm", "messages": [{"role": "user", "content": "Hi"}]}
+    relay = relays.open(carol.token, {"lease": lease, "path": "/v1/messages", "body": body})
+    [job] = pool.mine.jobs  # your runner makes the answer, on your key
+    assert job == {"kind": "relay", "key": relay.id, "model": "glm", "path": "/v1/messages", "body": body}
     with pytest.raises(BoardError, match="No such relayed request of this runner"):
         relays.put(carol.token, {"id": relay.id, "data": ""})  # only the pledger's runner answers it
-    relays.put(pool.bobs.token, {"id": relay.id, "status": 200, "data": base64.b64encode(b"event: x\n\n").decode()})
+    relays.put(pool.mine.token, {"id": relay.id, "status": 200, "data": base64.b64encode(b"event: x\n\n").decode()})
     assert relay.batches.get_nowait()["data"] == b"event: x\n\n"
-    relays.close(relay, {"input_tokens": 1000, "output_tokens": 100})
+    relays.close(relay, {"input_tokens": 12, "output_tokens": 7})
     assert f"~carol/{lease}" not in found.processes  # its lease is over
-    assert pool.board.spent_by("bob", 0) == pytest.approx(0.0015)  # on bob's pledge, against its dollars a day
-    assert pool.board.costs()["by_forum"][0]["forum"] == "~carol"  # as carol's own use
+    [used] = pool.board.costs()["by_forum"]
+    assert (used["forum"], used["tokens"], used["usd"]) == ("~carol", 19, 0.0)  # carol's own use, on your free key
+    assert pool.board.costs()["by_user"][0]["user"] == ME  # on your pledge
 
 
 def test_the_daemon_places_your_subagents_on_the_whole_pledge(pool):
     found = pool.pool
     agents = Subagents(found, pool.config, lambda model: 2)
-    with pytest.raises(BoardError, match="needs its folder"):
-        agents.start(ME, {"task": "Fix a.py", "model": "m", "mode": "write"})
+    yours = Path(pool.config.daemon.forums) / f"~{ME}"
+
+    def copy(name: str) -> str:  # as f9-swarm makes it, on your machine
+        (yours / name / "repo").mkdir(parents=True)
+        return str(yours / name)
+
+    write = {"task": "Fix a.py", "model": "glm", "mode": "write", "workdir": "/data0/me/proj"}
+    with pytest.raises(BoardError, match="works on a copy of its folder in the shared folder"):
+        agents.start(ME, write)
+    with pytest.raises(BoardError, match="works on a copy of its folder"):
+        agents.start("bob", {**write, "copy": copy("0000000000aa")})  # yours, not bob's
+    with pytest.raises(BoardError, match="is not inside its copy"):
+        agents.start(ME, {**write, "copy": copy("0000000000bb"), "subdir": "../x"})
     with pytest.raises(BoardError, match="no chat model nope"):
         agents.start(ME, {"task": "x", "model": "nope", "mode": "none"})
     research = agents.start(ME, {"task": "Read the charm papers.", "model": "claude", "mode": "none"})
@@ -424,19 +477,20 @@ def test_the_daemon_places_your_subagents_on_the_whole_pledge(pool):
     assert "token" not in research  # its token is its own, never shown
     [job] = pool.bobs.jobs
     assert (job["module"], job["forum"], job["owner"], job["args"]) == (
-        "f9_swarm.swarm.subagent", f"~{ME}", ME, [research["id"], "claude", "none", "-", "-"]
+        "f9_swarm.swarm.subagent", f"~{ME}", ME, [research["id"], "claude", "none", "-", "-", "."]
     )  # fmt: skip
     assert job["env"]["F9_SWARM_SUBAGENT_TASK"] == "Read the charm papers."  # in its environment, not its args
     assert job["log"] == f"/tmp/f9-swarm-{{user}}/subagents/{research['id']}.log"  # on bob's machine, as bob
-    coding = agents.start(ME, {"task": "Fix a.py", "model": "glm", "mode": "write", "workdir": "/data0/me/proj"})
-    assert coding["runner"] == ME  # with your files: on your runner, in your pledge
-    claude = agents.start(ME, {"task": "Fix b.py", "model": "claude", "mode": "write", "workdir": "/data0/me/proj"})
-    assert claude["runner"] == ME  # with your files, on your runner: its Claude, which your pledge lacks, from others'
-    pooled = pool.mine.jobs[-1]
-    assert pooled["model"] == "" and pooled["env"]["F9_SWARM_SUBAGENT_POOLED"] == "1"  # request by request
+    coding = agents.start(ME, {**write, "copy": copy("0000000000cc")})
+    assert coding["runner"] == ME and pool.mine.jobs[-1]["args"][3:] == [str(yours / "0000000000cc"), "-", "."]
+    claude = agents.start(
+        ME, {**write, "model": "claude", "mode": "full", "copy": copy("0000000000dd"), "subdir": "src"}
+    )
+    assert claude["runner"] == "bob"  # with your files too: on bob's Claude login, on its copy, as a board's agent
+    assert pool.bobs.jobs[-1]["args"][3:] == [str(yours / "0000000000dd"), "-", "src"]
     agents.stop(ME, claude["id"])
-    waiting = agents.start(ME, {"task": "And b.py", "model": "glm", "mode": "write", "workdir": "/data0/me/proj"})
-    agents.start(ME, {"task": "And c.py", "model": "glm", "mode": "write", "workdir": "/data0/me/proj"})
+    waiting = agents.start(ME, {**write, "copy": copy("0000000000ee")})
+    agents.start(ME, {**write, "copy": copy("0000000000ff")})
     assert agents.agents[waiting["id"]].status == "running" and agents.listing(ME)[-1]["status"] == "waiting"
     token = agents.agents[research["id"]].token
     assert agents.report(token, {"id": "r1", "status": "done", "final": "Three papers."}) == {"taken": True}
@@ -455,6 +509,15 @@ def test_the_daemon_places_your_subagents_on_the_whole_pledge(pool):
     agents.step()
     assert agents.agents[waiting["id"]].status == "failed"
     assert agents.listing(ME)[-1]["status"] == "running"  # the one that waited starts in its place
+    agents.agents[claude["id"]].ended = time.time() - KEEP_SECONDS - 1
+    agents.step()
+    assert claude["id"] not in agents.agents
+    wait_for(lambda: not (yours / "0000000000dd").exists())  # its copy goes with it
+    os.utime(yours / "0000000000aa", (1.0, 1.0))  # a day old, and no agent works on it: forgotten in a restart
+    os.utime(yours / "0000000000ee", (1.0, 1.0))  # its agent is still known
+    agents.sweep()
+    assert not (yours / "0000000000aa").exists() and (yours / "0000000000ee").exists()
+    assert (yours / "0000000000bb").exists()  # fresh: such as one being made for an agent now
 
 
 def test_a_subagent_runs_on_its_runners_resources_and_sends_its_report(config_file, tmp_path, monkeypatch, upstream):
@@ -479,26 +542,20 @@ def test_a_subagent_runs_on_its_runners_resources_and_sends_its_report(config_fi
     monkeypatch.setenv("F9_SWARM_API", "http://127.0.0.1:1")
     monkeypatch.setenv("F9_SWARM_SUBAGENT_TASK", "Say hi.")
     monkeypatch.setenv("TMPDIR", str(tmp_path))
-    assert subagent_module.main(["a1", "glm", "none", "-", "-"]) == 0
+    assert subagent_module.main(["a1", "glm", "none", "-", "-", "."]) == 0
     [(where, report)] = sent
     assert where == "/api/subagents/report" and report["status"] == "done" and report["final"] == "Hi"
     assert report["host"] == "cern" and report["model"] == "glm"  # on the runner's own CERN key
-    assert upstream.seen[-1][1]["auth"] == "Bearer cern-key"
-    monkeypatch.setenv("F9_SWARM_SUBAGENT_POOLED", "1")  # with files, on a model its user's pledge lacks
-    assert subagent_module.main(["a2", "glm", "read", str(tmp_path), "-"]) == 2
-    assert sent[-1][1]["final"] == (
-        "HostUnavailable: the runner serves no endpoint, through which the pledges of others answer"
-    )
-    endpoint = Endpoint(load_config(path), "secret", 0)
-    threading.Thread(target=endpoint.serve_forever, daemon=True).start()
-    try:
-        found = endpoint_module.endpoint_file(load_config(path))
-        found.parent.mkdir(parents=True, exist_ok=True)
-        found.write_text(json.dumps({"port": endpoint.server_address[1], "key": "secret", "pid": os.getpid()}))
-        assert subagent_module.main(["a3", "glm", "read", str(tmp_path), "-"]) == 0
-        assert sent[-1][1]["host"] == "pool" and sent[-1][1]["final"] == "Hi"  # through the runner's endpoint
-    finally:
-        endpoint.shutdown()
+    assert upstream.seen[-1][1]["auth"] == "Bearer cern-key" and report["patch"] == ""
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    (proj / "a.py").write_text("x = 1\n")
+    (tmp_path / "forums").mkdir()
+    copy, subdir = copies.make_copy(tmp_path / "forums", ME, proj)
+    (copy / "repo" / "a.py").write_text("x = 2\n")  # what the agent changed in its copy
+    assert subagent_module.main(["a2", "glm", "write", str(copy), "-", subdir or "."]) == 0
+    patch = sent[-1][1]["patch"]
+    assert patch == str(copy / "changes.patch") and copies.patched_files(Path(patch)) == ["a.py"]  # for its user
 
 
 def test_the_endpoint_waits_for_its_lease_and_gives_it_back(config, upstream, monkeypatch):
@@ -516,15 +573,14 @@ def test_the_endpoint_waits_for_its_lease_and_gives_it_back(config, upstream, mo
 
         def route(self, model: str) -> dict[str, Any]:
             asked.append(f"route {model}")
-            if model == "glm":
-                return {"runner": "self"}
-            return {"lease": "r1", "runner": "bob"} if asked.count("route claude") > 1 else {"wait": 1}
+            routes: list[dict[str, Any]] = [{"runner": "self"}, {"wait": 1}, {"lease": "r1", "runner": "bob"}]
+            return routes[min(asked.count(f"route {model}"), 3) - 1]
 
         @contextmanager
         def relay(
-            self, lease: str, model: str, path: str, request: dict[str, Any], headers: dict[str, str]
+            self, lease: str, model: str, path: str, request: dict[str, Any]
         ) -> Iterator[tuple[int, str, Iterator[bytes]]]:
-            asked.append(f"relay {lease} {model} {path} {headers}")
+            asked.append(f"relay {lease} {model} {path}")
             yield 200, "text/event-stream", iter([b"event: message_start\n\n", b"event: message_stop\n\n"])
 
     endpoint = Endpoint(config, "secret", 0, Runner())
@@ -539,12 +595,9 @@ def test_the_endpoint_waits_for_its_lease_and_gives_it_back(config, upstream, mo
         assert asked == ["route glm"] and upstream.seen[-1][1]["auth"] == "Bearer cern-key"  # on your own CERN key
         httpx.post(f"{url}/v1/messages/count_tokens", json={"model": "glm", "messages": []}, headers=key)
         assert asked == ["route glm"]  # an estimate, made here: no pledge needed
-        asked.clear()
-        relayed = httpx.post(
-            f"{url}/v1/messages", json={"model": "claude", "messages": []}, headers={**key, "anthropic-beta": "b1"}
-        )
+        relayed = httpx.post(f"{url}/v1/messages", json={"model": "glm", "messages": []}, headers=key)
         assert relayed.text == "event: message_start\n\nevent: message_stop\n\n"  # bob's answer, as it came
-        assert asked == ["route claude", "route claude", "relay r1 claude /v1/messages {'anthropic-beta': 'b1'}"]
+        assert asked == ["route glm", "route glm", "route glm", "relay r1 glm /v1/messages"]  # after its turn came
     finally:
         endpoint.shutdown()
 
@@ -592,14 +645,11 @@ def test_chat_runs_claude_codes_terminal_on_a_model_of_the_swarm(config, tmp_pat
     assert claude[-2:] == ["--model", "claude-test"] and "ANTHROPIC_BASE_URL" not in env  # your own Claude login
     monkeypatch.delenv("ANTHROPIC_API_KEY")
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "no-login"))
-    pledged, env = chat_module.chat_command(
-        config, tmp_path / "config.yaml", models["claude"], models["claude"], tmp_path, []
-    )
-    assert "--model" not in pledged and env["ANTHROPIC_MODEL"] == "claude-test"  # no login: from a pledge of the pool
-    assert env["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:18095" and "CLAUDE_CODE_MAX_CONTEXT_TOKENS" not in env
+    with pytest.raises(ValueError, match="Claude in the chat runs on your own Claude Code login"):
+        chat_module.chat_command(config, tmp_path / "config.yaml", models["claude"], models["claude"], tmp_path, [])
     monkeypatch.setattr("builtins.input", lambda prompt: "")
     assert chat_module.pick(config) == "m"  # the default, as the list offers it first
-    monkeypatch.setattr("builtins.input", lambda prompt: "4")
+    monkeypatch.setattr("builtins.input", lambda prompt: "3")
     assert chat_module.pick(config) == "glm"
     monkeypatch.setattr("builtins.input", lambda prompt: "9")
     with pytest.raises(ValueError, match="Pick a number from 1 to 4"):
@@ -621,21 +671,6 @@ def test_the_chat_compacts_within_the_context_of_one_request_of_a_local_model(co
     found = load_config(config_file(models=models)).models
     assert chat_module.window(found["pair"]) == 4096  # its smallest context, by the free GPU, in one of two slots
     assert chat_module.window(found["shared"]) == 16384  # slots that share their memory: the whole of it
-
-
-def test_claude_key_gives_the_swarm_your_anthropic_api_key_in_your_private_folder(
-    config, tmp_path, monkeypatch, capsys
-):
-    args = ["claude-key", "--config", str(tmp_path / "config.yaml")]
-    monkeypatch.setattr("sys.stdin", io.StringIO("not a key\n"))
-    assert cli.main(args) == 1 and "That is not an API key" in capsys.readouterr().err
-    monkeypatch.setattr("sys.stdin", io.StringIO("sk-test\n"))
-    assert cli.main(args) == 0 and "which only you can read" in capsys.readouterr().out
-    path = config.cern.private() / "anthropic-api-key"
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600 and endpoint_module.claude_key(config) == "sk-test"
-    assert runner_module.readiness(config)[CLAUDE_API] is None  # your runner says so: Claude for others' sessions
-    assert cli.main([*args, "--remove"]) == 0 and endpoint_module.claude_key(config) is None
-    assert "f9-swarm claude-key" in str(runner_module.readiness(config)[CLAUDE_API])
 
 
 def test_the_endpoint_command_says_how_your_editor_uses_it(config, tmp_path, capsys):
@@ -707,48 +742,108 @@ def test_a_run_uses_the_swarms_models_through_your_runner_once_you_are_logged_in
         assert upstream.seen[-1][0] == "/v1/chat/completions"  # through your runner's endpoint, to the gateway
         stored = json.loads(next((tmp_path / "state" / "runs").glob("*.json")).read_text())
         assert (stored["host"], stored["model"], stored["status"]) == ("pool", "glm", "done")
-        seen: dict[str, str] = {}
-
-        class Session:  # Claude Code, without a login of yours
-            def __init__(self, *args: Any) -> None:
-                seen.update({name: os.environ.get(name, "") for name in ("ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY")})
-
-            def execute(self, run: Any, store: Any) -> str:
-                run.status = "done"
-                return "Done."
-
-        monkeypatch.setattr(cli, "ClaudeSession", Session)
-        monkeypatch.setattr(cli, "claude_login", lambda command: "Claude Code is not logged in here")
-        for name in ("ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"):
-            monkeypatch.setenv(name, "")  # set back after the test
-        monkeypatch.setenv("ANTHROPIC_API_KEY", "")
-        assert cli.main(["run", "--config", str(path), "--model", "claude", "Done?"]) == 0
-        assert seen == {"ANTHROPIC_BASE_URL": f"http://127.0.0.1:{endpoint.server_address[1]}", "ANTHROPIC_API_KEY": ""}
     finally:
         endpoint.shutdown()
 
 
-def test_a_pledges_claude_is_relayed_to_a_session_without_an_account(swarm, runner, upstream, monkeypatch):  # noqa: F811
+def test_a_run_on_claude_without_your_login_runs_whole_on_a_pledge_and_brings_its_changes(
+    config, tmp_path, monkeypatch, capsys
+):
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    (proj / "a.py").write_text("x = 1\n")
+    started: list[dict[str, Any]] = []
+
+    class Daemon:  # the daemon, as you: the agent runs on bob's runner and Claude login
+        def __init__(self) -> None:
+            self.agent: dict[str, Any] = {}
+            self.meanwhile = ""  # what you write in a.py while the agent works
+
+        def post(self, path: str, data: dict[str, Any]) -> Any:
+            assert path == "/api/subagents"
+            started.append(data)
+            copy = Path(data["copy"])
+            (copy / "repo" / "a.py").write_text(f"x = {len(started) + 1}\n")  # the agent's change
+            if self.meanwhile:
+                (proj / "a.py").write_text(self.meanwhile)
+            patch = str(copies.write_changes(copy))
+            result = {"id": "r1", "status": "done", "final": "Fixed.", "patch": patch}
+            self.agent = {**data, "id": f"a{len(started)}", "status": "done", "runner": "bob", "result": result}
+            return {**self.agent, "status": "waiting", "result": {}}
+
+        def get(self, path: str, **params: Any) -> Any:
+            return [self.agent]
+
+    daemon = Daemon()
+    monkeypatch.setattr(cli, "user_client", lambda config: daemon)
+    monkeypatch.setattr(cli, "claude_login", lambda command: "Claude Code is not logged in here")
+    args = ["run", "--config", str(tmp_path / "config.yaml"), "--model", "claude", "-m", "write", "-C", str(proj)]
+    assert cli.main([*args, "Fix a.py"]) == 0
+    out, err = capsys.readouterr()
+    assert out == "Fixed.\n" and (proj / "a.py").read_text() == "x = 2\n"  # its changes, applied
+    assert f"Its changes are applied in {proj}: a.py" in err
+    assert (started[0]["model"], started[0]["mode"], started[0]["workdir"]) == ("claude", "write", str(proj))
+    daemon.meanwhile = "x = 9\n"
+    assert cli.main([*args, "Fix a.py again"]) == 0
+    patch = config.state_dir / "subagents" / "a2.patch"
+    assert f"they are in {patch}" in capsys.readouterr().err and (proj / "a.py").read_text() == "x = 9\n"  # yours kept
+
+
+def test_a_session_without_a_cern_key_is_answered_on_a_pledge(swarm, runner, upstream, monkeypatch):  # noqa: F811
     daemon, config, url = swarm
-    config.cern.private().mkdir(parents=True, exist_ok=True)
-    (config.cern.private() / "anthropic-api-key").write_text("pledger-key\n")  # beside your login: for others too
-    monkeypatch.setattr(endpoint_module, "ANTHROPIC_API", upstream.root)
+    monkeypatch.setenv("CERN_API_KEY", "pledger-key")  # your runner's key of the gateway
+    config.models["glm"] = CernModel("glm", "glm", "glm-x", 8192, 4096)  # of the daemon and of your runner
+    config.cern.url, config.cern.proxy = f"{upstream.root}/v1", ""
     [mine] = daemon.pool.runners.values()
-    mine.ready[CLAUDE_API] = None
-    carol = daemon.pool.hello("carol", "pc9", {"claude": "no login", CLAUDE_API: "no key"}, None)
+    mine.pledge["glm"] = 2  # your pledge of it
+    carol = daemon.pool.hello("carol", "pc9", {"glm": "no key"}, None)
     theirs = {"Authorization": f"Bearer {carol.token}"}
     assert httpx.post(f"{url}/runner/route", json={"model": "m"}, headers=theirs).status_code == 400  # leased slots
-    routed = httpx.post(f"{url}/runner/route", json={"model": "claude"}, headers=theirs).json()
+    refused = httpx.post(f"{url}/runner/route", json={"model": "claude"}, headers=theirs)
+    assert refused.status_code == 400 and "Claude runs whole on a runner" in refused.text
+    routed = httpx.post(f"{url}/runner/route", json={"model": "glm"}, headers=theirs).json()
     assert routed["runner"] == ME and routed["lease"].startswith("lease-")
-    body = {"model": "claude-test", "stream": True, "messages": [{"role": "user", "content": "Hi"}]}
-    request = {"lease": routed["lease"], "model": "claude", "path": "/v1/messages", "body": body, "headers": {}}
+    body = {"model": "glm", "stream": True, "max_tokens": 100, "messages": [{"role": "user", "content": "Hi"}]}
+    request = {"lease": routed["lease"], "model": "glm", "path": "/v1/messages", "body": body}
     relayed = httpx.post(f"{url}/runner/relay", json=request, headers=theirs, timeout=30)
     assert relayed.status_code == 200 and relayed.headers["content-type"] == "text/event-stream"
     assert "event: message_start" in relayed.text and "event: message_stop" in relayed.text  # all of it, in order
     path, sent = upstream.seen[-1]
-    assert path == "/v1/messages" and sent["key"] == "pledger-key" and sent["model"] == "claude-test"
-    wait_for(lambda: daemon.board.spent_by(ME, 0) > 0)
-    assert daemon.board.spent_by(ME, 0) == pytest.approx(0.0015)  # on your pledge: 1000 tokens in, 100 out
+    assert path == "/v1/chat/completions" and sent["auth"] == "Bearer pledger-key" and sent["model"] == "glm-x"
+    wait_for(lambda: any(found["forum"] == "~carol" for found in daemon.board.costs()["by_forum"]))
     assert not any(process.lease for process in daemon.pool.processes.values())  # the lease is over
     again = httpx.post(f"{url}/runner/relay", json=request, headers=theirs)
     assert again.status_code == 400 and "ask for a route again" in again.text
+
+
+def test_a_claude_subagent_on_another_users_runner_is_sandboxed(config_file, tmp_path, monkeypatch):
+    path = config_file(cern={"private_dir": str(tmp_path / "private"), "proxy": ""})
+    seen: list[Any] = []
+
+    class Session:  # Claude Code, on the runner's Claude login
+        def __init__(self, settings: Any, model: Any, effort: Any, options: Any) -> None:
+            seen.append(options)
+
+        def execute(self, run: Any, store: Any) -> str:
+            run.status = "done"
+            return "Done."
+
+    monkeypatch.setattr(subagent_module, "ClaudeSession", Session)
+    monkeypatch.setenv("F9_SWARM_CONFIG", str(path))
+    monkeypatch.setenv("F9_SWARM_TOKEN", "agent-token")
+    monkeypatch.setenv("F9_SWARM_API", "http://127.0.0.1:1")
+    monkeypatch.setenv("F9_SWARM_SUBAGENT_TASK", "Fix a.py.")
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    monkeypatch.setattr(subagent_module.HubClient, "post", lambda client, where, data: {"taken": True})
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    (proj / "a.py").write_text("x = 1\n")
+    (tmp_path / "forums").mkdir()
+    copy, _ = copies.make_copy(tmp_path / "forums", ME, proj)
+    assert subagent_module.main(["a1", "claude", "write", str(copy), "-", "."]) == 0
+    assert seen[-1].settings is None  # on its own user's runner: as theirs, unconfined
+    monkeypatch.setenv("F9_SWARM_SANDBOX", str(copy.parent))  # the runner of another user sets it
+    assert subagent_module.main(["a2", "claude", "write", str(copy), "-", "."]) == 0
+    sandbox = json.loads(Path(seen[-1].settings).read_text())["sandbox"]
+    assert sandbox["enabled"] and not sandbox["allowUnsandboxedCommands"]
+    assert str(copy.parent) in sandbox["filesystem"]["allowWrite"]  # its copy, and no folder of that user's

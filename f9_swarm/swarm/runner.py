@@ -49,10 +49,10 @@ from f9_swarm.config import Config, config_path, load_config
 from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm import forums
 from f9_swarm.swarm.client import API_VARIABLE, HubError
-from f9_swarm.swarm.endpoint import Endpoint, answer, claude_key, open_endpoint
+from f9_swarm.swarm.endpoint import Endpoint, answer, open_endpoint
 from f9_swarm.swarm.executor import LocalExecutor
 from f9_swarm.swarm.link import AS_HEADER, FORUM_HEADER, DaemonLink, prepare_shared, user_token
-from f9_swarm.swarm.pool import ATLAS, CLAUDE_API, DOCLING, LOCAL, state_to_json
+from f9_swarm.swarm.pool import ATLAS, DOCLING, LOCAL, state_to_json
 from f9_swarm.swarm.translate import usage_of
 
 OUTPUT_CHARS = 200_000  # of a check's output, sent back
@@ -104,11 +104,6 @@ def readiness(config: Config) -> dict[str, str | None]:
     has = config.atlas.token(config.cern.private()) is not None
     found[ATLAS] = None if has else "no token of ATLAS Search: `f9-swarm login` adds it"
     found[DOCLING] = None if importlib.util.find_spec("docling") else "Docling is not installed: `uv sync` adds it"
-    found[CLAUDE_API] = (
-        None
-        if claude_key(config)
-        else "no Anthropic API key: `f9-swarm claude-key` stores one; a Claude login serves Claude Code alone"
-    )
     return found
 
 
@@ -223,23 +218,23 @@ class Runner:
         self.link.call("POST", "/runner/release", self.runner, {"lease": key})
 
     def route(self, model: str) -> dict[str, Any]:
-        """Ask the daemon's pool where a request of your session to CERN or Claude `model` runs: on your own account,
-        on a pledger's, with a lease, or how long to wait for your turn.
+        """Ask the daemon's pool where a request of your session to CERN `model` runs: on your own key, on a
+        pledger's, with a lease, or how long to wait for your turn.
         """
         return dict(self.link.call("POST", "/runner/route", self.runner, {"model": model}))
 
     @contextmanager
     def relay(
-        self, lease: str, model: str, path: str, request: dict[str, Any], headers: dict[str, str]
+        self, lease: str, model: str, path: str, request: dict[str, Any]
     ) -> Iterator[tuple[int, str, Iterator[bytes]]]:
         """Yield the answer that a pledger's runner makes on `lease` for your request, as the daemon relays it."""
-        data = {"lease": lease, "model": model, "path": path, "body": request, "headers": headers}
+        data = {"lease": lease, "model": model, "path": path, "body": request}
         with self.link.stream("/runner/relay", self.runner, data) as found:
             yield found.status_code, found.headers.get("Content-Type", "application/json"), found.iter_bytes()
 
     def relayed(self, job: dict[str, Any]) -> None:
-        """Make the answer of a request that the daemon relays from another user's session, on this runner's
-        account, and send it back as it comes, in batches, with what it used at the end.
+        """Make the answer of a request to a CERN model that the daemon relays from another user's session, on this
+        runner's key, and send it back as it comes, in batches, with what it used at the end.
         """
         key = str(job["key"])
         sent = bytearray()  # the whole answer, for its usage at the end
@@ -252,9 +247,7 @@ class Runner:
 
         try:
             model = self.config.models[str(job["model"])]
-            with answer(self.config, model, str(job["path"]), dict(job["body"]), headers=dict(job.get("headers") or {})) as (
-                status, kind, chunks
-            ):  # fmt: skip
+            with answer(self.config, model, str(job["path"]), dict(job["body"])) as (status, kind, chunks):
                 send(b"", status=status, kind=kind)
                 started = True
                 batch, last = bytearray(), time.monotonic()

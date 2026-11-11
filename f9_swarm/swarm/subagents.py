@@ -1,16 +1,16 @@
-"""The agents that users start without a board, from their chat or their own Claude Code: subagents, which the
-daemon's pool places as it places a board's agents, on the whole pledge of the swarm, in the fair share of their user
-and under the masters' allocations.
+"""The agents that users start without a board, from their chat, their own Claude Code or `f9-swarm run`:
+subagents, which the daemon's pool places as it places a board's agents, on the whole pledge of the swarm, in the fair
+share of their user and under the masters' allocations.
 
-A subagent with no file tools runs on any runner whose pledge gives its model: on a pledger's Claude or CERN account,
-or, for a local model, on any runner, which reaches the GPU pcs. One that reads or changes files works in its user's
-folder, which only their own runner reaches: it runs there, in their share all the same; on a CERN or Claude model
-that their own pledge lacks, its requests go through their runner's endpoint to the pledges of others, each in their
-fair share. Each one sends its report to the daemon, with a token of its own, never its user's, and its user reads it
-there.
+A subagent runs whole on a runner whose pledge gives its model: on a pledger's Claude login or CERN key, or, for a
+local model, on any runner, which reaches the GPU pcs; sandboxed on another user's runner. One that reads or changes
+files works on a copy of its user's folder in the shared folder, which every runner reaches, as a subforum's
+repository is; what it changes comes back to its user as a patch. Each one sends its report to the daemon, with a
+token of its own, never its user's, and its user reads it there.
 """
 
 import secrets
+import shutil
 import threading
 import time
 from collections.abc import Callable
@@ -21,16 +21,18 @@ from typing import Any
 from f9_swarm.agents.tools import MODE_TOOLS
 from f9_swarm.compute.hosts import LocalModel
 from f9_swarm.config import Config
+from f9_swarm.log import logger
 from f9_swarm.swarm.board import BoardError
+from f9_swarm.swarm.copies import NAME, is_copy
 from f9_swarm.swarm.hub import NotFound
 from f9_swarm.swarm.pool import GONE, YOURS, Pool
 from f9_swarm.swarm.powers import Forbidden
 
 MODULE = "f9_swarm.swarm.subagent"  # the process of a subagent, on the runner the pool picks
 TASK_VARIABLE = "F9_SWARM_SUBAGENT_TASK"  # its task: in its environment, which other users do not see, unlike its args
-POOLED_VARIABLE = "F9_SWARM_SUBAGENT_POOLED"  # set: its model through its runner's endpoint, from others' pledges
 KEEP_SECONDS = 24 * 3600.0  # an agent that ended is kept this long, for its report
 TASK_CHARS = 100_000  # the longest task
+SWEEP_SECONDS = 3600.0  # how often the daemon removes the copies that no subagent works on any more
 
 
 @dataclass
@@ -41,9 +43,11 @@ class Subagent:
     user: str
     model: str
     mode: str
-    workdir: str
+    workdir: str  # its user's folder, which its changes are for
     effort: str
     task: str
+    copy: str = ""  # the copy of that folder it works on, in the shared folder
+    subdir: str = ""  # where the folder is in the copy, from its top
     token: str = field(default_factory=lambda: secrets.token_urlsafe(24))
     status: str = "waiting"  # waiting for its turn, running, done, failed or stopped
     created: float = field(default_factory=time.time)
@@ -68,6 +72,7 @@ class Subagents:
         self.capacity = capacity  # the slots of a local model on the pcs, from the latest probe
         self.agents: dict[str, Subagent] = {}
         self._lock = threading.Lock()
+        self._swept = time.time()
 
     def start(self, user: str, data: dict[str, Any]) -> dict[str, Any]:
         """Take subagent of `user` that `data` describes: its task, model, mode, folder and effort; start it at once
@@ -84,31 +89,39 @@ class Subagents:
         if mode not in MODE_TOOLS:
             raise BoardError(f"The mode is one of {', '.join(MODE_TOOLS)}, not {mode}.")
         workdir = str(data.get("workdir") or "")
-        if mode != "none" and not workdir.startswith("/"):
-            raise BoardError("A subagent with file tools needs its folder, by its full path.")
-        agent = Subagent(secrets.token_hex(4), user, name, mode, workdir, str(data.get("effort") or ""), task)
+        copy, subdir = str(data.get("copy") or ""), str(data.get("subdir") or "")
+        forums = Path(self.config.daemon.forums) if self.config.daemon.forums else None
+        if mode != "none" and (forums is None or not copy or not is_copy(forums, user, Path(copy))):
+            raise BoardError(
+                "A subagent with file tools works on a copy of its folder in the shared folder, as f9-swarm makes it."
+            )
+        if subdir and (subdir.startswith("/") or ".." in Path(subdir).parts):
+            raise BoardError(f"The folder {subdir} is not inside its copy.")
+        if mode == "none":
+            copy, subdir = "", ""
+        agent = Subagent(
+            secrets.token_hex(4), user, name, mode, workdir, str(data.get("effort") or ""), task, copy=copy,
+            subdir=subdir,
+        )  # fmt: skip
         with self._lock:
             self.agents[agent.id] = agent
         self.place(agent)
         return agent.shown()
 
     def place(self, agent: Subagent) -> None:
-        """Start waiting `agent` on a runner, when the pool admits it: in the fair share of its user; with files, on
-        its user's runner alone, and on a CERN or Claude model that their pledge lacks, its requests to the model
-        through that runner's endpoint, which takes them from the pledges of others, one by one, in their fair share.
+        """Start waiting `agent` on a runner, when the pool admits it: in the fair share of its user, on any runner
+        whose pledge gives its model, as a board's agent.
         """
         model = self.config.models[agent.model]
         slots = self.capacity(model) if isinstance(model, LocalModel) else None
-        forum, mine = f"{YOURS}{agent.user}", agent.mode != "none"
-        pooled = mine and not isinstance(model, LocalModel) and not self.pool.gives(agent.user, agent.model)
-        if not pooled and not self.pool.admits(forum, agent.user, agent.model, slots, owner_only=mine):
+        forum = f"{YOURS}{agent.user}"
+        if not self.pool.admits(forum, agent.user, agent.model, slots):
             return
-        args = [agent.id, agent.model, agent.mode, agent.workdir or "-", agent.effort or "-"]
-        env = {"F9_SWARM_TOKEN": agent.token, TASK_VARIABLE: agent.task, **({POOLED_VARIABLE: "1"} if pooled else {})}
+        args = [agent.id, agent.model, agent.mode, agent.copy or "-", agent.effort or "-", agent.subdir or "."]
+        env = {"F9_SWARM_TOKEN": agent.token, TASK_VARIABLE: agent.task}
         log = Path(f"/tmp/f9-swarm-{{user}}/subagents/{agent.id}.log")  # noqa: S108  on its runner's machine, as its user
-        placed = "" if pooled else agent.model  # pooled: each request takes its own share
         try:
-            agent.runner = self.pool.start(forum, agent.user, agent.id, MODULE, args, env, log, placed, mine)
+            agent.runner = self.pool.start(forum, agent.user, agent.id, MODULE, args, env, log, agent.model, False)
         except RuntimeError:
             return  # no runner takes it now: at a later round
         agent.status, agent.started = "running", time.time()
@@ -118,6 +131,9 @@ class Subagents:
         forget those over for long.
         """
         now = time.time()
+        if now - self._swept > SWEEP_SECONDS:
+            self._swept = now
+            threading.Thread(target=self.sweep, daemon=True, name="sweep-copies").start()
         with self._lock:
             agents = list(self.agents.values())
         for agent in agents:
@@ -140,6 +156,26 @@ class Subagents:
             if agent.status != "running" and now - agent.ended > KEEP_SECONDS:
                 with self._lock:
                     self.agents.pop(agent.id, None)
+                if agent.copy:  # its patch went to its user long ago
+                    threading.Thread(target=shutil.rmtree, args=(agent.copy, True), daemon=True).start()
+
+    def sweep(self) -> None:
+        """Remove the copies in the shared folder that no subagent works on, a day after they last changed: such as
+        those of the agents that a restart of the daemon forgot.
+        """
+        if not self.config.daemon.forums:
+            return
+        with self._lock:
+            known = {agent.copy for agent in self.agents.values() if agent.copy}
+        stale = time.time() - KEEP_SECONDS
+        for folder in Path(self.config.daemon.forums).glob(f"{YOURS}*"):
+            try:
+                found = [path for path in folder.iterdir() if NAME.fullmatch(path.name) and str(path) not in known]
+                for copy in found:
+                    if copy.stat().st_mtime < stale:
+                        shutil.rmtree(copy, ignore_errors=True)
+            except OSError as e:
+                logger.info(f"The copies in {folder} were not swept: {e}")
 
     def report(self, token: str, data: dict[str, Any]) -> dict[str, Any]:
         """Take the report of the subagent whose token is `token`, as `f9-swarm run --json` has it."""
@@ -149,7 +185,8 @@ class Subagents:
         if agent.status not in ("running", "waiting"):
             return {"taken": False}
         agent.result = {
-            key: data.get(key) for key in ("id", "status", "model", "host", "files_changed", "cost_usd", "final")
+            key: data.get(key)
+            for key in ("id", "status", "model", "host", "files_changed", "cost_usd", "final", "patch")
         }
         agent.status = "done" if data.get("status") == "done" else "failed"
         agent.ended = time.time()

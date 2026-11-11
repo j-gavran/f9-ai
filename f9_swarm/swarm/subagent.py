@@ -1,15 +1,16 @@
 """The process of a user's subagent, on the runner the daemon's pool picked for it, by its whole pledge:
 
-    python -m f9_swarm.swarm.subagent AGENT MODEL MODE FOLDER EFFORT
+    python -m f9_swarm.swarm.subagent AGENT MODEL MODE COPY EFFORT SUBDIR
 
 with its token and the URL of the API in its environment, as every process of a runner has them, and its task
-there too, which other users do not see, as they would its arguments. A dash stands for no folder, or no effort.
+there too, which other users do not see, as they would its arguments. A dash stands for no copy, or no effort.
 
-It runs the agent as `f9-swarm run` does, on the runner's resources: a local model on the GPU pcs, a CERN one on
-the runner's key, Claude on the runner's login; or, when the daemon says so, its model through the runner's endpoint,
-from the pledges of others, for an agent with files on a model that its user's own pledge lacks. Its tools are those of its mode in its folder, and the shared sources
-with its own token: the knowledge base and arXiv, and ATLAS Search when the runner's user added it. Its report goes to
-the daemon, where its user reads it.
+It runs the agent as `f9-swarm run` does, whole, on the runner's resources, as a board's agent runs: a local model on
+the GPU pcs, a CERN one on the runner's key, Claude on the runner's login. On another user's runner it is sandboxed,
+as a task of another user's subforum is. Its tools are those of its mode in its folder, in the copy of its user's
+folder that COPY names, at SUBDIR from its top; and the shared sources with its own token: the knowledge base and
+arXiv, and ATLAS Search when the runner's user added it. Its report goes to the daemon, where its user reads it, with
+the patch of what it changed in the copy.
 """
 
 import json
@@ -24,15 +25,16 @@ from f9_swarm.agents.agent import Agent, system_prompt
 from f9_swarm.agents.claude import ClaudeModel, ClaudeSession, SessionOptions
 from f9_swarm.agents.model import ChatModel, ModelClient
 from f9_swarm.agents.runs import Run, RunStore
+from f9_swarm.agents.sandbox import sandbox_dirs, write_settings
 from f9_swarm.atlas.search import SERVER, claude_server
 from f9_swarm.cern.gateway import CernClient, CernModel
-from f9_swarm.compute.hosts import HostUnavailable, LocalModel, choose_server
+from f9_swarm.compute.hosts import LocalModel, choose_server
 from f9_swarm.config import Config, config_path, load_config
 from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm.client import API_VARIABLE, HubClient, HubError
-from f9_swarm.swarm.endpoint import EndpointClient, endpoint_of, use_endpoint
+from f9_swarm.swarm.copies import REPO, CopyError, write_changes
 from f9_swarm.swarm.resources import SOURCE_SPECS, ResourceTools, atlas_tools
-from f9_swarm.swarm.subagents import POOLED_VARIABLE, TASK_VARIABLE
+from f9_swarm.swarm.subagents import TASK_VARIABLE
 
 
 def sources_config(config: Config, folder: Path) -> Path:
@@ -64,31 +66,23 @@ def work(
     run.client = socket.gethostname()
     run.pid = os.getpid()
     model = config.model(model_name)
-    endpoint = None
-    if os.environ.get(POOLED_VARIABLE):
-        endpoint = endpoint_of(config)
-        if endpoint is None:
-            raise HostUnavailable("the runner serves no endpoint, through which the pledges of others answer")
-        if isinstance(model, ClaudeModel):
-            use_endpoint(endpoint)
+    scratch = Path(os.environ.get("TMPDIR") or tempfile.gettempdir())
     if isinstance(model, ClaudeModel):
         run.host, run.model = "claude", model.name
         store.save(run)
-        scratch = Path(os.environ.get("TMPDIR") or tempfile.gettempdir())
         allowed = [f"mcp__f9-swarm__{name}" for name in SOURCE_SPECS]
         if config.atlas.token(config.cern.private()) is not None:
             allowed += [f"mcp__{SERVER}__{name}" for name in config.atlas.tools]
+        writable = sandbox_dirs()  # on another user's runner: confined, as a task of another user's subforum
+        settings = None
+        if writable is not None:
+            settings = write_settings(scratch / "settings.json", folder, [*writable, str(scratch)])
         options = SessionOptions(
-            mcp_config=sources_config(config, scratch), mcp_tools=allowed, write_dirs=[str(scratch)]
+            mcp_config=sources_config(config, scratch), mcp_tools=allowed, write_dirs=[str(scratch)], settings=settings
         )
         return run, ClaudeSession(config.claude, model, effort or model.effort, options).execute(run, store)
     chat: ChatModel
-    if endpoint is not None:
-        run.host, run.model = "pool", model.name
-        chat = EndpointClient(
-            endpoint, model, config.agent.max_tokens, effort or model.effort, config.agent.request_timeout
-        )
-    elif isinstance(model, CernModel):
+    if isinstance(model, CernModel):
         run.host, run.model = "cern", model.name
         chat = CernClient(config.cern, model, config.agent.max_tokens, effort or model.effort)
     elif isinstance(model, LocalModel):
@@ -102,12 +96,13 @@ def work(
 
 
 def main(argv: list[str]) -> int:
-    """Run the subagent of `argv`, and send its report to the daemon."""
+    """Run the subagent of `argv`, and send its report to the daemon, with the patch of what it changed."""
     setup_logging(logging.INFO)
-    agent, model_name, mode, workdir, effort = argv[:5]
+    agent, model_name, mode, copy_arg, effort, subdir = argv[:6]
     config = load_config(config_path(None))
     client = HubClient(0, os.environ["F9_SWARM_TOKEN"], base=os.environ[API_VARIABLE])
-    folder = Path(workdir) if workdir != "-" else Path(os.environ.get("TMPDIR") or tempfile.gettempdir())
+    copy = Path(copy_arg) if copy_arg != "-" else None
+    folder = copy / REPO / subdir if copy is not None else Path(os.environ.get("TMPDIR") or tempfile.gettempdir())
     run: Run | None = None
     try:
         run, final = work(
@@ -117,10 +112,17 @@ def main(argv: list[str]) -> int:
     except Exception as e:  # noqa: BLE001  its user hears of whatever failed
         logger.error(f"Subagent {agent} failed: {e}")
         status, final = "error", f"{type(e).__name__}: {e}"
+    patch = None
+    if copy is not None:
+        try:
+            patch = write_changes(copy)  # what it changed, whatever its end
+        except (CopyError, OSError) as e:
+            final = f"{final}\n\nIts changes could not be collected: {e}"
     report = {
         "id": run.id if run is not None else "", "status": status, "model": model_name,
         "host": run.host if run is not None else "", "files_changed": run.files_changed if run is not None else [],
         "cost_usd": run.cost_usd if run is not None else 0.0, "final": final,
+        "patch": str(patch) if patch is not None else "",
     }  # fmt: skip
     try:
         client.post("/api/subagents/report", report)
