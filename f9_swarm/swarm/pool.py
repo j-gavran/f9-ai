@@ -24,7 +24,7 @@ from f9_swarm.compute.hosts import GpuInfo, GpuProcess, Host, HostState, LocalMo
 from f9_swarm.log import logger
 from f9_swarm.swarm.admin import WAKE
 from f9_swarm.swarm.allocations import ALL, SETTING, Allocations, who_of
-from f9_swarm.swarm.board import Board
+from f9_swarm.swarm.board import YOURS, Board
 from f9_swarm.swarm.executor import Executor
 from f9_swarm.swarm.roles import slots
 
@@ -41,7 +41,6 @@ MIN_CLAUDE = 5  # agents at once in all, on the Claude models, of a pledge of a 
 GPU_OWNER = "F9"  # who pledges the GPU pcs to every subforum: they are the department's
 EMBED_SECONDS = 60.0  # how long the board waits for a runner's embeddings, its server's start included
 LEASE_SECONDS = 1800.0  # a lease that is not given back for this long is over: a request takes no longer
-YOURS = "~"  # the share of a user's own use without a board, by its name: ~jang, beside their subforums
 ROUTE_WAIT = 3.0  # seconds a session waits to ask again for a pledge of a model, its turn not come yet
 
 

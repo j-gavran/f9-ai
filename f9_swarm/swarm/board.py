@@ -36,6 +36,7 @@ MESSAGE_KINDS = ("message", "instruction", "notice")  # an instruction comes fro
 # A message that waits for its answer: a message to one agent, not an answer itself, and not answered yet.
 WAITING = "kind = 'message' AND reply_to IS NULL AND answer IS NULL AND recipient NOT IN ('all', 'admin')"
 EVERYWHERE = "*"  # the meta rows of the whole board, such as its version, under this name of no subforum
+YOURS = "~"  # the share of a user's own use without a board, by its name: ~jang, beside their subforums
 FORMER = "former_forums"  # the names of the deleted subforums, kept when the books are cleared: none is used again
 # Progress alone, such as a task's turns and heartbeat, the spend and the GPU time, which come several times a second
 # in a busy subforum, reaches the website at most this often: every change shows it anyway.
@@ -1283,11 +1284,13 @@ class Board:
 
     def forums(self) -> list[str]:
         """Return the names of every named subforum with a row of settings, in the order they came: not the board's
-        own rows, "" and EVERYWHERE.
+        own rows, "" and EVERYWHERE, nor a user's own use outside the boards, ~<user>, whose writes count a version.
         """
         rows = self._all(
-            "SELECT forum, MIN(rowid) AS first FROM meta WHERE forum NOT IN ('', ?) GROUP BY forum ORDER BY first",
+            "SELECT forum, MIN(rowid) AS first FROM meta WHERE forum NOT IN ('', ?) AND substr(forum, 1, 1) != ?"
+            " GROUP BY forum ORDER BY first",
             EVERYWHERE,
+            YOURS,
         )
         return [str(row["forum"]) for row in rows]
 
