@@ -271,27 +271,25 @@ button.pill { border: 0; cursor: pointer; font-family: inherit; line-height: inh
 .math { overflow-x: auto; overflow-y: hidden; }  /* an equation of its own lines, wider than its box */
 
 /* The home page's pictures. The colors of where a model runs are the first three of the reference categorical
-   palette, checked for color vision and contrast on these cards in both themes; a legend and a table view go with
-   every chart, as the light theme's aqua is under 3:1. */
+   palette, checked for color vision and contrast on these cards in both themes: the GPU pcs green (its aqua), CERN
+   blue, Claude orange. A legend goes with every chart of more than one series, and its tooltips name what they show,
+   as the light theme's aqua is under 3:1. */
 :root {
-  --viz-local: #2a78d6; --viz-cern: #eb6834; --viz-claude: #1baf7a; --viz-other: #898781;
+  --viz-local: #1baf7a; --viz-cern: #2a78d6; --viz-claude: #eb6834; --viz-other: #898781;
   --viz-open: #6250d6; --viz-closed: #c3c8d6; --viz-ink: #121a33;
   --viz-done: #5b6684; --viz-working: #9aa4bf; --viz-waiting: #dde3ee; --viz-free: #eef1f8;
-  --heat-0: #cde2fb; --heat-1: #9ec5f4; --heat-2: #6da7ec; --heat-3: #3987e5; --heat-4: #256abf; --heat-5: #184f95;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --viz-local: #3987e5; --viz-cern: #d95926; --viz-claude: #199e70; --viz-other: #898781;
+    --viz-local: #199e70; --viz-cern: #3987e5; --viz-claude: #d95926; --viz-other: #898781;
     --viz-open: #9085e9; --viz-closed: #3a4466; --viz-ink: #e6ebff;
     --viz-done: #8f9bc2; --viz-working: #56618a; --viz-waiting: #2a355c; --viz-free: #151d3b;
-    --heat-0: #0d366b; --heat-1: #104281; --heat-2: #1c5cab; --heat-3: #2a78d6; --heat-4: #5598e7; --heat-5: #86b6ef;
   }
 }
 :root[data-theme="dark"] {
-    --viz-local: #3987e5; --viz-cern: #d95926; --viz-claude: #199e70; --viz-other: #898781;
+    --viz-local: #199e70; --viz-cern: #3987e5; --viz-claude: #d95926; --viz-other: #898781;
     --viz-open: #9085e9; --viz-closed: #3a4466; --viz-ink: #e6ebff;
     --viz-done: #8f9bc2; --viz-working: #56618a; --viz-waiting: #2a355c; --viz-free: #151d3b;
-    --heat-0: #0d366b; --heat-1: #104281; --heat-2: #1c5cab; --heat-3: #2a78d6; --heat-4: #5598e7; --heat-5: #86b6ef;
 }
 .home-title { margin: 2px 0 10px; font-size: 18px; }
 .home-sub { margin: 4px 0 8px; font-size: 14px; }
@@ -300,9 +298,6 @@ button.pill { border: 0; cursor: pointer; font-family: inherit; line-height: inh
 .tile { background: var(--faint); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .tile-label { color: var(--muted); font-size: 12px; }
 .tile strong { font-size: 22px; font-weight: 650; line-height: 1.2; }
-.spark { display: block; margin: 2px 0; overflow: visible; }
-.spark path { fill: none; stroke: var(--muted); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; opacity: .55; }
-.spark circle { fill: var(--accent); stroke: var(--faint); stroke-width: 2; }
 .empty-note { color: var(--muted); padding: 10px 0 4px; }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--muted); font-size: 12px; margin: 2px 0 8px; }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
@@ -316,6 +311,8 @@ button.pill { border: 0; cursor: pointer; font-family: inherit; line-height: inh
 .p-failed { background: var(--bad); } .p-swarm { background: var(--viz-local); } .p-others { background: var(--viz-other); }
 .p-free { background: var(--viz-free); box-shadow: inset 0 0 0 1px var(--line); }
 .p-stopped { background: var(--viz-other); }
+.s-done { fill: var(--viz-done); background: var(--viz-done); } .s-failed { fill: var(--bad); background: var(--bad); }
+.s-count { fill: var(--viz-done); background: var(--viz-done); } .ramp-ink { background: var(--viz-ink); }
 .lane-open { fill: var(--viz-open); background: var(--viz-open); } .lane-closed { fill: var(--viz-closed); background: var(--viz-closed); }
 .legend i.mark { background: var(--viz-ink); }
 .work { display: grid; gap: 2px; }
@@ -361,12 +358,15 @@ svg.chart .line-cap { fill: none; stroke: var(--muted); stroke-width: 1.5; strok
 svg.chart .dot-local { fill: var(--viz-local); stroke: var(--card); stroke-width: 2; pointer-events: none; }
 .legend i.line, .viz-tip-row i.line { height: 2px; width: 14px; border-radius: 1px; }
 .line-local { background: var(--viz-local); } .line-cap { background: var(--muted); }
-.heat-0 { fill: var(--heat-0); background: var(--heat-0); } .heat-1 { fill: var(--heat-1); background: var(--heat-1); }
-.heat-2 { fill: var(--heat-2); background: var(--heat-2); } .heat-3 { fill: var(--heat-3); background: var(--heat-3); }
-.heat-4 { fill: var(--heat-4); background: var(--heat-4); } .heat-5 { fill: var(--heat-5); background: var(--heat-5); }
+.heat-0 { fill-opacity: .14; } .heat-1 { fill-opacity: .3; } .heat-2 { fill-opacity: .46; }
+.heat-3 { fill-opacity: .62; } .heat-4 { fill-opacity: .8; } .heat-5 { fill-opacity: 1; }
+i.heat-0 { opacity: .14; } i.heat-1 { opacity: .3; } i.heat-2 { opacity: .46; } i.heat-3 { opacity: .62; } i.heat-4 { opacity: .8; }
 svg.chart [data-heat]:hover { stroke: var(--viz-ink); stroke-width: 1; }
 .legend i.heat-swatch { width: 12px; border-radius: 2px; margin: 0 -4px 0 0; }
-.wait { fill: var(--warn); background: var(--warn); }
+.wait { fill: var(--viz-ink); background: var(--viz-ink); }
+.history-chart { margin-top: 14px; }
+.history-chart .home-sub { margin-bottom: 2px; }
+.chart-total { font-weight: 650; color: var(--text); margin-left: 6px; }
 .range-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 2px 0 6px; }
 .range-row button, .range-row select { font: inherit; font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line);
   background: var(--card); color: var(--muted); cursor: pointer; }
@@ -399,8 +399,6 @@ svg.chart [data-heat]:hover { stroke: var(--viz-ink); stroke-width: 1; }
 .failures { list-style: none; margin: 0; padding: 0; font-size: 13px; }
 .failures li { padding: 5px 0; border-top: 1px solid var(--line); }
 .fail-mark { display: inline-block; width: 16px; color: var(--bad); font-weight: 800; }
-.table-view { margin-top: 6px; }
-.table-view table { margin-top: 6px; font-size: 12px; font-variant-numeric: tabular-nums; }
 .results { list-style: none; margin: 0; padding: 0; }
 .results li { padding: 6px 0; border-top: 1px solid var(--line); }
 .tick-ok { display: inline-block; width: 18px; color: var(--ok); font-weight: 800; }

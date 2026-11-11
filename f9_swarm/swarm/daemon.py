@@ -408,8 +408,8 @@ class Swarm:
     def activity(self) -> dict[str, Any]:
         """Return what the swarm does now, for the front page: every process that runs; the open subforums, each with
         its crew, every agent at work or not, and whether its Admin is awake; the subagents and the sessions of the
-        users without a board; how busy each model is; the runners; today's tokens and dollars, and those of each of
-        the last 24 hours; and the latest accepted conclusions.
+        users without a board; how busy each model is; the runners; today's tokens and dollars; and the latest
+        accepted conclusions.
         """
         now = time.time()
         running = []
@@ -448,15 +448,12 @@ class Swarm:
         today = dt.datetime.fromtimestamp(now, tz=dt.UTC).astimezone()
         midnight = today.replace(hour=0, minute=0, second=0, microsecond=0)
         day = self.history(midnight.timestamp(), (midnight + dt.timedelta(days=1)).timestamp(), DAY)
-        hour = now // 3600 * 3600
-        hours = self.history(hour - 23 * 3600, hour + 3600, 3600)
         owners = {forum["forum"]: forum["owner"] for forum in self.listed_forums()}
         results = [{**post, "owner": owners.get(post["forum"], "")} for post in self.board.accepted(RESULTS)]
         return {
             "now": now, "running": running, "forums": forums, "subagents": agents,
             "sessions": self.board.open_sessions(now - SESSION_SECONDS), "models": self.loads(),
-            "runners": self.pool.listing(), "today": day["buckets"][0], "hours": hours["buckets"],
-            "results": results,
+            "runners": self.pool.listing(), "today": day["buckets"][0], "results": results,
         }  # fmt: skip
 
     def listed_forums(self) -> list[dict[str, Any]]:
@@ -555,6 +552,7 @@ class Swarm:
         buckets = [
             {
                 "start": edges[position], "end": edges[position + 1], "tokens": dict.fromkeys((*TIERS, "other"), 0),
+                "requests_by": dict.fromkeys((*TIERS, "other"), 0), "usd_by": dict.fromkeys((*TIERS, "other"), 0.0),
                 "own": 0, "usd": 0.0, "requests": 0, "gpu_hours": 0.0, "kwh": 0.0, "done": 0, "failed": 0,
                 "accepted": 0, "subagents": 0, "tools": dict.fromkeys(TOOL_VIAS, 0),
                 "slots": {"running": 0.0, "capacity": 0.0, "waiting": 0.0},
@@ -568,11 +566,14 @@ class Swarm:
 
         for row in raw["usage"]:
             if (bucket := at(row)) is not None:
-                tokens = int(row["tokens"] or 0)
-                bucket["tokens"][self.tier(row["model"], row["tier"])] += tokens
+                tier = self.tier(row["model"], row["tier"])
+                tokens, usd, requests = int(row["tokens"] or 0), float(row["usd"] or 0), int(row["requests"] or 0)
+                bucket["tokens"][tier] += tokens
+                bucket["requests_by"][tier] += requests
+                bucket["usd_by"][tier] += usd
                 bucket["own"] += tokens if row["own"] else 0
-                bucket["usd"] += float(row["usd"] or 0)
-                bucket["requests"] += int(row["requests"] or 0)
+                bucket["usd"] += usd
+                bucket["requests"] += requests
         for row in raw["gpu"]:
             if (bucket := at(row)) is not None:
                 bucket["gpu_hours"] += float(row["gpu_hours"] or 0)

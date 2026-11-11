@@ -271,7 +271,6 @@ def test_the_front_page_draws_what_the_swarm_does_now(swarm, runner, tmp_path):
     assert {agent["tier"] for agent in mine["crew"]} == {"claude"} and not mine["admin_awake"]  # idle ones too
     assert mine["tasks"] == {"working": 1} and mine["time"]["phase"] == "none"
     assert found["today"]["tokens"]["local"] == 1000 and found["today"]["requests"] == 3
-    assert len(found["hours"]) == 24 and sum(hour["tokens"]["local"] for hour in found["hours"]) == 1000
     assert found["results"][0]["title"] == "It was the fp16 softmax" and found["results"][0]["owner"] == ME
     assert [(job["forum"], job["what"], job["tier"]) for job in found["running"]] == [
         (forum, "task", "claude"), (f"~{ME}", "agent", "claude")
@@ -330,6 +329,8 @@ def test_the_front_page_draws_the_history_of_any_range(swarm, runner, tmp_path):
     today = days["buckets"][-1]
     assert today["tokens"] == {"local": 1020, "cern": 0, "claude": 100, "other": 7} and today["own"] == 20
     assert (today["usd"], today["requests"], today["gpu_hours"], today["kwh"]) == (0.25, 5, 2.0, 0.4)
+    assert today["requests_by"] == {"local": 4, "cern": 0, "claude": 1, "other": 0}  # by where they ran
+    assert today["usd_by"] == {"local": 0.0, "cern": 0.0, "claude": 0.25, "other": 0.0}
     assert (today["done"], today["failed"], today["accepted"], today["subagents"]) == (1, 1, 1, 1)
     assert today["tools"] == {"board": 4, "agent": 0, "mcp": 2}
     assert today["slots"] == {"running": 1.0, "capacity": 2.0, "waiting": 1.0}  # of the GPU pcs' models

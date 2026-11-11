@@ -1017,3 +1017,17 @@ process.stdout.write(JSON.stringify({few: sideList("side-agents", rows.slice(0, 
     head, rest = found["many"].split("<details", 1)
     assert head.count('class="agent"') == 8 and "3 more" in rest and rest.count('class="agent"') == 3
     assert 'data-keep="side-agents" >' in found["many"] and 'data-keep="side-areas" open>' in found["open"]  # as left
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_the_charts_of_home_have_round_ticks_whole_ones_for_a_count(tmp_path):
+    front = FRONT.read_text()
+    start = front.index("function ticks(")
+    script = tmp_path / "ticks.js"
+    script.write_text(
+        front[start : front.index("\n}\n", start) + 3]
+        + "process.stdout.write(JSON.stringify([ticks(3, true), ticks(0.3), ticks(1, true), ticks(17, true), ticks(0)]));"
+    )
+    done = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60)
+    assert json.loads(done.stdout) == [[0, 1, 2, 3], [0, 0.1, 0.2, 0.3], [0, 1], [0, 5, 10, 15, 20], [0, 1]]
+    assert "Show as a table" not in front and "sparkline" not in front  # every measure a chart of its own
