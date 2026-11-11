@@ -55,6 +55,8 @@ ANY_KEY = "f9"  # the key VS Code asks for: any word, as the endpoint knows you 
 VSCODE_FILE = "chatLanguageModels.json"
 VSCODE_HERE = Path.home() / ".config" / "Code" / "User"  # VS Code's settings, when it runs on this machine
 VSCODE_SERVER = Path.home() / ".vscode-server"  # VS Code's side here, when it runs elsewhere over Remote-SSH
+# The MCP servers of VS Code's chat connected to this machine, and of Copilot's other tools here: in Copilot's format.
+COPILOT_MCP = Path.home() / ".copilot" / "mcp-config.json"
 LAPTOP = {
     "a Mac": "~/Library/Application Support/Code/User/",
     "Windows": "%APPDATA%\\Code\\User\\",
@@ -100,6 +102,14 @@ def add_commands(subcommands: Any, common: argparse.ArgumentParser) -> None:
     )
     endpoint.add_argument(
         "--json", action="store_true", help="print the swarm's models for VS Code's chatLanguageModels.json, to paste"
+    )
+    endpoint.add_argument(
+        "--tools",
+        nargs="?",
+        const=str(COPILOT_MCP),
+        metavar="PATH",
+        help="give VS Code's chat connected to this machine the swarm's tools: their server in Copilot's "
+        f"mcp-config.json at PATH (default: {COPILOT_MCP})",
     )
 
 
@@ -268,6 +278,40 @@ def vscode_provider(config: Config, found: dict[str, Any]) -> dict[str, Any]:
             "models": models}  # fmt: skip
 
 
+def mcp_server() -> dict[str, Any]:
+    """Return the swarm's tools as Copilot's mcp-config.json has a server: `f9-swarm mcp`, by the command that runs
+    it here, which reaches the same files on every pc of the group.
+    """
+    found = shutil.which("f9-swarm")
+    command, args = (found, ["mcp"]) if found else (sys.executable, ["-m", "f9_swarm.cli.main", "mcp"])
+    return {"type": "local", "command": command, "args": args, "env": {}, "tools": ["*"]}
+
+
+def write_tools(path: Path) -> Path:
+    """Put the swarm's tool server in Copilot's mcp-config.json at `path`, which VS Code's chat connected to this
+    machine reads, in place of an earlier one, the other servers kept; return the file.
+    """
+    data: Any = {}
+    if path.is_file() and path.read_text().strip():
+        try:
+            data = json.loads(path.read_text())
+        except ValueError:
+            data = None
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} is not a JSON object, as Copilot reads it: add the server by hand.")
+    stale = data.get("servers")  # VS Code's own format, which Copilot does not read, such as a pasted one
+    if isinstance(stale, dict):
+        stale.pop("f9-swarm", None)
+        if not stale:
+            data.pop("servers")
+    data["mcpServers"] = {**(data.get("mcpServers") or {}), "f9-swarm": mcp_server()}
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w") as file:
+        file.write(json.dumps(data, indent=2) + "\n")
+    return path
+
+
 def write_vscode(target: Path, provider: dict[str, Any]) -> Path:
     """Put `provider` in VS Code's chatLanguageModels.json at `target`, or in the User folder `target`, in place of
     an earlier one of the swarm's, the others kept; return the file, yours alone.
@@ -314,6 +358,13 @@ def endpoint(args: argparse.Namespace, config: Config) -> int:
     if args.json:
         sys.stdout.write(json.dumps(provider, indent=2) + "\n")
         return 0
+    if args.tools:
+        path = write_tools(Path(args.tools).expanduser())
+        sys.stdout.write(
+            f"The swarm's tools are in {path}, which VS Code's chat connected to this machine reads: reload VS Code's "
+            "window, and MCP: List Servers shows f9-swarm; they show among the chat's tools in its Agent mode.\n"
+        )
+        return 0
     if args.vscode:
         path = write_vscode(Path(args.vscode).expanduser(), provider)
         sys.stdout.write(
@@ -328,17 +379,22 @@ def endpoint(args: argparse.Namespace, config: Config) -> int:
     sys.stdout.write(
         f"Your endpoint: {url}, on this machine, for you alone: the swarm's models\n"
         f"  {', '.join(names)}.\n\n"
-        "VS Code's own chat, with no other extension and no GitHub account (VS Code 1.122 or later):\n"
-        "  In VS Code, run Chat: Manage Language Models, Add Models, Custom Endpoint. It asks for a name, such as\n"
-        f"  F9 Swarm, an API key: any word, such as {ANY_KEY}, as the endpoint knows you by your user on this machine;\n"
-        "  and the API type: Chat Completions. In the chatLanguageModels.json it then opens, put in place of its\n"
-        "  new entry what this prints:\n"
-        "      f9-swarm endpoint --json\n"
-        "  Or, when VS Code runs on this machine: f9-swarm endpoint --vscode, which writes it there itself;\n"
-        "  --vscode PATH, in the chatLanguageModels.json or the User folder at PATH.\n"
-        f"  VS Code on another machine, such as over Remote-SSH: if its chat does not reach the endpoint, forward\n"
-        f"  port {found['port']} in VS Code's Ports view.\n\n"
-        "Claude Code on a model of the swarm: f9-swarm chat.\n"
+        "VS Code's own chat, with no other extension and no GitHub account (VS Code 1.122 or later), connected to\n"
+        "this machine, such as over Remote-SSH:\n\n"
+        "  1. The swarm's models. Run Chat: Manage Language Models, Add Models, Custom Endpoint. It asks for a name:\n"
+        f"     F9 Swarm; an API key: any word, such as {ANY_KEY}, as the endpoint knows you by your user here; and the\n"
+        "     API type: Chat Completions. In the chatLanguageModels.json it then opens, put in place of its new entry\n"
+        "     what this prints:\n"
+        "         f9-swarm endpoint --json\n"
+        "     They then show in the chat's model picker, such as qwen3.8-27b (F9, local).\n\n"
+        "  2. The swarm's tools: its knowledge base, arXiv, ATLAS Search and agents. Run here:\n"
+        "         f9-swarm endpoint --tools\n"
+        f"     It adds their server to {COPILOT_MCP}, which VS Code's chat connected to this machine\n"
+        "     reads, as MCP: Open Remote User Configuration shows. Reload VS Code's window: MCP: List Servers then\n"
+        "     shows f9-swarm, and its tools show among the chat's tools in its Agent mode.\n\n"
+        f"  If the chat does not reach the endpoint, forward port {found['port']} in VS Code's Ports view. VS Code on\n"
+        "  this machine itself: f9-swarm endpoint --vscode writes the models into its settings.\n\n"
+        "Claude Code on a model of the swarm, with its tools: f9-swarm chat.\n"
         f"Another assistant of OpenAI's API, such as Continue or Cline: base URL {url}/v1, any key, and a model\n"
         f"above; a request for another model gets {first.name if first else 'none'}.\n"
         + (f"Your key, for a program of another user: {key}\n" if args.show_key else "")
