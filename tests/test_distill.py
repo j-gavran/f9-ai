@@ -174,7 +174,7 @@ def test_three_passes_and_a_fourth_propose_prompts_that_a_master_reviews_and_ado
     assert distillations.adopt(ME, number, "sharper workers") == {"version": "v1"}
     assert daemon.library.distillation(number)["status"] == "adopted"
     assert daemon.library.version_files("v1") == {
-        "roles/worker.md": f"{edited}\n", "specialists/root-expert.md": "Like: worker\nKnows ROOT.\n",
+        "roles/worker.md": f"{edited}\n", "specialists/root-expert.md": "Knows ROOT.\n",
     }  # fmt: skip
     assert daemon.library.get("root-expert")["prompt"] == "Knows ROOT."  # a new specialist joins the library
     assert daemon.library.active() == "config"  # until a master makes it the active one

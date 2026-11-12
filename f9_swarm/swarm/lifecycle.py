@@ -24,7 +24,7 @@ GONE_RETRY = 600.0  # seconds between tries at such a directory that would not a
 ADMIN_MODES = ("headless", "manual")
 # The files a swarm keeps a copy of, as NAME.yaml in its directory: the models of its crew, the specialists the
 # Admin may hire, and the skills of the agents. Skills come last, since they name specialists.
-SWARM_FILES = ("crew", "specialists", "skills")
+SWARM_FILES = ("crew", "specialists", "skills", "prompts")  # prompts: a version of the optimized prompts
 
 
 @dataclass
@@ -330,7 +330,9 @@ def discard(path: Path) -> None:
 
 
 def files_of(directory: Path) -> dict[str, Path]:
-    """Return the copies of the crew, specialists and skills files that the swarm in `directory` keeps."""
+    """Return the copies of the crew, specialists and skills files that the swarm in `directory` keeps, and the
+    prompts of the version it runs with, when it took optimized ones.
+    """
     found = {}
     for name in SWARM_FILES:
         copy = directory / f"{name}.yaml"

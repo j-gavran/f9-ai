@@ -1257,7 +1257,7 @@ async function viewNew() {
           budget_usd: Number(field("budget_usd").value), budget_gpu_hours: Number(field("budget_gpu_hours").value),
           time_limit_minutes: Math.round(60 * Number(field("time_hours").value)), wrap_up_percent: Number(field("wrap_up").value),
           run_on: field("run_on").checked ? "owner" : "any", check: field("check").value.trim() || null,
-          finding_checks: field("finding_checks").checked,
+          finding_checks: field("finding_checks").checked, prompts: field("prompts").checked,
         });
         editing = false;
         location.href = forumLink(answer.forum);
@@ -1292,6 +1292,8 @@ async function viewNew() {
       <label class="choice"><input type="checkbox" name="run_on"> Run its work on my runner alone, for work that needs my machine</label>
       <label class="choice"><input type="checkbox" name="finding_checks" checked> Have another agent check each new finding: leave it off for a
         goal such as a text to write, whose conclusions the reviewers judge all the same</label>
+      <label class="choice"><input type="checkbox" name="prompts"${options.prompts === "config" ? " disabled" : ""}> Use optimized prompts${options.prompts === "config"
+        ? ": none yet, the swarm's masters adopt them on its Prompt optimization page" : `, version ${esc(options.prompts)}, which the swarm learned from its board: the subforum keeps it while it runs`}</label>
       <div><button type="submit" class="primary">Open the subforum</button> <span class="hint note"></span></div>
     </form>`;
 }
@@ -1671,7 +1673,26 @@ function distillSection(data) {
     ${rows ? `<table class="sortable"><tr><th>#</th><th>Started</th><th>By</th><th>State</th><th>Model</th><th>Spent</th><th>Corpus</th><th></th></tr>${rows}</table>` : ""}</div>
     <div class="card"><h3>Versions of the prompts</h3><div class="meta">New subforums take the active version when their owner ticks
     <em>Use optimized prompts</em>; a subforum that runs keeps the version it started with. Every task and post says its version.</div>
-    <table><tr><th>Version</th><th>What it is</th><th>By</th><th>Made</th><th></th></tr>${versions}</table></div>`;
+    <table><tr><th>Version</th><th>What it is</th><th>By</th><th>Made</th><th></th></tr>${versions}</table></div>
+    ${resultsCard(data.results || [])}`;
+}
+
+// How each version of the prompts does in live work: a rate with its counts, so that a small one reads as one.
+function resultsCard(results) {
+  const none = '<span class="meta">none yet</span>';
+  const share = (value, of) => (value === null || value === undefined ? none : `${Math.round(100 * value)}% <span class="meta">${of}</span>`);
+  const sort = (value) => (value === null || value === undefined ? -1 : value);
+  const rows = results.map((row) => `<tr><td>${esc(row.version)}</td><td>${row.tasks}</td><td>${row.accepted}</td>
+    <td data-sort="${sort(row.first_pass_rate)}">${share(row.first_pass_rate, `${row.first_pass} of ${row.decided}`)}</td>
+    <td data-sort="${sort(row.waste_share)}">${share(row.waste_share, `$${row.wasted.toFixed(2)} of $${row.usd.toFixed(2)}`)}</td>
+    <td data-sort="${sort(row.false_accept_rate)}">${share(row.false_accept_rate, `${row.false_accepts} of ${row.audited} audited`)}</td>
+    <td data-sort="${sort(row.usd_per_accepted)}">${row.usd_per_accepted === null ? none : `$${row.usd_per_accepted.toFixed(2)}`}</td></tr>`).join("");
+  return `<div class="card"><h3>How each version does</h3><div class="meta">In live work, every subforum's but the benchmark's,
+    by the version each task ran with. First-pass acceptance: accepted at the first attempt, with no challenge and no fix, of the
+    results decided. Waste: the dollars of failed and cancelled tasks. False accepts: wrong or partly correct, of the accepted
+    results audited. A few tasks say little: compare versions on many.</div>
+    ${rows ? `<table class="sortable"><tr><th>Version</th><th>Work tasks</th><th>Accepted</th><th>First-pass acceptance</th><th>Waste</th>
+    <th>False accepts</th><th>Dollars per accepted result</th></tr>${rows}</table>` : '<div class="meta">No work yet.</div>'}</div>`;
 }
 
 // What a sentence-by-sentence comparison of a prompt shows: what goes struck out, what comes underlined.
