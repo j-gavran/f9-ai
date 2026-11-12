@@ -668,6 +668,17 @@ def test_a_person_adds_a_file_and_bad_sources_are_refused(kb):
         kb.add("", "jang", title="What we learned")
 
 
+def test_a_site_that_cannot_be_reached_says_why_as_a_knowledge_error(monkeypatch):
+    monkeypatch.setattr(knowledge_module, "public", lambda url: None)  # no name lookup in the test
+
+    def stream(client, method, url):
+        raise knowledge_module.httpx.ConnectError("[SSL: SSLV3_ALERT_HANDSHAKE_FAILURE] handshake failure")
+
+    monkeypatch.setattr(knowledge_module.httpx.Client, "stream", stream)
+    with pytest.raises(KnowledgeError, match=r"https://example\.org/paper could not be fetched: ConnectError: \[SSL"):
+        knowledge_module.fetch("https://example.org/paper")  # not a traceback in the daemon's log
+
+
 def test_only_public_addresses_are_fetched():
     for url in ("http://127.0.0.1:8480/api/front", "http://localhost/x", "ftp://example.org/x", "http://10.0.0.1/"):
         with pytest.raises(KnowledgeError):
