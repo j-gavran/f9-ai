@@ -16,7 +16,7 @@ from f9_swarm.agents.runs import Run, RunStore
 from f9_swarm.cli import master as master_commands
 from f9_swarm.config import load_config
 from f9_swarm.swarm import member
-from f9_swarm.swarm.allocations import SETTING, Allocations, taken_out
+from f9_swarm.swarm.allocations import SETTING, Allocations, span_of, taken_out, within
 from f9_swarm.swarm.board import Board
 from f9_swarm.swarm.hub import route
 from f9_swarm.swarm.link import DaemonLink
@@ -55,6 +55,33 @@ def test_the_allocations_load_tolerantly_and_say_what_holds_for_whom():
     assert rules.caps_on("x", "carol", "small") == [] and rules.reserves_on("m") == [("forum:y", 2)]
     assert rules.taken_out("a", "m") and not rules.taken_out("a", "small") and rules.taken_out("b", "small")
     assert taken_out({"b": ["*"]}, "b", "m") and not taken_out({}, "b", "m")
+
+
+def at(hour, minute=0):
+    """Return the moment of today at `hour`:`minute`, by the local clock, as the daemon reads the hours of a pc."""
+    moment = time.localtime()
+    return time.mktime((moment.tm_year, moment.tm_mon, moment.tm_mday, hour, minute, 0, 0, 0, -1))
+
+
+def window(start, end):
+    """Return the hours HH:MM-HH:MM from `start` to `end` seconds from now."""
+    return "-".join(time.strftime("%H:%M", time.localtime(time.time() + offset)) for offset in (start, end))
+
+
+def test_a_pc_takes_agents_only_its_hours_and_is_out_of_every_model_the_rest_of_the_day():
+    assert span_of("23:00-07:00") == (1380, 420) and span_of(" 08:30-17:00 ") == (510, 1020)
+    for wrong in ("23:00", "24:00-07:00", "7:00-8:00", "08:00-08:00", "late"):
+        assert span_of(wrong) is None
+    assert within((1380, 420), 0) and within((1380, 420), 1400) and not within((1380, 420), 720)
+    assert within((510, 1020), 600) and not within((510, 1020), 1020)  # up to its end, not at it
+    rules = Allocations(out={"a": ["m"]}, hours={"pc17": "23:00-07:00"})
+    assert not rules.closed("pc17", at(23, 30)) and not rules.closed("pc17", at(6, 59)) and rules.closed("pc17", at(7))
+    assert rules.closed("pc17", at(12)) and not rules.closed("a", at(12))  # a pc without hours takes them any hour
+    assert rules.out_now(at(12)) == {"a": ["m"], "pc17": ["*"]} and rules.out_now(at(1)) == {"a": ["m"]}
+    assert Allocations.load(rules.dump()) == rules
+    assert Allocations.load('{"hours": {"pc17": "late"}}').hours == {}  # no hours: left out
+    now = Allocations(hours={"x": window(3600, 7200), "y": window(-3600, 3600)})
+    assert now.taken_out("x", "m") and not now.taken_out("y", "m") and now.as_dict()["closed"] == ["x"]
 
 
 def test_a_subforum_kept_off_the_gpus_or_at_its_cap_waits_without_holding_up_the_others(pool):
@@ -194,6 +221,26 @@ def test_a_master_allocates_with_a_reason_and_everyone_reads_the_allocations(mas
     assert httpx.get(f"{master.url}/api/master", params={"token": master.mine}).json()["allocations"]["out"] == {
         "b": ["*"]
     }
+    # A pc that takes agents only some hours of the day: out of every model the rest of it, as the agents read it.
+    later = window(3600, 7200)
+    start, end = later.split("-")
+    hours = call(master, master.mine, f"{path}/hours", {"pc": "a", "start": start, "end": end, "reason": "its owner"})
+    assert hours.status_code == 200 and hours.json()["hours"] == {"a": later} and hours.json()["closed"] == ["a"]
+    assert route(daemon.hubs[forum], agent, "GET", "/api/allocations", {}, {})["out"]["a"] == ["*"]
+    refused = call(master, master.mine, f"{path}/hours", {"pc": "a", "start": "25:00", "end": end, "reason": "x"})
+    assert refused.status_code == 400 and "Give the hours as HH:MM to HH:MM" in refused.json()["error"]
+    gone = {"pc": "nope", "start": "23:00", "end": "07:00", "reason": "x"}
+    assert call(master, master.mine, f"{path}/hours", gone).status_code == 404
+    args = argparse.Namespace(master_command="alloc", alloc_command="hours", pc="a", span="23:00-07:00", reason="night")
+    assert master_commands._act(args, link, master.mine) == 0
+    now = "no new agents now" if daemon.pool.allocations.closed("a") else "takes agents now"
+    assert capsys.readouterr().out == (
+        "The allocations now:\n  pc b: out of every model\n"
+        f"  pc a: takes agents only 23:00-07:00, out of every model the rest of the day ({now})\n"
+    )
+    args = argparse.Namespace(master_command="alloc", alloc_command="hours", pc="a", span="any", reason="any hour")
+    assert master_commands._act(args, link, master.mine) == 0
+    assert daemon.pool.allocations.hours == {} and "a" not in daemon.pool.allocations.out_now()
 
 
 def test_the_pool_counts_the_subforums_that_share_a_model(pool):

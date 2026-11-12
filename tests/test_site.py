@@ -231,6 +231,11 @@ def test_the_allocations_show_to_everyone_and_the_masters_change_them_with_a_rea
     assert 'label.hidden = !label.dataset.for.split(" ").includes(field("kind").value)' in form  # its fields
     assert "if (!reason) {" in form and "await api(`/api/master/allocations/${kind}`, {...payload, reason});" in form
     assert 'kind === "reserve" ? local' in form  # a reserve, on the models of the GPU pcs alone
+    # The hours a pc takes agents: its form asks from when to when, and its line says whether it takes them now.
+    assert '<label data-for="hours">From <input name="start" type="time" value="23:00">' in master
+    assert 'hours: {pc: field("pc").value, start: field("start").value, end: field("end").value}' in form
+    assert 'undo("Any hour", "hours", {pc, start: "", end: ""})' in master
+    assert "(rules.closed || []).includes(pc)" in front
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")

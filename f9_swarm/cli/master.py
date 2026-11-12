@@ -72,7 +72,16 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     pc.add_argument("pc")
     pc.add_argument("model", help="a model the pc serves, or * for every one")
     pc.add_argument("state", choices=["out", "in"])
-    for parser in kinds.choices.values():  # weight, cap, reserve, gpu and pc
+    hours = kinds.add_parser(
+        "hours",
+        parents=[common],
+        help="let a pc take agents only some hours of the day, such as 23:00-07:00, or any hour",
+    )
+    hours.add_argument("pc")
+    hours.add_argument(
+        "span", help="HH:MM-HH:MM by the daemon's clock, such as 23:00-07:00 across midnight; any: no limit"
+    )
+    for parser in kinds.choices.values():  # weight, cap, reserve, gpu, pc and hours
         parser.add_argument("--reason", required=True, help=REASON)
     kill = actions.add_parser(
         "kill", parents=[common], help="kill processes: one by its key, or those of a subforum or of a user's runner"
@@ -180,6 +189,9 @@ def _act(args: argparse.Namespace, link: DaemonLink, token: str) -> int:
             data.update({"who": args.who, "model": args.model, "agents": args.agents})
         elif kind == "gpu":
             data.update({"forum": args.forum, "allowed": args.state == "on"})
+        elif kind == "hours":
+            start, _, end = ("" if args.span == "any" else args.span).partition("-")
+            data.update({"pc": args.pc, "start": start, "end": end})
         else:
             data.update({"pc": args.pc, "model": args.model, "out": args.state == "out"})
         rules = link.call("POST", f"/api/master/allocations/{kind}", token, data)
@@ -224,6 +236,9 @@ def allocation_lines(rules: dict[str, Any]) -> list[str]:
     lines.extend(f"forum:{forum}: off the GPU pcs" for forum in rules["no_gpu"])
     for pc, models in rules["out"].items():
         lines.extend(f"pc {pc}: out of {'every model' if model == '*' else model}" for model in models)
+    for pc, span in rules.get("hours", {}).items():
+        now = "no new agents now" if pc in rules.get("closed", []) else "takes agents now"
+        lines.append(f"pc {pc}: takes agents only {span}, out of every model the rest of the day ({now})")
     return lines
 
 
