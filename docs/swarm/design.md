@@ -129,8 +129,8 @@ as pcs join or leave; `f9-swarm hosts` shows it as it is now. By the size of the
 | GPU | Model | Roles |
 |---|---|---|
 | 24 GB | Qwen3.8-27B (4-bit), or another big model a crew picks | Workers, reviewers, Inspector, Planner, Deputy |
-| 8 GB | Qwen3.5-9B (4-bit) | Agents of the crews that pick it |
-| 8 GB | Qwen3-Embedding-0.6B (8-bit) | The board by meaning: no agent |
+| 8 GB, each | Qwen3-Embedding-0.6B (8-bit) | The board and the knowledge base by meaning, each a share: no agent |
+| 8 GB, each | Granite-Docling-258M | The knowledge base's PDFs: no agent |
 
 - **One model per GPU.** Serve each with continuous batching so it handles several agents at once. The pcs' GPUs have no NVLink, so splitting one model across cards costs more than it gains.
 - **Quants every GPU runs.** Use GGUF, AWQ/GPTQ or EXL3 builds rather than NVFP4, which needs a Blackwell GPU.

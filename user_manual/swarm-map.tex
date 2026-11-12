@@ -123,8 +123,8 @@
 
   % ---- The models ------------------------------------------------------------------------------------------------
   \node[part=f9orange, text width=6.64cm, minimum height=1.1cm] (embedpcs) at (20.15,13.2)
-    {\mt{Small GPU pcs}: 8 GB, one model each\\ \texttt{qwen3.5-9b}, a small model for the agents, two at once\\
-      \texttt{qwen3-embedding-0.6b}, for the board: a text into 1,024 numbers, its vector};
+    {\mt{Small GPU pcs}: 8 GB, for the board and the knowledge base alone\\ \texttt{qwen3-embedding-0.6b} on
+      each: a text into 1,024 numbers, its vector\\ \texttt{granite-docling-258m}, which reads PDFs};
   \draw[region=f9orange] (20.15,7.0) rectangle (27.0,11.8);
   \node[rtitle=f9orange!80!black] at (20.35,11.65) {GPU pcs of 24 GB, those \texttt{config.yaml} lists};
   \foreach \i/\pc in {0/pc A, 1/pc B, 2/pc C, 3/pc D, 4/pc E, 5/\dots} {

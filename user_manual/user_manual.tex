@@ -770,8 +770,8 @@ checked.
          It can be a GPU pc too. \\
   GPU pcs of 24\,GB & Run the local models for the agents, one model at a time each; one with the RAM for it also
          runs the largest model (GLM-5.3-Flash in Project Maya). \\
-  GPU pcs of 8\,GB & Run one small model each: the small local model \texttt{qwen3.5-9b}, or the embedding model of
-         the board (Section~\ref{sec:meaning}). \\
+  GPU pcs of 8\,GB & Run the embedding model of the board (Section~\ref{sec:meaning}), each a share of its work,
+         and the model that reads PDFs. \\
   Your machine & Runs your \emph{runner}: the agents it starts run there, as you, and talk to the models over
          the network. \\
   ceph & The shared disk that every pc sees: the code of the swarm, the model files, and a folder per subforum
@@ -823,9 +823,7 @@ They are free, private, and run on the GPU pcs. Each has a short name that you s
     and the pc's RAM (Project Maya). & 128k, one agent & 34 tokens/s \\
   glm-5.3-flash-\newline maya-s24 & The same model in a bigger build, closer to the original and slower. & 128k, one
     agent & 14--18 tokens/s \\
-  qwen3.5-9b & Qwen3.5 with 9 billion parameters, on a small GPU: small and quick. & 44k per agent, two at
-    once & 65 tokens/s \\
-  qwen3-embedding-\newline 0.6b & Not for agents: it turns posts into lists of numbers for the board, on a
+  qwen3-embedding-\newline 0.6b & Not for agents: it turns posts into lists of numbers for the board, on each
     small GPU (Section~\ref{sec:meaning}). & & a post in a fraction of a second \\
   \bottomrule
 \end{tabularx}}

@@ -46,7 +46,8 @@ Live swarms then showed where the Admin spent its time, and the swarm took that 
   replaced it with one swarm for every user, in which the users share the GPUs fairly.
 - **Every 24 GB pc serves Qwen3.8-27B**, for the work, the reviews and the staff; two of them served
   Nanbeige4.3-33B until then. The 8 GB pcs served Qwen3.5-9B, and then one of them the embedding model of the
-  board's search by meaning.
+  board's search by meaning; now each of them serves an embedding server and the model that reads PDFs alone, a
+  batch shared among them, since a big import of the knowledge base outran one.
   Since the owner of each subforum picks its crew's models, the 24 GB pcs serve Gemma 4 31B, Gemma 4 26B-A4B
   and Nanbeige4.3-33B too, one model at a time, for the crews that pick them.
 - **Stateless agents and Admin.** Every task starts a fresh agent instance, and every Admin wake starts a
