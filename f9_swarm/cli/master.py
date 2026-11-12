@@ -108,6 +108,12 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
         "and each pledge's spend today",
     )
     reset.add_argument("--reason", required=True, help=REASON)
+    corpus = actions.add_parser(
+        "corpus", parents=[common], help="export the board as the corpus that the prompt optimization learns from"
+    )
+    corpus.add_argument("--since", default="", help="only the subforums made since this day, YYYY-MM-DD")
+    corpus.add_argument("--leave-out", default="", help="subforums to leave out, by name, separated by commas")
+    corpus.add_argument("--no-transcripts", action="store_true", help="without the transcripts of the runs")
 
 
 def _print(text: str) -> None:
@@ -138,6 +144,13 @@ def _act(args: argparse.Namespace, link: DaemonLink, token: str) -> int:
     action = args.master_command
     if action == "status":
         status(link.call("GET", "/api/master", token))
+        return 0
+    if action == "corpus":
+        since = time.mktime(time.strptime(args.since, "%Y-%m-%d")) if args.since else 0.0
+        payload = {"since": since, "leave_out": args.leave_out, "transcripts": not args.no_transcripts}
+        found = link.call("POST", "/api/optimize/corpus", token, payload)
+        _print(f"The corpus is in {found['path']}: {found['subforums']} subforums, {found['tasks']} tasks, "
+               f"{found['posts']} posts, {found['wakes']} wakes, {found['transcripts']} transcripts.")  # fmt: skip
         return 0
     data: dict[str, Any] = {"reason": args.reason}
     if action in FORUM_ACTIONS:

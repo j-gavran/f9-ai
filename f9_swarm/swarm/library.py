@@ -1,6 +1,9 @@
 """The swarm's role library: the specialists of the swarm and of its subforums, and every role an Admin made for a
 subforum, kept in a database of their own beside the board, so that the Admins of every subforum find them, by
 meaning and by words, and hire them as they are. A role stays there when its subforum is deleted.
+
+It keeps the versions of the prompts too, which the prompt optimization makes: each distillation of the board, its
+candidate prompts as a master reviews them, and the versions the masters adopted, one of them active.
 """
 
 import json
@@ -28,7 +31,27 @@ CREATE TRIGGER IF NOT EXISTS roles_ad AFTER DELETE ON roles BEGIN
 END;
 CREATE TABLE IF NOT EXISTS pending (role INTEGER PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS distillations (
+    id INTEGER PRIMARY KEY, status TEXT NOT NULL, settings TEXT NOT NULL DEFAULT '{}', corpus TEXT NOT NULL DEFAULT '',
+    agents TEXT NOT NULL DEFAULT '[]', counts TEXT NOT NULL DEFAULT '{}', usd REAL NOT NULL DEFAULT 0,
+    error TEXT NOT NULL DEFAULT '', report TEXT NOT NULL DEFAULT '',
+    by TEXT NOT NULL DEFAULT '', created REAL NOT NULL, ended REAL
+);
+CREATE TABLE IF NOT EXISTS candidates (
+    distillation INTEGER NOT NULL, path TEXT NOT NULL, current TEXT NOT NULL DEFAULT '', proposed TEXT NOT NULL,
+    text TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', PRIMARY KEY (distillation, path)
+);
+CREATE TABLE IF NOT EXISTS versions (
+    id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, distillation INTEGER, parent TEXT NOT NULL DEFAULT '',
+    by TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', created REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS version_files (
+    version INTEGER NOT NULL, path TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY (version, path)
+);
 """
+DISTILL_STATES = ("exporting", "distilling", "reconciling", "review", "adopted", "rejected", "failed", "stopped")
+FILE_STATES = ("pending", "accepted", "rejected")
+CONFIG = "config"  # the version of the prompts of the config: none adopted, or none active
 SOURCES = ("specialists", "admin")  # a specialist of a specialists file, or a role an Admin made
 # What a search asks the embedding model, Qwen3-Embedding, which embeds a question with an instruction of what to find.
 QUERY = "Instruct: Given the know-how a piece of work needs, find the roles of agents who have it\nQuery: "
@@ -160,6 +183,134 @@ class RoleLibrary:
         by_id = {int(row["id"]): _role(row) for row in rows}
         return [by_id[role] for role in ranked if role in by_id]
 
+    # The distillations of the board, their candidate prompts, and the versions the masters adopted.
+
+    def add_distillation(self, by: str, settings: dict[str, Any]) -> int:
+        """Begin a distillation that master `by` started with `settings`; return it."""
+        with self._lock:
+            cursor = self._db.execute(
+                "INSERT INTO distillations (status, settings, by, created) VALUES ('exporting', ?, ?, ?)",
+                (json.dumps(settings), by, time.time()),
+            )
+        return int(cursor.lastrowid or 0)
+
+    def distillation(self, number: int) -> dict[str, Any] | None:
+        """Return distillation `number`, or None."""
+        with self._lock:
+            row = self._db.execute("SELECT * FROM distillations WHERE id = ?", (number,)).fetchone()
+        return _distillation(row) if row is not None else None
+
+    def distillations(self, limit: int = 50) -> list[dict[str, Any]]:
+        """Return the latest distillations, the latest first."""
+        with self._lock:
+            rows = self._db.execute("SELECT * FROM distillations ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        return [_distillation(row) for row in rows]
+
+    def update_distillation(self, number: int, **fields: Any) -> None:
+        """Change fields of distillation `number`."""
+        allowed = {"status", "corpus", "agents", "counts", "usd", "error", "report", "ended"}
+        if not fields or set(fields) - allowed:
+            raise ValueError(f"Only {', '.join(sorted(allowed))} of a distillation change.")
+        if "status" in fields and fields["status"] not in DISTILL_STATES:
+            raise ValueError(f"A distillation is one of {', '.join(DISTILL_STATES)}, not {fields['status']}.")
+        for name in ("agents", "counts"):
+            if name in fields:
+                fields[name] = json.dumps(fields[name])
+        assignments = ", ".join(f"{name} = ?" for name in fields)
+        with self._lock:
+            self._db.execute(f"UPDATE distillations SET {assignments} WHERE id = ?", (*fields.values(), number))  # noqa: S608  names checked
+
+    def stop_unfinished(self) -> int:
+        """End the distillations that were under way when the daemon stopped, whose agents went with it."""
+        with self._lock:
+            cursor = self._db.execute(
+                "UPDATE distillations SET status = 'failed', error = 'The daemon restarted while it ran.', ended = ?"
+                " WHERE status IN ('exporting', 'distilling', 'reconciling')",
+                (time.time(),),
+            )
+        return int(cursor.rowcount)
+
+    def add_candidates(self, number: int, files: dict[str, tuple[str, str]]) -> None:
+        """Keep the prompts that distillation `number` proposes, by path: the current text and the proposed one."""
+        with self._lock:
+            self._db.executemany(
+                "INSERT OR REPLACE INTO candidates (distillation, path, current, proposed, text) VALUES (?, ?, ?, ?, ?)",
+                [(number, path, current, proposed, proposed) for path, (current, proposed) in sorted(files.items())],
+            )
+
+    def candidates(self, number: int) -> list[dict[str, Any]]:
+        """Return the prompts that distillation `number` proposes, by path."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT * FROM candidates WHERE distillation = ? ORDER BY path", (number,)
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def judge_candidate(self, number: int, path: str, status: str, text: str | None = None) -> None:
+        """Accept or reject the prompt `path` that distillation `number` proposes, with `text` as edited."""
+        if status not in FILE_STATES:
+            raise ValueError(f"A proposed prompt is one of {', '.join(FILE_STATES)}, not {status}.")
+        with self._lock:
+            cursor = self._db.execute(
+                "UPDATE candidates SET status = ?, text = COALESCE(?, text) WHERE distillation = ? AND path = ?",
+                (status, text, number, path),
+            )
+        if not cursor.rowcount:
+            raise ValueError(f"Distillation {number} proposes no {path}.")
+
+    def add_version(self, files: dict[str, str], by: str, distillation: int | None = None, note: str = "") -> str:
+        """Keep a version of the prompts, `files` by path, that master `by` adopted, from `distillation`; return its
+        name, v1, v2 and on.
+        """
+        with self._lock:
+            count = self._db.execute("SELECT COUNT(*) FROM versions").fetchone()[0]
+            name = f"v{int(count) + 1}"
+            cursor = self._db.execute(
+                "INSERT INTO versions (name, distillation, parent, by, note, created) VALUES (?, ?, ?, ?, ?, ?)",
+                (name, distillation, self.active(), by, note, time.time()),
+            )
+            self._db.executemany(
+                "INSERT INTO version_files (version, path, text) VALUES (?, ?, ?)",
+                [(cursor.lastrowid, path, text) for path, text in sorted(files.items())],
+            )
+        return name
+
+    def versions(self) -> list[dict[str, Any]]:
+        """Return the versions, the latest first, each with the paths of its files."""
+        with self._lock:
+            rows = self._db.execute("SELECT * FROM versions ORDER BY id DESC").fetchall()
+            paths = self._db.execute("SELECT version, path FROM version_files ORDER BY path").fetchall()
+        files: dict[int, list[str]] = {}
+        for row in paths:
+            files.setdefault(int(row["version"]), []).append(str(row["path"]))
+        return [{**dict(row), "files": files.get(int(row["id"]), [])} for row in rows]
+
+    def version_files(self, name: str) -> dict[str, str]:
+        """Return the files of version `name` by path: none for the config's."""
+        if name in ("", CONFIG):
+            return {}
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT f.path, f.text FROM version_files f JOIN versions v ON v.id = f.version WHERE v.name = ?",
+                (name,),
+            ).fetchall()
+            known = self._db.execute("SELECT 1 FROM versions WHERE name = ?", (name,)).fetchone()
+        if known is None:
+            raise ValueError(f"There is no version {name} of the prompts.")
+        return {str(row["path"]): str(row["text"]) for row in rows}
+
+    def active(self) -> str:
+        """Return the version of the prompts that new subforums take when asked: config when none."""
+        with self._lock:
+            row = self._db.execute("SELECT value FROM meta WHERE key = 'active'").fetchone()
+        return str(row[0]) if row is not None and row[0] else CONFIG
+
+    def activate(self, name: str) -> None:
+        """Make version `name` the active one; config for none."""
+        self.version_files(name)  # it exists
+        with self._lock:
+            self._db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('active', ?)", (name,))
+
     # The vectors, which the daemon has the runners make.
 
     @staticmethod
@@ -218,6 +369,15 @@ class RoleLibrary:
             self.vectors
             and self._db.execute("SELECT 1 FROM sqlite_master WHERE name = 'vec_roles'").fetchone() is not None
         )
+
+
+def _distillation(row: sqlite3.Row) -> dict[str, Any]:
+    """Return a distillation of the database as a dict, its settings and agents decoded."""
+    found = dict(row)
+    found["settings"] = json.loads(found["settings"] or "{}")
+    found["agents"] = json.loads(found["agents"] or "[]")
+    found["counts"] = json.loads(found["counts"] or "{}")
+    return found
 
 
 def _role(row: sqlite3.Row) -> dict[str, Any]:

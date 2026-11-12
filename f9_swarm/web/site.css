@@ -56,6 +56,11 @@ main { max-width: 1180px; margin: 0 auto; padding: 16px; display: grid; grid-tem
 .t-audit { color: #8e44ad; }
 .merge-acts { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
 .optimize-form { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); align-items: end; margin-top: 10px; }
+.prompt-diff { white-space: pre-wrap; line-height: 1.5; margin-top: 6px; }
+.prompt-diff del { background: rgba(220, 53, 69, .18); }
+.prompt-diff ins { background: rgba(40, 167, 69, .2); text-decoration: none; }
+.report-text { white-space: pre-wrap; }
+.candidate textarea { width: 100%; font-family: var(--mono, monospace); }
 .v-accepted { background: var(--ok); color: #fff; border-color: var(--ok); } .v-rejected { background: var(--bad); color: #fff; border-color: var(--bad); }
 .v-contested { background: var(--warn); color: #fff; border-color: var(--warn); }
 .pinned { color: var(--orange); font-weight: 700; font-size: 12px; margin-right: 6px; }

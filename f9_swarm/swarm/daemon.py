@@ -145,7 +145,6 @@ class Swarm:
         self.relays = Relays(self.pool, self.board, config)  # their sessions' requests to the pledges of others
         self.hubs: dict[str, Hub] = {}  # the open subforums
         self.master = Master(self)  # what the swarm's masters see and do
-        self.optimizer = Optimizer(self)  # how the swarm learns from its board: the masters' audits, to begin with
         self._views: dict[str, Hub] = {}  # the hubs that show a closed subforum on the website, and run nothing
         self._lock = threading.RLock()
         self._stopping = threading.Event()
@@ -170,6 +169,7 @@ class Swarm:
         # The role library: every subforum's specialists and the roles their Admins made, beside the board.
         self.library = RoleLibrary(self.directory / "library.db")
         self.seed_library()
+        self.optimizer = Optimizer(self)  # how the swarm learns from its board: audits, distillations, versions
 
     def is_master(self, user: str) -> bool:
         """Return whether `user` is a master of the swarm, who steers every subforum, job, pc and user: one of
@@ -1375,6 +1375,8 @@ class DaemonHandler(BaseHTTPRequestHandler):
                     raise Forbidden("Only the swarm's masters optimize its prompts.")
                 if method == "GET" and parts == ["api", "optimize"]:
                     self._json(200, swarm.optimizer.overview())
+                elif method == "GET":
+                    self._json(200, swarm.optimizer.get(parts[2:]))
                 elif method == "POST":
                     self._json(200, swarm.optimizer.act(user, parts[2:], data))
                 else:

@@ -60,10 +60,12 @@ class Subagent:
     client: str = ""  # what started it: Claude Code, VS Code, f9-swarm run
     used: tuple[int, int, int, float, int] = (0, 0, 0, 0.0, 0)  # tokens in, cached and out, dollars, requests: as told
     tools: dict[str, int] = field(default_factory=dict)  # its tool calls, as it last told them
+    cap_usd: float = 0.0  # it stops at its next turn once it spent this, such as a pass of a distillation; 0: no cap
 
     def shown(self) -> dict[str, Any]:
         """Return it as its user sees it: without its token, its task in short."""
         found = {key: value for key, value in asdict(self).items() if key not in ("token", "used", "tools")}
+        found["usd"] = self.used[3]
         found["task"] = self.task[:300]
         return found
 
@@ -120,9 +122,13 @@ class Subagents:
             raise BoardError(f"The folder {subdir} is not inside its copy.")
         if mode == "none":
             copy, subdir = "", ""
+        try:
+            cap = float(data.get("cap_usd") or 0.0)
+        except (TypeError, ValueError):
+            raise BoardError(f"The cap of a subagent's dollars is a number, not {data.get('cap_usd')!r}.") from None
         agent = Subagent(
             secrets.token_hex(4), user, name, mode, workdir, str(data.get("effort") or ""), task, copy=copy,
-            subdir=subdir, client=str(data.get("client") or "")[:CLIENT_CHARS],
+            subdir=subdir, client=str(data.get("client") or "")[:CLIENT_CHARS], cap_usd=max(0.0, cap),
         )  # fmt: skip
         with self._lock:
             self.agents[agent.id] = agent
@@ -221,11 +227,15 @@ class Subagents:
         return {"taken": True}
 
     def progress(self, token: str, data: dict[str, Any]) -> dict[str, Any]:
-        """Take what the subagent whose token is `token` used so far, and tell it whether to stop."""
+        """Take what the subagent whose token is `token` used so far, and tell it whether to stop: once it spent its
+        cap.
+        """
         agent = self.of_token(token)
         if agent is None:
             raise Forbidden("No subagent has this token.")
         self.meter(agent, data)
+        if agent.cap_usd and agent.used[3] >= agent.cap_usd:
+            return {"stop": f"You spent ${agent.used[3]:.2f}, your cap of ${agent.cap_usd:.2f}: write what you have."}
         return {"stop": None}
 
     def meter(self, agent: Subagent, data: dict[str, Any]) -> None:

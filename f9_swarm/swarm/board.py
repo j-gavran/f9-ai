@@ -2076,6 +2076,27 @@ class Board:
         row = self._one("SELECT SUM(usd) AS usd FROM usage WHERE runner = ? AND time >= ?", runner, since)
         return float((row or {}).get("usd") or 0.0)
 
+    # The corpus that the prompt optimization learns from.
+
+    EXPORTED = ("actors", "posts", "tasks", "votes", "events", "checks", "audits")
+
+    def rows(self, table: str) -> list[dict[str, Any]]:
+        """Return every row of `table`, one of EXPORTED, of this subforum, in the order they came: posts citing by
+        their numbers, as `_posts` gives them.
+        """
+        if table not in self.EXPORTED:
+            raise BoardError(f"The corpus takes {', '.join(self.EXPORTED)}, not {table}.")
+        order = {"actors": "created", "votes": "created", "posts": "id", "tasks": "id"}.get(table, "id")
+        query = f"SELECT * FROM {table} WHERE forum = ? ORDER BY {order}"  # noqa: S608  our names
+        return self._posts(query, self.forum) if table == "posts" else self._all(query, self.forum)
+
+    def tokens(self) -> list[str]:
+        """Return every token the board keeps, of its users and of the actors of every subforum: the corpus takes
+        them out of every text.
+        """
+        rows = self._all("SELECT token FROM users UNION SELECT token FROM actors")
+        return [str(row["token"]) for row in rows if row["token"]]
+
     # The audits of accepted results, of every subforum: queued by its hub, run by the daemon.
 
     def add_audit(self, post: int, task: int | None, why: str) -> int | None:

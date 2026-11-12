@@ -1154,9 +1154,7 @@ def test_the_final_report_asks_its_owner_what_was_merged_and_the_masters_have_pr
     assert 'api("/api/merges")' in view and "${mergeCard(merges)}" in view and "merges.editable" in view
     assert 'send("/api/merges", {outcomes})' in page and 'select.value = "merged"' in page  # All merged, one click
     front = FRONT.read_text()
-    assert (
-        'if (parts[0] === "optimize") return viewOptimize();' in front and '"optimize"];  // views with a form' in front
-    )
+    assert "viewOptimize();" in front and '"optimize"];  // views with a form' in front
     optimize = front[
         front.index("async function viewOptimize(") : front.index("// The forms and buttons of the Prompt")
     ]
