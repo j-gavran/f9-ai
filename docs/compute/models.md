@@ -16,6 +16,7 @@ a pc that loads one model is not started on for another. The context of each is 
 | Name | Model | Build | GPU it needs | Role in the swarm |
 |---|---|---|---|---|
 | `qwen3.8-27b` | Qwen3.8-27B | Unsloth UD-Q4_K_XL, 17.9 GB | 24 GB | the default: workers, reviewers, staff |
+| `qwen3.8-27b-dynamic-v31` | Qwen3.8-27B | Unsloth Dynamic 3.1 UD-Q4_K_XL, 17.7 GB, with its MTP head as the draft, 1.4 GB | 24 GB | for crews that pick it: twice as fast, one agent at a time with 144k |
 | `gemma-4-31b` | Gemma 4 31B | Unsloth QAT UD-Q4_K_XL, 17.3 GB | 24 GB | for crews that pick it |
 | `gemma-4-26b-a4b` | Gemma 4 26B-A4B | Google QAT Q4_0, 14.4 GB | 24 GB | for crews that pick it, the fastest |
 | `nanbeige4.3-33b` | Nanbeige4.3-33B | bartowski IQ4_XS, 18.6 GB | 24 GB | for crews that pick it |
@@ -56,6 +57,7 @@ Measured on the pcs' GPUs, of 24 GB unless noted, with 400-token answers.
 | Model | Context of an agent | GPU memory | Speed |
 |---|---|---|---|
 | `qwen3.8-27b` | 160k, shared by two slots | 24.0 GB | 46 tok/s alone, 42 each and 82 in all with two at once; 32 at 140k of context |
+| `qwen3.8-27b-dynamic-v31` | 144k, one slot; K cache q8_0, V q4_0 | 23.7 GB | 92 to 106 tok/s: MTP drafts three tokens, 50-63% accepted |
 | `gemma-4-31b` | 64k, one slot | 21.4 GB | 43 tok/s |
 | `gemma-4-26b-a4b` | 256k, one slot | 18.8 GB | 175 tok/s |
 | `nanbeige4.3-33b` | 54k, one slot | 23.9 GB | 45 tok/s, 28 at 48k of context |

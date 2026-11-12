@@ -27,7 +27,7 @@ ssh:
 # `vram_mib` is the GPU memory its server needs free to start, so two small servers can share a GPU; 0 means the
 # server needs the GPU to itself. `fallbacks` are smaller contexts, each with the memory it needs: a server starts
 # with the largest the free memory holds, and its supervisor tries the next when it runs out of memory loading.
-# The 24 GB pcs serve qwen3.8-27b, gemma-4-31b, gemma-4-26b-a4b, nanbeige4.3-33b, glm-4.7-flash and
+# The 24 GB pcs serve qwen3.8-27b, qwen3.8-27b-dynamic-v31, gemma-4-31b, gemma-4-26b-a4b, nanbeige4.3-33b, glm-4.7-flash and
 # nemotron-3.5-bolt-74b-a9b (Project Maya's two glm-5.3-flash, which pc12 served too, are commented out below); of
 # the 8 GB cards, pc10 and pc02 serve qwen3.5-9b, pc11 the embedding model, and those with room
 # granite-docling-258m, which reads PDFs: a pc serves the model a run asks for, and another once that server has
@@ -62,6 +62,33 @@ models:
     template_kwargs: {reasoning_effort: "{effort}"}
     effort: medium           # its reasoning effort, unless the agent or `run --effort` sets another: low,
                              # medium or high. medium is much faster than high for routine tasks
+  qwen3.8-27b-dynamic-v31:
+    family: qwen
+    file: /ceph/grid/home/atlas/jang/local_llm/unsloth/Qwen3.8-27B-GGUF-dynamic-v31/Qwen3.8-27B-UD-Q4_K_XL.gguf
+    port: 8089
+    hosts: [pc16, pc13, pc18, pc14, pc04, pc17, pc12]
+    vram_mib: 23900            # measured 23.7 GB with 144k of context in one slot, MTP's draft with it
+    fallbacks:
+      - {context: 131072, vram_mib: 23300}   # measured 23.1 GB
+      - {context: 114688, vram_mib: 22700}   # measured 22.5 GB
+      - {context: 98304, vram_mib: 22100}    # measured 21.9 GB
+    # Qwen3.8-27B in Unsloth's Dynamic 3.1 quant (2026-11-11), UD-Q4_K_XL: 5-10% more accurate than its earlier
+    # quant of the same size, by Unsloth's measure, 0.3 GB smaller and 9% faster on prompts. With its MTP head as
+    # the draft, three tokens at a time, of which 50-63% are accepted: 92-106 tok/s, twice the 47 without it, on
+    # a 4090. One slot, as it is fast, with the whole context: an agent hands its work off at 85% of 144k. The
+    # draft needs 2.2 GB, so the V cache is q4_0 and K stays q8_0, which decides what the model attends to; and
+    # -ub 1024. It found all three codes hidden at 10%, 50% and 90% of 125k tokens. Four tokens drafted were
+    # slower, 160k of context (-ub 512) slower too, with 0.5 GB to spare. Agents beyond the slot take turns,
+    # their transcripts kept in RAM (--cache-ram).
+    args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
+           --jinja, -ngl, "99", -c, "147456", --parallel, "1", --cache-ram, "16384", -ub, "1024",
+           --cache-type-k, q8_0, --cache-type-v, q4_0,
+           --spec-type, draft-mtp, -ngld, "99", --spec-draft-n-max, "3", --spec-draft-n-ubatch, "512",
+           -md, /ceph/grid/home/atlas/jang/local_llm/unsloth/Qwen3.8-27B-GGUF-dynamic-v31/MTP/mtp-Qwen3.8-27B-Q4_0.gguf,
+           --temp, "1.0", --top-p, "0.95", --top-k, "20", --min-p, "0.0",
+           --reasoning-preserve, --chat-template-kwargs, '{"reasoning_effort":"high"}']
+    template_kwargs: {reasoning_effort: "{effort}"}
+    effort: medium
   gemma-4-31b:
     family: gemma
     file: /ceph/grid/home/atlas/jang/local_llm/unsloth/gemma-4-31B-it-qat-GGUF/gemma-4-31B-it-qat-UD-Q4_K_XL.gguf
