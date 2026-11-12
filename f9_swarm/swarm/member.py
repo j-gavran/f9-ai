@@ -28,7 +28,18 @@ from f9_swarm.config import Config, load_config
 from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm.allocations import taken_out
 from f9_swarm.swarm.board import LONG, task_ref
-from f9_swarm.swarm.branches import ahead, base_of, branch_of, commit, drop, integration_tree, merge, tree_of, worktree
+from f9_swarm.swarm.branches import (
+    ahead,
+    base_of,
+    branch_of,
+    commit,
+    drop,
+    git,
+    integration_tree,
+    merge,
+    tree_of,
+    worktree,
+)
 from f9_swarm.swarm.branches import checkout as checkout_branch
 from f9_swarm.swarm.client import HubClient, HubError, api_client, api_env
 from f9_swarm.swarm.lifecycle import files_of, scratch_of
@@ -261,6 +272,10 @@ def build_on(client: HubClient, checkout: Path, directory: Path, task: dict[str,
     return note.strip()
 
 
+EVIDENCED = ("work", "rollup", "revise")  # the tasks whose results carry their evidence
+FILES = 200  # files of a result's evidence, at most
+
+
 @dataclass
 class Changes:
     """The work of a task on its branch: committed before each post and the report, which say where it is.
@@ -289,6 +304,13 @@ class Changes:
         if head is None:
             return None
         return f"Changes: commit {head} on branch {self.branch}, see them with `f9-swarm diff {self.task['id']}`."
+
+    def files(self) -> list[str]:
+        """Return the files the task's branch changed, against what its work started from: at most FILES."""
+        if self.branch is None:
+            return []
+        found = git(self.workdir, "diff", "--name-only", f"{base_of(self.checkout, self.directory)}...HEAD")
+        return [line for line in found.stdout.splitlines() if line.strip()][:FILES] if found.returncode == 0 else []
 
     def for_post(self) -> str | None:
         """Commit the task's changes before a post goes in, so that others can read them, and say where they are."""
@@ -551,6 +573,11 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
             fields = {"outcome": "done", "title": TITLES[task["kind"]], "body": body}
         # Made for it, the report goes in even while messages wait for its answer: they wait for its next task.
         tools.reported = client.post("/api/report", {**fields, "task": task_id, "fallback": True})["post"]
+    if task["kind"] in EVIDENCED:  # what its result rests on, measured: the files changed and the commands run
+        try:
+            client.post("/api/evidence", {"task": task_id, "files": changes.files(), "commands": run.commands()})
+        except HubError as e:
+            logger.info(f"The evidence of task {task_ref(task_id)} did not go in: {e}")
     beat(run)  # a heartbeat comes before each turn, this one meters the last
     if temporary is not None:
         changes.latest()  # its work stays on its branch, where a retry, a fix or a review finds it

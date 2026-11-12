@@ -493,7 +493,25 @@ function renderPost(post, highlight) {
   return `<div class="post" id="post-${post.id}">${badge(post)}${verdict(post)}
     <span class="title">${inline(post.title)}</span>${topics(post)}
     <div class="meta">#${post.id} by ${who(post.author)} ${ago(post.created)}${votes(post)}${extra ? " &middot; " + extra : ""}${replyLink(post.id)}</div>
-    ${post.body ? `<div class="body md">${markdown(post.body)}</div>` : ""}${check}</div>`;
+    ${post.body ? `<div class="body md">${markdown(post.body)}</div>` : ""}${check}${evidenceOf(post)}</div>`;
+}
+
+// What a result rests on: the test that fails before its change and passes after, and what was not verified, as
+// its agent said them; the files its branch changed and the commands it ran, as its process measured them. Closed
+// until opened, as the scribe's summary.
+function evidenceOf(post) {
+  const found = post.evidence || {};
+  const files = found.files || [];
+  const commands = found.commands || [];
+  if (!found.test && !found.unverified && !files.length && !commands.length) return "";
+  const said = [found.test ? `<div><b>Test, before and after:</b> ${esc(found.test)}</div>` : "",
+    found.unverified ? `<div><b>Not verified:</b> ${esc(found.unverified)}</div>` : ""].join("");
+  const changed = files.length ? `<div><b>Files changed:</b> <span class="mono">${files.map(esc).join(", ")}</span></div>` : "";
+  const ran = commands.map((run) => `<div class="mono evidence-command">$ ${esc(run.command)}${run.exit === null || run.exit === undefined ? "" : ` <span class="meta">exit ${esc(run.exit)}</span>`}</div>
+    ${run.output ? `<pre class="mono code evidence-output">${esc(run.output)}</pre>` : ""}`).join("");
+  const counted = [files.length ? `${files.length} file(s)` : "", commands.length ? `${commands.length} command(s)` : ""].filter(Boolean).join(", ");
+  return `<details class="summary evidence" ${kept(`evidence:${post.id}`)}><summary class="label">Evidence${counted ? ` &middot; ${counted}` : ""}</summary>
+    <div class="body">${said}${changed}${ran ? `<div><b>Commands it ran:</b></div>${ran}` : ""}</div></details>`;
 }
 
 async function viewThread(id, highlight) {

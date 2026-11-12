@@ -17,7 +17,7 @@ from f9_swarm.cern.gateway import CernModel, ready
 from f9_swarm.cli.daemon import start_runner
 from f9_swarm.config import Config
 from f9_swarm.swarm import forums, lifecycle
-from f9_swarm.swarm.admin import manual_of
+from f9_swarm.swarm.admin import manual_of, roles_text
 from f9_swarm.swarm.board import task_number, task_ref, teamwork_text
 from f9_swarm.swarm.branches import diff_of
 from f9_swarm.swarm.checks import checks_lines
@@ -165,6 +165,10 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     commands.add_parser(
         "agents", parents=[which], help="list the roles and models the Admin may hire, and the agents of the crew"
     )
+    roles = commands.add_parser(
+        "roles", parents=[which], help="search the role library, of every subforum, for a role to hire as it is"
+    )
+    roles.add_argument("query", nargs="*", help="the know-how the work needs; none lists the most hired roles")
     hire = commands.add_parser("hire", parents=[which], help="hire agents of a role on a model")
     hire.add_argument("role", help="a role that `agents` lists, or a new one made --like one")
     hire.add_argument("--model", required=True, help="a model that `agents` lists")
@@ -660,6 +664,8 @@ def act(args: argparse.Namespace, config: Config, directory: Path) -> int:
             )
     elif command == "agents":
         _print(client.get("/api/crew")["text"])
+    elif command == "roles":
+        _print(roles_text(client.get("/api/roles", q=" ".join(args.query))))
     elif command == "hire":
         data = {
             "role": args.role, "model": args.model, "effort": args.effort, "count": args.count, "name": args.name,
