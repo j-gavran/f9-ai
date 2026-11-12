@@ -6,6 +6,12 @@ subforum; the skill library, the skills of the swarm and of its subforums, and e
 of every subforum find them, by meaning and by words, and hire a role, or give a skill, as it is. A role or a skill
 stays there when its subforum is deleted.
 
+A role or a skill an Admin made, or a user added, changes by revisions: the user who added it, the owner of the
+subforum whose Admin made it, or a master edits it, and each edit is a revision of its own, with who made it, when
+and why; new hires take the latest, and an agent hired before keeps the text it was hired with. They, or a master,
+retire one: no Admin finds it or hires it any more, and its revisions stay. A role or a skill of a specialists or a
+skills file changes in its file.
+
 The versions of the prompts are what the prompt optimization makes: each distillation of the board, its candidate
 prompts as a master reviews them, and the versions the masters adopted, one of them active.
 """
@@ -52,6 +58,11 @@ CREATE TRIGGER IF NOT EXISTS skills_ad AFTER DELETE ON skills BEGIN
     VALUES ('delete', old.id, old.name, old.description, old.instructions);
 END;
 CREATE TABLE IF NOT EXISTS pending_skills (skill INTEGER PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS revisions (
+    kind TEXT NOT NULL, name TEXT NOT NULL, revision INTEGER NOT NULL, like TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL, text TEXT NOT NULL, by TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
+    created REAL NOT NULL, PRIMARY KEY (kind, name, revision)
+);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS distillations (
     id INTEGER PRIMARY KEY, status TEXT NOT NULL, settings TEXT NOT NULL DEFAULT '{}', corpus TEXT NOT NULL DEFAULT '',
@@ -71,6 +82,28 @@ CREATE TABLE IF NOT EXISTS version_files (
     version INTEGER NOT NULL, path TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY (version, path)
 );
 """
+# The columns added since the first libraries, which one made before them gets when it opens: table, column, type.
+ADDED = tuple(
+    (table, column, kind)
+    for table in ("roles", "skills")
+    for column, kind in (("revision", "INTEGER NOT NULL DEFAULT 1"), ("updated", "REAL"), ("retired", "REAL"),
+                         ("retired_by", "TEXT NOT NULL DEFAULT ''"), ("retired_why", "TEXT NOT NULL DEFAULT ''"))
+)  # fmt: skip
+# Each edit of a role or a skill keeps the index of its words: the triggers of the tables' updates.
+UPDATES = """
+CREATE TRIGGER IF NOT EXISTS roles_au AFTER UPDATE OF description, prompt ON roles BEGIN
+    INSERT INTO roles_fts(roles_fts, rowid, name, description, prompt)
+    VALUES ('delete', old.id, old.name, old.description, old.prompt);
+    INSERT INTO roles_fts(rowid, name, description, prompt) VALUES (new.id, new.name, new.description, new.prompt);
+END;
+CREATE TRIGGER IF NOT EXISTS skills_au AFTER UPDATE OF description, instructions ON skills BEGIN
+    INSERT INTO skills_fts(skills_fts, rowid, name, description, instructions)
+    VALUES ('delete', old.id, old.name, old.description, old.instructions);
+    INSERT INTO skills_fts(rowid, name, description, instructions)
+    VALUES (new.id, new.name, new.description, new.instructions);
+END;
+"""
+EDITABLE = ("admin", "user")  # the sources whose roles and skills change by revisions; the files' change in them
 DISTILL_STATES = ("exporting", "distilling", "reconciling", "review", "adopted", "rejected", "failed", "stopped")
 FILE_STATES = ("pending", "accepted", "rejected")
 CONFIG = "config"  # the version of the prompts of the config: none adopted, or none active
@@ -129,6 +162,22 @@ class Library:
         path.chmod(0o600)
         with self._lock:
             self._db.executescript(SCHEMA)
+            for table, column, kind in ADDED:
+                known = {row[1] for row in self._db.execute(f"PRAGMA table_info({table})")}
+                if column not in known:
+                    self._db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+            self._db.executescript(UPDATES)
+            for fts in ("roles_fts", "skills_fts"):  # the words of every role and skill, whatever kept them before
+                self._db.execute(f"INSERT INTO {fts}({fts}) VALUES ('rebuild')")  # noqa: S608  our names
+            # The first revision of every role and skill kept before revisions: as it is.
+            self._db.execute(
+                "INSERT OR IGNORE INTO revisions (kind, name, revision, like, description, text, by, note, created)"
+                " SELECT 'role', name, revision, like, description, prompt, user, '', created FROM roles"
+            )
+            self._db.execute(
+                "INSERT OR IGNORE INTO revisions (kind, name, revision, like, description, text, by, note, created)"
+                " SELECT 'skill', name, revision, '', description, instructions, user, '', created FROM skills"
+            )
         self.vectors = self._load_vectors()
 
     def _load_vectors(self) -> bool:
@@ -177,6 +226,7 @@ class Library:
             )  # fmt: skip
             if cursor.rowcount:
                 self._db.execute("INSERT OR IGNORE INTO pending (role) VALUES (?)", (cursor.lastrowid,))
+                self._first_revision("role", name)
             return bool(cursor.rowcount)
 
     def get(self, name: str) -> dict[str, Any] | None:
@@ -185,10 +235,11 @@ class Library:
             row = self._db.execute("SELECT * FROM roles WHERE name = ?", (name,)).fetchone()
         return _role(row) if row is not None else None
 
-    def roles(self) -> list[dict[str, Any]]:
-        """Return every role, the most hired first."""
+    def roles(self, retired: bool = False) -> list[dict[str, Any]]:
+        """Return every role, the most hired first; those retired too, if `retired`."""
+        where = "" if retired else "WHERE retired IS NULL "
         with self._lock:
-            rows = self._db.execute("SELECT * FROM roles ORDER BY hires DESC, name").fetchall()
+            rows = self._db.execute(f"SELECT * FROM roles {where}ORDER BY hires DESC, name").fetchall()  # noqa: S608  our text
         return [_role(row) for row in rows]
 
     def hired(self, name: str, count: int = 1) -> None:
@@ -224,6 +275,7 @@ class Library:
             )  # fmt: skip
             if cursor.rowcount:
                 self._db.execute("INSERT OR IGNORE INTO pending_skills (skill) VALUES (?)", (cursor.lastrowid,))
+                self._first_revision("skill", name)
             return bool(cursor.rowcount)
 
     def get_skill(self, name: str) -> dict[str, Any] | None:
@@ -232,11 +284,85 @@ class Library:
             row = self._db.execute("SELECT * FROM skills WHERE name = ?", (name,)).fetchone()
         return _skill(row) if row is not None else None
 
-    def skills(self) -> list[dict[str, Any]]:
-        """Return every skill, the most used first."""
+    def skills(self, retired: bool = False) -> list[dict[str, Any]]:
+        """Return every skill, the most given first; those retired too, if `retired`."""
+        where = "" if retired else "WHERE retired IS NULL "
         with self._lock:
-            rows = self._db.execute("SELECT * FROM skills ORDER BY uses DESC, name").fetchall()
+            rows = self._db.execute(f"SELECT * FROM skills {where}ORDER BY uses DESC, name").fetchall()  # noqa: S608  our text
         return [_skill(row) for row in rows]
+
+    # Revisions, and retiring.
+
+    def _first_revision(self, kind: str, name: str) -> None:
+        """Keep the first revision of role or skill `name`, as it was kept, under the lock."""
+        if kind == "role":
+            query = (
+                "INSERT OR IGNORE INTO revisions (kind, name, revision, like, description, text, by, note, created)"
+                " SELECT 'role', name, 1, like, description, prompt, user, '', created FROM roles WHERE name = ?"
+            )
+        else:
+            query = ("INSERT OR IGNORE INTO revisions (kind, name, revision, like, description, text, by, note, created)"
+                     " SELECT 'skill', name, 1, '', description, instructions, user, '', created FROM skills"
+                     " WHERE name = ?")  # fmt: skip
+        self._db.execute(query, (name,))
+
+    def revise(self, kind: str, name: str, by: str, description: str, text: str, like: str = "", note: str = "") -> int:
+        """Keep a new revision of role or skill `name`, by `by`, for `note`: what it is for, and its prompt or its
+        know-how, `text`; for a role, the role it is like. Return its number. Raises ValueError for a role or a skill
+        of a file, or one it has not.
+        """
+        found = KINDS[kind]
+        current = self.get(name) if kind == "role" else self.get_skill(name)
+        if current is None:
+            raise ValueError(f"The library has no {kind} {name}.")
+        if current["source"] not in EDITABLE:
+            raise ValueError(f"The {kind} {name} comes from a file: it changes there.")
+        number = int(current["revision"]) + 1
+        column = "prompt" if kind == "role" else "instructions"
+        description = " ".join(description.split()) or str(current["description"])
+        like = like or str(current.get("like") or "")
+        with self._lock:
+            self._db.execute(
+                f"UPDATE {found.table} SET description = ?, {column} = ?, revision = ?, updated = ?"  # noqa: S608  our names
+                + (", like = ?" if kind == "role" else "")
+                + " WHERE name = ?",
+                (description, text.strip(), number, time.time(), *((like,) if kind == "role" else ()), name),
+            )
+            self._db.execute(
+                "INSERT INTO revisions (kind, name, revision, like, description, text, by, note, created)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (kind, name, number, like if kind == "role" else "", description, text.strip(), by, note.strip(),
+                 time.time()),
+            )  # fmt: skip
+            self._db.execute(
+                f"INSERT OR IGNORE INTO {found.pending} ({found.column}) SELECT id FROM {found.table} WHERE name = ?",  # noqa: S608
+                (name,),
+            )
+        return number
+
+    def history(self, kind: str, name: str) -> list[dict[str, Any]]:
+        """Return the revisions of role or skill `name`, the latest first."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT * FROM revisions WHERE kind = ? AND name = ? ORDER BY revision DESC", (kind, name)
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def retire(self, kind: str, name: str, by: str, why: str = "") -> None:
+        """Retire role or skill `name`, as `by` says, for `why`: no Admin finds it or takes it any more; or bring it
+        back, with `by` empty.
+        """
+        found = KINDS[kind]
+        current = self.get(name) if kind == "role" else self.get_skill(name)
+        if current is None:
+            raise ValueError(f"The library has no {kind} {name}.")
+        if current["source"] not in EDITABLE:
+            raise ValueError(f"The {kind} {name} comes from a file: it goes from there.")
+        with self._lock:
+            self._db.execute(
+                f"UPDATE {found.table} SET retired = ?, retired_by = ?, retired_why = ? WHERE name = ?",  # noqa: S608  our names
+                (time.time() if by else None, by, " ".join(why.split()) if by else "", name),
+            )
 
     def used(self, name: str, count: int = 1) -> None:
         """Count `count` agents more given skill `name`."""
@@ -271,16 +397,16 @@ class Library:
             for ranks in lists:
                 for rank, item in enumerate(ranks):
                     scores[item] = scores.get(item, 0.0) + 1 / (FUSION + rank)
-            ranked = sorted(scores, key=lambda item: -scores[item])[: max(1, k)]
+            ranked = sorted(scores, key=lambda item: -scores[item])  # the retired go below, before the first k
             if not ranked:
                 return []
             rows = self._db.execute(
-                f"SELECT * FROM {found.table} WHERE id IN ({','.join('?' * len(ranked))})",  # noqa: S608  marks only
+                f"SELECT * FROM {found.table} WHERE retired IS NULL AND id IN ({','.join('?' * len(ranked))})",  # noqa: S608  marks only
                 ranked,
             ).fetchall()
         decode = _role if kind == "role" else _skill
         by_id = {int(row["id"]): decode(row) for row in rows}
-        return [by_id[item] for item in ranked if item in by_id]
+        return [by_id[item] for item in ranked if item in by_id][: max(1, k)]
 
     # The distillations of the board, their candidate prompts, and the versions the masters adopted.
 

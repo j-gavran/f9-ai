@@ -62,7 +62,7 @@ from f9_swarm.swarm.crew import TAKEN_SKILLS, capacity_of
 from f9_swarm.swarm.executor import task_key
 from f9_swarm.swarm.hub import LOGO, Hub, NotFound, check_crew, crew_options, route
 from f9_swarm.swarm.knowledge import FIND, Knowledge, KnowledgeError
-from f9_swarm.swarm.library import CONFIG, NOTE_CHARS, TEXT_CHARS, Library, description_of
+from f9_swarm.swarm.library import CONFIG, EDITABLE, NOTE_CHARS, TEXT_CHARS, Library, description_of
 from f9_swarm.swarm.lifecycle import ADMIN_MODES, check_time, files_of, time_left
 from f9_swarm.swarm.link import AS_HEADER, FORUM_HEADER, prepare_shared
 from f9_swarm.swarm.master import Master
@@ -268,20 +268,80 @@ class Swarm:
 
     # The Library tab of the website: the role and the skill library, which every user reads and adds to.
 
-    def library_page(self) -> dict[str, Any]:
-        """Return the role and the skill library, as the Library tab shows them to every user, with the roles of the
-        config that a new role may be like.
+    def library_page(self, user: str) -> dict[str, Any]:
+        """Return the role and the skill library, as the Library tab shows them to `user`: those retired too, each
+        with whether they may edit it; and the roles of the config that a new role may be like.
         """
-        return {"roles": self.library.roles(), "skills": self.library.skills(), "likes": list(self.config.roles)}
+        roles = [{**role, "editable": self.may_edit(user, role)} for role in self.library.roles(retired=True)]
+        skills = [{**skill, "editable": self.may_edit(user, skill)} for skill in self.library.skills(retired=True)]
+        return {"roles": roles, "skills": skills, "likes": list(self.config.roles), "master": self.is_master(user)}
+
+    def may_edit(self, user: str, entry: dict[str, Any]) -> bool:
+        """Return whether `user` may edit or retire role or skill `entry` of the library: one an Admin made or a user
+        added, theirs, or of a subforum of theirs; or any such one, for a master.
+        """
+        return entry["source"] in EDITABLE and (entry["user"] == user or self.is_master(user))
+
+    def library_entry(self, user: str, kind: str, name: str) -> dict[str, Any]:
+        """Return role or skill `name` of the library as its page shows it to `user`: with its revisions, the latest
+        first, and whether they may edit it.
+        """
+        entry = self.library.get(name) if kind == "role" else self.library.get_skill(name)
+        if entry is None:
+            raise NotFound(f"The library has no {kind} {name}.")
+        return {**entry, "kind": kind, "history": self.library.history(kind, name),
+                "editable": self.may_edit(user, entry), "likes": list(self.config.roles)}  # fmt: skip
+
+    def edit_entry(self, user: str, kind: str, name: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Keep the edit that `user` made of role or skill `name` of the library, `data`, as its next revision: what
+        it is for, its prompt or its know-how, the role it is like, and why. Return it.
+        """
+        entry = self.library.get(name) if kind == "role" else self.library.get_skill(name)
+        if entry is None:
+            raise NotFound(f"The library has no {kind} {name}.")
+        if not self.may_edit(user, entry):
+            raise Forbidden(f"The {kind} {name} is not yours to edit: its author or a master edits it.")
+        text = str(data.get("prompt" if kind == "role" else "instructions") or "").strip()
+        description = " ".join(str(data.get("description") or "").split())
+        note = " ".join(str(data.get("note") or "").split())
+        if not text or len(text) > TEXT_CHARS or len(description) > NOTE_CHARS or len(note) > NOTE_CHARS:
+            raise BoardError(
+                f"An edit gives the {'prompt' if kind == 'role' else 'know-how'}, of at most {TEXT_CHARS} characters; "
+                f"what it is for and why, of at most {NOTE_CHARS} each."
+            )
+        like = str(data.get("like") or entry.get("like") or "")
+        if kind == "role" and like not in self.config.roles:
+            raise BoardError(f"A role is like one of {', '.join(self.config.roles)}, not {like or 'none'}.")
+        try:
+            number = self.library.revise(kind, name, user, description, text, like, note)
+        except ValueError as e:
+            raise BoardError(str(e)) from e
+        logger.info(f"{user} edited the {kind} {name} of the library: revision {number}.")
+        return self.library_entry(user, kind, name)
+
+    def retire_entry(self, user: str, kind: str, name: str, why: str, back: bool = False) -> dict[str, Any]:
+        """Retire role or skill `name` of the library as `user` asks, for `why`; or bring it back, if `back`."""
+        entry = self.library.get(name) if kind == "role" else self.library.get_skill(name)
+        if entry is None:
+            raise NotFound(f"The library has no {kind} {name}.")
+        if not self.may_edit(user, entry):
+            raise Forbidden(f"The {kind} {name} is not yours to retire: its author or a master retires it.")
+        try:
+            self.library.retire(kind, name, "" if back else user, why)
+        except ValueError as e:
+            raise BoardError(str(e)) from e
+        logger.info(f"{user} {'brought back' if back else 'retired'} the {kind} {name} of the library.")
+        return self.library_entry(user, kind, name)
 
     def library_name(self, name: str, kind: str) -> str:
         """Return `name` for a new role or skill of the library, checked: free, of letters, digits, - and _."""
         name = name.strip()
         if not NAME.match(name) or name in RESERVED:
             raise BoardError(f"A {kind} needs a name of letters, digits, - and _, not {name!r}.")
-        taken = (
-            {*self.config.roles, *self.config.specialists, *(role["name"] for role in self.library.roles())}
-            if kind == "role" else {*self.config.skills, *(skill["name"] for skill in self.library.skills())}
+        taken = (  # a name is one role or skill for good, retired or not
+            {*self.config.roles, *self.config.specialists, *(role["name"] for role in self.library.roles(retired=True))}
+            if kind == "role" else
+            {*self.config.skills, *(skill["name"] for skill in self.library.skills(retired=True))}
         )  # fmt: skip
         if name in taken:
             raise BoardError(f"The library has a {kind} {name} already: give yours another name.")
@@ -1413,12 +1473,20 @@ class DaemonHandler(BaseHTTPRequestHandler):
                 return
             if parts[:2] == ["api", "library"]:  # every user reads the role and the skill library, and adds to them
                 user = swarm.user(token)
+                kind = {"roles": "role", "skills": "skill"}.get(parts[2] if len(parts) > 2 else "")
                 if method == "GET" and parts == ["api", "library"]:
-                    self._json(200, swarm.library_page())
+                    self._json(200, swarm.library_page(user))
                 elif method == "POST" and parts == ["api", "library", "roles"]:
                     self._json(200, swarm.add_role(user, data))
                 elif method == "POST" and parts == ["api", "library", "skills"]:
                     self._json(200, swarm.add_skill(user, data))
+                elif kind is not None and len(parts) == 4 and method == "GET":
+                    self._json(200, swarm.library_entry(user, kind, parts[3]))
+                elif kind is not None and len(parts) == 4 and method == "POST":
+                    self._json(200, swarm.edit_entry(user, kind, parts[3], data))
+                elif kind is not None and len(parts) == 5 and parts[4] in ("retire", "restore") and method == "POST":
+                    why = str(data.get("reason") or "")
+                    self._json(200, swarm.retire_entry(user, kind, parts[3], why, back=parts[4] == "restore"))
                 else:
                     raise NotFound(f"No {method} {url.path}.")
                 return

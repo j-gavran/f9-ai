@@ -148,7 +148,7 @@ def test_the_daemon_keeps_the_skills_of_the_swarm_and_of_its_admins_and_embeds_t
     kept = daemon.library.get_skill("root-histos")
     assert (kept["source"], kept["forum"], kept["user"]) == ("admin", forum, board.get("owner"))
     assert daemon.seed_library() == 0  # once
-    assert [skill["name"] for skill in daemon.library_page()["skills"]] == ["root-histos"]
+    assert [skill["name"] for skill in daemon.library_page(ME)["skills"]] == ["root-histos"]
     if not daemon.library.vectors:
         return
     monkeypatch.setattr(daemon.pool, "embed", lambda texts, query=False: [vec(1, 0) for _ in texts])
@@ -221,7 +221,7 @@ def test_the_library_tab_shows_both_libraries_to_everyone_and_the_distillation_o
     assert "${libraryRoles(data.roles)}" in view and "${librarySkills(data.skills)}" in view
     assert 'id="add-role"' in view and 'id="add-skill"' in view  # every user adds to them
     assert (
-        'if (parts[0] === "library") return viewLibrary();' in page
+        'if (parts[0] === "library") return parts[1] ? viewLibraryEntry(' in page
         and "Role library</h3>${library"
         not in (page[page.index("async function viewMaster(") : page.index("async function viewMasterCrew(")])
     )  # no longer on the Master page

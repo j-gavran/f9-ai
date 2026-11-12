@@ -241,6 +241,8 @@ class Crew:
         if name in self.config.skills:
             return self.config.skills[name]
         kept = self.library.get_skill(name) if self.library is not None else None
+        if kept is not None and kept["retired"]:
+            raise BoardError(f"Skill {name} was retired from the skill library: give another, or make one.")
         if kept is None:
             known = ", ".join(self.config.skills) or "none"
             raise BoardError(
@@ -484,6 +486,10 @@ class Crew:
                 raise BoardError(f"Role {role} exists already: hire it as it is, or make a role of another name.")
             return spec, own
         kept = self.library.get(role) if self.library is not None else None
+        if kept is not None and kept["retired"]:
+            raise BoardError(
+                f"Role {role} was retired from the role library: hire another, or make a role of another name."
+            )
         if kept is not None and kept["like"] in self.config.roles:  # a role an Admin made for another subforum
             if like not in ("", kept["like"]) or prompt not in ("", kept["prompt"]):
                 raise BoardError(

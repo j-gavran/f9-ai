@@ -71,6 +71,7 @@ main { max-width: 1180px; margin: 0 auto; padding: 16px; display: grid; grid-tem
 .library-text summary { cursor: pointer; }
 .library-text .body { white-space: pre-wrap; margin-top: 6px; max-height: 24em; overflow: auto; }
 .library-add { margin-top: 10px; }
+tr.retired td { opacity: .55; }
 .v-accepted { background: var(--ok); color: #fff; border-color: var(--ok); } .v-rejected { background: var(--bad); color: #fff; border-color: var(--bad); }
 .v-contested { background: var(--warn); color: #fff; border-color: var(--warn); }
 .pinned { color: var(--orange); font-weight: 700; font-size: 12px; margin-right: 6px; }

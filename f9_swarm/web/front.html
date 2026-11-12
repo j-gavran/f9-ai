@@ -1567,9 +1567,15 @@ function libraryOrigin(item, kept) {
   return `made by the Admin of ${esc(item.forum || "a subforum")}${item.user ? ` (${esc(item.user)})` : ""}`;
 }
 
+// What a row of the library says beside its name: retired, or its revision once edited.
+function libraryState(item) {
+  if (item.retired) return ' <span class="pill">retired</span>';
+  return item.revision > 1 ? ` <span class="meta">rev ${item.revision}</span>` : "";
+}
+
 function libraryRoles(roles) {
   if (!roles.length) return '<div class="meta">No role yet.</div>';
-  const rows = roles.map((role) => `<tr><td><b>${esc(role.name)}</b></td><td>${esc(role.like)}</td>
+  const rows = roles.map((role) => `<tr${role.retired ? ' class="retired"' : ""}><td><a href="#/library/role/${encodeURIComponent(role.name)}"><b>${esc(role.name)}</b></a>${libraryState(role)}</td><td>${esc(role.like)}</td>
     <td>${libraryOrigin(role, "specialists")}</td><td>${role.hires}</td>
     <td><details class="library-text"><summary>${esc(role.description)}</summary><div class="body">${esc(role.prompt)}</div></details></td></tr>`).join("");
   return `<table class="sortable"><tr><th>Role</th><th>Like</th><th>From</th><th>Hired</th><th>What it is for</th></tr>${rows}</table>`;
@@ -1579,7 +1585,7 @@ function librarySkills(skills) {
   if (!skills.length) return '<div class="meta">No skill yet.</div>';
   const rows = skills.map((skill) => {
     const words = skill.instructions.split(/\s+/).filter(Boolean).length;
-    return `<tr><td><b>${esc(skill.name)}</b></td><td>${libraryOrigin(skill, "skills")}</td>
+    return `<tr${skill.retired ? ' class="retired"' : ""}><td><a href="#/library/skill/${encodeURIComponent(skill.name)}"><b>${esc(skill.name)}</b></a>${libraryState(skill)}</td><td>${libraryOrigin(skill, "skills")}</td>
     <td>${skill.agents.length ? esc(skill.agents.join(", ")) : "whom the Admin gives it"}</td><td>${skill.uses}</td><td>${words}</td>
     <td><details class="library-text"><summary>${esc(skill.description)}</summary><div class="body">${esc(skill.instructions)}</div></details></td></tr>`;
   }).join("");
@@ -1611,6 +1617,71 @@ async function viewLibrary() {
         <div><button type="submit" class="primary">Add the skill</button> <span class="hint note"></span></div>
       </form></details></div>`;
 }
+
+// A role or a skill of the library on a page of its own: what it is, its revisions with what each changed, and for
+// its author or a master, an edit that makes the next revision, and retiring it or bringing it back.
+async function viewLibraryEntry(kind, name) {
+  const entry = await api(`/api/library/${kind}s/${encodeURIComponent(name)}`);
+  const role = kind === "role";
+  const text = role ? entry.prompt : entry.instructions;
+  const origin = libraryOrigin(entry, role ? "specialists" : "skills");
+  const used = role ? `hired ${entry.hires} times` : `given ${entry.uses} times`;
+  const retired = entry.retired ? `<div class="card warning">Retired by ${esc(entry.retired_by)} ${ago(entry.retired)}${entry.retired_why ? `: ${esc(entry.retired_why)}` : ""}.
+    No Admin finds it or ${role ? "hires" : "gives"} it any more; its revisions stay.</div>` : "";
+  const history = entry.history.map((revision, index) => {
+    const before = entry.history[index + 1];
+    const changed = before ? promptDiff(before.text, revision.text) : `<div class="body report-text">${esc(revision.text)}</div>`;
+    const about = before && before.description !== revision.description ? `<div class="meta">What it is for, before: ${esc(before.description)}</div>` : "";
+    const like = before && role && before.like !== revision.like ? `<div class="meta">Like ${esc(before.like)} before, ${esc(revision.like)} now.</div>` : "";
+    return `<details class="section"${index === 0 ? " open" : ""}><summary class="label">Revision ${revision.revision}
+      &middot; ${esc(revision.by || "the swarm")} &middot; ${ago(revision.created)}${revision.note ? ` &middot; ${esc(revision.note)}` : ""}</summary>
+      <div class="meta">${esc(revision.description)}</div>${about}${like}${changed}</details>`;
+  }).join("");
+  const likes = entry.likes.map((like) => `<option value="${esc(like)}"${like === entry.like ? " selected" : ""}>${esc(like)}</option>`).join("");
+  const edit = entry.editable ? `<div class="card"><h3>Edit: revision ${entry.revision + 1}</h3>
+    <form class="form" id="edit-entry" data-kind="${kind}" data-name="${esc(entry.name)}">
+      ${role ? `<label class="field">Like <select name="like">${likes}</select></label>` : ""}
+      <label class="field">What it is for <input name="description" maxlength="300" value="${esc(entry.description)}"></label>
+      <label class="field">${role ? "Its prompt" : "Its know-how"} <textarea name="${role ? "prompt" : "instructions"}" rows="14" required>${esc(text)}</textarea></label>
+      <label class="field">What you changed, and why <input name="note" maxlength="300" placeholder="such as: the test command of the new build"></label>
+      <div class="merge-acts"><button type="submit" class="primary">Save as revision ${entry.revision + 1}</button>
+        <button type="button" data-retire-entry="${entry.retired ? "restore" : "retire"}">${entry.retired ? "Bring it back" : "Retire it"}</button>
+        <span class="hint note"></span></div>
+    </form></div>` : `<div class="meta">${["specialists", "skills"].includes(entry.source) ? `It comes from the ${entry.source} file: it changes there.`
+    : "Its author, or a master, edits it."}</div>`;
+  return `<div class="card goal"><div class="label">${role ? "Role" : "Skill"} of the library</div><h2>${esc(entry.name)}</h2>
+    <div class="meta">${role ? `Like ${esc(entry.like)}; ` : ""}${origin}; ${used}; revision ${entry.revision}${entry.updated ? `, edited ${ago(entry.updated)}` : ""}.
+    <a href="#/library">Back to the Library</a></div><p>${esc(entry.description)}</p></div>
+    ${retired}<div class="card"><h3>${role ? "Its prompt" : "Its know-how"}</h3><div class="body report-text">${esc(text)}</div></div>
+    ${edit}<div class="card"><h3>Revisions &middot; ${entry.history.length}</h3>${history}</div>`;
+}
+
+// The author of a role or a skill, or a master, saves an edit as its next revision, retires it, or brings it back.
+document.addEventListener("submit", async (event) => {
+  const form = event.target.closest("#edit-entry");
+  if (!form) return;
+  event.preventDefault();
+  try {
+    await api(`/api/library/${form.dataset.kind}s/${encodeURIComponent(form.dataset.name)}`, Object.fromEntries(new FormData(form)));
+    refresh(true);
+  } catch (error) {
+    form.querySelector(".note").textContent = error.message;
+  }
+});
+document.addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-retire-entry]");
+  if (!button) return;
+  const form = button.closest("#edit-entry");
+  const back = button.dataset.retireEntry === "restore";
+  const reason = back ? "" : prompt("Why retire it? No Admin finds it or takes it any more; its revisions stay.");
+  if (reason === null) return;
+  try {
+    await api(`/api/library/${form.dataset.kind}s/${encodeURIComponent(form.dataset.name)}/${back ? "restore" : "retire"}`, {reason});
+    refresh(true);
+  } catch (error) {
+    form.querySelector(".note").textContent = error.message;
+  }
+});
 
 // A user adds a role or a skill to the library.
 document.addEventListener("submit", async (event) => {
@@ -3269,7 +3340,7 @@ async function route() {
   }
   if (parts[0] === "forums") return viewForums();
   if (parts[0] === "topics") return viewTopics();
-  if (parts[0] === "library") return viewLibrary();
+  if (parts[0] === "library") return parts[1] ? viewLibraryEntry(parts[1], decodeURIComponent(parts[2] || "")) : viewLibrary();
   if (parts[0] === "pledges") return viewPledges();
   if (parts[0] === "compute") return viewCompute();
   if (parts[0] === "costs") return viewCosts();
