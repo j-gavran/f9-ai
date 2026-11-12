@@ -1,0 +1,178 @@
+"""Several embedders, one on each 8 GB card: a batch is shared among those that answer, a search goes to the least
+busy, and one that fails gives its part to another; and the runners' probes put together, so that a runner of an
+older config, which knows fewer servers, hides none of them.
+"""
+
+import base64
+import json
+import struct
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import httpx
+import pytest
+
+from f9_swarm.compute import embed as embed_module
+from f9_swarm.compute.hosts import GpuInfo, HostState, HostUnavailable, ServerState
+from f9_swarm.config import load_config
+from f9_swarm.swarm.board import Board
+from f9_swarm.swarm.pool import LOCAL, PROBE_SECONDS, Pool, state_to_json
+
+
+@pytest.fixture
+def embedders(config_file, monkeypatch):
+    """Return the config with an embedding model, and two fake servers of it, a and b, which the client knows."""
+    config = load_config(config_file())
+    model = SimpleNamespace(kind="embedding", name="embedder")
+    config.models["embedder"] = model
+    monkeypatch.setattr(embed_module, "LocalModel", SimpleNamespace)
+    servers = [SimpleNamespace(root=f"http://{name}", host=SimpleNamespace(name=name)) for name in ("a", "b")]
+    monkeypatch.setitem(embed_module._servers, "embedder", list(servers))
+    monkeypatch.setattr(embed_module, "_servers_of", lambda config, model: list(embed_module._servers["embedder"]))
+    yield config, servers
+    embed_module._busy.clear()
+
+
+def answer(url, inputs):
+    """Return the answer of an embedder at `url` to `inputs`: each vector the length of its text."""
+    data = [{"index": index, "embedding": [float(len(text))]} for index, text in enumerate(inputs)]
+    return httpx.Response(200, json={"data": data}, request=httpx.Request("POST", url))
+
+
+def lengths(vectors):
+    return [struct.unpack("f", vector)[0] for vector in vectors]
+
+
+def test_a_batch_is_shared_among_the_embedders_and_a_search_goes_to_the_least_busy(embedders, monkeypatch):
+    config, (a, _) = embedders
+    sent = []
+
+    def post(url, json, timeout):
+        sent.append((url.split("/")[2], [len(text) for text in json["input"]]))
+        return answer(url, json["input"])
+
+    monkeypatch.setattr(embed_module.httpx, "post", post)
+    texts = ["x" * n for n in (1, 2, 3, 4, 5)]
+    assert lengths(embed_module.embed(config, texts)) == [1, 2, 3, 4, 5]  # in their order
+    assert sorted(sent) == [("a", [1, 2, 3]), ("b", [4, 5])]  # each its part, at once
+    sent.clear()
+    embed_module._busy[a.root] = 1  # a works on a batch
+    embed_module.embed(config, ["search"], query=True)
+    assert [server for server, _ in sent] == ["b"]  # the search waits for none
+    assert embed_module._parts(["1", "2"], 5) == [["1"], ["2"]] and embed_module._parts([], 3) == [[]]
+
+
+def test_an_embedder_that_fails_gives_its_part_to_another_and_is_dropped(embedders, monkeypatch):
+    config, (a, b) = embedders
+
+    def post(url, json, timeout):
+        if url.startswith(a.root):
+            raise httpx.ConnectError("its tunnel went away", request=httpx.Request("POST", url))
+        return answer(url, json["input"])
+
+    monkeypatch.setattr(embed_module.httpx, "post", post)
+    assert lengths(embed_module.embed(config, ["xx", "xxxx"])) == [2, 4]  # b did a's part too
+    assert embed_module._servers["embedder"] == [b] and embed_module._busy == {a.root: 0, b.root: 0}
+
+
+def test_the_embedders_are_the_servers_of_the_models_pcs_that_answer_the_first_pcs_first(config_file, monkeypatch):
+    config = load_config(config_file())
+    model = SimpleNamespace(kind="embedding", name="looked")
+
+    class Fake:
+        def __init__(self, name, up):
+            self.root, self.host, self.up = f"http://{name}", SimpleNamespace(name=name), up
+
+        def ensure(self):
+            if not self.up:
+                raise HostUnavailable(f"{self.host.name} has no room")
+
+    servers = {"a": Fake("a", True), "b": Fake("b", False), "c": Fake("c", True)}
+    hosts = [SimpleNamespace(name=name, servers={"looked": server}) for name, server in servers.items()]
+    monkeypatch.setattr(type(config), "make_hosts", lambda self: hosts)
+    monkeypatch.delitem(embed_module._servers, "looked", raising=False)
+    monkeypatch.delitem(embed_module._looked, "looked", raising=False)
+    assert embed_module._servers_of(config, model) == [servers["a"], servers["c"]]  # looked over at once
+    assert embed_module._reasons["looked"] == "b has no room"
+    servers["b"].up = True
+    assert embed_module._servers_of(config, model) == [servers["a"], servers["c"]]  # not before SERVERS_SECONDS
+    embed_module._looked["looked"] = time.monotonic() - embed_module.SERVERS_SECONDS - 1
+    embed_module._servers_of(config, model)  # the work goes on, and the pcs are looked over beside it
+    deadline = time.monotonic() + 5
+    while "looked" in embed_module._looking and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert embed_module._servers["looked"] == [servers["a"], servers["b"], servers["c"]]
+    for server in servers.values():
+        server.up = False
+    with pytest.raises(HostUnavailable, match="No pc serves looked now"):
+        embed_module._servers_of(config, model)
+
+
+def probe(servers, error=None):
+    """Return a probe of a pc, as a runner sends it, with `servers` up by name."""
+    found = {name: ServerState(healthy=True, model=name) for name in servers}
+    return state_to_json(HostState(servers=found, gpus=[GpuInfo(0, "RTX", 24000, 24564, 50)], error=error))
+
+
+def test_the_probes_of_every_runner_make_one_in_which_an_older_runner_hides_no_server(tmp_path):
+    board = Board(tmp_path / "board.db")
+    pool = Pool({}, board, 1)
+    host = SimpleNamespace(name="pc12")
+    now = time.time()
+    pool.probes = {
+        "jang": (now - 30, [probe(["qwen3.8-27b-dynamic-v31"])], ["pc12"]),  # the current config
+        "kristofs": (now, [probe(["qwen3.8-27b"])], ["pc12"]),  # an older config, which lacks the new model
+    }
+    [state] = pool.states([host])
+    assert {name for name, server in state.servers.items() if server.healthy} == {
+        "qwen3.8-27b-dynamic-v31", "qwen3.8-27b",
+    }  # fmt: skip
+    pool.probes["jang"] = (now - PROBE_SECONDS - 1, *pool.probes["jang"][1:])
+    [state] = pool.states([host])
+    assert set(state.servers) == {"qwen3.8-27b"}  # what no probe saw for long is gone
+    pool.probes = {
+        "jang": (now - 30, [probe(["qwen3.8-27b"])], ["pc12"]),
+        "kristofs": (now, [probe([], "no ssh")], ["pc12"]),
+    }
+    [state] = pool.states([host])
+    assert state.error is None and set(state.servers) == {"qwen3.8-27b"}  # a runner that reached it tells
+    assert pool.states([SimpleNamespace(name="pc99")])[0].error == "no runner probed it yet"
+    # Each runner's probe is kept by its user, as it reports in.
+    pool.probes = {}
+    for user, model in (("jang", "qwen3.8-27b-dynamic-v31"), ("kristofs", "qwen3.8-27b")):
+        runner = pool.hello(user, "pc", {}, None)
+        pool.poll(runner.token, {"processes": [], "probe": [probe([model])], "hosts": ["pc12"]}, 0)
+    [state] = pool.states([host])
+    assert set(pool.probes) == {"jang", "kristofs"} and set(state.servers) == {"qwen3.8-27b-dynamic-v31", "qwen3.8-27b"}
+    board.close()
+
+
+def test_the_runner_that_signed_in_last_embeds_its_code_is_the_newest(tmp_path, monkeypatch):
+    board = Board(tmp_path / "board.db")
+    pool = Pool({}, board, 1)
+    asked = []
+
+    def ask(forum, owner, job, timeout, missing):
+        asked.append(owner)
+        return "done", 0, json.dumps([base64.b64encode(b"vect").decode() for _ in job["texts"]])
+
+    monkeypatch.setattr(pool, "ask", ask)
+    assert pool.embed(["text"]) is None  # no runner
+    newer = pool.hello("jang", "pc18", {}, None)
+    older = pool.hello("kristofs", "pc05", {}, None)
+    older.started, newer.started = 100.0, 200.0  # kristofs's runner signed in before the update
+    for runner in (newer, older):
+        runner.ready[LOCAL] = None
+    assert pool.embed(["text"]) == [b"vect"] and asked == ["jang"]
+    newer.ready[LOCAL] = "no way to the GPU pcs"
+    assert pool.embed(["text"]) == [b"vect"] and asked == ["jang", "kristofs"]  # one that reaches them
+    assert pool._takes(older, "qwen3.5-9b") == 0  # a model that left the config: no runner takes it
+    board.close()
+
+
+def test_the_8_gb_cards_embed_and_read_pdfs_alone(tmp_path):
+    config = load_config(Path(__file__).resolve().parents[1] / "config.yaml")
+    embedder = config.models["qwen3-embedding-0.6b"]
+    assert embedder.hosts == ["pc11", "pc10", "pc02"] and "--parallel" in embedder.args
+    assert embedder.args[embedder.args.index("--parallel") + 1] == "1"  # more slots bring nothing: more cards do

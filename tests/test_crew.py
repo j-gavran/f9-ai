@@ -15,7 +15,7 @@ from f9_swarm.swarm import branches, lifecycle, member
 from f9_swarm.swarm import executor as executor_module
 from f9_swarm.swarm.board import Board, BoardError
 from f9_swarm.swarm.client import HubClient
-from f9_swarm.swarm.hub import Hub, NotFound, route
+from f9_swarm.swarm.hub import Hub, NotFound, crew_of, kept_crew, route
 from f9_swarm.swarm.powers import Actor, Forbidden
 
 ROLES = {
@@ -901,6 +901,45 @@ def test_the_owner_retires_an_agent_and_the_crew_keeps_one_fewer(config_file, tm
     hub.set_crew(owner, {"mode": "quota", "models": ["local"], "admin": {"models": ["claude"]}})
     answer = hub.owner_retire(owner, second)  # with a quota, the agent retires and the quota stays
     assert answer["agents"] == [] and answer["settings"]["models"] == ["local"]
+
+
+def test_agents_on_a_model_that_left_the_config_retire_once_their_task_is_over(config_file, tmp_path, monkeypatch):
+    hub = make_swarm(config_file, tmp_path, monkeypatch, ROLES, {})
+    owner, admin = Actor(getpass.getuser(), "user"), Actor("admin", "admin")
+    hub.set_crew(
+        owner, {"mode": "explicit", "admin": ADMIN_PICK, "agents": [{"role": "worker", "model": "m", "count": 2}]}
+    )
+    first, second = [agent["name"] for agent in hub.crew.agents()]
+    task = hub.add_task(admin, {"title": "Fix it", "role": "worker"})
+    hub.board.set_task(first, task)
+    del hub.config.models["m"]  # the daemon restarted on a config without it
+    assert not hub.crew.free("m", "work") and hub.crew.planner(set()) is None  # it takes no task
+    hub.tick()
+    assert [agent["name"] for agent in hub.crew.agents()] == [first]  # its task is not cut short
+    [item] = [item for item in hub.board.inbox("admin") if item["kind"] == "crew"]
+    assert item["subject"].startswith(f"Retired {second} on m: the model left the swarm's config")
+    hub.board.set_task(first, None)
+    hub.tick()
+    assert hub.crew.agents() == []  # and the hub hires none again on it
+    reasons = {event["subject"]: event["reason"] for event in hub.board.events() if event["kind"] == "retire"}
+    assert reasons == {name: "Its model, m, left the swarm's config." for name in (first, second)}
+    again = Hub(hub.config, hub.directory, hub.config_file)  # the hub starts again on its stored crew, which names m
+    assert again.config.crew.admin.models == ["claude"] and again.config.crew.models == []
+    again.board.close()
+    # A subforum's crew keeps the models there are.
+    settings = {
+        "mode": "quota",
+        "admin": {"models": ["m", "claude"], "efforts": {"m": "high", "claude": "max"}},
+        "models": ["local", "m", {"model": "m", "agents": 2}, {"model": "claude", "agents": 1}],
+    }
+    crew = crew_of(kept_crew(settings, hub.config.models), hub.config.models)
+    assert crew.admin.models == ["claude"] and crew.admin.efforts == {"claude": "max"}
+    assert [(offer.model, offer.agents) for offer in crew.models] == [("small", None), ("claude", 1)]
+    assert kept_crew({**settings, "admin": {"models": ["m"]}}, hub.config.models)["admin"] is None
+    picked = {"mode": "explicit", "admin": ADMIN_PICK, "agents": [{"role": "worker", "model": "m"}]}
+    assert kept_crew(picked, hub.config.models)["agents"] == []
+    with pytest.raises(BoardError, match="no model agents run on"):
+        hub.set_crew(owner, picked)  # what its owner picks names models of the config
 
 
 def test_a_quota_of_all_lets_the_admin_hire_on_every_model_of_the_swarm(config_file, tmp_path, monkeypatch):

@@ -29,10 +29,11 @@ ssh:
 # with the largest the free memory holds, and its supervisor tries the next when it runs out of memory loading.
 # The 24 GB pcs serve qwen3.8-27b, qwen3.8-27b-dynamic-v31, gemma-4-31b, gemma-4-26b-a4b, nanbeige4.3-33b, glm-4.7-flash and
 # nemotron-3.5-bolt-74b-a9b (Project Maya's two glm-5.3-flash, which pc12 served too, are commented out below); of
-# the 8 GB cards, pc10 and pc02 serve qwen3.5-9b, pc11 the embedding model, and those with room
-# granite-docling-258m, which reads PDFs: a pc serves the model a run asks for, and another once that server has
-# stopped, idle for `idle_timeout`. Each model lists the pcs in another order, so runs of different models starting
-# together load on different pcs, and a pc that loads one model is not started on for another.
+# the 8 GB cards, pc02, pc10 and pc11 serve the embedding model and granite-docling-258m, which reads PDFs, alone
+# (qwen3.5-9b, which pc02 and pc10 served, is commented out below): a pc serves the model a run asks for, and
+# another once that server has stopped, idle for `idle_timeout`. Each model lists the pcs in another order, so runs
+# of different models starting together load on different pcs, and a pc that loads one model is not started on for
+# another.
 # `family`: a review goes to an agent on a model of another family than the work's when one is free, else to any
 # agent but the author; each Claude model is a family of its own.
 # A Claude model runs as a headless Claude Code session; its prices, in dollars per million tokens, are for
@@ -205,29 +206,30 @@ models:
   #   ram_mib: 48000
   #   template_kwargs: {reasoning_effort: high}
   #   effort: null
-  qwen3.5-9b:
-    family: qwen
-    file: /ceph/grid/home/atlas/jang/local_llm/unsloth/Qwen3.5-9B-GGUF/Qwen3.5-9B-IQ4_XS.gguf
-    port: 8083
-    hosts: [pc10, pc02]        # the 8 GB cards of pc10 and pc02, which serve it alone
-    vram_mib: 6950             # measured 6.6 GB with 88k of context in two slots, and room to load
-    fallbacks:                 # for a GPU with less free, such as one shared with another user's small job
-      - {context: 65536, vram_mib: 6450}
-    # Qwen3.5 keeps a full attention cache in 8 of its 32 layers only, so its context is cheap. Two slots of 44k
-    # each, as for qwen3.8-27b: 54 tok/s each and 104 in all, against 65 for one alone.
-    args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
-           --jinja, -ngl, "99", -c, "90112", --parallel, "2", --cache-ram, "16384", -ub, "512",
-           --cache-type-k, q8_0, --cache-type-v, q8_0,
-           --temp, "0.6", --top-p, "0.95", --top-k, "20", --min-p, "0.0"]
-    template_kwargs: {enable_thinking: true}
-    effort: null               # its chat template only thinks or not, and template_kwargs turns thinking on
+  # qwen3.5-9b is out: the 8 GB cards serve the embedding model and the model that reads PDFs alone.
+  # qwen3.5-9b:
+  #   family: qwen
+  #   file: /ceph/grid/home/atlas/jang/local_llm/unsloth/Qwen3.5-9B-GGUF/Qwen3.5-9B-IQ4_XS.gguf
+  #   port: 8083
+  #   hosts: [pc10, pc02]        # the 8 GB cards of pc10 and pc02, which serve it alone
+  #   vram_mib: 6950             # measured 6.6 GB with 88k of context in two slots, and room to load
+  #   fallbacks:                 # for a GPU with less free, such as one shared with another user's small job
+  #     - {context: 65536, vram_mib: 6450}
+  #   # Qwen3.5 keeps a full attention cache in 8 of its 32 layers only, so its context is cheap. Two slots of 44k
+  #   # each, as for qwen3.8-27b: 54 tok/s each and 104 in all, against 65 for one alone.
+  #   args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
+  #          --jinja, -ngl, "99", -c, "90112", --parallel, "2", --cache-ram, "16384", -ub, "512",
+  #          --cache-type-k, q8_0, --cache-type-v, q8_0,
+  #          --temp, "0.6", --top-p, "0.95", --top-k, "20", --min-p, "0.0"]
+  #   template_kwargs: {enable_thinking: true}
+  #   effort: null               # its chat template only thinks or not, and template_kwargs turns thinking on
   granite-docling-258m:
     kind: document             # no agent runs on it: Docling sends it the pages of the knowledge base's PDFs, see docling
     family: granite
     file: /ceph/grid/home/atlas/jang/local_llm/ggml-org/granite-docling-258M-GGUF/granite-docling-258M-f16.gguf
     port: 8088
-    # The 8 GB cards, which share a PDF's pages: next to qwen3.5-9b on pc10 (7554 of 8192 MiB with both busy) and to
-    # the embedding model on pc11 (6567); on pc02, whose desktop takes 1.1 GB, only while qwen3.5-9b is not there.
+    # The 8 GB cards, which share a PDF's pages, each next to the embedding model (6567 of 8192 MiB with both busy
+    # on pc11); pc02's desktop takes 1.1 GB of its card besides.
     hosts: [pc10, pc11, pc02]
     vram_mib: 1100             # measured 982 MiB with four pages at once
     # IBM's Granite-Docling-258M reads a page as an image and writes it as DocTags: its text, tables, formulas in
@@ -244,12 +246,14 @@ models:
     family: qwen               # news and the planners' duplicates; a runner embeds for the daemon
     file: /ceph/grid/home/atlas/jang/local_llm/Qwen/Qwen3-Embedding-0.6B-GGUF/Qwen3-Embedding-0.6B-Q8_0.gguf
     port: 8087
-    hosts: [pc11]              # the 8 GB card of pc11, which serves it alone: one server embeds for every user
+    hosts: [pc11, pc10, pc02]  # the 8 GB cards, which serve it and the model that reads PDFs alone
     vram_mib: 2400             # measured 2.2 GB on pc11's 2060, beside its desktop's 1.1 GB
     idle_timeout: 0            # stays up: every search and new task of the board embeds at once
     # Qwen3-Embedding-0.6B: 1024 numbers per text. One slot of 8192 tokens, with flash attention, and batches as
-    # large: a whole post of 10000 characters is about 3200 tokens; four of them and a search in 0.8 s. Four slots
-    # without flash attention took 4.9 GB, most of it the attention of a whole batch, for no more speed.
+    # large: a whole post of 10000 characters is about 3200 tokens; four of them and a search in 0.8 s. More slots
+    # bring nothing: a server takes its requests in turn and its GPU is busy with one. Measured on pc10, 64 passages
+    # of 600 words in 3.3 s, and a search sent meanwhile waited for all of them, with 1, 2 or 4 slots alike (2.2, 3.1
+    # and 4.8 GB). So each card serves one: a batch is shared among those that are up, a search goes to the least busy.
     args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
            --embedding, --pooling, last, -ngl, "99", -c, "8192", --parallel, "1", -fa, "on",
            -ub, "8192", -b, "8192"]
@@ -329,8 +333,7 @@ models:
     template_kwargs: {enable_thinking: true}
 
 # GPU hosts, tried in the order a model lists them when several are equally good. pc02, pc10 and pc11 have an RTX 2060
-# SUPER (8 GB): pc02 and pc10 serve qwen3.5-9b, pc11 the embedding model, and those with room the model that reads
-# PDFs for Docling; pc04 and pc12 to pc18 an RTX 4090 (24 GB). A pc joins the swarm when it is named here and in the
+# SUPER (8 GB), which serve the embedding model and the model that reads PDFs for Docling, alone; pc04 and pc12 to pc18 an RTX 4090 (24 GB). A pc joins the swarm when it is named here and in the
 # hosts of the models it should serve, and leaves when it is taken out of both; the docs name no pc for that reason.
 # The swarm's master takes a pc out of a model, or of every model, for a while, without a restart: `f9-swarm master
 # alloc pc PC MODEL|* out|in`, or Allocations on the website's master page. pc17, which its owner uses too, is every

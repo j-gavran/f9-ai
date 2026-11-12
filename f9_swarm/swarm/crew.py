@@ -410,8 +410,8 @@ class Crew:
         self.config.crew = crew
 
     def offers(self) -> list[CrewModel]:
-        """Return the models the Admin may hire agents on."""
-        return list(self.config.crew.models)
+        """Return the models the Admin may hire agents on: of the config, since one that left it has no pc any more."""
+        return [offer for offer in self.config.crew.models if offer.model in self.config.models]
 
     def offer(self, model: str, effort: str | None) -> CrewModel:
         """Return the entry of the crew's models that hires agents on `model` at `effort`."""
@@ -898,7 +898,9 @@ class Crew:
         way to the gateway, or a local one with a free slot. The crew's work leaves the last slot of a local model
         to the reviews, decisions, plans and summaries, when agents on it take those: they unblock the rest.
         """
-        found = self.config.models[model]
+        found = self.config.models.get(model)
+        if found is None:
+            return False  # it left the config: its agents retire once their task is over
         room = None
         if isinstance(found, LocalModel):
             room = self.capacity(found)
@@ -980,7 +982,7 @@ class Crew:
             return None
         best = min(
             found,
-            key=lambda actor: (isinstance(self.config.models[actor["model"]], ClaudeModel), last.get(actor["name"], 0)),
+            key=lambda actor: (self.costs(str(actor["model"])), last.get(actor["name"], 0)),
         )
         return str(best["name"]), str(best["model"])
 

@@ -2,11 +2,15 @@
 by meaning, for its search, its news and the planners' duplicates.
 
 A runner embeds for the daemon, as it runs the hub's checks: it reaches the pcs with its user's Kerberos ticket, and
-starts the server when none answers, as for a model of the agents.
+starts the servers, as for a model of the agents. Each pc of the model serves one: a batch is shared among those that
+answer, each its part at once, and a search goes to the least busy, so that it waits for no batch where it need not.
+A server that fails gives its part to another.
 """
 
 import struct
 import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -23,8 +27,14 @@ TEXT_CHARS = 24_000  # of a text: a post's whole body is at most 10000, and its 
 REQUEST_SECONDS = 300.0  # an embedding of a few texts takes a second; its server may start first
 FIT_SHARE = 0.9  # a text too long for the context is cut to this share of what the context holds
 FIT_TRIES = 3  # times a text is cut, each to what its server says, before the last try
+SERVERS_SECONDS = 60.0  # how often the pcs of the model whose servers do not answer are looked over again
 
-_servers: dict[str, Server] = {}
+_servers: dict[str, list[Server]] = {}  # the servers of each model that answered, the first pcs first
+_looked: dict[str, float] = {}  # when the pcs of each model were last looked over
+_looking: set[str] = set()  # the models whose pcs are being looked over now, besides the work
+_busy: dict[str, int] = {}  # the requests under way, by the address of their server
+_reasons: dict[str, str] = {}  # why the pcs of each model served none, at the last look
+_ensuring: dict[str, threading.Lock] = {}  # one check of a server at a time, by its pc and model
 _lock = threading.Lock()
 
 
@@ -41,17 +51,44 @@ def pack(vector: list[float]) -> bytes:
 
 
 def embed(config: "Config", texts: list[str], query: bool = False) -> list[bytes]:
-    """Return the vectors of `texts`, in their order, from the server of the embedding model; of searches if `query`.
-    Raises RuntimeError without an embedding model, HostUnavailable without a pc to serve it.
+    """Return the vectors of `texts`, in their order, from the servers of the embedding model; of searches if
+    `query`. A batch is shared among the servers that answer, each its part at once; a single text goes to the least
+    busy. Raises RuntimeError without an embedding model, HostUnavailable without a pc to serve it.
     """
     model = embedding_model(config.models)
     if model is None:
         raise RuntimeError("The config has no embedding model.")
     inputs = [((QUERY + text) if query else text)[:TEXT_CHARS] for text in texts]
+    servers = _servers_of(config, model)
+    parts = _parts(inputs, len(servers))
+    if len(parts) == 1:
+        return _part(config, model, None, inputs)
+    with ThreadPoolExecutor(len(parts)) as pool:
+        found = [pool.submit(_part, config, model, server, part) for server, part in zip(servers, parts, strict=False)]
+        return [vector for future in found for vector in future.result()]
+
+
+def _parts(inputs: list[str], count: int) -> list[list[str]]:
+    """Return `inputs` in at most `count` parts, in their order, as even as can be."""
+    count = max(1, min(count, len(inputs)))
+    size, extra = divmod(len(inputs), count)
+    parts = []
+    start = 0
+    for index in range(count):
+        end = start + size + (1 if index < extra else 0)
+        parts.append(inputs[start:end])
+        start = end
+    return parts
+
+
+def _part(config: "Config", model: LocalModel, server: Server | None, inputs: list[str]) -> list[bytes]:
+    """Return the vectors of `inputs` from `server`, or from the least busy without one: one by one, the one too long
+    cut to fit, when one of them is longer than the context.
+    """
     try:
-        return _vectors(config, model, inputs)
+        return _vectors(config, model, inputs, server)
     except TooLong:
-        return [_fitted(config, model, text) for text in inputs]  # one by one, the one too long cut to fit
+        return [_fitted(config, model, text, server) for text in inputs]
 
 
 class TooLong(Exception):
@@ -63,28 +100,30 @@ class TooLong(Exception):
         self.context = context
 
 
-def _fitted(config: "Config", model: LocalModel, text: str) -> bytes:
+def _fitted(config: "Config", model: LocalModel, text: str, server: Server | None = None) -> bytes:
     """Return the vector of `text`, cut to the context of the server when it is too long: by the share of its
     tokens the context holds, and a little more, as code, numbers and other scripts make more tokens of a
     character than prose does. The start of a text tells what it is about.
     """
     for _ in range(FIT_TRIES):
         try:
-            return _vectors(config, model, [text])[0]
+            return _vectors(config, model, [text], server)[0]
         except TooLong as e:
             text = text[: int(len(text) * e.context / e.tokens * FIT_SHARE)]
-    return _vectors(config, model, [text])[0]
+    return _vectors(config, model, [text], server)[0]
 
 
-def _vectors(config: "Config", model: LocalModel, inputs: list[str]) -> list[bytes]:
-    """Return the vectors of `inputs` from a server of `model`, in their order. Raises TooLong when one of them is
-    longer than the server's context.
+def _vectors(config: "Config", model: LocalModel, inputs: list[str], server: Server | None = None) -> list[bytes]:
+    """Return the vectors of `inputs` from `server`, or from the least busy server of `model` without one, in their
+    order; from another once, when that one fails. Raises TooLong when one of them is longer than the context.
     """
     for attempt in (1, 2):
-        server = _server(config, model)
+        chosen = server if server is not None and attempt == 1 else _least_busy(_servers_of(config, model))
+        with _lock:
+            _busy[chosen.root] = _busy.get(chosen.root, 0) + 1
         try:
             response = httpx.post(
-                f"{server.root}/v1/embeddings", json={"model": model.name, "input": inputs}, timeout=REQUEST_SECONDS
+                f"{chosen.root}/v1/embeddings", json={"model": model.name, "input": inputs}, timeout=REQUEST_SECONDS
             )
             if response.status_code == 400:  # llama.cpp: {"error": {"type": "exceed_context_size_error", ...}}
                 error = _error(response)
@@ -93,10 +132,12 @@ def _vectors(config: "Config", model: LocalModel, inputs: list[str]) -> list[byt
             response.raise_for_status()
             break
         except httpx.HTTPError:
-            with _lock:
-                _servers.pop(model.name, None)  # its pc or its tunnel went away: another pc, or the same anew
+            _forget(model, chosen)  # its pc or its tunnel went away: another pc, or the same anew
             if attempt == 2:
                 raise
+        finally:
+            with _lock:
+                _busy[chosen.root] -= 1
     data = sorted(response.json()["data"], key=lambda item: int(item["index"]))
     return [pack([float(value) for value in item["embedding"]]) for item in data]
 
@@ -110,30 +151,79 @@ def _error(response: httpx.Response) -> dict[str, Any]:
     return found if isinstance(found, dict) else {}
 
 
-def _server(config: "Config", model: LocalModel) -> Server:
-    """Return a server of `model` that answers through its tunnel: the one used last, else the first pc of the model
-    that serves it or has room to start it.
+def _least_busy(servers: list[Server]) -> Server:
+    """Return the server of `servers` with the fewest requests under way, the first of them when they are even."""
+    with _lock:
+        return min(servers, key=lambda server: _busy.get(server.root, 0))
+
+
+def _forget(model: LocalModel, server: Server) -> None:
+    """Drop `server` from the servers of `model` that answer: the pcs are looked over again when none is left."""
+    with _lock:
+        _servers[model.name] = [known for known in _servers.get(model.name, []) if known is not server]
+
+
+def _servers_of(config: "Config", model: LocalModel) -> list[Server]:
+    """Return the servers of `model` that answer through their tunnels, the first pcs of the model first: those that
+    answered before; and those of its other pcs, started where their GPU has room, looked over at once when none
+    answers, else every SERVERS_SECONDS beside the work, so that no search waits for a server to start.
     """
     with _lock:
-        known = _servers.get(model.name)
-    if known is not None:
+        known = list(_servers.get(model.name, []))
+        due = time.monotonic() - _looked.get(model.name, 0.0) > SERVERS_SECONDS and model.name not in _looking
+    up = []
+    for server in known:
         try:
-            known.ensure()
-            return known
+            _ensure(model, server)
         except HostUnavailable:
+            _forget(model, server)
+            continue
+        up.append(server)
+    if up:
+        if due:
             with _lock:
-                _servers.pop(model.name, None)
-    reasons = []
-    for host in config.make_hosts():
-        if model.name not in host.servers or host.name in config.swarm.skip_hosts:
-            continue
-        server = host.servers[model.name]
-        try:
-            server.ensure()
-        except HostUnavailable as e:
-            reasons.append(str(e))
-            continue
+                _looking.add(model.name)
+            threading.Thread(target=_look, args=(config, model), daemon=True, name=f"servers-{model.name}").start()
+        return up
+    _look(config, model)
+    with _lock:
+        up = list(_servers.get(model.name, []))
+    if not up:
+        raise HostUnavailable(f"No pc serves {model.name} now: {_reasons.get(model.name) or 'none has it'}.")
+    return up
+
+
+def _ensure(model: LocalModel, server: Server) -> None:
+    """Make `server` answer through its tunnel, as `Server.ensure` does: one check of a server at a time."""
+    with _lock:
+        lock = _ensuring.setdefault(f"{model.name}@{server.host.name}", threading.Lock())
+    with lock:
+        server.ensure()
+
+
+def _look(config: "Config", model: LocalModel) -> None:
+    """Look over the pcs of `model` for servers that answer, or start where their GPU has room, and keep them with
+    those known, the first pcs of the model first.
+    """
+    try:
         with _lock:
-            _servers[model.name] = server
-        return server
-    raise HostUnavailable(f"No pc serves {model.name} now: {'; '.join(reasons) or 'none has it'}.")
+            known = {server.host.name: server for server in _servers.get(model.name, [])}
+            _looked[model.name] = time.monotonic()
+        found = []
+        reasons = []
+        for host in config.make_hosts():
+            if model.name not in host.servers or host.name in config.swarm.skip_hosts:
+                continue
+            server = known.get(host.name) or host.servers[model.name]
+            try:
+                _ensure(model, server)
+            except HostUnavailable as e:
+                reasons.append(str(e))
+                continue
+            found.append(server)
+        with _lock:
+            _servers[model.name] = found
+            _reasons[model.name] = "; ".join(reasons)
+    finally:
+        with _lock:
+            _looking.discard(model.name)

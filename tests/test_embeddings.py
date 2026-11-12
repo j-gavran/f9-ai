@@ -200,7 +200,7 @@ def test_the_embedding_model_embeds_texts_in_their_order_and_searches_as_questio
         embed_module.embed(config, ["a"])
     config.models["qwen3-embedding-0.6b"] = SimpleNamespace(kind="embedding", name="qwen3-embedding-0.6b")
     monkeypatch.setattr(embed_module, "LocalModel", SimpleNamespace)
-    monkeypatch.setattr(embed_module, "_server", lambda config, model: SimpleNamespace(root="http://127.0.0.1:1"))
+    monkeypatch.setattr(embed_module, "_servers_of", lambda config, model: [SimpleNamespace(root="http://127.0.0.1:1")])
     sent = []
 
     def post(url, json, timeout):
@@ -218,7 +218,7 @@ def test_a_text_too_long_for_the_embedders_context_is_cut_to_fit_and_the_others_
     config = load_config(config_file())
     config.models["qwen3-embedding-0.6b"] = SimpleNamespace(kind="embedding", name="qwen3-embedding-0.6b")
     monkeypatch.setattr(embed_module, "LocalModel", SimpleNamespace)
-    monkeypatch.setattr(embed_module, "_server", lambda config, model: SimpleNamespace(root="http://127.0.0.1:1"))
+    monkeypatch.setattr(embed_module, "_servers_of", lambda config, model: [SimpleNamespace(root="http://127.0.0.1:1")])
     sent = []
 
     def post(url, json, timeout):  # as llama.cpp: a token each two characters, as code makes, and a context of 100

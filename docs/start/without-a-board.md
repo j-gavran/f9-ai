@@ -137,7 +137,7 @@ f9-swarm endpoint --vscode   # or written into VS Code's settings here, when VS 
 - **Over Remote-SSH**, VS Code keeps its settings on your laptop, not on the pc: paste them there, as above. If its
   chat does not reach the endpoint, forward port 8095 in VS Code's Ports view.
 - **Without a GitHub account**, VS Code's titles and commit messages take a model of its own: set
-  `chat.utilityModel` and `chat.utilitySmallModel` to models of the swarm, such as qwen3.5-9b.
+  `chat.utilityModel` and `chat.utilitySmallModel` to models of the swarm, such as qwen3.8-27b.
 - **Claude Code** on a model of the swarm: `f9-swarm chat`.
 - **Another assistant of OpenAI's API**, such as Continue or Cline: base URL `http://127.0.0.1:8095/v1`, any key,
   and a model of `f9-swarm endpoint`.

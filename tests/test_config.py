@@ -27,13 +27,12 @@ def test_repo_config_loads():
         "glm-4.7-flash",
         "nemotron-3.5-bolt-74b-a9b",
     ]  # one at a time
+    small = ["granite-docling-258m", "qwen3-embedding-0.6b"]
     assert served == {
-        "pc02": ["qwen3.5-9b", "granite-docling-258m"], "pc04": big, "pc10": ["qwen3.5-9b", "granite-docling-258m"],
-        "pc11": ["granite-docling-258m", "qwen3-embedding-0.6b"], "pc12": big, "pc13": big, "pc14": big,
+        "pc02": small, "pc04": big, "pc10": small, "pc11": small, "pc12": big, "pc13": big, "pc14": big,
         "pc16": big, "pc17": big, "pc18": big,
-    }  # fmt: skip
-    small = ["qwen3.5-9b", "qwen3-embedding-0.6b", "granite-docling-258m"]
-    assert [config.models[name].hosts for name in small] == [["pc10", "pc02"], ["pc11"], ["pc10", "pc11", "pc02"]]
+    }  # fmt: skip  # the 8 GB cards embed and read PDFs alone
+    assert config.models["qwen3-embedding-0.6b"].hosts == ["pc11", "pc10", "pc02"] and "qwen3.5-9b" not in config.models
     caches = {}
     for host in config.make_hosts():
         command = host.servers["qwen3.8-27b"].settings()["command"] if "qwen3.8-27b" in host.servers else []

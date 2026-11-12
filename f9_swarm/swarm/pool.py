@@ -39,6 +39,7 @@ UNLIMITED = 1_000_000
 MAX_PLEDGE = 20  # agents at once a user may pledge on one model
 MIN_CLAUDE = 5  # agents at once in all, on the Claude models, of a pledge of a Claude account
 GPU_OWNER = "F9"  # who pledges the GPU pcs to every subforum: they are the department's
+PROBE_SECONDS = 600.0  # a server keeps the state that a runner's probe saw this long, while no later probe knows it
 EMBED_SECONDS = 60.0  # how long the board waits for a runner's embeddings, its server's start included
 LEASE_SECONDS = 1800.0  # a lease that is not given back for this long is over: a request takes no longer
 ROUTE_WAIT = 3.0  # seconds a session waits to ask again for a pledge of a model, its turn not come yet
@@ -162,6 +163,8 @@ class Pool:
         self.jobs: dict[str, Job] = {}  # shell commands waiting for their result, by id
         self.demand: dict[tuple[str, str], tuple[float, str]] = {}  # (forum, model): when it was last refused, whose
         self.probe: tuple[float, list[dict[str, Any]], list[str]] = (0.0, [], [])  # when, states, host names
+        # The latest probe of each runner's user: a runner of an older config knows fewer servers than another.
+        self.probes: dict[str, tuple[float, list[dict[str, Any]], list[str]]] = {}
         self._spent: dict[str, tuple[float, float]] = {}  # user: (when, dollars today)
         self._unmetered: dict[tuple[str, str], float] = {}  # GPU-seconds outside the boards, by (forum, model)
         self.allocations = Allocations.load(board.swarm_setting(SETTING))  # what the masters allocate
@@ -276,6 +279,7 @@ class Pool:
                     job.done.set()
             if report.get("probe") is not None:
                 self.probe = (time.time(), list(report["probe"]), list(report.get("hosts") or []))
+                self.probes[runner.user] = self.probe
             if "ready" in report:
                 runner.ready = dict(report["ready"])
                 runner.cern_ends = report["cern_ends"]
@@ -457,7 +461,7 @@ class Pool:
         it reaches the GPU pcs, since their servers' slots limit it; else what is left of its pledge for the model,
         while the model is ready there and the day's dollars last.
         """
-        if runner.draining:
+        if runner.draining or model not in self.models:
             return 0
         if isinstance(self.models[model], LocalModel):
             return 0 if runner.ready.get(LOCAL) else UNLIMITED
@@ -810,7 +814,7 @@ class Pool:
         reaches the GPU pcs makes them, whoever's it is: the pcs are everyone's. None without one, or when it fails.
         """
         with self._lock:
-            runner = next((found for found in self.runners.values() if not found.ready.get(LOCAL)), None)
+            runner = self._newest([found for found in self.runners.values() if not found.ready.get(LOCAL)])
         if runner is None or not texts:
             return None
         job = {"kind": "embed", "texts": texts, "query": query}
@@ -828,13 +832,12 @@ class Pool:
         before, which would not answer, is not asked.
         """
         with self._lock:
-            runner = next(
-                (
+            runner = self._newest(
+                [
                     found
                     for found in self.runners.values()
                     if not found.ready.get(LOCAL) and DOCLING in found.ready and found.ready[DOCLING] is None
-                ),
-                None,
+                ]
             )
         if runner is None:
             return "wait", "No runner with Docling reaches the GPU pcs."
@@ -851,6 +854,13 @@ class Pool:
             del self.jobs[job_id]
             job.result = (str(result[0]), None if result[1] is None else int(result[1]), str(result[2]))
             job.done.set()
+
+    @staticmethod
+    def _newest(runners: list[Runner]) -> Runner | None:
+        """Return the runner of `runners` that signed in last, None without one: its code is the newest, and its
+        config knows the servers there are now.
+        """
+        return max(runners, key=lambda runner: runner.started, default=None)
 
     def ask(
         self, forum: str, owner: str, job: dict[str, Any], timeout: float, missing: str
@@ -883,10 +893,22 @@ class Pool:
             self._changed.notify_all()
 
     def states(self, hosts: list[Host]) -> list[HostState]:
-        """Return the latest probe of each of `hosts`, by a runner; an error for a host no runner probed."""
+        """Return the latest probe of each of `hosts`, by the runners: its pc as the latest probe saw it, and each of
+        its servers as the latest probe that knows it saw it, within PROBE_SECONDS, as a runner of an older config
+        knows fewer; an error for a host no runner probed.
+        """
         with self._lock:
-            _, states, names = self.probe
-        found = dict(zip(names, states, strict=False))
+            probes = sorted(self.probes.values() or [self.probe], key=lambda probe: probe[0])  # the latest last
+        found: dict[str, dict[str, Any]] = {}
+        latest = probes[-1][0] if probes else 0.0
+        for when, states, names in probes:
+            if latest - when > PROBE_SECONDS:
+                continue
+            for name, seen in zip(names, states, strict=False):
+                before = found.get(name)
+                if before is None or seen.get("error") is None:  # a pc no runner reached keeps what one saw
+                    servers = {**(before or {}).get("servers", {}), **seen.get("servers", {})}
+                    found[name] = {**seen, "servers": servers}
         result = []
         for host in hosts:
             data = found.get(host.name)

@@ -116,7 +116,9 @@ def owner_actor(board: Board) -> str:
 
 EMBED_EVERY = 3.0  # seconds between the embedder's looks for new posts and tasks
 EMBED_BATCH = 16  # posts or tasks a runner embeds at once
-KNOWLEDGE_BATCH = 64  # passages of the knowledge base a runner embeds at once: many, for a big import
+KNOWLEDGE_BATCH = (
+    256  # passages of the knowledge base a runner embeds at once, shared among the embedders: a big import
+)
 EMBED_BACKOFF = 60.0  # seconds it waits when no runner reaches the GPU pcs, or no pc serves the model
 READ_EVERY = 30.0  # seconds between looks for a PDF of the knowledge base that waits for Docling
 READ_BACKOFF = 300.0  # seconds it waits when no runner with Docling reaches the GPU pcs, or no pc has room
