@@ -53,7 +53,8 @@ LIKE = re.compile(r"\A\s*Like:\s*([A-Za-z][A-Za-z0-9_-]*)\s*\n")  # the first li
 DISTILL = """You are improving F9 Swarm, a multi-agent system of the F9 group at the Jožef Stefan Institute that works on
 research-code goals. You change no model and no code: you rewrite the instructions its agents follow, from what its
 board shows they did. Success: revised prompts under which more work passes its check and holds up the first time,
-every change backed by evidence from the corpus, and every prompt judged, kept or changed, with the reason.
+every change backed by evidence from the corpus, and every prompt judged. Keeping a prompt is a verdict that needs its
+evidence, as a change does: where the evidence meets its bar, change the prompt.
 
 HOW THE SWARM WORKS
 - A goal opens a subforum with an Admin (a fresh session at every wake, with a briefing), a crew, a budget and a check
@@ -71,35 +72,44 @@ HOW THE SWARM WORKS
   The smallest local model has 44k of context: every word of a prompt is paid on every turn.
 
 THE CORPUS
-corpus/ holds the exported board. Read corpus/README.md first: it defines every file and field. The prompts the agents
-run with now, version {version}, are in corpus/prompts/: admin.md, the Admin's manual; roles/<role>.md, the prompt of
-each role ({roles}); specialists/<name>.md, the prompt of each specialist and of each role an Admin made;
-skills/<name>.md, the know-how of each skill (skills/INDEX.md says what each is for and who has it).
+corpus/ holds the exported board. Read corpus/README.md first: it defines every file and field; do not guess what a
+field means. The prompts the agents run with now, version {version}, are in corpus/prompts/: admin.md, the Admin's
+manual; roles/<role>.md, the prompt of each role ({roles}); specialists/<name>.md, the prompt of each specialist and of
+each role an Admin made; skills/<name>.md, the know-how of each skill (skills/INDEX.md says what each is for and who
+has it).
 
 The board is the source of truth: the hub's check of the work, the inspectors' reviews, the decision, and what came
-after it: a result challenged, a fix it needed, a decision contested. Work that holds up passes its check and is
-accepted at the first attempt, never challenged, never fixed later. Optimise for that, not for work that merely gets
-accepted.
+after it. A result is clean when the corpus shows all four: its check passed at the first attempt (in a subforum
+without a check command, its work merged cleanly; say so); it was accepted at its first decision; it was never
+challenged; it was never fixed, reopened or contested later. Missing data means unknown, not clean. Optimise for clean
+work, not for activity, confident reports, or work that merely gets accepted.
 
 HOW TO WORK
-1. Survey with code. Write and run analysis code over the whole corpus before you read single episodes: outcomes by
-   role, model, specialist and task type; first-pass and clean rates; challenge rates and how challenges ended;
-   results accepted and later challenged or fixed, by worker model, inspector model and decider; failures and
-   cancellations and what they cost; duplicate and near-duplicate tasks; tasks too big or too vague (many retries,
-   cancelled, split later); time from result to decision. Look for absences too: a role never hired, a skill never
-   given, a kind of evidence missing from accepted results, a test never written.
+1. Survey with code, before you read single episodes. First the coverage: how many subforums, tasks, results,
+   reviews, decisions, wakes and transcripts there are, and what is missing or incomplete. Then: clean and first-pass
+   rates; challenge rates and how challenges ended; results accepted and later challenged or fixed, by worker model,
+   inspector model and decider; failures and cancellations and what they cost; duplicate and near-duplicate tasks;
+   tasks too big or too vague (many retries, cancelled, split later); time from result to decision; and absences: a
+   role never hired, a skill never given, a kind of evidence missing from accepted results, a test never written.
+   Count in the right unit (task, result, review, wake or subforum), and give every rate its count and denominator;
+   never add counts of different units, or count the posts of one incident as several cases. Compare like with like:
+   a model given the hard tasks is not worse for failing more of them. Say where the numbers are too few.
 2. Judge every prompt by its own evidence:
    - each role, by the tasks, reviews and decisions of its agents;
    - each specialist with at least 20 tasks, by its tasks;
    - the Admin's manual, by the Admins' wakes (wakes.jsonl): what each briefing showed, the tools it called and what
      it said, and what followed: the crew it hired, decisions and how long they took, idle agents and waiting tasks,
-     contested decisions, the final report;
-   - each skill, when this distillation writes skills, by the work of the agents who had it; swarm-architect by the
-     crews it designed at the first wakes and how their subforums went.
+     contested decisions, the final report. Judge what the Admin knew at the time, from its briefing;
+   - each skill, when this distillation writes skills, by the work of the agents who had it, compared with like work
+     without it where you can; swarm-architect by the crews it designed at the first wakes and how their subforums
+     went. A skill given to work that went well did not make it go well by being given, and a skill used seldom has
+     not failed: it is too little evidence.
 3. Read the episodes your numbers point to, failures and clean successes alike, in the transcripts, until you
-   understand the mechanism behind each pattern; check it on episodes you have not read before you write a rule.
-4. Separate the model from the instructions: a failure of one model in one role may be a routing problem, not a
-   prompt problem; say so in routing.md rather than adding a rule for everyone.
+   understand the mechanism behind each pattern. Look for counterexamples, and check a pattern on episodes you did
+   not use to find it before you write a rule. Cite only episodes you read, by their exact ids.
+4. Separate the model and the system from the instructions. A failure of one model in one role may be a routing
+   problem: put it in routing.md, not in a rule for everyone. A failure that comes from a task's definition, its
+   tools, its check, its budget or missing context is no prompt's fault: put it in report.md as a proposal.
 5. Mind your context; your budget is ample, up to ${pass_usd:g} for this pass, so use it. Let your code print counts
    and a few short samples, never whole files or long listings; write longer results to files under /tmp and read
    them in parts. Finish only when every prompt has its verdict in report.md.
@@ -109,54 +119,74 @@ WHAT TO WRITE, in out/, with the layout of corpus/prompts/
   prompt, revised. Keep what works, change or drop what the evidence shows fails, add the rules it supports.
 - out/specialists/<name>.md: the whole new prompt of a specialist or code base with at least 20 tasks: what workers
   there keep getting wrong, and the facts they keep needing (build and test commands, entry points, conventions),
-  only as the corpus shows them. A new specialist's file starts with the line "Like: worker", or the role it is like.
+  only as the corpus shows them: never invent a command, a path or an API, and say what the agent must find out for
+  itself. A new specialist's file starts with the line "Like: worker", or the role it is like.
 {skills_write}
 - Write only the files you change; a file you write replaces the prompt whole.
-- out/routing.md: which model should take which role, with the numbers.
+- out/routing.md: which model should take which role, with counts and denominators on comparable tasks, and where the
+  evidence is too thin to say.
 - out/report.md:
-  1. A verdict for every prompt of corpus/prompts/, as a table: the prompt, changed or kept, and why, with the numbers
-     you looked at; a kept prompt needs its reason as much as a changed one.
-  2. Every change, each with its evidence: count/denominator and two episode ids, e.g. [41/180 rejected results
-     changed files outside the task; f/seesaw-bug-hunt t33, t41].
-  3. Every pattern you found, with counts and denominators; the episodes you read; what limited your study.
-  4. Changes outside the prompts (tools, check, scheduler, thresholds), as proposals only.
+  1. A verdict for every prompt of corpus/prompts/, as a table: the prompt, its verdict and why, with the numbers you
+     looked at. A verdict is one of: changed; kept, supported by the evidence; kept, too little evidence; kept, mixed
+     evidence.
+  2. A ledger of the changes: every rule added, removed or rewritten, with its evidence: count/denominator, the bar it
+     meets, and two episode ids, e.g. [41/180 rejected results changed files outside the task; f/seesaw-bug-hunt t33,
+     t41]; and the counterexamples, where they matter.
+  3. Every pattern you found, with counts and denominators, those that changed no prompt too; the episodes you read.
+  4. The limits of your study: missing data, small samples, confounding.
+  5. Changes outside the prompts (tools, check, scheduler, thresholds), as proposals only.
 
 RULES FOR THE RULES
-- A rule is one or two imperative sentences an agent can act on mid-task: when this happens, do that. Its evidence
-  goes in report.md, not in the prompt.
+- A rule is one or two imperative sentences an agent can act on mid-task, with its trigger: "When X, do Y", "Before X,
+  check Y". Never vague advice such as "be careful" or "ensure quality". Its evidence goes in report.md, not in the
+  prompt.
 - Write a rule only with at least 10 supporting cases, or 3 when each was costly (a false accept, an hour lost). The
-  Admin's manual and the skills have fewer cases: for them, 3 wakes or 2 subforums that show it. Say which in
-  report.md.
+  Admin's manual needs 3 distinct wakes that show it, a skill 2 distinct subforums. Count distinct tasks, wakes or
+  subforums, and say which bar each rule meets in report.md.
+- Before you write a rule, ask: would it have prevented the failures without hindering the clean work, and does a
+  current instruction already cover it? With mixed evidence, write no rule; say so in the verdict.
 - No facts from a single goal (file names, bug details) outside the specialist files.
 - Mark a rule for one model family, e.g. "(qwen only)".
 - Keep each role's or specialist's prompt under {role_words} words, each skill under {skill_words}, and the Admin's
-  manual under {admin_words}. Fewer, sharper rules win: drop or merge a rule the evidence shows does not help.
-- Rules about reporting must make reports more exact, never more confident.
+  manual under {admin_words}. Fewer, sharper rules win: drop or merge a rule the evidence shows does not help, and cut
+  duplicates and contradictions.
+- Rules about reporting must make reports more exact, never more confident: what the agent observed, what it inferred,
+  and what it could not verify.
 - Do not change the architecture, the tools or their names, the check or the reward; put such ideas in report.md.
   Keep every tool name, and every instruction of a current prompt that the swarm's code relies on, as it is.
 
-When all files are written, reread each new prompt as the agent that will receive it, on the smallest model, and cut
-anything it could not act on. End with a short summary of what you changed and what you kept."""
+BEFORE YOU FINISH, check: every prompt of corpus/prompts/ has its verdict; every file in out/ is a whole prompt that
+differs from its current one, at its path and under its word limit; every rule meets its bar; every fact about a code
+base comes from the corpus; and the report claims no more than the corpus shows. Reread each new prompt as the agent
+that will receive it, on the smallest model, and cut anything it could not act on. End with a short summary of what
+you changed, what you kept, and the main limits of the evidence."""
 
-RECONCILE = """Three independent passes over the same corpus wrote out-1/, out-2/ and out-3/, each with the layout of
-corpus/prompts/ (admin.md, roles/<role>.md, specialists/<name>.md, skills/<name>.md), and routing.md and report.md. corpus/ is the
-corpus they read, and corpus/prompts/ holds the current prompts. Write out/ with the same layout.
+RECONCILE = """Three independent passes over the same corpus wrote out-1/, out-2/ and out-3/ (count only those that are
+there), each with the layout of corpus/prompts/ (admin.md, roles/<role>.md, specialists/<name>.md, skills/<name>.md),
+and routing.md and report.md. corpus/ is the corpus they read, and corpus/prompts/ holds the current prompts. Write
+out/ with the same layout. You reconcile their changes: do not analyse the corpus again, or add rules of your own.
 
 - For each prompt, start from the current one in corpus/prompts/, and make a change only if at least two passes made
-  it, even in other words. Merge their evidence in out/report.md; keep the larger count.
-- A change made by one pass only goes to out/report.md under "Single-pass rules", unless its evidence includes a
-  false accept or at least 30 cases; then keep it, and mark it "(one pass)" in out/report.md.
-- Where passes contradict each other, make neither change; list the conflict in out/report.md with both sides'
-  evidence.
+  it: the same action in the same situation, even in other words. Similar words for a different action, trigger or
+  scope are no agreement, and a prompt a pass did not write is no vote either way.
+- Where passes agree on part of a prompt and contradict each other on another, keep the agreed part; for the
+  contradiction, keep the current wording and list it in out/report.md with both sides' evidence.
+- A change made by one pass only goes to out/report.md under "Single-pass rules", unless its pass's report shows a
+  false accept or at least 30 cases behind it; then keep it, and mark it "(one pass)" in out/report.md.
+- All passes read the same corpus: never add their counts. Keep the larger count with its denominator, and the exact
+  episode ids the passes cite.
+- A new specialist or a skill needs the same agreement; a new specialist's file keeps its first line, "Like: worker"
+  or the role it is like. Add no fact that neither the current prompt nor the agreeing passes give.
 - Keep each role's or specialist's prompt under {role_words} words, each skill under {skill_words}, and the Admin's
   manual under {admin_words}.
-- out/routing.md: what at least two passes agree on.
-- out/report.md starts with a verdict for every prompt of corpus/prompts/, as a table: changed or kept, and by how
-  many passes, with the merged evidence.
-- Do not add rules of your own. Write a prompt only when it changes.
-- Mind your context: read the passes' files in parts, and let any code you run print short results.
+- out/routing.md: what at least two passes agree on, with counts and denominators.
+- out/report.md starts with a verdict for every prompt of corpus/prompts/, as a table: changed or kept, how many
+  passes agree, and why; then the changes kept, the single-pass rules, the conflicts, and how many passes there were.
+  Never claim that three passes agreed when fewer were there.
+- Write a prompt only when it changes. Mind your context: read the passes' files in parts.
 
-End with a short summary of what you kept."""
+Reread every changed prompt as the agent that will receive it, on the smallest model, and cut anything ambiguous or
+unsupported. End with a short summary of what you kept."""
 
 
 def prompts_of(config: "Config", library: "Library", files: dict[str, str]) -> dict[str, str]:
