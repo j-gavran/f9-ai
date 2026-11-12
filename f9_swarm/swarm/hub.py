@@ -34,7 +34,6 @@ from f9_swarm.compute.hosts import Host, HostState, HostUnavailable, LocalModel,
 from f9_swarm.config import Config, check_effort, config_path, load_config, parse_crew
 from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm.admin import AdminDesk, briefing
-from f9_swarm.swarm.audits import queue_audit
 from f9_swarm.swarm.board import (
     ADMIN_TYPES,
     MEMBER_TYPES,
@@ -902,7 +901,6 @@ class Hub:
                 before = current_base(self.board)
                 self.integrate(post, task, decider)
                 self.close_comments(post, task, decider, closes, before)
-                queue_audit(self.board, self.config, post, task)  # a share of them, and every one challenged
             if task is not None and task["kind"] == "rollup":
                 self.close_subforum(task["subforum"], post, verdict, reason)
             if task is not None:

@@ -3,12 +3,13 @@ handled it, on a copy of its subforum's repository at the commit that accepted i
 wrong, partly correct, or that it cannot tell. Its verdict is the strongest label the prompt optimization learns
 from: where an audit and a decision disagree, the audit wins.
 
-The masters turn the audits on and set them on the Prompt optimization page: the share of accepted results audited
-at random, beside every one challenged on its way; the models of each; the dollars a day; how many at once. The hub
-queues an audit as it accepts a result, and a master queues past ones; the daemon starts each as a subagent of the
-first master, when the pool admits it, and posts its verdict in the result's thread. One that finds a result wrong,
-or partly correct, goes to the inbox of the subforum's Admin while it runs. The audit of a result whose worker ran on
-Claude, as the auditor does, waits for a person's word on the page.
+Audits run on a master's command alone, from the Prompt optimization page: Audit now starts a run of as many
+accepted results as they ask, not audited yet, the challenged ones first or at random or the latest, with a model and
+an effort for each kind of result, how many at once, and the dollars of the run at most. The daemon starts each audit
+of the run as a subagent of the first master, when the pool admits it, and posts its verdict in the result's thread;
+the run ends when its audits are over, when it spent its dollars, or when a master stops it. One that finds a result
+wrong, or partly correct, goes to the inbox of the subforum's Admin while it runs. The audit of a result whose worker
+ran on Claude, as the auditor does, waits for a person's word on the page.
 """
 
 import contextlib
@@ -23,13 +24,14 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from f9_swarm.agents.claude import EFFORTS, ClaudeModel
+from f9_swarm.agents.claude import ClaudeModel
 from f9_swarm.compute.hosts import LocalModel
 from f9_swarm.config import Config
 from f9_swarm.log import logger
-from f9_swarm.swarm.board import MERGE_OUTCOMES, Board, BoardError, task_ref
+from f9_swarm.swarm.board import MERGE_OUTCOMES, OPEN_AUDITS, Board, BoardError, task_ref
 from f9_swarm.swarm.branches import branch_of
 from f9_swarm.swarm.copies import BASE, IDENTITY, REPO, copies_of, share_mine
+from f9_swarm.swarm.crew import efforts_of
 from f9_swarm.swarm.forums import SHARED_DIR
 
 if TYPE_CHECKING:
@@ -37,43 +39,43 @@ if TYPE_CHECKING:
 
 VERDICTS = ("correct", "wrong", "partly", "cannot_tell")
 MISSED = ("worker", "inspector", "decider", "check")  # who let a wrong result through
-WHY = ("sampled", "challenged", "backfill")  # why a result is audited
+WHY = ("challenged", "picked")  # why a result is audited: challenged on its way, or picked as the run asked
+ORDERS = ("challenged", "random", "latest")  # which results a run takes first
 AUDITED = ("work", "revise")  # the tasks whose accepted results are audited: work, and the fixes of work
 SETTINGS = "audits"  # the masters' settings of the audits, in the settings of the whole board
+RUN = "audit_run"  # the run of audits under way, in the settings of the whole board; "" for none
 CLIENT = "audit"  # what starts the subagent of an audit, as its books and the front page name it
 AUTHOR = "auditor"  # who posts an audit's verdict in the thread of the result
-DAY = 24 * 3600.0
 TEXT_CHARS = 6000  # of each piece of what an auditor reads: the task, the result, a review, the decision
 DIFF_CHARS = 40_000  # of the diff it reads in its task; it runs git in its copy for the rest
 EVIDENCE_CHARS = 2000  # of an auditor's evidence on the board
-MAX_RATE = 1.0
 MAX_AT_ONCE = 10
-MAX_BACKFILL = 1000
-RANDOM = secrets.SystemRandom()  # which results are audited, and which past ones
+MAX_RUN = 1000  # results in a run, at most
+MAX_USD = 10_000.0  # dollars of a run, at most
+RANDOM = secrets.SystemRandom()  # which results a run picks at random
 
 
 @dataclass
 class AuditSettings:
-    """How the swarm audits accepted results: whether at all, the share of them at random, the models and effort, the
-    dollars a day, and how many at once.
+    """How a run audits accepted results, as a master last started one: the model and its effort of each kind of
+    result, how many at once, and the dollars of a run at most.
     """
 
-    on: bool = False
-    rate: float = 0.1  # the share of results accepted as they came that are audited, at random
     model: str = ""  # audits a result accepted as it came
+    effort: str = ""  # its effort, "" for the model's own
     challenged_model: str = ""  # audits a result challenged on its way
-    effort: str = "high"
-    daily_usd: float = 20.0  # the audits stop starting once they spent this in the last day
+    challenged_effort: str = ""
     at_once: int = 2
+    usd: float = 20.0  # a run stops starting audits once it spent this
 
 
 def audit_settings(board: Board, config: Config) -> AuditSettings:
     """Return the audits' settings: the masters', over the defaults of the config's `optimize` section."""
     defaults = AuditSettings(
-        model=config.optimize.audit_model,
+        model=config.optimize.audit_model, effort=config.optimize.audit_effort,
         challenged_model=config.optimize.challenged_model or config.optimize.audit_model,
-        effort=config.optimize.audit_effort,
-    )
+        challenged_effort=config.optimize.audit_effort,
+    )  # fmt: skip
     try:
         saved = json.loads(board.swarm_setting(SETTINGS) or "{}")
     except json.JSONDecodeError:
@@ -83,21 +85,18 @@ def audit_settings(board: Board, config: Config) -> AuditSettings:
 
 
 def checked_settings(data: dict[str, Any], config: Config, current: AuditSettings) -> AuditSettings:
-    """Return `current` changed by what `data` gives, checked: the models are chat models of `config`."""
+    """Return `current` changed by what `data` gives, checked: the models are chat models of `config`, each effort
+    one its model takes, or "" for the model's own.
+    """
     found = asdict(current)
-    for key in ("on",):
-        if key in data:
-            if not isinstance(data[key], bool):
-                raise BoardError("Say on as true or false: whether the swarm audits accepted results.")
-            found[key] = data[key]
-    for key, top in (("rate", MAX_RATE), ("daily_usd", 10_000.0), ("at_once", MAX_AT_ONCE)):
+    for key, top in (("at_once", MAX_AT_ONCE), ("usd", MAX_USD)):
         if key in data:
             try:
                 value = float(data[key])
             except (TypeError, ValueError):
                 raise BoardError(f"{key} must be a number, not {data[key]!r}.") from None
-            if not 0 <= value <= top:
-                raise BoardError(f"{key} is from 0 to {top:g}, not {value:g}.")
+            if not 0 < value <= top:
+                raise BoardError(f"{key} is above 0 and at most {top:g}, not {value:g}.")
             found[key] = int(value) if key == "at_once" else value
     for key in ("model", "challenged_model"):
         if key in data:
@@ -106,10 +105,15 @@ def checked_settings(data: dict[str, Any], config: Config, current: AuditSetting
             if model is None or (isinstance(model, LocalModel) and model.kind != "chat"):
                 raise BoardError(f"{name or 'No model'} is not a chat model of the swarm.")
             found[key] = name
-    if "effort" in data:
-        if data["effort"] not in EFFORTS:
-            raise BoardError(f"The effort is one of {', '.join(EFFORTS)}, not {data['effort']}.")
-        found["effort"] = data["effort"]
+    for model_key, key in (("model", "effort"), ("challenged_model", "challenged_effort")):
+        effort = str(data.get(key, found[key]) or "")
+        model = config.models.get(found[model_key])
+        takes = efforts_of(model) if model is not None else []
+        if effort and effort not in takes:  # such as the effort of the model this one took the place of
+            if key in data:
+                raise BoardError(f"{found[model_key]} takes {', '.join(takes) or 'no effort levels'}, not {effort}.")
+            effort = ""
+        found[key] = effort
     return AuditSettings(**found)
 
 
@@ -290,15 +294,16 @@ def audit_text(found: dict[str, Any], model: str, revision: str, why: str) -> st
         lines.append(f"Defect: {found['defect']}{missed}.")
     if found["new_test"]:
         lines.append(f"New test: {found['new_test']}, in the patch of the audit.")
-    reason = {"sampled": "a sample of the accepted results", "challenged": "a result challenged on its way",
-              "backfill": "a past result"}[why]  # fmt: skip
+    reason = {"challenged": "a result challenged on its way"}.get(why, "a result a run picked")
     lines.append(f"Audited on {model} at {revision[:12]}, as {reason}. Where an audit and a decision disagree, the "
                  "audit counts.")  # fmt: skip
     return "\n\n".join(lines)
 
 
 class Audits:
-    """The audits of every subforum, which the daemon of `swarm` runs: each as a subagent of its first master."""
+    """The audits of every subforum, which the daemon of `swarm` runs when a master starts a run: each as a subagent of
+    its first master.
+    """
 
     def __init__(self, swarm: "Swarm") -> None:
         self.swarm = swarm
@@ -307,6 +312,9 @@ class Audits:
         requeued = self.board.requeue_audits()  # their agents went with the daemon that ran them
         if requeued:
             logger.info(f"{requeued} audits under way at the last stop are queued again.")
+        cancelled = self.board.cancel_audits(None)  # queued before runs: none starts without a master's word
+        if cancelled:
+            logger.info(f"{cancelled} audits queued before runs were cancelled: a master starts a run of them.")
 
     def settings(self) -> AuditSettings:
         """Return the audits' settings now."""
@@ -317,12 +325,18 @@ class Audits:
         masters = self.swarm.settings.masters
         return masters[0] if masters else pwd.getpwuid(os.getuid()).pw_name
 
-    def spent(self) -> float:
-        """Return the dollars the audits spent in the last day, those under way too."""
-        return self.board.spent_on(CLIENT, time.time() - DAY)
+    def run(self) -> dict[str, Any]:
+        """Return the run under way: its number, when it started, its dollars at most; {} when none runs."""
+        try:
+            found = json.loads(self.board.swarm_setting(RUN) or "{}")
+        except json.JSONDecodeError:
+            return {}
+        return found if isinstance(found, dict) else {}
 
     def step(self) -> None:
-        """Finish the audits whose agents ended, and start queued ones while the settings let them."""
+        """Finish the audits whose agents ended, and start the queued ones of the run under way, at most as many at
+        once as it says, while it has dollars; end the run once its audits are over.
+        """
         for audit in self.board.audits("running"):
             agent = self.swarm.subagents.agents.get(audit["agent"])
             if agent is None:
@@ -330,17 +344,34 @@ class Audits:
                                         found={"error": "Its agent was lost."})  # fmt: skip
             elif agent.status not in ("waiting", "running"):
                 self.finish(audit, agent.status, agent.result, agent.used[3])
-        settings = self.settings()
-        if not settings.on:
+        run = self.run()
+        if not run:
             return
-        busy = len(self.board.audits("running")) + len(self.board.audits("preparing"))
-        if busy >= settings.at_once or self.spent() >= settings.daily_usd:
+        audits = self.board.batch_audits(int(run["id"]))
+        if not any(audit["status"] in OPEN_AUDITS for audit in audits):
+            self.end(run, "its audits are over")
             return
-        for audit in self.board.audits("queued", limit=settings.at_once - busy):
+        settings = AuditSettings(**run["settings"])
+        busy = sum(1 for audit in audits if audit["status"] in ("preparing", "running"))
+        if self.board.spent_on(CLIENT, float(run["started"])) >= settings.usd:
+            if busy == 0:
+                self.board.cancel_audits(int(run["id"]))
+                self.end(run, f"it spent its ${settings.usd:g}")
+            return
+        for audit in [audit for audit in audits if audit["status"] == "queued"][: max(0, settings.at_once - busy)]:
             self.board.update_audit(audit["id"], status="preparing", started=time.time())
             threading.Thread(
                 target=self.start, args=(audit, settings), daemon=True, name=f"audit-{audit['id']}"
             ).start()
+
+    def end(self, run: dict[str, Any], why: str) -> None:
+        """End run `run`, for reason `why`, and say how it went in the masters' log."""
+        audits = self.board.batch_audits(int(run["id"]))
+        done = sum(1 for audit in audits if audit["status"] == "done")
+        spent = self.board.spent_on(CLIENT, float(run["started"]))
+        self.board.set_swarm_setting(RUN, "")
+        self.swarm.master.record(run["by"], f"ended the run {run['id']} of audits", f"{why}: {done} of "
+                                 f"{len(audits)} audited, ${spent:.2f} spent")  # fmt: skip
 
     def start(self, audit: dict[str, Any], settings: AuditSettings) -> None:
         """Start the agent of `audit` on a copy of its subforum's repository at the commit that accepted it."""
@@ -363,17 +394,23 @@ class Audits:
             if shared is None:
                 raise BoardError("The swarm has no shared folder of copies (daemon.subagents) for its auditors.")
             copy = make_audit_copy(shared, self.master(), workdir, revision)
-            model = settings.challenged_model if audit["why"] == "challenged" else settings.model
+            challenged = audit["why"] == "challenged"
+            model = settings.challenged_model if challenged else settings.model
+            effort = settings.challenged_effort if challenged else settings.effort
             worker = task["model"] if task is not None else ""
             spot = isinstance(self.swarm.config.models.get(worker), ClaudeModel)
             text = audit_task(post["id"], revision, before, materials(board, post, task, revision, before))
             started = self.swarm.subagents.start(
-                self.master(), {"task": text, "model": model, "mode": "full", "copy": str(copy),
-                                "effort": settings.effort, "client": CLIENT},
+                self.master(), {"task": text, "model": model, "mode": "full", "copy": str(copy), "effort": effort,
+                                "client": CLIENT},
             )  # fmt: skip
         except Exception as e:  # noqa: BLE001  whatever failed, the audit fails with it, and waits for no one
             logger.warning(f"The audit of #{audit['post']} of {audit['forum']} did not start: {e}")
             self.board.update_audit(audit["id"], status="failed", ended=time.time(), found={"error": str(e)[:500]})
+            return
+        if (self.board.get_audit(audit["id"]) or {}).get("status") == "cancelled":  # stopped while it began
+            with contextlib.suppress(Exception):
+                self.swarm.subagents.stop(self.master(), started["id"])
             return
         self.board.update_audit(
             audit["id"], status="running", agent=started["id"], model=model, revision=revision, spot=int(spot)
@@ -408,36 +445,85 @@ class Audits:
 
     # What the masters do on the page.
 
-    def save_settings(self, master: str, data: dict[str, Any]) -> AuditSettings:
-        """Change the audits' settings as master `master` says in `data`; return them."""
-        found = checked_settings(data, self.swarm.config, self.settings())
-        self.board.set_swarm_setting(SETTINGS, json.dumps(asdict(found)))
-        self.swarm.master.record(master, "changed the audits' settings", json.dumps(asdict(found)))
-        return found
-
-    def backfill(self, master: str, count: int) -> int:
-        """Queue audits of up to `count` past results, picked at random from those accepted and not audited yet, of
-        every subforum but the benchmark's (bench-*) and those without a repository; return how many.
+    def candidates(self) -> list[tuple[str, dict[str, Any], bool]]:
+        """Return the accepted results of work that a run may audit, as (subforum, task, whether it was challenged on
+        its way): every subforum's but the benchmark's (bench-*) and those without a repository; not those audited,
+        nor those of a run under way.
         """
-        if not 0 < count <= MAX_BACKFILL:
-            raise BoardError(f"Audit from 1 to {MAX_BACKFILL} past results at once, not {count}.")
         found = []
         for forum in self.board.forums():
             board = self.board.scope(forum)
             if forum.startswith("bench-") or not board.get("workdir") or not Path(board.get("workdir")).is_dir():
                 continue
             for task in board.accepted_work():
-                if board.audit_of(task["accepted_post"]) is None:
-                    found.append((forum, task))
-        picked = RANDOM.sample(found, min(count, len(found)))
-        for forum, task in picked:
+                audit = board.audit_of(task["accepted_post"])
+                if audit is not None and audit["status"] in (*OPEN_AUDITS, "done"):
+                    continue
+                post = board.get_post(task["accepted_post"])
+                if post is not None:
+                    found.append((forum, {**task, "accepted_at": post["created"]}, was_challenged(board, post, task)))
+        return found
+
+    def start_run(self, master: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Start a run of audits for master `master`: of `data`'s count of accepted results not audited yet, in its
+        order, with its models and efforts, how many at once, and its dollars at most. Return the run.
+        """
+        if self.run():
+            raise BoardError("A run of audits is under way: stop it first, or let it end.")
+        settings = checked_settings(data, self.swarm.config, self.settings())
+        if settings.model not in self.swarm.config.models or settings.challenged_model not in self.swarm.config.models:
+            raise BoardError("Pick the model of each kind of result: the config's optimize section names none.")
+        try:
+            count = int(data.get("count") or 0)
+        except (TypeError, ValueError):
+            raise BoardError(f"Say how many results to audit, not {data.get('count')!r}.") from None
+        if not 0 < count <= MAX_RUN:
+            raise BoardError(f"A run audits from 1 to {MAX_RUN} results, not {count}.")
+        order = str(data.get("order") or "challenged")
+        if order not in ORDERS:
+            raise BoardError(f"A run takes the results {' or '.join(ORDERS)} first, not {order}.")
+        found = self.candidates()
+        RANDOM.shuffle(found)
+        if order == "challenged":
+            found.sort(key=lambda item: not item[2])  # stable: the challenged first, at random among themselves
+        elif order == "latest":
+            found.sort(key=lambda item: -float(item[1]["accepted_at"]))
+        picked = found[:count]
+        if not picked:
+            raise BoardError("No accepted result is left to audit.")
+        self.board.set_swarm_setting(SETTINGS, json.dumps(asdict(settings)))
+        number = int(time.time() * 1000)
+        for forum, task, challenged in picked:
             board = self.board.scope(forum)
-            post = board.get_post(task["accepted_post"])
-            if post is not None:
-                why = "challenged" if was_challenged(board, post, task) else "backfill"
-                board.add_audit(post["id"], task["id"], why)
-        self.swarm.master.record(master, f"queued audits of {len(picked)} past results", f"{count} asked")
-        return len(picked)
+            why = "challenged" if challenged else "picked"
+            known = board.audit_of(task["accepted_post"])
+            if known is None:
+                board.add_audit(task["accepted_post"], task["id"], why, number)
+            else:  # failed, or cancelled: again
+                board.queue_audit(known["id"], why, number)
+        run = {"id": number, "started": time.time(), "by": master, "count": len(picked), "order": order,
+               "settings": asdict(settings)}  # fmt: skip
+        self.board.set_swarm_setting(RUN, json.dumps(run))
+        hard = sum(1 for _, _, was in picked if was)
+        self.swarm.master.record(master, f"started the run {number} of audits",
+                                 f"{len(picked)} results ({hard} challenged on their way), at most "
+                                 f"${settings.usd:g}, {settings.at_once} at once")  # fmt: skip
+        return run
+
+    def stop(self, master: str) -> dict[str, Any]:
+        """Stop the run under way for master `master`: its queued audits are cancelled, and those that run end."""
+        run = self.run()
+        if not run:
+            raise BoardError("No run of audits is under way.")
+        self.board.cancel_audits(int(run["id"]))
+        for audit in self.board.batch_audits(int(run["id"])):
+            if audit["status"] in ("preparing", "running"):
+                if audit["agent"]:
+                    with contextlib.suppress(Exception):
+                        self.swarm.subagents.stop(self.master(), audit["agent"])
+                self.board.update_audit(audit["id"], status="cancelled", ended=time.time())
+        self.end(run, f"{master} stopped it")
+        return {"stopped": run["id"]}
 
     def judge(self, master: str, audit_id: int, verdict: str) -> dict[str, Any]:
         """Keep a person's word on audit `audit_id`, the master `master`'s: its verdict, or another; return it."""
@@ -452,39 +538,22 @@ class Audits:
                                  audit["forum"])  # fmt: skip
         return dict(self.board.get_audit(audit_id) or {})
 
-    def retry(self, master: str, audit_id: int) -> dict[str, Any]:
-        """Queue failed audit `audit_id` again."""
-        audit = self.board.get_audit(audit_id)
-        if audit is None or audit["status"] != "failed":
-            raise BoardError(f"Audit {audit_id} did not fail.")
-        self.board.update_audit(audit_id, status="queued", agent="", found={}, started=None, ended=None)
-        self.swarm.master.record(master, f"queued audit {audit_id} of #{audit['post']} again", "it failed",
-                                 audit["forum"])  # fmt: skip
-        return dict(self.board.get_audit(audit_id) or {})
-
     def overview(self) -> dict[str, Any]:
-        """Return the audits as the page shows them: the settings, the counts, the latest, and those that wait for a
-        person's word.
+        """Return the audits as the page shows them: the settings, the run under way with its audits by state and
+        what it spent, the results left to audit, the counts, the latest, and those that wait for a person's word.
         """
         latest = self.board.audits(limit=200)
+        run = self.run()
+        if run:
+            audits = self.board.batch_audits(int(run["id"]))
+            run = {**run, "states": {state: sum(1 for audit in audits if audit["status"] == state)
+                                     for state in ("queued", "preparing", "running", "done", "failed", "cancelled")},
+                   "spent": self.board.spent_on(CLIENT, float(run["started"]))}  # fmt: skip
+        left = self.candidates()
         return {
-            "settings": asdict(self.settings()), "counts": self.board.audit_counts(), "spent": self.spent(),
+            "settings": asdict(self.settings()), "run": run, "counts": self.board.audit_counts(),
+            "left": len(left), "left_challenged": sum(1 for _, _, was in left if was), "orders": list(ORDERS),
             "latest": latest, "spot": [audit for audit in latest if audit["spot"] and not audit["person"]
                                         and audit["status"] == "done"],
             "merges": self.board.merge_counts(), "outcomes": list(MERGE_OUTCOMES), "verdicts": list(VERDICTS),
         }  # fmt: skip
-
-
-def queue_audit(board: Board, config: Config, post: dict[str, Any], task: dict[str, Any] | None) -> int | None:
-    """Queue an audit of conclusion `post` of `task`, just accepted, when the masters audit results: every one
-    challenged on its way, and a share of the others at random. Return it, or None.
-    """
-    if task is None or task["kind"] not in AUDITED:
-        return None
-    settings = audit_settings(board, config)
-    if not settings.on:
-        return None
-    challenged = was_challenged(board, post, task)
-    if not challenged and RANDOM.random() >= settings.rate:
-        return None
-    return board.add_audit(post["id"], task["id"], "challenged" if challenged else "sampled")
