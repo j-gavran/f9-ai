@@ -62,11 +62,18 @@ rejects it; a prompt over its words is not accepted. **Adopt the accepted prompt
 and on: the active version's prompts with those accepted. A new specialist that a version brings joins the role
 library, like the role its first line names (`Like: worker`).
 
+**The skills too**, on by default, lets a distillation optimize the skills as well: the know-how of the skills of
+the swarm's skills file and of the skill library, such as swarm-architect, which the Admin follows to design the
+crew at its first wake. The corpus has each skill's know-how, `prompts/skills/<name>.md`, and an index of what each
+is for and who has it; a pass writes the whole new know-how of a skill it changes, `skills/<name>.md`, judged by what
+the agents that had it did. A skill's know-how is at most 5000 words by default (`skill_words`), as swarm-architect
+has some 4000. A pass writes no new skill: it proposes one in its report.
+
 A version does nothing until a master makes it active, on the page under **Versions of the prompts**; then new
 subforums take it when their owner asks for optimized prompts, and a subforum that runs keeps the version it
 started with. **Make active** on the config's row goes back to the prompts of `config.yaml`, which stay where every
-optimization starts from. The role library's database, `library.db`, keeps the distillations, what they proposed,
-and the versions.
+optimization starts from. The library's database, `library.db`, keeps the distillations, what they proposed, and
+the versions, beside the role and the skill libraries.
 
 ## Versions at work
 
@@ -75,8 +82,10 @@ terminal, `f9-swarm start --optimized-prompts`. The box is off when no version i
 version's prompts into the subforum's folder, `prompts.yaml`, beside its crew, specialists and skills files: the
 subforum keeps that version while it runs, whatever version the masters make active later. Its prompts stand for
 the config's that they name: a role's prompt, a specialist's, a role of the role library when the subforum's Admin
-hires it, and the Admin's manual, before the skills that name the Admin. Every task and post of the subforum says
-its version; `config` for the config's prompts.
+hires it, the know-how of a skill, of the skills file or of the skill library, and the Admin's manual, before the
+skills that name the Admin, such as swarm-architect, optimized too. The Admin's wakes read them, and so does
+`f9-swarm manual` for an Admin at the terminal. Every task and post of the subforum says its version; `config` for
+the config's prompts.
 
 **How each version does** compares the versions on live work, every subforum's but the benchmark's, by the version
 each task ran with:

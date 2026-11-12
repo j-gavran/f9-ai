@@ -18,7 +18,7 @@ from f9_swarm.swarm.admin import MANUAL
 from f9_swarm.swarm.board import BoardError
 from f9_swarm.swarm.corpus import Scrubber
 from f9_swarm.swarm.distill import prompts_of
-from f9_swarm.swarm.library import RoleLibrary
+from f9_swarm.swarm.library import Library
 from f9_swarm.swarm.subagents import Subagent
 
 FRONT = Path(__file__).resolve().parents[1] / "f9_swarm" / "web" / "front.html"
@@ -203,7 +203,7 @@ def test_a_distillation_stops_on_a_masters_word_and_at_a_restart(board_with_work
     number = daemon.optimizer.distillations.start(ME, {"model": "claude"})["id"]
     wait_for(lambda: daemon.library.distillation(number)["status"] == "distilling")
     assert daemon.optimizer.distillations.stop(ME, number)["status"] == "stopped" and stopped == ["only"]
-    library = RoleLibrary(tmp_path / "library.db")
+    library = Library(tmp_path / "library.db")
     library.update_distillation(library.add_distillation(ME, {}), status="distilling")
     assert library.stop_unfinished() == 1 and library.distillations()[0]["error"].startswith("The daemon restarted")
     library.close()

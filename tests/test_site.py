@@ -1138,14 +1138,14 @@ def test_the_scripts_of_every_page_are_javascript_that_parses(tmp_path):
         assert done.returncode == 0, f"{name}: {done.stderr}"
 
 
-def test_a_result_shows_its_evidence_and_the_master_page_the_role_library():
+def test_a_result_shows_its_evidence_and_the_library_tab_the_role_library():
     page = SITE.read_text()
     evidence = page[page.index("function evidenceOf(") : page.index("async function viewThread(")]
     for part in ("Test, before and after", "Not verified", "Files changed", "Commands it ran", "kept(`evidence:"):
         assert part in evidence
     assert "${evidenceOf(post)}" in page  # under every post that has it
     front = FRONT.read_text()
-    assert "<h3>Role library</h3>${libraryRoles(data.roles || [])}" in front and "function libraryRoles(" in front
+    assert "${libraryRoles(data.roles)}" in front and "function libraryRoles(" in front
 
 
 def test_the_final_report_asks_its_owner_what_was_merged_and_the_masters_have_prompt_optimization():
@@ -1154,7 +1154,7 @@ def test_the_final_report_asks_its_owner_what_was_merged_and_the_masters_have_pr
     assert 'api("/api/merges")' in view and "${mergeCard(merges)}" in view and "merges.editable" in view
     assert 'send("/api/merges", {outcomes})' in page and 'select.value = "merged"' in page  # All merged, one click
     front = FRONT.read_text()
-    assert "viewOptimize();" in front and '"optimize"];  // views with a form' in front
+    assert "viewOptimize();" in front and '"optimize", "library"];  // views with a form' in front
     optimize = front[
         front.index("async function viewOptimize(") : front.index("// The forms and buttons of the Prompt")
     ]

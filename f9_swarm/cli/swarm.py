@@ -15,9 +15,9 @@ from urllib.parse import urlsplit
 
 from f9_swarm.cern.gateway import CernModel, ready
 from f9_swarm.cli.daemon import start_runner
-from f9_swarm.config import Config
+from f9_swarm.config import Config, load_config
 from f9_swarm.swarm import forums, lifecycle
-from f9_swarm.swarm.admin import manual_of, roles_text
+from f9_swarm.swarm.admin import manual_of, roles_text, skills_text
 from f9_swarm.swarm.board import task_number, task_ref, teamwork_text
 from f9_swarm.swarm.branches import diff_of
 from f9_swarm.swarm.checks import checks_lines
@@ -38,6 +38,7 @@ have other names:
 - set_phase: `f9-swarm phase`; finding_checks: `f9-swarm finding-checks`
 - write_report: `f9-swarm write-report TITLE FILE`, the report in a Markdown file; stop_swarm: `f9-swarm stop`
 - approve_checkpoint: `f9-swarm approve-checkpoint`
+- make_skill: `f9-swarm make-skill NAME --description TEXT FILE`, the know-how in a Markdown file
 - files: list the folders yourself, in the copy of the repository that `f9-swarm status` names
 - notes, design: you keep them yourself; your reply goes to your user in this session
 `f9-swarm brief` shows the briefing, and `f9-swarm wait` returns when something new waits for you. The caps are \
@@ -121,7 +122,10 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     )
 
     commands.add_parser(
-        "manual", parents=[common], help="print the Admin's manual: how to start a subforum well, and how to decide"
+        "manual",
+        parents=[which],
+        help="print the Admin's manual of the subforum you act in, with its skills and its version of the prompts: "
+        "how to start a subforum well, and how to decide",
     )
     stop = commands.add_parser("stop", parents=[which], help="stop the swarm, its servers, and archive its board")
     stop.add_argument("--reason", default="stopped by the Admin", help="why, for the moderation log")
@@ -174,6 +178,16 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
         "roles", parents=[which], help="search the role library, of every subforum, for a role to hire as it is"
     )
     roles.add_argument("query", nargs="*", help="the know-how the work needs; none lists the most hired roles")
+    skills = commands.add_parser(
+        "skills", parents=[which], help="search the skill library, of every subforum, for a skill to give as it is"
+    )
+    skills.add_argument("query", nargs="*", help="the work an agent must do; none lists the most given skills")
+    make_skill = commands.add_parser(
+        "make-skill", parents=[which], help="make a skill, which the skill library keeps, for every subforum"
+    )
+    make_skill.add_argument("name", help="its name: letters, digits, - and _")
+    make_skill.add_argument("file", help="a Markdown file with the know-how, in steps an agent follows")
+    make_skill.add_argument("--description", required=True, help="what it is for, in a line")
     hire = commands.add_parser("hire", parents=[which], help="hire agents of a role on a model")
     hire.add_argument("role", help="a role that `agents` lists, or a new one made --like one")
     hire.add_argument("--model", required=True, help="a model that `agents` lists")
@@ -380,6 +394,19 @@ def manual(config: Config) -> int:
     """
     _print(f"{manual_of(config)}\n\n{AT_THE_TERMINAL}")
     return 0
+
+
+def subforum_config(config: Config, path: Path, ref: str | None) -> Config:
+    """Return the config of subforum `ref`, or of the one you act in, as its Admin's wakes read it: with its crew,
+    specialists and skills files and its version of the prompts. The swarm's config when you act in none.
+    """
+    try:
+        directory = find_swarm(config, ref)
+    except HubError:
+        if ref:
+            raise
+        return config
+    return load_config(path, lifecycle.files_of(directory))
 
 
 def check_goal(goal: str, config: Config) -> None:
@@ -671,6 +698,12 @@ def act(args: argparse.Namespace, config: Config, directory: Path) -> int:
         _print(client.get("/api/crew")["text"])
     elif command == "roles":
         _print(roles_text(client.get("/api/roles", q=" ".join(args.query))))
+    elif command == "skills":
+        _print(skills_text(client.get("/api/skills", q=" ".join(args.query))))
+    elif command == "make-skill":
+        instructions = Path(args.file).expanduser().read_text()
+        payload = {"name": args.name, "description": args.description, "instructions": instructions}
+        _print(client.post("/api/skills", payload)["text"])
     elif command == "hire":
         data = {
             "role": args.role, "model": args.model, "effort": args.effort, "count": args.count, "name": args.name,

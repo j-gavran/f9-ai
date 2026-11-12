@@ -24,11 +24,22 @@ from f9_swarm.swarm.checks import facts, hold
 from f9_swarm.swarm.closures import table
 from f9_swarm.swarm.executor import Executor, LocalExecutor, task_key, task_of_key
 from f9_swarm.swarm.library import QUERY as LIBRARY_QUERY
-from f9_swarm.swarm.library import RoleLibrary, description_of
+from f9_swarm.swarm.library import SKILL_QUERY, Library, description_of
 from f9_swarm.swarm.lifecycle import GONE, discard, scratch_of
 from f9_swarm.swarm.powers import Actor, Forbidden
 from f9_swarm.swarm.reputation import Reputation
-from f9_swarm.swarm.roles import NAME, RESERVED, SKILL_TOOLS, CrewAgent, CrewFile, CrewModel, Role, slots, spec_of
+from f9_swarm.swarm.roles import (
+    NAME,
+    RESERVED,
+    SKILL_TOOLS,
+    CrewAgent,
+    CrewFile,
+    CrewModel,
+    Role,
+    Skill,
+    slots,
+    spec_of,
+)
 
 LOOP_WARN = 3  # the same tool call this many times in a row earns a warning
 LOOP_STOP = 5  # and this many ends the task
@@ -74,6 +85,7 @@ EVIDENCE_FILES = 200
 EVIDENCE_COMMANDS = 20
 EVIDENCE_OUTPUT = 600
 REPORTED = ("conclusion", "finding", "blocker")  # the posts a work task's report makes
+TAKEN_SKILLS = "library_skills"  # the skills of the skill library that a subforum took, in its settings
 ONE_ROLE = 6  # agents that do work, from which the hub says so when most of them share one role
 SHORT_KINDS = ("discuss", "reply", "check")  # a round, answers to messages, a check: a quarter of the budget
 MATERIAL_CHARS = 12000
@@ -185,10 +197,10 @@ class Crew:
         config_file: Path,
         reputation: Reputation,
         executor: Executor | None = None,
-        library: RoleLibrary | None = None,
+        library: Library | None = None,
     ) -> None:
         self.config = config
-        self.library = library  # the swarm's role library, of every subforum; none for a swarm of one's own
+        self.library = library  # the swarm's role and skill library, of every subforum; none for a swarm of one's own
         self.reputation = reputation
         reputation.flagged = self.flag_score  # a score that falls low goes to the deputy
         self.settings = config.swarm
@@ -202,6 +214,83 @@ class Crew:
         self._tools: dict[tuple[int, int], dict[str, int]] = {}  # each attempt's tool calls, as it last told
         self._round_checked = 0.0  # when the hub last counted the new posts for a round of its own
         (directory / "logs").mkdir(exist_ok=True)
+        taken = {name: self.skill_of(name, skill) for name, skill in self.taken_skills().items()}
+        if taken:  # the skills of the library that this subforum took; a new dict, which no other config shares
+            self.config.skills = {**taken, **self.config.skills}
+
+    # The skills of the skill library that the subforum took, which its skills file does not have: kept on its board,
+    # so that its agents' processes read them through the hub.
+
+    def taken_skills(self) -> dict[str, dict[str, Any]]:
+        """Return the skills of the skill library that this subforum took, by name."""
+        found = json.loads(self.board.get(TAKEN_SKILLS) or "{}")
+        return found if isinstance(found, dict) else {}
+
+    def skill_of(self, name: str, kept: dict[str, Any]) -> Skill:
+        """Return skill `name` of the skill library, as `kept` has it, with the know-how of this subforum's version
+        of the prompts, if it has one: for the agents it is given to alone.
+        """
+        instructions = self.config.prompts.text(f"skills/{name}.md") or str(kept["instructions"])
+        tools = [str(tool) for tool in kept.get("tools") or [] if tool in SKILL_TOOLS]
+        return Skill(name, str(kept["description"]), instructions, [], tools)
+
+    def take_skill(self, name: str) -> Skill:
+        """Take skill `name` of the skill library into this subforum, so that the Admin gives it; return it. Raises
+        BoardError when the library has none of that name.
+        """
+        if name in self.config.skills:
+            return self.config.skills[name]
+        kept = self.library.get_skill(name) if self.library is not None else None
+        if kept is None:
+            known = ", ".join(self.config.skills) or "none"
+            raise BoardError(
+                f"There is no skill {name}: give one of {known}, or of the skill library, which skills searches."
+            )
+        taken = self.taken_skills()
+        taken[name] = {key: kept[key] for key in ("description", "instructions", "tools")}
+        self.board.set(TAKEN_SKILLS, json.dumps(taken))
+        skill = self.skill_of(name, kept)
+        self.config.skills = {**self.config.skills, name: skill}  # a new dict, which no other config shares
+        return skill
+
+    def make_skill(self, by: str, name: str, description: str, instructions: str) -> str:
+        """Make skill `name`, for `description`, with the know-how of `instructions`, as the Admin `by` asks: it joins
+        the skill library, for every subforum, and this subforum takes it. Return a line of what was done.
+        """
+        name = name.strip()
+        if not NAME.match(name) or name in RESERVED:
+            raise BoardError(f"A skill needs a name of letters, digits, - and _, not {name!r}.")
+        if name in self.config.skills or (self.library is not None and self.library.get_skill(name) is not None):
+            raise BoardError(f"Skill {name} exists already: give it as it is, or make a skill of another name.")
+        try:
+            skill = Skill(name, description, instructions)
+        except ValueError as e:
+            raise BoardError(str(e)) from e
+        if self.library is not None:
+            owner = self.board.get("owner")
+            self.library.add_skill(
+                name, skill.description, skill.instructions, [], [], "admin", self.board.forum, owner
+            )
+            self.take_skill(name)
+        else:  # a swarm of one's own: the subforum keeps it alone
+            taken = self.taken_skills()
+            taken[name] = {"description": skill.description, "instructions": skill.instructions, "tools": []}
+            self.board.set(TAKEN_SKILLS, json.dumps(taken))
+            self.config.skills = {**self.config.skills, name: skill}
+        self.board.log("skill", by, name, f"Made the skill {name}: {skill.description}")
+        return f"Made the skill {name}: give it with hire's skills."
+
+    def skill_search(self, query: str, k: int = 8) -> list[dict[str, Any]]:
+        """Return the skills of the skill library that best match `query`, by meaning and by words: by words alone
+        when no runner embeds the query now. Raises BoardError for a swarm without a library.
+        """
+        if self.library is None:
+            raise BoardError("This swarm has no skill library: it runs without the swarm's daemon.")
+        vector = None
+        if query.strip() and self.library.vectors:
+            found = self.executor.embed([f"{SKILL_QUERY}{query.strip()}"])
+            vector = found[0] if found else None
+        return self.library.search(query, vector, k, kind="skill")
 
     # The crew: the agents the Admin hired, of the roles of the config or of roles it made, on the crew's models.
 
@@ -442,8 +531,7 @@ class Crew:
         if specialist is None and kept is not None and kept["models"] and model not in kept["models"]:
             raise BoardError(f"A {role} works on {', '.join(kept['models'])}, not on {model}.")
         for wanted in skills or []:
-            if wanted not in self.config.skills:
-                raise BoardError(f"There is no skill {wanted}: give one of {', '.join(self.config.skills) or 'none'}.")
+            self.take_skill(wanted)  # of the subforum's skills file, or of the skill library
         has = []
         for skill in self.config.skills.values():
             if role in skill.agents or skill.name in (skills or []):
@@ -480,6 +568,9 @@ class Crew:
                 models = specialist.models if specialist is not None else []
                 self.library.add(role, spec, about, own, models, source, self.board.forum, self.board.get("owner"))
             self.library.hired(role, len(names))
+        if self.library is not None:
+            for given in has:
+                self.library.used(given, len(names))
         return names
 
     def said_evidence(self, post_id: int | None, data: dict[str, Any]) -> None:
@@ -570,6 +661,14 @@ class Crew:
                 for skill in self.config.skills.values():
                     has = f" (for {', '.join(skill.agents)})" if skill.agents else ""
                     lines.append(f"- {skill.name}{has}: {skill.description}")
+            if self.library is not None:
+                more = sum(1 for kept in self.library.skills() if kept["name"] not in self.config.skills)
+                if more:
+                    lines.append(
+                        f"- and {counted(more, 'skill')} of the skill library, made for other subforums: search it "
+                        "with skills, and give one by its name, as it is"
+                    )
+            if self.config.skills or self.library is not None:
                 lines.append("")
         lines.append("Models you may hire agents on:")
         for offer in self.offers():

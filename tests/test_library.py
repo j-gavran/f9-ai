@@ -14,7 +14,7 @@ from f9_swarm.swarm import lifecycle
 from f9_swarm.swarm.admin import AdminTools, origin_of
 from f9_swarm.swarm.board import BoardError
 from f9_swarm.swarm.hub import Hub, route
-from f9_swarm.swarm.library import RoleLibrary
+from f9_swarm.swarm.library import Library
 from f9_swarm.swarm.member import Changes
 from f9_swarm.swarm.powers import Actor
 
@@ -25,7 +25,7 @@ def vec(*values):
 
 
 def test_the_library_keeps_a_role_once_by_its_name_and_finds_it_by_words(tmp_path):
-    library = RoleLibrary(tmp_path / "library.db")
+    library = Library(tmp_path / "library.db")
     assert library.add(
         "tnanalysis-expert", "worker", "Knows TNAnalysis, the C++ histogramming of the analysis.",
         "You know TNAnalysis.", ["qwen3.8-27b"], "specialists",
@@ -47,7 +47,7 @@ def test_the_library_keeps_a_role_once_by_its_name_and_finds_it_by_words(tmp_pat
 
 
 def test_the_library_finds_roles_by_meaning_once_embedded_and_anew_for_another_model(tmp_path):
-    library = RoleLibrary(tmp_path / "library.db")
+    library = Library(tmp_path / "library.db")
     if not library.vectors:
         pytest.skip("needs sqlite-vec")
     library.add("alpha", "worker", "First", "First prompt")
@@ -66,7 +66,7 @@ def two(config_file, tmp_path):
     """Return the hubs of two subforums, not serving, that share one role library, with the library."""
     path = config_file(models=MODELS, roles=ROLES, crew=CREW, swarm={"dir": str(tmp_path / "swarms")})
     config = load_config(path)
-    library = RoleLibrary(tmp_path / "library.db")
+    library = Library(tmp_path / "library.db")
     hubs = []
     for number, goal in enumerate(("Find the NaN", "Speed up the loader")):
         directory = lifecycle.create(config.swarm, goal, tmp_path / f"user-{number}", 1.0, 10.0)
@@ -196,7 +196,7 @@ def test_the_daemon_keeps_the_roles_admins_made_in_the_library_and_embeds_them(s
     monkeypatch.setattr(daemon.pool, "embed", lambda texts, query=False: [vec(1, 0) for _ in texts])
     daemon.embed_round("qwen3-embedding-0.6b")
     assert daemon.library.unembedded(10) == []
-    assert "roles" in daemon.master.overview() and daemon.master.overview()["roles"][0]["name"] == "root-expert"
+    assert daemon.library_page()["roles"][0]["name"] == "root-expert"  # on the Library tab, for every user
 
 
 def test_a_role_of_the_library_says_where_it_comes_from():

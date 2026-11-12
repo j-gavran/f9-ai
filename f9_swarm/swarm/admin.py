@@ -207,6 +207,10 @@ slot.
 there that fits, as it is. Else make up a specialist for it: a new role, with like set to the role whose tasks, \
 tools and budgets it gets, such as worker, and a prompt that says what it is for, what it \
 delivers and what it leaves to others.
+- Skills are know-how an agent gets beside its role, such as how to build a code base or run its tests. Give the \
+agents you hire the skills their work needs, with hire's skills: those of the crew tool, or of the skill library, \
+which keeps the skills of every subforum: search it with skills. When the work keeps needing know-how that no skill \
+has, make one with make_skill, in steps an agent follows: the library keeps it, for every subforum.
 - Retire agents the work no longer needs, once their task is over: retiring stops the task. Promote or retire by the \
 work on the board: the scores only inform you. Overturn a penalty that is unfair with overturn.
 - Steer with pinned guidance posts. Message an agent only to correct it or to answer it.
@@ -330,10 +334,33 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
             "skills": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": "Skills of the crew tool to give them, besides those of their role",
+                "description": "Skills of the crew tool or of the skill library to give them, besides those of their "
+                "role",
             },
         },
         ["role", "model"],
+    ),
+    "skills": (
+        "Search the skill library: the skills of the swarm and of its subforums, and those the Admins of every "
+        "subforum made, by meaning and by words. Each comes with what it is for, where it was made and how often it "
+        "was given. Give one by its name, as it is, with hire's skills.",
+        {
+            "query": {
+                "type": "string",
+                "description": "The work an agent must do, in a few words; empty lists the most given skills",
+            }
+        },
+        [],
+    ),
+    "make_skill": (
+        "Make a skill: know-how that the agents you give it follow, beside their role, such as how to build and test "
+        "a code base. The skill library keeps it, for every subforum; give it with hire's skills.",
+        {
+            "name": {"type": "string", "description": "Its name: letters, digits, - and _"},
+            "description": {"type": "string", "description": "What it is for, in a line"},
+            "instructions": {"type": "string", "description": "The know-how, in steps an agent follows"},
+        },
+        ["name", "description", "instructions"],
     ),
     "roles": (
         "Search the role library: the specialists of the swarm and the roles that the Admins of every subforum made, "
@@ -662,6 +689,13 @@ class AdminTools:
     def _roles(self, query: str = "") -> str:
         return roles_text(self.client.get("/api/roles", q=query))
 
+    def _skills(self, query: str = "") -> str:
+        return skills_text(self.client.get("/api/skills", q=query))
+
+    def _make_skill(self, name: str, description: str, instructions: str) -> str:
+        made = self.client.post("/api/skills", {"name": name, "description": description, "instructions": instructions})
+        return str(made["text"])
+
     def _hire(
         self,
         role: str,
@@ -761,9 +795,14 @@ class AdminTools:
 
 
 def origin_of(role: dict[str, Any]) -> str:
-    """Return where a role of the role library comes from: a specialists file, or the Admin of a subforum."""
-    if role["source"] == "specialists":
-        return f"a specialist of {role['forum']}" if role["forum"] else "a specialist of the swarm"
+    """Return where a role or a skill of the library comes from: a specialists or skills file, the Admin of a
+    subforum, or a user on the website's Library tab.
+    """
+    if role["source"] in ("specialists", "skills"):
+        what = "a specialist" if role["source"] == "specialists" else "a skill"
+        return f"{what} of {role['forum']}" if role["forum"] else f"{what} of the swarm"
+    if role["source"] == "user":
+        return f"added by {role['user']}" if role["user"] else "added by a user"
     return f"made by the Admin of {role['forum']}" if role["forum"] else "made by an Admin"
 
 
@@ -782,6 +821,21 @@ def roles_text(found: list[dict[str, Any]]) -> str:
         lines.append(f"- {role['name']} (like {role['like']}{on}; {made}; hired {role['hires']} times): "
                      f"{role['description']}\n  {start}")  # fmt: skip
     return "\n".join(lines) + "\n\nHire one by its name, as it is: hire with role set to its name."
+
+
+def skills_text(found: list[dict[str, Any]]) -> str:
+    """Return skills of the skill library as the Admin reads them: what each is for, where it was made, how often it
+    was given, and the start of its know-how.
+    """
+    if not found:
+        return "No skill of the library matches: make one with make_skill, when the work keeps needing it."
+    lines = []
+    for skill in found:
+        know = " ".join(str(skill["instructions"]).split())
+        start = f"{know[:ROLE_PROMPT_CHARS]}…" if len(know) > ROLE_PROMPT_CHARS else know
+        lines.append(f"- {skill['name']} ({origin_of(skill)}; given {skill['uses']} times): {skill['description']}\n"
+                     f"  {start}")  # fmt: skip
+    return "\n".join(lines) + "\n\nGive one by its name, as it is: hire with skills naming it."
 
 
 def new_posts(board: Board, since: float) -> list[dict[str, Any]]:

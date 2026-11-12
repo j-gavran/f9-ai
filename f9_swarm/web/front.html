@@ -110,7 +110,7 @@ a.kb-button { display: inline-block; text-decoration: none; }
 <script>
 const REFRESH = {{refresh}} * 1000;
 const token = new URLSearchParams(location.search).get("token") || "";
-const FORMS = ["pledge", "new", "knowledge", "optimize"];  // views with a form, which the page redraws only when asked
+const FORMS = ["pledge", "new", "knowledge", "optimize", "library"];  // views with a form, which the page redraws only when asked
 const LIVE = ["", "compute", "costs", "master"];  // views of what changes without a post, such as Home, redrawn at each refresh
 let front = null;
 let shown = "";
@@ -1495,8 +1495,6 @@ async function viewMaster() {
     <div class="card"><h3>Allocations</h3>${allocations ? `<table>${allocations}</table>` : none("None: the users share each model equally, and then the subforums of each user.")}
       ${form}
       <div class="meta" style="margin-top:6px">A weight of 2 gets twice the share of a model when several want it; a cap is the most agents at once; a reserve keeps slots of a GPU model while its holder wants them. A pc taken out of a model takes no new agent of it, and its server stops once idle.</div></div>
-    <div class="card"><h3>Role library</h3>${libraryRoles(data.roles || [])}
-      <div class="meta" style="margin-top:6px">The swarm's specialists, and every role an Admin made, kept for every subforum and when its subforum is deleted. Admins search it by meaning with their roles tool, and hire a role as it is.</div></div>
     <div class="card"><h3>Costs</h3><div class="acts">${resetCostsLink()}</div>
       <div class="meta" style="margin-top:6px">Clears the books of the whole swarm: the Costs tab, each subforum's costs and what its caps count, and each pledge's spend today, from zero again. The names of deleted subforums stay taken.</div></div>
     <div class="card"><h3>What the masters did</h3>${log || none("Nothing yet.")}</div>`;
@@ -1561,13 +1559,73 @@ function mountAllocations(data) {
 // The crew of a subforum, for a master: the editor its owner has, which a master saves as its owner would, with a
 // reason that the masters' log keeps and the subforum hears.
 // The roles of the role library, the most hired first: what each is like and for, where it came from, its models.
+// The Library tab, for every user: the role library and the skill library, which the Admins hire and give from, and
+// where a user adds a role or a skill of their own. Each row opens to its prompt or its know-how.
+function libraryOrigin(item, kept) {
+  if (item.source === kept) return `${kept} of ${item.forum ? esc(item.forum) : "the swarm"}`;
+  if (item.source === "user") return `added by ${esc(item.user || "a user")}`;
+  return `made by the Admin of ${esc(item.forum || "a subforum")}${item.user ? ` (${esc(item.user)})` : ""}`;
+}
+
 function libraryRoles(roles) {
   if (!roles.length) return '<div class="meta">No role yet.</div>';
   const rows = roles.map((role) => `<tr><td><b>${esc(role.name)}</b></td><td>${esc(role.like)}</td>
-    <td>${role.source === "specialists" ? `specialists of ${role.forum ? esc(role.forum) : "the swarm"}` : `made by the Admin of ${esc(role.forum || "a subforum")}`}${role.user ? ` (${esc(role.user)})` : ""}</td>
-    <td>${role.models.length ? esc(role.models.join(", ")) : "any"}</td><td>${role.hires}</td><td>${esc(role.description)}</td></tr>`).join("");
-  return `<table><tr><th>Role</th><th>Like</th><th>From</th><th>Models</th><th>Hired</th><th>What it is for</th></tr>${rows}</table>`;
+    <td>${libraryOrigin(role, "specialists")}</td><td>${role.hires}</td>
+    <td><details class="library-text"><summary>${esc(role.description)}</summary><div class="body">${esc(role.prompt)}</div></details></td></tr>`).join("");
+  return `<table class="sortable"><tr><th>Role</th><th>Like</th><th>From</th><th>Hired</th><th>What it is for</th></tr>${rows}</table>`;
 }
+
+function librarySkills(skills) {
+  if (!skills.length) return '<div class="meta">No skill yet.</div>';
+  const rows = skills.map((skill) => {
+    const words = skill.instructions.split(/\s+/).filter(Boolean).length;
+    return `<tr><td><b>${esc(skill.name)}</b></td><td>${libraryOrigin(skill, "skills")}</td>
+    <td>${skill.agents.length ? esc(skill.agents.join(", ")) : "whom the Admin gives it"}</td><td>${skill.uses}</td><td>${words}</td>
+    <td><details class="library-text"><summary>${esc(skill.description)}</summary><div class="body">${esc(skill.instructions)}</div></details></td></tr>`;
+  }).join("");
+  return `<table class="sortable"><tr><th>Skill</th><th>From</th><th>For</th><th>Given</th><th>Words</th><th>What it is for</th></tr>${rows}</table>`;
+}
+
+async function viewLibrary() {
+  const data = await api("/api/library");
+  const likes = data.likes.map((like) => `<option value="${esc(like)}"${like === "worker" ? " selected" : ""}>${esc(like)}</option>`).join("");
+  const name = 'required maxlength="64" pattern="[A-Za-z][A-Za-z0-9_\\-]*" autocomplete="off"';
+  return `<div class="card goal"><div class="label">Library</div><h2>The roles and the skills of the swarm</h2>
+    <div class="meta">The Admins of every subforum find them here, by meaning and by words, and hire a role or give a skill as it is.
+    It keeps the specialists and the skills of the swarm, those the Admins made, and those you add.</div></div>
+    <div class="card"><h3>Role library &middot; ${data.roles.length}</h3>${libraryRoles(data.roles)}
+      <details class="section library-add"><summary class="label">Add a role</summary>
+      <form class="form" id="add-role">
+        <label class="field">Name <input name="name" ${name} placeholder="such as root-expert"></label>
+        <label class="field">Like <select name="like">${likes}</select><span class="hint">The role whose kind of tasks, tools and budgets it has.</span></label>
+        <label class="field">What it is for <input name="description" maxlength="300" placeholder="In a line: what its agents do"></label>
+        <label class="field">Its prompt <textarea name="prompt" rows="8" required placeholder="What its agents are for, what they deliver, and what they leave to others."></textarea></label>
+        <div><button type="submit" class="primary">Add the role</button> <span class="hint note"></span></div>
+      </form></details></div>
+    <div class="card"><h3>Skill library &middot; ${data.skills.length}</h3>${librarySkills(data.skills)}
+      <details class="section library-add"><summary class="label">Add a skill</summary>
+      <form class="form" id="add-skill">
+        <label class="field">Name <input name="name" ${name} placeholder="such as root-histograms"></label>
+        <label class="field">What it is for <input name="description" maxlength="300" required placeholder="In a line: the work it helps with"></label>
+        <label class="field">Its know-how <textarea name="instructions" rows="10" required placeholder="In steps an agent follows, such as how to build the code base and run its tests."></textarea></label>
+        <div><button type="submit" class="primary">Add the skill</button> <span class="hint note"></span></div>
+      </form></details></div>`;
+}
+
+// A user adds a role or a skill to the library.
+document.addEventListener("submit", async (event) => {
+  const form = event.target.closest("#add-role, #add-skill");
+  if (!form) return;
+  event.preventDefault();
+  const note = form.querySelector(".note");
+  const fields = Object.fromEntries(new FormData(form));
+  try {
+    await api(`/api/library/${form.id === "add-role" ? "roles" : "skills"}`, fields);
+    refresh(true);
+  } catch (error) {
+    note.textContent = error.message;
+  }
+});
 
 // The Prompt optimization page, for the swarm's masters: the labels the swarm learns from, first of all the audits,
 // independent re-checks of results it accepted, and what became of the accepted work in its owners' own branches.
@@ -1644,6 +1702,8 @@ function distillSection(data) {
       <label>Dollars a pass at most <input name="pass_usd" type="number" min="1" step="1" value="${defaults.pass_usd}"></label>
       <label>Words of a role's or specialist's prompt at most <input name="role_words" type="number" min="100" step="50" value="${defaults.role_words}"></label>
       <label>Words of the Admin's manual at most <input name="admin_words" type="number" min="100" step="100" value="${defaults.admin_words}"></label>
+      <label class="inline"><input type="checkbox" name="skills"${defaults.skills ? " checked" : ""}> The skills too, such as swarm-architect</label>
+      <label>Words of a skill at most <input name="skill_words" type="number" min="100" step="100" value="${defaults.skill_words}"></label>
       <label>Subforums made since <input name="since" type="date"></label>
       <label>Leave out the subforums <input name="leave_out" placeholder="names, separated by commas"></label>
       <label class="inline"><input type="checkbox" name="transcripts" checked> With the transcripts</label>
@@ -1668,7 +1728,7 @@ function distillSection(data) {
   }).join("");
   return `<div class="card"><h3>Distill the board into prompts</h3><div class="meta">The daemon exports the board as a corpus; one pass,
     or three that do not see each other, each a subagent of the first master, read it with code and write better prompts for the
-    Admin, the roles and the specialists, with the evidence of every change. You review each against the current one, edit it,
+    Admin, the roles and the specialists, and better know-how for the skills, with the evidence of every change. You review each against the current one, edit it,
     and adopt those you accept as a new version. Each pass stops at its dollars.</div>${form}
     ${rows ? `<table class="sortable"><tr><th>#</th><th>Started</th><th>By</th><th>State</th><th>Model</th><th>Spent</th><th>Corpus</th><th></th></tr>${rows}</table>` : ""}</div>
     <div class="card"><h3>Versions of the prompts</h3><div class="meta">New subforums take the active version when their owner ticks
@@ -1784,6 +1844,7 @@ function distillSettings(form) {
   const since = fields.get("since") ? new Date(`${fields.get("since")}T00:00:00`).getTime() / 1000 : 0;
   return {model: fields.get("model"), effort: fields.get("effort"), passes: Number(fields.get("passes")),
     pass_usd: Number(fields.get("pass_usd")), role_words: Number(fields.get("role_words")), admin_words: Number(fields.get("admin_words")),
+    skills: form.elements.skills.checked, skill_words: Number(fields.get("skill_words")),
     since, leave_out: fields.get("leave_out") || "", transcripts: form.elements.transcripts.checked};
 }
 
@@ -3184,6 +3245,7 @@ async function route() {
   }
   if (parts[0] === "forums") return viewForums();
   if (parts[0] === "topics") return viewTopics();
+  if (parts[0] === "library") return viewLibrary();
   if (parts[0] === "pledges") return viewPledges();
   if (parts[0] === "compute") return viewCompute();
   if (parts[0] === "costs") return viewCosts();

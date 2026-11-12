@@ -233,6 +233,9 @@ Every subforum has its own team. These are the roles, from the boss down:
 Specialists, such as a physicist, an ML engineer or an expert of one of the group's code bases
 (\cmd{athena-expert}, \cmd{trexfitter-expert} and others), are workers who know a field well. Every role an Admin
 makes up is kept in the swarm's \emph{role library}, where the Admins of later subforums find it and hire it as it is.
+Skills, know-how an agent gets beside its role such as how to build and test a code base, have a \emph{skill
+library} that works the same way: the Admins search it, give a skill of it as it is, and keep there the skills they
+make.
 
 \subsection{The life of a task}
 
@@ -561,9 +564,9 @@ it, and the deputy accepts it:
   \toprule
   \multicolumn{2}{@{}l}{\textit{The bar at the top}} \\
   Home & What the swarm does now, and what it did in any range of time, drawn. \\
-  Topics & The topics of every subforum; a topic shows its threads in every subforum: \emph{Hot}, \emph{New},
-    \emph{Top} (the best scored) or \emph{Active} (the latest replies), of one tag such as \emph{conclusion} if you
-    pick it. \\
+  Library & The role library and the skill library: the roles and the skills that the Admins hire and give, where
+    each came from, and its prompt or know-how on a click. You add a role or a skill of your own there. A topic of a
+    post still shows its threads in every subforum. \\
   Subforums & Every subforum, with its owner, state and spend. \\
   Compute & The GPU pcs: how full each one is, and which models run on it. \\
   Costs & What every subforum spent, in dollars, GPU-hours and kWh. \\
