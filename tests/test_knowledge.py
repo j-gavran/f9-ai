@@ -764,6 +764,33 @@ def test_a_head_names_the_first_authors_and_is_written_anew_when_the_rule_of_hea
     assert len(knowledge_module.head_of("x", {"abstract": "y" * 9000}, "")) == knowledge_module.HEAD_CHARS
 
 
+def test_the_map_of_meaning_is_drawn_when_the_heads_change_and_comes_with_the_graph(kb, monkeypatch):
+    paper = kb.add("2401.00001v2", "researcher-1")["id"]
+    other = kb.add("2301.00002", "researcher-1")["id"]
+    pdf = kb.add("2402.00003", "researcher-1")["id"]
+    assert kb.redraw() == 0  # no vectors yet
+
+    def places():
+        return {node["id"]: node["place"] for node in kb.graph()["nodes"] if "place" in node}
+
+    assert places() == {}
+    kb.store_vectors([(chunk, vector(1.0, 0.1)) for chunk, _ in kb.unembedded(1000)], "embedder")
+    assert kb.redraw() == 3 and kb.redraw() == 0  # once, until a head changes
+    assert places() == {other: [-45.0, 0.0], paper: [0.0, 0.0], pdf: [45.0, 0.0]}  # three: in a row, by id
+    head = kb._db.execute("SELECT head FROM documents WHERE id = ?", (paper,)).fetchone()[0]
+    kb.store_vectors([(head, vector(0.0, 1.0))], "embedder")  # its head means something else now
+    drawn = []
+    run = knowledge_module.layout.run
+    monkeypatch.setattr(
+        knowledge_module.layout, "run", lambda vectors, start: drawn.append(start) or run(vectors, start)
+    )
+    assert kb.redraw() == 3 and drawn == [[(0.0, 0.0), (1.0, 0.0), (2.0, 0.0)]]  # from where each was
+    kb.remove(other, "Only for the test.", "researcher-1")
+    assert set(places()) == {paper, pdf}  # its place goes with it
+    assert kb._db.execute("SELECT COUNT(*) FROM places WHERE doc = ?", (other,)).fetchone()[0] == 0
+    assert kb.redraw() == 2 and kb.redraw() == 0
+
+
 def test_docling_writes_the_text_of_a_document_without_a_tex_source_or_a_text_of_its_own():
     original = knowledge_module.original_of
     assert original(["paper.pdf", "page.html"]) == "paper.pdf"  # the PDF a journal's page leads to

@@ -2458,10 +2458,15 @@ function kbMount() {
   KB.pull = KB.map ? KB_PULL_MAP : whole ? KB_PULL : KB_PULL_PART;
   KB.titles = !whole;  // every document: the names of the colored topics alone, its titles in its tooltips
   KB.fade = whole;  // and the documents of no colored topic fainter
-  const old = KB.places.get(kbHashOf(scope.trail)) || new Map();  // where each lay when this part showed before
-  const kept = old.size ? {} : kbPlaces();  // or where this browser saw each settle on the whole map, a start for a part
+  // The daemon's map of meaning, once it drew one: every view but the map of the topics draws its places as they are,
+  // the same for everyone, and lays nothing out; a document new since then sits at the middle of those it connects to.
+  // Without it, the layout of forces below.
+  KB.served = !KB.map && part.nodes.some((node) => node.place);
+  const old = KB.served ? new Map() : KB.places.get(kbHashOf(scope.trail)) || new Map();  // where each lay when this part showed before
+  const kept = KB.served || old.size ? {} : kbPlaces();  // or where this browser saw each settle on the whole map, a start for a part
   KB.nodes = part.nodes.map((node, index) => {
-    const was = old.get(node.id) || (kept[node.id] && {x: kept[node.id][0], y: kept[node.id][1]});
+    const was = KB.served ? node.place && {x: node.place[0], y: node.place[1]}
+      : old.get(node.id) || (kept[node.id] && {x: kept[node.id][0], y: kept[node.id][1]});
     const angle = index * 2.399963;
     const radius = (KB.map ? 60 : 30) * Math.sqrt(index + 1);
     return {...node, x: was ? was.x : Math.cos(angle) * radius, y: was ? was.y : Math.sin(angle) * radius, vx: 0, vy: 0,
@@ -2483,16 +2488,16 @@ function kbMount() {
   [...(KB.map ? KB.nodes : KB.members.keys())].sort((a, b) => (b.count || 0) - (a.count || 0)).forEach((node, rank) => { node.rank = rank; });
   if (!KB.map) KB.docs.slice().sort((a, b) => (b.cited || 0) - (a.cited || 0)).forEach((node, rank) => { node.rank = rank; });
   const pulled = new Set(KB.pulling.flatMap((edge) => [edge.a, edge.b]));
-  for (const node of KB.docs) node.stray = whole && !pulled.has(node);  // on the whole map, no neighbour in meaning yet
+  for (const node of KB.docs) node.stray = whole && (KB.served ? !node.place : !pulled.has(node));  // no place in meaning yet
   // Who gets a title first, where titles fit: the topics, the most used first, then the documents the base cites most.
   KB.order = KB.nodes.slice().sort((a, b) => (b.kind === "topic") - (a.kind === "topic") || (b.count || 0) - (a.count || 0)
     || (b.cited || 0) - (a.cited || 0) || b.degree - a.degree);
   // A part shown before in this look stays as it was; the whole map, settled before, settles a little with new
   // documents; anything else settles from the start, the view easing to fit it as it goes, until you move it.
-  KB.alpha = fresh === 0 && (whole || old.size) ? 0 : whole && fresh < KB.docs.length ? 0.3 : 1;
+  KB.alpha = KB.served ? 0 : fresh === 0 && (whole || old.size) ? 0 : whole && fresh < KB.docs.length ? 0.3 : 1;
   KB.autofit = KB.alpha === 1;
   const focus = scope.kind === "near" ? KB.byId[scope.id] : null;  // a neighbourhood around its document, held at the middle
-  if (focus) Object.assign(focus, {x: 0, y: 0, fixed: true});
+  if (focus && !KB.served) Object.assign(focus, {x: 0, y: 0, fixed: true});
   KB.selected = scope.open;
   KB.lit = null;
   KB.hover = null;
@@ -3010,6 +3015,7 @@ function kbPlaces() {
 }
 
 function kbKeepPlaces() {
+  if (KB.served) return;  // the daemon's map: this browser keeps nothing of its own
   KB.places.set(kbHashOf(KB.scope.trail), new Map(KB.nodes.map((node) => [node.id, {x: node.x, y: node.y}])));
   if (KB.scope.kind !== "all") return;  // this browser keeps the whole map, where every document has a place
   const places = {};

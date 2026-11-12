@@ -239,6 +239,17 @@ def test_the_daemon_embeds_the_passages_after_the_board_and_searches_by_meaning(
     status, hits = call(url, token, "GET", "/api/knowledge/search", q="anything at all")
     assert status == 200 and hits[0]["id"] == "arxiv-2401.00001"  # by meaning: no word matches
     assert asked[-1] == (1, True)
+    assert daemon.map_round() == 1 and daemon.map_round() == 0  # the map of meaning, drawn once until a head changes
+    status, graph = call(url, token, "GET", "/api/knowledge/graph")
+    assert status == 200 and [node["place"] for node in graph["nodes"] if node["kind"] != "topic"] == [[0.0, 0.0]]
+
+    def fails(vectors, start):
+        raise RuntimeError("the drawing failed: no room")
+
+    monkeypatch.setattr(knowledge_module.layout, "run", fails)
+    daemon.knowledge._db.execute("DELETE FROM meta WHERE key = 'map'")  # as if a head changed
+    assert daemon.map_round() == 0  # the next look tries again, and the map before stays
+    assert call(url, token, "GET", "/api/knowledge/graph")[1]["nodes"][0]["place"] == [0.0, 0.0]
     # The rule of heads changes: at the next start the heads are written anew, and once they embed again, the
     # documents close in meaning are found again.
     monkeypatch.setattr(knowledge_module, "HEAD_AUTHORS", 1)

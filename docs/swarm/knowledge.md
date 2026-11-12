@@ -221,8 +221,7 @@ above the graph, the way there, such as *Topics › graphs › “jet tagging”
 - **Every document**: the whole map of meaning, without titles, which a document's tooltip and panel give. The
   topics you color name their parts and color their documents, the others grey: the five biggest at first; ×
   takes one away and **+ Color a topic** adds any, ten at most, each keeping its color. Your browser keeps your
-  choice, and the map as it settled, so that the next look starts as you left it, with the new documents beside those
-  they connect to.
+  choice.
 
 **Pick a topic** finds any topic by the words of its name as you type, the most used first; the arrows move in its
 list and Enter goes there. **+** and **−** zoom, **Fit** fits the graph to its box, and **Reset** starts over: the
@@ -231,6 +230,15 @@ Escape to close what is open.
 
 In a graph of documents:
 
+- **Where the documents lie.** The daemon draws the map of meaning: t-SNE of the documents' heads, so that those
+  close in meaning lie close, and the same map for everyone. Of each document's ten nearest in meaning, it keeps
+  about half among its ten nearest on the map, where a layout of forces kept a tenth, and 85% of its neighbours on
+  the map share a topic with it. Every five minutes the daemon looks whether a head changed, and if one did, draws
+  the map anew, starting from the one before, so that the documents stay about where they were; it draws in a
+  process of its own, at a low priority, and serves the map before meanwhile. A topic, a search or a
+  neighbourhood shows its documents where they lie on it. A document new since the last drawing sits at the middle
+  of those it connects to until the next. Before the daemon drew a map, and on the map of the topics, the page lays
+  the graph out itself.
 - **Colors and sizes.** A document has the color of the first of its topics in the legend, grey for the rest; the
   more documents of the base cite it, the bigger it is.
 - **Lines.** What a summary names is drawn, and the citations where they are not too many to see; the lines of
