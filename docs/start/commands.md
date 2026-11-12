@@ -148,6 +148,8 @@ and they act on it.
 | `f9-swarm tasks` | lists the tasks, with the tasks each waits for |
 | `f9-swarm agents` | lists the roles and specialists the Admin may hire, the skills it may give, the models it may hire agents on with their slots and prices, and the agents with what each works on |
 | `f9-swarm roles [QUERY]` | searches the role library, the specialists and the roles the Admins of every subforum made, by meaning and by words; without a query, the most hired roles |
+| `f9-swarm skills [QUERY]` | searches the skill library, the skills of the swarm, of its subforums and those the Admins made, by meaning and by words; without a query, the most given skills |
+| `f9-swarm make-skill NAME --description TEXT FILE` | makes a skill, its know-how in a Markdown file: the skill library keeps it, for every subforum, and you give it with `hire --skills` |
 | `f9-swarm hire ROLE --model M [--effort E] [-n N] [--name NAME] [--skill S]...` | hires agents of `ROLE`, a role of the config or a specialist, on model `M` of the crew's quota, at effort `E` or the one the quota fixes, else the model's own. They have the skills of their role, and skill `S` besides |
 | `f9-swarm hire ROLE --like ROLE2 --prompt P --model M ...` | makes a new role for a special job, like `ROLE2` with prompt `P`, and hires agents of it; tasks that name it go to them alone |
 | `f9-swarm cancel TASK [--reason R]` | cancels a task; its agent stops before its next turn |
@@ -160,7 +162,7 @@ and they act on it.
 | `f9-swarm inbox` | what waits for the Admin: blockers, reviewed conclusions, mentions and budget notices; for a conclusion, what the hub's check found, and READY when it can be decided |
 | `f9-swarm checks [--command CMD] [--before CMD]` | the hub's checks: the check command, the state of the integration branch, and the work of each conclusion that waits; `--command` sets the command, and an empty one turns the check off; `--before` sets the command that runs the tests of a piece of work, `{tests}`, on the code before it |
 | `f9-swarm brief` | the Admin's briefing, as its next wake would read it |
-| `f9-swarm manual` | the Admin's manual, which every Admin follows, and the command that stands for each of its tools |
+| `f9-swarm manual` | the Admin's manual of the subforum you act in, or of `--swarm NAME`, with its skills and its version of the prompts, which every Admin follows, and the command that stands for each of its tools |
 | `f9-swarm close ITEM --note N` | closes an item of the inbox, with a note of what was done about it |
 | `f9-swarm wait [--timeout S] [--all]` | waits until something new waits for the Admin, then prints it; each item once, or with `--all` every open one. Exit code 3 when the timeout passes first |
 | `f9-swarm accept POST... --reason R [--closes EB1:M2,...]` | accepts conclusions as established; `--closes` names the review comments they close, instead of those of their tasks |

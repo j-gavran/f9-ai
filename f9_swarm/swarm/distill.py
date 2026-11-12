@@ -33,7 +33,7 @@ from f9_swarm.swarm.library import CONFIG
 if TYPE_CHECKING:
     from f9_swarm.config import Config
     from f9_swarm.swarm.daemon import Swarm
-    from f9_swarm.swarm.library import RoleLibrary
+    from f9_swarm.swarm.library import Library
 
 CLIENT = "distill"  # what starts the subagents of a distillation, as its books and the front page name it
 UNDER_WAY = ("exporting", "distilling", "reconciling")
@@ -41,6 +41,12 @@ PASSES = (1, 3)
 KEEP_CORPORA = 2  # the corpora of the latest distillations kept on disk; older ones go
 FILE_CHARS = 200_000  # of a file a pass writes, at most
 SPECIALIST = re.compile(r"specialists/([A-Za-z][A-Za-z0-9_-]{0,63})\.md")
+SKILL = re.compile(r"skills/([A-Za-z][A-Za-z0-9_-]{0,63})\.md")
+SKILL_WORDS = 5000  # the words of a skill, at most, for a distillation that set none
+SKILLS_WRITE = """- out/skills/<name>.md: the whole new know-how of each skill whose know-how the evidence says to change, as
+  steps an agent follows: such as swarm-architect, which the Admin follows to design the crew at its first wake, to
+  judge by what the crews it designed did. A skill's file holds its know-how alone; write only those you change."""
+SKILLS_KEPT = "- Write no skills/: this distillation leaves the skills as they are."
 LIKE = re.compile(r"\A\s*Like:\s*([A-Za-z][A-Za-z0-9_-]*)\s*\n")  # the first line of a new specialist's prompt
 
 DISTILL = """You are improving F9 Swarm, a multi-agent system of the F9 group at the Jožef Stefan Institute that works on
@@ -62,7 +68,9 @@ HOW THE SWARM WORKS
 THE CORPUS
 corpus/ holds the exported board. Read corpus/README.md first: it defines every file and field. The prompts the agents
 run with now, version {version}, are in corpus/prompts/: admin.md, the Admin's manual; roles/<role>.md, the prompt of
-each role ({roles}); specialists/<name>.md, the prompt of each specialist and of each role an Admin made.
+each role ({roles}); specialists/<name>.md, the prompt of each specialist and of each role an Admin made;
+skills/<name>.md, the know-how of each skill, which the agents of its roles get, or those the Admin gives it
+(skills/INDEX.md says which, and what each is for).
 
 Labels, strongest first:
 1. audit: an independent re-check of an accepted result.
@@ -92,6 +100,7 @@ WHAT TO WRITE, in out/, with the layout of corpus/prompts/
   workers there keep getting wrong, and the facts they keep needing (build and test commands, entry points,
   conventions), only as they appear in the corpus. A new specialist's file starts with the line "Like: worker", or
   the role it is like.
+{skills_write}
 - out/routing.md: which model should take which role, with the numbers.
 - out/report.md: every change you made to a prompt, each with its evidence: count/denominator and two episode ids,
   e.g. [41/180 rejected results changed files outside the task; f/seesaw-bug-hunt t33, t41]; every pattern you found,
@@ -105,8 +114,8 @@ RULES FOR THE RULES
   which in report.md.
 - No facts from a single goal (file names, bug details) outside the specialist files.
 - Mark rules for one model family, e.g. "(qwen only)".
-- Keep each role's or specialist's prompt under {role_words} words, and the Admin's manual under {admin_words}. The
-  smallest local model has 44k of context. Fewer, sharper rules win.
+- Keep each role's or specialist's prompt under {role_words} words, each skill under {skill_words}, and the Admin's
+  manual under {admin_words}. The smallest local model has 44k of context. Fewer, sharper rules win.
 - Rules about reporting must make reports more exact, never more confident.
 - Do not change the architecture, the tools or their names, the check or the reward; put such ideas in report.md.
   Keep every tool name, and every instruction of a current prompt that the swarm's code relies on, as it is.
@@ -115,7 +124,7 @@ When all files are written, reread each prompt as the agent that will receive it
 on. End with a short summary of what you changed."""
 
 RECONCILE = """Three independent passes over the same corpus wrote out-1/, out-2/ and out-3/, each with the layout of
-corpus/prompts/ (admin.md, roles/<role>.md, specialists/<name>.md), and routing.md and report.md. corpus/ is the
+corpus/prompts/ (admin.md, roles/<role>.md, specialists/<name>.md, skills/<name>.md), and routing.md and report.md. corpus/ is the
 corpus they read, and corpus/prompts/ holds the current prompts. Write out/ with the same layout.
 
 - For each prompt, start from the current one in corpus/prompts/, and make a change only if at least two passes made
@@ -124,14 +133,15 @@ corpus they read, and corpus/prompts/ holds the current prompts. Write out/ with
   false accept or at least 30 cases; then keep it, and mark it "(one pass)" in out/report.md.
 - Where passes contradict each other, make neither change; list the conflict in out/report.md with both sides'
   evidence.
-- Keep each role's or specialist's prompt under {role_words} words, and the Admin's manual under {admin_words}.
+- Keep each role's or specialist's prompt under {role_words} words, each skill under {skill_words}, and the Admin's
+  manual under {admin_words}.
 - out/routing.md: what at least two passes agree on.
 - Do not add rules of your own. Write a prompt only when it changes.
 
 End with a short summary of what you kept."""
 
 
-def prompts_of(config: "Config", library: "RoleLibrary", files: dict[str, str]) -> dict[str, str]:
+def prompts_of(config: "Config", library: "Library", files: dict[str, str]) -> dict[str, str]:
     """Return the prompts the swarm runs with in a version of `files`, by the path of their file: the Admin's manual,
     each role's prompt, and each specialist's and each role an Admin made; those of the config where the version
     has none.
@@ -143,10 +153,34 @@ def prompts_of(config: "Config", library: "RoleLibrary", files: dict[str, str]) 
         found[f"specialists/{kept['name']}.md"] = kept["prompt"]
     for name, specialist in config.specialists.items():
         found[f"specialists/{name}.md"] = specialist.prompt or specialist.description
+    for kept in library.skills():
+        found[f"skills/{kept['name']}.md"] = kept["instructions"]
+    for name, skill in config.skills.items():
+        found[f"skills/{name}.md"] = skill.instructions
     for path, text in files.items():
-        if SPECIALIST.fullmatch(path):
+        if SPECIALIST.fullmatch(path) or SKILL.fullmatch(path):
             found[path] = text
     return found
+
+
+def skill_names(config: "Config", library: "Library") -> set[str]:
+    """Return the names of the skills a distillation may change: those of the config and of the skill library."""
+    return {*config.skills, *(kept["name"] for kept in library.skills())}
+
+
+def skills_index(config: "Config", library: "Library") -> str:
+    """Return the index of the skills in the corpus: what each is for, and who has it."""
+    lines = ["# The skills", ""]
+    for kept in sorted(library.skills(), key=lambda kept: str(kept["name"])):
+        skill = config.skills.get(kept["name"])
+        agents = skill.agents if skill is not None else kept["agents"]
+        has = f"the agents of {', '.join(agents)}" if agents else "those the Admin gives it"
+        lines.append(f"- {kept['name']}: {kept['description']} For {has}; given {kept['uses']} times.")
+    for name, skill in sorted(config.skills.items()):
+        if library.get_skill(name) is None:
+            has = f"the agents of {', '.join(skill.agents)}" if skill.agents else "those the Admin gives it"
+            lines.append(f"- {name}: {skill.description} For {has}.")
+    return "\n".join(lines) + "\n"
 
 
 def words(text: str) -> int:
@@ -156,13 +190,22 @@ def words(text: str) -> int:
 
 def cap_of(path: str, settings: dict[str, Any]) -> int:
     """Return the words the prompt at `path` may have."""
-    return int(settings["admin_words"] if path == "admin.md" else settings["role_words"])
+    if path == "admin.md":
+        return int(settings["admin_words"])
+    if SKILL.fullmatch(path):
+        return int(settings.get("skill_words") or SKILL_WORDS)
+    return int(settings["role_words"])
 
 
-def is_prompt(path: str, config: "Config") -> bool:
-    """Return whether `path` names a prompt of a version: the Admin's, a role's of `config`, or a specialist's."""
+def is_prompt(path: str, config: "Config", skills: set[str] | frozenset[str] = frozenset()) -> bool:
+    """Return whether `path` names a prompt of a version: the Admin's, a role's of `config`, a specialist's, or the
+    know-how of a skill of `skills`.
+    """
     if path == "admin.md" or SPECIALIST.fullmatch(path):
         return True
+    skill = SKILL.fullmatch(path)
+    if skill is not None:
+        return skill.group(1) in skills
     found = re.fullmatch(r"roles/([A-Za-z0-9_-]+)\.md", path)
     return found is not None and found.group(1) in config.roles
 
@@ -210,13 +253,15 @@ def make_work_copy(shared: Path, user: str, source: Path, folders: dict[str, Pat
     return copy
 
 
-def read_out(folder: Path, config: "Config") -> tuple[dict[str, str], str]:
+def read_out(
+    folder: Path, config: "Config", skills: set[str] | frozenset[str] = frozenset()
+) -> tuple[dict[str, str], str]:
     """Return the prompts a pass wrote in `folder`, by path, and its report with its routing."""
     found: dict[str, str] = {}
     if folder.is_dir():
         for path in sorted(folder.rglob("*.md")):
             name = path.relative_to(folder).as_posix()
-            if is_prompt(name, config) and path.is_file() and not path.is_symlink():
+            if is_prompt(name, config, skills) and path.is_file() and not path.is_symlink():
                 found[name] = path.read_text(errors="replace")[:FILE_CHARS].strip() + "\n"
     report = []
     for name, title in (("report.md", "Report"), ("routing.md", "Routing")):
@@ -243,7 +288,7 @@ class Distillations:
         return {
             "model": found.distill_model, "effort": found.distill_effort, "passes": 1, "pass_usd": found.pass_usd,
             "role_words": found.role_words, "admin_words": found.admin_words, "since": 0.0, "leave_out": [],
-            "transcripts": True,
+            "transcripts": True, "skills": True, "skill_words": found.skill_words,
         }  # fmt: skip
 
     def checked(self, data: dict[str, Any], distills: bool = True) -> dict[str, Any]:
@@ -260,7 +305,8 @@ class Distillations:
                 raise BoardError(f"The effort is one of {', '.join(EFFORTS)}, not {data['effort']}.")
             found["effort"] = data["effort"]
         for key, kind, top in (("passes", int, 3), ("pass_usd", float, 1000.0), ("role_words", int, 20_000),
-                               ("admin_words", int, 50_000), ("since", float, time.time())):  # fmt: skip
+                               ("admin_words", int, 50_000), ("skill_words", int, 50_000),
+                               ("since", float, time.time())):  # fmt: skip
             if data.get(key) not in (None, ""):
                 try:
                     value = kind(data[key])
@@ -275,8 +321,9 @@ class Distillations:
             names = data["leave_out"]
             found["leave_out"] = [str(name).strip() for name in (names.split(",") if isinstance(names, str) else names)
                                   if str(name).strip()]  # fmt: skip
-        if "transcripts" in data:
-            found["transcripts"] = bool(data["transcripts"])
+        for key in ("transcripts", "skills"):
+            if key in data:
+                found[key] = bool(data[key])
         return found
 
     def shared(self) -> Path:
@@ -293,6 +340,7 @@ class Distillations:
         """Export the corpus into `folder`, as `settings` say, with the prompts of the active version."""
         version = self.library.active()
         prompts = prompts_of(self.swarm.config, self.library, self.library.version_files(version))
+        prompts["skills/INDEX.md"] = skills_index(self.swarm.config, self.library)
         found = corpus.export(
             self.swarm.board, self.swarm.forums_of(), self.swarm.forums, folder, prompts, version,
             since=float(settings["since"]), leave_out=settings["leave_out"], transcripts=bool(settings["transcripts"]),
@@ -333,8 +381,11 @@ class Distillations:
             found = self.export(folder, settings)
             self.library.update_distillation(number, corpus=str(folder), counts=found)
             roles = ", ".join(self.swarm.config.roles)
-            task = DISTILL.format(version=self.library.active(), roles=roles, role_words=settings["role_words"],
-                                  admin_words=settings["admin_words"])  # fmt: skip
+            task = DISTILL.format(
+                version=self.library.active(), roles=roles, role_words=settings["role_words"],
+                admin_words=settings["admin_words"], skill_words=settings.get("skill_words") or SKILL_WORDS,
+                skills_write=SKILLS_WRITE if settings.get("skills") else SKILLS_KEPT,
+            )  # fmt: skip
             agents = []
             for count in range(1, int(settings["passes"]) + 1):
                 agents.append(self.run_pass(folder, {}, task, settings, count))
@@ -390,7 +441,10 @@ class Distillations:
         settings = found["settings"]
         if found["status"] == "distilling" and settings["passes"] == 3 and len(done) >= 2:
             folders = {f"out-{index}": Path(entry["copy"]) / REPO / "out" for index, entry in enumerate(done, 1)}
-            task = RECONCILE.format(role_words=settings["role_words"], admin_words=settings["admin_words"])
+            task = RECONCILE.format(
+                role_words=settings["role_words"], admin_words=settings["admin_words"],
+                skill_words=settings.get("skill_words") or SKILL_WORDS,
+            )  # fmt: skip
             entry = self.run_pass(Path(found["corpus"]), folders, task, settings, 0)
             self.library.update_distillation(found["id"], status="reconciling", agents=[*found["agents"], entry])
             return
@@ -403,7 +457,8 @@ class Distillations:
             out = Path(done[0]["copy"]) / REPO / "out"
         else:
             raise BoardError("Every pass ended without its prompts.")
-        files, report = read_out(out, self.swarm.config)
+        skills = skill_names(self.swarm.config, self.library) if settings.get("skills") else set()
+        files, report = read_out(out, self.swarm.config, skills)
         current = prompts_of(self.swarm.config, self.library, self.library.version_files(self.library.active()))
         changed = {
             path: (current.get(path, ""), text)

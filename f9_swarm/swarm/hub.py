@@ -7,6 +7,7 @@ callers by token: the Admin's is in a file only its owner can read, the viewer's
 agents get theirs when they start.
 """
 
+import dataclasses
 import hashlib
 import json
 import logging
@@ -62,7 +63,7 @@ from f9_swarm.swarm.checks import Checker, before_of, check_text, command_of, cu
 from f9_swarm.swarm.closures import labels_of, register, status, table
 from f9_swarm.swarm.crew import PLANNING_KINDS, TASK_TOOLS, Crew, efforts_of
 from f9_swarm.swarm.executor import Executor
-from f9_swarm.swarm.library import RoleLibrary
+from f9_swarm.swarm.library import Library
 from f9_swarm.swarm.lifecycle import check_time, discard, files_of, time_left, time_text
 from f9_swarm.swarm.powers import Actor, Forbidden, PowersConfig
 from f9_swarm.swarm.reputation import Reputation
@@ -293,7 +294,7 @@ class Hub:
         config_file: Path,
         executor: Executor | None = None,
         board: Board | None = None,
-        library: RoleLibrary | None = None,
+        library: Library | None = None,
     ) -> None:
         self.config = config
         self.settings = config.swarm
@@ -1973,6 +1974,13 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
             return hub.crew.profiles(query.get("agent") or None)
         if parts == ["roles"]:  # the swarm's role library, by meaning and by words, for the Admin to hire from
             return hub.crew.library_search(query.get("q", ""), _int(query.get("k") or 8, "k"))
+        if parts == ["skills"]:  # the swarm's skill library, by meaning and by words, for the Admin to give from
+            return hub.crew.skill_search(query.get("q", ""), _int(query.get("k") or 8, "k"))
+        if len(parts) == 2 and parts[0] == "skills":  # a skill of the subforum, for its agents' processes
+            skill = hub.config.skills.get(parts[1])
+            if skill is None:
+                raise NotFound(f"The subforum has no skill {parts[1]}.")
+            return dataclasses.asdict(skill)
         if parts == ["tasks"]:
             return board.tasks(query.get("status"))
         if len(parts) == 2 and parts[0] == "tasks":
@@ -2098,6 +2106,13 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
         if parts == ["report"]:
             hub.powers.check(actor, "report")
             return hub.crew.report(actor, data, hub.post, hub.settle)
+        if parts == ["skills"]:  # the Admin makes a skill, which the skill library keeps
+            hub.powers.check(actor, "hire")
+            made = hub.crew.make_skill(
+                actor.name, str(data.get("name") or ""), str(data.get("description") or ""),
+                str(data.get("instructions") or ""),
+            )  # fmt: skip
+            return {"text": made}
         if parts == ["evidence"]:  # what the process of an agent measured as its attempt ended
             hub.powers.check(actor, "report")
             return {"post": hub.crew.evidence(actor, data)}

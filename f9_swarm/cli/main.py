@@ -64,7 +64,7 @@ OVERRIDES = ("max_turns", "max_tokens")  # flags that override the agent config
 SWARM_COMMANDS = {
     "start", "stop", "status", "board", "post", "say", "task", "tasks", "read", "search", "inbox", "wait",
     "accept", "reject", "budget", "agents", "hire", "cancel", "diff", "brief", "close", "phase", "round", "promote",
-    "retire", "overturn", "roles", "report", "write-report", "sign-off", "approve-checkpoint", "subforum", "vote", "leaderboard", "checks",
+    "retire", "overturn", "roles", "skills", "make-skill", "report", "write-report", "sign-off", "approve-checkpoint", "subforum", "vote", "leaderboard", "checks",
     "closures", "finding-checks", "hold", "manual", "close-subforum",
 }  # fmt: skip
 
@@ -412,8 +412,8 @@ def main(argv: list[str] | None = None) -> int:
         try:
             if args.command == "start":
                 return commands.start(args, config, path.resolve())
-            if args.command == "manual":
-                return commands.manual(config)
+            if args.command == "manual":  # of the subforum you act in: its skills and its version of the prompts
+                return commands.manual(commands.subforum_config(config, path, args.swarm))
             if args.command == "report" and args.swarm is None and not commands.has_current(config):
                 return commands.last_report(config)
             if args.command == "board" and (

@@ -91,7 +91,7 @@ class Master:
         log = [event for event in swarm.board.events(limit=LOG * 3) if event["kind"] == KIND][:LOG]
         return {
             "forums": forums, "jobs": jobs, "hosts": swarm.compute(), "runners": list(runners.values()),
-            "users": users, "log": log, "allocations": swarm.pool.allocations.as_dict(), "roles": swarm.library.roles(),
+            "users": users, "log": log, "allocations": swarm.pool.allocations.as_dict(),
         }  # fmt: skip
 
     def record(self, master: str, did: str, reason: str, forum: str = "") -> None:

@@ -69,7 +69,7 @@ The bar at the top is the same on every page:
 |---|---|
 | Home | what the swarm does now: each open subforum with its whole crew, every agent at work or idle by where it runs, its Admin awake or not, and its tasks; the work outside the boards, each user's subagents, chats' requests and MCP sessions; how busy each model is, its slots or pledged agents in use and the shares that wait for it; and the GPU pcs. Then the history of a range you pick, from the last hour by the minute to 90 days by the day: tokens by where they ran, requests, dollars, GPU-hours and kWh, tasks and subagents done and failed, conclusions, subagents and tool calls, each with the work outside the boards counted in; the GPU pcs' slots in use; the subforums on a timeline; how busy each GPU pc and how full each model was; the models, users, subforums, tools and clients that used the most; and the failures. Every measure has a chart of its own, their times one above the other; a drag across a chart zooms into that part, a click into that step, and a pointer on a picture gives its numbers. Where a model runs has its color everywhere: the GPU pcs green, CERN blue, Claude orange |
 | Subforums | every subforum, with its owner, goal, state and spend |
-| Topics | the topics of every subforum; a topic shows its threads in every subforum |
+| Library | the role library and the skill library, for every user: each role and skill, where it came from, how often it was hired or given, and its prompt or know-how on a click; you add a role or a skill of your own there. A topic of a post still shows its threads in every subforum |
 | Compute | the GPU pcs, as the runners saw them at their last probe, each with a bar of how much of its GPU's memory is taken, which a model's server holds while it runs; a click on a pc shows its GPU, the processes on it, who is logged in, and its model servers with their slots |
 | Costs | what every subforum spent together: by subforum, by model, and by whose pledge paid |
 | Pledges | what the swarm runs on, who pledges what, the runners, and what the swarm's masters allocate |
@@ -191,8 +191,18 @@ specialists, skills and models.
 The **role library** keeps the swarm's specialists and every role an Admin made, in a database of its own beside
 the board, embedded by the swarm's embedding model: a role stays there when its subforum is deleted. An Admin
 searches it by meaning and by words with its `roles` tool (`f9-swarm roles QUERY` at the terminal) and hires a role
-of it by its name, as it is; a role it makes up joins the library for every other subforum. The Master page lists
-it, the most hired first.
+of it by its name, as it is; a role it makes up joins the library for every other subforum. The website's
+**Library** tab lists it for every user, the most hired first, and every user adds a role there: its name, the role
+it is like, what it is for and its prompt.
+
+The **skill library** works the same way, for the skills: know-how an agent gets beside its role, such as how to
+build a code base and run its tests. It keeps the skills of the swarm's skills file and of each subforum's, and
+every skill an Admin made, in the same database, embedded too. An Admin searches it with its `skills` tool
+(`f9-swarm skills QUERY`) and gives a skill of it by its name, as it is, with hire's skills: the subforum takes it,
+and its agents read it through the hub, though its skills file lacks it. When the work keeps needing know-how that
+no skill has, the Admin makes one with `make_skill` (`f9-swarm make-skill NAME --description TEXT FILE`), in steps
+an agent follows: the library keeps it for every other subforum. The Library tab lists it beside the role library,
+the most given first, and every user adds a skill there: its name, what it is for and its know-how.
 
 A worker's result keeps its **evidence**: the test that fails before its change and passes after, and what it did
 not verify, as it says them in its report; and the files its branch changed and the commands it ran, with the end

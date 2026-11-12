@@ -456,6 +456,7 @@ optimize:
   pass_usd: 20                        # the dollars of one pass of the distillation, at most
   role_words: 1500                    # the words of a role's or a specialist's prompt, at most
   admin_words: 3000                   # the words of the Admin's manual, at most
+  skill_words: 5000                   # the words of a skill's know-how, at most: swarm-architect has some 4000
 
 # The swarm: its settings hold for every subforum. Without the daemon, a swarm of your own runs in a hub process on
 # your machine.

@@ -58,11 +58,11 @@ from f9_swarm.swarm.board import (
     topics_of,
 )
 from f9_swarm.swarm.client import HubError
-from f9_swarm.swarm.crew import capacity_of
+from f9_swarm.swarm.crew import TAKEN_SKILLS, capacity_of
 from f9_swarm.swarm.executor import task_key
 from f9_swarm.swarm.hub import LOGO, Hub, NotFound, check_crew, crew_options, route
 from f9_swarm.swarm.knowledge import FIND, Knowledge, KnowledgeError
-from f9_swarm.swarm.library import CONFIG, RoleLibrary, description_of
+from f9_swarm.swarm.library import CONFIG, NOTE_CHARS, TEXT_CHARS, Library, description_of
 from f9_swarm.swarm.lifecycle import ADMIN_MODES, check_time, files_of, time_left
 from f9_swarm.swarm.link import AS_HEADER, FORUM_HEADER, prepare_shared
 from f9_swarm.swarm.master import Master
@@ -70,7 +70,7 @@ from f9_swarm.swarm.optimize import Optimizer
 from f9_swarm.swarm.pool import MAX_PLEDGE, MIN_CLAUDE, YOURS, Pool, PoolExecutor
 from f9_swarm.swarm.powers import Actor, Forbidden
 from f9_swarm.swarm.relays import FIRST_SECONDS, IDLE_SECONDS, Relays
-from f9_swarm.swarm.roles import RESERVED
+from f9_swarm.swarm.roles import NAME, RESERVED, Skill
 from f9_swarm.swarm.subagents import Subagents
 from f9_swarm.web import WEB, page
 
@@ -167,7 +167,7 @@ class Swarm:
             else None
         )
         # The role library: every subforum's specialists and the roles their Admins made, beside the board.
-        self.library = RoleLibrary(self.directory / "library.db")
+        self.library = Library(self.directory / "library.db")
         self.seed_library()
         self.optimizer = Optimizer(self)  # how the swarm learns from its board: audits, distillations, versions
 
@@ -222,8 +222,8 @@ class Swarm:
             return self._views[forum]
 
     def seed_library(self) -> int:
-        """Keep in the role library the specialists of the swarm and of each subforum, and the roles the Admins made
-        that the board still has: each once, by its name. Return how many are new.
+        """Keep in the library the specialists and the skills of the swarm and of each subforum, and the roles and
+        the skills the Admins made that the board still has: each once, by its name. Return how many are new.
         """
         added = 0
         for specialist in self.config.specialists.values():
@@ -231,6 +231,10 @@ class Swarm:
                 specialist.name, specialist.like, specialist.description, specialist.prompt or specialist.description,
                 specialist.models, "specialists",
             )  # fmt: skip
+        for skill in self.config.skills.values():
+            added += self.library.add_skill(
+                skill.name, skill.description, skill.instructions, skill.agents, skill.tools, "skills"
+            )
         for forum in self.board.forums():
             board = self.board.scope(forum)
             owner = board.get("owner")
@@ -244,12 +248,81 @@ class Swarm:
                         specialist.name, specialist.like, specialist.description,
                         specialist.prompt or specialist.description, specialist.models, "specialists", forum, owner,
                     )  # fmt: skip
+                for skill in self.config_of(directory).skills.values():
+                    added += self.library.add_skill(
+                        skill.name, skill.description, skill.instructions, skill.agents, skill.tools, "skills", forum,
+                        owner,
+                    )  # fmt: skip
+            taken = json.loads(board.get(TAKEN_SKILLS) or "{}")
+            for name, skill in taken.items() if isinstance(taken, dict) else []:  # those its Admin made, or took
+                added += self.library.add_skill(
+                    name, str(skill.get("description") or ""), str(skill.get("instructions") or ""), [],
+                    list(skill.get("tools") or []), "admin", forum, owner,
+                )  # fmt: skip
             for actor in board.actors():
                 role, like, prompt = str(actor["role"]), str(actor["spec"]), str(actor["prompt"])
                 if like in self.config.roles and role not in known and prompt.strip():
                     about = description_of(prompt, role, like)
                     added += self.library.add(role, like, about, prompt, [], "admin", forum, owner)
         return added
+
+    # The Library tab of the website: the role and the skill library, which every user reads and adds to.
+
+    def library_page(self) -> dict[str, Any]:
+        """Return the role and the skill library, as the Library tab shows them to every user, with the roles of the
+        config that a new role may be like.
+        """
+        return {"roles": self.library.roles(), "skills": self.library.skills(), "likes": list(self.config.roles)}
+
+    def library_name(self, name: str, kind: str) -> str:
+        """Return `name` for a new role or skill of the library, checked: free, of letters, digits, - and _."""
+        name = name.strip()
+        if not NAME.match(name) or name in RESERVED:
+            raise BoardError(f"A {kind} needs a name of letters, digits, - and _, not {name!r}.")
+        taken = (
+            {*self.config.roles, *self.config.specialists, *(role["name"] for role in self.library.roles())}
+            if kind == "role" else {*self.config.skills, *(skill["name"] for skill in self.library.skills())}
+        )  # fmt: skip
+        if name in taken:
+            raise BoardError(f"The library has a {kind} {name} already: give yours another name.")
+        return name
+
+    def add_role(self, user: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Add the role of `data` that `user` wrote on the Library tab: its name, the role of the config it is like,
+        what it is for, and its prompt. Return it.
+        """
+        name = self.library_name(str(data.get("name") or ""), "role")
+        like = str(data.get("like") or "")
+        if like not in self.config.roles:
+            raise BoardError(f"A role is like one of {', '.join(self.config.roles)}, not {like or 'none'}.")
+        prompt = str(data.get("prompt") or "").strip()
+        description = " ".join(str(data.get("description") or "").split())
+        if not prompt or len(prompt) > TEXT_CHARS or len(description) > NOTE_CHARS:
+            raise BoardError(
+                f"A role needs its prompt, of at most {TEXT_CHARS} characters, and what it is for in a line of at "
+                f"most {NOTE_CHARS}."
+            )
+        self.library.add(name, like, description or description_of(prompt, name, like), prompt, [], "user", "", user)
+        logger.info(f"{user} added the role {name} to the role library.")
+        return dict(self.library.get(name) or {})
+
+    def add_skill(self, user: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Add the skill of `data` that `user` wrote on the Library tab: its name, what it is for, and its know-how.
+        Return it.
+        """
+        name = self.library_name(str(data.get("name") or ""), "skill")
+        description = " ".join(str(data.get("description") or "").split())
+        instructions = str(data.get("instructions") or "").strip()
+        if len(description) > NOTE_CHARS or len(instructions) > TEXT_CHARS:
+            raise BoardError(f"A skill says what it is for in at most {NOTE_CHARS} characters, and its know-how in "
+                             f"at most {TEXT_CHARS}.")  # fmt: skip
+        try:
+            Skill(name, description, instructions)
+        except ValueError as e:
+            raise BoardError(str(e)) from e
+        self.library.add_skill(name, description, instructions, [], [], "user", "", user)
+        logger.info(f"{user} added the skill {name} to the skill library.")
+        return dict(self.library.get_skill(name) or {})
 
     def load(self) -> None:
         """Start the hubs of the subforums that were open when the daemon last stopped."""
@@ -1063,17 +1136,19 @@ class Swarm:
             )
             if len(rows) == EMBED_BATCH:
                 wait = 0.1
-        if wait == EMBED_EVERY:  # the roles of the library, which the Admins search by meaning
+        if wait == EMBED_EVERY:  # the roles and skills of the library, which the Admins search by meaning
             self.library.keep_vectors_of(model)
-            roles = self.library.unembedded(EMBED_BATCH)
-            if roles:
-                vectors = self.pool.embed([text for _, text in roles])
+            for kind in ("role", "skill"):
+                items = self.library.unembedded(EMBED_BATCH, kind)
+                if not items:
+                    continue
+                vectors = self.pool.embed([text for _, text in items])
                 if vectors is None:
                     return EMBED_BACKOFF
                 self.library.store_vectors(
-                    [(role, vector) for (role, _), vector in zip(roles, vectors, strict=True)], model
+                    [(item, vector) for (item, _), vector in zip(items, vectors, strict=True)], model, kind
                 )
-                if len(roles) == EMBED_BATCH:
+                if len(items) == EMBED_BATCH:
                     wait = 0.1
         if self.knowledge is not None and wait == EMBED_EVERY:  # after the board's: its posts are news for agents
             self.knowledge.keep_vectors_of(model)
@@ -1335,6 +1410,17 @@ class DaemonHandler(BaseHTTPRequestHandler):
                 return
             if parts == ["api", "front"]:
                 self._json(200, swarm.front(swarm.user(token)))
+                return
+            if parts[:2] == ["api", "library"]:  # every user reads the role and the skill library, and adds to them
+                user = swarm.user(token)
+                if method == "GET" and parts == ["api", "library"]:
+                    self._json(200, swarm.library_page())
+                elif method == "POST" and parts == ["api", "library", "roles"]:
+                    self._json(200, swarm.add_role(user, data))
+                elif method == "POST" and parts == ["api", "library", "skills"]:
+                    self._json(200, swarm.add_skill(user, data))
+                else:
+                    raise NotFound(f"No {method} {url.path}.")
                 return
             if parts == ["api", "topic"]:
                 swarm.user(token)

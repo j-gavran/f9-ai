@@ -39,7 +39,8 @@ Model = LocalModel | ClaudeModel | CernModel
 @dataclass
 class PromptsFile:
     """The prompts of a version of the prompt optimization that a subforum runs with, by the path of their file as
-    the versions keep them: admin.md, roles/<role>.md, specialists/<name>.md. The config's stand where it has none.
+    the versions keep them: admin.md, roles/<role>.md, specialists/<name>.md, skills/<name>.md. The config's stand
+    where it has none.
     """
 
     version: str = "config"
@@ -74,6 +75,7 @@ class OptimizeConfig:
     pass_usd: float = 20.0  # the dollars of one pass of the distillation, at most
     role_words: int = 1500  # the words of a role's or a specialist's prompt, at most
     admin_words: int = 3000  # the words of the Admin's manual, at most
+    skill_words: int = 5000  # the words of a skill's know-how, at most: swarm-architect has some 4000
 
     def check(self, models: dict[str, "Model"]) -> None:
         """Check that the models named are chat models of `models`, and the numbers."""
@@ -85,7 +87,7 @@ class OptimizeConfig:
         for key in ("audit_effort", "distill_effort"):
             if getattr(self, key) not in EFFORTS:
                 raise ValueError(f"optimize.{key} is one of {', '.join(EFFORTS)}, not {getattr(self, key)}.")
-        for key in ("pass_usd", "role_words", "admin_words"):
+        for key in ("pass_usd", "role_words", "admin_words", "skill_words"):
             if not isinstance(getattr(self, key), (int, float)) or getattr(self, key) <= 0:
                 raise ValueError(f"optimize.{key} must be a number above 0, not {getattr(self, key)!r}.")
 
@@ -436,6 +438,9 @@ def load_config(path: Path, files: dict[str, Path] | None = None) -> Config:
     for name, specialist in list(specialists.items()):
         if prompts.text(f"specialists/{name}.md"):
             specialists[name] = dataclasses.replace(specialist, prompt=prompts.text(f"specialists/{name}.md"))
+    for name, skill in list(skills.items()):
+        if prompts.text(f"skills/{name}.md"):
+            skills[name] = dataclasses.replace(skill, instructions=prompts.text(f"skills/{name}.md"))
     agent = _build(AgentConfig, _mapping(data.get("agent"), "agent"), "agent")
     cern = _build(CernConfig, _mapping(data.get("cern"), "cern"), "cern")
     if "/" in cern.wireproxy:  # a path, which may be relative to the config, as the swarm files are

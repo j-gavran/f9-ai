@@ -482,8 +482,8 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
     checkout = Path(client.get("/api/state")["workdir"])
     digest = client.get("/api/digest", task=task_id)["text"]
     skills = []
-    for name in agent["skills"]:
-        skills.append(config.skills[name])
+    for name in agent["skills"]:  # of the subforum's skills file, or of the skill library, which the hub keeps
+        skills.append(config.skills.get(name) or Skill(**client.get(f"/api/skills/{name}")))
     # The runner of a shared swarm gives the task a scratch directory on its own disk: what TMPDIR names.
     scratch = Path(os.environ.get("TMPDIR") or scratch_of(directory, task_id))
     budget = task.get("budget")  # what the hub enforces; a hub before it said so leaves the role's

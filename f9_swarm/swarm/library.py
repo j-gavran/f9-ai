@@ -1,15 +1,20 @@
-"""The swarm's role library: the specialists of the swarm and of its subforums, and every role an Admin made for a
-subforum, kept in a database of their own beside the board, so that the Admins of every subforum find them, by
-meaning and by words, and hire them as they are. A role stays there when its subforum is deleted.
+"""The swarm's library, in a database of its own beside the board: the role library and the skill library, and the
+versions of the prompts.
 
-It keeps the versions of the prompts too, which the prompt optimization makes: each distillation of the board, its
-candidate prompts as a master reviews them, and the versions the masters adopted, one of them active.
+The role library keeps the specialists of the swarm and of its subforums, and every role an Admin made for a
+subforum; the skill library, the skills of the swarm and of its subforums, and every skill an Admin made. The Admins
+of every subforum find them, by meaning and by words, and hire a role, or give a skill, as it is. A role or a skill
+stays there when its subforum is deleted.
+
+The versions of the prompts are what the prompt optimization makes: each distillation of the board, its candidate
+prompts as a master reviews them, and the versions the masters adopted, one of them active.
 """
 
 import json
 import sqlite3
 import threading
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +35,23 @@ CREATE TRIGGER IF NOT EXISTS roles_ad AFTER DELETE ON roles BEGIN
     VALUES ('delete', old.id, old.name, old.description, old.prompt);
 END;
 CREATE TABLE IF NOT EXISTS pending (role INTEGER PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS skills (
+    id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, description TEXT NOT NULL, instructions TEXT NOT NULL,
+    agents TEXT NOT NULL DEFAULT '[]', tools TEXT NOT NULL DEFAULT '[]', source TEXT NOT NULL,
+    forum TEXT NOT NULL DEFAULT '', user TEXT NOT NULL DEFAULT '', created REAL NOT NULL, uses INTEGER NOT NULL DEFAULT 0
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS skills_fts USING fts5(
+    name, description, instructions, content='skills', content_rowid='id'
+);
+CREATE TRIGGER IF NOT EXISTS skills_ai AFTER INSERT ON skills BEGIN
+    INSERT INTO skills_fts(rowid, name, description, instructions)
+    VALUES (new.id, new.name, new.description, new.instructions);
+END;
+CREATE TRIGGER IF NOT EXISTS skills_ad AFTER DELETE ON skills BEGIN
+    INSERT INTO skills_fts(skills_fts, rowid, name, description, instructions)
+    VALUES ('delete', old.id, old.name, old.description, old.instructions);
+END;
+CREATE TABLE IF NOT EXISTS pending_skills (skill INTEGER PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS distillations (
     id INTEGER PRIMARY KEY, status TEXT NOT NULL, settings TEXT NOT NULL DEFAULT '{}', corpus TEXT NOT NULL DEFAULT '',
@@ -52,12 +74,39 @@ CREATE TABLE IF NOT EXISTS version_files (
 DISTILL_STATES = ("exporting", "distilling", "reconciling", "review", "adopted", "rejected", "failed", "stopped")
 FILE_STATES = ("pending", "accepted", "rejected")
 CONFIG = "config"  # the version of the prompts of the config: none adopted, or none active
-SOURCES = ("specialists", "admin")  # a specialist of a specialists file, or a role an Admin made
+SOURCES = ("specialists", "admin", "user")  # of a specialists file, made by an Admin, or added by a user
+SKILL_SOURCES = ("skills", "admin", "user")  # of a skills file, made by an Admin, or added by a user
+NOTE_CHARS = 300  # of what a role or a skill a user adds is for
+TEXT_CHARS = 40_000  # of the prompt of a role, or the know-how of a skill, that a user adds
 # What a search asks the embedding model, Qwen3-Embedding, which embeds a question with an instruction of what to find.
 QUERY = "Instruct: Given the know-how a piece of work needs, find the roles of agents who have it\nQuery: "
-HITS = 50  # roles each way, by words and by meaning, before they are put together
+SKILL_QUERY = "Instruct: Given the work an agent must do, find the know-how that helps it do it\nQuery: "
+HITS = 50  # roles or skills each way, by words and by meaning, before they are put together
 FUSION = 60  # the constant of reciprocal rank fusion, as the knowledge base's
 DESCRIPTION_CHARS = 200  # of a description made from a prompt, at most
+
+
+@dataclass(frozen=True)
+class Kind:
+    """A kind of what the library keeps, roles or skills: its tables, the column that counts its uses, the meta keys
+    of its vectors, and what a search asks the embedding model.
+    """
+
+    table: str
+    fts: str
+    vectors: str
+    pending: str  # the table of those not embedded yet, by their `column`
+    column: str
+    count: str
+    model_key: str
+    dims_key: str
+
+
+KINDS = {
+    "role": Kind("roles", "roles_fts", "vec_roles", "pending", "role", "hires", "vector_model", "vector_dims"),
+    "skill": Kind("skills", "skills_fts", "vec_skills", "pending_skills", "skill", "uses", "skill_vector_model",
+                  "skill_vector_dims"),
+}  # fmt: skip
 
 
 def description_of(prompt: str, name: str, like: str) -> str:
@@ -69,8 +118,8 @@ def description_of(prompt: str, name: str, like: str) -> str:
     return first if len(first) <= DESCRIPTION_CHARS else f"{first[: DESCRIPTION_CHARS - 1].rstrip()}…"
 
 
-class RoleLibrary:
-    """The role library in the database at `path`, the daemon's alone: read and written under one lock."""
+class Library:
+    """The library in the database at `path`, the daemon's alone: read and written under one lock."""
 
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -147,41 +196,91 @@ class RoleLibrary:
         with self._lock:
             self._db.execute("UPDATE roles SET hires = hires + ? WHERE name = ?", (count, name))
 
+    # Keeping skills.
+
+    def add_skill(
+        self,
+        name: str,
+        description: str,
+        instructions: str,
+        agents: list[str] | None = None,
+        tools: list[str] | None = None,
+        source: str = "admin",
+        forum: str = "",
+        user: str = "",
+    ) -> bool:
+        """Keep skill `name`, what it is for and its know-how, for the agents of `agents` in its skills file, with
+        the board tools of `tools`, from `source` (one of SKILL_SOURCES) of subforum `forum` of `user`; and return
+        whether it is new. A skill of a name the library has stays as it is: a name is one skill, in every subforum.
+        """
+        if source not in SKILL_SOURCES:
+            raise ValueError(f"A skill comes from one of {', '.join(SKILL_SOURCES)}, not {source!r}.")
+        with self._lock:
+            cursor = self._db.execute(
+                "INSERT OR IGNORE INTO skills (name, description, instructions, agents, tools, source, forum, user,"
+                " created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (name, " ".join(description.split()), instructions.strip(), json.dumps(list(agents or [])),
+                 json.dumps(list(tools or [])), source, forum, user, time.time()),
+            )  # fmt: skip
+            if cursor.rowcount:
+                self._db.execute("INSERT OR IGNORE INTO pending_skills (skill) VALUES (?)", (cursor.lastrowid,))
+            return bool(cursor.rowcount)
+
+    def get_skill(self, name: str) -> dict[str, Any] | None:
+        """Return skill `name`, or None."""
+        with self._lock:
+            row = self._db.execute("SELECT * FROM skills WHERE name = ?", (name,)).fetchone()
+        return _skill(row) if row is not None else None
+
+    def skills(self) -> list[dict[str, Any]]:
+        """Return every skill, the most used first."""
+        with self._lock:
+            rows = self._db.execute("SELECT * FROM skills ORDER BY uses DESC, name").fetchall()
+        return [_skill(row) for row in rows]
+
+    def used(self, name: str, count: int = 1) -> None:
+        """Count `count` agents more given skill `name`."""
+        with self._lock:
+            self._db.execute("UPDATE skills SET uses = uses + ? WHERE name = ?", (count, name))
+
     # Finding.
 
-    def search(self, query: str, vector: bytes | None = None, k: int = 8) -> list[dict[str, Any]]:
-        """Return the `k` roles that best match `query`, by its words and, with `vector`, the vector of the query, by
-        meaning, the two ranks fused; the most hired when the query is empty.
+    def search(self, query: str, vector: bytes | None = None, k: int = 8, kind: str = "role") -> list[dict[str, Any]]:
+        """Return the `k` roles, or skills of `kind` skill, that best match `query`, by its words and, with
+        `vector`, the vector of the query, by meaning, the two ranks fused; the most used when the query is empty.
         """
         if not query.strip():
-            return self.roles()[: max(1, k)]
+            return (self.roles() if kind == "role" else self.skills())[: max(1, k)]
+        found = KINDS[kind]
         lists: list[list[int]] = []
         with self._lock:
             match = _match(query)
             if match:
                 rows = self._db.execute(
-                    "SELECT rowid FROM roles_fts WHERE roles_fts MATCH ? ORDER BY bm25(roles_fts) LIMIT ?",
+                    f"SELECT rowid FROM {found.fts} WHERE {found.fts} MATCH ? ORDER BY bm25({found.fts}) LIMIT ?",  # noqa: S608  our names
                     (match, HITS),
                 ).fetchall()
                 lists.append([int(row["rowid"]) for row in rows])
-            if vector is not None and self._has_vectors():
+            if vector is not None and self._has_vectors(kind):
                 rows = self._db.execute(
-                    "SELECT rowid FROM vec_roles WHERE embedding MATCH ? AND k = ?", (vector, HITS)
+                    f"SELECT rowid FROM {found.vectors} WHERE embedding MATCH ? AND k = ?",  # noqa: S608  our names
+                    (vector, HITS),
                 ).fetchall()
                 lists.append([int(row["rowid"]) for row in rows])
             scores: dict[int, float] = {}
-            for found in lists:
-                for rank, role in enumerate(found):
-                    scores[role] = scores.get(role, 0.0) + 1 / (FUSION + rank)
-            ranked = sorted(scores, key=lambda role: -scores[role])[: max(1, k)]
+            for ranks in lists:
+                for rank, item in enumerate(ranks):
+                    scores[item] = scores.get(item, 0.0) + 1 / (FUSION + rank)
+            ranked = sorted(scores, key=lambda item: -scores[item])[: max(1, k)]
             if not ranked:
                 return []
             rows = self._db.execute(
-                f"SELECT * FROM roles WHERE id IN ({','.join('?' * len(ranked))})",  # noqa: S608  marks only
+                f"SELECT * FROM {found.table} WHERE id IN ({','.join('?' * len(ranked))})",  # noqa: S608  marks only
                 ranked,
             ).fetchall()
-        by_id = {int(row["id"]): _role(row) for row in rows}
-        return [by_id[role] for role in ranked if role in by_id]
+        decode = _role if kind == "role" else _skill
+        by_id = {int(row["id"]): decode(row) for row in rows}
+        return [by_id[item] for item in ranked if item in by_id]
 
     # The distillations of the board, their candidate prompts, and the versions the masters adopted.
 
@@ -314,60 +413,71 @@ class RoleLibrary:
     # The vectors, which the daemon has the runners make.
 
     @staticmethod
-    def text_of(role: dict[str, Any]) -> str:
-        """Return what is embedded of `role`: its name, what it is and what it is for."""
-        return f"{role['name']}, like {role['like']}: {role['description']}\n\n{role['prompt']}"
+    def text_of(item: dict[str, Any], kind: str = "role") -> str:
+        """Return what is embedded of role or skill `item`: its name, what it is and what it is for."""
+        if kind == "skill":
+            return f"{item['name']}: {item['description']}\n\n{item['instructions']}"
+        return f"{item['name']}, like {item['like']}: {item['description']}\n\n{item['prompt']}"
 
-    def unembedded(self, limit: int) -> list[tuple[int, str]]:
-        """Return up to `limit` roles without a vector yet, as (id, text to embed)."""
+    def unembedded(self, limit: int, kind: str = "role") -> list[tuple[int, str]]:
+        """Return up to `limit` roles, or skills of `kind` skill, without a vector yet, as (id, text to embed)."""
         if not self.vectors:
             return []
+        found = KINDS[kind]
         with self._lock:
             rows = self._db.execute(
-                "SELECT r.* FROM pending p JOIN roles r ON r.id = p.role ORDER BY p.role LIMIT ?", (limit,)
+                f"SELECT r.* FROM {found.pending} p JOIN {found.table} r ON r.id = p.{found.column}"  # noqa: S608  our names
+                f" ORDER BY p.{found.column} LIMIT ?",
+                (limit,),
             ).fetchall()
-        return [(int(row["id"]), self.text_of(_role(row))) for row in rows]
+        decode = _role if kind == "role" else _skill
+        return [(int(row["id"]), self.text_of(decode(row), kind)) for row in rows]
 
-    def store_vectors(self, rows: list[tuple[int, bytes]], model: str) -> None:
-        """Keep the vectors of roles, given as (id, float32 bytes), that embedding model `model` made: those of another
-        model, or of another size, go first, and every role is embedded anew.
+    def store_vectors(self, rows: list[tuple[int, bytes]], model: str, kind: str = "role") -> None:
+        """Keep the vectors of roles, or skills of `kind` skill, given as (id, float32 bytes), that embedding model
+        `model` made: those of another model, or of another size, go first, and every one is embedded anew.
         """
         if not rows or not self.vectors:
             return
+        found = KINDS[kind]
         dims = len(rows[0][1]) // 4
         with self._lock:
-            found = dict(self._db.execute("SELECT key, value FROM meta").fetchall())
-            if found.get("vector_model") != model or found.get("vector_dims") != str(dims):
-                self._reset_vectors()
-                self._db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('vector_model', ?)", (model,))
-                self._db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('vector_dims', ?)", (str(dims),))
+            meta = dict(self._db.execute("SELECT key, value FROM meta").fetchall())
+            if meta.get(found.model_key) != model or meta.get(found.dims_key) != str(dims):
+                self._reset_vectors(kind)
+                self._db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (found.model_key, model))
+                self._db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (found.dims_key, str(dims)))
             self._db.execute(
-                f"CREATE VIRTUAL TABLE IF NOT EXISTS vec_roles USING vec0(embedding FLOAT[{dims}] distance_metric=cosine)"
+                f"CREATE VIRTUAL TABLE IF NOT EXISTS {found.vectors} USING vec0(embedding FLOAT[{dims}]"
+                " distance_metric=cosine)"
             )
-            for role, vector in rows:
-                self._db.execute("DELETE FROM vec_roles WHERE rowid = ?", (role,))
-                self._db.execute("INSERT INTO vec_roles (rowid, embedding) VALUES (?, ?)", (role, vector))
-                self._db.execute("DELETE FROM pending WHERE role = ?", (role,))
+            for item, vector in rows:
+                self._db.execute(f"DELETE FROM {found.vectors} WHERE rowid = ?", (item,))  # noqa: S608  our names
+                self._db.execute(f"INSERT INTO {found.vectors} (rowid, embedding) VALUES (?, ?)", (item, vector))  # noqa: S608
+                self._db.execute(f"DELETE FROM {found.pending} WHERE {found.column} = ?", (item,))  # noqa: S608
 
     def keep_vectors_of(self, model: str) -> None:
-        """Drop the vectors of another embedding model than `model`: every role is embedded anew with it."""
+        """Drop the vectors of another embedding model than `model`: every role and skill is embedded anew with it."""
         if not self.vectors:
             return
         with self._lock:
-            found = self._db.execute("SELECT value FROM meta WHERE key = 'vector_model'").fetchone()
-            if found is not None and found[0] != model:
-                self._reset_vectors()
+            for kind, found in KINDS.items():
+                row = self._db.execute("SELECT value FROM meta WHERE key = ?", (found.model_key,)).fetchone()
+                if row is not None and row[0] != model:
+                    self._reset_vectors(kind)
 
-    def _reset_vectors(self) -> None:
-        self._db.execute("DROP TABLE IF EXISTS vec_roles")
-        self._db.execute("DELETE FROM meta WHERE key IN ('vector_model', 'vector_dims')")
-        self._db.execute("INSERT OR IGNORE INTO pending (role) SELECT id FROM roles")
+    def _reset_vectors(self, kind: str) -> None:
+        found = KINDS[kind]
+        self._db.execute(f"DROP TABLE IF EXISTS {found.vectors}")
+        self._db.execute("DELETE FROM meta WHERE key IN (?, ?)", (found.model_key, found.dims_key))
+        self._db.execute(f"INSERT OR IGNORE INTO {found.pending} ({found.column}) SELECT id FROM {found.table}")  # noqa: S608
 
-    def _has_vectors(self) -> bool:
-        """Return whether the library has a table of vectors yet, under the lock."""
+    def _has_vectors(self, kind: str = "role") -> bool:
+        """Return whether the library has a table of vectors of `kind` yet, under the lock."""
         return bool(
             self.vectors
-            and self._db.execute("SELECT 1 FROM sqlite_master WHERE name = 'vec_roles'").fetchone() is not None
+            and self._db.execute("SELECT 1 FROM sqlite_master WHERE name = ?", (KINDS[kind].vectors,)).fetchone()
+            is not None
         )
 
 
@@ -384,4 +494,12 @@ def _role(row: sqlite3.Row) -> dict[str, Any]:
     """Return a role of the database as a dict, its models a list."""
     found = dict(row)
     found["models"] = json.loads(found["models"] or "[]")
+    return found
+
+
+def _skill(row: sqlite3.Row) -> dict[str, Any]:
+    """Return a skill of the database as a dict, its agents and tools lists."""
+    found = dict(row)
+    found["agents"] = json.loads(found["agents"] or "[]")
+    found["tools"] = json.loads(found["tools"] or "[]")
     return found
