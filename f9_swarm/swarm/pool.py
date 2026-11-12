@@ -461,7 +461,7 @@ class Pool:
         it reaches the GPU pcs, since their servers' slots limit it; else what is left of its pledge for the model,
         while the model is ready there and the day's dollars last.
         """
-        if runner.draining:
+        if runner.draining or model not in self.models:
             return 0
         if isinstance(self.models[model], LocalModel):
             return 0 if runner.ready.get(LOCAL) else UNLIMITED
@@ -814,7 +814,7 @@ class Pool:
         reaches the GPU pcs makes them, whoever's it is: the pcs are everyone's. None without one, or when it fails.
         """
         with self._lock:
-            runner = next((found for found in self.runners.values() if not found.ready.get(LOCAL)), None)
+            runner = self._newest([found for found in self.runners.values() if not found.ready.get(LOCAL)])
         if runner is None or not texts:
             return None
         job = {"kind": "embed", "texts": texts, "query": query}
@@ -832,13 +832,12 @@ class Pool:
         before, which would not answer, is not asked.
         """
         with self._lock:
-            runner = next(
-                (
+            runner = self._newest(
+                [
                     found
                     for found in self.runners.values()
                     if not found.ready.get(LOCAL) and DOCLING in found.ready and found.ready[DOCLING] is None
-                ),
-                None,
+                ]
             )
         if runner is None:
             return "wait", "No runner with Docling reaches the GPU pcs."
@@ -855,6 +854,13 @@ class Pool:
             del self.jobs[job_id]
             job.result = (str(result[0]), None if result[1] is None else int(result[1]), str(result[2]))
             job.done.set()
+
+    @staticmethod
+    def _newest(runners: list[Runner]) -> Runner | None:
+        """Return the runner of `runners` that signed in last, None without one: its code is the newest, and its
+        config knows the servers there are now.
+        """
+        return max(runners, key=lambda runner: runner.started, default=None)
 
     def ask(
         self, forum: str, owner: str, job: dict[str, Any], timeout: float, missing: str

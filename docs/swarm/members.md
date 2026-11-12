@@ -67,7 +67,9 @@ A task that waits `swarm.fallback_minutes` (10) with none of them free goes to a
 like, whose digest says what the task was meant for. It works the other way too: a task for a role of the config,
 such as a worker's, that waits as long goes to an idle specialist or made role like it, which knows as much and
 more, on a model that costs nothing; one on a Claude model takes no routine work. Agents that will take a waiting
-task so get no plan of their own, and the Admin no item to hire for it. `f9-swarm retire AGENT` lets an agent go: it stops its task and takes no more.
+task so get no plan of their own, and the Admin no item to hire for it. `f9-swarm retire AGENT` lets an agent go: it stops its task and takes no more. An agent on a model that left the
+swarm's config retires by itself once its task is over, since no pc serves the model any more, and the Admin
+hears of it.
 
 
 ## A task, step by step

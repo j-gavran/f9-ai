@@ -209,6 +209,24 @@ def crew_of(settings: dict[str, Any], models: dict[str, Any]) -> CrewFile:
     return parse_crew(data, models)
 
 
+def kept_crew(settings: dict[str, Any], models: dict[str, Any]) -> dict[str, Any]:
+    """Return a subforum's crew settings, as stored, without the models that left the config since: no pc serves
+    them any more. An Admin left with none has none.
+    """
+    admin = settings.get("admin") or None
+    if isinstance(admin, dict):
+        kept = [name for name in admin.get("models") or [] if name in models]
+        efforts = {name: effort for name, effort in (admin.get("efforts") or {}).items() if name in models}
+        admin = {**admin, "models": kept, **({"efforts": efforts} if "efforts" in admin else {})} if kept else None
+    offers = [
+        entry
+        for entry in settings.get("models") or []
+        if entry in ("local", "all") or (entry if isinstance(entry, str) else entry.get("model")) in models
+    ]
+    agents = [agent for agent in settings.get("agents") or [] if str(agent.get("model")) in models]
+    return {**settings, "admin": admin, "models": offers, "agents": agents}
+
+
 def _groups(agents: list[dict[str, Any]]) -> dict[tuple[str, str, str | None], list[dict[str, Any]]]:
     """Return `agents` by their role, model and effort."""
     found: dict[tuple[str, str, str | None], list[dict[str, Any]]] = {}
@@ -323,7 +341,7 @@ class Hub:
             # On the swarm, a subforum's crew is the one its owner picked on its website, and none until they do. A
             # swarm of your own starts with the crew file of its config, if it names one.
             try:
-                self.crew.set_crew(crew_of(json.loads(stored or "{}"), config.models))
+                self.crew.set_crew(crew_of(kept_crew(json.loads(stored or "{}"), config.models), config.models))
             except (ValueError, KeyError, TypeError) as e:
                 logger.warning(f"The crew of {self.swarm} does not load, it has none: {e}")
                 self.crew.set_crew(CrewFile(None, []))
@@ -563,6 +581,8 @@ class Hub:
             return
         wanted: dict[tuple[str, str, str | None], int] = {}
         for entry in settings.get("agents") or []:
+            if str(entry["model"]) not in self.config.models:
+                continue  # it left the config: its agents retire, see `retire_gone`
             key = (str(entry["role"]), str(entry["model"]), entry.get("effort") or None)
             wanted[key] = wanted.get(key, 0) + int(entry.get("count", 1))
         for key, group in _groups(self.crew.agents()).items():
@@ -1258,6 +1278,25 @@ class Hub:
         self.board.log("merge", actor.name, "swarm", f"What became of the accepted work: {', '.join(changed)}.")
         return self.merges(actor)
 
+    def retire_gone(self) -> None:
+        """Retire the agents on a model that left the config, each once its task is over: no pc serves the model any
+        more. The Admin hears of it, to hire on the models its briefing shows.
+        """
+        gone = [
+            actor
+            for actor in self.crew.agents()
+            if actor["model"] not in self.config.models and actor["task"] is None
+        ]  # fmt: skip
+        for actor in gone:
+            self._retire("hub", str(actor["name"]), f"Its model, {actor['model']}, left the swarm's config.")
+        if gone and self.board.get("status") in OPEN_STATUSES:
+            names = ", ".join(f"{actor['name']} on {actor['model']}" for actor in gone)
+            subject = (
+                f"Retired {names}: the model left the swarm's config, and no pc serves it any more. Hire on the "
+                "models your briefing shows, if the work needs more agents."
+            )
+            self.board.raise_item("admin", "crew", subject[: self.settings.title_chars * 3], stakes=2)
+
     def owner_retire(self, actor: Actor, name: str) -> dict[str, Any]:
         """Retire agent `name` for the owner of the subforum, from its website: with agents picked one by one, the
         crew has one fewer of its kind, or the hub would hire it again. Return the crew as `crew_settings` does.
@@ -1278,7 +1317,7 @@ class Hub:
                     break
             settings["agents"] = [entry for entry in settings.get("agents") or [] if entry["count"] > 0]
             self.board.set("crew", json.dumps(settings))
-            self.crew.set_crew(crew_of(settings, self.config.models))
+            self.crew.set_crew(crew_of(kept_crew(settings, self.config.models), self.config.models))
         self._retire(actor.name, name, f"Its owner, {actor.name}, retired it.")
         return self.crew_settings(actor)
 
@@ -1816,6 +1855,7 @@ class Hub:
         self.check_progress()
         self.check_done()
         self.check_checkpoint()
+        self.retire_gone()
         self.staff()
         self.crew.check_subforums()
         self.crew.check_questions()

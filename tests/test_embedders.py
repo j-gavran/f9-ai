@@ -3,6 +3,8 @@ busy, and one that fails gives its part to another; and the runners' probes put 
 older config, which knows fewer servers, hides none of them.
 """
 
+import base64
+import json
 import struct
 import time
 from pathlib import Path
@@ -15,7 +17,7 @@ from f9_swarm.compute import embed as embed_module
 from f9_swarm.compute.hosts import GpuInfo, HostState, HostUnavailable, ServerState
 from f9_swarm.config import load_config
 from f9_swarm.swarm.board import Board
-from f9_swarm.swarm.pool import PROBE_SECONDS, Pool, state_to_json
+from f9_swarm.swarm.pool import LOCAL, PROBE_SECONDS, Pool, state_to_json
 
 
 @pytest.fixture
@@ -143,6 +145,29 @@ def test_the_probes_of_every_runner_make_one_in_which_an_older_runner_hides_no_s
         pool.poll(runner.token, {"processes": [], "probe": [probe([model])], "hosts": ["pc12"]}, 0)
     [state] = pool.states([host])
     assert set(pool.probes) == {"jang", "kristofs"} and set(state.servers) == {"qwen3.8-27b-dynamic-v31", "qwen3.8-27b"}
+    board.close()
+
+
+def test_the_runner_that_signed_in_last_embeds_its_code_is_the_newest(tmp_path, monkeypatch):
+    board = Board(tmp_path / "board.db")
+    pool = Pool({}, board, 1)
+    asked = []
+
+    def ask(forum, owner, job, timeout, missing):
+        asked.append(owner)
+        return "done", 0, json.dumps([base64.b64encode(b"vect").decode() for _ in job["texts"]])
+
+    monkeypatch.setattr(pool, "ask", ask)
+    assert pool.embed(["text"]) is None  # no runner
+    newer = pool.hello("jang", "pc18", {}, None)
+    older = pool.hello("kristofs", "pc05", {}, None)
+    older.started, newer.started = 100.0, 200.0  # kristofs's runner signed in before the update
+    for runner in (newer, older):
+        runner.ready[LOCAL] = None
+    assert pool.embed(["text"]) == [b"vect"] and asked == ["jang"]
+    newer.ready[LOCAL] = "no way to the GPU pcs"
+    assert pool.embed(["text"]) == [b"vect"] and asked == ["jang", "kristofs"]  # one that reaches them
+    assert pool._takes(older, "qwen3.5-9b") == 0  # a model that left the config: no runner takes it
     board.close()
 
 
