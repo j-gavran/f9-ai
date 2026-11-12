@@ -1,0 +1,510 @@
+"""The distillation of the board into better prompts, which a master starts on the Prompt optimization page.
+
+The daemon exports the board as a corpus; then one pass, or three that do not see each other, each a subagent of the
+master on the model they picked, reads the corpus with code before single episodes and writes better prompts for the
+roles, the Admin and the specialists, with the evidence of every change; after three passes, a fourth keeps what at
+least two of them found. Each pass stops at the master's dollars. What comes out is a candidate: the master reviews
+each prompt against the current one, edits it, accepts or rejects it, and adopts the accepted ones as a new version
+of the prompts, which new subforums take when their owner asks. The prompts of the config stay where the
+optimization starts from, and any version, the config's too, can be made the active one again.
+"""
+
+import contextlib
+import json
+import re
+import secrets
+import shutil
+import subprocess
+import threading
+import time
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from f9_swarm.agents.claude import EFFORTS
+from f9_swarm.compute.hosts import LocalModel
+from f9_swarm.log import logger
+from f9_swarm.swarm import corpus
+from f9_swarm.swarm.admin import MANUAL
+from f9_swarm.swarm.board import BoardError
+from f9_swarm.swarm.copies import BASE, IDENTITY, REPO, copies_of, share_mine
+from f9_swarm.swarm.forums import SHARED_DIR
+from f9_swarm.swarm.library import CONFIG
+
+if TYPE_CHECKING:
+    from f9_swarm.config import Config
+    from f9_swarm.swarm.daemon import Swarm
+    from f9_swarm.swarm.library import RoleLibrary
+
+CLIENT = "distill"  # what starts the subagents of a distillation, as its books and the front page name it
+UNDER_WAY = ("exporting", "distilling", "reconciling")
+PASSES = (1, 3)
+KEEP_CORPORA = 2  # the corpora of the latest distillations kept on disk; older ones go
+FILE_CHARS = 200_000  # of a file a pass writes, at most
+SPECIALIST = re.compile(r"specialists/([A-Za-z][A-Za-z0-9_-]{0,63})\.md")
+LIKE = re.compile(r"\A\s*Like:\s*([A-Za-z][A-Za-z0-9_-]*)\s*\n")  # the first line of a new specialist's prompt
+
+DISTILL = """You are improving F9 Swarm, a multi-agent system of the F9 group at the Jožef Stefan Institute that works on
+research-code goals. You do not change models or code. You write the instructions the agents follow.
+
+HOW THE SWARM WORKS
+- A goal opens a subforum with an Admin (a fresh session at every wake), a crew, a budget and a check command such as
+  `pytest -q`.
+- Roles: Admin (hires the crew, accepts or rejects results, writes the final report); planner (cuts the goal into
+  small tasks, leads an area); worker (does one task on its own git worktree and branch); inspector (reviews a result
+  against the files, never its own, preferably on another model family); deputy (accepts routine results, passes the
+  rest to the Admin); scribe (summarises threads for the Admin). Specialists are workers with field or code-base
+  knowledge, e.g. athena-expert, trexfitter-expert; an Admin makes up others, which the role library keeps.
+- Life of a task: a planner writes it; a worker does it; the swarm merges it with the accepted work and runs the check
+  (fail: back to the worker); an inspector endorses or challenges it (challenge: fix or second opinion); the deputy or
+  the Admin accepts or rejects it; accepted work joins swarm/<name>/integration.
+- Agents run on local models, CERN models and Claude. Each task and post records the role and model of its agent.
+
+THE CORPUS
+corpus/ holds the exported board. Read corpus/README.md first: it defines every file and field. The prompts the agents
+run with now, version {version}, are in corpus/prompts/: admin.md, the Admin's manual; roles/<role>.md, the prompt of
+each role ({roles}); specialists/<name>.md, the prompt of each specialist and of each role an Admin made.
+
+Labels, strongest first:
+1. audit: an independent re-check of an accepted result.
+2. merge: whether the user merged the work.
+3. the check result, the inspector's verdict, the decision.
+Optimise for work that audits and users confirm, not for work that gets accepted. Where an audit and a decision
+disagree, the audit wins.
+
+HOW TO WORK
+1. Write and run analysis code over the whole corpus before reading single episodes. At least: outcomes by role,
+   model, specialist and task type; first-pass acceptance; challenge rates and how challenges ended; false accepts
+   (accepted, then audited wrong) by worker model, inspector model and decider; failures and cancellations and what
+   they cost; duplicate and near-duplicate tasks; tasks that were too big or too vague (many retries, cancelled,
+   split later); time from result to decision; what Admins did at wakes and what followed.
+2. Look for absences: things that should happen and never do, such as a role never hired, a kind of evidence missing
+   from accepted results, or a test never written.
+3. Read the episodes your statistics point to, failures and clean successes, until you understand the mechanism
+   behind each pattern. Check each pattern on episodes you have not read before you write a rule for it.
+4. Separate the model from the instructions. A failure that comes from one model in one role may be a routing
+   problem, not a prompt problem.
+
+WHAT TO WRITE, in out/, with the layout of corpus/prompts/
+- out/admin.md and out/roles/<role>.md: the whole new prompt of each role whose prompt the evidence says to change:
+  its current prompt, revised. Keep what works; change or drop what the evidence shows fails; add the rules the
+  evidence supports. Write only the files you change.
+- out/specialists/<name>.md: the whole new prompt of every specialist or code base with at least 20 tasks: what
+  workers there keep getting wrong, and the facts they keep needing (build and test commands, entry points,
+  conventions), only as they appear in the corpus. A new specialist's file starts with the line "Like: worker", or
+  the role it is like.
+- out/routing.md: which model should take which role, with the numbers.
+- out/report.md: every change you made to a prompt, each with its evidence: count/denominator and two episode ids,
+  e.g. [41/180 rejected results changed files outside the task; f/seesaw-bug-hunt t33, t41]; every pattern you found,
+  with counts and denominators; the episode ids you read; and changes outside the prompts (tools, check, scheduler,
+  thresholds), as proposals only.
+
+RULES FOR THE RULES
+- Each rule is one or two imperative sentences an agent can follow mid-task. Its evidence goes in report.md, not in
+  the prompt: every word of a prompt is paid on every turn.
+- Write a rule only with at least 10 supporting cases, or 3 when each was costly (a false accept, an hour lost); say
+  which in report.md.
+- No facts from a single goal (file names, bug details) outside the specialist files.
+- Mark rules for one model family, e.g. "(qwen only)".
+- Keep each role's or specialist's prompt under {role_words} words, and the Admin's manual under {admin_words}. The
+  smallest local model has 44k of context. Fewer, sharper rules win.
+- Rules about reporting must make reports more exact, never more confident.
+- Do not change the architecture, the tools or their names, the check or the reward; put such ideas in report.md.
+  Keep every tool name, and every instruction of a current prompt that the swarm's code relies on, as it is.
+
+When all files are written, reread each prompt as the agent that will receive it, and cut anything it could not act
+on. End with a short summary of what you changed."""
+
+RECONCILE = """Three independent passes over the same corpus wrote out-1/, out-2/ and out-3/, each with the layout of
+corpus/prompts/ (admin.md, roles/<role>.md, specialists/<name>.md), and routing.md and report.md. corpus/ is the
+corpus they read, and corpus/prompts/ holds the current prompts. Write out/ with the same layout.
+
+- For each prompt, start from the current one in corpus/prompts/, and make a change only if at least two passes made
+  it, even in other words. Merge their evidence in out/report.md; keep the larger count.
+- A change made by one pass only goes to out/report.md under "Single-pass rules", unless its evidence includes a
+  false accept or at least 30 cases; then keep it, and mark it "(one pass)" in out/report.md.
+- Where passes contradict each other, make neither change; list the conflict in out/report.md with both sides'
+  evidence.
+- Keep each role's or specialist's prompt under {role_words} words, and the Admin's manual under {admin_words}.
+- out/routing.md: what at least two passes agree on.
+- Do not add rules of your own. Write a prompt only when it changes.
+
+End with a short summary of what you kept."""
+
+
+def prompts_of(config: "Config", library: "RoleLibrary", files: dict[str, str]) -> dict[str, str]:
+    """Return the prompts the swarm runs with in a version of `files`, by the path of their file: the Admin's manual,
+    each role's prompt, and each specialist's and each role an Admin made; those of the config where the version
+    has none.
+    """
+    found = {"admin.md": files.get("admin.md") or MANUAL}
+    for name, role in config.roles.items():
+        found[f"roles/{name}.md"] = files.get(f"roles/{name}.md") or role.prompt
+    for kept in library.roles():
+        found[f"specialists/{kept['name']}.md"] = kept["prompt"]
+    for name, specialist in config.specialists.items():
+        found[f"specialists/{name}.md"] = specialist.prompt or specialist.description
+    for path, text in files.items():
+        if SPECIALIST.fullmatch(path):
+            found[path] = text
+    return found
+
+
+def words(text: str) -> int:
+    """Return how many words `text` has."""
+    return len(text.split())
+
+
+def cap_of(path: str, settings: dict[str, Any]) -> int:
+    """Return the words the prompt at `path` may have."""
+    return int(settings["admin_words"] if path == "admin.md" else settings["role_words"])
+
+
+def is_prompt(path: str, config: "Config") -> bool:
+    """Return whether `path` names a prompt of a version: the Admin's, a role's of `config`, or a specialist's."""
+    if path == "admin.md" or SPECIALIST.fullmatch(path):
+        return True
+    found = re.fullmatch(r"roles/([A-Za-z0-9_-]+)\.md", path)
+    return found is not None and found.group(1) in config.roles
+
+
+def make_work_copy(shared: Path, user: str, source: Path, folders: dict[str, Path]) -> Path:
+    """Make a copy for a pass of `user` in the shared folder of copies `shared`, as `make_copy` makes one for a
+    subagent: a repository with the corpus at `source` as corpus/, linked, not committed, and `folders` by name, and
+    an empty out/. Return it.
+    """
+    mine = copies_of(shared, user)
+    for folder in (shared, mine):
+        if not folder.is_dir():
+            folder.mkdir(mode=SHARED_DIR, exist_ok=True)
+            with contextlib.suppress(OSError):
+                folder.chmod(SHARED_DIR)
+    copy = mine / secrets.token_hex(6)
+    copy.mkdir(mode=SHARED_DIR)
+    copy.chmod(SHARED_DIR)
+    repo = copy / REPO
+    try:
+        repo.mkdir(mode=SHARED_DIR)
+        linked = subprocess.run(["cp", "-al", str(source), str(repo / "corpus")], capture_output=True, check=False)
+        if linked.returncode != 0:  # another file system: a link to it
+            (repo / "corpus").symlink_to(source)
+        for name, folder in folders.items():
+            shutil.copytree(folder, repo / name)
+        (repo / "out").mkdir()
+        (repo / "out" / ".keep").write_text("")
+        steps = (
+            ["init", "--quiet"],
+            ["config", "core.sharedRepository", "group"],
+            ["add", "-A", "--", ".", ":(exclude)corpus"],
+            [*IDENTITY, "commit", "--quiet", "--no-verify", "-m", "Start"],
+            ["update-ref", BASE, "HEAD"],
+        )
+        for step in steps:
+            done = subprocess.run(["git", "-C", str(repo), *step], capture_output=True, text=True, check=False)
+            if done.returncode != 0:
+                raise BoardError(f"The copy of a pass failed: {done.stderr.strip()[:300]}")
+        (repo / ".git" / "info" / "exclude").write_text("/corpus\n")  # read, never changed: no patch of it
+        share_mine(copy)
+    except (OSError, BoardError):
+        subprocess.run(["rm", "-rf", str(copy)], check=False)
+        raise
+    return copy
+
+
+def read_out(folder: Path, config: "Config") -> tuple[dict[str, str], str]:
+    """Return the prompts a pass wrote in `folder`, by path, and its report with its routing."""
+    found: dict[str, str] = {}
+    if folder.is_dir():
+        for path in sorted(folder.rglob("*.md")):
+            name = path.relative_to(folder).as_posix()
+            if is_prompt(name, config) and path.is_file() and not path.is_symlink():
+                found[name] = path.read_text(errors="replace")[:FILE_CHARS].strip() + "\n"
+    report = []
+    for name, title in (("report.md", "Report"), ("routing.md", "Routing")):
+        path = folder / name
+        if path.is_file() and not path.is_symlink():
+            report.append(f"# {title}\n\n{path.read_text(errors='replace')[:FILE_CHARS].strip()}")
+    return found, "\n\n".join(report)
+
+
+class Distillations:
+    """The distillations of the swarm of `swarm`, which its masters start, and their passes."""
+
+    def __init__(self, swarm: "Swarm") -> None:
+        self.swarm = swarm
+        self.library = swarm.library
+        self._lock = threading.Lock()
+        stopped = self.library.stop_unfinished()
+        if stopped:
+            logger.info(f"{stopped} distillations under way at the last stop failed with it.")
+
+    def defaults(self) -> dict[str, Any]:
+        """Return the settings a distillation starts with, from the config's `optimize` section."""
+        found = self.swarm.config.optimize
+        return {
+            "model": found.distill_model, "effort": found.distill_effort, "passes": 1, "pass_usd": found.pass_usd,
+            "role_words": found.role_words, "admin_words": found.admin_words, "since": 0.0, "leave_out": [],
+            "transcripts": True,
+        }  # fmt: skip
+
+    def checked(self, data: dict[str, Any], distills: bool = True) -> dict[str, Any]:
+        """Return the settings of a distillation, or of an export alone unless it `distills`: the defaults, changed
+        by `data`, checked.
+        """
+        found = self.defaults()
+        found["model"] = str(data.get("model") or found["model"])
+        model = self.swarm.config.models.get(found["model"])
+        if distills and (model is None or (isinstance(model, LocalModel) and model.kind != "chat")):
+            raise BoardError(f"{found['model'] or 'No model'} is not a chat model of the swarm.")
+        if data.get("effort"):
+            if data["effort"] not in EFFORTS:
+                raise BoardError(f"The effort is one of {', '.join(EFFORTS)}, not {data['effort']}.")
+            found["effort"] = data["effort"]
+        for key, kind, top in (("passes", int, 3), ("pass_usd", float, 1000.0), ("role_words", int, 20_000),
+                               ("admin_words", int, 50_000), ("since", float, time.time())):  # fmt: skip
+            if data.get(key) not in (None, ""):
+                try:
+                    value = kind(data[key])
+                except (TypeError, ValueError):
+                    raise BoardError(f"{key} must be a number, not {data[key]!r}.") from None
+                if not 0 <= value <= top or (key != "since" and value == 0):
+                    raise BoardError(f"{key} is from {0 if key == 'since' else 1} to {top:g}, not {value:g}.")
+                found[key] = value
+        if found["passes"] not in PASSES:
+            raise BoardError("A distillation makes one pass, or three and a fourth that keeps what two agree on.")
+        if data.get("leave_out"):
+            names = data["leave_out"]
+            found["leave_out"] = [str(name).strip() for name in (names.split(",") if isinstance(names, str) else names)
+                                  if str(name).strip()]  # fmt: skip
+        if "transcripts" in data:
+            found["transcripts"] = bool(data["transcripts"])
+        return found
+
+    def shared(self) -> Path:
+        """Return the shared folder of copies, where the corpus and the passes' copies go."""
+        if not self.swarm.config.daemon.subagents:
+            raise BoardError("The swarm has no shared folder of copies (daemon.subagents) for its distillations.")
+        return Path(self.swarm.config.daemon.subagents)
+
+    def master(self) -> str:
+        """Return the master whose subagents distill: the first of the config, else the user the daemon runs as."""
+        return self.swarm.optimizer.audits.master()
+
+    def export(self, folder: Path, settings: dict[str, Any]) -> dict[str, Any]:
+        """Export the corpus into `folder`, as `settings` say, with the prompts of the active version."""
+        version = self.library.active()
+        prompts = prompts_of(self.swarm.config, self.library, self.library.version_files(version))
+        found = corpus.export(
+            self.swarm.board, self.swarm.forums_of(), self.swarm.forums, folder, prompts, version,
+            since=float(settings["since"]), leave_out=settings["leave_out"], transcripts=bool(settings["transcripts"]),
+        )  # fmt: skip
+        for path in sorted(folder.rglob("*"), reverse=True):  # read, never written: the passes share it
+            with contextlib.suppress(OSError):
+                path.chmod(0o2750 if path.is_dir() else 0o440)
+        return found
+
+    def export_only(self, master: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Export the corpus for master `master`, without a distillation; return where, and what it holds."""
+        settings = self.checked(data, distills=False)
+        folder = (
+            copies_of(self.shared(), self.master()) / f"corpus-{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}"
+        )
+        found = self.export(folder, settings)
+        self.swarm.master.record(master, "exported the corpus of the board", f"to {folder}")
+        return found
+
+    def start(self, master: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Start a distillation for master `master` with the settings of `data`; return it."""
+        settings = self.checked(data)
+        self.shared()
+        if any(found["status"] in UNDER_WAY for found in self.library.distillations()):
+            raise BoardError("A distillation is under way: one at a time.")
+        number = self.library.add_distillation(master, settings)
+        self.swarm.master.record(master, f"started distillation {number}", json.dumps(settings))
+        threading.Thread(target=self.prepare, args=(number, settings), daemon=True, name=f"distill-{number}").start()
+        return dict(self.library.distillation(number) or {})
+
+    def prepare(self, number: int, settings: dict[str, Any]) -> None:
+        """Export the corpus of distillation `number`, and start its passes."""
+        try:
+            self.sweep(number)
+            folder = copies_of(self.shared(), self.master()) / f"corpus-{number}"
+            if folder.exists():
+                shutil.rmtree(folder, ignore_errors=True)
+            found = self.export(folder, settings)
+            self.library.update_distillation(number, corpus=str(folder), counts=found)
+            roles = ", ".join(self.swarm.config.roles)
+            task = DISTILL.format(version=self.library.active(), roles=roles, role_words=settings["role_words"],
+                                  admin_words=settings["admin_words"])  # fmt: skip
+            agents = []
+            for count in range(1, int(settings["passes"]) + 1):
+                agents.append(self.run_pass(folder, {}, task, settings, count))
+            self.library.update_distillation(number, status="distilling", agents=agents)
+        except Exception as e:  # noqa: BLE001  whatever failed, the distillation fails with it
+            logger.warning(f"Distillation {number} did not start: {e}")
+            self.library.update_distillation(number, status="failed", error=str(e)[:500], ended=time.time())
+
+    def run_pass(
+        self, folder: Path, folders: dict[str, Path], task: str, settings: dict[str, Any], count: int
+    ) -> dict[str, Any]:
+        """Start pass `count`, 0 for the one that reconciles, on a copy with the corpus at `folder` and `folders`;
+        return it.
+        """
+        copy = make_work_copy(self.shared(), self.master(), folder, folders)
+        started = self.swarm.subagents.start(self.master(), {
+            "task": task, "model": settings["model"], "mode": "full", "copy": str(copy), "effort": settings["effort"],
+            "client": CLIENT, "cap_usd": settings["pass_usd"],
+        })  # fmt: skip
+        return {"pass": count, "agent": started["id"], "copy": str(copy)}
+
+    def sweep(self, number: int) -> None:
+        """Remove the corpora of distillations before the latest KEEP_CORPORA, but that of `number`."""
+        kept = 0
+        for found in self.library.distillations(limit=200):
+            if found["id"] == number or not found["corpus"]:
+                continue
+            kept += 1
+            if kept >= KEEP_CORPORA:
+                shutil.rmtree(found["corpus"], ignore_errors=True)
+
+    def step(self) -> None:
+        """Go on with the distillations whose passes ended: reconcile three, or collect what they wrote."""
+        for found in self.library.distillations(limit=5):
+            if found["status"] not in ("distilling", "reconciling"):
+                continue
+            agents = [self.swarm.subagents.agents.get(entry["agent"]) for entry in found["agents"]]
+            usd = sum(agent.used[3] for agent in agents if agent is not None)
+            if usd != found["usd"]:
+                self.library.update_distillation(found["id"], usd=usd)
+            if any(agent is not None and agent.status in ("waiting", "running") for agent in agents):
+                continue
+            try:
+                self.passes_ended(found, agents)
+            except Exception as e:  # noqa: BLE001  whatever failed, the distillation fails with it
+                logger.warning(f"Distillation {found['id']} failed: {e}")
+                self.library.update_distillation(found["id"], status="failed", error=str(e)[:500], ended=time.time())
+
+    def passes_ended(self, found: dict[str, Any], agents: list[Any]) -> None:
+        """Go on with distillation `found`, whose passes, `agents`, ended."""
+        done = [entry for entry, agent in zip(found["agents"], agents, strict=True)
+                if agent is not None and agent.status == "done" and entry["pass"] > 0]  # fmt: skip
+        settings = found["settings"]
+        if found["status"] == "distilling" and settings["passes"] == 3 and len(done) >= 2:
+            folders = {f"out-{index}": Path(entry["copy"]) / REPO / "out" for index, entry in enumerate(done, 1)}
+            task = RECONCILE.format(role_words=settings["role_words"], admin_words=settings["admin_words"])
+            entry = self.run_pass(Path(found["corpus"]), folders, task, settings, 0)
+            self.library.update_distillation(found["id"], status="reconciling", agents=[*found["agents"], entry])
+            return
+        if found["status"] == "reconciling":
+            last = found["agents"][-1]
+            if agents[-1] is None or agents[-1].status != "done":
+                raise BoardError("The pass that reconciles the three ended without its prompts.")
+            out = Path(last["copy"]) / REPO / "out"
+        elif done:
+            out = Path(done[0]["copy"]) / REPO / "out"
+        else:
+            raise BoardError("Every pass ended without its prompts.")
+        files, report = read_out(out, self.swarm.config)
+        current = prompts_of(self.swarm.config, self.library, self.library.version_files(self.library.active()))
+        changed = {
+            path: (current.get(path, ""), text)
+            for path, text in files.items()
+            if text.strip() != current.get(path, "").strip()
+        }
+        self.library.add_candidates(found["id"], changed)
+        note = f"{len(done)} of {settings['passes']} passes gave prompts." if settings["passes"] == 3 else ""
+        self.library.update_distillation(
+            found["id"], status="review", report=f"{report}\n\n{note}".strip() or "(no report)", ended=time.time()
+        )
+        logger.info(f"Distillation {found['id']} proposes {len(changed)} prompts.")
+
+    def stop(self, master: str, number: int) -> dict[str, Any]:
+        """Stop distillation `number`: its passes end."""
+        found = self.library.distillation(number)
+        if found is None or found["status"] not in UNDER_WAY:
+            raise BoardError(f"Distillation {number} is not under way.")
+        for entry in found["agents"]:
+            with contextlib.suppress(Exception):
+                self.swarm.subagents.stop(self.master(), entry["agent"])
+        self.library.update_distillation(number, status="stopped", ended=time.time())
+        self.swarm.master.record(master, f"stopped distillation {number}", "from the page")
+        return dict(self.library.distillation(number) or {})
+
+    # The review of what a distillation proposes, and the versions.
+
+    def judge(self, master: str, number: int, path: str, status: str, text: str | None) -> dict[str, Any]:
+        """Accept or reject prompt `path` that distillation `number` proposes, with `text` as master `master` edited
+        it; a prompt over its words is not accepted.
+        """
+        found = self.library.distillation(number)
+        if found is None or found["status"] != "review":
+            raise BoardError(f"Distillation {number} has nothing to review.")
+        candidate = next((item for item in self.library.candidates(number) if item["path"] == path), None)
+        if candidate is None:
+            raise BoardError(f"Distillation {number} proposes no {path}.")
+        final = candidate["text"] if text is None else text.strip() + "\n"
+        cap = cap_of(path, found["settings"])
+        if status == "accepted" and words(final) > cap:
+            raise BoardError(f"{path} has {words(final)} words, over its {cap}: cut it before you accept it.")
+        self.library.judge_candidate(number, path, status, final)
+        return self.review(number)
+
+    def adopt(self, master: str, number: int, note: str = "") -> dict[str, Any]:
+        """Adopt the prompts of distillation `number` that master `master` accepted as a new version: the active
+        version's prompts, with those; the new specialists join the role library. Return the version.
+        """
+        found = self.library.distillation(number)
+        if found is None or found["status"] != "review":
+            raise BoardError(f"Distillation {number} has nothing to adopt.")
+        accepted = {
+            item["path"]: item["text"] for item in self.library.candidates(number) if item["status"] == "accepted"
+        }
+        if not accepted:
+            raise BoardError("Accept at least one prompt first, or reject the distillation.")
+        files = {**self.library.version_files(self.library.active()), **accepted}
+        name = self.library.add_version(files, master, number, note)
+        for path, text in accepted.items():
+            match = SPECIALIST.fullmatch(path)
+            role = match.group(1) if match else ""
+            if role and role not in self.swarm.config.specialists and self.library.get(role) is None:
+                like = LIKE.match(text)
+                spec = like.group(1) if like and like.group(1) in self.swarm.config.roles else "worker"
+                self.library.add(role, spec, "", LIKE.sub("", text, count=1), source="specialists")
+        self.library.update_distillation(number, status="adopted")
+        self.swarm.master.record(master, f"adopted the prompts of distillation {number} as {name}", note or "reviewed")
+        return {"version": name}
+
+    def reject(self, master: str, number: int) -> dict[str, Any]:
+        """Reject all that distillation `number` proposes."""
+        found = self.library.distillation(number)
+        if found is None or found["status"] != "review":
+            raise BoardError(f"Distillation {number} has nothing to reject.")
+        self.library.update_distillation(number, status="rejected")
+        self.swarm.master.record(master, f"rejected distillation {number}", "reviewed")
+        return dict(self.library.distillation(number) or {})
+
+    def activate(self, master: str, name: str) -> dict[str, Any]:
+        """Make version `name` the one new subforums take when their owner asks; config for the config's."""
+        try:
+            self.library.activate(name)
+        except ValueError as e:
+            raise BoardError(str(e)) from e
+        self.swarm.master.record(master, f"made {name} the active version of the prompts", "from the page")
+        return {"active": self.library.active()}
+
+    def review(self, number: int) -> dict[str, Any]:
+        """Return distillation `number` with what it proposes, as a master reviews it."""
+        found = self.library.distillation(number)
+        if found is None:
+            raise BoardError(f"There is no distillation {number}.")
+        candidates = [
+            {**item, "words": words(item["text"]), "cap": cap_of(item["path"], found["settings"])}
+            for item in self.library.candidates(number)
+        ]
+        return {**found, "candidates": candidates}
+
+    def overview(self) -> dict[str, Any]:
+        """Return the distillations and the versions, as the page shows them."""
+        return {
+            "defaults": self.defaults(), "distillations": self.library.distillations(limit=20),
+            "versions": self.library.versions(), "active": self.library.active(), "config": CONFIG,
+        }  # fmt: skip

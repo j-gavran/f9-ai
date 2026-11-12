@@ -39,22 +39,32 @@ Model = LocalModel | ClaudeModel | CernModel
 @dataclass
 class OptimizeConfig:
     """The defaults of the prompt optimization, which the swarm's masters change on its page: the models that audit
-    the results the swarm accepted, and their effort.
+    the results the swarm accepted, and their effort; the model that distills the board into prompts, its effort,
+    its dollars a pass, and the words a prompt may have.
     """
 
     audit_model: str = ""  # audits a result accepted as it came
     challenged_model: str = ""  # audits a result that was challenged on its way, the harder kind
     audit_effort: str = "high"
+    distill_model: str = ""  # reads the corpus of the board and writes better prompts
+    distill_effort: str = "high"
+    pass_usd: float = 20.0  # the dollars of one pass of the distillation, at most
+    role_words: int = 1500  # the words of a role's or a specialist's prompt, at most
+    admin_words: int = 3000  # the words of the Admin's manual, at most
 
     def check(self, models: dict[str, "Model"]) -> None:
-        """Check that the models named are chat models of `models`."""
-        for key in ("audit_model", "challenged_model"):
+        """Check that the models named are chat models of `models`, and the numbers."""
+        for key in ("audit_model", "challenged_model", "distill_model"):
             name = getattr(self, key)
             model = models.get(name)
             if name and (model is None or (isinstance(model, LocalModel) and model.kind != "chat")):
                 raise ValueError(f"optimize.{key} names {name}, which is not a chat model of models.")
-        if self.audit_effort not in EFFORTS:
-            raise ValueError(f"optimize.audit_effort is one of {', '.join(EFFORTS)}, not {self.audit_effort}.")
+        for key in ("audit_effort", "distill_effort"):
+            if getattr(self, key) not in EFFORTS:
+                raise ValueError(f"optimize.{key} is one of {', '.join(EFFORTS)}, not {getattr(self, key)}.")
+        for key in ("pass_usd", "role_words", "admin_words"):
+            if not isinstance(getattr(self, key), (int, float)) or getattr(self, key) <= 0:
+                raise ValueError(f"optimize.{key} must be a number above 0, not {getattr(self, key)!r}.")
 
 
 @dataclass
