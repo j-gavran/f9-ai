@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import os
 import time
@@ -184,7 +185,9 @@ def test_a_claude_session_may_spend_what_its_budget_needs(crew):
     model = crew.config.models["claude"]  # $1 in and $5 out per million tokens
     assert run_cap(crew.config, model, 600_000, left=50.0) == pytest.approx(600_000 * (1.25 + 5) / 1e6)
     assert run_cap(crew.config, model, 600_000, left=2.0) == 2.0  # never more than the swarm has left
-    assert run_cap(crew.config, model, 1_000, left=50.0) == crew.config.claude.run_usd  # at least claude.run_usd
+    assert run_cap(crew.config, model, 1_000, left=50.0) == 0.01  # what its tokens cost, a cent at least
+    capped = dataclasses.replace(crew.config, claude=dataclasses.replace(crew.config.claude, run_usd=0.5))
+    assert run_cap(capped, model, 1_000, left=50.0) == 0.5  # at least claude.run_usd, when that is set
 
 
 def test_a_claude_session_stopped_at_its_dollars_is_metered_and_goes_on(crew, monkeypatch):

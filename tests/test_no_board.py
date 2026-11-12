@@ -591,6 +591,10 @@ def test_the_daemon_places_your_subagents_on_the_whole_pledge(pool):
         "f9_swarm.swarm.subagent", f"~{ME}", ME, [research["id"], "claude", "none", "-", "-", "."]
     )  # fmt: skip
     assert job["env"]["F9_SWARM_SUBAGENT_TASK"] == "Read the charm papers."  # in its environment, not its args
+    assert "F9_SWARM_SUBAGENT_CAP" not in job["env"]  # no cap of dollars
+    capped = agents.start(ME, {"task": "Distil the board.", "model": "claude", "mode": "none", "cap_usd": 7.5})
+    assert pool.bobs.jobs[-1]["env"]["F9_SWARM_SUBAGENT_CAP"] == "7.5"  # its Claude session stops itself there
+    agents.stop(ME, capped["id"])  # it holds no slot of bob's pledge for the rest
     assert job["log"] == f"/tmp/f9-swarm-{{user}}/subagents/{research['id']}.log"  # on bob's machine, as bob
     coding = agents.start(ME, {**write, "copy": copy("0000000000cc")})
     assert coding["runner"] == ME and pool.mine.jobs[-1]["args"][3:] == [str(yours / "0000000000cc"), "-", "."]
@@ -649,7 +653,7 @@ def test_the_daemon_places_your_subagents_on_the_whole_pledge(pool):
         kept[research["id"]]["status"] == "done" and kept[research["id"]]["client"] == "VS Code"
     )  # for the front page
     assert kept[waiting["id"]]["status"] == "failed" and kept[coding["id"]]["status"] == "stopped"
-    assert kept[claude["id"]]["ended"] and len(kept) == 5  # every one it started
+    assert kept[claude["id"]]["ended"] and len(kept) == 6  # every one it started
     agents.agents[claude["id"]].ended = time.time() - KEEP_SECONDS - 1
     agents.step()
     assert claude["id"] not in agents.agents
@@ -1121,9 +1125,12 @@ def test_a_claude_subagent_on_another_users_runner_is_sandboxed(config_file, tmp
     path = config_file(cern={"private_dir": str(tmp_path / "private"), "proxy": ""})
     seen: list[Any] = []
 
+    caps: list[float] = []
+
     class Session:  # Claude Code, on the runner's Claude login
         def __init__(self, settings: Any, model: Any, effort: Any, options: Any, before_turn: Any = None) -> None:
             seen.append(options)
+            caps.append(settings.run_usd)
             assert before_turn is not None  # it tells the daemon what it used as it goes
 
         def execute(self, run: Any, store: Any) -> str:
@@ -1148,6 +1155,9 @@ def test_a_claude_subagent_on_another_users_runner_is_sandboxed(config_file, tmp
     sandbox = json.loads(Path(seen[-1].settings).read_text())["sandbox"]
     assert sandbox["enabled"] and not sandbox["allowUnsandboxedCommands"]
     assert str(copy) in sandbox["filesystem"]["allowWrite"]  # its copy, and no folder of that user's
+    monkeypatch.setenv("F9_SWARM_SUBAGENT_CAP", "12.5")  # a pass of a distillation, say: its own cap of dollars
+    assert subagent_module.main(["a3", "claude", "write", str(copy), "-", "."]) == 0
+    assert caps == [0.0, 0.0, 12.5]  # claude.run_usd, 0: no cap of its own; then its own cap
 
 
 def test_the_chat_says_the_window_it_gives_claude_code(config, tmp_path, monkeypatch, capsys):

@@ -71,7 +71,9 @@ class ClaudeConfig:
     """How Claude Code sessions run, from the `claude` section of the config."""
 
     command: str = "claude"
-    run_usd: float = 1.0  # the most one run of Claude Code may spend: a run, a task, a wake or a call; it stops there
+    # The most one run of Claude Code may spend, where it stops; 0 for no cap of its own: a task stops at its budget of
+    # tokens, a subagent at its cap of dollars, and an Admin's wake at what is left of its subforum's budget.
+    run_usd: float = 0.0
     # The sites WebFetch may read: ["*"] every one, without opening the sandbox's network to them; a list of domains,
     # such as arxiv.org or *.cern.ch, only those, which the sandbox then opens to Bash too; [] no WebFetch.
     web_domains: list[str] = field(default_factory=lambda: ["*"])
@@ -79,8 +81,8 @@ class ClaudeConfig:
     def __post_init__(self) -> None:
         self.command = str(self.command)
         self.run_usd = float(self.run_usd)
-        if self.run_usd <= 0:
-            raise ValueError(f"claude.run_usd must be positive, got {self.run_usd}.")
+        if self.run_usd < 0:
+            raise ValueError(f"claude.run_usd must be 0, for no cap, or more, got {self.run_usd}.")
         if not isinstance(self.web_domains, list):
             raise ValueError(f'claude.web_domains must be a list of domains, or ["*"], got {self.web_domains!r}.')
         self.web_domains = [str(domain).strip() for domain in self.web_domains if str(domain).strip()]
@@ -152,7 +154,7 @@ def session_command(
         *(["--add-dir", *dirs] if dirs else []),
         "--tools", tools,
         "--permission-prompts", "none",
-        "--max-budget-usd", f"{config.run_usd:g}",
+        *(["--max-budget-usd", f"{config.run_usd:g}"] if config.run_usd > 0 else []),
         "--append-system-prompt", options.instructions,
     ]  # fmt: skip
     if options.mcp_config is not None:

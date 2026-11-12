@@ -98,7 +98,7 @@ def test_defaults_and_host_overrides(config_file):
     assert (model.kind, model.vram_mib) == ("chat", 0)
     assert config.agent.mode == "read"
     assert config.tools.guard is True
-    assert config.claude.run_usd == 1.0
+    assert config.claude.run_usd == 0.0  # no cap of its own: tasks, subagents and wakes have theirs
 
 
 def test_relative_state_dir_is_next_to_the_config(config_file, tmp_path):
@@ -295,7 +295,7 @@ def test_other_swarm_files_replace_those_of_the_config_and_a_bad_one_names_itsel
         ({"models": models(claude={"effort": "huge"})}, "models.claude.effort 'huge' is not one of low, medium"),
         ({"models": models(m={"effort": "max"})}, "models.m.effort 'max' is not one of low, medium, high"),
         ({"agent": {"effort": "medium"}}, r"Unknown key\(s\) effort in agent"),
-        ({"claude": {"run_usd": 0}}, "claude.run_usd must be positive"),
+        ({"claude": {"run_usd": -1}}, "claude.run_usd must be 0, for no cap, or more"),
     ],
 )
 def test_invalid_configs_are_rejected(config_file, change, message):
