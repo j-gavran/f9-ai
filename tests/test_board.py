@@ -189,6 +189,21 @@ def test_a_board_made_before_a_column_gets_it_when_it_opens(tmp_path):
     board.close()
 
 
+def test_a_board_made_before_a_column_was_taken_out_goes_without_it_when_it_opens(tmp_path):
+    path = tmp_path / "swarm.db"
+    Board(path).close()
+    with sqlite3.connect(path) as db:
+        db.execute("ALTER TABLE tasks ADD COLUMN merge TEXT NOT NULL DEFAULT ''")  # what its owner said they merged
+        db.execute(
+            "INSERT INTO tasks (forum, id, title, created_by, created, updated) VALUES ('', 1, 'Fix it', 'admin', 0, 0)"
+        )
+    board = Board(path)
+    assert "merge" not in board.get_task(1)  # its tasks keep the rest
+    with pytest.raises(BoardError):
+        board.update_task(1, merge="merged")
+    board.close()
+
+
 def test_every_write_bumps_the_version(board):
     before = board.version
     board.post("a", "finding", "x")

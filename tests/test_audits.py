@@ -24,8 +24,6 @@ from f9_swarm.swarm.audits import (
     was_challenged,
 )
 from f9_swarm.swarm.board import Board, BoardError
-from f9_swarm.swarm.hub import route
-from f9_swarm.swarm.powers import Actor, Forbidden
 from f9_swarm.swarm.subagents import Subagent
 
 VERDICT = {"task": "1", "verdict": "wrong", "what_i_ran": ["pytest -q"], "evidence": "x is two, but y broke.",
@@ -92,32 +90,6 @@ def test_a_run_has_a_model_and_an_effort_for_each_kind_of_result_over_the_config
     with pytest.raises(ValueError, match=r"optimize\.audit_model"):
         load_config(config_file(optimize={"audit_model": "nope"}))
     board.close()
-
-
-def test_the_owner_says_what_became_of_the_accepted_work_in_their_own_branch(team, monkeypatch):  # noqa: F811
-    hub = team
-    first, post = change(hub, monkeypatch, "Make x two", "calc.py", "x = 2\ny = 1\n")
-    accept(hub, post)
-    second, other = change(hub, monkeypatch, "Add z", "z.py", "z = 1\n")
-    accept(hub, other)
-    change(hub, monkeypatch, "Add w", "w.py", "w = 1\n")  # not accepted: nothing to merge
-    owner = Actor("ann", "user")
-    seen = route(hub, owner, "GET", "/api/merges", {}, {})
-    assert [(task["id"], task["accepted_post"], task["merge"]) for task in seen["tasks"]] == [
-        (first, post, ""), (second, other, ""),
-    ]  # fmt: skip
-    assert seen["editable"] and not route(hub, Actor("viewer", "viewer"), "GET", "/api/merges", {}, {})["editable"]
-    said = route(hub, owner, "POST", "/api/merges", {}, {"outcomes": {str(first): "merged", f"t{second}": "partly"}})
-    assert [task["merge"] for task in said["tasks"]] == ["merged", "partly"]
-    assert hub.board.merge_counts() == {"merged": 1, "partly": 1}
-    with pytest.raises(Forbidden):  # the Admin, of all, does not label the work it accepted
-        route(hub, ADMIN, "POST", "/api/merges", {}, {"outcomes": {str(first): "not_merged"}})
-    for wrong in ({str(first): "kept"}, {"99": "merged"}, {"x": "merged"}):
-        with pytest.raises(BoardError):
-            route(hub, owner, "POST", "/api/merges", {}, {"outcomes": wrong})
-    assert hub.board.get_task(first)["merge"] == "merged"
-    with pytest.raises(BoardError):
-        hub.board.update_task(first, merge="kept")
 
 
 def accepted_result(daemon, forum, tmp_path, title="Make x two"):

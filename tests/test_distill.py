@@ -43,7 +43,7 @@ def test_the_corpus_takes_the_secrets_out_of_every_text():
 
 @pytest.fixture
 def board_with_work(swarm, runner, tmp_path, monkeypatch):  # noqa: F811
-    """Return the daemon, with a subforum whose result was accepted, audited and merged, with a wake and a task's run
+    """Return the daemon, with a subforum whose result was accepted and audited, with a wake and a task's run
     in its runs; and a benchmark's subforum.
     """
     daemon, config, _ = swarm
@@ -53,7 +53,7 @@ def board_with_work(swarm, runner, tmp_path, monkeypatch):  # noqa: F811
     board = daemon.board.scope(forum)
     task, post = accepted_result(daemon, forum, tmp_path)
     accepted_result(daemon, bench, tmp_path)
-    board.update_task(task, run="20261112-120000-task-t1-x-abc123", merge="merged")
+    board.update_task(task, run="20261112-120000-task-t1-x-abc123")
     audit = board.add_audit(post, task, "sampled")
     daemon.board.update_audit(audit, status="done", verdict="wrong", found={"defect": "a regression"})
     board.add_evidence(post, {"test": "pytest -q: failed before, passed after"})
@@ -87,7 +87,7 @@ def test_the_corpus_has_the_board_with_its_labels_the_runs_and_the_prompts(board
             for name in ("subforums", "tasks", "posts", "wakes", "events")}  # fmt: skip
     assert [row["forum"] for row in rows["subforums"]] == [forum] and rows["subforums"][0]["goal"]
     [work] = [row for row in rows["tasks"] if row["id"] == task]
-    assert (work["result"]["verdict"], work["merge"], work["model"]) == ("accepted", "merged", "claude")
+    assert (work["result"]["verdict"], work["model"]) == ("accepted", "claude") and "merge" not in work
     assert work["audit"]["verdict"] == "wrong" and work["audit"]["defect"] == "a regression"
     assert work["decision"]["author"] == "admin"
     [result] = [row for row in rows["posts"] if row["id"] == post]

@@ -37,7 +37,6 @@ from f9_swarm.swarm.admin import AdminDesk, briefing
 from f9_swarm.swarm.board import (
     ADMIN_TYPES,
     MEMBER_TYPES,
-    MERGE_OUTCOMES,
     STAFF_TYPES,
     VOTED_TYPES,
     Board,
@@ -1246,38 +1245,6 @@ class Hub:
         self.powers.check(actor, "retire")
         self._retire(actor.name, name, reason)
 
-    def merges(self, actor: Actor) -> dict[str, Any]:
-        """Return the tasks whose work was accepted, with what became of it in the owner's own branch as they said;
-        and whether `actor`, its owner, may say.
-        """
-        tasks = [
-            {
-                key: task[key]
-                for key in ("id", "title", "kind", "assignee", "model", "merge", "accepted_post", "post_title")
-            }
-            for task in self.board.accepted_work()
-        ]
-        return {"tasks": tasks, "outcomes": list(MERGE_OUTCOMES), "editable": actor.rank == "user"}
-
-    def set_merges(self, actor: Actor, outcomes: Any) -> dict[str, Any]:
-        """Keep what the owner of the subforum says became of the accepted work of tasks in their own branch,
-        `outcomes`: merged, merged in part, or not merged, by task; "" for not said. Return `merges`.
-        """
-        if actor.rank != "user":
-            raise Forbidden("Only the owner of the subforum says what became of its work in their own branch.")
-        if not isinstance(outcomes, dict) or not outcomes:
-            raise BoardError("Say for each task, by its number, what became of its work.")
-        accepted = {int(task["id"]) for task in self.board.accepted_work()}
-        changed = []
-        for key, outcome in outcomes.items():
-            task = task_number(key)
-            if task is None or task not in accepted:
-                raise BoardError(f"Task {key} has no accepted work.")
-            self.board.update_task(task, merge=outcome)  # one of MERGE_OUTCOMES, or ""
-            changed.append(f"{task_ref(task)} {outcome or 'not said'}")
-        self.board.log("merge", actor.name, "swarm", f"What became of the accepted work: {', '.join(changed)}.")
-        return self.merges(actor)
-
     def retire_gone(self) -> None:
         """Retire the agents on a model that left the config, each once its task is over: no pc serves the model any
         more. The Admin hears of it, to hire on the models its briefing shows.
@@ -2113,8 +2080,6 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
                 return {"closed": False, "summary": "", "posts": with_names(board, posts)}
             kept = [item for item in posts if item["id"] in (root, post["id"]) or item["type"] == "decision"]
             return {"closed": True, "summary": posts[0]["summary"] if posts else "", "posts": with_names(board, kept)}
-        if parts == ["merges"]:  # what became of the accepted work in its owner's own branch, as they say
-            return hub.merges(actor)
         if parts == ["report"]:  # the final report, and where its file is once signed off
             signed = bool(board.get("report_post"))
             return {"text": hub.report(), "signed": signed, "path": str(hub.report_file()) if signed else ""}
@@ -2243,8 +2208,6 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
             return {"task": task_id}
         if len(parts) == 3 and parts[0] == "subforums" and parts[2] == "close":
             return {"cancelled": hub.end_subforum(actor, parts[1], str(data.get("reason", "")))}
-        if parts == ["merges"]:
-            return hub.set_merges(actor, data.get("outcomes"))
         if parts == ["report", "draft"]:
             hub.powers.check(actor, "sign_off")
             drafted = hub.crew.draft("report", str(data.get("guidance", "")))

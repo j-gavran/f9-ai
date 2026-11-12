@@ -60,13 +60,11 @@ ADDED = (
     ("tasks", "version", "TEXT NOT NULL DEFAULT ''"),
     ("posts", "version", "TEXT NOT NULL DEFAULT ''"),
     ("posts", "evidence", "TEXT NOT NULL DEFAULT '{}'"),
-    ("tasks", "merge", "TEXT NOT NULL DEFAULT ''"),
     ("audits", "batch", "INTEGER"),
 )
+# The columns taken out since, which a board made before goes without when it opens: table, column.
+DROPPED = (("tasks", "merge"),)  # what its owner said became of a task's accepted work: the audits tell
 PROMPTS = "config"  # the version of the prompts a subforum runs with when none is chosen: those of the config
-# What the owner of a subforum says became of the work of an accepted task: merged into their own branch, in part,
-# or not; "" before they say.
-MERGE_OUTCOMES = ("merged", "partly", "not_merged")
 AUDIT_STATES = ("queued", "preparing", "running", "done", "failed", "cancelled")
 OPEN_AUDITS = ("queued", "preparing", "running")  # an audit of a run that has not ended
 TOOL_VIAS = (
@@ -420,6 +418,9 @@ class Board:
             for table, column, kind in ADDED:  # to a board made before them
                 if column not in {row[1] for row in self._db.execute(f"PRAGMA table_info({table})")}:
                     self._db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+            for table, column in DROPPED:  # from a board made before
+                if column in {row[1] for row in self._db.execute(f"PRAGMA table_info({table})")}:
+                    self._db.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
             self._move_in()
         self.vectors = self._load_vectors()  # whether it keeps vectors: sqlite-vec loads here
 
@@ -1473,7 +1474,7 @@ class Board:
         """Change fields of task `task_id`, such as its status, assignee or progress."""
         allowed = {
             "status", "assignee", "run", "result", "model", "started", "heartbeat", "turns", "tokens", "usd",
-            "attempts", "failures", "calls", "warned", "tools", "merge",
+            "attempts", "failures", "calls", "warned", "tools",
         }  # fmt: skip
         for name in ("calls", "tools"):
             if name in fields:
@@ -1482,10 +1483,6 @@ class Board:
             raise BoardError(f"Only {', '.join(sorted(allowed))} of a task can change.")
         if "status" in fields and fields["status"] not in TASK_STATES:
             raise BoardError(f"Task status {fields['status']} is not one of {', '.join(TASK_STATES)}.")
-        if "merge" in fields and fields["merge"] not in ("", *MERGE_OUTCOMES):
-            raise BoardError(
-                f"What became of a task's work is one of {', '.join(MERGE_OUTCOMES)}, not {fields['merge']}."
-            )
         assignments = ", ".join(f"{name} = ?" for name in fields)
         with self._write(progress=set(fields) <= PROGRESS_FIELDS) as db:
             db.execute(
@@ -2263,17 +2260,6 @@ class Board:
             )
         }
         return {"states": states, "verdicts": verdicts}
-
-    def merge_counts(self) -> dict[str, int]:
-        """Return how many tasks of every subforum whose work was accepted have each merge outcome, "" for those not
-        said yet.
-        """
-        rows = self._all(
-            "SELECT t.merge AS merge, COUNT(*) AS n FROM tasks t WHERE t.kind IN ('work', 'revise') AND EXISTS ("
-            "SELECT 1 FROM posts p WHERE p.forum = t.forum AND p.task = t.id AND p.type = 'conclusion'"
-            " AND p.verdict = 'accepted') GROUP BY t.merge"
-        )
-        return {str(row["merge"]): int(row["n"]) for row in rows}
 
     def accepted_work(self) -> list[dict[str, Any]]:
         """Return the tasks of this subforum whose work was accepted, each with its accepted conclusion,

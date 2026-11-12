@@ -1699,9 +1699,8 @@ document.addEventListener("submit", async (event) => {
 });
 
 // The Prompt optimization page, for the swarm's masters: the labels the swarm learns from, first of all the audits,
-// independent re-checks of results it accepted, and what became of the accepted work in its owners' own branches.
+// independent re-checks of results it accepted.
 const VERDICT_WORDS = {correct: "correct", wrong: "wrong", partly: "partly correct", cannot_tell: "cannot tell"};
-const MERGE_WORDS = {merged: "merged", partly: "merged in part", not_merged: "not merged", "": "not said yet"};
 const AUDIT_WHY = {challenged: "challenged on its way", picked: "picked by a run", sampled: "a sample", backfill: "a past result"};
 const AUDITS_SHOWN = 20;  // the latest audits listed: as many as the daemon gives
 
@@ -1764,17 +1763,15 @@ async function viewOptimize() {
       <td>${esc(audit.model)}</td><td>${esc(audit.status)}${error}</td><td>${word}</td><td data-sort="${audit.usd}">${usd(audit.usd)}</td>
       <td class="acts">${audit.status === "done" && !audit.person ? judge(audit) : ""}</td></tr>`;
   }).join("");
-  const merges = Object.entries(MERGE_WORDS).map(([outcome, word]) => `<li>${audits.merges[outcome] || 0} ${esc(word)}</li>`).join("");
   return `<div class="card goal"><div class="label">Prompt optimization</div><h2>How the swarm learns from its board</h2>
     <div class="meta">It learns from labels, strongest first: an audit, an independent re-check of a result the swarm accepted,
-    on a copy of its repository at the commit that took it; what became of the accepted work in its owner's own branch;
-    then the checks, the reviews and the decisions. Where an audit and a decision disagree, the audit wins.</div></div>
+    on a copy of its repository at the commit that took it; then the checks, the reviews and the decisions. Where an
+    audit and a decision disagree, the audit wins.</div></div>
     <div class="card"><h3>Audits</h3>${now}<div class="meta">${total} Each audit runs as a subagent of the first master on a copy of its
     repository at the commit that accepted it; a wrong or partly correct result goes to the inbox of its subforum's Admin.</div>${form}</div>
     <div class="card"><h3>Audits waiting for your word</h3><div class="meta">Of results whose worker ran on Claude, as the auditor does: a person checks them.</div>
     ${spot ? `<table class="sortable"><tr><th>Result</th><th>The audit says</th><th>Its evidence</th><th></th></tr>${spot}</table>` : '<div class="meta">None now.</div>'}</div>
     <div class="card"><h3>Latest audits</h3><div class="meta">The ${AUDITS_SHOWN} that started or ended last.</div>${latest ? `<table class="sortable"><tr><th>When</th><th>Result</th><th>Why</th><th>Model</th><th>State</th><th>Verdict</th><th>Spent</th><th></th></tr>${latest}</table>` : '<div class="meta">None yet.</div>'}</div>
-    <div class="card"><h3>What became of the accepted work</h3><div class="meta">As the owners say on each subforum's Final report tab.</div><ul>${merges}</ul></div>
     ${distillSection(data)}`;
 }
 
