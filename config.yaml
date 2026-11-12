@@ -444,6 +444,13 @@ daemon:
   endpoint_port: 8095        # your runner's endpoint of the swarm's models on 127.0.0.1, or the next free port; 0: none
   login_first: true          # every use of the swarm's models, f9-swarm run too, needs your login: shared by pledge
 
+# Prompt optimization, on its page for the swarm's masters: the defaults that the page changes. An audit re-checks a
+# result the swarm accepted, on a master's subagent, as the label that the optimization learns from.
+optimize:
+  audit_model: claude-opus-5.5        # audits a result accepted as it came
+  challenged_model: claude-fable-5.2  # audits a result challenged on its way, the harder kind
+  audit_effort: high
+
 # The swarm: its settings hold for every subforum. Without the daemon, a swarm of your own runs in a hub process on
 # your machine.
 swarm:

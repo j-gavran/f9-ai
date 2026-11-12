@@ -110,7 +110,7 @@ a.kb-button { display: inline-block; text-decoration: none; }
 <script>
 const REFRESH = {{refresh}} * 1000;
 const token = new URLSearchParams(location.search).get("token") || "";
-const FORMS = ["pledge", "new", "knowledge"];  // views with a form, which the page redraws only when asked
+const FORMS = ["pledge", "new", "knowledge", "optimize"];  // views with a form, which the page redraws only when asked
 const LIVE = ["", "compute", "costs", "master"];  // views of what changes without a post, such as Home, redrawn at each refresh
 let front = null;
 let shown = "";
@@ -1567,6 +1567,111 @@ function libraryRoles(roles) {
   return `<table><tr><th>Role</th><th>Like</th><th>From</th><th>Models</th><th>Hired</th><th>What it is for</th></tr>${rows}</table>`;
 }
 
+// The Prompt optimization page, for the swarm's masters: the labels the swarm learns from, first of all the audits,
+// independent re-checks of results it accepted, and what became of the accepted work in its owners' own branches.
+const VERDICT_WORDS = {correct: "correct", wrong: "wrong", partly: "partly correct", cannot_tell: "cannot tell"};
+const MERGE_WORDS = {merged: "merged", partly: "merged in part", not_merged: "not merged", "": "not said yet"};
+const AUDIT_WHY = {sampled: "a sample", challenged: "challenged on its way", backfill: "a past result"};
+
+async function viewOptimize() {
+  if (!front.master) return '<div class="card error">Prompt optimization is for the swarm\'s masters.</div>';
+  const data = await api("/api/optimize");
+  const audits = data.audits;
+  const settings = audits.settings;
+  const usd = (value) => `$${Number(value || 0).toFixed(2)}`;
+  const options = (pairs, picked) => pairs.map(([value, label]) => `<option value="${esc(value)}"${value === picked ? " selected" : ""}>${esc(label)}</option>`).join("");
+  const models = data.models.map((model) => [model.name, `${model.name} (${model.tier})`]);
+  const states = audits.counts.states;
+  const verdicts = Object.entries(audits.counts.verdicts).map(([verdict, count]) => `${count} ${VERDICT_WORDS[verdict] || verdict}`).join(", ");
+  const status = `${settings.on ? "On" : "Off"}: ${states.queued || 0} queued, ${(states.preparing || 0) + (states.running || 0)} under way,
+    ${states.done || 0} done${verdicts ? ` (${verdicts})` : ""}, ${states.failed || 0} failed. Spent ${usd(audits.spent)} of ${usd(settings.daily_usd)} in the last day.`;
+  const form = `<form class="form optimize-form" id="audit-form">
+      <label class="inline"><input type="checkbox" name="on"${settings.on ? " checked" : ""}> Audit accepted results</label>
+      <label>Share of results accepted as they came, audited at random <input name="rate" type="number" min="0" max="1" step="0.01" value="${settings.rate}"></label>
+      <label>Model <select name="model">${options(models, settings.model)}</select></label>
+      <label>Model for results challenged on their way <select name="challenged_model">${options(models, settings.challenged_model)}</select></label>
+      <label>Effort <select name="effort">${options(["low", "medium", "high", "xhigh", "max"].map((effort) => [effort, effort]), settings.effort)}</select></label>
+      <label>Dollars a day at most <input name="daily_usd" type="number" min="0" step="1" value="${settings.daily_usd}"></label>
+      <label>Audits at once <input name="at_once" type="number" min="0" max="10" step="1" value="${settings.at_once}"></label>
+      <button type="submit" class="primary">Save</button><span class="hint note" id="audit-note"></span>
+    </form>
+    <form class="form optimize-form" id="backfill-form">
+      <label>Audit past results, picked at random from those accepted and not audited yet <input name="count" type="number" min="1" max="1000" step="1" value="200"></label>
+      <button type="submit">Queue them</button><span class="hint note" id="backfill-note"></span>
+    </form>`;
+  const result = (audit) => `<a href="${forumLink(audit.forum, `#/p/${audit.post}`)}">${esc(audit.forum)} #${audit.post}</a>`;
+  const said = (audit) => audit.audit_post ? `<a href="${forumLink(audit.forum, `#/p/${audit.audit_post}`)}">${esc(VERDICT_WORDS[audit.verdict] || audit.verdict)}</a>` : esc(VERDICT_WORDS[audit.verdict] || "");
+  const judge = (audit) => `<span class="acts"><a href="#" data-judge="${audit.id}" data-verdict="${esc(audit.verdict)}">Agree</a>
+    <select data-overrule="${audit.id}"><option value="">Overrule as...</option>${options(Object.entries(VERDICT_WORDS).filter(([verdict]) => verdict !== audit.verdict), "")}</select></span>`;
+  const spot = audits.spot.map((audit) => `<tr><td>${result(audit)}</td><td>${said(audit)}</td>
+      <td>${esc((audit.found || {}).evidence || "")}</td><td>${judge(audit)}</td></tr>`).join("");
+  const latest = audits.latest.map((audit) => {
+    const word = audit.person ? `${esc(VERDICT_WORDS[audit.person])} <span class="meta">by ${esc(audit.person_by)}, the audit said ${esc(VERDICT_WORDS[audit.verdict] || "")}</span>` : said(audit);
+    const error = audit.status === "failed" ? `<div class="meta">${esc((audit.found || {}).error || "")}</div>` : "";
+    return `<tr><td data-sort="${audit.created}">${ago(audit.created)}</td><td>${result(audit)}</td><td>${esc(AUDIT_WHY[audit.why] || audit.why)}</td>
+      <td>${esc(audit.model)}</td><td>${esc(audit.status)}${error}</td><td>${word}</td><td data-sort="${audit.usd}">${usd(audit.usd)}</td>
+      <td class="acts">${audit.status === "failed" ? `<a href="#" data-retry="${audit.id}">Retry</a>` : ""}${audit.status === "done" && !audit.person ? judge(audit) : ""}</td></tr>`;
+  }).join("");
+  const merges = Object.entries(MERGE_WORDS).map(([outcome, word]) => `<li>${audits.merges[outcome] || 0} ${esc(word)}</li>`).join("");
+  return `<div class="card goal"><div class="label">Prompt optimization</div><h2>How the swarm learns from its board</h2>
+    <div class="meta">It learns from labels, strongest first: an audit, an independent re-check of a result the swarm accepted,
+    on a copy of its repository at the commit that took it; what became of the accepted work in its owner's own branch;
+    then the checks, the reviews and the decisions. Where an audit and a decision disagree, the audit wins.</div></div>
+    <div class="card"><h3>Audits</h3><div class="meta">${status} Each audit runs as a subagent of the first master, every
+    challenged result and a share of the others; a wrong or partly correct one goes to the inbox of its subforum's Admin.</div>${form}</div>
+    <div class="card"><h3>Audits waiting for your word</h3><div class="meta">Of results whose worker ran on Claude, as the auditor does: a person checks them.</div>
+    ${spot ? `<table class="sortable"><tr><th>Result</th><th>The audit says</th><th>Its evidence</th><th></th></tr>${spot}</table>` : '<div class="meta">None now.</div>'}</div>
+    <div class="card"><h3>Latest audits</h3>${latest ? `<table class="sortable"><tr><th>Queued</th><th>Result</th><th>Why</th><th>Model</th><th>State</th><th>Verdict</th><th>Spent</th><th></th></tr>${latest}</table>` : '<div class="meta">None yet.</div>'}</div>
+    <div class="card"><h3>What became of the accepted work</h3><div class="meta">As the owners say on each subforum's Final report tab.</div><ul>${merges}</ul></div>`;
+}
+
+// The forms and buttons of the Prompt optimization page.
+document.addEventListener("submit", async (event) => {
+  const form = event.target.closest("#audit-form, #backfill-form");
+  if (!form) return;
+  event.preventDefault();
+  const note = form.querySelector(".note");
+  const fields = new FormData(form);
+  try {
+    if (form.id === "audit-form") {
+      await api("/api/optimize/audits/settings", {
+        on: form.elements.on.checked, rate: Number(fields.get("rate")), model: fields.get("model"),
+        challenged_model: fields.get("challenged_model"), effort: fields.get("effort"),
+        daily_usd: Number(fields.get("daily_usd")), at_once: Number(fields.get("at_once")),
+      });
+      note.textContent = "Saved.";
+    } else {
+      const answer = await api("/api/optimize/audits/backfill", {count: Number(fields.get("count"))});
+      note.textContent = `${answer.queued} queued.`;
+    }
+    refresh(true);
+  } catch (error) {
+    note.textContent = error.message;
+  }
+});
+document.addEventListener("click", async (event) => {
+  const link = event.target.closest("[data-judge], [data-retry]");
+  if (!link) return;
+  event.preventDefault();
+  try {
+    if (link.dataset.judge) await api(`/api/optimize/audits/${link.dataset.judge}/judge`, {verdict: link.dataset.verdict});
+    else await api(`/api/optimize/audits/${link.dataset.retry}/retry`, {});
+  } catch (error) {
+    alert(error.message);
+  }
+  refresh(true);
+});
+document.addEventListener("change", async (event) => {
+  const select = event.target.closest("[data-overrule]");
+  if (!select || !select.value) return;
+  try {
+    await api(`/api/optimize/audits/${select.dataset.overrule}/judge`, {verdict: select.value});
+  } catch (error) {
+    alert(error.message);
+  }
+  refresh(true);
+});
+
 async function viewMasterCrew(forum) {
   if (!front.master) return '<div class="card error">The Master page is for the swarm\'s masters.</div>';
   const crew = await api(`/f/${encodeURIComponent(forum)}/api/crew/settings`);
@@ -2906,6 +3011,7 @@ async function route() {
   if (parts[0] === "pledge") return viewPledge();
   if (parts[0] === "new") return viewNew();
   if (parts[0] === "master") return parts[1] === "crew" ? viewMasterCrew(decodeURIComponent(parts[2] || "")) : viewMaster();
+  if (parts[0] === "optimize") return viewOptimize();
   if (parts[0] === "topic") return viewTopic(sortOf(parts[2]), decodeURIComponent(parts[1] || ""), decodeURIComponent(parts[3] || ""));
   return viewHome();
 }
@@ -2917,6 +3023,7 @@ async function refresh(force) {
     front = answer;
     document.getElementById("who").textContent = front.user;
     document.getElementById("master-link").hidden = !front.master;
+    document.getElementById("optimize-link").hidden = !front.master;
     const view = location.hash.slice(2).split("/")[0];
     const live = LIVE.includes(view) && shown === location.hash;
     const form = FORMS.includes(view) || location.hash.startsWith("#/master/crew/");  // redrawn only when asked

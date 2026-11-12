@@ -428,14 +428,54 @@ async function viewBoard(sort, forum, topic, tag) {
 }
 
 // The subforum's final report, which its Admin wrote and signed off, in Markdown, and where its file is; before
-// it, what the report would hold: the conclusions accepted so far.
+// it, what the report would hold: the conclusions accepted so far. Then what became of the accepted work in its
+// owner's own branch, which they say here, task by task or all at once.
+const MERGE_WORDS = {merged: "merged", partly: "merged in part", not_merged: "not merged"};
+
 async function viewReport() {
-  const found = await api("/api/report");
+  const [found, merges] = await Promise.all([api("/api/report"), api("/api/merges")]);
   const where = found.signed ? `Signed off by the Admin. Its file: <span class="mono">${esc(found.path)}</span>`
     : "Not written yet: the Admin writes it with write_report when the subforum's goal is met, or its time is up.";
   return `<div class="card goal"><div class="label">Final report</div><h2>${found.signed ? "The final report" : "No final report yet"}</h2>
-    <div class="meta">${where}</div></div><div class="card"><div class="body md">${markdown(found.text)}</div></div>`;
+    <div class="meta">${where}</div></div>${mergeCard(merges)}<div class="card"><div class="body md">${markdown(found.text)}</div></div>`;
 }
+
+function mergeCard(merges) {
+  if (!merges.tasks.length) return "";
+  const rows = merges.tasks.map((task) => {
+    const choice = merges.editable
+      ? `<select data-merge="${task.id}"><option value="">not said</option>${Object.entries(MERGE_WORDS).map(([value, word]) =>
+        `<option value="${value}"${task.merge === value ? " selected" : ""}>${word}</option>`).join("")}</select>`
+      : esc(MERGE_WORDS[task.merge] || "not said yet");
+    return `<tr><td>t${task.id} ${esc(task.title)}</td><td><a href="#/p/${task.accepted_post}">#${task.accepted_post}</a> ${esc(task.post_title)}</td>
+      <td>${who(task.assignee || "")}<div class="meta">${esc(task.model || "")}</div></td><td>${choice}</td></tr>`;
+  }).join("");
+  const buttons = merges.editable ? `<div class="merge-acts"><button type="button" class="primary" id="merges-save">Save</button>
+    <button type="button" id="merges-all">All merged</button><span class="hint note" id="merges-note"></span></div>` : "";
+  const meta = merges.editable ? "Say for each task whether you merged its work into your own branch: what you keep tells the swarm which work holds."
+    : "As the owner of the subforum says.";
+  return `<div class="card"><h3>What became of the accepted work</h3><div class="meta">${meta}</div>
+    <table class="sortable"><tr><th>Task</th><th>Its accepted result</th><th>By</th><th>In your branch</th></tr>${rows}</table>${buttons}</div>`;
+}
+
+// The owner says what became of the accepted work: each choice holds the page until saved.
+document.addEventListener("change", (event) => {
+  if (event.target.closest("[data-merge]")) composing = true;
+});
+document.addEventListener("click", async (event) => {
+  const button = event.target.closest("#merges-save, #merges-all");
+  if (!button) return;
+  const selects = [...document.querySelectorAll("[data-merge]")];
+  if (button.id === "merges-all") for (const select of selects) select.value = "merged";
+  const outcomes = Object.fromEntries(selects.map((select) => [select.dataset.merge, select.value]));
+  try {
+    await send("/api/merges", {outcomes});
+    composing = false;
+    await refresh(true);
+  } catch (error) {
+    document.getElementById("merges-note").textContent = error.message;
+  }
+});
 
 // The crew: its owner picks it here, agent by agent or as a quota the Admin hires within; the others read it.
 async function viewCrew() {
@@ -943,6 +983,7 @@ if (BASE) {
   fetch(`/api/user?${new URLSearchParams({token})}`).then((response) => response.json()).then((answer) => {
     if (answer.user) document.getElementById("who").textContent = answer.user;
     document.getElementById("master-link").hidden = !answer.master;  // for the swarm's masters alone
+    document.getElementById("optimize-link").hidden = !answer.master;
   }).catch(() => {});
 } else {
   for (const id of ["nav", "user", "new"]) document.getElementById(id).remove();

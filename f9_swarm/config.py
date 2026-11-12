@@ -24,7 +24,7 @@ from f9_swarm.swarm.roles import CrewFile, CrewModel, DeskModels, Role, Skill, S
 DEFAULT_PATH = Path(__file__).resolve().parents[1] / "config.yaml"
 TOP_LEVEL_KEYS = {
     "server", "ssh", "models", "hosts", "agent", "tools", "claude", "cern", "swarm", "powers", "reputation",
-    "roles", "crew", "specialists", "skills", "state_dir", "daemon", "atlas", "docling",
+    "roles", "crew", "specialists", "skills", "state_dir", "daemon", "atlas", "docling", "optimize",
 }  # fmt: skip
 CREW_KEYS = {"admin", "models"}
 DEFAULT_STATE_DIR = "~/.local/state/f9-swarm"  # per user, the config may be shared
@@ -34,6 +34,27 @@ BACKENDS: dict[str, type[LocalModel] | type[ClaudeModel] | type[CernModel]] = {
 }  # fmt: skip
 
 Model = LocalModel | ClaudeModel | CernModel
+
+
+@dataclass
+class OptimizeConfig:
+    """The defaults of the prompt optimization, which the swarm's masters change on its page: the models that audit
+    the results the swarm accepted, and their effort.
+    """
+
+    audit_model: str = ""  # audits a result accepted as it came
+    challenged_model: str = ""  # audits a result that was challenged on its way, the harder kind
+    audit_effort: str = "high"
+
+    def check(self, models: dict[str, "Model"]) -> None:
+        """Check that the models named are chat models of `models`."""
+        for key in ("audit_model", "challenged_model"):
+            name = getattr(self, key)
+            model = models.get(name)
+            if name and (model is None or (isinstance(model, LocalModel) and model.kind != "chat")):
+                raise ValueError(f"optimize.{key} names {name}, which is not a chat model of models.")
+        if self.audit_effort not in EFFORTS:
+            raise ValueError(f"optimize.audit_effort is one of {', '.join(EFFORTS)}, not {self.audit_effort}.")
 
 
 @dataclass
@@ -59,6 +80,7 @@ class Config:
     daemon: DaemonConfig = dataclasses.field(default_factory=DaemonConfig)  # the swarm's daemon, if any
     atlas: AtlasConfig = dataclasses.field(default_factory=AtlasConfig)  # ATLAS Search, for its users' agents
     docling: DoclingConfig = dataclasses.field(default_factory=DoclingConfig)  # PDFs read by a model, for the base
+    optimize: OptimizeConfig = dataclasses.field(default_factory=OptimizeConfig)  # the prompt optimization's defaults
 
     def model(self, name: str) -> Model:
         """Return the model called `name`."""
@@ -385,6 +407,8 @@ def load_config(path: Path, files: dict[str, Path] | None = None) -> Config:
         raise ValueError(f"docling.model names {docling.model}, which is not a local model of kind document.")
     if docling.enabled and not docling.preset:
         raise ValueError("docling.preset names none of Docling's presets, which says how docling.model is asked.")
+    optimize = _build(OptimizeConfig, _mapping(data.get("optimize"), "optimize"), "optimize")
+    optimize.check(models)
     return Config(
         hosts=hosts,
         models=models,
@@ -405,4 +429,5 @@ def load_config(path: Path, files: dict[str, Path] | None = None) -> Config:
         daemon=_build(DaemonConfig, _mapping(data.get("daemon"), "daemon"), "daemon"),
         atlas=_build(AtlasConfig, _mapping(data.get("atlas"), "atlas"), "atlas"),
         docling=docling,
+        optimize=optimize,
     )
