@@ -41,8 +41,13 @@ pass, the words a prompt may have, the subforums made since a day, and those to 
    from what its instructions do, and writes the whole new prompt of each role it changes: `admin.md`, the Admin's
    manual; `roles/<role>.md`; `specialists/<name>.md`, for every specialist or code base with at least 20 tasks;
    and `routing.md`, which model suits which role, and `report.md`, every change with its evidence, count over
-   denominator and two episodes. A rule needs at least 10 cases, or 3 costly ones; its evidence stays in the
-   report, out of the prompt, where every word is paid on every turn.
+   denominator and two episodes. It judges every prompt by its own evidence: a role by its agents' tasks, reviews
+   and decisions, the Admin's manual by the Admins' wakes and what followed them, each skill by the work of the
+   agents who had it, and swarm-architect by the crews it designed; `report.md` starts with a verdict for every
+   prompt, changed or kept, and why. A rule needs at least 10 cases, or 3 costly ones, and for the Admin's manual
+   and the skills, which have fewer, 3 wakes or 2 subforums; its evidence stays in the report, out of the prompt,
+   where every word is paid on every turn. The pass is told its dollars, and to keep its context small: its code
+   prints short results, and longer ones go to files it reads in parts.
 3. With three passes, which do not see each other, a fourth keeps a change only when at least two of them made it,
    or when one did with a false accept or 30 cases behind it, marked so in the report; it lists the conflicts.
 4. A pass stops at its dollars: at its next turn once it spent them, it writes what it has.

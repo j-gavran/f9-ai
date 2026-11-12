@@ -162,6 +162,11 @@ def test_three_passes_and_a_fourth_propose_prompts_that_a_master_reviews_and_ado
     with pytest.raises(BoardError, match="under way"):
         distillations.start(ME, {"model": "claude"})
     assert len(started) == 3 and {data["client"] for data in started} == {"distill"}
+    for part in (  # every prompt judged by its own evidence, the Admin's by its wakes, each with a verdict
+        "2. Judge every prompt by its own evidence:", "the Admin's manual, by the Admins' wakes (wakes.jsonl)",
+        "up to $5 for this pass", "1. A verdict for every prompt of corpus/prompts/", "3 wakes or 2 subforums",
+    ):  # fmt: skip
+        assert part in started[0]["task"]
     assert {(data["mode"], data["cap_usd"], data["model"]) for data in started} == {("full", 5.0, "claude")}
     assert "Keep each role's or specialist's prompt under 60 words" in started[0]["task"]
     repo = Path(started[0]["copy"]) / "repo"
@@ -177,6 +182,7 @@ def test_three_passes_and_a_fourth_propose_prompts_that_a_master_reviews_and_ado
     fourth = Path(started[3]["copy"]) / "repo"
     assert (fourth / "out-1" / "roles" / "worker.md").read_text() == worker and (fourth / "out-3").is_dir()
     assert "Three independent passes" in started[3]["task"]
+    assert "out/report.md starts with a verdict for every prompt of corpus/prompts/" in started[3]["task"]
     write_out(started[3]["copy"], {
         "roles/worker.md": worker, "specialists/root-expert.md": "Like: worker\nKnows ROOT.\n", "roles/nobody.md": "x",
         "admin.md": MANUAL, "report.md": "Kept: run the test [30/90].", "routing.md": "Inspector on another family.",
