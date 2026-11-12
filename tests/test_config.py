@@ -20,6 +20,7 @@ def test_repo_config_loads():
         served[host.name] = list(host.servers)
     big = [
         "qwen3.8-27b",
+        "qwen3.8-27b-dynamic-v31",
         "gemma-4-31b",
         "gemma-4-26b-a4b",
         "nanbeige4.3-33b",
@@ -44,7 +45,8 @@ def test_repo_config_loads():
         assert len(ports) == len(set(ports)), host.name
     firsts = [config.models[name].hosts[0] for name in big]
     pcs = {host for name in big for host in config.models[name].hosts}
-    assert len(set(firsts)) == min(len(big), len(pcs))  # runs of models starting together load on different pcs
+    assert len(set(firsts)) == min(len(big), len(pcs) - 1)  # models starting together load on different pcs: but pc17
+    assert "pc17" not in firsts  # whose owner uses it, and of seven models on six other pcs, two start on one
     assert all(config.models[name].hosts[-2:] == ["pc17", "pc12"] for name in big[1:])  # pc17 late, its owner's too
     launcher = Path(__file__).resolve().parents[1] / "f9_swarm/compute/maya-serve.sh"
     assert os.access(launcher, os.X_OK)
