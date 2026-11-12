@@ -1631,7 +1631,7 @@ document.addEventListener("submit", async (event) => {
 // independent re-checks of results it accepted, and what became of the accepted work in its owners' own branches.
 const VERDICT_WORDS = {correct: "correct", wrong: "wrong", partly: "partly correct", cannot_tell: "cannot tell"};
 const MERGE_WORDS = {merged: "merged", partly: "merged in part", not_merged: "not merged", "": "not said yet"};
-const AUDIT_WHY = {sampled: "a sample", challenged: "challenged on its way", backfill: "a past result"};
+const AUDIT_WHY = {challenged: "challenged on its way", picked: "picked by a run", sampled: "a sample", backfill: "a past result"};
 
 async function viewOptimize() {
   if (!front.master) return '<div class="card error">Prompt optimization is for the swarm\'s masters.</div>';
@@ -1643,22 +1643,38 @@ async function viewOptimize() {
   const models = data.models.map((model) => [model.name, `${model.name} (${model.tier})`]);
   const states = audits.counts.states;
   const verdicts = Object.entries(audits.counts.verdicts).map(([verdict, count]) => `${count} ${VERDICT_WORDS[verdict] || verdict}`).join(", ");
-  const status = `${settings.on ? "On" : "Off"}: ${states.queued || 0} queued, ${(states.preparing || 0) + (states.running || 0)} under way,
-    ${states.done || 0} done${verdicts ? ` (${verdicts})` : ""}, ${states.failed || 0} failed. Spent ${usd(audits.spent)} of ${usd(settings.daily_usd)} in the last day.`;
-  const form = `<form class="form optimize-form" id="audit-form">
-      <label class="inline"><input type="checkbox" name="on"${settings.on ? " checked" : ""}> Audit accepted results</label>
-      <label>Share of results accepted as they came, audited at random <input name="rate" type="number" min="0" max="1" step="0.01" value="${settings.rate}"></label>
-      <label>Model <select name="model">${options(models, settings.model)}</select></label>
-      <label>Model for results challenged on their way <select name="challenged_model">${options(models, settings.challenged_model)}</select></label>
-      <label>Effort <select name="effort">${options(["low", "medium", "high", "xhigh", "max"].map((effort) => [effort, effort]), settings.effort)}</select></label>
-      <label>Dollars a day at most <input name="daily_usd" type="number" min="0" step="1" value="${settings.daily_usd}"></label>
-      <label>Audits at once <input name="at_once" type="number" min="0" max="10" step="1" value="${settings.at_once}"></label>
-      <button type="submit" class="primary">Save</button><span class="hint note" id="audit-note"></span>
-    </form>
-    <form class="form optimize-form" id="backfill-form">
-      <label>Audit past results, picked at random from those accepted and not audited yet <input name="count" type="number" min="1" max="1000" step="1" value="200"></label>
-      <button type="submit">Queue them</button><span class="hint note" id="backfill-note"></span>
+  const run = audits.run;
+  const now = run && run.states
+    ? `<div class="audit-run-now"><b>A run is under way</b>: ${run.states.done} of ${run.count} audited, ${run.states.running + run.states.preparing} running,
+      ${run.states.queued} waiting, ${run.states.failed} failed; ${usd(run.spent)} of ${usd(run.settings.usd)} spent, since ${ago(run.started)}.</div>`
+    : '<div class="meta">No run under way: audits run only when you start one here.</div>';
+  const total = `In all, ${states.done || 0} audited${verdicts ? ` (${verdicts})` : ""}, ${states.failed || 0} failed, ${states.cancelled || 0} cancelled.
+    ${audits.left} accepted results are not audited yet, ${audits.left_challenged} of them challenged on their way.`;
+  const form = `<form class="form audit-run" id="audit-form">
+      <fieldset><legend>What to audit</legend>
+        <label>Results <input name="count" type="number" min="1" max="1000" step="1" value="${Math.min(10, audits.left) || 10}"></label>
+        <label>Which first <select name="order">${options([["challenged", "the challenged, then at random"], ["random", "at random"], ["latest", "the latest accepted"]], "challenged")}</select></label>
+      </fieldset>
+      <fieldset><legend>Who audits</legend>
+        <div class="pair"><label>Model <select name="model" data-efforts="effort">${options(models, settings.model)}</select></label>
+          <label>Effort <select name="effort">${effortOptions(data.models, settings.model, settings.effort)}</select></label></div>
+        <div class="pair"><label>Model for a result challenged on its way <select name="challenged_model" data-efforts="challenged_effort">${options(models, settings.challenged_model)}</select></label>
+          <label>Effort <select name="challenged_effort">${effortOptions(data.models, settings.challenged_model, settings.challenged_effort)}</select></label></div>
+      </fieldset>
+      <fieldset><legend>Limits of this run</legend>
+        <label>Audits at once <input name="at_once" type="number" min="1" max="10" step="1" value="${settings.at_once}"></label>
+        <label>Dollars at most <input name="usd" type="number" min="1" step="1" value="${settings.usd}"></label>
+      </fieldset>
+      <div class="audit-acts"><button type="submit" class="primary"${run && run.states ? " disabled" : ""}>Audit now</button>
+        <button type="button" id="audit-stop"${run && run.states ? "" : " disabled"}>Stop the run</button><span class="hint note" id="audit-note"></span></div>
     </form>`;
+  mounts.push(() => {
+    for (const select of document.querySelectorAll("#audit-form [data-efforts]")) {
+      select.addEventListener("change", () => {
+        document.querySelector(`#audit-form [name="${select.dataset.efforts}"]`).innerHTML = effortOptions(data.models, select.value, "");
+      });
+    }
+  });
   const result = (audit) => `<a href="${forumLink(audit.forum, `#/p/${audit.post}`)}">${esc(audit.forum)} #${audit.post}</a>`;
   const said = (audit) => audit.audit_post ? `<a href="${forumLink(audit.forum, `#/p/${audit.audit_post}`)}">${esc(VERDICT_WORDS[audit.verdict] || audit.verdict)}</a>` : esc(VERDICT_WORDS[audit.verdict] || "");
   const judge = (audit) => `<span class="acts"><a href="#" data-judge="${audit.id}" data-verdict="${esc(audit.verdict)}">Agree</a>
@@ -1670,15 +1686,15 @@ async function viewOptimize() {
     const error = audit.status === "failed" ? `<div class="meta">${esc((audit.found || {}).error || "")}</div>` : "";
     return `<tr><td data-sort="${audit.created}">${ago(audit.created)}</td><td>${result(audit)}</td><td>${esc(AUDIT_WHY[audit.why] || audit.why)}</td>
       <td>${esc(audit.model)}</td><td>${esc(audit.status)}${error}</td><td>${word}</td><td data-sort="${audit.usd}">${usd(audit.usd)}</td>
-      <td class="acts">${audit.status === "failed" ? `<a href="#" data-retry="${audit.id}">Retry</a>` : ""}${audit.status === "done" && !audit.person ? judge(audit) : ""}</td></tr>`;
+      <td class="acts">${audit.status === "done" && !audit.person ? judge(audit) : ""}</td></tr>`;
   }).join("");
   const merges = Object.entries(MERGE_WORDS).map(([outcome, word]) => `<li>${audits.merges[outcome] || 0} ${esc(word)}</li>`).join("");
   return `<div class="card goal"><div class="label">Prompt optimization</div><h2>How the swarm learns from its board</h2>
     <div class="meta">It learns from labels, strongest first: an audit, an independent re-check of a result the swarm accepted,
     on a copy of its repository at the commit that took it; what became of the accepted work in its owner's own branch;
     then the checks, the reviews and the decisions. Where an audit and a decision disagree, the audit wins.</div></div>
-    <div class="card"><h3>Audits</h3><div class="meta">${status} Each audit runs as a subagent of the first master, every
-    challenged result and a share of the others; a wrong or partly correct one goes to the inbox of its subforum's Admin.</div>${form}</div>
+    <div class="card"><h3>Audits</h3>${now}<div class="meta">${total} Each audit runs as a subagent of the first master on a copy of its
+    repository at the commit that accepted it; a wrong or partly correct result goes to the inbox of its subforum's Admin.</div>${form}</div>
     <div class="card"><h3>Audits waiting for your word</h3><div class="meta">Of results whose worker ran on Claude, as the auditor does: a person checks them.</div>
     ${spot ? `<table class="sortable"><tr><th>Result</th><th>The audit says</th><th>Its evidence</th><th></th></tr>${spot}</table>` : '<div class="meta">None now.</div>'}</div>
     <div class="card"><h3>Latest audits</h3>${latest ? `<table class="sortable"><tr><th>Queued</th><th>Result</th><th>Why</th><th>Model</th><th>State</th><th>Verdict</th><th>Spent</th><th></th></tr>${latest}</table>` : '<div class="meta">None yet.</div>'}</div>
@@ -1866,37 +1882,45 @@ document.addEventListener("submit", async (event) => {
   }
 });
 
-// The forms and buttons of the Prompt optimization page.
+// The efforts a model takes, as options of a select: its own first, "" for the model's own effort.
+function effortOptions(models, name, picked) {
+  const found = models.find((model) => model.name === name);
+  const efforts = found ? found.efforts : [];
+  if (!efforts.length) return '<option value="">no effort levels</option>';
+  return [`<option value=""${picked ? "" : " selected"}>the model's own</option>`,
+    ...efforts.map((effort) => `<option value="${esc(effort)}"${effort === picked ? " selected" : ""}>${esc(effort)}</option>`)].join("");
+}
+
+// The forms and buttons of the Prompt optimization page: a run of audits starts on Audit now, and stops on Stop.
 document.addEventListener("submit", async (event) => {
-  const form = event.target.closest("#audit-form, #backfill-form");
+  const form = event.target.closest("#audit-form");
   if (!form) return;
   event.preventDefault();
   const note = form.querySelector(".note");
   const fields = new FormData(form);
   try {
-    if (form.id === "audit-form") {
-      await api("/api/optimize/audits/settings", {
-        on: form.elements.on.checked, rate: Number(fields.get("rate")), model: fields.get("model"),
-        challenged_model: fields.get("challenged_model"), effort: fields.get("effort"),
-        daily_usd: Number(fields.get("daily_usd")), at_once: Number(fields.get("at_once")),
-      });
-      note.textContent = "Saved.";
-    } else {
-      const answer = await api("/api/optimize/audits/backfill", {count: Number(fields.get("count"))});
-      note.textContent = `${answer.queued} queued.`;
-    }
+    const answer = await api("/api/optimize/audits/run", {
+      count: Number(fields.get("count")), order: fields.get("order"), model: fields.get("model"), effort: fields.get("effort"),
+      challenged_model: fields.get("challenged_model"), challenged_effort: fields.get("challenged_effort"),
+      at_once: Number(fields.get("at_once")), usd: Number(fields.get("usd")),
+    });
+    note.textContent = `A run of ${answer.count} audits started.`;
     refresh(true);
   } catch (error) {
     note.textContent = error.message;
   }
 });
 document.addEventListener("click", async (event) => {
-  const link = event.target.closest("[data-judge], [data-retry]");
+  const link = event.target.closest("[data-judge], #audit-stop");
   if (!link) return;
   event.preventDefault();
   try {
-    if (link.dataset.judge) await api(`/api/optimize/audits/${link.dataset.judge}/judge`, {verdict: link.dataset.verdict});
-    else await api(`/api/optimize/audits/${link.dataset.retry}/retry`, {});
+    if (link.id === "audit-stop") {
+      if (!confirm("Stop the run? The audits that wait are cancelled, and those that run end.")) return;
+      await api("/api/optimize/audits/stop", {});
+    } else {
+      await api(`/api/optimize/audits/${link.dataset.judge}/judge`, {verdict: link.dataset.verdict});
+    }
   } catch (error) {
     alert(error.message);
   }

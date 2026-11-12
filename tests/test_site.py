@@ -1158,9 +1158,32 @@ def test_the_final_report_asks_its_owner_what_was_merged_and_the_masters_have_pr
     optimize = front[
         front.index("async function viewOptimize(") : front.index("// The forms and buttons of the Prompt")
     ]
-    for part in ('api("/api/optimize")', "audits.spot.map(", "data-judge=", "data-retry=", "audits.merges[outcome]"):
+    for part in (
+        'api("/api/optimize")',
+        "audits.spot.map(",
+        "data-judge=",
+        "audits.merges[outcome]",
+        'id="audit-stop"',
+        "effortOptions(data.models, settings.model",
+    ):
         assert part in optimize
     header = (SITE.parent / "header.html").read_text()
     assert 'id="optimize-link" hidden>Prompt optimization</a>' in header
     assert 'getElementById("optimize-link").hidden = !front.master' in front
     assert 'getElementById("optimize-link").hidden = !answer.master' in page
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_the_audits_offer_the_efforts_of_the_model_picked(tmp_path):
+    page = FRONT.read_text()
+    source = page[page.index("function effortOptions(") : page.index("// The forms and buttons of the Prompt")]
+    models = [{"name": "claude", "efforts": ["low", "high"]}, {"name": "m", "efforts": []}]
+    script = tmp_path / "efforts.js"
+    script.write_text(
+        f"const esc = (text) => text;\n{source}\nconst models = {json.dumps(models)};\n"
+        "process.stdout.write(JSON.stringify([effortOptions(models, 'claude', 'high'), effortOptions(models, 'm', '')]));\n"
+    )
+    done = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60)
+    claude, local = json.loads(done.stdout)
+    assert '<option value="high" selected>high</option>' in claude and "the model's own" in claude
+    assert local == '<option value="">no effort levels</option>'

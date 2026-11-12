@@ -61,12 +61,14 @@ ADDED = (
     ("posts", "version", "TEXT NOT NULL DEFAULT ''"),
     ("posts", "evidence", "TEXT NOT NULL DEFAULT '{}'"),
     ("tasks", "merge", "TEXT NOT NULL DEFAULT ''"),
+    ("audits", "batch", "INTEGER"),
 )
 PROMPTS = "config"  # the version of the prompts a subforum runs with when none is chosen: those of the config
 # What the owner of a subforum says became of the work of an accepted task: merged into their own branch, in part,
 # or not; "" before they say.
 MERGE_OUTCOMES = ("merged", "partly", "not_merged")
-AUDIT_STATES = ("queued", "preparing", "running", "done", "failed")
+AUDIT_STATES = ("queued", "preparing", "running", "done", "failed", "cancelled")
+OPEN_AUDITS = ("queued", "preparing", "running")  # an audit of a run that has not ended
 TOOL_VIAS = (
     "board",
     "agent",
@@ -2161,18 +2163,42 @@ class Board:
             row["usd_per_accepted"] = row["usd"] / row["accepted"] if row["accepted"] else None
         return sorted(found.values(), key=lambda row: row["version"])
 
-    # The audits of accepted results, of every subforum: queued by its hub, run by the daemon.
+    # The audits of accepted results, of every subforum: a master queues them in a run, the daemon runs them.
 
-    def add_audit(self, post: int, task: int | None, why: str) -> int | None:
-        """Queue an audit of accepted conclusion `post` of this subforum, of task `task`, for reason `why`; return it,
-        None when the conclusion has one already.
+    def add_audit(self, post: int, task: int | None, why: str, batch: int | None = None) -> int | None:
+        """Queue an audit of accepted conclusion `post` of this subforum, of task `task`, for reason `why`, in run
+        `batch`; return it, None when the conclusion has one already.
         """
         with self._write() as db:
             cursor = db.execute(
-                "INSERT OR IGNORE INTO audits (forum, post, task, why, created) VALUES (?, ?, ?, ?, ?)",
-                (self.forum, post, task, why, time.time()),
+                "INSERT OR IGNORE INTO audits (forum, post, task, why, batch, created) VALUES (?, ?, ?, ?, ?, ?)",
+                (self.forum, post, task, why, batch, time.time()),
             )
         return int(cursor.lastrowid or 0) if cursor.rowcount else None
+
+    def queue_audit(self, audit: int, why: str, batch: int) -> None:
+        """Queue audit `audit` again, one that failed or was cancelled, for reason `why`, in run `batch`."""
+        with self._write() as db:
+            db.execute(
+                "UPDATE audits SET status = 'queued', why = ?, batch = ?, agent = '', found = '{}', started = NULL,"
+                " ended = NULL WHERE id = ?",
+                (why, batch, audit),
+            )
+
+    def batch_audits(self, batch: int) -> list[dict[str, Any]]:
+        """Return the audits of run `batch`, the challenged results first."""
+        return self._all("SELECT * FROM audits WHERE batch = ? ORDER BY why != 'challenged', id", batch)
+
+    def cancel_audits(self, batch: int | None) -> int:
+        """Cancel the audits queued in run `batch`, or those queued in no run, before runs: return how many."""
+        where = "batch = ?" if batch is not None else "batch IS NULL"
+        args = (batch,) if batch is not None else ()
+        with self._write() as db:
+            cursor = db.execute(
+                f"UPDATE audits SET status = 'cancelled', ended = ? WHERE status = 'queued' AND {where}",  # noqa: S608  our text
+                (time.time(), *args),
+            )
+        return int(cursor.rowcount)
 
     def get_audit(self, audit: int) -> dict[str, Any] | None:
         """Return audit `audit`, of whichever subforum."""
@@ -2194,7 +2220,7 @@ class Board:
     def update_audit(self, audit: int, **fields: Any) -> None:
         """Change fields of audit `audit`, of whichever subforum."""
         allowed = {"status", "model", "agent", "revision", "verdict", "found", "audit_post", "spot", "person",
-                   "person_by", "usd", "started", "ended"}  # fmt: skip
+                   "person_by", "usd", "started", "ended", "batch"}  # fmt: skip
         if not fields or set(fields) - allowed:
             raise BoardError(f"Only {', '.join(sorted(allowed))} of an audit can change.")
         if "status" in fields and fields["status"] not in AUDIT_STATES:

@@ -13,14 +13,15 @@ from test_master import call, master  # noqa: F401  the fixture
 from test_shared_work import git
 
 from f9_swarm.config import load_config
+from f9_swarm.swarm import audits as audits_module
 from f9_swarm.swarm.audits import (
-    SETTINGS,
     AuditSettings,
     accepted_commit,
     audit_settings,
     checked_settings,
     parse_verdict,
     revision_of,
+    was_challenged,
 )
 from f9_swarm.swarm.board import Board, BoardError
 from f9_swarm.swarm.hub import route
@@ -31,26 +32,21 @@ VERDICT = {"task": "1", "verdict": "wrong", "what_i_ran": ["pytest -q"], "eviden
            "defect": "a regression", "who_missed_it": "inspector", "new_test": "tests/test_y.py"}  # fmt: skip
 
 
-def test_an_accepted_result_is_audited_when_challenged_and_a_share_of_the_others(team, monkeypatch):  # noqa: F811
+def test_an_accepted_result_waits_for_a_run_and_is_audited_where_its_work_was_merged(team, monkeypatch):  # noqa: F811
     hub = team
-    hub.board.set_swarm_setting(SETTINGS, json.dumps({"on": False, "rate": 1.0}))
     _, plain = change(hub, monkeypatch, "Make x two", "calc.py", "x = 2\ny = 1\n")
+    hub.board.post("reviewer-1", "review", "It has no test", reply_to=plain, review="challenge")
     accept(hub, plain)
-    assert hub.board.audit_of(plain) is None  # nothing is audited until the masters say
-    hub.board.set_swarm_setting(SETTINGS, json.dumps({"on": True, "rate": 0.0}))
-    _, second = change(hub, monkeypatch, "Make y two", "calc.py", "x = 2\ny = 2\n")
-    accept(hub, second)
-    assert hub.board.audit_of(second) is None  # a share of none
-    _, third = change(hub, monkeypatch, "Add z", "z.py", "z = 1\n")
-    hub.board.post("reviewer-1", "review", "It has no test", reply_to=third, review="challenge")
-    accept(hub, third)
-    assert hub.board.audit_of(third)["why"] == "challenged"  # every challenged one
-    hub.board.set_swarm_setting(SETTINGS, json.dumps({"on": True, "rate": 1.0}))
+    assert hub.board.audit_of(plain) is None  # nothing is audited but by a master's run, challenged or not
+    task = hub.board.get_task(hub.board.get_post(plain)["task"])
+    assert was_challenged(hub.board, hub.board.get_post(plain), task)
     _, fourth = change(hub, monkeypatch, "Add w", "w.py", "w = 1\n")
     accept(hub, fourth)
-    audit = hub.board.audit_of(fourth)
-    assert (audit["why"], audit["status"], audit["forum"]) == ("sampled", "queued", hub.board.forum)
-    assert hub.board.add_audit(fourth, None, "backfill") is None  # once a result
+    assert not was_challenged(
+        hub.board, hub.board.get_post(fourth), hub.board.get_task(hub.board.get_post(fourth)["task"])
+    )
+    assert hub.board.add_audit(fourth, None, "picked", 1) is not None
+    assert hub.board.add_audit(fourth, None, "picked", 2) is None  # once a result
     # It is audited where the integration branch took it.
     repo, integration = repo_of(hub), hub.board.get("integration")
     merge = git(repo, "rev-parse", integration).strip()
@@ -77,14 +73,20 @@ def test_an_auditors_verdict_is_the_json_its_answer_ends_with_and_checked():
     assert parse_verdict('{"verdict": "maybe"}') is None and parse_verdict("No verdict.") is None
 
 
-def test_the_masters_set_the_audits_over_the_defaults_of_the_config(config_file, tmp_path):
+def test_a_run_has_a_model_and_an_effort_for_each_kind_of_result_over_the_config(config_file, tmp_path):
     config = load_config(config_file(optimize={"audit_model": "claude", "audit_effort": "max"}))
     board = Board(tmp_path / "board.db")
     found = audit_settings(board, config)
-    assert found == AuditSettings(model="claude", challenged_model="claude", effort="max")  # off until they say
-    changed = checked_settings({"on": True, "rate": 0.25, "at_once": 3, "challenged_model": "m"}, config, found)
-    assert (changed.on, changed.rate, changed.at_once, changed.challenged_model) == (True, 0.25, 3, "m")
-    for wrong in ({"model": "nope"}, {"rate": 2}, {"on": "yes"}, {"effort": "huge"}, {"at_once": "many"}):
+    assert found == AuditSettings(model="claude", effort="max", challenged_model="claude", challenged_effort="max")
+    changed = checked_settings({"at_once": 3, "usd": 5, "challenged_model": "m"}, config, found)
+    assert (changed.at_once, changed.usd, changed.challenged_model) == (3, 5.0, "m")
+    assert changed.challenged_effort == "" and changed.effort == "max"  # m takes no levels: its own, then
+    both = checked_settings(
+        {"effort": "low", "challenged_model": "claude", "challenged_effort": "xhigh"}, config, found
+    )
+    assert (both.effort, both.challenged_effort) == ("low", "xhigh")
+    for wrong in ({"model": "nope"}, {"usd": 0}, {"effort": "huge"}, {"at_once": "many"}, {"at_once": 11},
+                  {"challenged_model": "m", "challenged_effort": "high"}):  # fmt: skip
         with pytest.raises(BoardError):
             checked_settings(wrong, config, found)
     with pytest.raises(ValueError, match=r"optimize\.audit_model"):
@@ -156,13 +158,20 @@ def test_the_daemon_audits_a_result_on_a_copy_at_its_commit_and_posts_its_verdic
         return agent.shown()
 
     monkeypatch.setattr(daemon.subagents, "start", start)
-    daemon.optimizer.audits.save_settings(ME, {"on": True, "rate": 1.0, "model": "claude", "challenged_model": "m"})
     forum = join(daemon, config, runner.token, repository(tmp_path / "a"))
     board = daemon.board.scope(forum)
     _, post = accepted_result(daemon, forum, tmp_path)
+    time.sleep(0.3)
+    assert board.audit_of(post) is None and not started  # accepted, and audited only on a master's word
+    run = daemon.optimizer.act(ME, ["audits", "run"], {"count": 1, "order": "latest", "model": "claude",
+                                                        "effort": "high", "challenged_model": "m", "usd": 5})  # fmt: skip
+    assert run["count"] == 1 and run["settings"]["usd"] == 5.0
     wait_for(lambda: started and board.audit_of(post)["status"] == "running")
     data = started[0]
     assert (data["model"], data["mode"], data["client"], data["effort"]) == ("claude", "full", "audit", "high")
+    assert board.audit_of(post)["why"] == "picked" and board.audit_of(post)["batch"] == run["id"]
+    with pytest.raises(BoardError, match="under way"):
+        daemon.optimizer.act(ME, ["audits", "run"], {"count": 1})
     repo = Path(board.get("workdir"))
     merge = git(repo, "rev-parse", board.get("integration")).strip()
     copy = Path(data["copy"]) / "repo"
@@ -183,6 +192,9 @@ def test_the_daemon_audits_a_result_on_a_copy_at_its_commit_and_posts_its_verdic
     assert (posted["type"], posted["parent"], posted["author"]) == ("audit", post, "auditor")
     assert "Defect: a regression; missed by the inspector." in posted["body"] and "`pytest -q`" in posted["body"]
     assert any(item["kind"] == "audit" and item["post"] == posted["id"] for item in board.inbox("admin"))
+    wait_for(lambda: not daemon.optimizer.audits.run())  # its audits over, the run ends
+    assert any("ended the run" in event["reason"] and "1 of 1 audited" in event["reason"]
+               for event in daemon.board.events(limit=20))  # fmt: skip
     seen = daemon.optimizer.overview()["audits"]
     assert [found["post"] for found in seen["spot"]] == [post]  # its worker ran on Claude: a person checks it
     daemon.optimizer.act(ME, ["audits", str(audit["id"]), "judge"], {"verdict": "partly"})
@@ -190,44 +202,69 @@ def test_the_daemon_audits_a_result_on_a_copy_at_its_commit_and_posts_its_verdic
     assert daemon.optimizer.overview()["audits"]["counts"]["verdicts"] == {"partly": 1}  # a person's word counts
 
 
-def test_past_results_are_audited_on_a_masters_word_and_failed_ones_again(swarm, runner, tmp_path):  # noqa: F811
+def test_a_run_takes_the_results_not_audited_yet_in_its_order_and_a_master_stops_it(
+    swarm,  # noqa: F811
+    runner,  # noqa: F811
+    tmp_path,
+    monkeypatch,
+):
     daemon, config, _ = swarm
     forum = join(daemon, config, runner.token, repository(tmp_path / "a"))
     bench = join(daemon, config, runner.token, repository(tmp_path / "b"), goal="Bench the loader")
     assert bench.startswith("bench-")
     _, first = accepted_result(daemon, forum, tmp_path)
     _, second = accepted_result(daemon, forum, tmp_path, "Make y two")
+    _, third = accepted_result(daemon, forum, tmp_path, "Make z two")
     accepted_result(daemon, bench, tmp_path)
-    audits = daemon.optimizer.audits
-    assert audits.backfill(ME, 5) == 2 and audits.backfill(ME, 5) == 0  # once each, and never the benchmark's
     board = daemon.board.scope(forum)
-    assert {board.audit_of(first)["why"], board.audit_of(second)["why"]} == {"backfill"}
-    assert daemon.board.scope(bench).audit_of(1) is None
-    with pytest.raises(BoardError):
-        audits.backfill(ME, 0)
-    audits.save_settings(ME, {"model": "claude"})
-    audits.step()
-    assert board.audit_of(first)["status"] == "queued"  # the audits are off: they wait
-    audits.save_settings(ME, {"on": True, "daily_usd": 0, "model": "claude"})
-    audits.step()
-    assert board.audit_of(first)["status"] == "queued"  # no dollars left today
-    found = board.audit_of(first)
+    board.post("inspector-1", "review", "No test", reply_to=second, review="challenge")
+    audits = daemon.optimizer.audits
+    monkeypatch.setattr(audits, "step", lambda: None)  # the run waits, as the test looks at it
+    monkeypatch.setattr(audits_module.RANDOM, "shuffle", lambda items: None)  # in the order they came: first first
+    assert {(forum, task["accepted_post"]) for forum, task, _ in audits.candidates()} == {
+        (forum, first), (forum, second), (forum, third),
+    }  # fmt: skip  # never the benchmark's
+    run = audits.start_run(ME, {"count": 1, "order": "challenged", "model": "claude", "challenged_model": "claude"})
+    assert board.audit_of(second)["why"] == "challenged"  # the challenged first
+    assert board.audit_of(first) is None and board.audit_of(third) is None
+    overview = daemon.optimizer.overview()["audits"]
+    assert overview["run"]["states"]["queued"] == 1 and overview["left"] == 2
+    assert audits.stop(ME) == {"stopped": run["id"]} and not audits.run()
+    assert board.audit_of(second)["status"] == "cancelled"  # it waited: it never starts
+    with pytest.raises(BoardError, match="No run"):
+        audits.stop(ME)
+    again = audits.start_run(ME, {"count": 1, "order": "latest", "model": "claude", "challenged_model": "claude"})
+    assert again["count"] == 1 and board.audit_of(third)["status"] == "queued"  # the latest accepted
+    assert board.audit_of(second)["status"] == "cancelled" and board.audit_of(first) is None
+    audits.stop(ME)
+    for wrong in ({"count": 0}, {"count": 1, "order": "best"}):
+        with pytest.raises(BoardError):
+            audits.start_run(ME, {"model": "claude", "challenged_model": "claude", **wrong})
+    # A run stops starting audits once it spent its dollars, and ends when none runs.
+    monkeypatch.undo()
+    run = audits.start_run(ME, {"count": 1, "model": "claude", "challenged_model": "claude", "usd": 1})
+    assert board.audit_of(second)["status"] == "queued"  # a cancelled one again, the challenged first
+    daemon.board.scope("~" + ME).record_usage("audit-1", "claude", "claude", usd=2.0, client="audit")
+    wait_for(lambda: not audits.run())
+    assert board.audit_of(second)["status"] == "cancelled"
+    # The audits queued before runs never start: the daemon cancels them.
+    found = board.audit_of(second)
+    daemon.board.update_audit(found["id"], status="queued", batch=None)
+    daemon.board.cancel_audits(None)
+    assert board.audit_of(second)["status"] == "cancelled"
     daemon.board.update_audit(found["id"], status="running")
-    assert daemon.board.requeue_audits() == 1 and board.audit_of(first)["status"] == "queued"  # after a restart
-    daemon.board.update_audit(found["id"], status="failed", found={"error": "no copy"})
-    assert audits.retry(ME, found["id"])["status"] == "queued"
-    with pytest.raises(BoardError):
-        audits.retry(ME, found["id"])
+    assert daemon.board.requeue_audits() == 1 and board.audit_of(second)["status"] == "queued"  # after a restart
     with pytest.raises(BoardError):
         audits.judge(ME, found["id"], "correct")  # no verdict yet
 
 
-def test_only_a_master_sees_and_sets_the_prompt_optimization(master):  # noqa: F811
+def test_only_a_master_sees_and_runs_the_audits(master):  # noqa: F811
     assert call(master, master.bob, "/api/optimize").status_code == 403
-    assert call(master, master.bob, "/api/optimize/audits/settings", {"on": True}).status_code == 403
+    assert call(master, master.bob, "/api/optimize/audits/run", {"count": 1}).status_code == 403
     seen = call(master, master.mine, "/api/optimize").json()
-    assert not seen["audits"]["settings"]["on"] and {"name": "claude", "tier": "claude"} in seen["models"]
-    saved = call(master, master.mine, "/api/optimize/audits/settings", {"on": True, "model": "claude"}).json()
-    assert saved["on"] and saved["model"] == "claude"
-    assert any("changed the audits' settings" in event["reason"] for event in master.daemon.board.events(limit=20))
+    assert seen["audits"]["run"] == {} and seen["audits"]["left"] == 0
+    claude = next(model for model in seen["models"] if model["name"] == "claude")
+    assert claude["tier"] == "claude" and "max" in claude["efforts"]  # the efforts each model takes
+    assert call(master, master.mine, "/api/optimize/audits/run", {"count": 1}).status_code == 400  # none to audit
+    assert call(master, master.mine, "/api/optimize/audits/stop", {}).status_code == 400  # no run
     assert call(master, master.mine, "/api/optimize/nothing", {}).status_code == 404

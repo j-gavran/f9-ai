@@ -7,12 +7,12 @@ on the subforum's Final report tab. Where an audit and a decision disagree, the 
 the board into better prompts, review them, and adopt them as versions (`distill`).
 """
 
-from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
 from f9_swarm.compute.hosts import LocalModel
 from f9_swarm.swarm.audits import Audits
 from f9_swarm.swarm.board import BoardError
+from f9_swarm.swarm.crew import efforts_of
 from f9_swarm.swarm.distill import Distillations
 from f9_swarm.swarm.hub import NotFound
 from f9_swarm.swarm.subagents import tier_of
@@ -42,10 +42,12 @@ class Optimizer:
         self.audits.step()
         self.distillations.step()
 
-    def models(self) -> list[dict[str, str]]:
-        """Return the chat models of the swarm, which an auditor may run on, with where each runs."""
+    def models(self) -> list[dict[str, Any]]:
+        """Return the chat models of the swarm, which an auditor may run on, with where each runs and the efforts it
+        takes.
+        """
         return [
-            {"name": name, "tier": tier_of(self.swarm.config, name)}
+            {"name": name, "tier": tier_of(self.swarm.config, name), "efforts": efforts_of(model)}
             for name, model in self.swarm.config.models.items()
             if not isinstance(model, LocalModel) or model.kind == "chat"
         ]
@@ -72,14 +74,12 @@ class Optimizer:
 
     def act(self, master: str, parts: list[str], data: dict[str, Any]) -> dict[str, Any]:
         """Do what master `master` asks, `parts` naming what, with the rest in `data`."""
-        if parts == ["audits", "settings"]:
-            return asdict(self.audits.save_settings(master, data))
-        if parts == ["audits", "backfill"]:
-            return {"queued": self.audits.backfill(master, _int(data.get("count"), "count"))}
+        if parts == ["audits", "run"]:  # Audit now
+            return self.audits.start_run(master, data)
+        if parts == ["audits", "stop"]:
+            return self.audits.stop(master)
         if len(parts) == 3 and parts[0] == "audits" and parts[2] == "judge":
             return self.audits.judge(master, _int(parts[1], "audit"), str(data.get("verdict") or ""))
-        if len(parts) == 3 and parts[0] == "audits" and parts[2] == "retry":
-            return self.audits.retry(master, _int(parts[1], "audit"))
         if parts == ["corpus"]:
             return self.distillations.export_only(master, data)
         if parts == ["distill"]:
