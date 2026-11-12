@@ -34,6 +34,7 @@ from urllib.parse import quote, urljoin, urlsplit
 import httpx
 
 from f9_swarm.compute import docling
+from f9_swarm.swarm import layout
 
 ARXIV_API = "https://export.arxiv.org/api/query"
 ARXIV_SOURCE = "https://arxiv.org/e-print/{id}"
@@ -130,6 +131,7 @@ CREATE TABLE IF NOT EXISTS pending (chunk INTEGER PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS refs (doc TEXT NOT NULL, ref TEXT NOT NULL, kind TEXT NOT NULL, PRIMARY KEY (doc, ref, kind));
 CREATE TABLE IF NOT EXISTS similar (a TEXT NOT NULL, b TEXT NOT NULL, score REAL NOT NULL, PRIMARY KEY (a, b));
 CREATE TABLE IF NOT EXISTS reading (doc TEXT PRIMARY KEY, queued REAL NOT NULL, tries INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS places (doc TEXT PRIMARY KEY, x REAL NOT NULL, y REAL NOT NULL);
 """
 
 
@@ -1421,6 +1423,7 @@ class Knowledge:
             if not keep_document:
                 self._db.execute("DELETE FROM documents WHERE id = ?", (doc,))
                 self._db.execute("DELETE FROM reading WHERE doc = ?", (doc,))
+                self._db.execute("DELETE FROM places WHERE doc = ?", (doc,))
             self.version += 1
 
     def _write_index(self) -> None:
@@ -1548,6 +1551,45 @@ class Knowledge:
             self._db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('neighbours', ?)", (rule,))
             self.version += 1
         return looked
+
+    def redraw(self) -> int:
+        """Draw the map of meaning anew when the vectors of the heads changed since it was drawn, see `layout`, and
+        return how many documents it places now: 0 when nothing changed. Each starts where it was: the map changes
+        little. The drawing runs in a process of its own, outside the lock: the base works on meanwhile.
+        """
+        with self._lock:
+            if not self._has_vectors():
+                return 0
+            rows = self._db.execute(
+                "SELECT c.doc, h.embedding FROM vec_heads h JOIN chunks c ON c.rowid = h.rowid ORDER BY c.doc"
+            ).fetchall()
+            drawn = self._db.execute("SELECT value FROM meta WHERE key = 'map'").fetchone()
+            before = {row["doc"]: (row["x"], row["y"]) for row in self._db.execute("SELECT doc, x, y FROM places")}
+        if not rows:
+            return 0
+        digest = hashlib.sha256()
+        for row in rows:
+            digest.update(row["doc"].encode() + b"\0" + bytes(row["embedding"]))
+        key = digest.hexdigest()
+        if drawn is not None and drawn[0] == key:
+            return 0
+        docs = [str(row["doc"]) for row in rows]
+        places = layout.run([bytes(row["embedding"]) for row in rows], [before.get(doc) for doc in docs])
+        with self._lock:
+            self._db.execute("BEGIN")
+            try:
+                self._db.execute("DELETE FROM places")
+                self._db.executemany(
+                    "INSERT INTO places (doc, x, y) VALUES (?, ?, ?)",
+                    [(doc, x, y) for doc, (x, y) in zip(docs, places, strict=True)],
+                )
+                self._db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('map', ?)", (key,))
+                self._db.execute("COMMIT")
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+            self.version += 1
+        return len(docs)
 
     def keep_vectors_of(self, model: str) -> None:
         """Drop the vectors of another embedding model than `model`: every passage is embedded anew with it."""
@@ -1859,7 +1901,8 @@ class Knowledge:
         """Return the documents as a graph: a node for each, and for each topic, and edges of what cites what
         (cites), what a summary names (links), what is close in meaning (similar, each document's NEIGHBOURS
         closest), and of the topics (topic). Each edge is [source, target, kind, weight], its ends by their place in
-        the nodes: tens of thousands stay small. A document says how many documents of the base cite it (cited).
+        the nodes: tens of thousands stay small. A document says how many documents of the base cite it (cited), and
+        where it lies on the map of meaning (place), once the map has it: see `redraw`.
         """
         with self._lock:
             if self._graph is not None and self._graph[0] == self.version:
@@ -1877,6 +1920,9 @@ class Knowledge:
                     edges[(row["a"], row["b"], "similar")] = float(row["score"])
                     taken[row["a"]] = taken.get(row["a"], 0) + 1
                     taken[row["b"]] = taken.get(row["b"], 0) + 1
+            places = layout.spread(
+                {row["doc"]: (row["x"], row["y"]) for row in self._db.execute("SELECT doc, x, y FROM places")}
+            )
             cited: dict[str, int] = {}
             for _, target, kind in edges:
                 if kind == "cites":
@@ -1893,6 +1939,7 @@ class Knowledge:
                         "id": row["id"], "kind": row["kind"], "title": row["title"], "year": row["year"],
                         "line": row["line"], "topics": tags, "user": row["user"], "cited": cited.get(row["id"], 0),
                         "summarized": bool(row["summarized"]),
+                        **({"place": places[row["id"]]} if row["id"] in places else {}),
                     }
                 )  # fmt: skip
             nodes += [

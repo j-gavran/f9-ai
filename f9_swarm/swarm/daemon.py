@@ -27,6 +27,7 @@ import signal
 import socket
 import sqlite3
 import struct
+import subprocess
 import sys
 import threading
 import time
@@ -121,6 +122,8 @@ KNOWLEDGE_BATCH = (
 )
 EMBED_BACKOFF = 60.0  # seconds it waits when no runner reaches the GPU pcs, or no pc serves the model
 READ_EVERY = 30.0  # seconds between looks for a PDF of the knowledge base that waits for Docling
+MAP_EVERY = 300.0  # seconds between looks whether the heads of the knowledge base changed, to draw its map anew
+MAP_FIRST = 60.0  # seconds after the start to the first look: the start brings the base up to date first
 READ_BACKOFF = 300.0  # seconds it waits when no runner with Docling reaches the GPU pcs, or no pc has room
 READ_START = 600.0  # seconds a conversion may wait for the server of its model to start
 
@@ -1169,6 +1172,32 @@ class Swarm:
             logger.info(f"Docling could not read {path.name} of {doc}, and tries again later: {output[:300]}")
         return 0.1
 
+    def map_forever(self) -> None:
+        """Draw the knowledge base's map of meaning anew whenever its heads changed: looked at every MAP_EVERY
+        seconds, the drawing in a process of its own, so that the daemon serves on meanwhile.
+        """
+        wait = MAP_FIRST
+        while not self._stopping.wait(wait):
+            wait = MAP_EVERY
+            self.map_round()
+
+    def map_round(self) -> int:
+        """Draw the map of meaning anew if the heads changed, and return how many documents it places: 0 if none
+        changed, or when the drawing failed, which the next look tries again.
+        """
+        if self.knowledge is None:
+            return 0
+        started = time.monotonic()
+        try:
+            placed = self.knowledge.redraw()
+        except (RuntimeError, OSError, sqlite3.Error, subprocess.TimeoutExpired) as e:
+            logger.warning(f"The knowledge base's map of meaning was not drawn: {type(e).__name__}: {e}")
+            return 0
+        if placed:
+            seconds = time.monotonic() - started
+            logger.info(f"The knowledge base's map of meaning is drawn anew: {placed} document(s), {seconds:.0f} s")
+        return placed
+
     def embed_forever(self) -> None:
         """Have the runners embed the board's posts and tasks without a vector yet, the newest first, so that its
         search, its news and its planners find them by meaning: those from before too, a batch at a time.
@@ -1349,6 +1378,7 @@ class Swarm:
         threading.Thread(target=self.read_forever, daemon=True, name="reader").start()
         if self.knowledge is not None:  # the folder may have changed while the daemon was down, by hand or not
             threading.Thread(target=self.keep_knowledge, daemon=True, name="knowledge").start()
+            threading.Thread(target=self.map_forever, daemon=True, name="map").start()
         info = {"pid": os.getpid(), "port": server.server_address[1], "started": time.time()}
         (self.directory / "daemon.json").write_text(json.dumps(info))
         logger.info(
