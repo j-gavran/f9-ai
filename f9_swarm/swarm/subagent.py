@@ -13,6 +13,7 @@ arXiv, and ATLAS Search when the runner's user added it. Its report goes to the 
 the patch of what it changed in the copy.
 """
 
+import dataclasses
 import json
 import logging
 import os
@@ -37,7 +38,7 @@ from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm.client import API_VARIABLE, HubClient, HubError
 from f9_swarm.swarm.copies import REPO, CopyError, write_changes
 from f9_swarm.swarm.resources import SOURCE_SPECS, ResourceTools, atlas_tools
-from f9_swarm.swarm.subagents import TASK_VARIABLE
+from f9_swarm.swarm.subagents import CAP_VARIABLE, TASK_VARIABLE
 
 PROGRESS_SECONDS = 30.0  # the daemon hears what a subagent used at most this often, and at its end
 
@@ -114,7 +115,9 @@ def work(
         options = SessionOptions(
             mcp_config=sources_config(config, scratch), mcp_tools=allowed, write_dirs=[str(scratch)], settings=settings
         )
-        session = ClaudeSession(config.claude, model, effort or model.effort, options, before_turn=progress(client))
+        cap = float(os.environ.get(CAP_VARIABLE) or 0)  # its own cap of dollars, such as a pass of a distillation's
+        claude = dataclasses.replace(config.claude, run_usd=cap) if cap > 0 else config.claude
+        session = ClaudeSession(claude, model, effort or model.effort, options, before_turn=progress(client))
         return run, session.execute(run, store)
     chat: ChatModel
     if isinstance(model, CernModel):

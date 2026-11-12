@@ -346,8 +346,8 @@ def heartbeat(client: HubClient, task: dict[str, Any], model: str) -> Any:
 
 def run_cap(config: Config, model: ClaudeModel, tokens: int, left: float) -> float:
     """Return the dollars a Claude session of a task may spend: enough for its budget of `tokens` at the model's
-    prices, cache writes and output alike, and at least `claude.run_usd`; at most `left`, what is left of the
-    swarm's money. The hub stops the task at its budget of tokens; this cap is the backstop.
+    prices, cache writes and output alike, and at least `claude.run_usd` when that is set; at most `left`, what is
+    left of the swarm's money. The hub stops the task at its budget of tokens; this cap is the backstop.
     """
     needed = tokens * (model.input_usd * 1.25 + model.output_usd) / 1e6
     cap = max(config.claude.run_usd, needed)

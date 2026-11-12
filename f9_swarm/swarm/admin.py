@@ -1269,10 +1269,11 @@ class AdminDesk:
         text = briefing(self.crew)
         self.board.set("brief_note", "")
         self.board.set("brief_covers", "")
-        budget = self.config.claude.run_usd
+        budget = self.config.claude.run_usd  # 0: no cap of its own
         cap = float(self.board.get("budget_usd", "0"))  # 0 for none
-        if cap > 0:
-            budget = min(budget, cap - self.board.spend()["usd"])  # what is left of it, at most
+        if cap > 0:  # what is left of it, at most
+            left = max(cap - self.board.spend()["usd"], 0.01)
+            budget = min(budget, left) if budget > 0 else left
         started = time.time()
         stamp = f"{started:.6f}"
         effort = (self.role.effort_of(model.name) if self.role is not None else None) or model.effort

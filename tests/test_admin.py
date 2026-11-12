@@ -350,6 +350,22 @@ def test_a_subforum_without_a_cap_wakes_its_admin_on_the_cap_of_a_run(hub, tmp_p
     assert arguments[arguments.index("--max-budget-usd") + 1] == "0.5"  # claude.run_usd alone
 
 
+def test_a_wake_without_a_cap_of_its_own_spends_what_is_left_of_its_subforums_budget(hub, tmp_path):
+    hub.config.claude.run_usd = 0.0  # claude.run_usd: no cap of its own
+    hub.board.set("budget_usd", "2")
+    hub.board.record_usage("worker-1", "claude", "claude", usd=0.75)
+    hub.post(WORKER, {"type": "blocker", "title": "No data", "body": "@admin"})
+    hub.desk.tick()
+    hub.desk.join(10)
+    arguments = json.loads((tmp_path / "arguments.json").read_text())
+    assert arguments[arguments.index("--max-budget-usd") + 1] == "1.25"  # what is left of the subforum's $2
+    hub.board.set("budget_usd", "0")  # nor a subforum's cap: no cap at all
+    hub.post(WORKER, {"type": "blocker", "title": "No data again", "body": "@admin"})
+    hub.desk.tick()
+    hub.desk.join(10)
+    assert "--max-budget-usd" not in json.loads((tmp_path / "arguments.json").read_text())
+
+
 def test_a_wake_is_a_fresh_claude_session_with_the_admins_tools(hub, tmp_path):
     challenged = hub.post(WORKER, {"type": "finding", "title": "Clamp p"})
     hub.board.raise_item("admin", "contested", "reviewer-1 challenges it", stakes=3, post=challenged)

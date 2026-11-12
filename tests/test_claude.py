@@ -39,7 +39,9 @@ def test_the_session_is_confined_to_the_tools_of_its_mode():
     assert not any("push" in name or "branch" in name or "commit" in name for name in allowed)
     assert read[read.index("--model") + 1] == "claude-test"
     assert read[read.index("--effort") + 1] == "medium"
-    assert read[read.index("--max-budget-usd") + 1] == "1"
+    assert "--max-budget-usd" not in read  # claude.run_usd 0: no cap of its own
+    capped = session_command(ClaudeConfig(run_usd=2.5), MODEL, "read", None)
+    assert capped[capped.index("--max-budget-usd") + 1] == "2.5"
     assert {"--restricted", "--strict-mcp-config", "--no-session-persistence"} <= set(read)
     assert read[read.index("--permission-prompts") + 1] == "none"
     full = session_command(config, MODEL, "full", None)

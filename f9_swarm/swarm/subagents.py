@@ -32,6 +32,7 @@ from f9_swarm.swarm.powers import Forbidden
 
 MODULE = "f9_swarm.swarm.subagent"  # the process of a subagent, on the runner the pool picks
 TASK_VARIABLE = "F9_SWARM_SUBAGENT_TASK"  # its task: in its environment, which other users do not see, unlike its args
+CAP_VARIABLE = "F9_SWARM_SUBAGENT_CAP"  # its cap of dollars, when it has one: a Claude session stops itself there
 KEEP_SECONDS = 24 * 3600.0  # an agent that ended is kept this long, for its report
 TASK_CHARS = 100_000  # the longest task
 SWEEP_SECONDS = 3600.0  # how often the daemon removes the copies that no subagent works on any more
@@ -165,6 +166,8 @@ class Subagents:
             return
         args = [agent.id, agent.model, agent.mode, agent.copy or "-", agent.effort or "-", agent.subdir or "."]
         env = {"F9_SWARM_TOKEN": agent.token, TASK_VARIABLE: agent.task}
+        if agent.cap_usd > 0:
+            env[CAP_VARIABLE] = f"{agent.cap_usd:g}"
         log = Path(f"/tmp/f9-swarm-{{user}}/subagents/{agent.id}.log")  # noqa: S108  on its runner's machine, as its user
         try:
             agent.runner = self.pool.start(
