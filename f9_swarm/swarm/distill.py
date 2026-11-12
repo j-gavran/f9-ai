@@ -75,9 +75,8 @@ skills/<name>.md, the know-how of each skill, which the agents of its roles get,
 
 Labels, strongest first:
 1. audit: an independent re-check of an accepted result.
-2. merge: whether the user merged the work.
-3. the check result, the inspector's verdict, the decision.
-Optimise for work that audits and users confirm, not for work that gets accepted. Where an audit and a decision
+2. the check result, the inspector's verdict, the decision.
+Optimise for work that audits confirm, not for work that gets accepted. Where an audit and a decision
 disagree, the audit wins.
 
 HOW TO WORK

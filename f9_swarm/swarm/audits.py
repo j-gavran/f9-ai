@@ -28,7 +28,7 @@ from f9_swarm.agents.claude import ClaudeModel
 from f9_swarm.compute.hosts import LocalModel
 from f9_swarm.config import Config
 from f9_swarm.log import logger
-from f9_swarm.swarm.board import MERGE_OUTCOMES, OPEN_AUDITS, Board, BoardError, task_ref
+from f9_swarm.swarm.board import OPEN_AUDITS, Board, BoardError, task_ref
 from f9_swarm.swarm.branches import branch_of
 from f9_swarm.swarm.copies import BASE, IDENTITY, REPO, copies_of, share_mine
 from f9_swarm.swarm.crew import efforts_of
@@ -572,5 +572,5 @@ class Audits:
             "left": len(left), "left_challenged": sum(1 for _, _, was in left if was), "orders": list(ORDERS),
             "latest": latest, "spot": [audit for audit in self.board.audits("done") if audit["spot"]
                                         and not audit["person"]],
-            "merges": self.board.merge_counts(), "outcomes": list(MERGE_OUTCOMES), "verdicts": list(VERDICTS),
+            "verdicts": list(VERDICTS),
         }  # fmt: skip

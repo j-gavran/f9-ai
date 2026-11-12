@@ -58,9 +58,7 @@ class Optimizer:
         ]
 
     def overview(self) -> dict[str, Any]:
-        """Return all the page shows: the audits and the merge outcomes, the distillations and the versions, and the
-        models to pick from.
-        """
+        """Return all the page shows: the audits, the distillations and the versions, and the models to pick from."""
         return {
             "audits": self.audits.overview(), "distill": self.distillations.overview(), "models": self.models(),
             "results": self.swarm.board.version_results(),

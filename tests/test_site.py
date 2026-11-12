@@ -1148,11 +1148,10 @@ def test_a_result_shows_its_evidence_and_the_library_tab_the_role_library():
     assert "${libraryRoles(data.roles)}" in front and "function libraryRoles(" in front
 
 
-def test_the_final_report_asks_its_owner_what_was_merged_and_the_masters_have_prompt_optimization():
+def test_the_final_report_shows_the_report_alone_and_the_masters_have_prompt_optimization():
     page = SITE.read_text()
     view = page[page.index("async function viewReport(") : page.index("// The crew: its owner picks it here")]
-    assert 'api("/api/merges")' in view and "${mergeCard(merges)}" in view and "merges.editable" in view
-    assert 'send("/api/merges", {outcomes})' in page and 'select.value = "merged"' in page  # All merged, one click
+    assert 'api("/api/report")' in view and "merge" not in view  # what its owner merged is not asked: audits tell
     front = FRONT.read_text()
     assert "viewOptimize();" in front and '"optimize", "library"];  // views with a form' in front
     optimize = front[
@@ -1162,7 +1161,6 @@ def test_the_final_report_asks_its_owner_what_was_merged_and_the_masters_have_pr
         'api("/api/optimize")',
         "audits.spot.map(",
         "data-judge=",
-        "audits.merges[outcome]",
         'id="audit-stop"',
         "effortOptions(data.models, settings.model",
     ):

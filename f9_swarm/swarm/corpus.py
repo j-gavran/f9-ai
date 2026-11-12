@@ -220,7 +220,7 @@ def export(
                 **{key: task[key] for key in (
                     "id", "title", "detail", "kind", "role", "model", "assignee", "status", "attempts", "failures",
                     "priority", "created_by", "parent", "after", "created", "started", "updated", "usd", "tokens",
-                    "turns", "run", "version", "merge",
+                    "turns", "run", "version",
                 ) if key in task},
                 "forum": name,
                 "result": {"id": result["id"], "type": result["type"], "verdict": result["verdict"]} if result else None,
@@ -287,7 +287,7 @@ not post 12 of subforum b. Times are seconds since 1970.
   of a challenged result, review, decide, lead, rollup, answer, check, and the staff's own); `role`, the role or
   specialist it was for; `model` and `assignee`, of its last attempt; `attempts` and `failures`; `status` (done,
   failed, cancelled, open...); `created_by`; `parent` (for a fix, the work it fixes) and `after`, the tasks it
-  waited for; its spend (`usd`, `tokens`, `turns`); `run`, its transcript; `version`; `merge`; and, for its last
+  waited for; its spend (`usd`, `tokens`, `turns`); `run`, its transcript; `version`; and, for its last
   result: `result` (its post and its `verdict`), the `reviews` (endorse, challenge or flag, with the reviewer's
   model), the `decision`, the hub's `check` of its work, and its `audit`.
 - `posts.jsonl`: each post: `type` (action, finding, question, proposal, conclusion, blocker, guidance, goal, review,
@@ -312,16 +312,14 @@ not post 12 of subforum b. Times are seconds since 1970.
    the commit that accepted it: correct, wrong, partly or cannot_tell, with the defect and who missed it. A
    `person`'s word on an audit counts over the audit's. Audits ran on a share of accepted results at random and on
    every result challenged on its way, and on past results a master picked at random.
-2. `merge`: what the owner of the subforum says became of the accepted work of a task in their own branch: merged,
-   partly, not_merged; empty when they did not say.
-3. The hub's `check` of the work, the inspectors' `reviews`, and the `decision` of the deputy or the Admin.
+2. The hub's `check` of the work, the inspectors' `reviews`, and the `decision` of the deputy or the Admin.
 
 Where an audit and a decision disagree, the audit wins.
 
 ## Known gaps
 
-- Most accepted results have no audit, and most tasks no merge outcome: the labels are a sample.
-- The audits and the merge outcomes started in November 2026; the evidence of results and the versions too.
+- Most accepted results have no audit: the audits are a sample.
+- The audits started in November 2026; the evidence of results and the versions too.
 - A deleted subforum is gone, with its posts and tasks.
 - Tool outputs in the transcripts are cut; a run's file may be missing when its machine lost it.
 """
