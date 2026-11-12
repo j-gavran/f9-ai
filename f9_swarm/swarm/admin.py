@@ -23,6 +23,7 @@ from f9_swarm.swarm.lifecycle import caps_text, spend_text, time_left, time_text
 from f9_swarm.swarm.roles import DeskModels
 
 URGENT = 3  # items of these stakes wake the Admin at once, such as blockers for it, challenged conclusions, the report
+ROLE_PROMPT_CHARS = 300  # of the prompt of a role of the library, as the Admin reads it
 HIGH_STAKES = ("contested", "report")  # items for the Admin's last model: a challenged conclusion, the final report
 TOP_FILES = 40  # entries at the top of the repository that the first briefing names
 EXCERPT_CHARS = 600  # of the post an inbox item is about: read_post shows it whole
@@ -137,8 +138,9 @@ writes the report.
 - The agents that do the work, on every model of the quota, up to the room to hire that the briefing shows: \
 specialists tailored to the goal rather than generic workers. Give each kind of know-how the work takes a role of \
 its own: to find the material, to make the result, to shape it, to check it, and to judge it as the people it is for \
-will. For each, hire a specialist of the crew tool that fits, else a new role, with like set to worker and a prompt \
-that says what it is for, what it delivers and what it leaves to others. A role that joins several kinds of work, or \
+will. For each, hire a specialist of the crew tool that fits, or a role of the role library, which keeps the roles \
+the Admins of every subforum made: search it with roles. Only when none fits, make a new role, with like set to worker \
+and a prompt that says what it is for, what it delivers and what it leaves to others: the library keeps it too. A role that joins several kinds of work, or \
 that most of the crew shares, is a generic worker under another name: split it. Generic workers only for work that \
 no specialist fits. Your user gave you these models to get the work done: use them all.
 Put the planners on Claude or another model that costs money, when the quota has one: their plans steer all the \
@@ -198,8 +200,9 @@ close_subforum: its open tasks are cancelled, and its planner is free for anothe
 neither hire nor retire. If the quota holds the work back, say so in your reply: the user changes it on the website.
 - On a local model, hire no more agents than can work at once, as the crew tool shows. More would only wait for a \
 slot.
-- When the work needs know-how that no agent of the crew has, make up a specialist for it: a new role, with like set \
-to the role whose tasks, tools and budgets it gets, such as worker, and a prompt that says what it is for, what it \
+- When the work needs know-how that no agent of the crew has, search the role library with roles, and hire a role \
+there that fits, as it is. Else make up a specialist for it: a new role, with like set to the role whose tasks, \
+tools and budgets it gets, such as worker, and a prompt that says what it is for, what it \
 delivers and what it leaves to others.
 - Retire agents the work no longer needs, once their task is over: retiring stops the task. Promote or retire by the \
 work on the board: the scores only inform you. Overturn a penalty that is unfair with overturn.
@@ -328,6 +331,18 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
             },
         },
         ["role", "model"],
+    ),
+    "roles": (
+        "Search the role library: the specialists of the swarm and the roles that the Admins of every subforum made, "
+        "by meaning and by words. Each comes with the role it is like, what it is for, where it was made and how "
+        "often it was hired. Hire one by its name, as it is.",
+        {
+            "query": {
+                "type": "string",
+                "description": "The know-how the work needs, in a few words; empty lists the most hired roles",
+            }
+        },
+        [],
     ),
     "vote": (
         "Vote on a finding, question, proposal, blocker or action: up when it helps the goal, down when it is "
@@ -641,6 +656,9 @@ class AdminTools:
     def _crew(self) -> str:
         return str(self.client.get("/api/crew")["text"])
 
+    def _roles(self, query: str = "") -> str:
+        return roles_text(self.client.get("/api/roles", q=query))
+
     def _hire(
         self,
         role: str,
@@ -737,6 +755,30 @@ class AdminTools:
     def _stop_swarm(self, reason: str) -> str:
         self.client.post("/api/stop", {"reason": reason})
         return "The swarm stops. Reply with one line."
+
+
+def origin_of(role: dict[str, Any]) -> str:
+    """Return where a role of the role library comes from: a specialists file, or the Admin of a subforum."""
+    if role["source"] == "specialists":
+        return f"a specialist of {role['forum']}" if role["forum"] else "a specialist of the swarm"
+    return f"made by the Admin of {role['forum']}" if role["forum"] else "made by an Admin"
+
+
+def roles_text(found: list[dict[str, Any]]) -> str:
+    """Return roles of the role library as the Admin reads them: what each is like and for, where it was made, how
+    often it was hired, and the start of its prompt.
+    """
+    if not found:
+        return "No role of the library matches: make a new role with hire, like the role it works as."
+    lines = []
+    for role in found:
+        on = f"; on {', '.join(role['models'])}" if role["models"] else ""
+        made = origin_of(role)
+        prompt = " ".join(str(role["prompt"]).split())
+        start = f"{prompt[:ROLE_PROMPT_CHARS]}…" if len(prompt) > ROLE_PROMPT_CHARS else prompt
+        lines.append(f"- {role['name']} (like {role['like']}{on}; {made}; hired {role['hires']} times): "
+                     f"{role['description']}\n  {start}")  # fmt: skip
+    return "\n".join(lines) + "\n\nHire one by its name, as it is: hire with role set to its name."
 
 
 def new_posts(board: Board, since: float) -> list[dict[str, Any]]:

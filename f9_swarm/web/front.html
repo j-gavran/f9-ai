@@ -1493,6 +1493,8 @@ async function viewMaster() {
     <div class="card"><h3>Allocations</h3>${allocations ? `<table>${allocations}</table>` : none("None: the users share each model equally, and then the subforums of each user.")}
       ${form}
       <div class="meta" style="margin-top:6px">A weight of 2 gets twice the share of a model when several want it; a cap is the most agents at once; a reserve keeps slots of a GPU model while its holder wants them. A pc taken out of a model takes no new agent of it, and its server stops once idle.</div></div>
+    <div class="card"><h3>Role library</h3>${libraryRoles(data.roles || [])}
+      <div class="meta" style="margin-top:6px">The swarm's specialists, and every role an Admin made, kept for every subforum and when its subforum is deleted. Admins search it by meaning with their roles tool, and hire a role as it is.</div></div>
     <div class="card"><h3>Costs</h3><div class="acts">${resetCostsLink()}</div>
       <div class="meta" style="margin-top:6px">Clears the books of the whole swarm: the Costs tab, each subforum's costs and what its caps count, and each pledge's spend today, from zero again. The names of deleted subforums stay taken.</div></div>
     <div class="card"><h3>What the masters did</h3>${log || none("Nothing yet.")}</div>`;
@@ -1556,6 +1558,15 @@ function mountAllocations(data) {
 
 // The crew of a subforum, for a master: the editor its owner has, which a master saves as its owner would, with a
 // reason that the masters' log keeps and the subforum hears.
+// The roles of the role library, the most hired first: what each is like and for, where it came from, its models.
+function libraryRoles(roles) {
+  if (!roles.length) return '<div class="meta">No role yet.</div>';
+  const rows = roles.map((role) => `<tr><td><b>${esc(role.name)}</b></td><td>${esc(role.like)}</td>
+    <td>${role.source === "specialists" ? `specialists of ${role.forum ? esc(role.forum) : "the swarm"}` : `made by the Admin of ${esc(role.forum || "a subforum")}`}${role.user ? ` (${esc(role.user)})` : ""}</td>
+    <td>${role.models.length ? esc(role.models.join(", ")) : "any"}</td><td>${role.hires}</td><td>${esc(role.description)}</td></tr>`).join("");
+  return `<table><tr><th>Role</th><th>Like</th><th>From</th><th>Models</th><th>Hired</th><th>What it is for</th></tr>${rows}</table>`;
+}
+
 async function viewMasterCrew(forum) {
   if (!front.master) return '<div class="card error">The Master page is for the swarm\'s masters.</div>';
   const crew = await api(`/f/${encodeURIComponent(forum)}/api/crew/settings`);

@@ -62,6 +62,7 @@ from f9_swarm.swarm.crew import capacity_of
 from f9_swarm.swarm.executor import task_key
 from f9_swarm.swarm.hub import LOGO, Hub, NotFound, check_crew, crew_options, route
 from f9_swarm.swarm.knowledge import FIND, Knowledge, KnowledgeError
+from f9_swarm.swarm.library import RoleLibrary, description_of
 from f9_swarm.swarm.lifecycle import ADMIN_MODES, check_time, files_of, time_left
 from f9_swarm.swarm.link import AS_HEADER, FORUM_HEADER, prepare_shared
 from f9_swarm.swarm.master import Master
@@ -164,6 +165,9 @@ class Swarm:
             if folder
             else None
         )
+        # The role library: every subforum's specialists and the roles their Admins made, beside the board.
+        self.library = RoleLibrary(self.directory / "library.db")
+        self.seed_library()
 
     def is_master(self, user: str) -> bool:
         """Return whether `user` is a master of the swarm, who steers every subforum, job, pc and user: one of
@@ -193,7 +197,7 @@ class Swarm:
         board = self.board.scope(forum)
         directory = self.forums / forum
         executor = PoolExecutor(self.pool, forum, board.get("owner"), board)
-        return Hub(self.config_of(directory), directory, self.config_file, executor, board)
+        return Hub(self.config_of(directory), directory, self.config_file, executor, board, self.library)
 
     def open_hub(self, forum: str) -> Hub:
         """Start the hub of subforum `forum` and return it."""
@@ -214,6 +218,36 @@ class Swarm:
             if forum not in self._views:
                 self._views[forum] = self.make_hub(forum)
             return self._views[forum]
+
+    def seed_library(self) -> int:
+        """Keep in the role library the specialists of the swarm and of each subforum, and the roles the Admins made
+        that the board still has: each once, by its name. Return how many are new.
+        """
+        added = 0
+        for specialist in self.config.specialists.values():
+            added += self.library.add(
+                specialist.name, specialist.like, specialist.description, specialist.prompt or specialist.description,
+                specialist.models, "specialists",
+            )  # fmt: skip
+        for forum in self.board.forums():
+            board = self.board.scope(forum)
+            owner = board.get("owner")
+            known = set(self.config.roles)
+            directory = self.forums / forum
+            if directory.is_dir():
+                specialists = self.config_of(directory).specialists
+                known |= set(specialists)
+                for specialist in specialists.values():
+                    added += self.library.add(
+                        specialist.name, specialist.like, specialist.description,
+                        specialist.prompt or specialist.description, specialist.models, "specialists", forum, owner,
+                    )  # fmt: skip
+            for actor in board.actors():
+                role, like, prompt = str(actor["role"]), str(actor["spec"]), str(actor["prompt"])
+                if like in self.config.roles and role not in known and prompt.strip():
+                    about = description_of(prompt, role, like)
+                    added += self.library.add(role, like, about, prompt, [], "admin", forum, owner)
+        return added
 
     def load(self) -> None:
         """Start the hubs of the subforums that were open when the daemon last stopped."""
@@ -987,9 +1021,10 @@ class Swarm:
             wait = self.embed_round(model.name)
 
     def embed_round(self, model: str) -> float:
-        """Embed a batch of the posts and one of the tasks without a vector of embedding model `model`, and return
-        how long to wait for the next round: at once while posts from before wait, longer when no runner reaches
-        the GPU pcs or no pc serves the model.
+        """Embed a batch of the posts and one of the tasks without a vector of embedding model `model`, then one of
+        the roles of the library and one of the passages of the knowledge base, and return how long to wait for the
+        next round: at once while posts from before wait, longer when no runner reaches the GPU pcs or no pc serves
+        the model.
         """
         wait = EMBED_EVERY
         self.board.keep_vectors_of(model)
@@ -1006,6 +1041,18 @@ class Swarm:
             )
             if len(rows) == EMBED_BATCH:
                 wait = 0.1
+        if wait == EMBED_EVERY:  # the roles of the library, which the Admins search by meaning
+            self.library.keep_vectors_of(model)
+            roles = self.library.unembedded(EMBED_BATCH)
+            if roles:
+                vectors = self.pool.embed([text for _, text in roles])
+                if vectors is None:
+                    return EMBED_BACKOFF
+                self.library.store_vectors(
+                    [(role, vector) for (role, _), vector in zip(roles, vectors, strict=True)], model
+                )
+                if len(roles) == EMBED_BATCH:
+                    wait = 0.1
         if self.knowledge is not None and wait == EMBED_EVERY:  # after the board's: its posts are news for agents
             self.knowledge.keep_vectors_of(model)
             passages = self.knowledge.unembedded(KNOWLEDGE_BATCH)
@@ -1149,6 +1196,7 @@ class Swarm:
                 hub.checker.stop(5)  # their processes run on, on the runners, and their hubs go on at the next start
             (self.directory / "daemon.json").unlink(missing_ok=True)
             (self.directory / "login.sock").unlink(missing_ok=True)
+            self.library.close()
             self.board.close()
             logger.info("The swarm's daemon stopped")
 

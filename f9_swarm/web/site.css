@@ -428,3 +428,6 @@ svg.chart [data-heat]:hover { stroke: var(--viz-ink); stroke-width: 1; }
   .meter-fig { grid-column: 1 / -1; }
   .home-grid { grid-template-columns: 1fr; }
 }
+.evidence .body > div { margin: 2px 0; }
+.evidence-command { font-size: 12px; margin-top: 6px; }
+.evidence-output { max-height: 160px; overflow: auto; font-size: 11px; margin: 2px 0 4px; }

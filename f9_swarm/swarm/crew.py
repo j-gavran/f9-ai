@@ -23,6 +23,8 @@ from f9_swarm.swarm.checks import endorsed as endorsed_post
 from f9_swarm.swarm.checks import facts, hold
 from f9_swarm.swarm.closures import table
 from f9_swarm.swarm.executor import Executor, LocalExecutor, task_key, task_of_key
+from f9_swarm.swarm.library import QUERY as LIBRARY_QUERY
+from f9_swarm.swarm.library import RoleLibrary, description_of
 from f9_swarm.swarm.lifecycle import GONE, discard, scratch_of
 from f9_swarm.swarm.powers import Actor, Forbidden
 from f9_swarm.swarm.reputation import Reputation
@@ -66,6 +68,12 @@ OUTCOMES = {
     "check": ("confirm", "contest", "add", "none"),  # another agent's check of a new finding; none: its run ended
 }
 LONG_KINDS = ("report", "checkpoint")  # drafts that read the whole knowledge base: four times the budget
+# The evidence of a result: what its agent said, and what its process measured, each this long at most.
+EVIDENCE_CHARS = 500
+EVIDENCE_FILES = 200
+EVIDENCE_COMMANDS = 20
+EVIDENCE_OUTPUT = 600
+REPORTED = ("conclusion", "finding", "blocker")  # the posts a work task's report makes
 ONE_ROLE = 6  # agents that do work, from which the hub says so when most of them share one role
 SHORT_KINDS = ("discuss", "reply", "check")  # a round, answers to messages, a check: a quarter of the budget
 MATERIAL_CHARS = 12000
@@ -177,8 +185,10 @@ class Crew:
         config_file: Path,
         reputation: Reputation,
         executor: Executor | None = None,
+        library: RoleLibrary | None = None,
     ) -> None:
         self.config = config
+        self.library = library  # the swarm's role library, of every subforum; none for a swarm of one's own
         self.reputation = reputation
         reputation.flagged = self.flag_score  # a score that falls low goes to the deputy
         self.settings = config.swarm
@@ -384,6 +394,13 @@ class Crew:
             if like not in ("", spec) or prompt not in ("", own):
                 raise BoardError(f"Role {role} exists already: hire it as it is, or make a role of another name.")
             return spec, own
+        kept = self.library.get(role) if self.library is not None else None
+        if kept is not None and kept["like"] in self.config.roles:  # a role an Admin made for another subforum
+            if like not in ("", kept["like"]) or prompt not in ("", kept["prompt"]):
+                raise BoardError(
+                    f"Role {role} is in the role library already: hire it as it is, or make a role of another name."
+                )
+            return str(kept["like"]), str(kept["prompt"])
         if like not in self.config.roles:
             known = ", ".join([*self.config.roles, *self.config.specialists]) or "none"
             raise BoardError(
@@ -421,6 +438,9 @@ class Crew:
         specialist = self.config.specialists.get(role)
         if specialist is not None and model not in specialist.models:
             raise BoardError(f"A {role} works on {', '.join(specialist.models)}, not on {model}.")
+        kept = self.library.get(role) if self.library is not None and spec != role else None
+        if specialist is None and kept is not None and kept["models"] and model not in kept["models"]:
+            raise BoardError(f"A {role} works on {', '.join(kept['models'])}, not on {model}.")
         for wanted in skills or []:
             if wanted not in self.config.skills:
                 raise BoardError(f"There is no skill {wanted}: give one of {', '.join(self.config.skills) or 'none'}.")
@@ -453,7 +473,60 @@ class Crew:
         for item in self.board.inbox("admin"):
             if item["kind"] == "crew":
                 self.board.resolve(item["id"], f"hired {', '.join(names)}")
+        if self.library is not None and spec != role:  # a specialist, or a role made like another: every subforum's
+            if kept is None:
+                source = "specialists" if specialist is not None else "admin"
+                about = specialist.description if specialist is not None else description_of(own, role, spec)
+                models = specialist.models if specialist is not None else []
+                self.library.add(role, spec, about, own, models, source, self.board.forum, self.board.get("owner"))
+            self.library.hired(role, len(names))
         return names
+
+    def said_evidence(self, post_id: int | None, data: dict[str, Any]) -> None:
+        """Keep on result `post_id` what its agent said of its evidence in its report: the test that fails before its
+        change and passes after, and what it did not verify. The files and the commands come measured, as it ends.
+        """
+        said = {key: " ".join(str(data.get(key) or "").split())[:EVIDENCE_CHARS] for key in ("test", "unverified")}
+        if post_id is not None and any(said.values()):
+            self.board.add_evidence(post_id, {key: value for key, value in said.items() if value})
+
+    def evidence(self, actor: Actor, data: dict[str, Any]) -> int | None:
+        """Add the evidence that the process of `actor` measured as its attempt at a task ended, the files its branch
+        changed and the commands it ran, to the result it reported in that attempt; and return that post, None when it
+        reported none: its own latest result of the task, unless an earlier attempt measured it already.
+        """
+        task = int(data.get("task") or 0)
+        reported = None
+        for post in self.board.latest_posts(limit=200):
+            if post["task"] == task and post["author"] == actor.name and post["type"] in REPORTED:
+                reported = post  # the latest first: the report of this attempt, if it made one
+                break
+        if reported is None or "files" in reported["evidence"]:
+            return None
+        files = [str(name)[:EVIDENCE_CHARS] for name in data.get("files") or [] if str(name).strip()][:EVIDENCE_FILES]
+        commands = []
+        for found in data.get("commands") or []:
+            if isinstance(found, dict) and str(found.get("command") or "").strip():
+                code = found.get("exit")
+                commands.append({
+                    "command": str(found["command"])[:EVIDENCE_CHARS],
+                    "exit": int(code) if isinstance(code, int) and not isinstance(code, bool) else None,
+                    "output": str(found.get("output") or "")[-EVIDENCE_OUTPUT:],
+                })  # fmt: skip
+        self.board.add_evidence(int(reported["id"]), {"files": files, "commands": commands[-EVIDENCE_COMMANDS:]})
+        return int(reported["id"])
+
+    def library_search(self, query: str, k: int = 8) -> list[dict[str, Any]]:
+        """Return the roles of the role library that best match `query`, by meaning and by words: by words alone when
+        no runner embeds the query now. Raises BoardError for a swarm without a library.
+        """
+        if self.library is None:
+            raise BoardError("This swarm has no role library: it runs without the swarm's daemon.")
+        vector = None
+        if query.strip() and self.library.vectors:
+            found = self.executor.embed([f"{LIBRARY_QUERY}{query.strip()}"])
+            vector = found[0] if found else None
+        return self.library.search(query, vector, k)
 
     def describe(self, roles: bool = True, grouped: bool = False) -> str:
         """Return the crew as the Admin reads it: the roles, specialists and skills it may hire and give if `roles`,
@@ -467,8 +540,17 @@ class Crew:
                 said = role.description or " ".join(role.prompt.split())
                 about = f": {said}" if said else ""
                 lines.append(f"- {role.name} ({', '.join(role.kinds)}, {role.mode} tools, {role.rank}){about}")
-            for name, (like, prompt) in self.made_roles().items():
+            made = self.made_roles()
+            for name, (like, prompt) in made.items():
                 lines.append(f"- {name} (made like {like}): {' '.join(prompt.split())}")
+            if self.library is not None:
+                known = {*self.config.roles, *self.config.specialists, *made}
+                more = sum(1 for kept in self.library.roles() if kept["name"] not in known)
+                if more:
+                    lines.append(
+                        f"- and {counted(more, 'role')} of the role library, made for other subforums: search it with "
+                        "roles, and hire one by its name, as it is"
+                    )
             lines.append("")
             if self.config.specialists:
                 offered = set()
@@ -2527,6 +2609,7 @@ class Crew:
                     "checked": True,
                 },
             )
+            self.said_evidence(post_id, data)
             status = {"done": "review", "failed": "failed", "blocked": "open"}[outcome]
             if outcome == "done":  # its review covers the findings it posted on the way: their checks that wait end
                 for check in self.in_flight("check"):
@@ -2600,6 +2683,7 @@ class Crew:
                     "checked": True,
                 }  # fmt: skip
                 post_id = post(actor, {**fix, "task": task["id"], "subforum": task["subforum"]})
+                self.said_evidence(post_id, data)
                 self.board.update_post(original, verdict="revised")
                 self.board.resolve_post(original, f"revised by #{post_id}")
                 self.drop_reviews(original, f"#{original} was revised by #{post_id}.")

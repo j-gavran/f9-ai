@@ -57,7 +57,11 @@ ADDED = (
     ("tasks", "tools", "TEXT NOT NULL DEFAULT '[]'"),
     ("usage", "client", "TEXT NOT NULL DEFAULT ''"),
     ("usage", "requests", "INTEGER NOT NULL DEFAULT 0"),
+    ("tasks", "version", "TEXT NOT NULL DEFAULT ''"),
+    ("posts", "version", "TEXT NOT NULL DEFAULT ''"),
+    ("posts", "evidence", "TEXT NOT NULL DEFAULT '{}'"),
 )
+PROMPTS = "config"  # the version of the prompts a subforum runs with when none is chosen: those of the config
 TOOL_VIAS = (
     "board",
     "agent",
@@ -239,8 +243,9 @@ def _row(row: sqlite3.Row | None) -> dict[str, Any] | None:
         "closes",
         "topics",
         "tools",
+        "evidence",
     ):
-        if isinstance(data.get(key), str):  # JSON lists; `calls` is also the count of calls in the meters
+        if isinstance(data.get(key), str):  # JSON; `calls` is also the count of calls in the meters
             data[key] = json.loads(data[key])
     return data
 
@@ -935,12 +940,32 @@ class Board:
             )
             db.execute(
                 "INSERT INTO posts (id, forum, author, type, title, body, thread, parent, refs, disputes, task, subforum,"
-                " state, review, created, topics) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " state, review, created, topics, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (post_id, self.forum, author, kind, title, body, post_id if thread is None else thread, reply_to,
                  json.dumps(keys), json.dumps(sorted(set(disputes or []))), task, subforum, "visible", review,
-                 time.time(), tagged),
+                 time.time(), tagged, self._prompts(db)),
             )  # fmt: skip
         return post_id
+
+    def _prompts(self, db: sqlite3.Connection) -> str:
+        """Return the version of the prompts this subforum runs with, in transaction `db`: PROMPTS by default."""
+        found = db.execute("SELECT value FROM meta WHERE forum = ? AND key = 'prompts'", (self.forum,)).fetchone()
+        return str(found[0]) if found is not None and found[0] else PROMPTS
+
+    def add_evidence(self, post_id: int, evidence: dict[str, Any]) -> None:
+        """Add `evidence` to the result that post `post_id` reports, beside what it holds: the files the work
+        changed, the commands its agent ran, and the test and what was not verified, as its agent said them.
+        """
+        with self._write() as db:
+            found = db.execute(
+                "SELECT evidence FROM posts WHERE forum = ? AND id = ?", (self.forum, post_id)
+            ).fetchone()
+            if found is None:
+                return
+            merged = {**json.loads(found[0] or "{}"), **evidence}
+            db.execute(
+                "UPDATE posts SET evidence = ? WHERE forum = ? AND id = ?", (json.dumps(merged), self.forum, post_id)
+            )
 
     def get_post(self, post_id: int) -> dict[str, Any] | None:
         """Return post `post_id` of this subforum, with its `forum`."""
@@ -1404,12 +1429,12 @@ class Board:
             )
             db.execute(
                 "INSERT INTO tasks (id, forum, title, detail, role, priority, status, assignee, created_by, parent, subforum,"
-                " created, updated, kind, post, after, closes, tools)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " created, updated, kind, post, after, closes, tools, version)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     task_id, self.forum, title, detail, role, priority, status, assignee, created_by, parent, subforum,
                     now, now, kind, post, json.dumps(sorted(set(after or []))), json.dumps(closes or []),
-                    json.dumps(sorted(set(tools or []))),
+                    json.dumps(sorted(set(tools or []))), self._prompts(db),
                 ),
             )  # fmt: skip
         return task_id

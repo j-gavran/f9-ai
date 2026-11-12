@@ -60,6 +60,7 @@ from f9_swarm.swarm.checks import Checker, before_of, check_text, command_of, cu
 from f9_swarm.swarm.closures import labels_of, register, status, table
 from f9_swarm.swarm.crew import PLANNING_KINDS, TASK_TOOLS, Crew, efforts_of
 from f9_swarm.swarm.executor import Executor
+from f9_swarm.swarm.library import RoleLibrary
 from f9_swarm.swarm.lifecycle import check_time, discard, files_of, time_left, time_text
 from f9_swarm.swarm.powers import Actor, Forbidden, PowersConfig
 from f9_swarm.swarm.reputation import Reputation
@@ -290,6 +291,7 @@ class Hub:
         config_file: Path,
         executor: Executor | None = None,
         board: Board | None = None,
+        library: RoleLibrary | None = None,
     ) -> None:
         self.config = config
         self.settings = config.swarm
@@ -309,7 +311,7 @@ class Hub:
         self._merging = threading.Lock()  # one merge into the integration branch at a time
         self._last_meter = time.time()
         self.reputation = Reputation(config, self.board)
-        self.crew = Crew(config, self.board, directory, config_file, self.reputation, executor)
+        self.crew = Crew(config, self.board, directory, config_file, self.reputation, executor, library)
         self.config_file = config_file
         self._config_mtime = self._mtime()
         self.desk = AdminDesk(config, self.board, directory, self.crew)
@@ -1934,6 +1936,8 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
             return {**found, "about": said, "posts": board.posts_by(parts[1]), "events": board.events(parts[1])}
         if parts == ["profiles"]:
             return hub.crew.profiles(query.get("agent") or None)
+        if parts == ["roles"]:  # the swarm's role library, by meaning and by words, for the Admin to hire from
+            return hub.crew.library_search(query.get("q", ""), _int(query.get("k") or 8, "k"))
         if parts == ["tasks"]:
             return board.tasks(query.get("status"))
         if len(parts) == 2 and parts[0] == "tasks":
@@ -2057,6 +2061,9 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
         if parts == ["report"]:
             hub.powers.check(actor, "report")
             return hub.crew.report(actor, data, hub.post, hub.settle)
+        if parts == ["evidence"]:  # what the process of an agent measured as its attempt ended
+            hub.powers.check(actor, "report")
+            return {"post": hub.crew.evidence(actor, data)}
         if parts == ["agents"]:
             hub.powers.check(actor, "hire")
             if hub.crew.picked():

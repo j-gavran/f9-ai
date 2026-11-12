@@ -1136,3 +1136,13 @@ def test_the_scripts_of_every_page_are_javascript_that_parses(tmp_path):
         )  # as the browser runs them, in one scope
         done = subprocess.run(["node", "--check", str(path)], capture_output=True, text=True, timeout=60)
         assert done.returncode == 0, f"{name}: {done.stderr}"
+
+
+def test_a_result_shows_its_evidence_and_the_master_page_the_role_library():
+    page = SITE.read_text()
+    evidence = page[page.index("function evidenceOf(") : page.index("async function viewThread(")]
+    for part in ("Test, before and after", "Not verified", "Files changed", "Commands it ran", "kept(`evidence:"):
+        assert part in evidence
+    assert "${evidenceOf(post)}" in page  # under every post that has it
+    front = FRONT.read_text()
+    assert "<h3>Role library</h3>${libraryRoles(data.roles || [])}" in front and "function libraryRoles(" in front

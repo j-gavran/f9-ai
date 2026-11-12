@@ -17,6 +17,12 @@ from f9_swarm.locks import held
 from f9_swarm.log import logger
 
 PLACEMENT_SECONDS = 120.0  # how long a run waits for another to choose its host, before it chooses without
+# The shell commands of a run, as the evidence of a result: its tools, how many it keeps, and how much of each.
+SHELL_TOOLS = ("bash", "Bash")  # the agent's, and Claude Code's
+COMMANDS = 20
+COMMAND_CHARS = 300
+OUTPUT_CHARS = 600  # the end of its output, where the result and the errors are
+EXIT_CODE = re.compile(r"\[exit code (-?\d+)\]")  # as the agent's bash tool says it
 
 
 @dataclass
@@ -85,6 +91,33 @@ class Run:
                 if name:
                     counts[name] = counts.get(name, 0) + 1
         return counts
+
+    def commands(self, limit: int = COMMANDS) -> list[dict[str, Any]]:
+        """Return the shell commands of the run, the latest `limit`, each with the end of its output and its exit code
+        when its tool said it: those before its compactions too, of an agent's loop or a Claude session alike.
+        """
+        messages = [*self.earlier, *self.messages]
+        outputs = {m.get("tool_call_id"): str(m.get("content") or "") for m in messages if m.get("role") == "tool"}
+        found = []
+        for message in messages:
+            for call in message.get("tool_calls") or []:
+                function = call.get("function") or {}
+                if function.get("name") not in SHELL_TOOLS:
+                    continue
+                try:
+                    arguments = json.loads(function.get("arguments") or "{}")
+                except json.JSONDecodeError:
+                    continue
+                command = str(arguments.get("command") or "") if isinstance(arguments, dict) else ""
+                if not command:
+                    continue
+                output = outputs.get(call.get("id"), "")
+                code = EXIT_CODE.search(output)
+                found.append({
+                    "command": command[:COMMAND_CHARS], "exit": int(code.group(1)) if code else None,
+                    "output": output[-OUTPUT_CHARS:],
+                })  # fmt: skip
+        return found[-limit:]
 
     @property
     def task(self) -> str:

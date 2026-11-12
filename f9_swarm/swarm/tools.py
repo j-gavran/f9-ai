@@ -28,6 +28,12 @@ REPORTS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
                 "description": "The result in plain words, without #ids, at most 100 characters",
             },
             "body": {"type": "string", "description": "Evidence, how you checked it, files changed; a few lines"},
+            "test": {
+                "type": "string",
+                "description": "A test that fails before your change and passes after it: its command, and what it "
+                "gave before and after. Empty when there is none",
+            },
+            "unverified": {"type": "string", "description": "What you did not verify. Empty when you verified it all"},
             "refs": {
                 "type": "array",
                 "items": {"type": ["integer", "string"]},
@@ -117,6 +123,12 @@ REPORTS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
             "outcome": {"type": "string", "enum": ["done", "holds", "failed"]},
             "title": {"type": "string", "description": "The revised conclusion, or your answer, in one line"},
             "body": {"type": "string", "description": "Evidence, how you checked it, files changed; a few lines"},
+            "test": {
+                "type": "string",
+                "description": "A test that fails before your change and passes after it: its command, and what it "
+                "gave before and after. Empty when there is none",
+            },
+            "unverified": {"type": "string", "description": "What you did not verify. Empty when you verified it all"},
             "refs": {
                 "type": "array",
                 "items": {"type": ["integer", "string"]},
