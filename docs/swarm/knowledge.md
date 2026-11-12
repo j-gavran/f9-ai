@@ -131,7 +131,11 @@ where it starts in `text.md`: the part of a long paper that a question needs, wi
 
 The documents connect, as in a graph: what one cites (the arXiv ids and DOIs of its TeX, its bibliography and its
 text), what its summary names (an `[[id]]` links to a document), what is close in meaning, and the topics they
-share.
+share. What is close in meaning is found by each document's head, a passage that stands for the whole of it: its
+title, its first ten authors (a collaboration's thousands would fill it), its abstract and its summary, up to 4000
+characters, all of it for 99 documents of 100. Each document connects to the five whose heads are nearest, at a
+cosine similarity of 0.5 or more. When the rule of heads changes, the daemon writes every head anew at its start,
+and only the heads embed again.
 
 ## Topics
 

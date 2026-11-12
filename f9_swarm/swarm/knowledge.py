@@ -69,7 +69,8 @@ FIND = 5  # passages of one document that a find gives
 READ_CHARS = 20_000  # of a file, per read
 SIMILAR = 0.5  # documents this close in meaning are connected in the graph: almost every document's five nearest
 NEIGHBOURS = 5  # at most, for each document: the graph lays the documents out by them, as a map of meaning
-HEAD_CHARS = 2000  # of the head of a document: its title, authors, abstract and summary
+HEAD_CHARS = 4000  # of the head of a document, which stands for it: the whole of it in 99 documents of 100
+HEAD_AUTHORS = 10  # authors in the head, then "et al.": a collaboration's thousands would fill it
 RECORDS = 100  # arXiv records asked for at once, ahead of a list of papers
 TOPICS = 8  # of a document, at most: a review files a paper under one to seven of its sections
 MIN_TOPICS = 3  # that a summary files its document under, at least
@@ -511,6 +512,17 @@ def passages(text: str, tex: bool) -> list[tuple[str, str]]:
         if current:
             found.append((section, current))
     return found[:CHUNKS]
+
+
+def head_of(doc: str, meta: dict[str, Any], summary: str) -> str:
+    """Return the head of document `doc` of `meta` and `summary`, the passage that stands for the whole of it, whose
+    vector finds the documents close in meaning: its title, its first HEAD_AUTHORS authors, its abstract and its
+    summary, at most HEAD_CHARS.
+    """
+    names = [str(name) for name in meta.get("authors") or []]
+    authors = ", ".join(names[:HEAD_AUTHORS]) + (" et al." if len(names) > HEAD_AUTHORS else "")
+    parts = (str(meta.get("title") or doc), authors, str(meta.get("abstract") or ""), _strip_heading(summary))
+    return "\n\n".join(part for part in parts if part)[:HEAD_CHARS]
 
 
 def arxiv_entries(feed: bytes) -> list[dict[str, Any]]:
@@ -1315,9 +1327,7 @@ class Knowledge:
         authors = ", ".join(meta.get("authors") or [])
         line = _first_sentence(_strip_heading(summary) or str(meta.get("abstract") or "") or _strip_heading(text))
         topics = clean_topics(meta.get("topics") or [])
-        head = "\n\n".join(
-            part for part in (title, authors, str(meta.get("abstract") or ""), _strip_heading(summary)) if part
-        )[:HEAD_CHARS]
+        head = head_of(doc, meta, summary)
         tex = any(str(name).startswith("source/") for name in meta.get("files") or [])
         user = self._user_of(meta)
         with self._lock:
@@ -1358,6 +1368,42 @@ class Knowledge:
                 db.execute("ROLLBACK")
                 raise
             self.version += 1
+
+    def refresh_heads(self) -> int:
+        """Write the head of every document anew when the rule of heads changed since they were written, see
+        `head_of`, and return how many changed. Those heads embed again, the other passages stay as they are, and the
+        documents close in meaning are found again once every head has its vector, see `renear`.
+        """
+        rule = f"{HEAD_AUTHORS}:{HEAD_CHARS}"
+        with self._lock:
+            found = self._db.execute("SELECT value FROM meta WHERE key = 'head_rule'").fetchone()
+            if found is not None and found[0] == rule:
+                return 0
+            rows = self._db.execute(
+                "SELECT d.id, d.head, c.text FROM documents d JOIN chunks c ON c.rowid = d.head"
+            ).fetchall()
+        heads = {}
+        for row in rows:  # the files, outside the lock: the base works on meanwhile
+            meta = self._meta(row["id"])
+            if meta is not None:
+                summary = self.documents_dir / row["id"] / "summary.md"
+                head = head_of(row["id"], meta, summary.read_text(errors="replace") if summary.is_file() else "")
+                if head != row["text"]:
+                    heads[int(row["head"])] = (row["text"], head)
+        with self._lock:
+            changed = 0
+            for chunk, (old, head) in heads.items():
+                now = self._db.execute("SELECT text FROM chunks WHERE rowid = ?", (chunk,)).fetchone()
+                if now is None or now[0] != old:
+                    continue  # its document was indexed anew meanwhile, by the rule of now
+                self._db.execute("UPDATE chunks SET text = ? WHERE rowid = ?", (head, chunk))
+                self._db.execute("INSERT OR IGNORE INTO pending (chunk) VALUES (?)", (chunk,))
+                changed += 1
+            self._db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('head_rule', ?)", (rule,))
+            if changed:
+                self._db.execute("DELETE FROM meta WHERE key = 'neighbours'")
+                self.version += 1
+        return changed
 
     def _drop(self, doc: str, keep_document: bool = False) -> None:
         """Drop document `doc` from the index: its passages and their vectors, what it cites, and itself."""
@@ -1475,13 +1521,19 @@ class Knowledge:
 
     def renear(self) -> int:
         """Find again the documents close in meaning to each document, when NEIGHBOURS or SIMILAR changed since they
-        were found, and return how many documents were looked at: once, then never again until they change.
+        were found, or the heads were written anew, once every head has its vector; and return how many documents were
+        looked at: once, then never again until they change.
         """
         rule = f"{NEIGHBOURS}:{SIMILAR}"
         with self._lock:
             found = self._db.execute("SELECT value FROM meta WHERE key = 'neighbours'").fetchone()
             if (found is not None and found[0] == rule) or not self._has_vectors():
                 return 0
+            waiting = self._db.execute(
+                "SELECT 1 FROM pending p JOIN chunks c ON c.rowid = p.chunk WHERE c.part = 'head' LIMIT 1"
+            ).fetchone()
+            if waiting is not None:
+                return 0  # a head waits for its vector
             heads = self._db.execute("SELECT id, head FROM documents WHERE head IS NOT NULL").fetchall()
         looked = 0
         with self._lock:

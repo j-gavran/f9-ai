@@ -1100,12 +1100,15 @@ class Swarm:
 
     def keep_knowledge(self) -> None:
         """Bring the knowledge base up to date at the start: index what changed in its folder while the daemon was
-        down, find again the documents close in meaning to each when the rule of that changed, and name the users who
-        added the documents from before the users were kept.
+        down, write the heads anew when their rule changed, find again the documents close in meaning to each when the
+        rule of that changed, and name the users who added the documents from before the users were kept.
         """
         if self.knowledge is None:
             return
         self.knowledge.sync()
+        heads = self.knowledge.refresh_heads()
+        if heads:
+            logger.info(f"The knowledge base wrote the heads of {heads} document(s) anew: they embed again")
         looked = self.knowledge.renear()
         if looked:
             logger.info(f"The knowledge base found again the documents close in meaning to {looked} document(s)")
@@ -1224,6 +1227,12 @@ class Swarm:
                 )
                 if len(passages) == KNOWLEDGE_BATCH:
                     wait = 0.1
+            if len(passages) < KNOWLEDGE_BATCH:  # every passage has its vector: and the documents close in meaning?
+                looked = self.knowledge.renear()
+                if looked:
+                    logger.info(
+                        f"The knowledge base found again the documents close in meaning to {looked} document(s)"
+                    )
         return wait
 
     # The knowledge base, which every agent and user reads, and the agents whose skills give it keep.

@@ -239,6 +239,14 @@ def test_the_daemon_embeds_the_passages_after_the_board_and_searches_by_meaning(
     status, hits = call(url, token, "GET", "/api/knowledge/search", q="anything at all")
     assert status == 200 and hits[0]["id"] == "arxiv-2401.00001"  # by meaning: no word matches
     assert asked[-1] == (1, True)
+    # The rule of heads changes: at the next start the heads are written anew, and once they embed again, the
+    # documents close in meaning are found again.
+    monkeypatch.setattr(knowledge_module, "HEAD_AUTHORS", 1)
+    daemon.keep_knowledge()
+    rule = "SELECT value FROM meta WHERE key = 'neighbours'"
+    assert len(daemon.knowledge.unembedded(10)) == 1 and daemon.knowledge._db.execute(rule).fetchone() is None
+    daemon.embed_round("embedder")
+    assert daemon.knowledge.unembedded(1) == [] and daemon.knowledge._db.execute(rule).fetchone() is not None
 
 
 def test_the_knowledge_commands_search_show_add_and_remove(base, capsys, monkeypatch, tmp_path):

@@ -732,6 +732,38 @@ def test_the_documents_close_in_meaning_are_found_again_once_when_their_rule_cha
     assert [(row[0], row[1]) for row in kb._db.execute("SELECT a, b FROM similar")] == [tuple(sorted((paper, other)))]
 
 
+def test_a_head_names_the_first_authors_and_is_written_anew_when_the_rule_of_heads_changes(kb, monkeypatch):
+    paper = kb.add("2401.00001v2", "researcher-1")["id"]
+    other = kb.add("2301.00002", "researcher-1")["id"]
+    path = kb.documents_dir / paper / "meta.json"
+    meta = json.loads(path.read_text())
+    meta["authors"] = [f"Author {number}" for number in range(1, 2001)]  # a collaboration
+    path.write_text(json.dumps(meta))
+    assert kb.sync() == 1  # its meta changed: it is indexed anew
+
+    def head(doc):
+        query = "SELECT c.text FROM documents d JOIN chunks c ON c.rowid = d.head WHERE d.id = ?"
+        return kb._db.execute(query, (doc,)).fetchone()[0]
+
+    assert "Author 9, Author 10 et al.\n\nWe measure" in head(paper) and "Author 11" not in head(paper)
+    listed = {row["id"]: row for row in kb.documents()["documents"]}
+    assert listed[paper]["authors"].endswith("Author 2000")  # the document keeps them all
+    assert "A. Author, B. Author\n\n" in head(other)  # two, both named
+    kb.store_vectors([(chunk, vector(1.0, 0.1)) for chunk, _ in kb.unembedded(1000)], "embedder")
+    assert kb.refresh_heads() == 0  # written by the rule of now
+    monkeypatch.setattr(knowledge_module, "HEAD_AUTHORS", 1)  # the rule changes
+    assert kb.refresh_heads() == 2 and kb.refresh_heads() == 0  # once
+    assert "Author 1 et al." in head(paper) and "A. Author et al." in head(other)
+    heads = {row[0] for row in kb._db.execute("SELECT head FROM documents")}
+    waiting = kb.unembedded(1000)
+    assert {chunk for chunk, _ in waiting} == heads  # the heads alone embed again, their texts anew
+    assert kb.renear() == 0  # the documents close in meaning wait for them
+    kb.store_vectors([(chunk, vector(1.0, 0.2)) for chunk, _ in waiting], "embedder")
+    assert kb.renear() == 2 and kb.renear() == 0
+    assert knowledge_module.head_of("x", {"abstract": "y" * 9000}, "").startswith("x\n\nyyy")
+    assert len(knowledge_module.head_of("x", {"abstract": "y" * 9000}, "")) == knowledge_module.HEAD_CHARS
+
+
 def test_docling_writes_the_text_of_a_document_without_a_tex_source_or_a_text_of_its_own():
     original = knowledge_module.original_of
     assert original(["paper.pdf", "page.html"]) == "paper.pdf"  # the PDF a journal's page leads to
