@@ -2217,6 +2217,14 @@ class Board:
         order = "why != 'challenged', id" if status == "queued" else "id DESC"
         return self._all(f"SELECT * FROM audits WHERE status = ? ORDER BY {order} LIMIT ?", status, limit)  # noqa: S608  our text
 
+    def latest_audits(self, limit: int) -> list[dict[str, Any]]:
+        """Return the `limit` audits of every subforum that started last, or ended last: not those that never
+        started, queued or cancelled before.
+        """
+        return self._all(
+            "SELECT * FROM audits WHERE started IS NOT NULL ORDER BY COALESCE(ended, started) DESC LIMIT ?", limit
+        )
+
     def update_audit(self, audit: int, **fields: Any) -> None:
         """Change fields of audit `audit`, of whichever subforum."""
         allowed = {"status", "model", "agent", "revision", "verdict", "found", "audit_post", "spot", "person",

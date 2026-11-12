@@ -29,6 +29,7 @@ from f9_swarm.swarm.board import BoardError
 from f9_swarm.swarm.copies import BASE, IDENTITY, REPO, copies_of, share_mine
 from f9_swarm.swarm.forums import SHARED_DIR
 from f9_swarm.swarm.library import CONFIG
+from f9_swarm.swarm.subagents import LASTING
 
 if TYPE_CHECKING:
     from f9_swarm.config import Config
@@ -363,6 +364,10 @@ class Distillations:
     def start(self, master: str, data: dict[str, Any]) -> dict[str, Any]:
         """Start a distillation for master `master` with the settings of `data`; return it."""
         settings = self.checked(data)
+        why = self.swarm.subagents.unusable(settings["model"])
+        if why in LASTING:  # its passes would wait for good
+            raise BoardError(f"No pass can run on {settings['model']}: {why}. Pledge it on the Pledges page, or pick "
+                             "a model the pool gives now.")  # fmt: skip
         self.shared()
         if any(found["status"] in UNDER_WAY for found in self.library.distillations()):
             raise BoardError("A distillation is under way: one at a time.")
