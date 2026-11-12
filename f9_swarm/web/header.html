@@ -10,6 +10,7 @@
         <span class="menu" id="user-menu" role="menu" hidden>
           <a href="#/pledge" role="menuitem">Your pledge</a>
           <a href="#/master" role="menuitem" id="master-link" hidden>Swarm master</a>
+          <a href="#/optimize" role="menuitem" id="optimize-link" hidden>Prompt optimization</a>
         </span>
       </span>
       <button class="theme" id="theme" type="button" title="Theme"></button>
@@ -19,8 +20,8 @@
   <div id="subbar"></div>
 </header>
 <script>
-// The menu under your name: your pledge, and for the swarm's masters the Swarm master page. A click elsewhere, a
-// choice or Escape closes it.
+// The menu under your name: your pledge, and for the swarm's masters the Swarm master and Prompt optimization
+// pages. A click elsewhere, a choice or Escape closes it.
 (() => {
   const who = document.getElementById("who");
   const menu = document.getElementById("user-menu");

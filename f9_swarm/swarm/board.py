@@ -23,7 +23,7 @@ from typing import Any
 MEMBER_TYPES = ("action", "finding", "question", "proposal", "conclusion", "blocker")
 STAFF_TYPES = (*MEMBER_TYPES, "guidance")
 ADMIN_TYPES = (*STAFF_TYPES, "goal")
-SYSTEM_TYPES = ("review", "decision", "report", "checkpoint")  # written by the hub, never posted directly
+SYSTEM_TYPES = ("review", "decision", "report", "checkpoint", "audit")  # written by the hub, never posted directly
 VOTED_TYPES = ("finding", "question", "proposal", "blocker", "action")  # a conclusion is reviewed, not voted on
 LONG = 8  # a final report or a checkpoint may be this many times as long as a post
 VERDICTS = ("", "accepted", "rejected", "contested", "revised")  # revised: a fix after a challenge replaced it
@@ -44,7 +44,7 @@ PROGRESS_SECONDS = 30.0
 PROGRESS_FIELDS = frozenset({"heartbeat", "turns", "tokens", "usd", "calls", "warned"})  # of a task, not its state
 # The tables of a subforum that go with it when it is deleted; its usage and GPU time stay in the books.
 DELETED_TABLES = ("meta", "actors", "posts", "messages", "votes", "tasks", "events", "inbox", "checks", "comments",
-                  "closures")  # fmt: skip
+                  "closures", "audits")  # fmt: skip
 MAX_TOPICS = 5  # topics of a post or a subforum
 TOPIC_CHARS = 64
 # A post that has topic `?`.
@@ -60,8 +60,13 @@ ADDED = (
     ("tasks", "version", "TEXT NOT NULL DEFAULT ''"),
     ("posts", "version", "TEXT NOT NULL DEFAULT ''"),
     ("posts", "evidence", "TEXT NOT NULL DEFAULT '{}'"),
+    ("tasks", "merge", "TEXT NOT NULL DEFAULT ''"),
 )
 PROMPTS = "config"  # the version of the prompts a subforum runs with when none is chosen: those of the config
+# What the owner of a subforum says became of the work of an accepted task: merged into their own branch, in part,
+# or not; "" before they say.
+MERGE_OUTCOMES = ("merged", "partly", "not_merged")
+AUDIT_STATES = ("queued", "preparing", "running", "done", "failed")
 TOOL_VIAS = (
     "board",
     "agent",
@@ -192,6 +197,13 @@ CREATE TABLE IF NOT EXISTS closures (
     merge TEXT NOT NULL DEFAULT '', created REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS embedded (kind TEXT NOT NULL, ref INTEGER NOT NULL, PRIMARY KEY (kind, ref));
+CREATE TABLE IF NOT EXISTS audits (
+    id INTEGER PRIMARY KEY, forum TEXT NOT NULL DEFAULT '', post INTEGER NOT NULL, task INTEGER, why TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'queued', model TEXT NOT NULL DEFAULT '', agent TEXT NOT NULL DEFAULT '',
+    revision TEXT NOT NULL DEFAULT '', verdict TEXT NOT NULL DEFAULT '', found TEXT NOT NULL DEFAULT '{}',
+    audit_post INTEGER, spot INTEGER NOT NULL DEFAULT 0, person TEXT NOT NULL DEFAULT '', person_by TEXT NOT NULL DEFAULT '',
+    usd REAL NOT NULL DEFAULT 0, created REAL NOT NULL, started REAL, ended REAL, UNIQUE (forum, post)
+);
 """
 # The posts and tasks the board keeps vectors of, by meaning, in tables vec_posts and vec_tasks of sqlite-vec: made
 # when the first vectors come, of their size, and made anew for another embedding model. Their rows are the keys of
@@ -244,6 +256,7 @@ def _row(row: sqlite3.Row | None) -> dict[str, Any] | None:
         "topics",
         "tools",
         "evidence",
+        "found",
     ):
         if isinstance(data.get(key), str):  # JSON; `calls` is also the count of calls in the meters
             data[key] = json.loads(data[key])
@@ -1458,7 +1471,7 @@ class Board:
         """Change fields of task `task_id`, such as its status, assignee or progress."""
         allowed = {
             "status", "assignee", "run", "result", "model", "started", "heartbeat", "turns", "tokens", "usd",
-            "attempts", "failures", "calls", "warned", "tools",
+            "attempts", "failures", "calls", "warned", "tools", "merge",
         }  # fmt: skip
         for name in ("calls", "tools"):
             if name in fields:
@@ -1467,6 +1480,10 @@ class Board:
             raise BoardError(f"Only {', '.join(sorted(allowed))} of a task can change.")
         if "status" in fields and fields["status"] not in TASK_STATES:
             raise BoardError(f"Task status {fields['status']} is not one of {', '.join(TASK_STATES)}.")
+        if "merge" in fields and fields["merge"] not in ("", *MERGE_OUTCOMES):
+            raise BoardError(
+                f"What became of a task's work is one of {', '.join(MERGE_OUTCOMES)}, not {fields['merge']}."
+            )
         assignments = ", ".join(f"{name} = ?" for name in fields)
         with self._write(progress=set(fields) <= PROGRESS_FIELDS) as db:
             db.execute(
@@ -2049,10 +2066,106 @@ class Board:
             limit,
         )
 
+    def spent_on(self, client: str, since: float) -> float:
+        """Return the dollars that the work started by `client`, such as the audits, spent since `since`."""
+        row = self._one("SELECT SUM(usd) AS usd FROM usage WHERE client = ? AND time >= ?", client, since)
+        return float((row or {}).get("usd") or 0.0)
+
     def spent_by(self, runner: str, since: float) -> float:
         """Return the dollars that the pledge of user `runner` paid since `since`, in every subforum."""
         row = self._one("SELECT SUM(usd) AS usd FROM usage WHERE runner = ? AND time >= ?", runner, since)
         return float((row or {}).get("usd") or 0.0)
+
+    # The audits of accepted results, of every subforum: queued by its hub, run by the daemon.
+
+    def add_audit(self, post: int, task: int | None, why: str) -> int | None:
+        """Queue an audit of accepted conclusion `post` of this subforum, of task `task`, for reason `why`; return it,
+        None when the conclusion has one already.
+        """
+        with self._write() as db:
+            cursor = db.execute(
+                "INSERT OR IGNORE INTO audits (forum, post, task, why, created) VALUES (?, ?, ?, ?, ?)",
+                (self.forum, post, task, why, time.time()),
+            )
+        return int(cursor.lastrowid or 0) if cursor.rowcount else None
+
+    def get_audit(self, audit: int) -> dict[str, Any] | None:
+        """Return audit `audit`, of whichever subforum."""
+        return self._one("SELECT * FROM audits WHERE id = ?", audit)
+
+    def audit_of(self, post: int) -> dict[str, Any] | None:
+        """Return the audit of conclusion `post` of this subforum, or None."""
+        return self._one("SELECT * FROM audits WHERE forum = ? AND post = ?", self.forum, post)
+
+    def audits(self, status: str | None = None, limit: int = 1000) -> list[dict[str, Any]]:
+        """Return the audits of every subforum, of one status if `status`: those queued in the order they run, the
+        challenged results first; the others the latest first.
+        """
+        if status is None:
+            return self._all("SELECT * FROM audits ORDER BY id DESC LIMIT ?", limit)
+        order = "why != 'challenged', id" if status == "queued" else "id DESC"
+        return self._all(f"SELECT * FROM audits WHERE status = ? ORDER BY {order} LIMIT ?", status, limit)  # noqa: S608  our text
+
+    def update_audit(self, audit: int, **fields: Any) -> None:
+        """Change fields of audit `audit`, of whichever subforum."""
+        allowed = {"status", "model", "agent", "revision", "verdict", "found", "audit_post", "spot", "person",
+                   "person_by", "usd", "started", "ended"}  # fmt: skip
+        if not fields or set(fields) - allowed:
+            raise BoardError(f"Only {', '.join(sorted(allowed))} of an audit can change.")
+        if "status" in fields and fields["status"] not in AUDIT_STATES:
+            raise BoardError(f"An audit is one of {', '.join(AUDIT_STATES)}, not {fields['status']}.")
+        if "found" in fields:
+            fields["found"] = json.dumps(fields["found"])
+        assignments = ", ".join(f"{name} = ?" for name in fields)
+        with self._write() as db:
+            db.execute(f"UPDATE audits SET {assignments} WHERE id = ?", (*fields.values(), audit))  # noqa: S608  names checked
+
+    def requeue_audits(self) -> int:
+        """Queue again the audits that were under way when the daemon stopped, whose agents went with it; return how
+        many.
+        """
+        with self._write() as db:
+            cursor = db.execute(
+                "UPDATE audits SET status = 'queued', agent = '', started = NULL WHERE status IN ('preparing', 'running')"
+            )
+        return int(cursor.rowcount)
+
+    def audit_counts(self) -> dict[str, Any]:
+        """Return how many audits there are by status, and of those done by verdict, a person's word first."""
+        states = {
+            row["status"]: int(row["n"])
+            for row in self._all("SELECT status, COUNT(*) AS n FROM audits GROUP BY status")
+        }
+        verdicts = {
+            row["verdict"]: int(row["n"])
+            for row in self._all(
+                "SELECT CASE WHEN person != '' THEN person ELSE verdict END AS verdict, COUNT(*) AS n FROM audits"
+                " WHERE status = 'done' GROUP BY 1"
+            )
+        }
+        return {"states": states, "verdicts": verdicts}
+
+    def merge_counts(self) -> dict[str, int]:
+        """Return how many tasks of every subforum whose work was accepted have each merge outcome, "" for those not
+        said yet.
+        """
+        rows = self._all(
+            "SELECT t.merge AS merge, COUNT(*) AS n FROM tasks t WHERE t.kind IN ('work', 'revise') AND EXISTS ("
+            "SELECT 1 FROM posts p WHERE p.forum = t.forum AND p.task = t.id AND p.type = 'conclusion'"
+            " AND p.verdict = 'accepted') GROUP BY t.merge"
+        )
+        return {str(row["merge"]): int(row["n"]) for row in rows}
+
+    def accepted_work(self) -> list[dict[str, Any]]:
+        """Return the tasks of this subforum whose work was accepted, each with its accepted conclusion,
+        `accepted_post`.
+        """
+        return self._all(
+            "SELECT t.*, p.id AS accepted_post, p.title AS post_title, p.author AS post_author FROM tasks t JOIN posts p"
+            " ON p.forum = t.forum AND p.task = t.id AND p.type = 'conclusion' AND p.verdict = 'accepted'"
+            " WHERE t.forum = ? AND t.kind IN ('work', 'revise') ORDER BY t.id",
+            self.forum,
+        )
 
     # The users of the swarm, who sign in once by their user on the daemon's machine; and the actors of every
     # subforum, by token.

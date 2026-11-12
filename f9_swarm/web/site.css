@@ -53,6 +53,9 @@ main { max-width: 1180px; margin: 0 auto; padding: 16px; display: grid; grid-tem
 .t-action { color: #6c7a99; } .t-finding { color: #0f9fbf; } .t-question { color: #8b5cf6; } .t-proposal { color: #3d8bfd; }
 .t-conclusion { color: var(--ok); } .t-blocker { color: var(--bad); } .t-goal { color: var(--orange); } .t-guidance { color: var(--warn); }
 .t-decision { color: var(--orange); } .t-review { color: #14a3a3; } .t-checkpoint, .t-report { color: var(--muted); }
+.t-audit { color: #8e44ad; }
+.merge-acts { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+.optimize-form { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); align-items: end; margin-top: 10px; }
 .v-accepted { background: var(--ok); color: #fff; border-color: var(--ok); } .v-rejected { background: var(--bad); color: #fff; border-color: var(--bad); }
 .v-contested { background: var(--warn); color: #fff; border-color: var(--warn); }
 .pinned { color: var(--orange); font-weight: 700; font-size: 12px; margin-right: 6px; }

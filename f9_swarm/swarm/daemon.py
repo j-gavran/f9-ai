@@ -66,6 +66,7 @@ from f9_swarm.swarm.library import RoleLibrary, description_of
 from f9_swarm.swarm.lifecycle import ADMIN_MODES, check_time, files_of, time_left
 from f9_swarm.swarm.link import AS_HEADER, FORUM_HEADER, prepare_shared
 from f9_swarm.swarm.master import Master
+from f9_swarm.swarm.optimize import Optimizer
 from f9_swarm.swarm.pool import MAX_PLEDGE, MIN_CLAUDE, YOURS, Pool, PoolExecutor
 from f9_swarm.swarm.powers import Actor, Forbidden
 from f9_swarm.swarm.relays import FIRST_SECONDS, IDLE_SECONDS, Relays
@@ -144,6 +145,7 @@ class Swarm:
         self.relays = Relays(self.pool, self.board, config)  # their sessions' requests to the pledges of others
         self.hubs: dict[str, Hub] = {}  # the open subforums
         self.master = Master(self)  # what the swarm's masters see and do
+        self.optimizer = Optimizer(self)  # how the swarm learns from its board: the masters' audits, to begin with
         self._views: dict[str, Hub] = {}  # the hubs that show a closed subforum on the website, and run nothing
         self._lock = threading.RLock()
         self._stopping = threading.Event()
@@ -914,6 +916,10 @@ class Swarm:
         self.pool.upkeep()
         self.subagents.step()
         try:
+            self.optimizer.step()
+        except (OSError, sqlite3.Error, BoardError) as e:
+            logger.warning(f"The audits' round failed: {e}")
+        try:
             self.sample()
         except (OSError, sqlite3.Error) as e:
             logger.warning(f"How busy the pcs and the models are was not sampled: {e}")
@@ -1360,6 +1366,17 @@ class DaemonHandler(BaseHTTPRequestHandler):
                     self._json(200, swarm.master.overview())
                 elif method == "POST":
                     self._json(200, swarm.master.act(user, parts[2:], data))
+                else:
+                    raise NotFound(f"No {method} {url.path}.")
+                return
+            if parts[:2] == ["api", "optimize"]:
+                user = swarm.user(token)
+                if not swarm.is_master(user):
+                    raise Forbidden("Only the swarm's masters optimize its prompts.")
+                if method == "GET" and parts == ["api", "optimize"]:
+                    self._json(200, swarm.optimizer.overview())
+                elif method == "POST":
+                    self._json(200, swarm.optimizer.act(user, parts[2:], data))
                 else:
                     raise NotFound(f"No {method} {url.path}.")
                 return

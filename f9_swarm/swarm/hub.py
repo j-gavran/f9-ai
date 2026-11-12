@@ -33,9 +33,11 @@ from f9_swarm.compute.hosts import Host, HostState, HostUnavailable, LocalModel,
 from f9_swarm.config import Config, check_effort, config_path, load_config, parse_crew
 from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm.admin import AdminDesk, briefing
+from f9_swarm.swarm.audits import queue_audit
 from f9_swarm.swarm.board import (
     ADMIN_TYPES,
     MEMBER_TYPES,
+    MERGE_OUTCOMES,
     STAFF_TYPES,
     VOTED_TYPES,
     Board,
@@ -899,6 +901,7 @@ class Hub:
                 before = current_base(self.board)
                 self.integrate(post, task, decider)
                 self.close_comments(post, task, decider, closes, before)
+                queue_audit(self.board, self.config, post, task)  # a share of them, and every one challenged
             if task is not None and task["kind"] == "rollup":
                 self.close_subforum(task["subforum"], post, verdict, reason)
             if task is not None:
@@ -1223,6 +1226,38 @@ class Hub:
         """Retire agent `name`: it stops its task and takes no more. The Admin hires another if the work needs one."""
         self.powers.check(actor, "retire")
         self._retire(actor.name, name, reason)
+
+    def merges(self, actor: Actor) -> dict[str, Any]:
+        """Return the tasks whose work was accepted, with what became of it in the owner's own branch as they said;
+        and whether `actor`, its owner, may say.
+        """
+        tasks = [
+            {
+                key: task[key]
+                for key in ("id", "title", "kind", "assignee", "model", "merge", "accepted_post", "post_title")
+            }
+            for task in self.board.accepted_work()
+        ]
+        return {"tasks": tasks, "outcomes": list(MERGE_OUTCOMES), "editable": actor.rank == "user"}
+
+    def set_merges(self, actor: Actor, outcomes: Any) -> dict[str, Any]:
+        """Keep what the owner of the subforum says became of the accepted work of tasks in their own branch,
+        `outcomes`: merged, merged in part, or not merged, by task; "" for not said. Return `merges`.
+        """
+        if actor.rank != "user":
+            raise Forbidden("Only the owner of the subforum says what became of its work in their own branch.")
+        if not isinstance(outcomes, dict) or not outcomes:
+            raise BoardError("Say for each task, by its number, what became of its work.")
+        accepted = {int(task["id"]) for task in self.board.accepted_work()}
+        changed = []
+        for key, outcome in outcomes.items():
+            task = task_number(key)
+            if task is None or task not in accepted:
+                raise BoardError(f"Task {key} has no accepted work.")
+            self.board.update_task(task, merge=outcome)  # one of MERGE_OUTCOMES, or ""
+            changed.append(f"{task_ref(task)} {outcome or 'not said'}")
+        self.board.log("merge", actor.name, "swarm", f"What became of the accepted work: {', '.join(changed)}.")
+        return self.merges(actor)
 
     def owner_retire(self, actor: Actor, name: str) -> dict[str, Any]:
         """Retire agent `name` for the owner of the subforum, from its website: with agents picked one by one, the
@@ -2032,6 +2067,8 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
                 return {"closed": False, "summary": "", "posts": with_names(board, posts)}
             kept = [item for item in posts if item["id"] in (root, post["id"]) or item["type"] == "decision"]
             return {"closed": True, "summary": posts[0]["summary"] if posts else "", "posts": with_names(board, kept)}
+        if parts == ["merges"]:  # what became of the accepted work in its owner's own branch, as they say
+            return hub.merges(actor)
         if parts == ["report"]:  # the final report, and where its file is once signed off
             signed = bool(board.get("report_post"))
             return {"text": hub.report(), "signed": signed, "path": str(hub.report_file()) if signed else ""}
@@ -2153,6 +2190,8 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
             return {"task": task_id}
         if len(parts) == 3 and parts[0] == "subforums" and parts[2] == "close":
             return {"cancelled": hub.end_subforum(actor, parts[1], str(data.get("reason", "")))}
+        if parts == ["merges"]:
+            return hub.set_merges(actor, data.get("outcomes"))
         if parts == ["report", "draft"]:
             hub.powers.check(actor, "sign_off")
             drafted = hub.crew.draft("report", str(data.get("guidance", "")))
