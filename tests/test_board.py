@@ -204,6 +204,21 @@ def test_a_board_made_before_a_column_was_taken_out_goes_without_it_when_it_open
     board.close()
 
 
+def test_a_board_made_before_the_audits_were_taken_out_goes_without_them_when_it_opens(tmp_path):
+    path = tmp_path / "swarm.db"
+    Board(path).close()
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE audits (id INTEGER PRIMARY KEY, forum TEXT, post INTEGER)")  # as before
+        db.execute("INSERT INTO audits (forum, post) VALUES ('f', 1)")
+        db.execute("INSERT INTO meta (forum, key, value) VALUES ('*', 'audit_run', '{\"id\": 1}')")
+        db.execute("INSERT INTO meta (forum, key, value) VALUES ('*', 'audits', '{}')")
+    board = Board(path)
+    assert board.swarm_setting("audit_run") == board.swarm_setting("audits") == ""
+    board.close()
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT 1 FROM sqlite_master WHERE name = 'audits'").fetchone() is None
+
+
 def test_every_write_bumps_the_version(board):
     before = board.version
     board.post("a", "finding", "x")

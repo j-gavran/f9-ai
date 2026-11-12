@@ -79,7 +79,7 @@ def test_a_prompts_file_stands_for_the_prompts_of_the_config_it_names(config_fil
 def test_each_version_is_measured_on_live_work_by_its_own_tasks(tmp_path):
     board = Board(tmp_path / "board.db")
 
-    def task(forum, version, status, usd, attempts=1, accepted=True, challenged=False, audit="", person=""):
+    def task(forum, version, status, usd, attempts=1, accepted=True, challenged=False):
         scoped = board.scope(forum)
         scoped.set("prompts", version)
         number = scoped.add_task("admin", f"Task of {version}")
@@ -89,23 +89,19 @@ def test_each_version_is_measured_on_live_work_by_its_own_tasks(tmp_path):
             scoped.update_post(post, verdict="accepted")
             if challenged:
                 scoped.post("inspector-1", "review", "No test", reply_to=post, review="challenge")
-            if audit:
-                found = scoped.add_audit(post, number, "sampled")
-                board.update_audit(found, status="done", verdict=audit, person=person)
 
     task("a", "config", "done", 1.0)  # accepted at the first attempt
     task("a", "config", "failed", 3.0, accepted=False)  # all of it wasted
-    task("a", "v1", "done", 2.0, attempts=2, audit="wrong")  # a retry, and a false accept
-    task("b", "v1", "done", 1.0, challenged=True, audit="correct", person="partly")  # a person's word counts
+    task("a", "v1", "done", 2.0, attempts=2)  # a retry
+    task("b", "v1", "done", 1.0, challenged=True)  # challenged on its way
     task("bench-x", "v1", "failed", 9.0, accepted=False)  # the benchmark's: not live work
     found = {row["version"]: row for row in board.version_results()}
     assert set(found) == {"config", "v1"}
     config, version = found["config"], found["v1"]
     assert (config["tasks"], config["decided"], config["accepted"], config["first_pass"]) == (2, 2, 1, 1)
     assert (config["first_pass_rate"], config["waste_share"], config["usd_per_accepted"]) == (0.5, 0.75, 4.0)
-    assert config["false_accept_rate"] is None  # none audited
-    assert (version["first_pass"], version["audited"], version["false_accepts"]) == (0, 2, 2)
-    assert (version["first_pass_rate"], version["waste_share"], version["false_accept_rate"]) == (0.0, 0.0, 1.0)
+    assert (version["first_pass"], version["first_pass_rate"], version["waste_share"]) == (0, 0.0, 0.0)
+    assert "false_accept_rate" not in version  # the board is the truth: no audits
     assert version["usd_per_accepted"] == 1.5
     board.close()
 

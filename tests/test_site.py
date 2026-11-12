@@ -1151,37 +1151,15 @@ def test_a_result_shows_its_evidence_and_the_library_tab_the_role_library():
 def test_the_final_report_shows_the_report_alone_and_the_masters_have_prompt_optimization():
     page = SITE.read_text()
     view = page[page.index("async function viewReport(") : page.index("// The crew: its owner picks it here")]
-    assert 'api("/api/report")' in view and "merge" not in view  # what its owner merged is not asked: audits tell
+    assert 'api("/api/report")' in view and "merge" not in view  # what its owner merged is not asked
     front = FRONT.read_text()
     assert "viewOptimize();" in front and '"optimize", "library"];  // views with a form' in front
     optimize = front[
-        front.index("async function viewOptimize(") : front.index("// The forms and buttons of the Prompt")
+        front.index("async function viewOptimize(") : front.index("// The distillations of the board into prompts")
     ]
-    for part in (
-        'api("/api/optimize")',
-        "audits.spot.map(",
-        "data-judge=",
-        'id="audit-stop"',
-        "effortOptions(data.models, settings.model",
-    ):
-        assert part in optimize
+    assert 'api("/api/optimize")' in optimize and "${distillSection(data)}" in optimize
+    assert "audit" not in front.lower()  # the board is the source of truth: no audits
     header = (SITE.parent / "header.html").read_text()
     assert 'id="optimize-link" hidden>Prompt optimization</a>' in header
     assert 'getElementById("optimize-link").hidden = !front.master' in front
     assert 'getElementById("optimize-link").hidden = !answer.master' in page
-
-
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
-def test_the_audits_offer_the_efforts_of_the_model_picked(tmp_path):
-    page = FRONT.read_text()
-    source = page[page.index("function effortOptions(") : page.index("// The forms and buttons of the Prompt")]
-    models = [{"name": "claude", "efforts": ["low", "high"]}, {"name": "m", "efforts": []}]
-    script = tmp_path / "efforts.js"
-    script.write_text(
-        f"const esc = (text) => text;\n{source}\nconst models = {json.dumps(models)};\n"
-        "process.stdout.write(JSON.stringify([effortOptions(models, 'claude', 'high'), effortOptions(models, 'm', '')]));\n"
-    )
-    done = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60)
-    claude, local = json.loads(done.stdout)
-    assert '<option value="high" selected>high</option>' in claude and "the model's own" in claude
-    assert local == '<option value="">no effort levels</option>'

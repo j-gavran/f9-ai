@@ -1698,80 +1698,14 @@ document.addEventListener("submit", async (event) => {
   }
 });
 
-// The Prompt optimization page, for the swarm's masters: the labels the swarm learns from, first of all the audits,
-// independent re-checks of results it accepted.
-const VERDICT_WORDS = {correct: "correct", wrong: "wrong", partly: "partly correct", cannot_tell: "cannot tell"};
-const AUDIT_WHY = {challenged: "challenged on its way", picked: "picked by a run", sampled: "a sample", backfill: "a past result"};
-const AUDITS_SHOWN = 20;  // the latest audits listed: as many as the daemon gives
-
+// The Prompt optimization page, for the swarm's masters: how the swarm learns from its board, its source of truth.
 async function viewOptimize() {
   if (!front.master) return '<div class="card error">Prompt optimization is for the swarm\'s masters.</div>';
   const data = await api("/api/optimize");
-  const audits = data.audits;
-  const settings = audits.settings;
-  const usd = (value) => `$${Number(value || 0).toFixed(2)}`;
-  const options = (pairs, picked) => pairs.map(([value, label]) => `<option value="${esc(value)}"${value === picked ? " selected" : ""}>${esc(label)}</option>`).join("");
-  const models = data.models.map((model) => [model.name, `${model.name} (${model.tier})${model.why ? `: ${model.why}` : ""}`]);
-  const states = audits.counts.states;
-  const verdicts = Object.entries(audits.counts.verdicts).map(([verdict, count]) => `${count} ${VERDICT_WORDS[verdict] || verdict}`).join(", ");
-  const run = audits.run;
-  // An audit whose agent waits for a runner says so, and why no runner takes it: no one may pledge its model.
-  const blocked = run && run.blocked ? Object.entries(run.blocked).map(([model, why]) => `${model}: ${why}`).join("; ") : "";
-  const now = run && run.states
-    ? `<div class="audit-run-now"><b>A run is under way</b>: ${run.states.done} of ${run.count} audited, ${run.states.running + run.states.preparing - run.held} running,
-      ${run.held ? `${run.held} waiting for a runner, ` : ""}${run.states.queued} queued, ${run.states.failed} failed; ${usd(run.spent)} of ${usd(run.settings.usd)} spent, since ${ago(run.started)}.
-      ${blocked ? `<div class="error">No runner takes an auditor now: ${esc(blocked)}. Pledge the model on the Pledges page, or stop the run and start one on a model the pool gives.</div>` : ""}</div>`
-    : '<div class="meta">No run under way: audits run only when you start one here.</div>';
-  const total = `In all, ${states.done || 0} audited${verdicts ? ` (${verdicts})` : ""}, ${states.failed || 0} failed, ${states.cancelled || 0} cancelled.
-    ${audits.left} accepted results are not audited yet, ${audits.left_challenged} of them challenged on their way.`;
-  const form = `<form class="form audit-run" id="audit-form">
-      <fieldset><legend>What to audit</legend>
-        <label>Results <input name="count" type="number" min="1" max="1000" step="1" value="${Math.min(10, audits.left) || 10}"></label>
-        <label>Which first <select name="order">${options([["challenged", "the challenged, then at random"], ["random", "at random"], ["latest", "the latest accepted"]], "challenged")}</select></label>
-      </fieldset>
-      <fieldset><legend>Who audits</legend>
-        <div class="pair"><label>Model <select name="model" data-efforts="effort">${options(models, settings.model)}</select></label>
-          <label>Effort <select name="effort">${effortOptions(data.models, settings.model, settings.effort)}</select></label></div>
-        <div class="pair"><label>Model for a result challenged on its way <select name="challenged_model" data-efforts="challenged_effort">${options(models, settings.challenged_model)}</select></label>
-          <label>Effort <select name="challenged_effort">${effortOptions(data.models, settings.challenged_model, settings.challenged_effort)}</select></label></div>
-      </fieldset>
-      <fieldset><legend>Limits of this run</legend>
-        <label>Audits at once <input name="at_once" type="number" min="1" max="10" step="1" value="${settings.at_once}"></label>
-        <label>Dollars at most <input name="usd" type="number" min="1" step="1" value="${settings.usd}"></label>
-      </fieldset>
-      <div class="audit-acts"><button type="submit" class="primary"${run && run.states ? " disabled" : ""}>Audit now</button>
-        <button type="button" id="audit-stop"${run && run.states ? "" : " disabled"}>Stop the run</button><span class="hint note" id="audit-note"></span></div>
-    </form>`;
-  mounts.push(() => {
-    for (const select of document.querySelectorAll("#audit-form [data-efforts]")) {
-      select.addEventListener("change", () => {
-        document.querySelector(`#audit-form [name="${select.dataset.efforts}"]`).innerHTML = effortOptions(data.models, select.value, "");
-      });
-    }
-  });
-  const result = (audit) => `<a href="${forumLink(audit.forum, `#/p/${audit.post}`)}">${esc(audit.forum)} #${audit.post}</a>`;
-  const said = (audit) => audit.audit_post ? `<a href="${forumLink(audit.forum, `#/p/${audit.audit_post}`)}">${esc(VERDICT_WORDS[audit.verdict] || audit.verdict)}</a>` : esc(VERDICT_WORDS[audit.verdict] || "");
-  const judge = (audit) => `<span class="acts"><a href="#" data-judge="${audit.id}" data-verdict="${esc(audit.verdict)}">Agree</a>
-    <select data-overrule="${audit.id}"><option value="">Overrule as...</option>${options(Object.entries(VERDICT_WORDS).filter(([verdict]) => verdict !== audit.verdict), "")}</select></span>`;
-  const spot = audits.spot.map((audit) => `<tr><td>${result(audit)}</td><td>${said(audit)}</td>
-      <td>${esc((audit.found || {}).evidence || "")}</td><td>${judge(audit)}</td></tr>`).join("");
-  const latest = audits.latest.map((audit) => {
-    const word = audit.person ? `${esc(VERDICT_WORDS[audit.person])} <span class="meta">by ${esc(audit.person_by)}, the audit said ${esc(VERDICT_WORDS[audit.verdict] || "")}</span>` : said(audit);
-    const error = audit.status === "failed" ? `<div class="meta">${esc((audit.found || {}).error || "")}</div>` : "";
-    const when = audit.ended || audit.started || audit.created;
-    return `<tr><td data-sort="${when}">${ago(when)}</td><td>${result(audit)}</td><td>${esc(AUDIT_WHY[audit.why] || audit.why)}</td>
-      <td>${esc(audit.model)}</td><td>${esc(audit.status)}${error}</td><td>${word}</td><td data-sort="${audit.usd}">${usd(audit.usd)}</td>
-      <td class="acts">${audit.status === "done" && !audit.person ? judge(audit) : ""}</td></tr>`;
-  }).join("");
   return `<div class="card goal"><div class="label">Prompt optimization</div><h2>How the swarm learns from its board</h2>
-    <div class="meta">It learns from labels, strongest first: an audit, an independent re-check of a result the swarm accepted,
-    on a copy of its repository at the commit that took it; then the checks, the reviews and the decisions. Where an
-    audit and a decision disagree, the audit wins.</div></div>
-    <div class="card"><h3>Audits</h3>${now}<div class="meta">${total} Each audit runs as a subagent of the first master on a copy of its
-    repository at the commit that accepted it; a wrong or partly correct result goes to the inbox of its subforum's Admin.</div>${form}</div>
-    <div class="card"><h3>Audits waiting for your word</h3><div class="meta">Of results whose worker ran on Claude, as the auditor does: a person checks them.</div>
-    ${spot ? `<table class="sortable"><tr><th>Result</th><th>The audit says</th><th>Its evidence</th><th></th></tr>${spot}</table>` : '<div class="meta">None now.</div>'}</div>
-    <div class="card"><h3>Latest audits</h3><div class="meta">The ${AUDITS_SHOWN} that started or ended last.</div>${latest ? `<table class="sortable"><tr><th>When</th><th>Result</th><th>Why</th><th>Model</th><th>State</th><th>Verdict</th><th>Spent</th><th></th></tr>${latest}</table>` : '<div class="meta">None yet.</div>'}</div>
+    <div class="meta">The board is the source of truth: the hub's check of each result, the inspectors' reviews, the
+    decisions, and the fixes a challenged result needed. A distillation reads it all and writes better prompts, which you
+    review before any subforum takes them.</div></div>
     ${distillSection(data)}`;
 }
 
@@ -1834,14 +1768,12 @@ function resultsCard(results) {
   const rows = results.map((row) => `<tr><td>${esc(row.version)}</td><td>${row.tasks}</td><td>${row.accepted}</td>
     <td data-sort="${sort(row.first_pass_rate)}">${share(row.first_pass_rate, `${row.first_pass} of ${row.decided}`)}</td>
     <td data-sort="${sort(row.waste_share)}">${share(row.waste_share, `$${row.wasted.toFixed(2)} of $${row.usd.toFixed(2)}`)}</td>
-    <td data-sort="${sort(row.false_accept_rate)}">${share(row.false_accept_rate, `${row.false_accepts} of ${row.audited} audited`)}</td>
     <td data-sort="${sort(row.usd_per_accepted)}">${row.usd_per_accepted === null ? none : `$${row.usd_per_accepted.toFixed(2)}`}</td></tr>`).join("");
   return `<div class="card"><h3>How each version does</h3><div class="meta">In live work, every subforum's but the benchmark's,
     by the version each task ran with. First-pass acceptance: accepted at the first attempt, with no challenge and no fix, of the
-    results decided. Waste: the dollars of failed and cancelled tasks. False accepts: wrong or partly correct, of the accepted
-    results audited. A few tasks say little: compare versions on many.</div>
+    results decided. Waste: the dollars of failed and cancelled tasks. A few tasks say little: compare versions on many.</div>
     ${rows ? `<table class="sortable"><tr><th>Version</th><th>Work tasks</th><th>Accepted</th><th>First-pass acceptance</th><th>Waste</th>
-    <th>False accepts</th><th>Dollars per accepted result</th></tr>${rows}</table>` : '<div class="meta">No work yet.</div>'}</div>`;
+    <th>Dollars per accepted result</th></tr>${rows}</table>` : '<div class="meta">No work yet.</div>'}</div>`;
 }
 
 // What a sentence-by-sentence comparison of a prompt shows: what goes struck out, what comes underlined.
@@ -1953,61 +1885,6 @@ document.addEventListener("submit", async (event) => {
   } catch (error) {
     document.getElementById(form.id === "distill-form" ? "distill-note" : "adopt-note").textContent = error.message;
   }
-});
-
-// The efforts a model takes, as options of a select: its own first, "" for the model's own effort.
-function effortOptions(models, name, picked) {
-  const found = models.find((model) => model.name === name);
-  const efforts = found ? found.efforts : [];
-  if (!efforts.length) return '<option value="">no effort levels</option>';
-  return [`<option value=""${picked ? "" : " selected"}>the model's own</option>`,
-    ...efforts.map((effort) => `<option value="${esc(effort)}"${effort === picked ? " selected" : ""}>${esc(effort)}</option>`)].join("");
-}
-
-// The forms and buttons of the Prompt optimization page: a run of audits starts on Audit now, and stops on Stop.
-document.addEventListener("submit", async (event) => {
-  const form = event.target.closest("#audit-form");
-  if (!form) return;
-  event.preventDefault();
-  const note = form.querySelector(".note");
-  const fields = new FormData(form);
-  try {
-    const answer = await api("/api/optimize/audits/run", {
-      count: Number(fields.get("count")), order: fields.get("order"), model: fields.get("model"), effort: fields.get("effort"),
-      challenged_model: fields.get("challenged_model"), challenged_effort: fields.get("challenged_effort"),
-      at_once: Number(fields.get("at_once")), usd: Number(fields.get("usd")),
-    });
-    note.textContent = `A run of ${answer.count} audits started.`;
-    refresh(true);
-  } catch (error) {
-    note.textContent = error.message;
-  }
-});
-document.addEventListener("click", async (event) => {
-  const link = event.target.closest("[data-judge], #audit-stop");
-  if (!link) return;
-  event.preventDefault();
-  try {
-    if (link.id === "audit-stop") {
-      if (!confirm("Stop the run? The audits that wait are cancelled, and those that run end.")) return;
-      await api("/api/optimize/audits/stop", {});
-    } else {
-      await api(`/api/optimize/audits/${link.dataset.judge}/judge`, {verdict: link.dataset.verdict});
-    }
-  } catch (error) {
-    alert(error.message);
-  }
-  refresh(true);
-});
-document.addEventListener("change", async (event) => {
-  const select = event.target.closest("[data-overrule]");
-  if (!select || !select.value) return;
-  try {
-    await api(`/api/optimize/audits/${select.dataset.overrule}/judge`, {verdict: select.value});
-  } catch (error) {
-    alert(error.message);
-  }
-  refresh(true);
 });
 
 async function viewMasterCrew(forum) {

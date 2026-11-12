@@ -174,7 +174,7 @@ class Swarm:
         # The role library: every subforum's specialists and the roles their Admins made, beside the board.
         self.library = Library(self.directory / "library.db")
         self.seed_library()
-        self.optimizer = Optimizer(self)  # how the swarm learns from its board: audits, distillations, versions
+        self.optimizer = Optimizer(self)  # how the swarm learns from its board: distillations, versions
 
     def is_master(self, user: str) -> bool:
         """Return whether `user` is a master of the swarm, who steers every subforum, job, pc and user: one of
@@ -1072,7 +1072,7 @@ class Swarm:
         try:
             self.optimizer.step()
         except (OSError, sqlite3.Error, BoardError) as e:
-            logger.warning(f"The audits' round failed: {e}")
+            logger.warning(f"The prompt optimization's round failed: {e}")
         try:
             self.sample()
         except (OSError, sqlite3.Error) as e:

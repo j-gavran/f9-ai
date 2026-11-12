@@ -23,7 +23,7 @@ from typing import Any
 MEMBER_TYPES = ("action", "finding", "question", "proposal", "conclusion", "blocker")
 STAFF_TYPES = (*MEMBER_TYPES, "guidance")
 ADMIN_TYPES = (*STAFF_TYPES, "goal")
-SYSTEM_TYPES = ("review", "decision", "report", "checkpoint", "audit")  # written by the hub, never posted directly
+SYSTEM_TYPES = ("review", "decision", "report", "checkpoint")  # written by the hub, never posted directly
 VOTED_TYPES = ("finding", "question", "proposal", "blocker", "action")  # a conclusion is reviewed, not voted on
 LONG = 8  # a final report or a checkpoint may be this many times as long as a post
 VERDICTS = ("", "accepted", "rejected", "contested", "revised")  # revised: a fix after a challenge replaced it
@@ -44,7 +44,7 @@ PROGRESS_SECONDS = 30.0
 PROGRESS_FIELDS = frozenset({"heartbeat", "turns", "tokens", "usd", "calls", "warned"})  # of a task, not its state
 # The tables of a subforum that go with it when it is deleted; its usage and GPU time stay in the books.
 DELETED_TABLES = ("meta", "actors", "posts", "messages", "votes", "tasks", "events", "inbox", "checks", "comments",
-                  "closures", "audits")  # fmt: skip
+                  "closures")  # fmt: skip
 MAX_TOPICS = 5  # topics of a post or a subforum
 TOPIC_CHARS = 64
 # A post that has topic `?`.
@@ -60,13 +60,14 @@ ADDED = (
     ("tasks", "version", "TEXT NOT NULL DEFAULT ''"),
     ("posts", "version", "TEXT NOT NULL DEFAULT ''"),
     ("posts", "evidence", "TEXT NOT NULL DEFAULT '{}'"),
-    ("audits", "batch", "INTEGER"),
 )
 # The columns taken out since, which a board made before goes without when it opens: table, column.
-DROPPED = (("tasks", "merge"),)  # what its owner said became of a task's accepted work: the audits tell
+DROPPED = (("tasks", "merge"),)  # what its owner said became of a task's accepted work
+# The tables and the settings of the whole board taken out since, which a board made before goes without: the audits,
+# re-checks of accepted results by a master's agents; the board's own checks, reviews and decisions are the truth.
+DROPPED_TABLES = ("audits",)
+DROPPED_SETTINGS = ("audits", "audit_run")
 PROMPTS = "config"  # the version of the prompts a subforum runs with when none is chosen: those of the config
-AUDIT_STATES = ("queued", "preparing", "running", "done", "failed", "cancelled")
-OPEN_AUDITS = ("queued", "preparing", "running")  # an audit of a run that has not ended
 TOOL_VIAS = (
     "board",
     "agent",
@@ -197,13 +198,6 @@ CREATE TABLE IF NOT EXISTS closures (
     merge TEXT NOT NULL DEFAULT '', created REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS embedded (kind TEXT NOT NULL, ref INTEGER NOT NULL, PRIMARY KEY (kind, ref));
-CREATE TABLE IF NOT EXISTS audits (
-    id INTEGER PRIMARY KEY, forum TEXT NOT NULL DEFAULT '', post INTEGER NOT NULL, task INTEGER, why TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'queued', model TEXT NOT NULL DEFAULT '', agent TEXT NOT NULL DEFAULT '',
-    revision TEXT NOT NULL DEFAULT '', verdict TEXT NOT NULL DEFAULT '', found TEXT NOT NULL DEFAULT '{}',
-    audit_post INTEGER, spot INTEGER NOT NULL DEFAULT 0, person TEXT NOT NULL DEFAULT '', person_by TEXT NOT NULL DEFAULT '',
-    usd REAL NOT NULL DEFAULT 0, created REAL NOT NULL, started REAL, ended REAL, UNIQUE (forum, post)
-);
 """
 # The posts and tasks the board keeps vectors of, by meaning, in tables vec_posts and vec_tasks of sqlite-vec: made
 # when the first vectors come, of their size, and made anew for another embedding model. Their rows are the keys of
@@ -256,7 +250,6 @@ def _row(row: sqlite3.Row | None) -> dict[str, Any] | None:
         "topics",
         "tools",
         "evidence",
-        "found",
     ):
         if isinstance(data.get(key), str):  # JSON; `calls` is also the count of calls in the meters
             data[key] = json.loads(data[key])
@@ -421,6 +414,10 @@ class Board:
             for table, column in DROPPED:  # from a board made before
                 if column in {row[1] for row in self._db.execute(f"PRAGMA table_info({table})")}:
                     self._db.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+            for table in DROPPED_TABLES:
+                self._db.execute(f"DROP TABLE IF EXISTS {table}")
+            for key in DROPPED_SETTINGS:
+                self._db.execute("DELETE FROM meta WHERE forum = ? AND key = ?", (EVERYWHERE, key))
             self._move_in()
         self.vectors = self._load_vectors()  # whether it keeps vectors: sqlite-vec loads here
 
@@ -2065,11 +2062,6 @@ class Board:
             limit,
         )
 
-    def spent_on(self, client: str, since: float) -> float:
-        """Return the dollars that the work started by `client`, such as the audits, spent since `since`."""
-        row = self._one("SELECT SUM(usd) AS usd FROM usage WHERE client = ? AND time >= ?", client, since)
-        return float((row or {}).get("usd") or 0.0)
-
     def spent_by(self, runner: str, since: float) -> float:
         """Return the dollars that the pledge of user `runner` paid since `since`, in every subforum."""
         row = self._one("SELECT SUM(usd) AS usd FROM usage WHERE runner = ? AND time >= ?", runner, since)
@@ -2077,7 +2069,7 @@ class Board:
 
     # The corpus that the prompt optimization learns from.
 
-    EXPORTED = ("actors", "posts", "tasks", "votes", "events", "checks", "audits")
+    EXPORTED = ("actors", "posts", "tasks", "votes", "events", "checks")
 
     def rows(self, table: str) -> list[dict[str, Any]]:
         """Return every row of `table`, one of EXPORTED, of this subforum, in the order they came: posts citing by
@@ -2100,8 +2092,7 @@ class Board:
         """Return how each version of the prompts does in live work, every subforum's but the benchmark's: its work
         and fix tasks, how many were decided and accepted; the first-pass acceptance, accepted at the first attempt
         with no challenge and no fix, of those decided; the waste share, the dollars of the tasks that failed or were
-        cancelled of all their dollars; the audits done, and the false accepts among them, wrong or partly correct
-        by a person's word or the audit's; and the dollars per accepted result.
+        cancelled of all their dollars; and the dollars per accepted result.
         """
         tasks = self._all(
             "SELECT forum, id, kind, status, attempts, usd, parent, CASE WHEN version = '' THEN ? ELSE version END AS"
@@ -2124,15 +2115,11 @@ class Board:
         fixed = {
             (str(task["forum"]), int(task["parent"])) for task in tasks if task["kind"] == "revise" and task["parent"]
         }
-        audits = {
-            (str(row["forum"]), int(row["post"])): str(row["person"] or row["verdict"])
-            for row in self._all("SELECT forum, post, verdict, person FROM audits WHERE status = 'done'")
-        }
         found: dict[str, dict[str, Any]] = {}
         for task in tasks:
             row = found.setdefault(str(task["version"]), {
                 "version": str(task["version"]), "tasks": 0, "decided": 0, "accepted": 0, "first_pass": 0, "usd": 0.0,
-                "wasted": 0.0, "audited": 0, "false_accepts": 0,
+                "wasted": 0.0,
             })  # fmt: skip
             usd = float(task["usd"] or 0.0)
             row["usd"] += usd
@@ -2149,131 +2136,11 @@ class Board:
             row["accepted"] += 1
             first = task["kind"] == "work" and int(task["attempts"] or 0) <= 1
             row["first_pass"] += first and (key[0], post) not in challenged and key not in fixed
-            verdict = audits.get((key[0], post))
-            if verdict is not None:
-                row["audited"] += 1
-                row["false_accepts"] += verdict in ("wrong", "partly")
         for row in found.values():
             row["first_pass_rate"] = row["first_pass"] / row["decided"] if row["decided"] else None
             row["waste_share"] = row["wasted"] / row["usd"] if row["usd"] else None
-            row["false_accept_rate"] = row["false_accepts"] / row["audited"] if row["audited"] else None
             row["usd_per_accepted"] = row["usd"] / row["accepted"] if row["accepted"] else None
         return sorted(found.values(), key=lambda row: row["version"])
-
-    # The audits of accepted results, of every subforum: a master queues them in a run, the daemon runs them.
-
-    def add_audit(self, post: int, task: int | None, why: str, batch: int | None = None) -> int | None:
-        """Queue an audit of accepted conclusion `post` of this subforum, of task `task`, for reason `why`, in run
-        `batch`; return it, None when the conclusion has one already.
-        """
-        with self._write() as db:
-            cursor = db.execute(
-                "INSERT OR IGNORE INTO audits (forum, post, task, why, batch, created) VALUES (?, ?, ?, ?, ?, ?)",
-                (self.forum, post, task, why, batch, time.time()),
-            )
-        return int(cursor.lastrowid or 0) if cursor.rowcount else None
-
-    def queue_audit(self, audit: int, why: str, batch: int) -> None:
-        """Queue audit `audit` again, one that failed or was cancelled, for reason `why`, in run `batch`."""
-        with self._write() as db:
-            db.execute(
-                "UPDATE audits SET status = 'queued', why = ?, batch = ?, agent = '', found = '{}', started = NULL,"
-                " ended = NULL WHERE id = ?",
-                (why, batch, audit),
-            )
-
-    def batch_audits(self, batch: int) -> list[dict[str, Any]]:
-        """Return the audits of run `batch`, the challenged results first."""
-        return self._all("SELECT * FROM audits WHERE batch = ? ORDER BY why != 'challenged', id", batch)
-
-    def cancel_audits(self, batch: int | None) -> int:
-        """Cancel the audits queued in run `batch`, or those queued in no run, before runs: return how many."""
-        where = "batch = ?" if batch is not None else "batch IS NULL"
-        args = (batch,) if batch is not None else ()
-        with self._write() as db:
-            cursor = db.execute(
-                f"UPDATE audits SET status = 'cancelled', ended = ? WHERE status = 'queued' AND {where}",  # noqa: S608  our text
-                (time.time(), *args),
-            )
-        return int(cursor.rowcount)
-
-    def get_audit(self, audit: int) -> dict[str, Any] | None:
-        """Return audit `audit`, of whichever subforum."""
-        return self._one("SELECT * FROM audits WHERE id = ?", audit)
-
-    def audit_of(self, post: int) -> dict[str, Any] | None:
-        """Return the audit of conclusion `post` of this subforum, or None."""
-        return self._one("SELECT * FROM audits WHERE forum = ? AND post = ?", self.forum, post)
-
-    def audits(self, status: str | None = None, limit: int = 1000) -> list[dict[str, Any]]:
-        """Return the audits of every subforum, of one status if `status`: those queued in the order they run, the
-        challenged results first; the others the latest first.
-        """
-        if status is None:
-            return self._all("SELECT * FROM audits ORDER BY id DESC LIMIT ?", limit)
-        order = "why != 'challenged', id" if status == "queued" else "id DESC"
-        return self._all(f"SELECT * FROM audits WHERE status = ? ORDER BY {order} LIMIT ?", status, limit)  # noqa: S608  our text
-
-    def latest_audits(self, limit: int) -> list[dict[str, Any]]:
-        """Return the `limit` audits of every subforum that started last, or ended last: not those that never
-        started, queued or cancelled before.
-        """
-        return self._all(
-            "SELECT * FROM audits WHERE started IS NOT NULL ORDER BY COALESCE(ended, started) DESC LIMIT ?", limit
-        )
-
-    def update_audit(self, audit: int, **fields: Any) -> None:
-        """Change fields of audit `audit`, of whichever subforum."""
-        allowed = {"status", "model", "agent", "revision", "verdict", "found", "audit_post", "spot", "person",
-                   "person_by", "usd", "started", "ended", "batch"}  # fmt: skip
-        if not fields or set(fields) - allowed:
-            raise BoardError(f"Only {', '.join(sorted(allowed))} of an audit can change.")
-        if "status" in fields and fields["status"] not in AUDIT_STATES:
-            raise BoardError(f"An audit is one of {', '.join(AUDIT_STATES)}, not {fields['status']}.")
-        if "found" in fields:
-            fields["found"] = json.dumps(fields["found"])
-        assignments = ", ".join(f"{name} = ?" for name in fields)
-        with self._write() as db:
-            db.execute(f"UPDATE audits SET {assignments} WHERE id = ?", (*fields.values(), audit))  # noqa: S608  names checked
-
-    def requeue_audits(self) -> int:
-        """Queue again the audits that were under way when the daemon stopped, whose agents went with it; return how
-        many.
-        """
-        with self._write() as db:
-            cursor = db.execute(
-                "UPDATE audits SET status = 'queued', agent = '', started = NULL WHERE status IN ('preparing', 'running')"
-            )
-        return int(cursor.rowcount)
-
-    def audit_counts(self) -> dict[str, Any]:
-        """Return how many audits there are by status, and of those done by verdict, a person's word first."""
-        states = {
-            row["status"]: int(row["n"])
-            for row in self._all("SELECT status, COUNT(*) AS n FROM audits GROUP BY status")
-        }
-        verdicts = {
-            row["verdict"]: int(row["n"])
-            for row in self._all(
-                "SELECT CASE WHEN person != '' THEN person ELSE verdict END AS verdict, COUNT(*) AS n FROM audits"
-                " WHERE status = 'done' GROUP BY 1"
-            )
-        }
-        return {"states": states, "verdicts": verdicts}
-
-    def accepted_work(self) -> list[dict[str, Any]]:
-        """Return the tasks of this subforum whose work was accepted, each with its accepted conclusion,
-        `accepted_post`.
-        """
-        return self._all(
-            "SELECT t.*, p.id AS accepted_post, p.title AS post_title, p.author AS post_author FROM tasks t JOIN posts p"
-            " ON p.forum = t.forum AND p.task = t.id AND p.type = 'conclusion' AND p.verdict = 'accepted'"
-            " WHERE t.forum = ? AND t.kind IN ('work', 'revise') ORDER BY t.id",
-            self.forum,
-        )
-
-    # The users of the swarm, who sign in once by their user on the daemon's machine; and the actors of every
-    # subforum, by token.
 
     def user_token(self, name: str) -> str:
         """Return the token of user `name`, made at their first sign-in."""
