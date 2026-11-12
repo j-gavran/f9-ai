@@ -73,16 +73,15 @@ each role ({roles}); specialists/<name>.md, the prompt of each specialist and of
 skills/<name>.md, the know-how of each skill, which the agents of its roles get, or those the Admin gives it
 (skills/INDEX.md says which, and what each is for).
 
-Labels, strongest first:
-1. audit: an independent re-check of an accepted result.
-2. the check result, the inspector's verdict, the decision.
-Optimise for work that audits confirm, not for work that gets accepted. Where an audit and a decision
-disagree, the audit wins.
+Labels: the board is the source of truth. The hub's check of the work, the inspectors' reviews (endorse,
+challenge, flag), the decision, and what came after it: a result challenged, a fix it needed, a decision contested.
+Optimise for work that passes its check and holds up: accepted at the first attempt, never challenged, never fixed
+later; not for work that merely gets accepted.
 
 HOW TO WORK
 1. Write and run analysis code over the whole corpus before reading single episodes. At least: outcomes by role,
-   model, specialist and task type; first-pass acceptance; challenge rates and how challenges ended; false accepts
-   (accepted, then audited wrong) by worker model, inspector model and decider; failures and cancellations and what
+   model, specialist and task type; first-pass acceptance; challenge rates and how challenges ended; results
+   accepted and later challenged or fixed, by worker model, inspector model and decider; failures and cancellations and what
    they cost; duplicate and near-duplicate tasks; tasks that were too big or too vague (many retries, cancelled,
    split later); time from result to decision; what Admins did at wakes and what followed.
 2. Look for absences: things that should happen and never do, such as a role never hired, a kind of evidence missing
@@ -334,7 +333,7 @@ class Distillations:
 
     def master(self) -> str:
         """Return the master whose subagents distill: the first of the config, else the user the daemon runs as."""
-        return self.swarm.optimizer.audits.master()
+        return self.swarm.optimizer.master()
 
     def export(self, folder: Path, settings: dict[str, Any]) -> dict[str, Any]:
         """Export the corpus into `folder`, as `settings` say, with the prompts of the active version."""

@@ -10,9 +10,10 @@ import time
 from pathlib import Path
 
 import pytest
-from test_audits import accepted_result
 from test_daemon import ME, join, repository, runner, swarm, wait_for  # noqa: F401  the fixtures
+from test_integration import ADMIN
 from test_master import call, master  # noqa: F401  the fixture
+from test_shared_work import git
 
 from f9_swarm.swarm.admin import MANUAL
 from f9_swarm.swarm.board import BoardError
@@ -41,9 +42,29 @@ def test_the_corpus_takes_the_secrets_out_of_every_text():
     assert scrub.row({"title": "password=hunter2hunter2", "id": 3}) == {"title": "password=[secret]", "id": 3}
 
 
+def accepted_result(daemon, forum, tmp_path, title="Make x two"):
+    """Have worker-1, on Claude, do task `title` of `forum` on a branch of its own, and accept its conclusion; return
+    the task and the conclusion.
+    """
+    board = daemon.board.scope(forum)
+    hub = daemon.hubs[forum]
+    repo = Path(board.get("workdir"))
+    task = board.add_task("admin", title, "Make x two in calc.py.", role="worker")
+    board.update_task(task, model="claude", assignee="worker-1", status="working")
+    branch = f"swarm/{hub.directory.name}/t{task}-worker-1"
+    tree = tmp_path / f"tree-{task}"
+    git(repo, "worktree", "add", "-q", "-b", branch, str(tree), board.get("integration"))
+    (tree / "calc.py").write_text(f"x = {task + 1}\n")  # x = 2 for the first task
+    git(tree, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-am", title)
+    git(repo, "worktree", "remove", "--force", str(tree))
+    post = board.post("worker-1", "conclusion", title, body="x is two now.", task=task)
+    hub.decide(ADMIN, {"posts": [post], "verdict": "accepted", "reason": "Checked."})
+    return task, post
+
+
 @pytest.fixture
 def board_with_work(swarm, runner, tmp_path, monkeypatch):  # noqa: F811
-    """Return the daemon, with a subforum whose result was accepted and audited, with a wake and a task's run
+    """Return the daemon, with a subforum whose result was accepted, with a wake and a task's run
     in its runs; and a benchmark's subforum.
     """
     daemon, config, _ = swarm
@@ -54,8 +75,6 @@ def board_with_work(swarm, runner, tmp_path, monkeypatch):  # noqa: F811
     task, post = accepted_result(daemon, forum, tmp_path)
     accepted_result(daemon, bench, tmp_path)
     board.update_task(task, run="20261112-120000-task-t1-x-abc123")
-    audit = board.add_audit(post, task, "sampled")
-    daemon.board.update_audit(audit, status="done", verdict="wrong", found={"defect": "a regression"})
     board.add_evidence(post, {"test": "pytest -q: failed before, passed after"})
     runs = daemon.forums / forum / "runs"
     runs.mkdir(exist_ok=True)
@@ -88,7 +107,7 @@ def test_the_corpus_has_the_board_with_its_labels_the_runs_and_the_prompts(board
     assert [row["forum"] for row in rows["subforums"]] == [forum] and rows["subforums"][0]["goal"]
     [work] = [row for row in rows["tasks"] if row["id"] == task]
     assert (work["result"]["verdict"], work["model"]) == ("accepted", "claude") and "merge" not in work
-    assert work["audit"]["verdict"] == "wrong" and work["audit"]["defect"] == "a regression"
+    assert "audit" not in work  # the board is the truth: the check, the reviews, the decision
     assert work["decision"]["author"] == "admin"
     [result] = [row for row in rows["posts"] if row["id"] == post]
     assert result["evidence"]["test"].startswith("pytest") and result["verdict"] == "accepted"

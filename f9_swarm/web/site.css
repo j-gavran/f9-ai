@@ -53,17 +53,9 @@ main { max-width: 1180px; margin: 0 auto; padding: 16px; display: grid; grid-tem
 .t-action { color: #6c7a99; } .t-finding { color: #0f9fbf; } .t-question { color: #8b5cf6; } .t-proposal { color: #3d8bfd; }
 .t-conclusion { color: var(--ok); } .t-blocker { color: var(--bad); } .t-goal { color: var(--orange); } .t-guidance { color: var(--warn); }
 .t-decision { color: var(--orange); } .t-review { color: #14a3a3; } .t-checkpoint, .t-report { color: var(--muted); }
-.t-audit { color: #8e44ad; }
 .merge-acts { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
 .optimize-form { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); align-items: end; margin-top: 10px; }
 .optimize-form select { width: 100%; }  /* a long choice, such as a model nobody pledges, stays in its cell */
-.audit-run { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); align-items: start; margin-top: 12px; }
-.audit-run fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px 12px; margin: 0; display: grid; gap: 8px; }
-.audit-run legend { font-weight: 650; padding: 0 4px; }
-.audit-run label { display: grid; gap: 4px; }
-.audit-run .pair { display: grid; grid-template-columns: 2fr 1fr; gap: 8px; align-items: end; }
-.audit-acts { grid-column: 1 / -1; display: flex; gap: 8px; align-items: center; }
-.audit-run-now { margin: 6px 0; padding: 8px 12px; border-radius: 8px; background: var(--faint); }
 .prompt-diff { white-space: pre-wrap; line-height: 1.5; margin-top: 6px; }
 .prompt-diff del { background: rgba(220, 53, 69, .18); }
 .prompt-diff ins { background: rgba(40, 167, 69, .2); text-decoration: none; }

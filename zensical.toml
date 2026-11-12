@@ -78,7 +78,6 @@ nav = [
       { Knowledge = "api/swarm/knowledge.md" },
       { Master = "api/swarm/master.md" },
       { Optimize = "api/swarm/optimize.md" },
-      { Audits = "api/swarm/audits.md" },
       { Corpus = "api/swarm/corpus.md" },
       { Distill = "api/swarm/distill.md" },
       { "Role library" = "api/swarm/library.md" },
