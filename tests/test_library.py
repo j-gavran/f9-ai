@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 from test_admin import CREW, MODELS, ROLES
-from test_daemon import join, repository, runner, swarm  # noqa: F401  the fixtures
+from test_daemon import ME, join, repository, runner, swarm  # noqa: F401  the fixtures
 from test_teamwork import ADMIN, Direct
 
 from f9_swarm.agents.runs import Run
@@ -196,7 +196,7 @@ def test_the_daemon_keeps_the_roles_admins_made_in_the_library_and_embeds_them(s
     monkeypatch.setattr(daemon.pool, "embed", lambda texts, query=False: [vec(1, 0) for _ in texts])
     daemon.embed_round("qwen3-embedding-0.6b")
     assert daemon.library.unembedded(10) == []
-    assert daemon.library_page()["roles"][0]["name"] == "root-expert"  # on the Library tab, for every user
+    assert daemon.library_page(ME)["roles"][0]["name"] == "root-expert"  # on the Library tab, for every user
 
 
 def test_a_role_of_the_library_says_where_it_comes_from():

@@ -204,6 +204,13 @@ no skill has, the Admin makes one with `make_skill` (`f9-swarm make-skill NAME -
 an agent follows: the library keeps it for every other subforum. The Library tab lists it beside the role library,
 the most given first, and every user adds a skill there: its name, what it is for and its know-how.
 
+A role or a skill of the library opens on a page of its own, with its **revisions**: who made each, when and why,
+and what each changed, struck out and underlined. The user who added it, the owner of the subforum whose Admin made
+it, or a master edits it there: each edit is its next revision. New hires take the latest, and an agent hired before
+keeps the text it was hired with, as a subforum that took a skill keeps it. They, or a master, **retire** one: no
+Admin finds it or hires it, or gives it, any more, and its revisions stay; it comes back as it was. A role or a skill
+of a specialists or a skills file changes in its file. A name is one role or skill for good, retired or not.
+
 A worker's result keeps its **evidence**: the test that fails before its change and passes after, and what it did
 not verify, as it says them in its report; and the files its branch changed and the commands it ran, with the end
 of their output, as its process measured them. The thread of a result shows it under the post. Every task and
