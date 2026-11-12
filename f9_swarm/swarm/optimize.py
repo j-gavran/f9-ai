@@ -54,7 +54,10 @@ class Optimizer:
         """Return all the page shows: the audits and the merge outcomes, the distillations and the versions, and the
         models to pick from.
         """
-        return {"audits": self.audits.overview(), "distill": self.distillations.overview(), "models": self.models()}
+        return {
+            "audits": self.audits.overview(), "distill": self.distillations.overview(), "models": self.models(),
+            "results": self.swarm.board.version_results(),
+        }  # fmt: skip
 
     def get(self, parts: list[str]) -> dict[str, Any]:
         """Return what `parts` names: a distillation with what it proposes, or the files of a version."""

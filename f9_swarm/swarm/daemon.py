@@ -62,7 +62,7 @@ from f9_swarm.swarm.crew import capacity_of
 from f9_swarm.swarm.executor import task_key
 from f9_swarm.swarm.hub import LOGO, Hub, NotFound, check_crew, crew_options, route
 from f9_swarm.swarm.knowledge import FIND, Knowledge, KnowledgeError
-from f9_swarm.swarm.library import RoleLibrary, description_of
+from f9_swarm.swarm.library import CONFIG, RoleLibrary, description_of
 from f9_swarm.swarm.lifecycle import ADMIN_MODES, check_time, files_of, time_left
 from f9_swarm.swarm.link import AS_HEADER, FORUM_HEADER, prepare_shared
 from f9_swarm.swarm.master import Master
@@ -300,7 +300,9 @@ class Swarm:
             if not (repo / ".git").exists():
                 run_on = "owner"  # without a copy of a repository, the work is on the owner's machine alone
             board = self.board.scope(forum)
+            version = self.take_prompts(directory) if data.get("prompts") else CONFIG
             for key, value in (
+                ("prompts", version),  # every task and post says it
                 ("owner", user),
                 ("created", str(time.time())),
                 ("status", "starting"),
@@ -329,6 +331,19 @@ class Swarm:
             logger.info(f"{user} opened subforum {forum}: {goal[:100]}")
             return {"forum": forum, "path": f"/f/{forum}/"}
 
+    def take_prompts(self, directory: Path) -> str:
+        """Give the subforum in `directory` the active version of the optimized prompts, as a file of its folder that
+        it keeps while it runs, whatever version comes after; return the version, config when none is active.
+        """
+        version = self.library.active()
+        if version == CONFIG:
+            return CONFIG
+        path = directory / "prompts.yaml"
+        path.write_text(yaml.safe_dump({"version": version, "files": self.library.version_files(version)},
+                                       sort_keys=False, allow_unicode=True))  # fmt: skip
+        path.chmod(folders.SHARED_FILE)
+        return version
+
     def options(self, user: str) -> dict[str, Any]:
         """Return what the website's form for a new subforum offers `user`: what its crew may be picked from, their
         runner, which makes its folder, and the caps a subforum has unless they give others, 0 for none.
@@ -340,6 +355,7 @@ class Swarm:
             "budget_usd": settings.budget_usd, "budget_gpu_hours": settings.budget_gpu_hours,
             "time_limit_minutes": settings.time_limit_minutes, "wrap_up_percent": settings.wrap_up_percent,
             "title_chars": settings.title_chars, "goal_chars": settings.admin_body_chars,
+            "prompts": self.library.active(),
         }  # fmt: skip
 
     def open_forum(self, user: str, data: dict[str, Any]) -> dict[str, Any]:

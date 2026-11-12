@@ -460,8 +460,6 @@ class Distillations:
         }
         if not accepted:
             raise BoardError("Accept at least one prompt first, or reject the distillation.")
-        files = {**self.library.version_files(self.library.active()), **accepted}
-        name = self.library.add_version(files, master, number, note)
         for path, text in accepted.items():
             match = SPECIALIST.fullmatch(path)
             role = match.group(1) if match else ""
@@ -469,6 +467,10 @@ class Distillations:
                 like = LIKE.match(text)
                 spec = like.group(1) if like and like.group(1) in self.swarm.config.roles else "worker"
                 self.library.add(role, spec, "", LIKE.sub("", text, count=1), source="specialists")
+        prompts = {path: LIKE.sub("", text, count=1) if SPECIALIST.fullmatch(path) else text
+                   for path, text in accepted.items()}  # fmt: skip  # a specialist's role stays the library's
+        files = {**self.library.version_files(self.library.active()), **prompts}
+        name = self.library.add_version(files, master, number, note)
         self.library.update_distillation(number, status="adopted")
         self.swarm.master.record(master, f"adopted the prompts of distillation {number} as {name}", note or "reviewed")
         return {"version": name}

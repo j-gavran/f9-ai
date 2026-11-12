@@ -400,7 +400,7 @@ class Crew:
                 raise BoardError(
                     f"Role {role} is in the role library already: hire it as it is, or make a role of another name."
                 )
-            return str(kept["like"]), str(kept["prompt"])
+            return str(kept["like"]), self.config.prompts.text(f"specialists/{role}.md") or str(kept["prompt"])
         if like not in self.config.roles:
             known = ", ".join([*self.config.roles, *self.config.specialists]) or "none"
             raise BoardError(

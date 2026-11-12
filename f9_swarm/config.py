@@ -37,6 +37,29 @@ Model = LocalModel | ClaudeModel | CernModel
 
 
 @dataclass
+class PromptsFile:
+    """The prompts of a version of the prompt optimization that a subforum runs with, by the path of their file as
+    the versions keep them: admin.md, roles/<role>.md, specialists/<name>.md. The config's stand where it has none.
+    """
+
+    version: str = "config"
+    files: dict[str, str] = dataclasses.field(default_factory=dict)
+
+    def text(self, path: str) -> str:
+        """Return the prompt at `path` of the version, "" for none."""
+        return self.files.get(path, "").strip()
+
+
+def load_prompts(path: Path) -> PromptsFile:
+    """Read the prompts file at `path`, as the daemon writes it for a subforum: its version and its files."""
+    data = _mapping(yaml.safe_load(path.read_text()), str(path))
+    files = _mapping(data.get("files"), "files")
+    if not str(data.get("version") or ""):
+        raise ValueError("A prompts file names its version.")
+    return PromptsFile(str(data["version"]), {str(name): str(text) for name, text in files.items()})
+
+
+@dataclass
 class OptimizeConfig:
     """The defaults of the prompt optimization, which the swarm's masters change on its page: the models that audit
     the results the swarm accepted, and their effort; the model that distills the board into prompts, its effort,
@@ -91,6 +114,7 @@ class Config:
     atlas: AtlasConfig = dataclasses.field(default_factory=AtlasConfig)  # ATLAS Search, for its users' agents
     docling: DoclingConfig = dataclasses.field(default_factory=DoclingConfig)  # PDFs read by a model, for the base
     optimize: OptimizeConfig = dataclasses.field(default_factory=OptimizeConfig)  # the prompt optimization's defaults
+    prompts: PromptsFile = dataclasses.field(default_factory=PromptsFile)  # a subforum's version of the prompts
 
     def model(self, name: str) -> Model:
         """Return the model called `name`."""
@@ -390,6 +414,7 @@ def load_config(path: Path, files: dict[str, Path] | None = None) -> Config:
     crew = CrewFile(None, [])
     specialists: dict[str, Specialist] = {}
     skills: dict[str, Skill] = {}
+    prompts = PromptsFile()
     for name, file in found.items():  # in the order of SWARM_FILES: skills name specialists
         if not file.is_file():
             raise ValueError(f"The {name} file {file} does not exist.")
@@ -398,10 +423,19 @@ def load_config(path: Path, files: dict[str, Path] | None = None) -> Config:
                 crew = load_crew(file, models)
             elif name == "specialists":
                 specialists = load_specialists(file, roles, models)
-            else:
+            elif name == "skills":
                 skills = load_skills(file, roles, specialists)
+            else:
+                prompts = load_prompts(file)
         except (ValueError, yaml.YAMLError) as e:
             raise ValueError(f"In the {name} file {file}: {e}") from e
+    # A version of the optimized prompts stands for the prompts of the roles and the specialists it has.
+    for name, role in list(roles.items()):
+        if prompts.text(f"roles/{name}.md"):
+            roles[name] = dataclasses.replace(role, prompt=prompts.text(f"roles/{name}.md"))
+    for name, specialist in list(specialists.items()):
+        if prompts.text(f"specialists/{name}.md"):
+            specialists[name] = dataclasses.replace(specialist, prompt=prompts.text(f"specialists/{name}.md"))
     agent = _build(AgentConfig, _mapping(data.get("agent"), "agent"), "agent")
     cern = _build(CernConfig, _mapping(data.get("cern"), "cern"), "cern")
     if "/" in cern.wireproxy:  # a path, which may be relative to the config, as the swarm files are
@@ -440,4 +474,5 @@ def load_config(path: Path, files: dict[str, Path] | None = None) -> Config:
         atlas=_build(AtlasConfig, _mapping(data.get("atlas"), "atlas"), "atlas"),
         docling=docling,
         optimize=optimize,
+        prompts=prompts,
     )

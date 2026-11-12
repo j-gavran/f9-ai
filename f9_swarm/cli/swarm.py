@@ -109,6 +109,11 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
         help="on the swarm: any runner takes the work (default), or only yours, for work that needs your machine",
     )
     start.add_argument(
+        "--optimized-prompts",
+        action="store_true",
+        help="on the swarm: run with the active version of the optimized prompts, which it keeps while it runs",
+    )
+    start.add_argument(
         "--no-finding-checks",
         action="store_true",
         help="no check of each new finding by another agent, for a goal whose findings need no second look, such "
@@ -413,7 +418,7 @@ def join(args: argparse.Namespace, config: Config, config_file: Path) -> int:
         "budget_gpu_hours": gpu_hours, "admin_mode": admin,
         "time_limit_minutes": 60 * args.hours if args.hours else None, "wrap_up_percent": args.wrap_up,
         "check": args.check, "check_before": args.check_before, "run_on": args.run_on, "topics": args.topic,
-        "finding_checks": not args.no_finding_checks,
+        "finding_checks": not args.no_finding_checks, "prompts": args.optimized_prompts,
     }  # fmt: skip
     try:
         link.call("POST", "/join", token, data)

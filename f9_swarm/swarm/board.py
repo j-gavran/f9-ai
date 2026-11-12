@@ -2097,6 +2097,70 @@ class Board:
         rows = self._all("SELECT token FROM users UNION SELECT token FROM actors")
         return [str(row["token"]) for row in rows if row["token"]]
 
+    def version_results(self) -> list[dict[str, Any]]:
+        """Return how each version of the prompts does in live work, every subforum's but the benchmark's: its work
+        and fix tasks, how many were decided and accepted; the first-pass acceptance, accepted at the first attempt
+        with no challenge and no fix, of those decided; the waste share, the dollars of the tasks that failed or were
+        cancelled of all their dollars; the audits done, and the false accepts among them, wrong or partly correct
+        by a person's word or the audit's; and the dollars per accepted result.
+        """
+        tasks = self._all(
+            "SELECT forum, id, kind, status, attempts, usd, parent, CASE WHEN version = '' THEN ? ELSE version END AS"
+            " version FROM tasks WHERE forum NOT LIKE 'bench-%' AND substr(forum, 1, 1) != ?",
+            PROMPTS,
+            YOURS,
+        )
+        accepted = {
+            (str(row["forum"]), int(row["task"])): int(row["id"])
+            for row in self._all(
+                "SELECT forum, task, id FROM posts WHERE type = 'conclusion' AND verdict = 'accepted' AND task IS NOT NULL"
+            )
+        }
+        challenged = {
+            (str(row["forum"]), int(row["parent"]))
+            for row in self._all(
+                "SELECT forum, parent FROM posts WHERE type = 'review' AND review = 'challenge' AND parent IS NOT NULL"
+            )
+        }
+        fixed = {
+            (str(task["forum"]), int(task["parent"])) for task in tasks if task["kind"] == "revise" and task["parent"]
+        }
+        audits = {
+            (str(row["forum"]), int(row["post"])): str(row["person"] or row["verdict"])
+            for row in self._all("SELECT forum, post, verdict, person FROM audits WHERE status = 'done'")
+        }
+        found: dict[str, dict[str, Any]] = {}
+        for task in tasks:
+            row = found.setdefault(str(task["version"]), {
+                "version": str(task["version"]), "tasks": 0, "decided": 0, "accepted": 0, "first_pass": 0, "usd": 0.0,
+                "wasted": 0.0, "audited": 0, "false_accepts": 0,
+            })  # fmt: skip
+            usd = float(task["usd"] or 0.0)
+            row["usd"] += usd
+            if task["status"] in ("failed", "cancelled"):
+                row["wasted"] += usd
+            if task["kind"] not in ("work", "revise"):
+                continue
+            key = (str(task["forum"]), int(task["id"]))
+            row["tasks"] += 1
+            row["decided"] += task["status"] in ("done", "failed")
+            post = accepted.get(key)
+            if post is None:
+                continue
+            row["accepted"] += 1
+            first = task["kind"] == "work" and int(task["attempts"] or 0) <= 1
+            row["first_pass"] += first and (key[0], post) not in challenged and key not in fixed
+            verdict = audits.get((key[0], post))
+            if verdict is not None:
+                row["audited"] += 1
+                row["false_accepts"] += verdict in ("wrong", "partly")
+        for row in found.values():
+            row["first_pass_rate"] = row["first_pass"] / row["decided"] if row["decided"] else None
+            row["waste_share"] = row["wasted"] / row["usd"] if row["usd"] else None
+            row["false_accept_rate"] = row["false_accepts"] / row["audited"] if row["audited"] else None
+            row["usd_per_accepted"] = row["usd"] / row["accepted"] if row["accepted"] else None
+        return sorted(found.values(), key=lambda row: row["version"])
+
     # The audits of accepted results, of every subforum: queued by its hub, run by the daemon.
 
     def add_audit(self, post: int, task: int | None, why: str) -> int | None:

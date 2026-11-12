@@ -57,12 +57,15 @@ SHARED = 0o640  # the files of a wake: the daemon writes its order, the runner o
 
 
 def manual_of(config: Config) -> str:
-    """Return the Admin's manual, and after it the skills of the swarm that name the Admin, such as swarm-architect."""
+    """Return the Admin's manual, of the subforum's version of the prompts or else the config's, and after it the
+    skills of the swarm that name the Admin, such as swarm-architect.
+    """
+    manual = config.prompts.text("admin.md") or MANUAL
     skills = [skill for skill in config.skills.values() if "admin" in skill.agents]
     if not skills:
-        return MANUAL
+        return manual
     parts = [
-        MANUAL,
+        manual,
         "Your skills: know-how for your work. At your first wake, design the swarm with them before you hire its "
         "crew, and use them at every later wake where they fit. Where a skill and your manual differ, follow your "
         "manual.",
