@@ -988,7 +988,7 @@ class PoolExecutor(Executor):
         return self.pool.supply()
 
     def taken_out(self) -> dict[str, list[str]]:
-        return self.pool.allocations.out
+        return self.pool.allocations.out_now()
 
     def sharers(self, model: str) -> int:
         return self.pool.sharers(model, self.forum)

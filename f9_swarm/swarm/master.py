@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from f9_swarm.compute.hosts import LocalModel
 from f9_swarm.log import logger
-from f9_swarm.swarm.allocations import ALL, MAX_AGENTS, MAX_WEIGHT, Allocations
+from f9_swarm.swarm.allocations import ALL, MAX_AGENTS, MAX_WEIGHT, Allocations, span_of
 from f9_swarm.swarm.board import BoardError, task_ref
 from f9_swarm.swarm.hub import NotFound
 from f9_swarm.swarm.powers import Actor
@@ -30,7 +30,7 @@ RUNNER_ACTIONS = {
     "disconnect": "disconnected the runner of {user}",
 }
 USER_ACTIONS = ("signout", "block", "unblock")
-ALLOCATION_ACTIONS = ("weight", "cap", "reserve", "gpu", "pc")
+ALLOCATION_ACTIONS = ("weight", "cap", "reserve", "gpu", "pc", "hours")
 RESET = "reset"  # what a master types to clear the books of the swarm
 
 
@@ -259,12 +259,11 @@ class Master:
 
     def allocate(self, master: str, kind: str, reason: str, data: dict[str, Any]) -> dict[str, Any]:
         """Change what the masters allocate, by `kind`: the weight of a user or subforum, a cap or a reserve of one on
-        a model, whether a subforum runs on the GPU pcs, or whether a pc serves a model. Return the allocations.
+        a model, whether a subforum runs on the GPU pcs, whether a pc serves a model, or the hours of the day a pc
+        is used. Return the allocations.
         """
         swarm = self.swarm
-        old = swarm.pool.allocations
-        rules = Allocations(dict(old.weights), dict(old.caps), dict(old.reserves), list(old.no_gpu),
-                            {pc: list(models) for pc, models in old.out.items()})  # fmt: skip
+        rules = Allocations.load(swarm.pool.allocations.dump())  # a copy, which takes the change
         forum = ""  # the subforum concerned, which hears of it on its log
         if kind in ("weight", "cap", "reserve"):
             who = self.who(str(data.get("who") or ""))
@@ -303,6 +302,22 @@ class Master:
             else:
                 rules.no_gpu = sorted({*rules.no_gpu, forum})
                 did = f"kept subforum {forum} off the GPU pcs: it runs on Claude and CERN models"
+        elif kind == "hours":
+            pc = str(data.get("pc") or "")
+            if pc not in {host.name for host in swarm.hosts}:
+                raise NotFound(f"No pc {pc or 'named'} of the swarm.")
+            start, end = str(data.get("start") or "").strip(), str(data.get("end") or "").strip()
+            if not start and not end:
+                rules.hours.pop(pc, None)
+                did = f"let pc {pc} be used at any hour again"
+            else:
+                span = f"{start}-{end}"
+                if span_of(span) is None:
+                    raise BoardError(f"Give the hours as HH:MM to HH:MM, such as 23:00 to 07:00, not {start} to {end}.")
+                rules.hours[pc] = span
+                did = (
+                    f"let pc {pc} take agents only from {start} to {end}: the rest of the day no new agent starts on it"
+                )
         else:
             pc, model = str(data.get("pc") or ""), str(data.get("model") or ALL)
             hosts = {host.name: host for host in swarm.hosts}

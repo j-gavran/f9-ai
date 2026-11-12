@@ -666,7 +666,7 @@ class Swarm:
             if isinstance(model, LocalModel):
                 if model.kind != "chat":
                     continue
-                capacity = capacity_of(model, report, self.pool.allocations.out, self.config.swarm.skip_hosts)
+                capacity = capacity_of(model, report, self.pool.allocations.out_now(), self.config.swarm.skip_hosts)
             else:
                 capacity = int((supply.get(name) or {}).get("online") or 0)
             load = loads.get(name, {"running": 0, "waiting": 0})
@@ -1011,7 +1011,7 @@ class Swarm:
         that run, and those that could start; not on the pcs the masters took out of it.
         """
         report = host_report(self.hosts, self.pool.states(self.hosts))
-        return capacity_of(model, report, self.pool.allocations.out, self.config.swarm.skip_hosts)
+        return capacity_of(model, report, self.pool.allocations.out_now(), self.config.swarm.skip_hosts)
 
     def lease(self, token: str, model: str) -> dict[str, Any]:
         """Return a lease of a slot of local `model` for a request of a user's session without a board, which their

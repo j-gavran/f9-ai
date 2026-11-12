@@ -2,13 +2,18 @@
 
 By default nothing is allocated: the users share each model equally, and then the subforums of each user. A master
 may weigh a user or a subforum, cap what one takes of a model, reserve slots of a model for one, keep a subforum off
-the GPU pcs, and take a pc out of a model, or out of every model. The daemon keeps the allocations on the board, so
-they hold across its restarts and change without one; the pool applies them when a subforum asks for room on a
-model, and the hubs and the agents leave out the pcs taken out of a model.
+the GPU pcs, take a pc out of a model, or out of every model, and allow a pc only some hours of the day, such as the
+night: the rest of the day it is out of every model. A pc out of a model takes no new agent of it, and that alone:
+it is probed and its GPU use reported as before, the agents on it finish their tasks, and its server stops once
+idle. The daemon keeps the allocations on the board, so they hold across its restarts and change without one; the
+pool applies them when a subforum asks for room on a model, and the hubs and the agents leave out the pcs out of a
+model now.
 """
 
 import dataclasses
 import json
+import re
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -16,6 +21,7 @@ ALL = "*"  # every model: of a cap, or of a pc taken out
 SETTING = "allocations"  # the setting of the whole board that keeps them
 MAX_WEIGHT = 100.0
 MAX_AGENTS = 100
+HOURS = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]):([0-5]\d)$")  # HH:MM-HH:MM, of the daemon's clock
 
 
 def taken_out(out: dict[str, list[str]], pc: str, model: str) -> bool:
@@ -24,6 +30,23 @@ def taken_out(out: dict[str, list[str]], pc: str, model: str) -> bool:
     """
     models = out.get(pc, [])
     return model in models or ALL in models
+
+
+def span_of(text: str) -> tuple[int, int] | None:
+    """Return the hours of the day `text`, HH:MM-HH:MM, such as 23:00-07:00 across midnight, as the minutes of the day
+    they start and end at; None when it is none, or starts as it ends.
+    """
+    found = HOURS.match(text.strip())
+    if found is None:
+        return None
+    start, end = int(found[1]) * 60 + int(found[2]), int(found[3]) * 60 + int(found[4])
+    return None if start == end else (start, end)
+
+
+def within(span: tuple[int, int], minute: int) -> bool:
+    """Return whether minute `minute` of the day is within `span`, which may run across midnight."""
+    start, end = span
+    return start <= minute < end if start < end else minute >= start or minute < end
 
 
 def who_of(kind: str, name: str) -> str:
@@ -40,6 +63,7 @@ class Allocations:
     reserves: dict[str, int] = field(default_factory=dict)  # WHO|MODEL, this many slots kept for it while it wants them
     no_gpu: list[str] = field(default_factory=list)  # the subforums kept off the GPU pcs, on Claude and CERN models
     out: dict[str, list[str]] = field(default_factory=dict)  # pc, the models taken out of it; * for every one
+    hours: dict[str, str] = field(default_factory=dict)  # pc, HH:MM-HH:MM: the only hours of the day it is used
 
     @classmethod
     def load(cls, text: str) -> "Allocations":
@@ -56,6 +80,7 @@ class Allocations:
             reserves={str(key): int(value) for key, value in (data.get("reserves") or {}).items()},
             no_gpu=[str(name) for name in data.get("no_gpu") or []],
             out={str(pc): [str(model) for model in models] for pc, models in (data.get("out") or {}).items()},
+            hours={str(pc): str(text) for pc, text in (data.get("hours") or {}).items() if span_of(str(text))},
         )
 
     def dump(self) -> str:
@@ -63,8 +88,8 @@ class Allocations:
         return json.dumps(dataclasses.asdict(self), sort_keys=True)
 
     def as_dict(self) -> dict[str, Any]:
-        """Return the allocations for the website and the API."""
-        return dataclasses.asdict(self)
+        """Return the allocations for the website and the API, with the pcs outside their hours now: `closed`."""
+        return {**dataclasses.asdict(self), "closed": sorted(pc for pc in self.hours if self.closed(pc))}
 
     def weight(self, kind: str, name: str) -> float:
         """Return the weight of user or subforum `name`, by `kind`: 1 unless a master weighs it."""
@@ -90,6 +115,26 @@ class Allocations:
                 found.append((who, agents))
         return found
 
+    def closed(self, pc: str, now: float | None = None) -> bool:
+        """Return whether pc `pc` is outside the hours a master allowed it, at `now`, by the daemon's clock."""
+        span = span_of(self.hours.get(pc, ""))
+        if span is None:
+            return False
+        moment = time.localtime(time.time() if now is None else now)
+        return not within(span, moment.tm_hour * 60 + moment.tm_min)
+
+    def out_now(self, now: float | None = None) -> dict[str, list[str]]:
+        """Return the pcs out of models at `now`: those a master took out of them, and those outside their hours, out
+        of every model.
+        """
+        found = {pc: list(models) for pc, models in self.out.items()}
+        for pc in self.hours:
+            if self.closed(pc, now):
+                found[pc] = [ALL]
+        return found
+
     def taken_out(self, pc: str, model: str) -> bool:
-        """Return whether a master took pc `pc` out of `model`, or out of every model."""
-        return taken_out(self.out, pc, model)
+        """Return whether pc `pc` is out of `model` now: a master took it out of the model, or of every model, or
+        it is outside its hours.
+        """
+        return taken_out(self.out_now(), pc, model)

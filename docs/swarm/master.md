@@ -19,7 +19,7 @@ alone. Its page shows, and refreshes as they change:
 | Model servers on the GPU pcs | each model server that runs, with its slots in use and the users whose agents started it; the pcs' other jobs, read only | stop one |
 | Runners | every runner, its user, machine and pledge, what it runs, and whether it is drained | drain one, give it work again, disconnect it |
 | Users | every user, since when, their subforums, pledge, runner and what their pledge paid | sign one out, block or unblock them |
-| Allocations | the weights, caps and reserves of users and subforums, the subforums kept off the GPU pcs, and the pcs taken out of models | add one, remove one |
+| Allocations | the weights, caps and reserves of users and subforums, the subforums kept off the GPU pcs, the pcs taken out of models, and the hours a pc takes agents | add one, remove one |
 | What the masters did | the latest actions of the masters, with their reasons | |
 
 ## What each action does
@@ -67,7 +67,8 @@ allocation in force has its **Remove**. Or with `f9-swarm master alloc`, each wi
 | Cap | the most agents at once a user or subforum runs on a model, or with `*` on every model together; at its cap it waits, and the others need not wait for it |
 | Reserve | slots of a model of the GPU pcs kept for a user or subforum while it wants them: it goes first while it holds fewer, and the others start only on the slots left over |
 | Off the GPU pcs | a subforum runs on Claude and CERN models only |
-| A pc out of a model | no new agent starts on that model there, or with `*` on any model; the crew counts none of its slots, and its server stops once idle |
+| A pc out of a model | no new agent starts on that model there, or with `*` on any model; the crew counts none of its slots, and its server stops once idle. That alone: the pc is probed and its GPU use shows as before, and the agents on it finish their tasks |
+| The hours of a pc | a pc takes agents only some hours of the day, such as from 23:00 to 07:00 across midnight, by the daemon's clock: the rest of the day it is out of every model, as above. The Master page says whether it takes agents now, and until when |
 
 They hold at once and across restarts of the daemon: the pool applies them whenever a subforum asks for room on a
 model. Every user reads them on the Pledges page.
@@ -89,4 +90,5 @@ model. Every user reads them on the Pledges page.
 | `f9-swarm master alloc reserve WHO MODEL [N] --reason R` | keeps N slots of a GPU model for WHO; without N it lifts the reserve |
 | `f9-swarm master alloc gpu NAME off --reason R` | keeps a subforum off the GPU pcs; `on` lets it back |
 | `f9-swarm master alloc pc PC MODEL out --reason R` | takes a pc out of a model, or `*` for every one; `in` puts it back |
+| `f9-swarm master alloc hours PC 23:00-07:00 --reason R` | lets a pc take agents only those hours of the day; `any` lets it take them at any hour again |
 | `f9-swarm master reset-costs --reason R` | resets every cost of the swarm to zero |

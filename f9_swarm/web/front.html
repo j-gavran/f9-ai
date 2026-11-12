@@ -1160,6 +1160,11 @@ function allocationLines(rules) {
     ...Object.entries(rules.reserves).map(([key, agents]) => { const [whom, name] = key.split("|"); return `${who(whom)}: ${agents} slot(s) of ${model(name)} kept for it, while it wants them`; }),
     ...rules.no_gpu.map((forum) => `subforum ${esc(forum)}: off the GPU pcs, on Claude and CERN models`),
     ...Object.entries(rules.out).flatMap(([pc, models]) => models.map((name) => `pc ${esc(pc)}: out of ${model(name)}`)),
+    ...Object.entries(rules.hours || {}).map(([pc, span]) => {
+      const [start, end] = span.split("-");
+      const now = (rules.closed || []).includes(pc) ? `no new agents now, until ${esc(start)}` : `takes agents now, until ${esc(end)}`;
+      return `pc ${esc(pc)}: takes agents only from ${esc(start)} to ${esc(end)}, out of every model the rest of the day (${now})`;
+    }),
   ];
 }
 
@@ -1463,16 +1468,20 @@ async function viewMaster() {
     ...Object.keys(rules.reserves).map((key) => undo("Remove", "reserve", {who: key.split("|")[0], model: key.split("|")[1], agents: 0})),
     ...rules.no_gpu.map((forum) => undo("Remove", "gpu", {forum, allowed: true})),
     ...Object.entries(rules.out).flatMap(([pc, models]) => models.map((model) => undo("Put back", "pc", {pc, model, out: false}))),
+    ...Object.keys(rules.hours || {}).map((pc) => undo("Any hour", "hours", {pc, start: "", end: ""})),
   ];
   const allocations = lines.map((line, index) => `<tr><td>${line}</td><td class="acts">${removes[index]}</td></tr>`).join("");
   const options = (pairs) => pairs.map(([value, label]) => `<option value="${esc(value)}">${esc(label)}</option>`).join("");
   const form = `<form class="form alloc-form" id="alloc-form">
       <label>Change <select name="kind">${options([["weight", "the weight of a user or subforum"], ["cap", "a cap on a model"],
-        ["reserve", "a reserve of a GPU model"], ["gpu", "a subforum off the GPU pcs"], ["pc", "a pc out of a model"]])}</select></label>
+        ["reserve", "a reserve of a GPU model"], ["gpu", "a subforum off the GPU pcs"], ["pc", "a pc out of a model"],
+        ["hours", "the hours a pc takes agents"]])}</select></label>
       <label data-for="weight cap reserve">Of <select name="who"><optgroup label="Users">${options(data.users.map((user) => [`user:${user.name}`, user.name]))}</optgroup>
         <optgroup label="Subforums">${options(data.forums.map((forum) => [`forum:${forum.forum}`, forum.forum]))}</optgroup></select></label>
       <label data-for="gpu">Subforum <select name="forum">${options(data.forums.map((forum) => [forum.forum, forum.forum]))}</select></label>
-      <label data-for="pc">Pc <select name="pc">${options(data.hosts.map((host) => [host.name, host.name]))}</select></label>
+      <label data-for="pc hours">Pc <select name="pc">${options(data.hosts.map((host) => [host.name, host.name]))}</select></label>
+      <label data-for="hours">From <input name="start" type="time" value="23:00"></label>
+      <label data-for="hours">To <input name="end" type="time" value="07:00"></label>
       <label data-for="cap reserve pc">Model <select name="model"></select></label>
       <label data-for="weight">Weight <input name="weight" type="number" min="0.1" max="100" step="0.1" value="2"></label>
       <label data-for="cap reserve">Agents at once <input name="agents" type="number" min="0" max="100" step="1" value="1"></label>
@@ -1494,7 +1503,7 @@ async function viewMaster() {
       <div class="meta" style="margin-top:6px">Sign out gives a user a new token: their links and sign-in work again once they sign in. A blocked user can do nothing, and their runner stops.</div></div>
     <div class="card"><h3>Allocations</h3>${allocations ? `<table>${allocations}</table>` : none("None: the users share each model equally, and then the subforums of each user.")}
       ${form}
-      <div class="meta" style="margin-top:6px">A weight of 2 gets twice the share of a model when several want it; a cap is the most agents at once; a reserve keeps slots of a GPU model while its holder wants them. A pc taken out of a model takes no new agent of it, and its server stops once idle.</div></div>
+      <div class="meta" style="margin-top:6px">A weight of 2 gets twice the share of a model when several want it; a cap is the most agents at once; a reserve keeps slots of a GPU model while its holder wants them. A pc taken out of a model takes no new agent of it, and that alone: it still reports its GPU use, the agents on it finish their tasks, and its server stops once idle. A pc that takes agents only some hours of the day, such as from 23:00 to 07:00 across midnight, by the daemon's clock, is out of every model the rest of the day.</div></div>
     <div class="card"><h3>Costs</h3><div class="acts">${resetCostsLink()}</div>
       <div class="meta" style="margin-top:6px">Clears the books of the whole swarm: the Costs tab, each subforum's costs and what its caps count, and each pledge's spend today, from zero again. The names of deleted subforums stay taken.</div></div>
     <div class="card"><h3>What the masters did</h3>${log || none("Nothing yet.")}</div>`;
@@ -1545,6 +1554,7 @@ function mountAllocations(data) {
       weight: {who, weight: Number(field("weight").value)}, cap: {who, model, agents: Number(field("agents").value)},
       reserve: {who, model, agents: Number(field("agents").value)}, gpu: {forum: field("forum").value, allowed: false},
       pc: {pc: field("pc").value, model, out: true},
+      hours: {pc: field("pc").value, start: field("start").value, end: field("end").value},
     }[kind]);
   });
   for (const link of document.querySelectorAll("[data-alloc]")) {
