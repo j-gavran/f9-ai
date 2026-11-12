@@ -33,6 +33,7 @@ from f9_swarm.swarm.branches import branch_of
 from f9_swarm.swarm.copies import BASE, IDENTITY, REPO, copies_of, share_mine
 from f9_swarm.swarm.crew import efforts_of
 from f9_swarm.swarm.forums import SHARED_DIR
+from f9_swarm.swarm.subagents import LASTING
 
 if TYPE_CHECKING:
     from f9_swarm.swarm.daemon import Swarm
@@ -50,6 +51,7 @@ TEXT_CHARS = 6000  # of each piece of what an auditor reads: the task, the resul
 DIFF_CHARS = 40_000  # of the diff it reads in its task; it runs git in its copy for the rest
 EVIDENCE_CHARS = 2000  # of an auditor's evidence on the board
 MAX_AT_ONCE = 10
+LATEST = 20  # audits the page lists, those that started or ended last
 MAX_RUN = 1000  # results in a run, at most
 MAX_USD = 10_000.0  # dollars of a run, at most
 RANDOM = secrets.SystemRandom()  # which results a run picks at random
@@ -473,6 +475,11 @@ class Audits:
         settings = checked_settings(data, self.swarm.config, self.settings())
         if settings.model not in self.swarm.config.models or settings.challenged_model not in self.swarm.config.models:
             raise BoardError("Pick the model of each kind of result: the config's optimize section names none.")
+        for name in dict.fromkeys((settings.model, settings.challenged_model)):
+            why = self.swarm.subagents.unusable(name)
+            if why in LASTING:  # its auditors would wait for good, the run with them
+                raise BoardError(f"No auditor can run on {name}: {why}. Pledge it on the Pledges page, or pick a "
+                                 f"model the pool gives now: {', '.join(self.usable()) or 'none'}.")  # fmt: skip
         try:
             count = int(data.get("count") or 0)
         except (TypeError, ValueError):
@@ -510,6 +517,10 @@ class Audits:
                                  f"${settings.usd:g}, {settings.at_once} at once")  # fmt: skip
         return run
 
+    def usable(self) -> list[str]:
+        """Return the chat models an auditor can run on now, as the pool gives them."""
+        return [name for name in self.swarm.pool.supply() if self.swarm.subagents.unusable(name) is None]
+
     def stop(self, master: str) -> dict[str, Any]:
         """Stop the run under way for master `master`: its queued audits are cancelled, and those that run end."""
         run = self.run()
@@ -542,18 +553,24 @@ class Audits:
         """Return the audits as the page shows them: the settings, the run under way with its audits by state and
         what it spent, the results left to audit, the counts, the latest, and those that wait for a person's word.
         """
-        latest = self.board.audits(limit=200)
+        latest = self.board.latest_audits(LATEST)
         run = self.run()
         if run:
             audits = self.board.batch_audits(int(run["id"]))
+            agents = self.swarm.subagents.agents
+            held = sum(1 for audit in audits if audit["status"] == "running" and audit["agent"] in agents
+                       and agents[audit["agent"]].status == "waiting")  # fmt: skip
+            models = dict.fromkeys((run["settings"]["model"], run["settings"]["challenged_model"]))
+            blocked = {name: why for name in models if (why := self.swarm.subagents.unusable(name)) is not None}
             run = {**run, "states": {state: sum(1 for audit in audits if audit["status"] == state)
                                      for state in ("queued", "preparing", "running", "done", "failed", "cancelled")},
-                   "spent": self.board.spent_on(CLIENT, float(run["started"]))}  # fmt: skip
+                   "spent": self.board.spent_on(CLIENT, float(run["started"])), "held": held,
+                   "blocked": blocked}  # fmt: skip
         left = self.candidates()
         return {
             "settings": asdict(self.settings()), "run": run, "counts": self.board.audit_counts(),
             "left": len(left), "left_challenged": sum(1 for _, _, was in left if was), "orders": list(ORDERS),
-            "latest": latest, "spot": [audit for audit in latest if audit["spot"] and not audit["person"]
-                                        and audit["status"] == "done"],
+            "latest": latest, "spot": [audit for audit in self.board.audits("done") if audit["spot"]
+                                        and not audit["person"]],
             "merges": self.board.merge_counts(), "outcomes": list(MERGE_OUTCOMES), "verdicts": list(VERDICTS),
         }  # fmt: skip

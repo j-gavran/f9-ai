@@ -35,6 +35,9 @@ TASK_VARIABLE = "F9_SWARM_SUBAGENT_TASK"  # its task: in its environment, which 
 KEEP_SECONDS = 24 * 3600.0  # an agent that ended is kept this long, for its report
 TASK_CHARS = 100_000  # the longest task
 SWEEP_SECONDS = 3600.0  # how often the daemon removes the copies that no subagent works on any more
+NOBODY = "nobody pledges it"  # why no runner takes an agent on a Claude or CERN model, until someone pledges it
+NO_PC = "no pc serves it"  # why none takes one on a model of the GPU pcs, until a master puts a pc back
+LASTING = (NOBODY, NO_PC)  # what no runner coming back mends: what is started on such a model would wait for good
 
 
 @dataclass
@@ -96,6 +99,21 @@ class Subagents:
         self.agents: dict[str, Subagent] = {}
         self._lock = threading.Lock()
         self._swept = time.time()
+
+    def unusable(self, model: str) -> str | None:
+        """Return why no runner takes an agent on `model` now, as the pool sees it, None when one does: nobody pledges
+        it, no pc serves it, or no runner of those who give it runs now and why.
+        """
+        found = self.pool.supply().get(model)
+        if found is None:
+            return "no agent runs on it"
+        if not found.get("agents"):
+            return NO_PC if "hosts" in found else NOBODY
+        if not found.get("online"):
+            if "hosts" in found:
+                return "no runner reaches the GPU pcs now"
+            return str(found.get("why") or "no runner of those who pledge it runs now")
+        return None
 
     def start(self, user: str, data: dict[str, Any]) -> dict[str, Any]:
         """Take subagent of `user` that `data` describes: its task, model, mode, folder and effort; start it at once

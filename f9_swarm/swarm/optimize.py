@@ -43,11 +43,16 @@ class Optimizer:
         self.distillations.step()
 
     def models(self) -> list[dict[str, Any]]:
-        """Return the chat models of the swarm, which an auditor may run on, with where each runs and the efforts it
-        takes.
+        """Return the chat models of the swarm, which an auditor may run on, with where each runs, the efforts it
+        takes, and why no runner takes an agent on it now, if none does.
         """
         return [
-            {"name": name, "tier": tier_of(self.swarm.config, name), "efforts": efforts_of(model)}
+            {
+                "name": name,
+                "tier": tier_of(self.swarm.config, name),
+                "efforts": efforts_of(model),
+                "why": self.swarm.subagents.unusable(name),
+            }
             for name, model in self.swarm.config.models.items()
             if not isinstance(model, LocalModel) or model.kind == "chat"
         ]

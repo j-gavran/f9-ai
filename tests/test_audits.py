@@ -229,7 +229,27 @@ def test_a_run_takes_the_results_not_audited_yet_in_its_order_and_a_master_stops
     assert board.audit_of(first) is None and board.audit_of(third) is None
     overview = daemon.optimizer.overview()["audits"]
     assert overview["run"]["states"]["queued"] == 1 and overview["left"] == 2
+    assert overview["run"]["held"] == 0 and overview["run"]["blocked"] == {}
+    # An audit whose agent waits for a runner says so, and why no runner takes it: nobody pledges its model now.
+    queued = board.audit_of(second)
+    daemon.subagents.agents["waits"] = Subagent(
+        "waits", ME, "claude", "full", "", "high", "Audit it.", status="waiting"
+    )
+    daemon.board.update_audit(queued["id"], status="running", agent="waits", started=time.time())
+    daemon.board.set_pledge(ME, {}, 0.0)
+    never = board.add_audit(9999, None, "picked")  # queued in no run: it never started
+    overview = daemon.optimizer.overview()
+    daemon.board.update_audit(never, status="cancelled")
+    assert overview["audits"]["run"]["held"] == 1 and overview["audits"]["run"]["states"]["running"] == 1
+    assert overview["audits"]["run"]["blocked"] == {"claude": "nobody pledges it"}
+    assert {model["name"]: model["why"] for model in overview["models"]}["claude"] == "nobody pledges it"
+    assert [audit["id"] for audit in overview["audits"]["latest"]] == [queued["id"]]  # the one that started alone
+    daemon.board.update_audit(queued["id"], status="queued", agent="", started=None)
+    del daemon.subagents.agents["waits"]
     assert audits.stop(ME) == {"stopped": run["id"]} and not audits.run()
+    with pytest.raises(BoardError, match=r"No auditor can run on claude: nobody pledges it\. Pledge it"):
+        audits.start_run(ME, {"count": 1, "model": "claude", "challenged_model": "claude"})  # it would wait for good
+    daemon.board.set_pledge(ME, {"claude": 2}, 0.0)
     assert board.audit_of(second)["status"] == "cancelled"  # it waited: it never starts
     with pytest.raises(BoardError, match="No run"):
         audits.stop(ME)
@@ -256,6 +276,16 @@ def test_a_run_takes_the_results_not_audited_yet_in_its_order_and_a_master_stops
     assert daemon.board.requeue_audits() == 1 and board.audit_of(second)["status"] == "queued"  # after a restart
     with pytest.raises(BoardError):
         audits.judge(ME, found["id"], "correct")  # no verdict yet
+
+
+def test_the_latest_audits_are_those_that_started_or_ended_last(tmp_path):
+    board = Board(tmp_path / "board.db").scope("f")
+    ended, running, never = (board.add_audit(post, post, "picked", 1) for post in (1, 2, 3))
+    board.update_audit(ended, status="done", started=100.0, ended=300.0)
+    board.update_audit(running, status="running", started=200.0)
+    board.update_audit(never, status="cancelled", ended=400.0)  # cancelled before it started
+    assert [audit["id"] for audit in board.latest_audits(10)] == [ended, running]
+    assert [audit["id"] for audit in board.latest_audits(1)] == [ended]
 
 
 def test_only_a_master_sees_and_runs_the_audits(master):  # noqa: F811

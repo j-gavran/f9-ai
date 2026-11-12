@@ -56,6 +56,7 @@ main { max-width: 1180px; margin: 0 auto; padding: 16px; display: grid; grid-tem
 .t-audit { color: #8e44ad; }
 .merge-acts { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
 .optimize-form { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); align-items: end; margin-top: 10px; }
+.optimize-form select { width: 100%; }  /* a long choice, such as a model nobody pledges, stays in its cell */
 .audit-run { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); align-items: start; margin-top: 12px; }
 .audit-run fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px 12px; margin: 0; display: grid; gap: 8px; }
 .audit-run legend { font-weight: 650; padding: 0 4px; }
