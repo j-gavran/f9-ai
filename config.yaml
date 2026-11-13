@@ -27,8 +27,9 @@ ssh:
 # `vram_mib` is the GPU memory its server needs free to start, so two small servers can share a GPU; 0 means the
 # server needs the GPU to itself. `fallbacks` are smaller contexts, each with the memory it needs: a server starts
 # with the largest the free memory holds, and its supervisor tries the next when it runs out of memory loading.
-# The 24 GB pcs serve qwen3.8-27b, qwen3.8-27b-dynamic-v31, gemma-4-31b, gemma-4-26b-a4b, nanbeige4.3-33b, glm-4.7-flash and
-# nemotron-3.5-bolt-74b-a9b (Project Maya's two glm-5.3-flash, which pc12 served too, are commented out below); of
+# The 24 GB pcs serve qwen3.8-27b-dynamic-v31, gemma-4-31b, gemma-4-26b-a4b, glm-4.7-flash and
+# nemotron-3.5-bolt-74b-a9b (qwen3.8-27b, nanbeige4.3-33b and Project Maya's two glm-5.3-flash, which pc12 served
+# too, are commented out below); of
 # the 8 GB cards, pc02, pc10 and pc11 serve the embedding model and granite-docling-258m, which reads PDFs, alone
 # (qwen3.5-9b, which pc02 and pc10 served, is commented out below): a pc serves the model a run asks for, and
 # another once that server has stopped, idle for `idle_timeout`. Each model lists the pcs in another order, so runs
@@ -41,48 +42,52 @@ ssh:
 # Every model sets its `effort`, its reasoning effort, explicitly: null where it has none. The
 # effort the crew file fixes, or the Admin hires an agent at, wins over it, and `run --effort` over both.
 models:
-  qwen3.8-27b:
-    family: qwen
-    file: /ceph/grid/home/atlas/jang/local_llm/unsloth/Qwen3.8-27B-GGUF/Qwen3.8-27B-UD-Q4_K_XL.gguf
-    port: 8080               # pc12 may serve it on 8080 from a server started by hand, with one slot
-    hosts: [pc12, pc13, pc14, pc16, pc18, pc04, pc17]
-    vram_mib: 24200            # measured 24.0 GB with 160k of context in two slots, and room to load: a clean 4090
-    fallbacks:                 # for a GPU with less free, such as one next to another user's small job
-      - {context: 131072, vram_mib: 22900}
-      - {context: 98304, vram_mib: 21800}
-    # Two slots of 80k each: two agents generate at once, 42 tok/s each and 82 in all against 46 for one, and
-    # each slot keeps its agent's transcript cached. They do not share their memory (no --kv-unified): with a
-    # shared pool, two long agents that did not fit together both failed, as llama.cpp fails every request
-    # in progress when the pool runs out. An agent hands its work off at 85% of its 80k.
-    # --cache-ram keeps up to 16 GiB of prompt caches in RAM, for the agents beyond the two slots.
-    args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
-           --jinja, -ngl, "99", -c, "163840", --parallel, "2", --cache-ram, "16384", -ub, "2048",
-           --cache-type-k, q8_0, --cache-type-v, q8_0,
-           --temp, "1.0", --top-p, "0.95", --top-k, "20", --min-p, "0.0",
-           --reasoning-preserve, --chat-template-kwargs, '{"reasoning_effort":"high"}']
-    template_kwargs: {reasoning_effort: "{effort}"}
-    effort: medium           # its reasoning effort, unless the agent or `run --effort` sets another: low,
-                             # medium or high. medium is much faster than high for routine tasks
+  # qwen3.8-27b, commented out 2026-11-13: qwen3.8-27b-dynamic-v31, the same model in a better quant and with MTP,
+  # serves two agents at once now, twice as fast. Uncomment the block to serve it again (docs/compute/models.md).
+  # qwen3.8-27b:
+  #   family: qwen
+  #   file: /ceph/grid/home/atlas/jang/local_llm/unsloth/Qwen3.8-27B-GGUF/Qwen3.8-27B-UD-Q4_K_XL.gguf
+  #   port: 8080               # pc12 may serve it on 8080 from a server started by hand, with one slot
+  #   hosts: [pc12, pc13, pc14, pc16, pc18, pc04, pc17]
+  #   vram_mib: 24200            # measured 24.0 GB with 160k of context in two slots, and room to load: a clean 4090
+  #   fallbacks:                 # for a GPU with less free, such as one next to another user's small job
+  #     - {context: 131072, vram_mib: 22900}
+  #     - {context: 98304, vram_mib: 21800}
+  #   # Two slots of 80k each: two agents generate at once, 42 tok/s each and 82 in all against 46 for one, and
+  #   # each slot keeps its agent's transcript cached. They do not share their memory (no --kv-unified): with a
+  #   # shared pool, two long agents that did not fit together both failed, as llama.cpp fails every request
+  #   # in progress when the pool runs out. An agent hands its work off at 90% of its 80k.
+  #   # --cache-ram keeps up to 16 GiB of prompt caches in RAM, for the agents beyond the two slots.
+  #   args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
+  #          --jinja, -ngl, "99", -c, "163840", --parallel, "2", --cache-ram, "16384", -ub, "2048",
+  #          --cache-type-k, q8_0, --cache-type-v, q8_0,
+  #          --temp, "1.0", --top-p, "0.95", --top-k, "20", --min-p, "0.0",
+  #          --reasoning-preserve, --chat-template-kwargs, '{"reasoning_effort":"high"}']
+  #   template_kwargs: {reasoning_effort: "{effort}"}
+  #   effort: medium           # its reasoning effort, unless the agent or `run --effort` sets another: low,
+  #                            # medium or high. medium is much faster than high for routine tasks
   qwen3.8-27b-dynamic-v31:
     family: qwen
     file: /ceph/grid/home/atlas/jang/local_llm/unsloth/Qwen3.8-27B-GGUF-dynamic-v31/Qwen3.8-27B-UD-Q4_K_XL.gguf
     port: 8089
     hosts: [pc16, pc13, pc18, pc14, pc04, pc17, pc12]
-    vram_mib: 23900            # measured 23.7 GB with 144k of context in one slot, MTP's draft with it
+    vram_mib: 24300            # measured 24.1 GB with 144k of context in two slots, MTP's draft with it
     fallbacks:
-      - {context: 131072, vram_mib: 23300}   # measured 23.1 GB
-      - {context: 114688, vram_mib: 22700}   # measured 22.5 GB
-      - {context: 98304, vram_mib: 22100}    # measured 21.9 GB
+      - {context: 131072, vram_mib: 23700}   # measured 23.5 GB
+      - {context: 114688, vram_mib: 23150}   # measured 22.9 GB
+      - {context: 98304, vram_mib: 22600}    # measured 22.4 GB
     # Qwen3.8-27B in Unsloth's Dynamic 3.1 quant (2026-11-11), UD-Q4_K_XL: 5-10% more accurate than its earlier
     # quant of the same size, by Unsloth's measure, 0.3 GB smaller and 9% faster on prompts. With its MTP head as
     # the draft, three tokens at a time, of which 50-63% are accepted: 92-106 tok/s, twice the 47 without it, on
-    # a 4090. One slot, as it is fast, with the whole context: an agent hands its work off at 85% of 144k. The
-    # draft needs 2.2 GB, so the V cache is q4_0 and K stays q8_0, which decides what the model attends to; and
-    # -ub 1024. It found all three codes hidden at 10%, 50% and 90% of 125k tokens. Four tokens drafted were
-    # slower, 160k of context (-ub 512) slower too, with 0.5 GB to spare. Agents beyond the slot take turns,
-    # their transcripts kept in RAM (--cache-ram).
+    # a 4090. Two slots of 72k each, as for glm-4.7-flash: two agents generate at once, 166 tok/s in all on short
+    # prompts and 116 with 32k of transcript each, against 80 to 90 when they take turns in one slot, and one
+    # alone as fast as before; an agent hands its work off at 90% of its 72k. Both slots draft. The draft needs
+    # 2.2 GB, so the V cache is q4_0 and K stays q8_0, which decides what the model attends to; and -ub 1024. It
+    # found all three codes hidden at 10%, 50% and 90% of 55k tokens. 160k in two slots does not fit next to the
+    # draft; two tokens drafted were 7% slower; without MTP, 160k in two slots gives 88 tok/s in all. Agents
+    # beyond the slots take turns, their transcripts kept in RAM (--cache-ram).
     args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
-           --jinja, -ngl, "99", -c, "147456", --parallel, "1", --cache-ram, "16384", -ub, "1024",
+           --jinja, -ngl, "99", -c, "147456", --parallel, "2", --cache-ram, "16384", -ub, "1024",
            --cache-type-k, q8_0, --cache-type-v, q4_0,
            --spec-type, draft-mtp, -ngld, "99", --spec-draft-n-max, "3", --spec-draft-n-ubatch, "512",
            -md, /ceph/grid/home/atlas/jang/local_llm/unsloth/Qwen3.8-27B-GGUF-dynamic-v31/MTP/mtp-Qwen3.8-27B-Q4_0.gguf,
@@ -94,7 +99,7 @@ models:
     family: gemma
     file: /ceph/grid/home/atlas/jang/local_llm/unsloth/gemma-4-31B-it-qat-GGUF/gemma-4-31B-it-qat-UD-Q4_K_XL.gguf
     port: 8081
-    hosts: [pc16, pc18, pc14, pc13, pc04, pc17, pc12]
+    hosts: [pc18, pc16, pc14, pc13, pc04, pc17, pc12]
     vram_mib: 22200            # measured 21.4 GB with 64k of context, 43 tok/s
     # One slot with the whole context; agents beyond it take turns, their transcripts kept in RAM (--cache-ram).
     args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
@@ -117,24 +122,25 @@ models:
            --temp, "1.0", --top-p, "0.95", --top-k, "64", --min-p, "0.0"]
     template_kwargs: {enable_thinking: true}
     effort: null             # as gemma-4-31b's
-  nanbeige4.3-33b:
-    family: nanbeige
-    file: /ceph/grid/home/atlas/jang/local_llm/bartowski/Nanbeige_Nanbeige4.3-33B-GGUF/Nanbeige_Nanbeige4.3-33B-IQ4_XS.gguf
-    port: 8084
-    hosts: [pc18, pc14, pc16, pc13, pc04, pc17, pc12]
-    vram_mib: 24200            # measured 23.9 GB with 54k of context, and room to load: a clean 4090
-    fallbacks:
-      - {context: 49152, vram_mib: 23500}
-      - {context: 40960, vram_mib: 22600}
-    # A dense 33B: each of its 52 layers caches the whole context, about 110 KB per token at 8 bits, so the
-    # 4-bit IQ4_XS build, 18.6 GB, leaves the most room for it. The sampling and the template's settings for
-    # agents (thinking kept across turns, XML tool calls) are its model card's.
-    args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
-           --jinja, -ngl, "99", -c, "55296", --parallel, "1", --cache-ram, "16384", -ub, "512",
-           --cache-type-k, q8_0, --cache-type-v, q8_0,
-           --temp, "1.0", --top-p, "0.95"]
-    template_kwargs: {enable_thinking: true, preserve_thinking: true, tool_call_format: xml}
-    effort: null             # its chat template only thinks or not, and template_kwargs turns thinking on
+  # nanbeige4.3-33b, commented out 2026-11-13. Uncomment the block to serve it again (docs/compute/models.md).
+  # nanbeige4.3-33b:
+  #   family: nanbeige
+  #   file: /ceph/grid/home/atlas/jang/local_llm/bartowski/Nanbeige_Nanbeige4.3-33B-GGUF/Nanbeige_Nanbeige4.3-33B-IQ4_XS.gguf
+  #   port: 8084
+  #   hosts: [pc18, pc14, pc16, pc13, pc04, pc17, pc12]
+  #   vram_mib: 24200            # measured 23.9 GB with 54k of context, and room to load: a clean 4090
+  #   fallbacks:
+  #     - {context: 49152, vram_mib: 23500}
+  #     - {context: 40960, vram_mib: 22600}
+  #   # A dense 33B: each of its 52 layers caches the whole context, about 110 KB per token at 8 bits, so the
+  #   # 4-bit IQ4_XS build, 18.6 GB, leaves the most room for it. The sampling and the template's settings for
+  #   # agents (thinking kept across turns, XML tool calls) are its model card's.
+  #   args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
+  #          --jinja, -ngl, "99", -c, "55296", --parallel, "1", --cache-ram, "16384", -ub, "512",
+  #          --cache-type-k, q8_0, --cache-type-v, q8_0,
+  #          --temp, "1.0", --top-p, "0.95"]
+  #   template_kwargs: {enable_thinking: true, preserve_thinking: true, tool_call_format: xml}
+  #   effort: null             # its chat template only thinks or not, and template_kwargs turns thinking on
   glm-4.7-flash:
     family: glm
     file: /ceph/grid/home/atlas/jang/local_llm/unsloth/GLM-4.7-Flash-GGUF/GLM-4.7-Flash-UD-Q4_K_XL.gguf
@@ -362,11 +368,11 @@ hosts:
 
 # The defaults of `f9-swarm run`, and the settings of every request of an agent to a local model.
 agent:
-  models: [qwen3.8-27b]      # tried without --model, the first with a free slot; Claude ones cost money
+  models: [qwen3.8-27b-dynamic-v31]  # tried without --model, the first with a free slot; Claude ones cost money
   mode: read                 # none, read, write or full
   max_turns: 40              # model turns per run
   max_tokens: 32768          # output tokens per model turn
-  compact_at: 0.85           # when the context is this full, the model writes handoff notes and goes on
+  compact_at: 0.90           # when the context is this full, the model writes handoff notes and goes on
   max_compactions: 3         # notes per run; a context full again after them ends the run with its report
   request_timeout: 1800      # seconds, a request may queue behind others
 

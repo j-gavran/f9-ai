@@ -19,14 +19,13 @@ def test_repo_config_loads():
     for host in config.make_hosts():
         served[host.name] = list(host.servers)
     big = [
-        "qwen3.8-27b",
         "qwen3.8-27b-dynamic-v31",
         "gemma-4-31b",
         "gemma-4-26b-a4b",
-        "nanbeige4.3-33b",
         "glm-4.7-flash",
         "nemotron-3.5-bolt-74b-a9b",
     ]  # one at a time
+    assert "qwen3.8-27b" not in config.models and "nanbeige4.3-33b" not in config.models  # commented out, for now
     small = ["granite-docling-258m", "qwen3-embedding-0.6b"]
     assert served == {
         "pc02": small, "pc04": big, "pc10": small, "pc11": small, "pc12": big, "pc13": big, "pc14": big,
@@ -35,7 +34,8 @@ def test_repo_config_loads():
     assert config.models["qwen3-embedding-0.6b"].hosts == ["pc11", "pc10", "pc02"] and "qwen3.5-9b" not in config.models
     caches = {}
     for host in config.make_hosts():
-        command = host.servers["qwen3.8-27b"].settings()["command"] if "qwen3.8-27b" in host.servers else []
+        qwen = host.servers.get("qwen3.8-27b-dynamic-v31")
+        command = qwen.settings()["command"] if qwen is not None else []
         if "--cache-ram" in command:
             caches[host.name] = command[command.index("--cache-ram") + 1]
     assert caches == dict.fromkeys(["pc04", "pc12", "pc13", "pc14", "pc16", "pc17", "pc18"], "16384")
@@ -43,9 +43,8 @@ def test_repo_config_loads():
         ports = [server.model.port for server in host.servers.values()]
         assert len(ports) == len(set(ports)), host.name
     firsts = [config.models[name].hosts[0] for name in big]
-    pcs = {host for name in big for host in config.models[name].hosts}
-    assert len(set(firsts)) == min(len(big), len(pcs) - 1)  # models starting together load on different pcs: but pc17
-    assert "pc17" not in firsts  # whose owner uses it, and of seven models on six other pcs, two start on one
+    assert len(set(firsts)) == len(big)  # models starting together load on different pcs: but pc17, whose owner
+    assert "pc17" not in firsts  # uses it
     assert all(config.models[name].hosts[-2:] == ["pc17", "pc12"] for name in big[1:])  # pc17 late, its owner's too
     launcher = Path(__file__).resolve().parents[1] / "f9_swarm/compute/maya-serve.sh"
     assert os.access(launcher, os.X_OK)
@@ -71,11 +70,14 @@ def test_repo_config_loads():
     assert config.state_dir == Path("~/.local/state/f9-swarm").expanduser()
     raw = yaml.safe_load(DEFAULT_PATH.read_text())
     assert [name for name, entry in raw["models"].items() if "effort" not in entry] == []  # set for each model
-    assert (config.models["qwen3.8-27b"].effort, config.models["qwen3-embedding-0.6b"].effort) == ("medium", None)
+    qwen_model = config.models["qwen3.8-27b-dynamic-v31"]
+    assert (qwen_model.effort, config.models["qwen3-embedding-0.6b"].effort) == ("medium", None)
+    assert config.agent.models == ["qwen3.8-27b-dynamic-v31"] and config.agent.compact_at == 0.9
     embedder = config.models["qwen3-embedding-0.6b"]  # the board's posts and tasks by meaning, on the small cards alone
     assert isinstance(embedder, LocalModel) and embedder.kind == "embedding" and "--embedding" in embedder.args
-    qwen = next(host for host in config.make_hosts() if host.name == "pc13").servers["qwen3.8-27b"]
-    assert qwen.settings()["contexts"] == [[163840, 24200], (131072, 22900), (98304, 21800)]  # for the supervisor
+    qwen = next(host for host in config.make_hosts() if host.name == "pc13").servers["qwen3.8-27b-dynamic-v31"]
+    assert qwen.settings()["contexts"] == [[147456, 24300], (131072, 23700), (114688, 23150), (98304, 22600)]
+    assert qwen_model.args[qwen_model.args.index("--parallel") + 1] == "2"  # two agents at once, MTP drafting for each
 
 
 def test_defaults_and_host_overrides(config_file):
