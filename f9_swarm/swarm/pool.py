@@ -26,6 +26,7 @@ from f9_swarm.swarm import reservations
 from f9_swarm.swarm.admin import WAKE
 from f9_swarm.swarm.allocations import ALL, SETTING, Allocations, taken_out, who_of
 from f9_swarm.swarm.board import YOURS, Board, BoardError
+from f9_swarm.swarm.codebase import CODE
 from f9_swarm.swarm.executor import Executor
 from f9_swarm.swarm.reservations import Reservation
 from f9_swarm.swarm.roles import slots
@@ -978,6 +979,32 @@ class Pool:
             return None
         vectors = [base64.b64decode(vector) for vector in json.loads(output)]
         return vectors if len(vectors) == len(texts) else None
+
+    def git(self, user: str, job: dict[str, Any], timeout: float) -> tuple[str, int | None, str]:
+        """Return how the runner of `user` did job `job` of the code base, with git and their ssh key: clone or update
+        a repository, or remove its folder; waiting about `timeout` seconds. Fail, and why, without a runner of theirs,
+        or of one of a version from before the code base.
+        """
+        with self._lock:
+            runner = next((found for found in self.runners.values() if found.user == user), None)
+        if runner is None:
+            return (
+                "fail",
+                None,
+                f"No runner of {user} runs: start it with `f9-swarm runner start`, and it clones with your ssh key.",
+            )
+        if CODE not in runner.ready:
+            return (
+                "fail",
+                None,
+                (
+                    f"The runner of {user} is of a version from before the code base: restart it, with `f9-swarm runner "
+                    "stop` and `f9-swarm runner start`."
+                ),
+            )
+        if runner.ready[CODE] is not None:
+            return "fail", None, f"The runner of {user} cannot: {runner.ready[CODE]}."
+        return self._ask("", runner, job, timeout).result or ("timeout", None, "The runner gave no result in time.")
 
     def convert(self, path: Path, timeout: float) -> tuple[str, str]:
         """Return how a runner that reaches the GPU pcs read PDF or image `path` with Docling, whoever's it is: "done" and its

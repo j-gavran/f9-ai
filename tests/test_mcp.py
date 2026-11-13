@@ -82,6 +82,9 @@ def test_the_board_tools_are_served_over_mcp(tmp_path):
         "vote",
         "knowledge_search",
         "knowledge_read",
+        "code_search",
+        "code_explain",
+        "code_read",
         "split_task",
         "report",
     }

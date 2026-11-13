@@ -1,0 +1,78 @@
+# The Code Base
+
+The code base holds the git repositories the users add, such as the group's analysis code, for every agent of the
+swarm to read. It sits beside the [knowledge base](knowledge.md), which holds the outside sources. Each repository
+has a graph of its code by [graphify](https://github.com/Graphify-Labs/graphify): every file, class and function,
+and what calls, imports, contains and inherits what. The agents search that graph, see what a symbol connects to,
+and read the files.
+
+## The repositories
+
+The repositories are in `/ceph/grid/home/atlas/jang/local_llm/code_base` (`swarm.code_dir`), a folder of group f9,
+one folder each, which every user and every agent reads.
+
+- **Adding one.** Give its https or ssh URL on the **Code base** page of the website, or with
+  `f9-swarm code add URL`, and a branch, by default its remote's. Your runner clones it there, with your ssh key. A
+  gitlab.cern.ch https URL is cloned over ssh, at `ssh://git@gitlab.cern.ch:7999/`, so that a private repository
+  of a group you are in, such as `https://gitlab.cern.ch/ijs-f9-ljubljana/f9-swarm`, works as a public one does.
+  A browser's URL of its tree works too.
+- **Updating one.** Any user updates a repository, or switches it to another branch of its remote: their runner
+  fetches it and checks the branch out as it is on the remote. Whatever was changed in the folder is dropped, so a
+  repository of the code base is always a branch of its remote. Everyone, and graphify, sees the new code at once.
+- **Never pushed.** A runner only clones, fetches and checks out; the push URL of every repository goes nowhere. Its
+  git refuses local and command transports, such as a submodule's `file://` URL.
+- **Removing one.** Whoever added it, or a master, removes it: its folder and its graph go.
+- **Permissions.** A runner clones and updates with its user's umask set to 002, and the repository shared with the
+  group, so any user's runner updates a repository that another one cloned.
+
+A runner needs git, and your ssh key known to the remote, in an ssh agent or without a passphrase, since nobody types
+a password for it. Its readiness says when it cannot.
+
+## The graphs
+
+After each clone and update, the daemon draws the repository's graph with graphify, one repository at a time, in
+`.graphs` of the code base, outside the repository itself. graphify reads the code with tree-sitter, for some 40
+languages, and calls no model: the daemon runs it without any key. f9-swarm's 221 files take some 8 seconds, for
+6162 nodes and 17469 edges in 294 communities.
+
+The **Code base** page lists the repositories with their branch, commit and graph, and what each user may do to
+them; a repository's page shows its graph as graphify draws it, with its communities in colors, a search, and each
+node's connections on a click. Above 5000 nodes, graphify draws its communities instead of its nodes.
+
+## The agents' tools
+
+Every agent of a subforum, every subagent of a user, and a user's own Claude Code through
+[`f9-swarm mcp`](../start/without-a-board.md) read the code base through the daemon:
+
+| Tool | What it does |
+|---|---|
+| `code_search` | without a repository, lists them with their branch and commit; with one, finds the files, classes and functions that answer a question, each with its file and line, and how they connect |
+| `code_explain` | a file, class or function, and what it connects to: what it calls and what calls it, what it imports, contains and inherits |
+| `code_read` | a file of a repository, page by page, or the entries of a folder |
+
+An agent is told of the code base when the swarm has one, and that its repositories are shared copies that it
+never changes: it changes code in its working directory.
+
+## From the command line
+
+| Command | What it does |
+|---|---|
+| `f9-swarm code list` | the repositories, with their branch, commit and graph |
+| `f9-swarm code add URL [--branch B]` | adds a repository: your runner clones it |
+| `f9-swarm code update REPO` | updates it to its branch as it is on its remote now |
+| `f9-swarm code branch REPO BRANCH` | switches it to another branch of its remote |
+| `f9-swarm code remove REPO` | removes a repository you added, with its graph |
+| `f9-swarm code search REPO QUERY` | searches it by its graph |
+| `f9-swarm code explain REPO SYMBOL` | a symbol, and what it connects to |
+
+## Setting it up
+
+The shared config sets `swarm.code_dir` and `swarm.graphify`. graphify runs from an environment of its own, so that
+its tree-sitter grammars stay out of the swarm's:
+
+```bash
+uv venv /ceph/grid/home/atlas/jang/local_llm/graphify-env --python 3.12
+VIRTUAL_ENV=/ceph/grid/home/atlas/jang/local_llm/graphify-env uv pip install graphifyy==0.9.103
+mkdir -p /ceph/grid/home/atlas/jang/local_llm/code_base
+chgrp f9 /ceph/grid/home/atlas/jang/local_llm/code_base && chmod 2775 /ceph/grid/home/atlas/jang/local_llm/code_base
+```

@@ -109,6 +109,21 @@ pcs. Then the swarm uses the pc again only while its GPU is free: it starts no s
 gives the GPU up to any job that starts. A complaint while you hold the pc keeps it until the later end, and the
 Compute page releases it early. See [reserved pcs](../compute/how-it-works.md#servers-and-gpus).
 
+## `f9-swarm code`
+
+The [code base](../swarm/code-base.md): the git repositories the users add, which every agent reads, each with its
+graph by graphify.
+
+```bash
+f9-swarm code add https://gitlab.cern.ch/ijs-f9-ljubljana/SeeSawML   # your runner clones it, with your ssh key
+f9-swarm code list                                                   # the repositories, their branch and graph
+f9-swarm code branch SeeSawML dev                                    # switch it to another branch of its remote
+f9-swarm code update SeeSawML                                        # its branch as it is on its remote now
+f9-swarm code search SeeSawML "how is the fit configured"            # search it by its graph
+f9-swarm code explain SeeSawML Trainer                               # a symbol, and what it connects to
+f9-swarm code remove SeeSawML                                        # one you added, with its graph
+```
+
 ## `f9-swarm cern`
 
 The models of the [CERN AI Gateway](../compute/cern.md): your API key, the eduVPN tunnel that reaches the

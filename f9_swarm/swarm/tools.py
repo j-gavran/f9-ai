@@ -4,6 +4,7 @@ import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from f9_swarm.agents.tools import ToolError, Tools, ToolsConfig, truncate
 from f9_swarm.atlas.search import AtlasTools, McpError
@@ -410,6 +411,43 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         },
         ["document"],
     ),
+    "code_search": (
+        "Search a repository of the swarm's code base by its graph, which graphify draws from the code: every file, "
+        "class and function, and what calls, imports and inherits what. Give a question or words, such as how the fit "
+        "is configured, and get the symbols that answer it, each with its file and line, and how they connect. "
+        "Without repo, it lists the repositories, with their branch and commit. The code base holds the repositories "
+        "the users added, such as the group's analysis code: when your task concerns one of them, search it before "
+        "you guess how it works; read its files with code_read, and see what a symbol connects to with code_explain.",
+        {
+            "repo": {
+                "type": "string",
+                "description": "The repository, by its name, such as SeeSawML; empty to list them",
+            },
+            "query": {"type": "string", "description": "What you look for: a question, or words"},
+        },
+        [],
+    ),
+    "code_explain": (
+        "Explain a file, class or function of a repository of the code base by its graph: what it is and where, and "
+        "what it connects to: what it calls and what calls it, what it imports, contains and inherits, each with its "
+        "file and line.",
+        {
+            "repo": {"type": "string", "description": "The repository, by its name, such as SeeSawML"},
+            "symbol": {"type": "string", "description": "Its name, such as Pool or admits"},
+        },
+        ["repo", "symbol"],
+    ),
+    "code_read": (
+        "Read a file of a repository of the code base, page by page with offset; or the entries of a folder of it, "
+        "its root without path. Its folders are shared copies of their remotes, which the users update: read them, "
+        "never change them; change code in your working directory.",
+        {
+            "repo": {"type": "string", "description": "The repository, by its name, such as SeeSawML"},
+            "path": {"type": "string", "description": "The file or folder in the repository, such as src/fit.py"},
+            "offset": {"type": "integer", "description": "The character to read from, for the next page"},
+        },
+        ["repo"],
+    ),
 }
 # The tools that skills give, such as research: their agents keep the knowledge base, which everyone reads.
 SKILL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
@@ -560,6 +598,17 @@ def board_tools(
     return {**tools, "report": REPORTS[kind]}
 
 
+def repo_line(found: dict[str, Any]) -> str:
+    """Return a repository of the code base in a line, for a model: its name, branch and commit, its graph, and where
+    it comes from and is.
+    """
+    graph = found.get("graph") or {}
+    drawn = f"{graph['nodes']} nodes" if graph.get("state") == "ready" else f"graph {graph.get('state') or 'not drawn'}"
+    state = "" if found["state"] == "ready" else f", {found['state']}"
+    commit = f" at {found['commit'][:8]}: {found['subject']}" if found.get("commit") else ""
+    return f"{found['name']} ({found['branch'] or 'default branch'}{commit}; {drawn}{state}) from {found['url']}, in {found['folder']}"
+
+
 def created(task_id: int, name: str = "") -> str:
     """Return what a planner hears of the task it created: its number, and the name it gave it."""
     return f"Created task {task_ref(task_id)}{f', named {name}' if name else ''}."
@@ -657,6 +706,23 @@ class SourceTools:
                 )
             )
         return "\n".join(lines)
+
+    def _code_search(self, repo: str = "", query: str = "") -> str:
+        if not repo.strip():
+            lines = [repo_line(found) for found in self.client.get("/api/code")["repos"]]
+            return (
+                "\n".join(lines) or "The code base has no repository yet: a user adds one on its page of the website."
+            )
+        if not query.strip():
+            raise ToolError("Give a question, or words, to look for in the repository.")
+        return str(self.client.get(f"/api/code/{quote(repo.strip())}/search", q=query))
+
+    def _code_explain(self, repo: str, symbol: str) -> str:
+        return str(self.client.get(f"/api/code/{quote(repo.strip())}/explain", symbol=symbol))
+
+    def _code_read(self, repo: str, path: str = "", offset: int = 0) -> str:
+        found = self.client.get(f"/api/code/{quote(repo.strip())}/read", file=path, offset=int(offset))
+        return truncate(str(found), self.config.max_output_chars)
 
     def _arxiv_search(self, query: str, max: int = 10) -> str:  # noqa: A002  the name the model sees
         lines = []

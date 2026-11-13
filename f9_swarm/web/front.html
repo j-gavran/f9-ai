@@ -15,10 +15,14 @@ try { const theme = localStorage.getItem("f9-swarm-theme"); if (theme === "light
 #who:hover { box-shadow: 0 0 0 1px var(--accent); text-decoration: none; }
 /* The Master page: the actions of each row, the allocations' form, and the masters' log; the Compute page's
    reservation of a pc, a form of the same kind. */
-.alloc-form, .reserve-form { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; margin-top: 10px; }
-.alloc-form label, .reserve-form label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
+.alloc-form, .reserve-form, .code-form { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; margin-top: 10px; }
+.alloc-form label, .reserve-form label, .code-form label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
 .alloc-form label[hidden] { display: none; }
-.alloc-form label.wide { flex: 1 1 260px; }
+.alloc-form label.wide, .code-form label.wide { flex: 1 1 260px; }
+/* The code base: its repositories, each with its actions, and the graph of one, as graphify draws it. */
+.code-repo .acts { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
+.code-repo .acts select { font: inherit; font-size: 12px; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; }
+.code-graph { display: block; width: 100%; height: 75vh; margin-top: 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
 .acts a { margin-right: 10px; font-size: 12px; white-space: nowrap; }
 .event { padding: 4px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 /* The knowledge base: its search, its graph, and the document chosen. */
@@ -116,7 +120,7 @@ a.kb-button { display: inline-block; text-decoration: none; }
 const REFRESH = {{refresh}} * 1000;
 const token = new URLSearchParams(location.search).get("token") || "";
 const FORMS = ["pledge", "new", "knowledge", "optimize", "library"];  // views with a form, which the page redraws only when asked
-const LIVE = ["", "compute", "costs", "master"];  // views of what changes without a post, such as Home, redrawn at each refresh
+const LIVE = ["", "compute", "costs", "master", "code"];  // views of what changes without a post, such as Home, redrawn at each refresh
 let front = null;
 let shown = "";
 let editing = false;  // a form is being filled in: the page does not redraw under it
@@ -1410,6 +1414,101 @@ document.addEventListener("click", async (event) => {
     alert(error.message);
   }
   refresh(true);
+});
+
+// The code base: the git repositories the users add, which their runners clone on ceph with their ssh keys, and any
+// user updates or switches to another branch of its remote; who added one, or a master, removes it. graphify draws
+// the graph of each after every change, which a repository's page shows. The list follows their clones and updates
+// live; a repository's page holds still, as its graph would load again.
+async function viewCode(open) {
+  let found;
+  try {
+    found = await api("/api/code");
+  } catch (error) {
+    return `<div class="card goal"><div class="label">Code base</div><h2>The code base</h2><div class="meta">${esc(error.message)}</div></div>`;
+  }
+  const chosen = found.repos.find((repo) => repo.name === open);
+  const rows = (chosen ? [chosen] : found.repos).map(codeRow).join("");
+  mounts.push(() => {
+    for (const field of document.querySelectorAll("#code-add, select[data-code-branch]")) {
+      field.addEventListener("input", () => { editing = true; });  // the page holds still while it is filled in
+    }
+  });
+  const head = `<div class="card goal"><div class="label">Code base</div><h2>The code the agents read</h2>
+    <div class="meta">Git repositories the users add. Your runner clones one with your ssh key into the shared folder on ceph, where every agent reads it. Any user updates it, or switches it to another branch, as it is on its remote: it is never changed here, nor pushed. After each change graphify draws the graph of its code, with no model: every file, class and function, and what calls, imports and inherits what. The agents search it with code_search, code_explain and code_read, and so does your own Claude Code, with <code>f9-swarm mcp</code>; in a terminal, <code>f9-swarm code</code>.</div>
+    <form class="form code-form" id="code-add">
+      <label class="wide">Repository <input name="url" placeholder="https://gitlab.cern.ch/ijs-f9-ljubljana/SeeSawML" required></label>
+      <label>Branch <input name="branch" placeholder="its default"></label>
+      <button type="submit" class="primary">Add</button><span class="hint note"></span>
+    </form></div>`;
+  if (open && !chosen) return `${head}<div class="card empty">No repository ${esc(open)} in the code base. <a href="#/code">All of them</a></div>`;
+  if (chosen) return `${head}<div class="card"><h3><a href="#/code">Repositories</a> &rsaquo; ${esc(chosen.name)}</h3>${rows}</div>${codeGraph(chosen)}`;
+  return `${head}${rows ? `<div class="card"><h3>Repositories</h3>${rows}</div>` : '<div class="card empty">No repository yet: add one above.</div>'}`;
+}
+
+// A repository of the code base: its branch and commit, its graph, who added and updated it, and what a user does to it.
+function codeRow(repo) {
+  const graph = repo.graph || {};
+  const busy = ["cloning", "updating"].includes(repo.state);
+  const state = repo.state === "ready" ? "" : ` <span class="pill small ${repo.state === "failed" ? "bad" : "warn"}">${esc(repo.state)}</span>`;
+  const drawn = graph.state === "ready" ? `graph of ${graph.nodes.toLocaleString()} nodes, ${graph.edges.toLocaleString()} edges and ${graph.communities} communities`
+    : graph.state === "indexing" ? "graphify draws its graph" : graph.state === "failed" ? "no graph" : "no graph yet";
+  const commit = repo.commit ? ` <span class="mono">${esc(repo.commit.slice(0, 8))}</span> ${esc(repo.subject)} <span class="meta">${ago(repo.committed)}</span>` : "";
+  const act = (label, action, danger = false) => `<a href="#"${danger ? ' class="danger"' : ""} data-code="${esc(JSON.stringify({name: repo.name, action}))}">${label}</a>`;
+  const branches = (repo.branches || []).map((branch) => `<option value="${esc(branch)}"${branch === repo.branch ? " selected" : ""}>${esc(branch)}</option>`).join("");
+  const acts = busy ? '<span class="meta">its runner is at it</span>' : [
+    act("Update", "update"),
+    branches ? `<select data-code-branch="${esc(repo.name)}" aria-label="Branch of ${esc(repo.name)}">${branches}</select>${act("Switch", "switch")}` : "",
+    repo.state === "ready" && graph.state === "failed" ? act("Draw its graph again", "index") : "",
+    repo.added_by === front.user || front.master ? act("Remove", "remove", true) : "",
+  ].join("");
+  const updated = repo.updated ? `, updated by ${esc(repo.updated_by)} ${ago(repo.updated)}` : "";
+  return `<div class="event code-repo"><div><a href="#/code/${encodeURIComponent(repo.name)}"><b>${esc(repo.name)}</b></a>${state}
+      <span class="meta">${esc(repo.branch || "its default branch")}</span>${commit}</div>
+    <div class="meta">${drawn} &middot; added by ${esc(repo.added_by)} ${ago(repo.added)}${updated} &middot; ${esc(repo.url)} &middot; <span class="mono">${esc(repo.folder)}</span></div>
+    ${repo.error ? `<div class="meta error">${esc(repo.error)}</div>` : ""}${graph.state === "failed" && graph.error ? `<div class="meta error">graphify: ${esc(graph.error)}</div>` : ""}
+    <div class="acts">${acts}</div></div>`;
+}
+
+// The graph of a repository, as graphify draws it: its own page, with its communities, a search and each node's
+// connections; above 5000 nodes, its communities alone.
+function codeGraph(repo) {
+  const graph = repo.graph || {};
+  if (graph.state !== "ready") return `<div class="card"><h3>Its graph</h3><div class="meta">${graph.state === "indexing" ? "graphify draws it now: look again in a minute." : "None yet: it is drawn after each clone and update."}</div></div>`;
+  const page = `/api/code/${encodeURIComponent(repo.name)}/graph.html?${new URLSearchParams({token})}`;
+  return `<div class="card"><h3>Its graph</h3><div class="meta">As graphify drew it, of commit ${esc((graph.commit || repo.commit).slice(0, 8))}, with its communities in colors; a click on a node shows what it connects to. <a href="${page}" target="_blank" rel="noopener">Open it alone</a></div>
+    <iframe class="code-graph" src="${page}" title="The graph of ${esc(repo.name)}"></iframe></div>`;
+}
+
+document.addEventListener("submit", async (event) => {
+  const form = event.target.closest("#code-add");
+  if (!form) return;
+  event.preventDefault();
+  const fields = Object.fromEntries(new FormData(form));
+  try {
+    await api("/api/code", {url: fields.url, branch: fields.branch});
+    editing = false;
+    refresh(true);
+  } catch (error) {
+    form.querySelector(".note").textContent = error.message;
+  }
+});
+document.addEventListener("click", async (event) => {
+  const link = event.target.closest("[data-code]");
+  if (!link) return;
+  event.preventDefault();
+  const {name, action} = JSON.parse(link.dataset.code);
+  if (action === "remove" && !confirm(`Remove ${name} from the code base, with its folder and its graph?`)) return;
+  const select = document.querySelector(`select[data-code-branch="${CSS.escape(name)}"]`);
+  const data = action === "switch" ? {branch: select ? select.value : ""} : {};
+  try {
+    await api(`/api/code/${encodeURIComponent(name)}/${action === "switch" ? "update" : action}`, data);
+  } catch (error) {
+    alert(error.message);
+  }
+  editing = false;
+  if (action === "remove" && location.hash.startsWith("#/code/")) location.hash = "#/code";
+  else refresh(true);
 });
 
 // The masters' reset of the books: every cost of the swarm to zero, once "reset" is typed, and a reason given.
@@ -3375,6 +3474,7 @@ async function route() {
   if (parts[0] === "compute") return viewCompute();
   if (parts[0] === "costs") return viewCosts();
   if (parts[0] === "knowledge") return viewKnowledge(parts.slice(1));
+  if (parts[0] === "code") return viewCode(decodeURIComponent(parts[1] || ""));
   if (parts[0] === "pledge") return viewPledge();
   if (parts[0] === "new") return viewNew();
   if (parts[0] === "master") return parts[1] === "crew" ? viewMasterCrew(decodeURIComponent(parts[2] || "")) : viewMaster();
@@ -3393,12 +3493,14 @@ async function refresh(force) {
     document.getElementById("optimize-link").hidden = !front.master;
     const view = location.hash.slice(2).split("/")[0];
     const live = LIVE.includes(view) && shown === location.hash;
-    const form = FORMS.includes(view) || location.hash.startsWith("#/master/crew/");  // redrawn only when asked
+    // Redrawn only when asked: a view with a form, and a repository's graph, which would load again.
+    const form = FORMS.includes(view) || location.hash.startsWith("#/master/crew/") || location.hash.startsWith("#/code/");
     if (!force && (editing || dragging || form || (!changed && !live && shown === location.hash))) return;
     shown = location.hash;
     mounts = [];
     const html = await route();
-    document.querySelector("main").classList.toggle("wide", location.hash.startsWith("#/knowledge"));  // its graph wide
+    const wide = location.hash.startsWith("#/knowledge") || location.hash.startsWith("#/code/");  // their graphs wide
+    document.querySelector("main").classList.toggle("wide", wide);
     if (html === drawn && !force) return;  // a live view that did not change: no redraw under the pointer
     drawn = html;
     document.getElementById("view").innerHTML = html;
