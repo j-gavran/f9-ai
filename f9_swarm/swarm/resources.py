@@ -6,6 +6,7 @@ of your login, and an agent you start here runs as `f9-swarm run` does, on a mod
 Gateway or of Claude.
 """
 
+import datetime as dt
 import getpass
 import json
 import shutil
@@ -24,7 +25,7 @@ from f9_swarm.log import logger
 from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.copies import CopyError, make_copy, patched_files, repo_root
 from f9_swarm.swarm.link import DaemonLink, token_path
-from f9_swarm.swarm.reservations import COMPLAINT_MINUTES, reserved_lines
+from f9_swarm.swarm.reservations import AHEAD_DAYS, COMPLAINT_MINUTES, Reservation, reserved_lines, span_text
 from f9_swarm.swarm.tools import SKILL_SPECS, SPECS, SourceTools
 
 # The shared sources, described for an agent that has no board.
@@ -183,19 +184,29 @@ ASSISTANT_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         ["id"],
     ),
     "reserve_pc": (
-        "Keep the F9 swarm off the GPU of one of its pcs from now on, so the user has it: for 30 minutes by default, "
-        "as `f9-swarm complain` does, when the user complains that the swarm takes a GPU they need, or for longer, "
-        "up to a week. Nothing of the swarm starts there, and its servers there stop at once, their agents going on "
-        "on other pcs; once it ends, the swarm uses the pc again only while its GPU is free.",
+        "Keep the F9 swarm off the GPU of one of its pcs, so the user has it: from now on for 30 minutes by default, as "
+        "`f9-swarm complain` does, when the user complains that the swarm takes a GPU they need; or for longer, up to "
+        f"a week, or from a time to come, up to {AHEAD_DAYS} days ahead, when they ask. While it holds, nothing of the "
+        "swarm starts there, and its servers there stop, their agents going on on other pcs; once it ends, the swarm "
+        "uses the pc again only while its GPU is free.",
         {
             "pc": {"type": "string", "description": "The pc, by its number, such as 12 for pc12, or by its name"},
-            "minutes": {"type": "number", "description": f"How long, from now: {COMPLAINT_MINUTES} by default"},
+            "minutes": {"type": "number", "description": f"How long, without an end: {COMPLAINT_MINUTES} by default"},
+            "start": {
+                "type": "string",
+                "description": "When it starts, by the local clock, as YYYY-MM-DD HH:MM; empty for now",
+            },
+            "end": {
+                "type": "string",
+                "description": "When it ends, by the local clock, as YYYY-MM-DD HH:MM, such as 08:00 tomorrow for a "
+                "night; empty to end after minutes",
+            },
         },
         ["pc"],
     ),
     "release_pc": (
-        "Give a pc the user reserved back to the F9 swarm before its reservation ends: the swarm uses it again once "
-        "its GPU is free.",
+        "Give a pc the user reserved back to the F9 swarm before their reservation of it ends, or cancel their next "
+        "one when none holds now: the swarm uses the pc again once its GPU is free.",
         {"pc": {"type": "string", "description": "The pc, by its number, such as 12 for pc12, or by its name"}},
         ["pc"],
     ),
@@ -300,14 +311,20 @@ class AssistantTools(ResourceTools):
             raise ToolError(str(e)) from e
         return f"Agent {id} is {agent['status']}: its transcript stays where it ran."
 
-    def _reserve_pc(self, pc: str, minutes: float = COMPLAINT_MINUTES) -> str:
+    def _reserve_pc(self, pc: str, minutes: float = COMPLAINT_MINUTES, start: str = "", end: str = "") -> str:
         if self.client is None:
             raise ToolError("Log in first, with f9-swarm login.")
+        times = {}
+        for name, text in (("start", start), ("end", end)):
+            try:
+                times[name] = dt.datetime.fromisoformat(text.strip()).timestamp() if text.strip() else None
+            except ValueError:
+                raise ToolError(f"The {name} is a time as YYYY-MM-DD HH:MM, not {text!r}.") from None
         try:
-            found = self.client.post("/api/reservations", {"pc": str(pc), "minutes": minutes})
+            found = self.client.post("/api/reservations", {"pc": str(pc), "minutes": minutes, **times})
         except HubError as e:
             raise ToolError(str(e)) from e
-        return " ".join([*reserved_lines(found), "release_pc gives it back early."])
+        return " ".join([*reserved_lines(found), "release_pc gives it back early, or cancels it."])
 
     def _release_pc(self, pc: str) -> str:
         if self.client is None:
@@ -316,7 +333,10 @@ class AssistantTools(ResourceTools):
             found = self.client.post("/api/reservations/release", {"pc": str(pc)})
         except HubError as e:
             raise ToolError(str(e)) from e
-        return f"{found['released']} is the swarm's again: it uses it once its GPU is free."
+        reservation = Reservation(**found["reservation"])
+        if reservation.since > time.time():
+            return f"Your reservation of {reservation.pc} {span_text(reservation)} is cancelled."
+        return f"{reservation.pc} is the swarm's again: it uses it once its GPU is free."
 
 
 def start_subagent(

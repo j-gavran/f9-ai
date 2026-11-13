@@ -1257,11 +1257,11 @@ def test_the_final_report_shows_the_report_alone_and_the_masters_have_prompt_opt
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
-def test_the_compute_page_reserves_a_pc_and_its_user_or_a_master_releases_it(tmp_path):
+def test_the_compute_page_reserves_a_pc_from_a_day_and_hour_until_another_and_its_user_or_a_master_ends_it(tmp_path):
     page = FRONT.read_text()
     helpers = page[page.index("function dateText(") : page.index("// When a step of `step` seconds starts")]
     card = page[
-        page.index("const RESERVE_LENGTHS") : page.index(
+        page.index("const RESERVE_AHEAD_DAYS") : page.index(
             "document.addEventListener", page.index("function reserveCard(")
         )
     ]
@@ -1272,32 +1272,54 @@ def test_the_compute_page_reserves_a_pc_and_its_user_or_a_master_releases_it(tmp
         + helpers
         + card
         + """
-      const soon = Date.now() / 1000 + 1800;
-      const hosts = [{name: "pc12", reserved: [{user: "bob", since: 0, until: soon}, {user: "carol", since: 0, until: soon + 60}]},
-                     {name: "pc13", reserved: []}];
+      const now = Date.now() / 1000;
+      const night = new Date(); night.setHours(23, 0, 0, 0);
+      const since = night.getTime() / 1000 + 86400, until = since + 9 * 3600;  // tomorrow 23:00 to the day after 08:00
+      const hosts = [{name: "pc12", reserved: [{id: "r1", user: "bob", since: now - 60, until: now + 1800},
+                                               {id: "r2", user: "carol", since: now - 60, until: now + 1860}],
+                      upcoming: [{id: "r3", user: "carol", since, until}]},
+                     {name: "pc13", reserved: [], upcoming: [{id: "r4", user: "bob", since: since - 3600, until: since}]}];
       const mine = reserveCard(hosts);
       front = {user: "dave", master: true};
-      process.stdout.write(JSON.stringify({mine, master: reserveCard(hosts), none: reserveCard([{name: "pc13", reserved: []}]),
-        until: untilText(soon), later: untilText(soon + 3 * 86400)}));
+      process.stdout.write(JSON.stringify({mine, master: reserveCard(hosts), none: reserveCard([{name: "pc13", reserved: [], upcoming: []}]),
+        now: spanText({since: now + 60, until: now + 1800}, true), night: spanText(hosts[0].upcoming[0], false),
+        today: untilText(now + 1800),
+        input: inputTime(since), start: new Date(inputTime(since)).getTime() / 1000 === since}));
     """
     )
     found = json.loads(
         subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60).stdout
     )
-    assert '<option value="pc12">pc12</option><option value="pc13">pc13</option>' in found["mine"]  # every pc
+    mine = found["mine"]
+    assert '<option value="pc12">pc12</option><option value="pc13">pc13</option>' in mine  # every pc
+    assert re.search(r'<label>From <input type="datetime-local" name="start" value="[\d-]+T\d\d:\d\d" min=', mine)
+    assert re.search(r'<label>To <input type="datetime-local" name="end" value="[\d-]+T\d\d:\d\d" min=', mine)
+    assert found["now"] == f"until {found['today']}" and re.fullmatch(r"\d\d:\d\d", found["today"])
+    assert re.fullmatch(
+        r"[A-Z][a-z]{2}, [A-Z][a-z]{2} \d+ 23:00 to [A-Z][a-z]{2}, [A-Z][a-z]{2} \d+ 08:00", found["night"]
+    )
+    assert found["start"] and re.fullmatch(r"\d{4}-\d\d-\d\dT23:00", found["input"])  # the calendar's input, both ways
+    now, later = mine.split("<h3>To come</h3>")
+    assert "<h3>Reserved now</h3>" in now and f"<b>pc12</b> reserved by bob, {found['now']}" in now
+    assert f"<b>pc12</b> reserved by carol, {found['night']}" in later  # the earliest start first
+    assert later.index("<b>pc13</b>") < later.index("<b>pc12</b>")
+    ends = re.findall(r'data-release="([^"]+)">(\w+)</a>', mine)
+    assert ends == [
+        ("{&quot;id&quot;:&quot;r1&quot;}", "Release"),
+        ("{&quot;id&quot;:&quot;r4&quot;}", "Cancel"),
+    ]  # bob's
+    assert [label for _, label in re.findall(r'data-release="([^"]+)">(\w+)</a>', found["master"])] == [
+        "Release",
+        "Release",
+        "Cancel",
+        "Cancel",
+    ]  # a master ends any
     assert (
-        '<option value="30">30 minutes</option>' in found["mine"]
-        and '<option value="10080">1 week</option>' in found["mine"]
+        "Reserved now" not in found["none"] and "To come" not in found["none"] and 'id="reserve-form"' in found["none"]
     )
-    assert f"<b>pc12</b> reserved by bob until {found['until']}" in found["mine"]
-    releases = re.findall(r'data-release="([^"]+)"', found["mine"])
-    assert releases == ["{&quot;pc&quot;:&quot;pc12&quot;,&quot;user&quot;:&quot;bob&quot;}"]  # bob's own alone
-    assert len(re.findall(r"data-release=", found["master"])) == 2  # a master releases any
-    assert "Reserved now" not in found["none"] and 'id="reserve-form"' in found["none"]
-    assert re.fullmatch(r"\d\d:\d\d", found["until"]) and re.fullmatch(
-        r"[A-Z][a-z]{2}, [A-Z][a-z]{2} \d+ \d\d:\d\d", found["later"]
-    )
-    view = page[page.index("async function viewCompute(") : page.index("// How long the Compute page reserves a pc")]
+    view = page[
+        page.index("async function viewCompute(") : page.index("// How far ahead the Compute page reserves a pc")
+    ]
     assert "${reserveCard(hosts)}" in view and 'held.length ? "reserved"' in view  # a reserved pc says so, and who
     handlers = page[page.index('closest("#reserve-form")') - 200 : page.index('"/api/reservations/release"') + 80]
-    assert 'api("/api/reservations", {pc: fields.pc, minutes: Number(fields.minutes)})' in handlers
+    assert 'api("/api/reservations", {pc: fields.pc, start: time(fields.start), end: time(fields.end)})' in handlers

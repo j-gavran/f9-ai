@@ -1,5 +1,5 @@
 """`f9-swarm complain`: keep the swarm off the GPU of a pc you need, from now on for COMPLAINT_MINUTES: a reservation
-of the pc, as the Compute page of the website makes for as long as you choose.
+of the pc, as the Compute page of the website makes from and until a day and hour you pick.
 """
 
 import argparse
@@ -49,5 +49,5 @@ def complain(pc: str, link: DaemonLink, token: str) -> int:
         return 1
     for line in reserved_lines(found):
         _print(line)
-    _print("The Compute page of the website reserves a pc for longer, and releases it early.")
+    _print("The Compute page of the website reserves a pc for longer, or for later, and releases it early.")
     return 0

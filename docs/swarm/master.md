@@ -85,8 +85,9 @@ They hold at once and across restarts of the daemon, however a user works:
   18:00-07:00*.
 - **Servers chosen before:** a server the endpoint chose on a pc that went out since is left to the agents on it.
 - **Reserved pcs:** a pc a user reserved, on the Compute page or with `f9-swarm complain`, is out of every model as
-  well, until its reservation ends; and more, its servers stop at once, see
-  [reserved pcs](../compute/how-it-works.md#servers-and-gpus). A master releases anyone's reservation there.
+  well while its reservation holds; and more, its servers stop as it begins, see
+  [reserved pcs](../compute/how-it-works.md#servers-and-gpus). A master releases or cancels anyone's reservation
+  there.
 
 Every user reads the allocations on the Pledges page.
 

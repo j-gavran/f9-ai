@@ -192,34 +192,52 @@ class Pool:
 
     # The pcs the users reserve.
 
-    def reserve(self, pc: str, user: str, minutes: float) -> Reservation:
-        """Reserve pc `pc` for `user` for `minutes` from now, on the board too, and return the reservation: whatever
-        starts a server leaves the pc out from its next look on.
+    def reserve(self, pc: str, user: str, since: float, until: float) -> Reservation:
+        """Reserve pc `pc` for `user` from `since` until `until`, on the board too, and return the reservation, with
+        those of `user` of `pc` it overlaps or meets: whatever starts a server leaves the pc out while it holds.
         """
         with self._reserving:
             with self._changed:
-                self.reserved, made = reservations.reserve(self.reserved, pc, user, minutes, time.time())
+                self.reserved, made = reservations.reserve(self.reserved, pc, user, since, until, time.time())
                 text = reservations.dump(self.reserved)
                 self._changed.notify_all()
             self.board.set_swarm_setting(reservations.SETTING, text)
         return made
 
-    def unreserve(self, pc: str, user: str) -> bool:
-        """Release the reservation of pc `pc` by `user`, on the board too; return whether they held one."""
+    def unreserve(self, ident: str) -> Reservation | None:
+        """Release reservation `ident`, or cancel it when it is to come, on the board too; return it, None when it is
+        over or released already.
+        """
         with self._reserving:
             with self._changed:
-                left = reservations.release(self.reserved, pc, user, time.time())
+                left = reservations.release(self.reserved, ident, time.time())
                 if left is None:
-                    return False
-                self.reserved, text = left, reservations.dump(left)
+                    return None
+                self.reserved, found = left
+                text = reservations.dump(self.reserved)
                 self._changed.notify_all()
             self.board.set_swarm_setting(reservations.SETTING, text)
-        return True
+        return found
+
+    def reservation(self, ident: str) -> Reservation | None:
+        """Return reservation `ident` while it holds or is to come; else None."""
+        with self._lock:
+            return next((found for found in reservations.ahead(self.reserved, time.time()) if found.id == ident), None)
+
+    def next_reservation(self, pc: str, user: str) -> Reservation | None:
+        """Return the reservation of pc `pc` by `user` that holds now, else their next one; None without one."""
+        with self._lock:
+            return reservations.next_of(self.reserved, pc, user, time.time())
 
     def reservations_now(self) -> list[Reservation]:
         """Return the reservations of pcs that hold now, the earliest end first."""
         with self._lock:
             return reservations.current(self.reserved, time.time())
+
+    def reservations_ahead(self) -> list[Reservation]:
+        """Return the reservations of pcs that hold now and those to come, the earliest start first."""
+        with self._lock:
+            return reservations.ahead(self.reserved, time.time())
 
     def out_now(self) -> dict[str, list[str]]:
         """Return the pcs out of models now, each with those models: as the masters took them out, or outside their
