@@ -40,6 +40,9 @@ SOURCE_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     ),
     "knowledge_read": SPECS["knowledge_read"],
     "arxiv_search": SKILL_SPECS["arxiv_search"],
+    "code_search": SPECS["code_search"],
+    "code_explain": SPECS["code_explain"],
+    "code_read": SPECS["code_read"],
 }
 AGENT_STATES = ("running", "done", "failed", "stopped")
 WAIT_MAX = 600.0  # seconds that agent_status waits at most for agents to end

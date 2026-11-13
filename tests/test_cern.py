@@ -831,7 +831,8 @@ def test_a_run_reads_the_shared_sources_while_you_are_logged_in(config_file, tmp
     monkeypatch.setattr(cli, "user_client", lambda config: object())  # logged in
     assert cli.main(["run", "--config", str(path), "--model", "glm", "-m", "none", "Done?"]) == 0
     names = {tool["function"]["name"] for tool in fake_gateway.requests[-1].get("tools") or []}
-    assert names == {"knowledge_search", "knowledge_read", "arxiv_search"}  # the knowledge base and arXiv, no board
+    shared = {"knowledge_search", "knowledge_read", "arxiv_search", "code_search", "code_explain", "code_read"}
+    assert names == shared  # the knowledge base, arXiv and the code base, no board
 
 
 def test_run_on_a_model_of_the_gateway(config_file, tmp_path, fake_gateway, capsys):

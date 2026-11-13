@@ -61,6 +61,7 @@ from f9_swarm.swarm.board import (
     topics_of,
 )
 from f9_swarm.swarm.client import HubError
+from f9_swarm.swarm.codebase import BUDGET, CodeBase, CodeError, Missing
 from f9_swarm.swarm.crew import TAKEN_SKILLS, capacity_of
 from f9_swarm.swarm.executor import task_key
 from f9_swarm.swarm.hub import LOGO, Hub, NotFound, check_crew, crew_options, route
@@ -177,6 +178,9 @@ class Swarm:
             if folder
             else None
         )
+        # The code base: the repositories the users add, their folders for everyone to read, their graphs beside them.
+        code = config.swarm.code_dir
+        self.code = CodeBase(Path(code), self.board, self.pool, config.swarm.graphify) if code else None
         # The role library: every subforum's specialists and the roles their Admins made, beside the board.
         self.library = Library(self.directory / "library.db")
         self.seed_library()
@@ -1447,6 +1451,63 @@ class Swarm:
         self.knowledge_caller(token)
         return self.knowledge.raw(doc, path)
 
+    def code_caller(self, token: str) -> tuple[str, str | None]:
+        """Return who calls the code base with `token`, and the user when it is one, who changes it: an agent of a
+        subforum, its Admin or a user's subagent reads it, and that alone.
+        """
+        found = self.board.find_actor(token)
+        if found is not None:
+            forum, actor = found
+            return f"{actor['name']} of {forum}", None
+        agent = self.subagents.of_token(token)
+        if agent is not None:
+            return f"subagent {agent.id} of {agent.user}", None
+        user = self.user(token)
+        return user, user
+
+    def code_api(self, token: str, method: str, parts: list[str], query: dict[str, str], data: dict[str, Any]) -> Any:
+        """Answer a call to the code base at /api/code/`parts`: a user's, who adds, updates, switches and removes its
+        repositories and reads them; an agent's, which reads them.
+        """
+        if self.code is None:
+            raise NotFound("The swarm has no code base: set swarm.code_dir in its config.")
+        code = self.code
+        who, user = self.code_caller(token)
+
+        def changing() -> str:
+            if user is None:
+                raise Forbidden(f"{who} reads the code base; the users change it.")
+            return user
+
+        try:
+            if parts == [] and method == "GET":
+                return {"repos": code.listing()}
+            if parts == [] and method == "POST":
+                return code.add(changing(), str(data.get("url") or ""), str(data.get("branch") or ""))
+            name, rest = parts[0], parts[1:]
+            if method == "GET" and rest == ["search"]:
+                return code.search(name, query.get("q", ""), int(query.get("budget") or BUDGET))
+            if method == "GET" and rest == ["explain"]:
+                return code.explain(name, query.get("symbol", ""))
+            if method == "GET" and rest == ["read"]:
+                return code.read(name, query.get("file", ""), int(query.get("offset") or 0))
+            if method == "POST" and rest == ["update"]:
+                return code.update(changing(), name, str(data.get("branch") or ""))
+            if method == "POST" and rest == ["index"]:
+                changing()
+                return code.reindex(name)
+            if method == "POST" and rest == ["remove"]:
+                mover = changing()
+                code.remove(mover, name, self.is_master(mover))
+                return {"removed": name}
+        except Missing as e:
+            raise NotFound(str(e)) from None
+        except PermissionError as e:
+            raise Forbidden(str(e)) from None
+        except CodeError as e:
+            raise BoardError(str(e)) from None
+        raise NotFound(f"No {method} /api/code/{'/'.join(parts)}.")
+
     def knowledge_caller(self, token: str) -> tuple[str, str, set[str] | None]:
         """Return who calls the knowledge base with `token`, the subforum of an agent, and the tools it may use: an
         agent those its skills give, the Admin of a subforum and a user every one (None).
@@ -1643,6 +1704,20 @@ class DaemonHandler(BaseHTTPRequestHandler):
                 return
             if parts[:2] == ["api", "knowledge"]:
                 self._json(200, swarm.knowledge_api(token, method, parts[2:], query, data))
+                return
+            if parts[:2] == ["api", "code"] and parts[3:] == ["graph.html"] and method == "GET":
+                swarm.code_caller(token)  # a user's, or an agent's
+                if swarm.code is None:
+                    raise NotFound("The swarm has no code base: set swarm.code_dir in its config.")
+                try:
+                    self._send(200, swarm.code.graph_html(parts[2]), "text/html")
+                except Missing as e:
+                    raise NotFound(str(e)) from None
+                except CodeError as e:
+                    raise BoardError(str(e)) from None
+                return
+            if parts[:2] == ["api", "code"]:  # the code base: its repositories, their graphs and files
+                self._json(200, swarm.code_api(token, method, parts[2:], query, data))
                 return
             if parts == ["api", "pledge"]:
                 user = swarm.user(token)

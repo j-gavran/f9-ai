@@ -60,10 +60,11 @@ def preamble(
     budget: dict[str, Any] | None = None,
     atlas: list[str] | None = None,
     knowledge: bool = False,
+    code: bool = False,
 ) -> str:
     """Return who the agent is in the swarm, with its skills, the rules of the board, and the digest it starts from;
     and when it runs commands, its `scratch` directory; with a rule on the knowledge base when the swarm has one
-    (`knowledge`), and on ATLAS Search when it has `atlas`, its tools.
+    (`knowledge`), on the code base when it has one (`code`), and on ATLAS Search when it has `atlas`, its tools.
     """
     budget = budget or {"tokens": spec.task_tokens, "minutes": spec.task_minutes}
     purpose = f"\n\n{spec.prompt}" if spec.prompt else ""
@@ -82,6 +83,13 @@ def preamble(
             "document by its id. A task that needs no outside source, such as writing or checking files, needs no "
             "search. Only sources go in it, with knowledge_add when you have it: never write in its folder. What "
             "you find or write goes on the board."
+        )
+    if code:
+        more.append(
+            "The swarm has a code base: git repositories the users added, such as the group's analysis code, each "
+            "with a graph of its code. When your task concerns one of them, list them with code_search without repo, "
+            "find what you need with code_search, see what a symbol connects to with code_explain, and read its files "
+            "with code_read; cite a file by its repository, path and line. They are shared copies: never change them."
         )
     if atlas:
         more.append(
@@ -524,7 +532,8 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
     else:
         names = list(reads.specs) if reads is not None else []  # none when the server could not be reached
     knows = bool(config.swarm.knowledge_dir)
-    instructions = preamble(agent, spec, skills, digest, scratch, budget, names, knowledge=knows)
+    code = bool(config.swarm.code_dir)
+    instructions = preamble(agent, spec, skills, digest, scratch, budget, names, knowledge=knows, code=code)
     prompt = system_prompt(workdir, spec.mode, instructions, FINISHING)
     store = RunStore(directory / "runs")
     run = Run.new(f"{task_text(client, task)}\n\n{note}".strip(), spec.mode, workdir, prompt)

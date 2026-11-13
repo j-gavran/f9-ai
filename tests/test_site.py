@@ -206,7 +206,7 @@ def test_the_master_page_shows_to_the_masters_alone_and_asks_why():
     assert "api(`/f/${encodeURIComponent(forum)}/api/crew/settings`)" in crew and "editable: true" in crew
     assert "api(`/api/master/forums/${encodeURIComponent(forum)}/crew`, {crew: settings, reason})" in crew
     assert 'location.hash.startsWith("#/master/crew/")' in front  # held still while the master edits it
-    assert '"master"];  // views of what changes' in front  # it follows the processes as they change
+    assert '"master", "code"];  // views of what changes' in front  # it follows the processes as they change
     assert "const paused = state.paused_by ? `paused by the swarm's master" in SITE.read_text()  # its page says why
 
 
@@ -1323,3 +1323,80 @@ def test_the_compute_page_reserves_a_pc_from_a_day_and_hour_until_another_and_it
     assert "${reserveCard(hosts)}" in view and 'held.length ? "reserved"' in view  # a reserved pc says so, and who
     handlers = page[page.index('closest("#reserve-form")') - 200 : page.index('"/api/reservations/release"') + 80]
     assert 'api("/api/reservations", {pc: fields.pc, start: time(fields.start), end: time(fields.end)})' in handlers
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_the_code_base_page_adds_updates_and_switches_repositories_and_shows_a_graph(tmp_path):
+    page = FRONT.read_text()
+    ago = page[page.index("function ago(") : page.index("\n}\n", page.index("function ago(")) + 3]
+    view = page[
+        page.index("async function viewCode(") : page.index(
+            'document.addEventListener("submit", async (event) => {\n  const form = event.target.closest("#code-add");'
+        )
+    ]
+    script = tmp_path / "code.js"
+    script.write_text(
+        page[page.index("const esc = ") : page.index("\n", page.index("const esc = "))]
+        + "\nlet mounts = [];\nlet editing = false;\nlet front = {user: 'bob', master: false};\nconst token = 't0k';\n"
+        + ago
+        + view
+        + """
+      const now = Date.now() / 1000;
+      const repos = [
+        {name: "SeeSawML", url: "https://gitlab.cern.ch/ijs-f9-ljubljana/SeeSawML", branch: "main", added_by: "bob", added: now - 60,
+         state: "ready", error: "", updated: now - 30, updated_by: "carol", commit: "a".repeat(40), subject: "First", committed: now - 3600,
+         branches: ["dev", "main"], folder: "/ceph/code/SeeSawML", graph: {state: "ready", nodes: 6162, edges: 17469, communities: 294, commit: "a".repeat(40)}},
+        {name: "tool", url: "git@github.com:org/tool.git", branch: "", added_by: "carol", added: now - 10, state: "cloning", error: "",
+         updated: 0, updated_by: "", commit: "", subject: "", committed: 0, branches: [], folder: "/ceph/code/tool", graph: {}},
+        {name: "broken", url: "https://x/broken", branch: "main", added_by: "carol", added: now - 5, state: "ready", error: "",
+         updated: 0, updated_by: "", commit: "b".repeat(40), subject: "B", committed: now, branches: ["main"], folder: "/ceph/code/broken",
+         graph: {state: "failed", error: "graphify broke"}}];
+      let api = async () => ({repos});
+      (async () => {
+        const list = await viewCode("");
+        const one = await viewCode("SeeSawML");
+        front = {user: "dave", master: true};
+        const master = await viewCode("");
+        const missing = await viewCode("nope");
+        api = async () => { throw new Error("The swarm has no code base: set swarm.code_dir in its config."); };
+        const none = await viewCode("");
+        process.stdout.write(JSON.stringify({list, one, master, missing, none, mounts: mounts.length}));
+      })();
+    """
+    )
+    found = json.loads(
+        subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60).stdout
+    )
+    listing = found["list"]
+    assert 'id="code-add"' in listing and 'placeholder="https://gitlab.cern.ch/ijs-f9-ljubljana/SeeSawML"' in listing
+    assert listing.count('class="event code-repo"') == 3 and "<iframe" not in listing  # the list holds no graph
+    assert "graph of 6,162 nodes, 17,469 edges and 294 communities" in listing and "updated by carol" in listing
+    assert '<option value="dev">dev</option><option value="main" selected>main</option>' in listing
+
+    def actions(html: str) -> list[tuple[str, str]]:
+        return re.findall(
+            r'data-code="\{&quot;name&quot;:&quot;(\w+)&quot;,&quot;action&quot;:&quot;(\w+)&quot;\}"', html
+        )
+
+    assert actions(listing) == [
+        ("SeeSawML", "update"), ("SeeSawML", "switch"), ("SeeSawML", "remove"),  # bob's, which bob removes
+        ("broken", "update"), ("broken", "switch"), ("broken", "index"),  # carol's: no Remove for bob
+    ]  # fmt: skip
+    assert "its runner is at it" in listing and "graphify: graphify broke" in listing  # tool is being cloned
+    assert ("broken", "remove") in actions(found["master"]) and ("SeeSawML", "remove") in actions(found["master"])
+    one = found["one"]
+    assert one.count('class="event code-repo"') == 1 and '<a href="#/code">Repositories</a> &rsaquo; SeeSawML' in one
+    assert (
+        '<iframe class="code-graph" src="/api/code/SeeSawML/graph.html?token=t0k"' in one
+        and "of commit aaaaaaaa" in one
+    )
+    assert "No repository nope in the code base" in found["missing"]
+    assert "The swarm has no code base" in found["none"] and found["mounts"] == 4
+    assert 'if (parts[0] === "code") return viewCode(' in page and '"code"]' in page[page.index("const LIVE") :][:80]
+    held = 'location.hash.startsWith("#/master/crew/") || location.hash.startsWith("#/code/");'
+    assert held in page[page.index("async function refresh(") :]  # a repository's graph holds still
+    assert (
+        'location.hash.startsWith("#/knowledge") || location.hash.startsWith("#/code/");  // their graphs wide' in page
+    )
+    header = FRONT.with_name("header.html").read_text()
+    assert '<a href="#/code" data-view="code">Code base</a>' in header

@@ -1,0 +1,499 @@
+"""The code base: the git repositories the users add, which every agent reads, each with its graph by graphify.
+
+A user adds a repository on the Code base page of the website, or with `f9-swarm code add URL`: their runner clones it
+with their ssh key into a folder of `swarm.code_dir` on ceph, where everyone, every agent and the daemon read it. Any
+user updates it, or switches it to another branch: their runner fetches it and checks the branch out as it is on the
+remote, so a repository of the code base is always a branch of its remote, never changed here and never pushed. After
+each change the daemon draws its graph with graphify, beside it: every file, class and function, what calls, imports
+and inherits what, and its communities, from the code alone, with no model. The agents of the subforums, the users'
+subagents and their own Claude Code search the graph, explain a symbol by what it connects to, and read the files,
+through the daemon.
+"""
+
+import json
+import os
+import queue
+import re
+import shutil
+import subprocess
+import threading
+import time
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from f9_swarm.log import logger
+
+if TYPE_CHECKING:
+    from f9_swarm.swarm.board import Board
+    from f9_swarm.swarm.pool import Pool
+
+SETTING = "code_base"  # the setting of the whole board that keeps the repositories
+KIND = "code"  # the kind of the board's events that keep who added, updated and removed which repository
+GRAPHS = ".graphs"  # the folder of the code base with each repository's graph, which the daemon writes
+CODE = "code-base"  # the readiness of the code base, for a runner: of a version that clones, with git
+GIT_SECONDS = 1200.0  # for a runner's clone or update of a repository
+INDEX_SECONDS = 1800.0  # for graphify to draw a repository's graph
+QUERY_SECONDS = 60.0  # for graphify to answer a search or an explanation
+OUTPUT_CHARS = 4000  # of what git said when it failed, kept to say why
+READ_CHARS = 20000  # of a file that code_read gives at once, a page
+LISTED = 500  # entries of a folder that code_read lists at most
+BUDGET = 2000  # tokens of a search's answer, by default
+NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+BRANCH = re.compile(r"^(?!-)(?!.*\.\.)(?!.*//)(?!.*@\{)[A-Za-z0-9._/+-]{1,200}(?<![./])(?<!\.lock)$")
+GITLAB = re.compile(r"^https://gitlab\.cern\.ch/([A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)+?)(?:\.git)?/?(?:/-/.*)?$")
+SSH_URL = re.compile(r"^ssh://[A-Za-z0-9._-]+@[A-Za-z0-9.-]+(?::\d+)?/[A-Za-z0-9._/~-]+$")
+SCP_URL = re.compile(r"^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[A-Za-z0-9._~-][A-Za-z0-9._/~-]*$")
+HTTPS_URL = re.compile(r"^https://[A-Za-z0-9.-]+(?::\d+)?/[A-Za-z0-9._/~-]+$")
+# Every git command of a runner: no local or command transports, which would read the runner's files or run commands,
+# such as of a submodule's URL; never a password asked; and the repository another user cloned is safe here.
+GUARDS = ["-c", "protocol.file.allow=never", "-c", "protocol.ext.allow=never", "-c", "credential.helper="]
+NO_PUSH = "push-is-disabled"  # the push URL of every repository: a push goes nowhere
+
+
+class CodeError(RuntimeError):
+    """A repository could not be cloned, updated, removed, searched or read."""
+
+
+class Missing(CodeError):
+    """The code base has no such repository."""
+
+
+def remote_of(url: str) -> tuple[str, str]:
+    """Return the remote the runners clone `url` from, and the repository's name: a gitlab.cern.ch https URL, even one
+    of a page of the repository such as its tree, over ssh, as the runners have their keys there; another ssh or https
+    URL as it is. ValueError for any other, such as a path or a file:// URL, which would read a runner's own files.
+    """
+    url = url.strip()
+    found = GITLAB.match(url)
+    if found:
+        path = found[1].removesuffix(".git")
+        remote = f"ssh://git@gitlab.cern.ch:7999/{path}.git"
+    elif (SSH_URL.match(url) or SCP_URL.match(url) or HTTPS_URL.match(url)) and not url.startswith(
+        "https://gitlab.cern.ch/"
+    ):
+        path, remote = re.split(r"[:/]", url.rstrip("/"))[-1], url.rstrip("/")
+    else:
+        raise ValueError(
+            f"{url or 'No URL'} is no repository the code base clones: give its https URL, such as "
+            "https://gitlab.cern.ch/ijs-f9-ljubljana/SeeSawML, or its ssh URL."
+        )
+    name = path.rstrip("/").split("/")[-1].removesuffix(".git")
+    if not NAME.match(name):
+        raise ValueError(f"{name} is no name for a repository of the code base: letters, digits, '.', '_' and '-'.")
+    return remote, name
+
+
+def branch_of(text: str) -> str:
+    """Return `text` as a branch name, ValueError when git would refuse it, or it could pass for an option."""
+    text = text.strip()
+    if not BRANCH.match(text):
+        raise ValueError(f"{text or 'No branch'} is no branch name.")
+    return text
+
+
+@dataclass
+class Repo:
+    """A repository of the code base: where it comes from, its branch and commit, and its graph."""
+
+    name: str
+    url: str  # as the user gave it
+    remote: str  # as the runners clone it
+    branch: str  # "" until its clone says the remote's default
+    added_by: str
+    added: float
+    state: str = "cloning"  # cloning, updating, ready, or failed: of its last clone or update
+    error: str = ""  # why the last one failed
+    updated: float = 0.0
+    updated_by: str = ""
+    commit: str = ""
+    subject: str = ""
+    committed: float = 0.0
+    branches: list[str] = field(default_factory=list)  # the remote's branches, as of the last fetch
+    graph: dict[str, Any] = field(default_factory=dict)  # state (indexing, ready, failed), nodes, edges, communities
+
+    @property
+    def busy(self) -> bool:
+        """Return whether a runner clones or updates it now."""
+        return self.state in ("cloning", "updating")
+
+
+def load(text: str) -> dict[str, Repo]:
+    """Return the repositories of the JSON `text`, by name; none when it is empty or not theirs."""
+    try:
+        data = json.loads(text or "[]")
+    except ValueError:
+        return {}
+    found = {}
+    for item in data if isinstance(data, list) else []:
+        try:
+            repo = Repo(**item)
+        except TypeError:
+            continue
+        found[repo.name] = repo
+    return found
+
+
+def dump(repos: dict[str, Repo]) -> str:
+    """Return `repos` as JSON, for the board."""
+    return json.dumps([asdict(repo) for repo in repos.values()], sort_keys=True)
+
+
+# A runner's part: the git commands of the user who asked, on the shared folder.
+
+
+def git(folder: Path, args: list[str], timeout: float, cwd: Path | None = None) -> str:
+    """Run git `args` on repository `folder` with GUARDS, as its group may change it, and return what it said;
+    CodeError with why when it fails.
+    """
+    env = {
+        **os.environ, "GIT_TERMINAL_PROMPT": "0",
+        "GIT_SSH_COMMAND": "ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new",
+    }  # fmt: skip
+    command = ["git", *GUARDS, "-c", f"safe.directory={folder}", *args]
+    # Its files writable by the group, whoever updates the repository after.
+    wrapped = ["sh", "-c", 'umask 002 && exec "$0" "$@"', *command]
+    try:
+        done = subprocess.run(wrapped, cwd=cwd or folder, env=env, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise CodeError(f"git {args[0]} took more than {timeout:.0f} s.") from None
+    if done.returncode != 0:
+        said = (done.stderr or done.stdout).strip()
+        raise CodeError(f"git {args[0]} failed: {said[-OUTPUT_CHARS:]}")
+    return done.stdout
+
+
+def state_of(folder: Path, timeout: float) -> dict[str, Any]:
+    """Return what repository `folder` is now: its branch, its commit with its subject and time, and the remote's
+    branches as of its last fetch.
+    """
+    branch = git(folder, ["rev-parse", "--abbrev-ref", "HEAD"], timeout).strip()
+    commit, subject, committed = git(folder, ["log", "-1", "--format=%H%x00%s%x00%ct"], timeout).strip().split("\0")
+    refs = git(folder, ["for-each-ref", "--format=%(refname:short)", "refs/remotes/origin"], timeout).split()
+    branches = sorted(ref.removeprefix("origin/") for ref in refs if ref.startswith("origin/") and ref != "origin/HEAD")
+    return {"branch": branch, "commit": commit, "subject": subject, "committed": float(committed), "branches": branches}
+
+
+def clone(folder: Path, remote: str, branch: str, timeout: float) -> dict[str, Any]:
+    """Clone `remote` into `folder`, of `branch` or else its default, writable by the group and never pushed, with its
+    submodules; return what it is now.
+    """
+    chosen = ["--branch", branch] if branch else []
+    shared = ["--config", "core.sharedRepository=group"]
+    git(folder, ["clone", *shared, *chosen, "--", remote, str(folder)], timeout, cwd=folder.parent)
+    git(folder, ["remote", "set-url", "--push", "origin", NO_PUSH], timeout)
+    if (folder / ".gitmodules").exists():
+        git(folder, ["submodule", "update", "--init", "--recursive"], timeout)
+    return state_of(folder, timeout)
+
+
+def sync(folder: Path, remote: str, branch: str, timeout: float) -> dict[str, Any]:
+    """Bring repository `folder` to `branch` as it is on its remote now, its changes here, if any, dropped, and its
+    submodules with it; clone it when it is no repository yet. Return what it is now.
+    """
+    if not (folder / ".git").exists():
+        if folder.exists():
+            shutil.rmtree(folder)  # a clone that broke off
+        return clone(folder, remote, branch, timeout)
+    git(folder, ["fetch", "--prune", "origin"], timeout)
+    branch = branch or state_of(folder, timeout)["branch"]
+    git(folder, ["checkout", "--force", "-B", branch, f"origin/{branch}", "--"], timeout)
+    if (folder / ".gitmodules").exists():
+        git(folder, ["submodule", "update", "--init", "--recursive", "--force"], timeout)
+    return state_of(folder, timeout)
+
+
+def run_job(job: dict[str, Any], code_dir: str) -> list[Any]:
+    """Do the code base's job `job` on a runner, of the daemon: clone or update a repository, or remove its folder, in
+    `code_dir` alone; return its result as the daemon takes it: done and what the repository is now, or fail and why.
+    """
+    try:
+        root = Path(code_dir).resolve() if code_dir else None
+        folder = Path(str(job["dir"]))
+        if root is None or folder.parent != root or not NAME.match(folder.name):
+            raise CodeError(f"{folder} is not a folder of the code base here ({code_dir or 'none'}).")
+        action = str(job["action"])
+        if action == "remove":
+            if folder.exists():
+                shutil.rmtree(folder)
+            return ["done", 0, "{}"]
+        branch = branch_of(str(job["branch"])) if job.get("branch") else ""
+        remote = str(job["remote"])
+        if action == "clone":
+            found = clone(folder, remote, branch, GIT_SECONDS)
+        elif action == "sync":
+            found = sync(folder, remote, branch, GIT_SECONDS)
+        else:
+            raise CodeError(f"No action {action} of the code base.")
+        return ["done", 0, json.dumps(found)]
+    except (CodeError, ValueError, KeyError, OSError) as e:
+        return ["fail", None, str(e)[-OUTPUT_CHARS:]]
+
+
+# The daemon's part: the repositories on the board, their git work handed to the runners, and their graphs.
+
+
+class CodeBase:
+    """The code base on the daemon: its repositories, kept on the board; their clones and updates, handed to the runner
+    of the user who asks; and their graphs, which graphify draws here, one at a time.
+    """
+
+    def __init__(self, folder: Path, board: "Board", pool: "Pool", graphify: str = "") -> None:
+        self.folder = folder
+        self.graphs = folder / GRAPHS
+        self.board = board
+        self.pool = pool
+        self.graphify = graphify
+        self._lock = threading.Lock()
+        self.repos = load(board.swarm_setting(SETTING))
+        self._queue: queue.Queue[str] = queue.Queue()
+        threading.Thread(target=self._index_forever, daemon=True, name="code-graphs").start()
+        for repo in self.repos.values():  # the daemon stopped meanwhile: what ran then is over
+            if repo.busy:
+                repo.state, repo.error = "failed", "The daemon restarted meanwhile: update it again."
+            if repo.graph.get("state") == "indexing":
+                self._queue.put(repo.name)
+        self._save()
+
+    def _save(self) -> None:
+        """Keep the repositories on the board."""
+        with self._lock:
+            text = dump(self.repos)
+        self.board.set_swarm_setting(SETTING, text)
+
+    def _get(self, name: str) -> Repo:
+        repo = self.repos.get(name)
+        if repo is None:
+            raise Missing(f"No repository {name} in the code base.")
+        return repo
+
+    def listing(self) -> list[dict[str, Any]]:
+        """Return the repositories, the latest added first, each with its folder."""
+        with self._lock:
+            repos = sorted(self.repos.values(), key=lambda repo: -repo.added)
+            return [{**asdict(repo), "folder": str(self.folder / repo.name)} for repo in repos]
+
+    def add(self, user: str, url: str, branch: str = "") -> dict[str, Any]:
+        """Add the repository of `url` for `user`, of `branch` or its default: their runner clones it. Return it."""
+        remote, name = remote_of(url)
+        chosen = branch_of(branch) if branch.strip() else ""
+        with self._lock:
+            if name in self.repos:
+                raise CodeError(f"{name} is in the code base already: update it there, or switch its branch.")
+            repo = Repo(name, url.strip(), remote, chosen, user, time.time())
+            self.repos[name] = repo
+            asked = asdict(repo)  # as it is now: the clone changes it
+        self._save()
+        self.board.log(KIND, user, name, f"{user} added {name} to the code base, from {url.strip()}")
+        threading.Thread(
+            target=self._git, args=(user, name, "clone", chosen), daemon=True, name=f"clone-{name}"
+        ).start()
+        return asked
+
+    def update(self, user: str, name: str, branch: str = "") -> dict[str, Any]:
+        """Update repository `name` for `user` to its branch as it is on its remote now, or switch it to `branch`:
+        their runner fetches it and checks the branch out. Return it.
+        """
+        chosen = branch_of(branch) if branch.strip() else ""
+        with self._lock:
+            repo = self._get(name)
+            if repo.busy:
+                raise CodeError(f"{name} is being {'cloned' if repo.state == 'cloning' else 'updated'} now.")
+            repo.state, repo.error = "updating", ""
+            target = chosen or repo.branch
+            asked = asdict(repo)  # as it is now: the update changes it
+        self._save()
+        did = f"switched {name} to {chosen}" if chosen and chosen != asked["branch"] else f"updated {name}"
+        self.board.log(KIND, user, name, f"{user} {did}")
+        threading.Thread(target=self._git, args=(user, name, "sync", target), daemon=True, name=f"sync-{name}").start()
+        return asked
+
+    def remove(self, user: str, name: str, master: bool = False) -> None:
+        """Remove repository `name`, its folder and its graph: of `user`, who added it, or a master."""
+        with self._lock:
+            repo = self._get(name)
+            if repo.added_by != user and not master:
+                raise PermissionError(f"{repo.added_by} added {name}: they remove it, or a master does.")
+            if repo.busy:
+                raise CodeError(f"{name} is being cloned or updated now: remove it once that is over.")
+        job = {"kind": "code", "action": "remove", "dir": str(self.folder / name)}
+        status, _, output = self.pool.git(user, job, GIT_SECONDS)
+        if status != "done":
+            raise CodeError(f"The folder of {name} was not removed: {output}")
+        shutil.rmtree(self.graphs / name, ignore_errors=True)
+        with self._lock:
+            self.repos.pop(name, None)
+        self._save()
+        self.board.log(KIND, user, name, f"{user} removed {name} from the code base")
+
+    def reindex(self, name: str) -> dict[str, Any]:
+        """Draw the graph of repository `name` again, after the others that wait. Return it."""
+        with self._lock:
+            repo = self._get(name)
+            if repo.state != "ready":
+                raise CodeError(f"{name} is not cloned and up to date: update it first.")
+            repo.graph = {**repo.graph, "state": "indexing", "error": ""}
+            asked = asdict(repo)  # as it is now: the drawing changes it
+        self._save()
+        self._queue.put(name)
+        return asked
+
+    def _git(self, user: str, name: str, action: str, branch: str) -> None:
+        """Have the runner of `user` clone or update repository `name` to `branch`, then draw its graph."""
+        repo = self._get(name)
+        job = {
+            "kind": "code",
+            "action": action,
+            "dir": str(self.folder / name),
+            "remote": repo.remote,
+            "branch": branch,
+        }
+        status, _, output = self.pool.git(user, job, GIT_SECONDS)
+        with self._lock:
+            if name not in self.repos:
+                return
+            if status != "done":
+                repo.state, repo.error = "failed", output
+            else:
+                found = json.loads(output)
+                repo.state, repo.error, repo.updated, repo.updated_by = "ready", "", time.time(), user
+                repo.branch, repo.commit, repo.subject = found["branch"], found["commit"], found["subject"]
+                repo.committed, repo.branches = found["committed"], found["branches"]
+                repo.graph = {**repo.graph, "state": "indexing", "error": ""}
+        self._save()
+        if status == "done":
+            self._queue.put(name)
+        else:
+            logger.warning(f"The code base's {action} of {name} for {user} failed: {output[:300]}")
+
+    def _index_forever(self) -> None:
+        """Draw the graphs that wait, one at a time, as long as the daemon runs."""
+        while True:
+            name = self._queue.get()
+            try:
+                self._index(name)
+            except Exception as e:  # noqa: BLE001  a graph that fails must not stop the others
+                logger.warning(f"The graph of {name} was not drawn: {e}")
+
+    def _index(self, name: str) -> None:
+        """Draw the graph of repository `name` with graphify, beside it, from its code alone."""
+        with self._lock:
+            repo = self.repos.get(name)
+        if repo is None:
+            return
+        out = self.graphs / name
+        graph: dict[str, Any] = {"state": "failed", "built": time.time(), "commit": repo.commit}
+        if not self.graphify:
+            graph["error"] = "The swarm has no graphify: set swarm.graphify in its config."
+        else:
+            out.mkdir(parents=True, exist_ok=True)
+            try:
+                done = subprocess.run(
+                    [self.graphify, "update", ".", "--force"], cwd=self.folder / name, env=self._env(out),
+                    capture_output=True, text=True, timeout=INDEX_SECONDS,
+                )  # fmt: skip
+                said = (done.stderr or done.stdout).strip()[-OUTPUT_CHARS:]
+                if done.returncode == 0:
+                    graph.update(counts(out / "graph.json"), state="ready")
+                else:
+                    graph["error"] = said or f"graphify ended with code {done.returncode}"
+            except (OSError, subprocess.TimeoutExpired, ValueError) as e:
+                graph["error"] = str(e)
+        with self._lock:
+            if name in self.repos:
+                self.repos[name].graph = graph
+        self._save()
+        logger.info(f"The graph of {name}: {graph.get('nodes', 0)} nodes, {graph['state']}")
+
+    def _env(self, out: Path) -> dict[str, str]:
+        """Return the environment of graphify: its output and home in `out`, no tips, and none of the daemon's keys,
+        so that it never calls a model.
+        """
+        return {
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(out / "home"), "GRAPHIFY_OUT": str(out),
+            "GRAPHIFY_NO_TIPS": "1", "LANG": "C.UTF-8", "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": "safe.directory", "GIT_CONFIG_VALUE_0": "*",
+        }  # fmt: skip
+
+    def _graph(self, name: str) -> Path:
+        """Return the graph of repository `name`, CodeError when it has none yet."""
+        repo = self._get(name)
+        path = self.graphs / name / "graph.json"
+        if repo.graph.get("state") != "ready" or not path.is_file():
+            raise CodeError(
+                f"{name} has no graph yet: {repo.graph.get('error') or 'graphify draws it after its clone'}."
+            )
+        return path
+
+    def _ask(self, name: str, args: list[str]) -> str:
+        """Return graphify's answer to `args` on the graph of repository `name`."""
+        graph = self._graph(name)
+        try:
+            done = subprocess.run(
+                [self.graphify, *args, "--graph", str(graph)], cwd=self.folder / name, env=self._env(graph.parent),
+                capture_output=True, text=True, timeout=QUERY_SECONDS,
+            )  # fmt: skip
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise CodeError(f"graphify did not answer: {e}") from None
+        said = "\n".join(
+            line for line in f"{done.stdout}\n{done.stderr}".splitlines() if not line.startswith("[graphify] note:")
+        )
+        return said.strip() or f"graphify found nothing in {name}."
+
+    def search(self, name: str, question: str, budget: int = BUDGET) -> str:
+        """Return the part of the graph of repository `name` that answers `question`: its nodes, the files and lines
+        they are at, and how they connect.
+        """
+        if not question.strip():
+            raise CodeError("Give words to look for, or a question.")
+        return self._ask(name, ["query", question.strip(), "--budget", str(max(200, min(int(budget), 20000)))])
+
+    def explain(self, name: str, symbol: str) -> str:
+        """Return what symbol `symbol` of repository `name` is and what it connects to: what it calls, what calls it,
+        what it imports and inherits, each with its file and line.
+        """
+        if not symbol.strip():
+            raise CodeError("Name a file, class or function.")
+        return self._ask(name, ["explain", symbol.strip()])
+
+    def read(self, name: str, path: str = "", offset: int = 0) -> str:
+        """Return file `path` of repository `name`, a page from `offset`; or a folder's entries, its root without
+        `path`. Nothing of its .git, nor outside it.
+        """
+        root = (self.folder / self._get(name).name).resolve()
+        target = (root / path.strip().lstrip("/")).resolve()
+        if not target.is_relative_to(root) or ".git" in target.relative_to(root).parts:
+            raise CodeError(f"{path} is no file of {name}.")
+        if target.is_dir():
+            entries = sorted(target.iterdir(), key=lambda entry: (not entry.is_dir(), entry.name))
+            listed = [f"{entry.name}/" if entry.is_dir() else entry.name for entry in entries if entry.name != ".git"]
+            more = f"\n... and {len(listed) - LISTED} more" if len(listed) > LISTED else ""
+            where = target.relative_to(root).as_posix() if target != root else "its root"
+            return f"{name}, {where}:\n" + "\n".join(listed[:LISTED]) + more
+        if not target.is_file():
+            raise CodeError(f"{path} is no file of {name}.")
+        data = target.read_bytes()
+        if b"\0" in data[:8000]:
+            return f"{path} of {name} is a binary file of {len(data)} bytes."
+        text = data.decode("utf-8", errors="replace")
+        start = max(0, int(offset))
+        page = text[start : start + READ_CHARS]
+        left = len(text) - start - len(page)
+        more = f"\n\n[{left} more characters: read on with offset {start + len(page)}]" if left > 0 else ""
+        return page + more
+
+    def graph_html(self, name: str) -> bytes:
+        """Return the page of the graph of repository `name` that graphify draws, to look at in a browser."""
+        page = self._graph(name).parent / "graph.html"
+        if not page.is_file():
+            raise CodeError(f"{name} has no page of its graph.")
+        return page.read_bytes()
+
+
+def counts(path: Path) -> dict[str, Any]:
+    """Return how big the graph of graph.json `path` is: its nodes, edges and communities, and the commit it is of."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    nodes = data.get("nodes") or []
+    edges = data.get("links") or data.get("edges") or []
+    communities = {node.get("community") for node in nodes if node.get("community") is not None}
+    return {"nodes": len(nodes), "edges": len(edges), "communities": len(communities)}

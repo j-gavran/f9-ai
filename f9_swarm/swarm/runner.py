@@ -49,6 +49,7 @@ from f9_swarm.config import Config, config_path, load_config
 from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm import forums
 from f9_swarm.swarm.client import API_VARIABLE, HubError
+from f9_swarm.swarm.codebase import CODE, run_job
 from f9_swarm.swarm.endpoint import Endpoint, answer, open_endpoint
 from f9_swarm.swarm.executor import LocalExecutor
 from f9_swarm.swarm.knowledge import CDS_HOSTS, KnowledgeError, fetch
@@ -106,6 +107,14 @@ def readiness(config: Config) -> dict[str, str | None]:
     has = config.atlas.token(config.cern.private()) is not None
     found[ATLAS] = None if has else "no token of ATLAS Search: `f9-swarm login` adds it"
     found[DOCLING] = None if importlib.util.find_spec("docling") else "Docling is not installed: `uv sync` adds it"
+    code = (
+        "no git here"
+        if shutil.which("git") is None
+        else ""
+        if config.swarm.code_dir
+        else "the config has no swarm.code_dir"
+    )
+    found[CODE] = code or None  # it clones and updates the code base's repositories, with git and its user's ssh key
     try:
         proxy_url(config.cern)  # the tunnel runs here, of a session not over; or this machine is at CERN
         found[TUNNEL] = None
@@ -410,6 +419,8 @@ class Runner:
             threading.Thread(target=self.convert, args=(job,), daemon=True, name=f"convert-{job['id']}").start()
         elif kind == "stop_server":
             threading.Thread(target=self.stop_server, args=(job,), daemon=True, name="stop-server").start()
+        elif kind == "code":
+            threading.Thread(target=self.code, args=(job,), daemon=True, name=f"code-{job['id']}").start()
         elif kind == "relay":
             threading.Thread(target=self.relayed, args=(job,), daemon=True, name=f"relay-{job['key']}").start()
         elif kind == "cern_fetch":
@@ -429,6 +440,18 @@ class Runner:
         except (KnowledgeError, GatewayError, HubError) as e:
             result = ["fail", None, str(e)]
         logger.info(f"Fetched {job['url']} through the tunnel to CERN: {result[0]}")
+        try:
+            self.link.call("POST", "/runner/result", self.runner, {"id": job["id"], "result": result})
+        except HubError:
+            with self._lock:
+                self.results[str(job["id"])] = result  # the next poll brings it
+
+    def code(self, job: dict[str, Any]) -> None:
+        """Clone or update a repository of the code base, with git and this user's ssh key, or remove its folder, as the
+        daemon asks for this runner's user; and send the result back at once, as the daemon waits for it.
+        """
+        result = run_job(job, self.config.swarm.code_dir)
+        logger.info(f"The code base's {job.get('action')} of {Path(str(job.get('dir'))).name}: {result[0]}")
         try:
             self.link.call("POST", "/runner/result", self.runner, {"id": job["id"], "result": result})
         except HubError:

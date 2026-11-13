@@ -870,7 +870,10 @@ def test_a_runner_gives_its_cern_models_only_while_the_gateway_answers(tmp_path,
         )
 
     cern = SimpleNamespace(private=lambda: tmp_path)  # no token of ATLAS Search
-    config = SimpleNamespace(models={"a": model("a"), "b": model("b")}, cern=cern, claude=None, atlas=AtlasConfig())
+    config = SimpleNamespace(
+        models={"a": model("a"), "b": model("b")}, cern=cern, claude=None, atlas=AtlasConfig(),
+        swarm=SimpleNamespace(code_dir=""),
+    )  # fmt: skip
     monkeypatch.setattr(runner_module, "ready", lambda settings, found: None)  # a key and a running tunnel
     monkeypatch.setattr(runner_module, "proxy_url", lambda settings: "http://127.0.0.1:1")
     asked = []
