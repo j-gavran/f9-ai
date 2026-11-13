@@ -397,3 +397,38 @@ def test_the_runner_says_whether_it_clones_and_does_the_code_bases_jobs(tmp_path
     (tmp_path / "code" / "proj").mkdir(parents=True)
     runner_module.Runner.code(fake, {"id": "j2", "action": "remove", "dir": str(tmp_path / "code" / "proj")})
     assert posted[1][1] == {"id": "j2", "result": ["done", 0, "{}"]} and not (tmp_path / "code" / "proj").exists()
+
+
+def test_the_admin_reads_the_code_base_too_and_its_manual_says_so_when_the_swarm_has_one(config_file, tmp_path):
+    from f9_swarm.config import load_config
+    from f9_swarm.swarm import wake
+    from f9_swarm.swarm.admin import CODE_BASE, SPECS, AdminTools, manual_of
+
+    asked = []
+
+    def got(path, **params):
+        asked.append((path, params))
+        return {"repos": []} if path == "/api/code" else f"{path} {params}"
+
+    tools = AdminTools(SimpleNamespace(get=got))
+    assert {"code_search", "code_explain", "code_read"} <= set(SPECS)  # a Claude Admin is allowed them, by SPECS
+    assert {schema["function"]["name"] for schema in tools.schemas()} >= {"code_search", "code_explain", "code_read"}
+    assert (
+        tools.call("code_search", "{}")
+        == "The code base has no repository yet: a user adds one on its page of the website."
+    )
+    assert (
+        tools.call("code_search", json.dumps({"repo": "SeeSawML", "query": "fit"}))
+        == "/api/code/SeeSawML/search {'q': 'fit'}"
+    )
+    assert (
+        tools.call("code_search", json.dumps({"repo": "SeeSawML"}))
+        == "Error: Give a question, or words, to look for in the repository."
+    )
+    assert tools.call("code_explain", json.dumps({"repo": "SeeSawML", "symbol": "Fit"})).endswith("{'symbol': 'Fit'}")
+    assert tools.call("code_read", json.dumps({"repo": "SeeSawML", "path": "src/fit.py"})).endswith(
+        "{'file': 'src/fit.py', 'offset': 0}"
+    )
+    with_code = load_config(config_file(swarm={"code_dir": str(tmp_path / "code")}))
+    assert CODE_BASE in manual_of(with_code) and CODE_BASE in wake.instructions(with_code)  # Claude's and the others'
+    assert CODE_BASE not in manual_of(load_config(config_file()))
