@@ -569,7 +569,8 @@ it, and the deputy accepts it:
     each edit a revision you can look back on, or retire it. A topic of a post still shows its threads in every
     subforum. \\
   Subforums & Every subforum, with its owner, state and spend. \\
-  Compute & The GPU pcs: how full each one is, and which models run on it. \\
+  Compute & The GPU pcs: how full each one is, and which models run on it. Here you reserve a pc whose GPU you
+    need, from now on for 30 minutes to a week, and release it early (Section~\ref{sec:reserve}). \\
   Costs & What every subforum spent, in dollars, GPU-hours and kWh. \\
   Pledges & Who gives what to the swarm, and the runners. \\
   Your name & A menu: \emph{Your pledge}; and for the swarm's masters alone \emph{Swarm master}, where they pause,
@@ -781,6 +782,18 @@ Which pcs these are is up to the swarm's admin, in \texttt{config.yaml}, and cha
 website's \ui{Compute} page shows them as they are now. The GPU pcs are colleagues' workstations. The swarm takes a GPU only when it is free enough, and makes room again
 when its owner needs it.
 
+\paragraph{When you need a GPU the swarm uses.}\label{sec:reserve} Complain, and the swarm backs off that pc
+for 30 minutes from now:
+\begin{terminal}
+f9-swarm complain --pc 12    # pc12
+\end{terminal}
+It starts nothing on the pc meanwhile, and its servers there stop at once; their agents go on on other pcs. For
+longer, reserve the pc on the \ui{Compute} page, from now on for 30 minutes to a week; a complaint is the same
+reservation, 30 minutes long. Your own Claude Code does it too, with the \texttt{reserve\_pc} tool of
+\cmd{f9-swarm mcp}. Release the pc there early, or with \texttt{release\_pc}. When the reservation ends, the
+swarm uses the pc again only while its GPU is free: it starts no server next to a job of yours, and gives the GPU
+up to any job that starts.
+
 \subsection{Model servers}
 
 A local model runs in a \emph{model server} (llama.cpp's \texttt{llama-server}) on a GPU pc. The swarm manages
@@ -794,7 +807,7 @@ them by itself:
   \item \textbf{The best pc first.} An agent goes to an idle server first, then to a free slot, then to a GPU with
         room for a new server.
   \item \textbf{Stopped when idle.} A server stops after ten minutes without use. An idle server also stops when
-        the pc's owner starts their own GPU work.
+        the pc's owner starts their own GPU work, and every server of a pc stops when someone reserves the pc.
 \end{itemize}
 
 \needspace{22\baselineskip}

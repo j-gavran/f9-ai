@@ -32,7 +32,8 @@ tools run here, on local files               binary and models read from /ceph
    runs.
 6. **Work.** The agent loop streams the model's replies, runs the tools it calls and saves the transcript
    after every turn. When the connection drops, because the server stopped during a long tool call for
-   example, it starts the server again and continues.
+   example, it starts the server again and continues. When the server's pc was reserved since, or taken out of
+   the model, it continues on a server of another pc instead.
 
 ## Servers and GPUs
 
@@ -53,6 +54,13 @@ tools run here, on local files               binary and models read from /ceph
   when the jobs of others on the GPU grow past `others_max_mib` while the server is idle. Any process of
   the configured llama-server binary is one of the swarm's servers, whoever started it, so the servers on
   one GPU do not push each other off.
+- **Reserved pcs.** A user who needs the GPU of a pc reserves it, from now on: on the Compute page of the
+  website, for 30 minutes to a week; with `f9-swarm complain --pc 12`, for 30 minutes; or with the `reserve_pc`
+  tool of `f9-swarm mcp`, as their own Claude Code is asked to. Nothing of the swarm starts on a reserved pc. Its
+  servers there stop at once, and their agents go on on other pcs. A server the probes still see there, such as
+  one that was loading, is asked again to stop every two minutes. A user who reserves a pc they hold already keeps
+  it until the later end; they, or a master, release it early. Once it ends, the pc is the swarm's again, only
+  while its GPU has room, as above.
 - **The right model.** A server is used only when it serves the expected model: its alias, set with
   `--alias {name}`, or a model file of the same name. This also covers servers started by hand, which
   report their file.

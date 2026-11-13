@@ -150,9 +150,9 @@ def test_a_pc_taken_out_of_a_model_takes_no_new_agent_of_it(pool, config_file, t
     monkeypatch.setattr(member, "choose_server", lambda hosts, model, *args: chosen.append([h.name for h in hosts]))
     monkeypatch.setattr(member, "ModelClient", lambda *args: "client")
     store = RunStore(tmp_path / "runs")
-    member.connect(config, "m", None, Run.new("x", "none", tmp_path, ""), store, out={"a": ["m"]})
-    member.connect(config, "small", None, Run.new("x", "none", tmp_path, ""), store, out={"a": ["m"]})
-    member.connect(config, "m", None, Run.new("x", "none", tmp_path, ""), store, out={"b": ["*"]})
+    member.connect(config, "m", None, Run.new("x", "none", tmp_path, ""), store, out=lambda: {"a": ["m"]})
+    member.connect(config, "small", None, Run.new("x", "none", tmp_path, ""), store, out=lambda: {"a": ["m"]})
+    member.connect(config, "m", None, Run.new("x", "none", tmp_path, ""), store, out=lambda: {"b": ["*"]})
     assert chosen == [["b"], ["a", "b"], ["a"]]  # out of m alone, or of every model; which serve small, it picks
     client = SimpleNamespace(get=lambda path: {"out": {"a": ["m"]}})
     assert member.taken(client) == {"a": ["m"]}

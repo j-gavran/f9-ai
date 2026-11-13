@@ -84,7 +84,7 @@ def loop(config: Config, model: str, effort: str | None, directory: Path, run: R
     """
     client = api_client(directory, os.environ["F9_SWARM_TOKEN"])
     tools = AdminTools(client)
-    chat = connect(config, model, effort, run, store, out=taken(client))
+    chat = connect(config, model, effort, run, store, out=lambda: taken(client))
     Agent(run, chat, tools, store, dataclasses.replace(config.agent, mode="none")).execute()
 
 

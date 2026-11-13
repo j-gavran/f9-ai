@@ -24,6 +24,7 @@ from f9_swarm.log import logger
 from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.copies import CopyError, make_copy, patched_files, repo_root
 from f9_swarm.swarm.link import DaemonLink, token_path
+from f9_swarm.swarm.reservations import COMPLAINT_MINUTES, reserved_lines
 from f9_swarm.swarm.tools import SKILL_SPECS, SPECS, SourceTools
 
 # The shared sources, described for an agent that has no board.
@@ -181,6 +182,23 @@ ASSISTANT_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         {"id": {"type": "string"}},
         ["id"],
     ),
+    "reserve_pc": (
+        "Keep the F9 swarm off the GPU of one of its pcs from now on, so the user has it: for 30 minutes by default, "
+        "as `f9-swarm complain` does, when the user complains that the swarm takes a GPU they need, or for longer, "
+        "up to a week. Nothing of the swarm starts there, and its servers there stop at once, their agents going on "
+        "on other pcs; once it ends, the swarm uses the pc again only while its GPU is free.",
+        {
+            "pc": {"type": "string", "description": "The pc, by its number, such as 12 for pc12, or by its name"},
+            "minutes": {"type": "number", "description": f"How long, from now: {COMPLAINT_MINUTES} by default"},
+        },
+        ["pc"],
+    ),
+    "release_pc": (
+        "Give a pc the user reserved back to the F9 swarm before its reservation ends: the swarm uses it again once "
+        "its GPU is free.",
+        {"pc": {"type": "string", "description": "The pc, by its number, such as 12 for pc12, or by its name"}},
+        ["pc"],
+    ),
 }
 
 
@@ -281,6 +299,24 @@ class AssistantTools(ResourceTools):
         except HubError as e:
             raise ToolError(str(e)) from e
         return f"Agent {id} is {agent['status']}: its transcript stays where it ran."
+
+    def _reserve_pc(self, pc: str, minutes: float = COMPLAINT_MINUTES) -> str:
+        if self.client is None:
+            raise ToolError("Log in first, with f9-swarm login.")
+        try:
+            found = self.client.post("/api/reservations", {"pc": str(pc), "minutes": minutes})
+        except HubError as e:
+            raise ToolError(str(e)) from e
+        return " ".join([*reserved_lines(found), "release_pc gives it back early."])
+
+    def _release_pc(self, pc: str) -> str:
+        if self.client is None:
+            raise ToolError("Log in first, with f9-swarm login.")
+        try:
+            found = self.client.post("/api/reservations/release", {"pc": str(pc)})
+        except HubError as e:
+            raise ToolError(str(e)) from e
+        return f"{found['released']} is the swarm's again: it uses it once its GPU is free."
 
 
 def start_subagent(

@@ -29,7 +29,7 @@ from f9_swarm.cern.gateway import CernModel
 from f9_swarm.cli import chat as chat_module
 from f9_swarm.cli import main as cli
 from f9_swarm.config import load_config
-from f9_swarm.swarm import copies, translate
+from f9_swarm.swarm import copies, member, translate
 from f9_swarm.swarm import endpoint as endpoint_module
 from f9_swarm.swarm import pool as pool_module
 from f9_swarm.swarm import subagent as subagent_module
@@ -1330,7 +1330,7 @@ def test_a_subagent_starts_no_server_on_a_pc_out_of_its_model(config, tmp_path, 
         chosen.append([host.name for host in hosts])
         raise Chosen
 
-    monkeypatch.setattr(subagent_module, "choose_server", choose)
+    monkeypatch.setattr(member, "choose_server", choose)  # through the agents' own client
     client = SimpleNamespace(get=lambda path: {"out": {"a": ["m"]}} if path == "/api/out" else {})
     with pytest.raises(Chosen):
         subagent_module.work(config, client, "m", "none", tmp_path, None, "Say hi.")

@@ -48,6 +48,7 @@ from f9_swarm.compute.hosts import LocalModel, host_report, model_power
 from f9_swarm.config import Config, config_path, load_config
 from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm import forums as folders
+from f9_swarm.swarm import reservations
 from f9_swarm.swarm.board import (
     CLIENT_CHARS,
     TOOL_VIAS,
@@ -668,7 +669,7 @@ class Swarm:
             if isinstance(model, LocalModel):
                 if model.kind != "chat":
                     continue
-                capacity = capacity_of(model, report, self.pool.allocations.out_now(), self.config.swarm.skip_hosts)
+                capacity = capacity_of(model, report, self.pool.out_now(), self.config.swarm.skip_hosts)
             else:
                 capacity = int((supply.get(name) or {}).get("online") or 0)
             load = loads.get(name, {"running": 0, "waiting": 0})
@@ -955,8 +956,61 @@ class Swarm:
         }
 
     def compute(self) -> list[dict[str, Any]]:
-        """Return the GPU pcs, as the runners saw them at their latest probe, for the front page."""
-        return host_report(self.hosts, self.pool.states(self.hosts))
+        """Return the GPU pcs, as the runners saw them at their latest probe, for the front page: each with its
+        reservations that hold now, `reserved`.
+        """
+        report = host_report(self.hosts, self.pool.states(self.hosts))
+        held = self.pool.reservations_now()
+        for host in report:
+            host["reserved"] = [dataclasses.asdict(found) for found in held if found.pc == host["name"]]
+        return report
+
+    # The pcs the users reserve.
+
+    def pc_named(self, text: str) -> str:
+        """Return the GPU pc of the swarm that `text` names: by its name, its address or its number."""
+        try:
+            return reservations.pc_of({host.name: host.config.ssh for host in self.hosts}, text)
+        except ValueError as e:
+            raise BoardError(str(e)) from None
+
+    def reserve(self, user: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Reserve the pc that `data` names for `user`, for its `minutes` from now: the swarm keeps off it, and its
+        servers there stop now, whatever runs. Return the reservation, the servers the latest probe saw up or loading
+        there, and the users whose runners were asked to stop them.
+        """
+        pc = self.pc_named(str(data.get("pc") or ""))
+        try:
+            minutes = reservations.minutes_of(data.get("minutes"))
+        except ValueError as e:
+            raise BoardError(str(e)) from None
+        made = self.pool.reserve(pc, user, minutes)
+        held = reservations.held_text(made)
+        served = [
+            name for name, model in self.config.models.items() if isinstance(model, LocalModel) and pc in model.hosts
+        ]
+        asked = self.pool.clear(pc, served, held)
+        [state] = self.pool.states([host for host in self.hosts if host.name == pc])
+        running = sorted(name for name, server in state.servers.items() if server.healthy or server.supervised)
+        text = f"{held}, for {minutes:g} minutes from now: the swarm keeps off it"
+        self.board.log(reservations.KIND, user, pc, text)
+        logger.info(text)
+        return {"reservation": dataclasses.asdict(made), "servers": running, "asked": asked}
+
+    def unreserve(self, user: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Release the reservation of the pc that `data` names: `user`'s own, or a master's of another user, whom
+        `data` names; the swarm uses the pc again, once its GPU is free. Return the pc.
+        """
+        pc = self.pc_named(str(data.get("pc") or ""))
+        whose = str(data.get("user") or user)
+        if whose != user and not self.is_master(user):
+            raise Forbidden(f"The reservation of {pc} is {whose}'s: they release it, or a master does.")
+        if not self.pool.unreserve(pc, whose):
+            raise NotFound(f"{whose} holds no reservation of {pc} now.")
+        text = f"{user} released the reservation of {pc}{f' by {whose}' if whose != user else ''}"
+        self.board.log(reservations.KIND, user, pc, text)
+        logger.info(text)
+        return {"released": pc}
 
     def costs(self) -> dict[str, Any]:
         """Return what every subforum spent together, for the front page, with the owner and state of each; and what
@@ -1020,7 +1074,7 @@ class Swarm:
         that run, and those that could start; not on the pcs the masters took out of it.
         """
         report = host_report(self.hosts, self.pool.states(self.hosts))
-        return capacity_of(model, report, self.pool.allocations.out_now(), self.config.swarm.skip_hosts)
+        return capacity_of(model, report, self.pool.out_now(), self.config.swarm.skip_hosts)
 
     def lease(self, token: str, model: str) -> dict[str, Any]:
         """Return a lease of a slot of local `model` for a request of a user's session without a board, which their
@@ -1077,6 +1131,7 @@ class Swarm:
         turn going first.
         """
         self.pool.upkeep()
+        self.pool.keep_off(self.hosts)  # a server that runs on a reserved pc all the same stops
         self.subagents.step()
         try:
             self.optimizer.step()
@@ -1595,10 +1650,19 @@ class DaemonHandler(BaseHTTPRequestHandler):
                 user = swarm.user(token)
                 self._json(200, {"user": user, "master": swarm.is_master(user)})
                 return
+            if parts[:2] == ["api", "reservations"] and method == "POST":  # a user keeps the swarm off a pc
+                user = swarm.user(token)
+                if parts == ["api", "reservations"]:
+                    self._json(200, swarm.reserve(user, data))
+                elif parts == ["api", "reservations", "release"]:
+                    self._json(200, swarm.unreserve(user, data))
+                else:
+                    raise NotFound(f"No {method} {url.path}.")
+                return
             if parts == ["api", "out"]:  # the pcs out of models now, which whatever starts a server leaves out
                 if swarm.subagents.of_token(token) is None:
                     swarm.user(token)  # a user's, as their run or `server start` asks; or refused
-                self._json(200, swarm.pool.allocations.out_answer())
+                self._json(200, swarm.pool.out_answer())
                 return
             if parts[:2] == ["api", "master"]:
                 user = swarm.user(token)

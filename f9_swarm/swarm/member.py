@@ -23,10 +23,10 @@ from f9_swarm.agents.runs import Run, RunStore
 from f9_swarm.agents.sandbox import sandbox_dirs, write_settings
 from f9_swarm.atlas.search import SERVER, AtlasTools, McpError, claude_server
 from f9_swarm.cern.gateway import CernClient, CernModel, GatewayError
-from f9_swarm.compute.hosts import Aborted, LocalModel, choose_server
+from f9_swarm.compute.hosts import Aborted, LocalModel, Server, choose_server
 from f9_swarm.config import Config, load_config
 from f9_swarm.log import logger, setup_logging
-from f9_swarm.swarm.allocations import hosts_for
+from f9_swarm.swarm.allocations import hosts_for, taken_out
 from f9_swarm.swarm.board import LONG, task_ref
 from f9_swarm.swarm.branches import (
     ahead,
@@ -361,11 +361,11 @@ def connect(
     run: Run,
     store: RunStore,
     abort: Callable[[], bool] | None = None,
-    out: dict[str, list[str]] | None = None,
+    out: Callable[[], dict[str, list[str]]] = dict,
 ) -> ChatModel:
-    """Return a chat client of `model_name` at `effort`: of the CERN AI Gateway, or of a server chosen and started
-    for `run`, not on the pcs `out` that the swarm's masters took out of models; `abort` says while a server loads
-    whether the run still needs it.
+    """Return a chat client of `model_name` at `effort`: of the CERN AI Gateway, or of a server of the GPU pcs, see
+    `local_client`, not on the pcs out of the model now by `out`; `abort` says while a server loads whether the run
+    still needs it.
     """
     model = config.model(model_name)
     if isinstance(model, CernModel):
@@ -374,9 +374,35 @@ def connect(
         return CernClient(config.cern, model, config.agent.max_tokens, effort)
     if not isinstance(model, LocalModel):
         raise RuntimeError(f"{model_name} runs as a Claude Code session, which has no chat client.")
-    server = choose_server(hosts_for(config, model.name, out or {}), model, run, store, abort)
+    return local_client(config, model, effort, run, store, out, abort)
+
+
+def local_client(
+    config: Config,
+    model: LocalModel,
+    effort: str | None,
+    run: Run,
+    store: RunStore,
+    out: Callable[[], dict[str, list[str]]],
+    abort: Callable[[], bool] | None = None,
+) -> ModelClient:
+    """Return a chat client of local `model` at `effort`, on a server chosen and started for `run`: not on the pcs out
+    of the model now by `out`, which asks the daemon, each with the models it is out of; and, when the connection
+    drops, on the same server started again while its pc is in the model, else on another, as its pc was reserved, or
+    taken out of the model, since. `abort` says while a server loads whether the run still needs it.
+    """
+
+    def place(server: Server | None) -> Server:
+        found = out()
+        if server is not None and not taken_out(found, server.host.name, model.name):
+            server.ensure()
+            return server
+        if server is not None:
+            logger.info(f"{server.host.name} is out of {model.name} now: the run goes on on another pc")
+        return choose_server(hosts_for(config, model.name, found), model, run, store, abort)
+
     agent = config.agent
-    return ModelClient(server, agent.max_tokens, effort, agent.request_timeout)
+    return ModelClient(place(None), agent.max_tokens, effort, agent.request_timeout, place)
 
 
 def atlas_token(config: Config, state: dict[str, Any]) -> str | None:
@@ -387,7 +413,9 @@ def atlas_token(config: Config, state: dict[str, Any]) -> str | None:
 
 
 def taken(client: HubClient) -> dict[str, list[str]]:
-    """Return the pcs the swarm's masters took out of models, each with those models; none from a hub before them."""
+    """Return the pcs out of models now, each with those models: as the swarm's masters took them out, or a user
+    reserved them; none when the hub does not answer.
+    """
     try:
         return dict(client.get("/api/allocations").get("out") or {})
     except HubError:
@@ -534,7 +562,7 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
             return bool(client.get(f"/api/tasks/{task_id}")["status"] != "working")
 
         try:
-            chat = connect(config, model_name, effort, run, store, cancelled, taken(client))
+            chat = connect(config, model_name, effort, run, store, cancelled, lambda: taken(client))
             final = Agent(run, chat, tools, store, settings, before_turn=beat).execute()
         except Aborted as e:  # nothing to report: it goes on to the cleanup below
             logger.info(f"Task {task_ref(task_id)} ended before its first turn: {e}")

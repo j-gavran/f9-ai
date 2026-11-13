@@ -240,7 +240,7 @@ class Master:
         found = next((known for known in self.swarm.hosts if known.name == host), None)
         if found is None or model not in found.servers:
             raise NotFound(f"No server of {model or 'no model'} on {host or 'no pc'}.")
-        asked = self.swarm.pool.stop_server(host, model)
+        asked = self.swarm.pool.stop_server(host, model, f"the swarm's master {master} asked: {reason}")
         if not asked:
             raise BoardError("No runner reaches the GPU pcs now, to stop it.")
         self.record(master, f"stopped the server of {model} on {host}", reason)

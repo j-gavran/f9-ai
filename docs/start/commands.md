@@ -94,6 +94,21 @@ f9-swarm server stop PC
 `start` prints the local URL of each server, through its ssh tunnel. `stop` stops only servers you
 started. A server started by hand is never stopped.
 
+## `f9-swarm complain`
+
+Keeps the swarm off the GPU of a pc you need, for 30 minutes from now. It reserves the pc, as the Compute page of
+the website does for as long as you choose, and as the `reserve_pc` tool of [`f9-swarm mcp`](without-a-board.md)
+does for your own Claude Code.
+
+```bash
+f9-swarm complain --pc 12    # pc12, by its number; its name works too
+```
+
+Meanwhile nothing of the swarm starts on the pc, and its servers there stop at once: their agents go on on other
+pcs. Then the swarm uses the pc again only while its GPU is free: it starts no server next to a job of yours, and
+gives the GPU up to any job that starts. A complaint while you hold the pc keeps it until the later end, and the
+Compute page releases it early. See [reserved pcs](../compute/how-it-works.md#servers-and-gpus).
+
 ## `f9-swarm cern`
 
 The models of the [CERN AI Gateway](../compute/cern.md): your API key, the eduVPN tunnel that reaches the

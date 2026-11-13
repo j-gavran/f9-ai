@@ -157,7 +157,8 @@ def test_a_master_stops_a_server_through_the_runner_whose_user_started_it(master
     path = "/api/master/servers/stop"
     asked = call(master, master.mine, path, {"host": "b", "model": "small", "reason": "pc b is needed"}).json()
     assert asked == {"asked": ["bob"]} and away.jobs == []
-    assert reaching.jobs == [{"kind": "stop_server", "host": "b", "model": "small"}]
+    why = f"the swarm's master {ME} asked: pc b is needed"  # the runner's log says it
+    assert reaching.jobs == [{"kind": "stop_server", "host": "b", "model": "small", "why": why}]
     assert logged(daemon.board) == [f"The swarm's master {ME} stopped the server of small on b: pc b is needed"]
     assert call(master, master.mine, path, {"host": "a", "model": "small", "reason": "x"}).status_code == 404
     stopped = []
@@ -397,7 +398,12 @@ def test_the_daemon_says_which_pcs_are_out_of_models_now_to_users_and_subagents(
     daemon = master.daemon
     daemon.pool.allocations.out = {"a": ["m"]}
     answer = call(master, master.bob, "/api/out")
-    assert answer.status_code == 200 and answer.json() == {"out": {"a": ["m"]}, "hours": {}, "closed": []}
+    assert answer.status_code == 200 and answer.json() == {
+        "out": {"a": ["m"]},
+        "hours": {},
+        "closed": [],
+        "reserved": {},
+    }
     assert call(master, "not a token", "/api/out").status_code == 403
 
 
