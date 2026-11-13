@@ -1450,8 +1450,8 @@ async function viewMaster() {
     const user = encodeURIComponent(runner.user);
     const pledge = Object.entries(runner.pledge || {}).map(([model, count]) => `${esc(model)} x${count}`).join(", ") || "the GPU pcs";
     return `<tr><td>${esc(runner.user)}</td><td>${esc(runner.host)}</td><td>${pledge}</td><td>${runner.running}</td><td>${ago(runner.since)}</td>
-      <td>${runner.draining ? "draining" : "takes work"}</td>
-      <td class="acts">${act(runner.draining ? "Take work again" : "Drain", `runners/${user}/${runner.draining ? "undrain" : "drain"}`)}${act("Disconnect", `runners/${user}/disconnect`, {}, true)}</td></tr>`;
+      <td>${runner.restarting ? "restarts once it runs nothing" : runner.draining ? "draining" : "takes work"}${runner.restarts ? "" : '<div class="meta">of a version its user restarts</div>'}</td>
+      <td class="acts">${act(runner.draining ? "Take work again" : "Drain", `runners/${user}/${runner.draining ? "undrain" : "drain"}`)}${runner.restarts && !runner.restarting ? act("Restart", `runners/${user}/restart`) : ""}${act("Disconnect", `runners/${user}/disconnect`, {}, true)}</td></tr>`;
   }).join("");
   const users = data.users.map((user) => {
     const name = encodeURIComponent(user.name);
@@ -1502,7 +1502,7 @@ async function viewMaster() {
     <div class="card"><h3>Model servers on the GPU pcs</h3>${servers.length ? `<table><tr><th>Pc</th><th>Model</th><th>Port</th><th>Slots in use</th><th>Started by</th><th></th></tr>${servers.join("")}</table>` : none("None runs now, as the runners last saw the pcs.")}
       <div class="meta" style="margin-top:6px">Stop asks the runners: the one of the user whose agent started the server stops it. The pcs' other jobs are only shown.</div></div>
     <div class="card"><h3>Runners</h3>${runners ? `<table><tr><th>User</th><th>Machine</th><th>Pledge</th><th>Running</th><th>Since</th><th>State</th><th></th></tr>${runners}</table>` : none("None connected.")}
-      <div class="meta" style="margin-top:6px">A drained runner takes no new work, and what it runs finishes; a disconnected one stops, until its user starts it again.</div></div>
+      <div class="meta" style="margin-top:6px">A drained runner takes no new work, and what it runs finishes; a restarted one takes no new work either, and starts again on the swarm's code of now once it runs nothing; a disconnected one stops, until its user starts it again.</div></div>
     <div class="card"><h3>Users</h3><table><tr><th>User</th><th>Since</th><th>Subforums</th><th>Pledge</th><th>Runner on</th><th>Paid</th><th>Blocked</th><th></th></tr>${users}</table>
       <div class="meta" style="margin-top:6px">Sign out gives a user a new token: their links and sign-in work again once they sign in. A blocked user can do nothing, and their runner stops.</div></div>
     <div class="card"><h3>Allocations</h3>${allocations ? `<table>${allocations}</table>` : none("None: the users share each model equally, and then the subforums of each user.")}

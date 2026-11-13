@@ -6,8 +6,10 @@ the GPU pcs, take a pc out of a model, or out of every model, and allow a pc onl
 night: the rest of the day it is out of every model. A pc out of a model takes no new agent of it, and that alone:
 it is probed and its GPU use reported as before, the agents on it finish their tasks, and its server stops once
 idle. The daemon keeps the allocations on the board, so they hold across its restarts and change without one; the
-pool applies them when a subforum asks for room on a model, and the hubs and the agents leave out the pcs out of a
-model now.
+pool applies them when a subforum, or a user's session without a board, asks for room on a model; and whatever
+starts a server of a model leaves out the pcs out of it now, as the daemon says: a board's agent, a subagent, the
+endpoint of a runner with the requests of its user's chats and runs, `f9-swarm server start`, the embedder and
+Docling.
 """
 
 import dataclasses
@@ -15,7 +17,11 @@ import json
 import re
 import time
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from f9_swarm.compute.hosts import Host
+    from f9_swarm.config import Config
 
 ALL = "*"  # every model: of a cap, or of a pc taken out
 SETTING = "allocations"  # the setting of the whole board that keeps them
@@ -30,6 +36,36 @@ def taken_out(out: dict[str, list[str]], pc: str, model: str) -> bool:
     """
     models = out.get(pc, [])
     return model in models or ALL in models
+
+
+def hosts_for(config: "Config", model: str, out: dict[str, list[str]]) -> list["Host"]:
+    """Return the hosts of `config` that may serve `model` now: those the config does not skip, and not out of the
+    model by `out`, the pcs out of models now, as the daemon says. Every server of a model starts on one of these,
+    whatever asks for it.
+    """
+    skipped = config.swarm.skip_hosts
+    return [host for host in config.make_hosts() if host.name not in skipped and not taken_out(out, host.name, model)]
+
+
+def leaving_out(config: "Config", model: str, out: dict[str, list[str]]) -> "Config":
+    """Return `config` with the pcs out of `model` now, by `out`, among the hosts it skips: for what looks over the
+    hosts of a model itself, such as the embedder and Docling.
+    """
+    skipped = [pc for pc in out if taken_out(out, pc, model) and pc not in config.swarm.skip_hosts]
+    if not skipped:
+        return config
+    swarm = dataclasses.replace(config.swarm, skip_hosts=[*config.swarm.skip_hosts, *skipped])
+    return dataclasses.replace(config, swarm=swarm)
+
+
+def why_out(found: dict[str, Any], pc: str, model: str) -> str:
+    """Return why pc `pc` takes no new work on `model` now, by `found`, the pcs out now as the daemon gives them (see
+    `Allocations.out_answer`): outside the hours a master allowed it, or taken out of the model by a master.
+    """
+    if pc in (found.get("closed") or []):
+        return f"{pc} takes the swarm's work only {found['hours'][pc]}, as the swarm's masters allow it"
+    every = ALL in (found.get("out") or {}).get(pc, [])
+    return f"the swarm's masters took {pc} out of {'every model' if every else model}"
 
 
 def span_of(text: str) -> tuple[int, int] | None:
@@ -132,6 +168,13 @@ class Allocations:
             if self.closed(pc, now):
                 found[pc] = [ALL]
         return found
+
+    def out_answer(self, now: float | None = None) -> dict[str, Any]:
+        """Return the pcs out of models at `now`, for whatever starts a server: `out`, see `out_now`, with the hours
+        of the pcs that have some and those outside them now, `closed`, to say why.
+        """
+        closed = sorted(pc for pc in self.hours if self.closed(pc, now))
+        return {"out": self.out_now(now), "hours": dict(self.hours), "closed": closed}
 
     def taken_out(self, pc: str, model: str) -> bool:
         """Return whether pc `pc` is out of `model` now: a master took it out of the model, or of every model, or

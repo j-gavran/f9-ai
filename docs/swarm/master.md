@@ -17,7 +17,7 @@ alone. Its page shows, and refreshes as they change:
 | Subforums | every subforum, its owner and state, its spend against its caps, its agents and its Admin | pause, resume, change its caps, change its crew, wake its Admin now, stop it, delete it for good |
 | Processes on the runners | every process a runner runs: of which subforum, the task it works on or the Admin's wake, its model, its runner, since when | kill one, and with **Kill and cancel** end its task too |
 | Model servers on the GPU pcs | each model server that runs, with its slots in use and the users whose agents started it; the pcs' other jobs, read only | stop one |
-| Runners | every runner, its user, machine and pledge, what it runs, and whether it is drained | drain one, give it work again, disconnect it |
+| Runners | every runner, its user, machine and pledge, what it runs, whether it is drained or restarts, and whether it is of a version that restarts itself | drain one, give it work again, restart it, disconnect it |
 | Users | every user, since when, their subforums, pledge, runner and what their pledge paid | sign one out, block or unblock them |
 | Allocations | the weights, caps and reserves of users and subforums, the subforums kept off the GPU pcs, the pcs taken out of models, and the hours a pc takes agents | add one, remove one |
 | What the masters did | the latest actions of the masters, with their reasons | |
@@ -41,6 +41,9 @@ alone. Its page shows, and refreshes as they change:
   reaches the GPU pcs, and the runner of that user stops it. The agents on it move to another server. Nothing of
   anyone else on a pc is ever touched.
 - **Drain** a runner: it takes no new work, and what it runs finishes; **Take work again** ends that.
+  **Restart** it: it takes no new work, and once it runs nothing, no agent, request or command, it stops and starts
+  again by itself on the swarm's code and config of now, as after a deploy. A runner of a version from before
+  restarts says so, and its user restarts it once, with `f9-swarm runner stop` and `f9-swarm runner start`.
   **Disconnect** stops it, and what it ran goes to other runners; it runs again when its user starts it.
 - **Sign out** a user: they get a new token, so their links and sign-in work again only once they sign in anew,
   with `f9-swarm login`. Their runner goes on.
@@ -67,11 +70,22 @@ allocation in force has its **Remove**. Or with `f9-swarm master alloc`, each wi
 | Cap | the most agents at once a user or subforum runs on a model, or with `*` on every model together; at its cap it waits, and the others need not wait for it |
 | Reserve | slots of a model of the GPU pcs kept for a user or subforum while it wants them: it goes first while it holds fewer, and the others start only on the slots left over |
 | Off the GPU pcs | a subforum runs on Claude and CERN models only |
-| A pc out of a model | no new agent starts on that model there, or with `*` on any model; the crew counts none of its slots, and its server stops once idle. That alone: the pc is probed and its GPU use shows as before, and the agents on it finish their tasks |
+| A pc out of a model | no new agent or server starts on that model there, or with `*` on any model; the crew counts none of its slots, and its server stops once idle. That alone: the pc is probed and its GPU use shows as before, and the agents on it finish their tasks |
 | The hours of a pc | a pc takes agents only some hours of the day, such as from 23:00 to 07:00 across midnight, by the daemon's clock: the rest of the day it is out of every model, as above. The Master page says whether it takes agents now, and until when |
 
-They hold at once and across restarts of the daemon: the pool applies them whenever a subforum asks for room on a
-model. Every user reads them on the Pledges page.
+They hold at once and across restarts of the daemon, however a user works:
+
+- **Room on a model:** the pool applies the weights, caps, reserves and the subforums off the GPU pcs whenever a
+  subforum asks for room on a model. The same goes for a request of a user's session without a board, such as
+  their chat, VS Code or `f9-swarm run`, and for each of their subagents.
+- **Servers:** whatever starts a server of a model leaves out the pcs out of it now, as the daemon says. That
+  covers a board's agent, a subagent, a runner's endpoint with its user's requests, and `f9-swarm run --host PC`,
+  which goes through it too. It also covers `f9-swarm server start PC`, the embedder and Docling.
+- **Refusals:** a pc named while it is out is refused, with why, such as *pc04 takes the swarm's work only
+  18:00-07:00*.
+- **Servers chosen before:** a server the endpoint chose on a pc that went out since is left to the agents on it.
+
+Every user reads the allocations on the Pledges page.
 
 ## From the command line
 
@@ -83,7 +97,7 @@ model. Every user reads them on the Pledges page.
 | `f9-swarm master admin NAME MODEL... --effort E --reason R` | sets the Admin of a subforum: its models, the routine one first, and its effort |
 | `f9-swarm master kill KEY --reason R` | kills a process, as `status` lists it; `--forum NAME` or `--user U` kill all of a subforum or a runner, `--cancel` cancels their tasks, `--terminate` asks them to end |
 | `f9-swarm master stop-server PC MODEL --reason R` | stops a model server on a GPU pc |
-| `f9-swarm master runner drain USER --reason R` | drains a user's runner; `undrain`, `disconnect` likewise |
+| `f9-swarm master runner drain USER --reason R` | drains a user's runner; `undrain`, `restart`, `disconnect` likewise |
 | `f9-swarm master user block USER --reason R` | blocks a user; `unblock`, `signout` likewise |
 | `f9-swarm master alloc weight WHO W --reason R` | weighs `user:NAME` or `forum:NAME`; 1 is the default |
 | `f9-swarm master alloc cap WHO MODEL [N] --reason R` | caps WHO at N agents at once on MODEL, or `*`; without N it lifts the cap |

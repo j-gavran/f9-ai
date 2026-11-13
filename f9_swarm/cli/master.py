@@ -99,9 +99,12 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     server.add_argument("model")
     server.add_argument("--reason", required=True, help=REASON)
     runner = actions.add_parser(
-        "runner", parents=[common], help="drain a user's runner, give it work again, or disconnect it"
+        "runner",
+        parents=[common],
+        help="drain a user's runner, give it work again, restart it on the swarm's code of now once it runs nothing, "
+        "or disconnect it",
     )
-    runner.add_argument("action", choices=["drain", "undrain", "disconnect"])
+    runner.add_argument("action", choices=["drain", "undrain", "restart", "disconnect"])
     runner.add_argument("user")
     runner.add_argument("--reason", required=True, help=REASON)
     user = actions.add_parser(
@@ -267,7 +270,10 @@ def status(found: dict[str, Any]) -> None:
                 )
     _print("Runners")
     for runner in found["runners"]:
-        state = "draining" if runner.get("draining") else "takes work"
+        state = "restarts once it runs nothing" if runner.get("restarting") else ""
+        state = state or ("draining" if runner.get("draining") else "takes work")
+        if not runner.get("restarts"):
+            state += ", of a version its user restarts"
         _print(f"  {runner['user']:<12} {runner['host']:<20} {runner['running']} running  {state}")
     _print("Users")
     for user in found["users"]:

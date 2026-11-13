@@ -26,7 +26,7 @@ from f9_swarm.cern.gateway import CernClient, CernModel, GatewayError
 from f9_swarm.compute.hosts import Aborted, LocalModel, choose_server
 from f9_swarm.config import Config, load_config
 from f9_swarm.log import logger, setup_logging
-from f9_swarm.swarm.allocations import taken_out
+from f9_swarm.swarm.allocations import hosts_for
 from f9_swarm.swarm.board import LONG, task_ref
 from f9_swarm.swarm.branches import (
     ahead,
@@ -374,11 +374,7 @@ def connect(
         return CernClient(config.cern, model, config.agent.max_tokens, effort)
     if not isinstance(model, LocalModel):
         raise RuntimeError(f"{model_name} runs as a Claude Code session, which has no chat client.")
-    hosts = []
-    for host in config.make_hosts():
-        if host.name not in config.swarm.skip_hosts and not taken_out(out or {}, host.name, model.name):
-            hosts.append(host)
-    server = choose_server(hosts, model, run, store, abort)
+    server = choose_server(hosts_for(config, model.name, out or {}), model, run, store, abort)
     agent = config.agent
     return ModelClient(server, agent.max_tokens, effort, agent.request_timeout)
 

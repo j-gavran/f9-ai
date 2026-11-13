@@ -33,9 +33,10 @@ import openai
 from f9_swarm.agents.model import Reply, stream_reply
 from f9_swarm.agents.runs import Run, RunStore
 from f9_swarm.cern.gateway import CernModel, GatewayError, api_key, proxy_url
-from f9_swarm.compute.hosts import HostUnavailable, LocalModel, Server, choose_server
+from f9_swarm.compute.hosts import Host, HostUnavailable, LocalModel, Server, choose_server
 from f9_swarm.config import Config, Model
 from f9_swarm.log import logger
+from f9_swarm.swarm.allocations import hosts_for, taken_out, why_out
 from f9_swarm.swarm.board import client_name
 from f9_swarm.swarm.client import HubError
 from f9_swarm.swarm.roles import slots
@@ -50,6 +51,7 @@ OPENAI = ("/v1/chat/completions", "/v1/completions")
 COUNT = "/v1/messages/count_tokens"  # an estimate, which no model makes
 WHOLE_BYTES = 4_000_000  # of an answer that is no stream, the first bytes, where it says what it used
 AGENT = "f9-swarm"  # the User-Agent of f9-swarm's own requests, such as those of `f9-swarm run`
+HOST_HEADER = "X-F9-Swarm-Host"  # the pc a request asks its local model on, as `f9-swarm run --host` does
 
 
 TCP_TABLES = (Path("/proc/net/tcp"), Path("/proc/net/tcp6"))  # every connection of this machine, with its user
@@ -233,7 +235,7 @@ class EndpointClient:
     """
 
     def __init__(
-        self, found: dict[str, Any], model: Model, max_tokens: int, effort: str | None, timeout: float
+        self, found: dict[str, Any], model: Model, max_tokens: int, effort: str | None, timeout: float, host: str = ""
     ) -> None:
         self.spec = model
         self.model = model.name
@@ -245,7 +247,7 @@ class EndpointClient:
             api_key=str(found["key"]),
             timeout=timeout,
             max_retries=0,
-            default_headers={"User-Agent": AGENT},
+            default_headers={"User-Agent": AGENT, **({HOST_HEADER: host} if host else {})},  # on pc `host` alone
         )
 
     def chat(
@@ -281,13 +283,29 @@ class Places:
         self.locks: dict[str, threading.Lock] = {}
         self.lock = threading.Lock()
 
-    def server(self, model: LocalModel) -> Server:
-        """Return a server of `model` that answers, starting one on a free GPU when it has none."""
+    def hosts(self, model: LocalModel, found: dict[str, Any], host: str = "") -> list[Host]:
+        """Return the pcs a server of `model` may start on now: those not out of the model, by `found`, the pcs out
+        as the daemon says, as for an agent's server; pc `host` alone if asked, and why not when it is out now.
+        """
+        hosts = hosts_for(self.config, model.name, found.get("out") or {})
+        if not host:
+            return hosts
+        if host in self.config.swarm.skip_hosts or host not in {known.name for known in self.config.make_hosts()}:
+            raise ValueError(f"{host} is no pc of the swarm.")
+        if taken_out(found.get("out") or {}, host, model.name):
+            raise HostUnavailable(f"{why_out(found, host, model.name)}: ask on another pc, or on none")
+        return [known for known in hosts if known.name == host]
+
+    def server(self, model: LocalModel, found: dict[str, Any], host: str = "") -> Server:
+        """Return a server of `model` that answers, starting one on a free GPU when it has none: on a pc of `hosts`.
+        A server it chose before on a pc out of the model now is left to the agents on it.
+        """
+        hosts = self.hosts(model, found, host)
         with self.lock:
             lock = self.locks.setdefault(model.name, threading.Lock())
         with lock:
             server = self.servers.get(model.name)
-            if server is not None:
+            if server is not None and server.host.name in {known.name for known in hosts}:
                 try:
                     server.ensure()
                     return server
@@ -299,7 +317,6 @@ class Places:
                 run.client = socket.gethostname()
                 run.pid = os.getpid()
                 self.runs[model.name] = run
-            hosts = [host for host in self.config.make_hosts() if host.name not in self.config.swarm.skip_hosts]
             server = choose_server(hosts, model, run, self.store)
             self.servers[model.name] = server
             return server
@@ -350,6 +367,8 @@ class Leases(Protocol):
 
     def used(self, model: str, client: str, usage: dict[str, int], seconds: float) -> None: ...
 
+    def out(self) -> dict[str, Any]: ...
+
 
 class Endpoint(ThreadingHTTPServer):
     """The endpoint: on 127.0.0.1 of your machine, for your key alone; its requests to local models in your fair
@@ -383,6 +402,10 @@ class Endpoint(ThreadingHTTPServer):
             if time.monotonic() >= deadline:
                 raise HostUnavailable(f"your turn at {model} did not come in {PATIENCE / 60:.0f} minutes: it is busy")
             time.sleep(float(answer.get("wait") or 3.0))
+
+    def out(self) -> dict[str, Any]:
+        """Return the pcs out of models now, as your runner last heard from the daemon; none without a runner."""
+        return self.leases.out() if self.leases is not None else {}
 
     def route(self, model: str) -> str | None:
         """Return the lease of a pledger's runner that answers a request to CERN `model` for you, waiting for your
@@ -573,10 +596,12 @@ class EndpointHandler(BaseHTTPRequestHandler):
         """Pass `request` on to a server of local `model`, which speaks both APIs, and its answer back as it comes:
         after a lease of a slot of the GPU pcs, in your fair share, unless it only counts tokens.
         """
+        found, host = self.server.out(), self.headers.get(HOST_HEADER) or ""
+        self.server.places.hosts(model, found, host)  # a pc out of the model now, before a turn is waited for
         lease = None if path == COUNT else self.server.take(model.name)
         started, meter, status = time.monotonic(), Metered(), 0
         try:
-            server = self.server.places.server(model)
+            server = self.server.places.server(model, found, host)
             with answer(self.server.config, model, path, request, root=server.root) as (status, kind, chunks):
                 if status == 400 and path in ANTHROPIC:  # such as a request longer than the server's slot
                     body = b"".join(chunks)

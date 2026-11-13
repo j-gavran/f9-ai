@@ -1585,6 +1585,11 @@ class DaemonHandler(BaseHTTPRequestHandler):
                 user = swarm.user(token)
                 self._json(200, {"user": user, "master": swarm.is_master(user)})
                 return
+            if parts == ["api", "out"]:  # the pcs out of models now, which whatever starts a server leaves out
+                if swarm.subagents.of_token(token) is None:
+                    swarm.user(token)  # a user's, as their run or `server start` asks; or refused
+                self._json(200, swarm.pool.allocations.out_answer())
+                return
             if parts[:2] == ["api", "master"]:
                 user = swarm.user(token)
                 if not swarm.is_master(user):
@@ -1698,7 +1703,10 @@ class DaemonHandler(BaseHTTPRequestHandler):
         pool = swarm.pool
         if parts == ["hello"]:
             user = swarm.user(token)
-            runner = pool.hello(user, str(data.get("host", "")), dict(data.get("ready") or {}), data["cern_ends"])
+            runner = pool.hello(
+                user, str(data.get("host", "")), dict(data.get("ready") or {}), data["cern_ends"],
+                restarts=bool(data.get("restarts")),
+            )  # fmt: skip
             given = ", ".join(f"{name} x{count}" for name, count in runner.pledge.items()) or "nothing but the GPU pcs"
             logger.info(f"The runner of {user} on {runner.host} gives {given}")
             return {

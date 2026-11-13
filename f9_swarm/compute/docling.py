@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from f9_swarm.compute.hosts import HostUnavailable, LocalModel, Server
+from f9_swarm.swarm.allocations import leaving_out
 
 if TYPE_CHECKING:
     from f9_swarm.config import Config
@@ -169,7 +170,7 @@ def _written(result: Any, what: str) -> str:
     return export(result.document)
 
 
-def markdown(config: "Config", path: Path) -> str:
+def markdown(config: "Config", path: Path, out: dict[str, list[str]] | None = None) -> str:
     """Return the text of PDF or image `path` in Markdown, as Docling reads it with the model of `docling.model`:
     the pages of a PDF shared among the pcs that serve the model, one for each `docling.concurrency` pages at most.
     Raises HostUnavailable when no pc serves the model now, and RuntimeError when it cannot read it: a PDF of more
@@ -183,6 +184,7 @@ def markdown(config: "Config", path: Path) -> str:
     model = config.models[settings.model]
     if not isinstance(model, LocalModel):
         raise RuntimeError(f"docling.model {settings.model} is no local model.")
+    config = leaving_out(config, model.name, out or {})  # not on the pcs out of it now, as the daemon says
     pages = 1  # of an image
     if path.suffix.lower() == ".pdf":
         with pypdfium2_lock:  # pdfium is not thread-safe, and Docling uses it too
