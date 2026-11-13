@@ -51,6 +51,16 @@ for what its agents or its Admin add, with the agent named beside, such as *jang
   or its PDF when it has none, or one larger than 50 MB. arXiv is asked once every 3 seconds at most, as its terms
   ask.
 - **A DOI**: its record, and the page or PDF it leads to when that is public. An arXiv DOI brings the paper.
+- **An INSPIRE record**, by its link, such as `inspirehep.net/literature/1124337`: through INSPIRE's API, as its
+  website shows a record with JavaScript alone. Its arXiv paper with the TeX when it has one, else its DOI's
+  document, else the record with the PDF that INSPIRE keeps, or CDS's.
+- **A CDS record**, by its link or a link to one of its files, such as `cds.cern.ch/record/2206133`: through CDS's
+  OAI-PMH, its interface for programs, as its website and files are behind a bot check. Its arXiv paper or DOI when
+  it names one, else the record, titled with its report number, such as *Search for doubly-charged Higgs bosons
+  ... (ATLAS-CONF-2016-051)*, with its PDF: INSPIRE's copy, found by the report number, or else CDS's own file,
+  which a runner fetches through its tunnel to CERN, as CDS lets CERN's network in. Only the runner of a user who
+  pledges a CERN model does, and through its tunnel it fetches nothing but `cds.cern.ch`. Without either, the
+  record and its abstract.
 - **A web page**, such as a thread of root-forum.cern.ch: its readable text, in Markdown, without scripts, menus and
   forms, and the text of its `<main>` alone when it has one. What a forum shows without JavaScript stays, such as
   the posts of a Discourse thread. Adding it again fetches it again, for a thread that grew.
@@ -73,6 +83,23 @@ names of an earlier filing; a paper the review does not file keeps its own.
 
 An arXiv paper and its journal's page or DOI are one document: the arXiv one, which has the TeX, takes the place
 of the journal's, with its summary, and a journal's added after it gives back the arXiv paper.
+
+**Bot checks are refused.** A site that answers with a check whether a person asks instead of the document, such
+as Cloudflare's, Anubis's, Incapsula's or a CAPTCHA, or with a page without text, which JavaScript alone fills, gives
+no document: the agent or person who added it hears what the site answered, to add the paper another way, by its
+arXiv id, DOI, or INSPIRE or CDS record. A DOI whose page is a bot check keeps its record, as one behind a paywall.
+
+**Titles** are the documents' own:
+
+- **Records and pages** come without their markup, such as `<i>EM</i>`, and without their site's name, such as *| Wiley*
+  or *GitHub -*. An old journal's number of the article goes too, such as *LIII.*, and a manual's of its section,
+  such as *8.8.3.*. A page of the Internet Archive takes the title, authors and year of its record.
+- **A PDF that comes alone** takes the title of its metadata, unless that is a file's name or a word such as
+  *draft*. Else it takes the first heading of its text that may be a title, once Docling reads it. Until then it is
+  named by its address.
+- **Corrections:** `knowledge_edit`, `f9-swarm knowledge edit` or the website's **Edit** sets a document's title,
+  authors or year, with the reason. The change stays when the document is fetched again, its text's head says it
+  too, and the log keeps what they were.
 
 Only public addresses are fetched: never the daemon's own machine or the pcs of the group.
 
@@ -163,7 +190,7 @@ Changing the topics of a document leaves its passages and their vectors as they 
 |---|---|
 | Every agent | `knowledge_search`, of one topic if named, and `knowledge_read`: the documents, their summaries and files, and with `find` the passages of one that answer a question, with where to read on. Claude agents also read the folder with their file tools. A rule of every agent says that the base is there, to search it first, and never to write in its folder |
 | Agents with the `find-sources` skill | also `arxiv_search`, `knowledge_add`, `knowledge_remove` and `knowledge_todo` (what the base lacks). The researcher has it |
-| Agents with the `curate-knowledge` skill | also `knowledge_summarize`, `knowledge_tag` (a document's topics, added or replaced), `knowledge_add`, `knowledge_remove`, `knowledge_topics` (the topics of the base, the most used first), `knowledge_list` (the documents of a topic, 50 to a page) and `knowledge_todo`. The librarian has it |
+| Agents with the `curate-knowledge` skill | also `knowledge_summarize`, `knowledge_tag` (a document's topics, added or replaced), `knowledge_edit` (a title, authors or year that its source gave wrong), `knowledge_add`, `knowledge_remove`, `knowledge_topics` (the topics of the base, the most used first), `knowledge_list` (the documents of a topic, 50 to a page) and `knowledge_todo`. The librarian has it |
 | Claude agents | WebSearch and WebFetch, for the rest of the web: INSPIRE, CDS, manuals and forums |
 | You | everything, with `f9-swarm knowledge` and the website's **Knowledge base** page |
 
@@ -248,7 +275,8 @@ In a graph of documents:
 - **Titles** come where they fit, but on the graph of every document: zoomed out, of the biggest topics and of the
   documents cited most; closer, of more.
 - **A click opens a document beside the graph**, in a panel the graph makes room for: its summary, abstract,
-  connections, figures, pages and files, a file's text, **Its neighbourhood**, **Copy its id** to cite it, and
+  connections, figures, pages and files, a file's text, **Its neighbourhood**, **Copy its id** to cite it, **Edit**
+  to correct its title, authors or year, and
   **Find in it**, the passages of its text that answer words or a question, a click on one reading its text from
   there. A double-click goes to the document's neighbourhood. Drag the graph to move it and a document to move it
   alone, and wheel to zoom.
@@ -271,6 +299,7 @@ again the other way.
 | `f9-swarm knowledge show ID [--file F] [--offset N]` | a document: its summary, files and connections; or one file, page by page |
 | `f9-swarm knowledge add SOURCE [--topics "a, b"]` | adds an arXiv paper, a DOI, a web page or a PDF by its address, filed under topics if given |
 | `f9-swarm knowledge add --file F [--title T]` | adds a file of yours |
+| `f9-swarm knowledge edit ID [--title T] [--authors "A; B"] [--year Y] --reason R` | corrects a document's title, authors or year: `--authors ''` or `--year ''` for none |
 | `f9-swarm knowledge remove ID --reason R` | moves a document to the trash |
 | `f9-swarm knowledge import FILE [--again] [--topics REVIEW.tex [--replace-topics]]` | adds every paper of a BibTeX file or a list of sources; `--again` fetches those there already again; `--topics` files each under the sections of a review that cite it, `--replace-topics` under those alone |
 | `f9-swarm knowledge arxiv QUERY [--max N]` | searches arXiv, such as `abs:"charm Yukawa" AND cat:hep-ex` |

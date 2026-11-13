@@ -50,6 +50,16 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     )
     add.add_argument("--title", default="", help="the title of the file")
     add.add_argument("--topics", default="", help="topics to file it under, separated by commas")
+    edit = actions.add_parser(
+        "edit",
+        parents=[common],
+        help="correct a document's title, authors or year, such as a title its source gave wrong",
+    )
+    edit.add_argument("document")
+    edit.add_argument("--title", help="its title, as the document gives it")
+    edit.add_argument("--authors", help="its authors, separated by semicolons, each as First Last; '' for none")
+    edit.add_argument("--year", help="the year it came out; '' for none")
+    edit.add_argument("--reason", required=True, help="why, such as where the right title comes from")
     remove = actions.add_parser("remove", parents=[common], help="move a document to the trash of the knowledge base")
     remove.add_argument("document")
     remove.add_argument("--reason", required=True, help="why it goes")
@@ -128,6 +138,16 @@ def _act(args: argparse.Namespace, link: DaemonLink, token: str) -> int:
             data["filename"] = args.file.name
         found = link.call("POST", "/api/knowledge/documents", token, data, timeout=300)
         _print(f"Kept {found['id']}: {found['title']}, in {found['folder']}")
+    elif action == "edit":
+        changes: dict[str, Any] = {
+            key: getattr(args, key) for key in ("title", "year") if getattr(args, key) is not None
+        }
+        if args.authors is not None:
+            changes["authors"] = [name.strip() for name in args.authors.split(";") if name.strip()]
+        found = link.call(
+            "POST", f"/api/knowledge/documents/{args.document}/edit", token, {**changes, "reason": args.reason}
+        )
+        _show(found)
     elif action == "remove":
         _print(link.call("POST", f"/api/knowledge/documents/{args.document}/remove", token, {"reason": args.reason}))
     elif action == "import":

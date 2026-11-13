@@ -642,9 +642,12 @@ page, so that their tables and formulas are kept too, and a scanned page is read
   \item \textbf{Add} a paper or a page yourself, on that page or in a terminal:
 \begin{terminal}
 f9-swarm knowledge add 2401.01234          # an arXiv paper
+f9-swarm knowledge add https://cds.cern.ch/record/2206133  # a note of CDS
 f9-swarm knowledge add https://root-forum.cern.ch/t/123
 f9-swarm knowledge search "charm tagging"  # by meaning
 \end{terminal}
+  \item \textbf{Correct} a title, the authors or the year that a source gave wrong: \ui{Edit} in a document's
+        panel, or \cmd{f9-swarm knowledge edit ID -{}-title "..." -{}-reason "..."}.
   \item \textbf{Read the files} directly: everything is in
         \path{/ceph/grid/home/atlas/jang/local_llm/knowledge_base}, readable by everyone.
 \end{itemize}

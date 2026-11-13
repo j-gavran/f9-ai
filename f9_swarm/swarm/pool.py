@@ -24,7 +24,7 @@ from f9_swarm.compute.hosts import GpuInfo, GpuProcess, Host, HostState, LocalMo
 from f9_swarm.log import logger
 from f9_swarm.swarm.admin import WAKE
 from f9_swarm.swarm.allocations import ALL, SETTING, Allocations, who_of
-from f9_swarm.swarm.board import YOURS, Board
+from f9_swarm.swarm.board import YOURS, Board, BoardError
 from f9_swarm.swarm.executor import Executor
 from f9_swarm.swarm.roles import slots
 
@@ -35,6 +35,9 @@ GONE = -1  # the exit code of a process whose runner left
 LOCAL = "local"  # the readiness of the GPU pcs, for a runner: Kerberos to reach them
 ATLAS = "atlas-search"  # the readiness of ATLAS Search, for a runner: its user's token
 DOCLING = "docling"  # the readiness of Docling, for a runner: of a version that reads PDFs, with Docling installed
+TUNNEL = "cern-tunnel"  # the readiness of the way to CERN, for a runner: its tunnel runs, or it is at CERN
+PART_BYTES = 2_000_000  # of a file a runner sends back in parts, such as a PDF of CDS: each fits a request's limit
+FILE_BYTES = 50_000_000  # of such a file, at most: the knowledge base's MAX_BYTES
 UNLIMITED = 1_000_000
 MAX_PLEDGE = 20  # agents at once a user may pledge on one model
 MIN_CLAUDE = 5  # agents at once in all, on the Claude models, of a pledge of a Claude account
@@ -121,13 +124,16 @@ class Process:
 
 @dataclass
 class Job:
-    """A shell command for a runner, and its result once there."""
+    """A shell command for a runner, and its result once there; or another job, such as a file it fetches, which
+    comes in parts before its result.
+    """
 
     id: str
     forum: str
     runner: str
     done: threading.Event = field(default_factory=threading.Event)
     result: tuple[str, int | None, str] | None = None
+    parts: list[bytes] = field(default_factory=list)
 
 
 @dataclass
@@ -845,6 +851,37 @@ class Pool:
         status, _, output = self.ask("", runner.user, job, timeout, "No runner with Docling reaches the GPU pcs.")
         return (status if status in ("done", "wait") else "fail"), output
 
+    def through_cern(self, url: str, timeout: float) -> tuple[str, str, bytes]:
+        """Return how a runner fetched `url`, a file of CDS, through its tunnel to CERN, as CDS lets CERN's network in
+        without its bot check: "done", what came (its address, media type and charset, as JSON) and its bytes; or
+        "fail" and why. Of a runner whose user pledges a CERN model, and so gives the swarm their way to CERN, and
+        whose tunnel runs now: the newest such.
+        """
+        cern = [name for name, model in self.models.items() if isinstance(model, CernModel)]
+        with self._lock:
+            runner = self._newest(
+                [
+                    found
+                    for found in self.runners.values()
+                    if TUNNEL in found.ready and found.ready[TUNNEL] is None and any(found.pledge.get(m) for m in cern)
+                ]
+            )
+        if runner is None:
+            return "fail", "No runner of a pledge of CERN models has its tunnel to CERN running now.", b""
+        found = self._ask("", runner, {"kind": "cern_fetch", "url": url}, timeout)
+        status, _, output = found.result or ("timeout", None, "The runner gave no result in time.")
+        return status, output, b"".join(found.parts)
+
+    def part(self, token: str, job_id: str, data: bytes) -> None:
+        """Take in a part of the file that runner `token` sends for job `job_id`, before its result."""
+        with self._lock:
+            job = self.jobs.get(job_id)
+            if job is None or job.runner != token:
+                raise BoardError("No such job of this runner.")
+            if sum(len(part) for part in job.parts) + len(data) > FILE_BYTES:
+                raise BoardError(f"The file is larger than {FILE_BYTES // 1_000_000} MB.")
+            job.parts.append(data)
+
     def result(self, token: str, job_id: str, result: list[Any]) -> None:
         """Take in the result of job `job_id` that runner `token` sends at once, as its embeddings, before its poll."""
         with self._changed:
@@ -868,20 +905,25 @@ class Pool:
         """Hand `job` of subforum `forum` to the runner of `owner`, and return how it went: a status, a code and an
         output, waiting about `timeout` seconds; `missing` says why there is no result when no runner of theirs runs.
         """
-        found = Job(secrets.token_hex(8), forum, "")
-        with self._changed:
+        with self._lock:
             runner = next((runner for runner in self.runners.values() if runner.user == owner), None)
-            if runner is None:
-                return "timeout", None, missing
-            found.runner = runner.token
+        if runner is None:
+            return "timeout", None, missing
+        return self._ask(forum, runner, job, timeout).result or ("timeout", None, "The runner gave no result in time.")
+
+    def _ask(self, forum: str, runner: Runner, job: dict[str, Any], timeout: float) -> Job:
+        """Hand `job` of subforum `forum` to `runner`, and return it once it has its result, or after about `timeout`
+        seconds without one.
+        """
+        found = Job(secrets.token_hex(8), forum, runner.token)
+        with self._changed:
             self.jobs[found.id] = found
             runner.jobs.append({**job, "id": found.id})
             self._changed.notify_all()
         if not found.done.wait(timeout + 2 * self.poll_seconds + 30):
             with self._lock:
                 self.jobs.pop(found.id, None)
-            return "timeout", None, "The runner gave no result in time."
-        return found.result or ("timeout", None, "No result.")
+        return found
 
     def stop_runs(self, forum: str) -> None:
         """Tell the runners to kill the shell commands they run for `forum`."""

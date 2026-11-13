@@ -76,6 +76,10 @@ a.kb-button { display: inline-block; text-decoration: none; }
 .kb-chip button:hover { color: var(--bad); }
 .kb-legend .kb-pick .kb-button { padding: 1px 8px; }
 .kb-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.kb-edit { display: grid; gap: 6px; margin-top: 8px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
+.kb-edit label { display: grid; gap: 2px; font-size: 12px; color: var(--muted); }
+.kb-edit input { padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--text);
+  font: inherit; min-width: 0; }
 .kb-hit { padding: 8px 0; border-top: 1px solid var(--line); cursor: pointer; }
 .kb-hit:first-child { border-top: 0; }
 .kb-hit:hover .kb-title { color: var(--accent); }
@@ -3107,7 +3111,15 @@ async function kbOpen(id, push) {
     const links = [...grouped].map(([other, entry]) => `<div class="side-link">${kbDocLink(other, entry.title)}<span class="meta">${esc(entry.kinds.join(", "))}</span></div>`).join("");
     const near = KB.scope.kind === "near" && KB.scope.id === id ? ""
       : `<a class="kb-button" href="${kbHashOf([...KB.scope.trail, `near:${id}`])}" title="It and the documents it connects to">Its neighbourhood</a>`;
-    const actions = `<div class="kb-actions">${near}<button type="button" class="kb-button" data-kb-copy="${esc(id)}" title="To cite it, in a post or a task">Copy its id</button></div>`;
+    const actions = `<div class="kb-actions">${near}<button type="button" class="kb-button" data-kb-copy="${esc(id)}" title="To cite it, in a post or a task">Copy its id</button>
+      <button type="button" class="kb-button" id="kb-edit-open" title="Correct its title, authors or year, such as a title its source gave wrong">Edit</button></div>
+      <form class="kb-edit" id="kb-edit" hidden>
+        <label>Title <input name="title" value="${esc(doc.title || "")}"></label>
+        <label>Authors, separated by semicolons <input name="authors" value="${esc((doc.authors || []).join("; "))}"></label>
+        <label>Year <input name="year" value="${esc(doc.year || "")}" inputmode="numeric"></label>
+        <label>Why <input name="reason" required placeholder="Such as: the title on its first page"></label>
+        <div class="kb-actions"><button class="kb-button" type="submit">Save</button><span class="meta" id="kb-edit-said"></span></div>
+      </form>`;
     const by = doc.user && doc.added_by && doc.added_by !== doc.user  // a user, and the agent that added it for them
       ? `${esc(doc.user)} (${esc(doc.added_by)}${doc.added_in ? ` in ${esc(doc.added_in)}` : ""})`
       : `${esc(doc.user || doc.added_by || "?")}${doc.added_in ? ` in ${esc(doc.added_in)}` : ""}`;
@@ -3124,6 +3136,9 @@ async function kbOpen(id, push) {
       <h3>Files</h3><div class="meta">${esc(doc.folder)}</div><div>${files}</div><div id="kb-text"></div>
       <div class="meta" style="margin-top:6px">Added by ${by}, ${doc.added_at ? ago(doc.added_at) : ""}.</div></div>`);
     document.getElementById("kb-find").addEventListener("submit", (event) => { event.preventDefault(); kbFind(id, event.target.querySelector("input").value); });
+    const editing = document.getElementById("kb-edit");
+    document.getElementById("kb-edit-open").addEventListener("click", () => { editing.hidden = !editing.hidden; });
+    editing.addEventListener("submit", (event) => { event.preventDefault(); kbEdit(id, editing, doc); });
     for (const link of box.querySelectorAll("[data-file]")) {
       link.addEventListener("click", async (event) => {
         event.preventDefault();
@@ -3166,6 +3181,29 @@ async function kbReadAt(item) {
     box.scrollIntoView({behavior: "smooth", block: "nearest"});
   } catch (error) {
     box.innerHTML = `<div class="error">${esc(error.message)}</div>`;
+  }
+}
+
+// Correct the title, authors or year of document `doc`, as `form` says: only what changed, with the reason.
+async function kbEdit(id, form, doc) {
+  const field = (name) => form.querySelector(`[name="${name}"]`).value.trim();
+  const said = form.querySelector("#kb-edit-said");
+  const body = {reason: field("reason")};
+  const authors = field("authors").split(";").map((name) => name.trim()).filter(Boolean);
+  if (field("title") !== (doc.title || "")) body.title = field("title");
+  if (field("year") !== (doc.year || "")) body.year = field("year");
+  if (authors.join("; ") !== (doc.authors || []).join("; ")) body.authors = authors;
+  if (Object.keys(body).length === 1) {
+    said.textContent = "Nothing changed.";
+    return;
+  }
+  said.textContent = "Saving...";
+  try {
+    await kbApi(`/api/knowledge/documents/${encodeURIComponent(id)}/edit`, {}, body);
+    KB.fetched = 0;  // the graph anew, with its new title
+    kbOpen(id, false);
+  } catch (error) {
+    said.innerHTML = `<span class="error">${esc(error.message)}</span>`;
   }
 }
 

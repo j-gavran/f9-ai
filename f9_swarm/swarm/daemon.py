@@ -12,6 +12,7 @@ in once, through its login socket, which knows them by their user on the machine
     python -m f9_swarm.swarm.daemon [CONFIG]      # `f9-swarm daemon start` runs it in screen
 """
 
+import base64
 import dataclasses
 import datetime as dt
 import gzip
@@ -62,7 +63,7 @@ from f9_swarm.swarm.client import HubError
 from f9_swarm.swarm.crew import TAKEN_SKILLS, capacity_of
 from f9_swarm.swarm.executor import task_key
 from f9_swarm.swarm.hub import LOGO, Hub, NotFound, check_crew, crew_options, route
-from f9_swarm.swarm.knowledge import FIND, Knowledge, KnowledgeError
+from f9_swarm.swarm.knowledge import FETCH_SECONDS, FIND, Knowledge, KnowledgeError, Page
 from f9_swarm.swarm.library import CONFIG, EDITABLE, NOTE_CHARS, TEXT_CHARS, Library, description_of
 from f9_swarm.swarm.lifecycle import ADMIN_MODES, check_time, files_of, time_left
 from f9_swarm.swarm.link import AS_HEADER, FORUM_HEADER, prepare_shared
@@ -167,6 +168,7 @@ class Swarm:
                 self.directory / "knowledge.db",
                 owner_of=self.owner_of,
                 uses_docling=config.docling.enabled,
+                through_cern=self.through_cern,
             )
             if folder
             else None
@@ -1333,10 +1335,24 @@ class Swarm:
                 allow("knowledge_tag")
                 topics = listed(data.get("topics"))
                 return {"topics": base.tag(parts[1], topics, who, forum, replace=bool(data.get("replace")))}
+            if len(parts) == 3 and parts[0] == "documents" and parts[2] == "edit":
+                allow("knowledge_edit")
+                changes = {key: value for key, value in data.items() if key != "reason"}
+                return base.edit(parts[1], changes, str(data.get("reason", "")), who, forum)
             if len(parts) == 3 and parts[0] == "documents" and parts[2] == "remove":
                 allow("knowledge_remove")
                 return base.remove(parts[1], str(data.get("reason", "")), who, forum)
         raise NotFound(f"No page /api/knowledge/{'/'.join(parts)}.")
+
+    def through_cern(self, url: str) -> Page:
+        """Return `url`, a file of CDS, as a runner fetched it through its tunnel to CERN, for the knowledge base: CDS
+        lets CERN's network in without its bot check.
+        """
+        status, output, body = self.pool.through_cern(url, FETCH_SECONDS)
+        if status != "done":
+            raise KnowledgeError(f"{url} could not be fetched through CERN: {output}")
+        found = json.loads(output)
+        return Page(str(found["url"]), str(found["type"]), body, str(found.get("charset") or "utf-8"))
 
     def knowledge_image(self, token: str, doc: str, path: str) -> tuple[bytes, str]:
         """Return image `path` of document `doc` of the knowledge base, and its media type, for whoever reads it."""
@@ -1706,6 +1722,9 @@ class DaemonHandler(BaseHTTPRequestHandler):
             return {**answer, "sources": sources}
         if parts == ["result"]:
             pool.result(token, str(data.get("id", "")), list(data.get("result") or ["fail", None, "no result"]))
+            return {"taken": True}
+        if parts == ["part"]:  # of a file it fetched, such as a PDF of CDS, before its result
+            pool.part(token, str(data.get("id", "")), base64.b64decode(str(data.get("data") or "")))
             return {"taken": True}
         if parts == ["lease"]:
             return swarm.lease(token, str(data.get("model", "")))

@@ -18,7 +18,7 @@ import pytest
 from test_crew import ROLES, FakeProcess
 
 from f9_swarm.atlas.search import AtlasConfig
-from f9_swarm.cern.gateway import CernModel
+from f9_swarm.cern.gateway import CernModel, GatewayError
 from f9_swarm.cli import daemon as cli_daemon
 from f9_swarm.cli import main as cli
 from f9_swarm.compute import hosts
@@ -876,6 +876,7 @@ def test_a_runner_gives_its_cern_models_only_while_the_gateway_answers(tmp_path,
     cern = SimpleNamespace(private=lambda: tmp_path)  # no token of ATLAS Search
     config = SimpleNamespace(models={"a": model("a"), "b": model("b")}, cern=cern, claude=None, atlas=AtlasConfig())
     monkeypatch.setattr(runner_module, "ready", lambda settings, found: None)  # a key and a running tunnel
+    monkeypatch.setattr(runner_module, "proxy_url", lambda settings: "http://127.0.0.1:1")
     asked = []
     monkeypatch.setattr(runner_module.vpn, "reachable", lambda settings, timeout: asked.append(timeout) or False)
     found = runner_module.readiness(config)
@@ -884,6 +885,13 @@ def test_a_runner_gives_its_cern_models_only_while_the_gateway_answers(tmp_path,
     assert runner_module.readiness(config)["a"] is None
     monkeypatch.setattr(runner_module, "ready", lambda settings, found: "No CERN API key")
     assert runner_module.readiness(config)["b"] == "No CERN API key"  # without asking the gateway
+    assert runner_module.readiness(config)[runner_module.TUNNEL] is None  # its way to CERN, which needs no key
+
+    def no_tunnel(settings):
+        raise GatewayError("The eduVPN session is over: sign in again with `f9-swarm cern vpn login`.")
+
+    monkeypatch.setattr(runner_module, "proxy_url", no_tunnel)
+    assert runner_module.readiness(config)[runner_module.TUNNEL].startswith("The eduVPN session is over")
 
 
 def test_a_subforum_has_no_crew_until_its_owner_picks_one_on_its_website(swarm, tmp_path):

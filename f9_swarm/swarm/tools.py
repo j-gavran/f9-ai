@@ -425,10 +425,12 @@ SKILL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     ),
     "knowledge_add": (
         "Add a source to the knowledge base, which every agent and user reads: an arXiv paper by its id or link, "
-        "which comes with its TeX source; a DOI; or the address of a web page, such as a forum thread or a manual, "
-        "or of a PDF. The base keeps external sources only: what you learned goes on the board, in your posts and "
-        "your report. A source that is there already is fetched again. The librarian summarizes it.",
-        {"source": {"type": "string", "description": "arXiv id or link, DOI, or web address"}},
+        "which comes with its TeX source; a DOI; a record of INSPIRE or CDS by its link, which brings its paper; or "
+        "the address of a web page, such as a forum thread or a manual, or of a PDF. The base keeps external "
+        "sources only: what you learned goes on the board, in your posts and your report. A source that is there "
+        "already is fetched again. A site that answers with a bot check is refused: add the paper another way. The "
+        "librarian summarizes it.",
+        {"source": {"type": "string", "description": "arXiv id or link, DOI, INSPIRE or CDS link, or web address"}},
         ["source"],
     ),
     "knowledge_summarize": (
@@ -464,6 +466,19 @@ SKILL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
             "replace": {"type": "boolean", "description": "Whether they replace its topics, false by default"},
         },
         ["document", "topics"],
+    ),
+    "knowledge_edit": (
+        "Correct the title, the authors or the year of a document of the knowledge base, with the reason: where the "
+        "right ones come from, such as its first page. For what its source gave wrong, such as a file's name for a "
+        "title, or a site's name around it. Give only what you change; it stays when the document is fetched again.",
+        {
+            "document": {"type": "string", "description": "The document's id"},
+            "title": {"type": "string", "description": "Its title, as the document itself gives it"},
+            "authors": {"type": "array", "items": {"type": "string"}, "description": "Its authors, each First Last"},
+            "year": {"type": "string", "description": "The year it came out, such as 2012"},
+            "reason": {"type": "string", "description": "Where the right ones come from"},
+        },
+        ["document", "reason"],
     ),
     "knowledge_topics": (
         "List the topics of the knowledge base, the most used first, with how many documents each has: file what you "
@@ -754,6 +769,23 @@ class SwarmTools(SourceTools, Tools):
         data = {"topics": topics, "replace": bool(replace)}
         found = self.client.post(f"/api/knowledge/documents/{document}/topics", data)
         return f"{document} has topics {', '.join(found['topics']) or 'none'}."
+
+    def _knowledge_edit(
+        self,
+        document: str,
+        reason: str,
+        title: str | None = None,
+        authors: list[str] | None = None,
+        year: str | int | None = None,
+    ) -> str:
+        given = {"title": title, "authors": authors, "year": None if year is None else str(year)}
+        data = {key: value for key, value in given.items() if value is not None}
+        if not data:
+            raise ToolError("Give the title, the authors or the year that you correct.")
+        found = self.client.post(f"/api/knowledge/documents/{document}/edit", {**data, "reason": reason})
+        names = list(found.get("authors") or [])
+        by = f", by {', '.join(names[:3])}{' et al.' if len(names) > 3 else ''}" if names else ""
+        return f"{found['id']} is now: {found.get('title', '')}{by}{', ' + found['year'] if found.get('year') else ''}."
 
     def _knowledge_topics(self) -> str:
         found = self.client.get("/api/knowledge/topics")

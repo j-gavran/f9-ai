@@ -41,7 +41,7 @@ import httpx
 from f9_swarm.agents.claude import ClaudeModel
 from f9_swarm.agents.sandbox import HIDE_VARIABLE, SANDBOX_VARIABLE
 from f9_swarm.cern import vpn
-from f9_swarm.cern.gateway import CernModel, GatewayError, ready
+from f9_swarm.cern.gateway import CernModel, GatewayError, proxy_url, ready
 from f9_swarm.compute.docling import markdown
 from f9_swarm.compute.embed import embed
 from f9_swarm.compute.hosts import HostUnavailable, probe_all
@@ -51,8 +51,9 @@ from f9_swarm.swarm import forums
 from f9_swarm.swarm.client import API_VARIABLE, HubError
 from f9_swarm.swarm.endpoint import Endpoint, answer, open_endpoint
 from f9_swarm.swarm.executor import LocalExecutor
+from f9_swarm.swarm.knowledge import CDS_HOSTS, KnowledgeError, fetch
 from f9_swarm.swarm.link import AS_HEADER, FORUM_HEADER, DaemonLink, prepare_shared, user_token
-from f9_swarm.swarm.pool import ATLAS, DOCLING, LOCAL, state_to_json
+from f9_swarm.swarm.pool import ATLAS, DOCLING, LOCAL, PART_BYTES, TUNNEL, state_to_json
 from f9_swarm.swarm.translate import usage_of
 
 OUTPUT_CHARS = 200_000  # of a check's output, sent back
@@ -84,8 +85,9 @@ def claude_login(command: str) -> str | None:
 
 
 def readiness(config: Config) -> dict[str, str | None]:
-    """Return why each Claude and CERN model, the GPU pcs (LOCAL), ATLAS Search (ATLAS) and Docling (DOCLING) cannot
-    be used from here now; None when they can. The daemon counts what you pledge of those that are ready.
+    """Return why each Claude and CERN model, the GPU pcs (LOCAL), ATLAS Search (ATLAS), Docling (DOCLING) and the way
+    to CERN (TUNNEL) cannot be used from here now; None when they can. The daemon counts what you pledge of those that
+    are ready.
     """
     found: dict[str, str | None] = {}
     answer: list[str | None] = []  # whether the gateway answers, asked once for every CERN model
@@ -104,6 +106,11 @@ def readiness(config: Config) -> dict[str, str | None]:
     has = config.atlas.token(config.cern.private()) is not None
     found[ATLAS] = None if has else "no token of ATLAS Search: `f9-swarm login` adds it"
     found[DOCLING] = None if importlib.util.find_spec("docling") else "Docling is not installed: `uv sync` adds it"
+    try:
+        proxy_url(config.cern)  # the tunnel runs here, of a session not over; or this machine is at CERN
+        found[TUNNEL] = None
+    except GatewayError as e:
+        found[TUNNEL] = str(e)
     return found
 
 
@@ -386,6 +393,28 @@ class Runner:
             threading.Thread(target=self.stop_server, args=(job,), daemon=True, name="stop-server").start()
         elif kind == "relay":
             threading.Thread(target=self.relayed, args=(job,), daemon=True, name=f"relay-{job['key']}").start()
+        elif kind == "cern_fetch":
+            threading.Thread(target=self.cern_fetch, args=(job,), daemon=True, name=f"cern-{job['id']}").start()
+
+    def cern_fetch(self, job: dict[str, Any]) -> None:
+        """Fetch a file of CDS for the knowledge base through this machine's way to CERN, as CDS lets CERN's network in
+        without its bot check, and send it back at once, in parts: of CDS alone, at every redirect, never another
+        address of CERN's network.
+        """
+        try:
+            page = fetch(str(job["url"]), {"Accept": "application/pdf"}, proxy_url(self.config.cern), CDS_HOSTS)
+            for start in range(0, len(page.body), PART_BYTES):
+                data = base64.b64encode(page.body[start : start + PART_BYTES]).decode()
+                self.link.call("POST", "/runner/part", self.runner, {"id": job["id"], "data": data})
+            result: list[Any] = ["done", 0, json.dumps({"url": page.url, "type": page.type, "charset": page.charset})]
+        except (KnowledgeError, GatewayError, HubError) as e:
+            result = ["fail", None, str(e)]
+        logger.info(f"Fetched {job['url']} through the tunnel to CERN: {result[0]}")
+        try:
+            self.link.call("POST", "/runner/result", self.runner, {"id": job["id"], "result": result})
+        except HubError:
+            with self._lock:
+                self.results[str(job["id"])] = result  # the next poll brings it
 
     def stop_server(self, job: dict[str, Any]) -> None:
         """Stop the server of a model on a GPU pc that a master asked to stop, when it is ours: it runs as the user

@@ -5,6 +5,7 @@ import json
 import sqlite3
 import struct
 import tarfile
+from urllib.parse import quote
 
 import pytest
 
@@ -634,7 +635,9 @@ def test_a_doi_brings_its_record_and_page_and_an_arxiv_doi_its_paper(kb, web):
     record = {"title": "A journal paper", "author": [{"given": "C.", "family": "Author"}],
               "issued": {"date-parts": [[2023, 5]]}, "container-title": "Phys. Rev. D"}  # fmt: skip
     web.pages[f"https://doi.org/{doi}"] = Page(
-        "https://journals.example.org/abs/1", "text/html", b"<title>x</title><p>The abstract page.</p>"
+        "https://journals.example.org/abs/1",
+        "text/html",
+        b"<title>x</title><p>" + b"The abstract page. " * 10 + b"</p>",
     )
     calls = []
 
@@ -925,14 +928,16 @@ def test_with_docling_every_document_without_a_tex_source_has_its_text_in_markdo
     base.close()
 
 
-def test_docling_writes_the_web_pages_from_before_in_markdown_once(tmp_path, web):
+def test_docling_writes_the_web_pages_from_before_in_markdown_once(tmp_path, web, monkeypatch):
     old = Knowledge(tmp_path / "knowledge_base", tmp_path / "knowledge.db", web)
     forum = old.add("https://root-forum.cern.ch/t/slow-draw/123", "worker-2")["id"]
     script = "https://example.org/app"
     web.pages[script] = Page(
         script, "text/html", b"<html><title>An app</title><body><script>run()</script></body></html>"
     )
-    app = old.add(script, "jang")["id"]
+    with monkeypatch.context() as before:  # a page without text, which the base kept before it refused them
+        before.setattr(knowledge_module, "wall_of", lambda markup: "")
+        app = old.add(script, "jang")["id"]
     assert "`SetCacheSize`" not in (old.documents_dir / forum / "text.md").read_text()  # the page's text of before
     old.close()
     base = Knowledge(tmp_path / "knowledge_base", tmp_path / "knowledge.db", web, uses_docling=True)
@@ -967,3 +972,280 @@ def test_the_base_keeps_only_the_documents_it_added_not_what_was_written_in_its_
     last = json.loads((kb.folder / "log.jsonl").read_text().splitlines()[-1])
     assert last["action"] == "remove" and "not added by the knowledge base" in last["reason"]
     assert kb.search("seesaw") == [] and kb.get(paper)["id"] == paper
+
+
+def test_titles_come_without_their_markup_numbers_and_sites_and_what_is_no_title_is_known():
+    clean = knowledge_module.clean_title
+    assert clean("LIII. <i>On lines and planes of closest fit</i>") == "On lines and planes of closest fit"
+    assert clean("I.—COMPUTING MACHINERY AND INTELLIGENCE") == "COMPUTING MACHINERY AND INTELLIGENCE"
+    assert (
+        clean("Incomplete Data via the <i>EM</i> Algorithm &amp; more") == "Incomplete Data via the EM Algorithm & more"
+    )
+    assert clean("8.8.3. Flavor Tagger — basf2 documentation") == "Flavor Tagger — basf2 documentation"
+    assert clean("GitHub - belle2/basf2: The software · GitHub", "GitHub") == "belle2/basf2: The software"
+    assert clean("Pattern Classification, 2nd Edition | Wiley", "Wiley.com") == "Pattern Classification, 2nd Edition"
+    for kept in ("4.5 GeV jets at the LHC", "V. A. Fock and the H atom", "$m < 5$ GeV and $p_T > 20$ GeV"):
+        assert clean(kept) == kept  # a number, an initial and math are no markup and no article's number
+    no_titles = ("ATLAS draft", "Abstract", "1 Introduction", "© 2012 MIT Press", "paper.pdf", "Microsoft Word - a.doc")
+    assert not any(knowledge_module.a_title(text) for text in no_titles)
+    assert knowledge_module.a_title("Improving Language Understanding by Generative Pre-Training")
+    assert knowledge_module.person("Bellman, Richard, 1920-1984") == "Richard Bellman"
+    # A meta tag with both a name and a property is kept under both, such as Wiley's og:title.
+    tags = knowledge_module.page_info(
+        '<meta name="title" property="og:title" content="Pattern Classification">'
+        '<meta property="og:site_name" content="Wiley.com"><title>Pattern Classification | Wiley</title>'
+    )[2]
+    assert knowledge_module.scholarly(tags)["title"] == "Pattern Classification"
+
+
+def test_a_document_has_its_own_title_not_its_address(kb, web, tmp_path, monkeypatch):
+    url = "https://github.com/belle2/basf2"
+    markup = (
+        '<html><head><title>GitHub - belle2/basf2: The software · GitHub</title><meta property="og:site_name" '
+        f'content="GitHub"></head><body><main><p>{"The software of Belle II. " * 30}</p></main></body></html>'
+    )
+    web.pages[url] = Page(url, "text/html", markup.encode())
+    assert kb.add(url, "researcher-1")["title"] == "belle2/basf2: The software"  # without its site's name
+    # A PDF alone takes the title its metadata gives.
+    monkeypatch.setattr(knowledge_module, "pdf_title", lambda path: "Detectors for extreme luminosity: Belle II")
+    web.pages["https://www.phys.hawaii.edu/~teb/BelleII_NIM_special.pdf"] = b"%PDF-1.4 the detector"
+    found = kb.add("https://www.phys.hawaii.edu/~teb/BelleII_NIM_special.pdf", "researcher-1")
+    assert found["title"] == "Detectors for extreme luminosity: Belle II" and "untitled" not in found
+    # Else it is named by its address until Docling reads it, and then by the first heading that is a title.
+    monkeypatch.setattr(knowledge_module, "pdf_title", lambda path: "")
+    pdf = "https://cdn.openai.com/research-covers/language_understanding_paper.pdf"
+    web.pages[pdf] = b"%PDF-1.4 a paper"
+    base = Knowledge(tmp_path / "read", tmp_path / "read.db", web, uses_docling=True)
+    doc = base.add(pdf, "researcher-1")
+    assert (doc["title"], doc["untitled"]) == ("language_understanding_paper.pdf", True)
+    assert not (base.documents_dir / doc["id"] / "text.md").read_text().startswith("# ")  # not its address
+    unread, queued = base.unread()
+    body = "## Abstract\n\nWe pre-train.\n\n## Improving Language Understanding by Generative Pre-Training\n\nText."
+    assert base.keep_reading(unread, queued, body)
+    meta = json.loads((base.documents_dir / doc["id"] / "meta.json").read_text())
+    assert meta["title"] == "Improving Language Understanding by Generative Pre-Training" and "untitled" not in meta
+    text = (base.documents_dir / doc["id"] / "text.md").read_text()
+    assert text.startswith("# Improving Language Understanding by Generative Pre-Training\n\n## Abstract")
+    assert base.documents()["documents"][0]["title"] == meta["title"]  # indexed anew, with its title
+    base.close()
+
+
+CHALLENGE = (
+    b"<!doctype html><html><head><title>Making sure you&#39;re not a bot!</title></head><body>"
+    b'<script src="/.within.website/x/cmd/anubis/static/js/main.mjs"></script><p>Loading...</p><p>Why am I seeing '
+    b"this? The administrator of this website has set up Anubis to protect the server.</p></body></html>"
+)
+
+
+def test_a_bot_check_or_a_page_without_text_is_refused_with_what_it_was(kb, web):
+    pages = {
+        "https://dblp.org/rec/1.html": (CHALLENGE, "Anubis's bot check"),
+        "https://journals.example.org/1": (
+            b"<html><head><title>Just a moment...</title></head><body><p>Enable JavaScript and cookies to continue"
+            b"</p><script src='/cdn-cgi/challenge-platform/h/b/orchestrate/chl_page/v1'></script></body></html>",
+            "Cloudflare's bot check",
+        ),
+        "https://openlibrary.org/isbn/1": (
+            b"<html><title>Human Verification</title><p>Solve the CAPTCHA.</p>",
+            "a CAPTCHA",
+        ),
+        "https://inspire.example.org/literature/1": (
+            b"<html><head><title>INSPIRE</title></head><body><noscript>You need to enable JavaScript to run this app."
+            b'</noscript><div id="root"></div></body></html>',
+            "a page without text, which JavaScript alone fills",
+        ),
+    }
+    for url, (markup, wall) in pages.items():
+        web.pages[url] = Page(url, "text/html", markup)
+        with pytest.raises(KnowledgeError, match=f"^{url} answered with {wall}"):
+            kb.add(url, "researcher-1")
+    assert kb.documents()["total"] == 0
+    # A document's page that loads a check's script too, as many do, is a document.
+    url = "https://journals.example.org/2"
+    article = (
+        b"<html><head><title>An article</title><script src='/cdn-cgi/challenge-platform/scripts/jsd/main.js'>"
+        b"</script></head><body><main><p>" + b"The words of the article. " * 200 + b"</p></main></body></html>"
+    )
+    web.pages[url] = Page(url, "text/html", article)
+    assert kb.add(url, "researcher-1")["title"] == "An article"
+    # So is the page of a work whose record is in its tags alone, its text filled by JavaScript.
+    url = "https://journals.example.org/3"
+    record = (
+        b'<html><head><meta name="citation_title" content="A record"></head><body><script>app()</script></body></html>'
+    )
+    web.pages[url] = Page(url, "text/html", record)
+    assert kb.add(url, "researcher-1")["title"] == "A record"
+    # A DOI whose page is a bot check keeps its record, as one behind a paywall.
+    doi = "10.1109/5.18626"
+    record = {"title": "A tutorial on hidden Markov models", "author": [{"given": "L.", "family": "Rabiner"}]}
+
+    def answer(url, headers):
+        if "csl+json" in headers.get("Accept", ""):
+            return Page(url, "application/json", json.dumps(record).encode())
+        return Page("https://ieeexplore.ieee.org/document/18626", "text/html", CHALLENGE)
+
+    kb.fetch = answer
+    found = kb.add(f"doi:{doi}", "researcher-1")
+    assert found["title"] == "A tutorial on hidden Markov models"
+    assert [entry["path"] for entry in found["files"]] == ["meta.json", "text.md"]  # its record, no bot check
+
+
+def inspire_hits(*records):
+    """Return an answer of INSPIRE's API with `records`, each the metadata of one."""
+    hits = [{"metadata": record} for record in records]
+    return Page(
+        "https://inspirehep.net/api/literature", "application/json", json.dumps({"hits": {"hits": hits}}).encode()
+    )
+
+
+def inspire_query(query, fields=knowledge_module.INSPIRE_FIELDS):
+    return knowledge_module.INSPIRE_API.format(query=quote(query), fields=fields)
+
+
+NOTE = {
+    "titles": [{"title": "Search for doubly-charged Higgs bosons"}], "collaborations": [{"value": "ATLAS"}],
+    "earliest_date": "2016-08-08", "abstracts": [{"value": "A search for <i>H</i>++ is presented."}],
+    "report_numbers": [{"value": "ATLAS-CONF-2016-051"}],
+}  # fmt: skip
+
+
+def test_an_inspire_record_brings_its_arxiv_paper_or_else_itself_with_its_pdf(kb, web):
+    web.pages[inspire_query("control_number:1")] = inspire_hits({"arxiv_eprints": [{"value": "2301.00002"}]})
+    assert kb.add("https://inspirehep.net/literature/1", "researcher-1")["id"] == "arxiv-2301.00002"  # with its TeX
+    note = {**NOTE, "documents": [{"url": "https://inspirehep.net/files/67a0"}]}
+    web.pages[inspire_query("control_number:1480031")] = inspire_hits(note)
+    web.pages["https://inspirehep.net/files/67a0"] = b"%PDF-1.5 the note"
+    found = kb.add("https://inspirehep.net/api/literature/1480031", "researcher-1")
+    assert (found["kind"], found["title"], found["authors"], found["year"], found["abstract"]) == (
+        "pdf", "Search for doubly-charged Higgs bosons (ATLAS-CONF-2016-051)", ["ATLAS Collaboration"], "2016",
+        "A search for H++ is presented.",
+    )  # fmt: skip
+    assert found["id"].startswith("pdf-inspirehep.net-literature-1480031-") and found["url"].endswith("/1480031")
+    assert [entry["path"] for entry in found["files"]] == ["meta.json", "paper.pdf", "text.md"]
+    web.pages[inspire_query("control_number:2")] = inspire_hits()
+    with pytest.raises(KnowledgeError, match="INSPIRE has no record 2"):
+        kb.add("https://inspirehep.net/literature/2", "researcher-1")
+
+
+def marc(title, report="", arxiv="", pdf="", abstract=""):
+    """Return a record of CDS's OAI-PMH, in MARCXML."""
+
+    def field(tag, ind1=" ", **codes):
+        subfields = "".join(f'<subfield code="{code.strip("_")}">{value}</subfield>' for code, value in codes.items())
+        return f'<datafield tag="{tag}" ind1="{ind1}" ind2=" ">{subfields}</datafield>'
+
+    fields = [field("245", a=title), field("710", g="ATLAS Collaboration"), field("269", c="08 Aug 2016")]
+    fields += [field("037", a=report)] if report else []
+    fields += [field("037", a=arxiv, _9="arXiv")] if arxiv else []
+    fields += [field("520", a=abstract)] if abstract else []
+    fields += [field("856", "4", u=pdf)] if pdf else []
+    return (
+        '<?xml version="1.0"?><OAI-PMH xmlns="http://www.openarchives.org/OAI/2.0/"><GetRecord><record><metadata>'
+        f'<record xmlns="http://www.loc.gov/MARC21/slim">{"".join(fields)}</record></metadata></record></GetRecord>'
+        "</OAI-PMH>"
+    ).encode()
+
+
+def test_a_cds_record_comes_by_oai_pmh_with_its_pdf_from_inspire_or_through_a_tunnel_to_cern(kb, web, monkeypatch):
+    monkeypatch.setattr(knowledge_module, "CDS_WAIT", 0.0)
+    oai = knowledge_module.CDS_API.format(record="2206133")
+    pdf = "http://cds.cern.ch/record/2206133/files/ATLAS-CONF-2016-051.pdf"
+    web.pages[oai] = marc(
+        "Search for doubly-charged Higgs bosons", "ATLAS-CONF-2016-051", pdf=pdf, abstract="A search."
+    )
+    by_report = inspire_query('r "ATLAS-CONF-2016-051"', "documents.url")
+    web.pages[by_report] = inspire_hits({"documents": [{"url": "https://inspirehep.net/files/67a0"}]})
+    web.pages["https://inspirehep.net/files/67a0"] = b"%PDF-1.5 INSPIRE's copy"
+    busy = [oai]
+
+    def answer(url, headers):
+        if url in busy:  # OAI-PMH's "later"
+            busy.remove(url)
+            raise KnowledgeError(f"{url} answered HTTP 503.")
+        return web(url, headers)
+
+    kb.fetch = answer
+    found = kb.add(pdf.replace("http:", "https:"), "researcher-1")  # a link to its file: its record
+    assert not busy and found["title"] == "Search for doubly-charged Higgs bosons (ATLAS-CONF-2016-051)"
+    assert (found["kind"], found["year"], found["authors"]) == ("pdf", "2016", ["ATLAS Collaboration"])
+    assert (
+        found["id"].startswith("pdf-cds.cern.ch-record-2206133-")
+        and found["url"] == "https://cds.cern.ch/record/2206133"
+    )
+    assert (kb.documents_dir / found["id"] / "paper.pdf").read_bytes() == b"%PDF-1.5 INSPIRE's copy"
+    # Without INSPIRE's copy: CDS's own file, through a runner's tunnel to CERN.
+    del web.pages[by_report]
+    asked = []
+    kb.through_cern = lambda url: asked.append(url) or Page(url, "application/pdf", b"%PDF-1.5 CDS's file")
+    again = kb.add("https://cds.cern.ch/record/2206133", "researcher-1")
+    assert asked == [pdf] and (kb.documents_dir / again["id"] / "paper.pdf").read_bytes() == b"%PDF-1.5 CDS's file"
+    # Without a tunnel either: the record and its abstract.
+    kb.through_cern = None
+    alone = kb.add("https://cds.cern.ch/record/2206133", "researcher-1")
+    assert alone["kind"] == "web" and [entry["path"] for entry in alone["files"]] == ["meta.json", "text.md"]
+    assert "A search." in (kb.documents_dir / alone["id"] / "text.md").read_text()
+    # A record that names its arXiv paper is that paper, with its TeX; one CDS has not is said so.
+    web.pages[knowledge_module.CDS_API.format(record="1")] = marc("Bottom quarks", arxiv="arXiv:2301.00002")
+    assert kb.add("https://cds.cern.ch/record/1", "researcher-1")["id"] == "arxiv-2301.00002"
+    web.pages[knowledge_module.CDS_API.format(record="9")] = (
+        b'<?xml version="1.0"?><OAI-PMH xmlns="http://www.openarchives.org/OAI/2.0/">'
+        b'<error code="idDoesNotExist">No matching identifier</error></OAI-PMH>'
+    )
+    with pytest.raises(KnowledgeError, match="CDS has no record 9"):
+        kb.add("https://cds.cern.ch/record/9", "researcher-1")
+
+
+def test_a_page_of_the_internet_archive_takes_the_title_of_its_record(kb, web):
+    url = "https://archive.org/details/dynamicprogrammi0000bell"
+    title = (
+        "Dynamic programming : Bellman, Richard, 1920-1984 : Free Download, Borrow, and Streaming : Internet Archive"
+    )
+    markup = f"<html><head><title>{title}</title></head><body><main><p>{'A book. ' * 100}</p></main></body></html>"
+    web.pages[url] = Page(url, "text/html", markup.encode())
+    record = {"result": {"title": "Dynamic programming", "creator": "Bellman, Richard, 1920-1984", "date": "1957"}}
+    api = knowledge_module.ARCHIVE_API.format(item="dynamicprogrammi0000bell")
+    web.pages[api] = Page(api, "application/json", json.dumps(record).encode())
+    found = kb.add(url, "researcher-1")
+    assert (found["title"], found["authors"], found["year"]) == ("Dynamic programming", ["Richard Bellman"], "1957")
+
+
+def test_an_edit_corrects_a_title_authors_and_year_that_stay_when_fetched_again(kb, web):
+    url = "https://root-forum.cern.ch/t/slow-draw/123"
+    doc = kb.add(url, "worker-2", "hunt")["id"]
+    for changes, reason, said in (
+        ({"title": "A b"}, " ", "Say why"), ({"journal": "x"}, "r", "no journal"), ({}, "r", "no change"),
+        ({"year": "19x"}, "r", "four digits"), ({"title": " "}, "r", "has a title"),
+        ({"authors": "Ann Author"}, "r", "list of names"),
+    ):  # fmt: skip
+        with pytest.raises(KnowledgeError, match=said):
+            kb.edit(doc, changes, reason, "jang")
+    with pytest.raises(KnowledgeError, match="no document"):
+        kb.edit("web-nothing-1", {"title": "A b"}, "r", "jang")
+    changes = {"title": "Why TTree::Draw is slow", "authors": ["Ann  Author"], "year": 2024}
+    edited = kb.edit(doc, changes, "Its first post says so.", "librarian-1", "tidy")
+    assert (edited["title"], edited["authors"], edited["year"], edited["edited"]) == (
+        "Why TTree::Draw is slow", ["Ann Author"], "2024", ["authors", "title", "year"],
+    )  # fmt: skip
+    text = (kb.documents_dir / doc / "text.md").read_text()
+    assert text.startswith("# Why TTree::Draw is slow\n\nAnn Author\n\n") and "ROOT Forum" not in text
+    line = json.loads((kb.folder / "log.jsonl").read_text().splitlines()[-1])
+    assert (line["action"], line["by"], line["in"], line["reason"]) == (
+        "edit",
+        "librarian-1",
+        "tidy",
+        "Its first post says so.",
+    )
+    assert line["changes"] == {
+        "title": ["TTree::Draw is slow - ROOT Forum", "Why TTree::Draw is slow"], "authors": [None, ["Ann Author"]],
+        "year": [None, "2024"],
+    }  # fmt: skip
+    assert kb.documents()["documents"][0]["title"] == "Why TTree::Draw is slow" and kb.sync() == 0  # indexed anew
+    lines = len((kb.folder / "log.jsonl").read_text().splitlines())
+    kb.edit(doc, {"title": "Why TTree::Draw is slow"}, "Again.", "jang")  # no change: nothing logged
+    assert len((kb.folder / "log.jsonl").read_text().splitlines()) == lines
+    again = kb.add(url, "worker-3")  # fetched again: what was corrected stays
+    assert (again["title"], again["authors"], again["year"]) == ("Why TTree::Draw is slow", ["Ann Author"], "2024")
+    assert (kb.documents_dir / doc / "text.md").read_text().startswith("# Why TTree::Draw is slow\n\nAnn Author\n\n")
+    gone = kb.edit(doc, {"authors": [], "year": ""}, "The thread names none.", "jang")
+    assert "authors" not in gone and "year" not in gone
+    assert "authors" not in kb.add(url, "worker-3")  # none, for good
