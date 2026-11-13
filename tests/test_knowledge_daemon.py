@@ -522,7 +522,7 @@ def test_a_runner_reads_the_pdfs_without_a_tex_source_with_docling_for_the_daemo
     answers: list = []  # what Docling does next: Markdown, or what it raises
     read = []
 
-    def markdown(config, path):
+    def markdown(config, path, out=None):
         read.append(path.read_bytes())
         answer = answers.pop(0)
         if isinstance(answer, Exception):

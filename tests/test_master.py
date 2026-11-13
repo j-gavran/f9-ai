@@ -4,12 +4,13 @@ reason that their log keeps and the subforum concerned hears.
 
 import argparse
 import json
+import threading
 import time
 from types import SimpleNamespace
 
 import httpx
 import pytest
-from test_daemon import ME, join, repository, sign_in, swarm  # noqa: F401  the fixture
+from test_daemon import ME, join, repository, sign_in, swarm, wait_for  # noqa: F401  the fixture
 
 from f9_swarm.cli import master as master_commands
 from f9_swarm.compute import hosts
@@ -328,3 +329,73 @@ def test_a_master_resets_every_cost_of_the_swarm_to_zero_once_reset_is_typed(mas
     assert master_commands._act(args, link, master.mine) == 0  # the command is the word
     assert capsys.readouterr().out == "Every cost of the swarm is zero now: 1 calls and 0 GPU records cleared.\n"
     assert daemon.costs()["total"]["usd"] == 0
+
+
+def test_a_master_restarts_a_runner_once_it_runs_nothing(master):
+    daemon = master.daemon
+    pool = daemon.pool
+    old = Runner("bob", "pc9", {"claude": 2}, 0.0, {"claude": None}, None)  # of a version from before restarts
+    pool.runners[old.token] = old
+    path = "/api/master/runners/bob/restart"
+    refused = call(master, master.mine, path, {"reason": "the new code"})
+    assert refused.status_code == 400 and "bob restarts it once, with `f9-swarm runner stop`" in refused.json()["error"]
+    old.restarts = True
+    assert pool.start(master.forum, "bob", "t1", "m", [], {}, daemon.directory / "log", "claude", False) == "bob"
+    assert call(master, master.mine, path, {"reason": "the new code"}).json()["action"] == "restart"
+    assert not pool.admits(master.forum, "bob", "claude", None) and pool._newest([old]) is None  # no new work
+    listed = call(master, master.mine, "/api/master").json()["runners"]
+    assert [runner["restarting"] for runner in listed if runner["user"] == "bob"] == [True]
+    key = f"{master.forum}/t1"
+    assert not pool.poll(old.token, {"running": [key]}, 0)["restart"]  # its task handed over first
+    assert not pool.poll(old.token, {"running": [key]}, 0)["restart"]  # and it runs
+    answer = pool.poll(old.token, {"exits": {key: 0}}, 0)
+    assert answer["restart"] and not answer["stop"] and answer["why"].endswith("restarts it: the new code")
+    assert old.token not in pool.runners  # its hello signs it in again, on the code of now
+    assert [line for line in logged(daemon.board) if "runner of bob" in line][-1].endswith("the new code")
+
+
+def test_a_runner_restarts_itself_when_a_master_asks(master, monkeypatch):
+    monkeypatch.setattr(runner_module, "readiness", lambda config: {})
+    config = master.config
+    running = runner_module.Runner(
+        config, DaemonLink(config.daemon, [], config.state_dir, base=master.url), master.mine
+    )
+    thread = threading.Thread(target=running.run, daemon=True)
+    thread.start()
+    try:
+        wait_for(lambda: any(runner.user == ME for runner in master.daemon.pool.runners.values()))
+        [mine] = [runner for runner in master.daemon.pool.runners.values() if runner.user == ME]
+        assert mine.restarts  # it says it can
+        assert call(master, master.mine, f"/api/master/runners/{ME}/restart", {"reason": "a deploy"}).status_code == 200
+        thread.join(30)
+        assert not thread.is_alive() and running.restarting  # stopped, to start again
+        assert "out" in running.out()  # the pcs out of models, as the daemon said at its last poll
+    finally:
+        running.stop()
+        thread.join(10)
+    started = []
+
+    class Again:
+        def __init__(self, *args):
+            self.restarting = False
+
+        def run(self):
+            self.restarting = True  # a master asked
+
+        def stop(self):
+            pass
+
+    monkeypatch.setattr(runner_module, "Runner", Again)
+    monkeypatch.setattr(runner_module, "user_token", lambda config: "token")
+    monkeypatch.setattr(runner_module, "load_config", lambda path: config)
+    monkeypatch.setattr(runner_module.os, "execv", lambda path, args: started.append(args))
+    assert runner_module.main(["my.yaml"]) == 0
+    assert started == [[runner_module.sys.executable, "-m", "f9_swarm.swarm.runner", "my.yaml"]]  # the same command
+
+
+def test_the_daemon_says_which_pcs_are_out_of_models_now_to_users_and_subagents(master):
+    daemon = master.daemon
+    daemon.pool.allocations.out = {"a": ["m"]}
+    answer = call(master, master.bob, "/api/out")
+    assert answer.status_code == 200 and answer.json() == {"out": {"a": ["m"]}, "hours": {}, "closed": []}
+    assert call(master, "not a token", "/api/out").status_code == 403

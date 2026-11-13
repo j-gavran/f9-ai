@@ -35,6 +35,7 @@ from f9_swarm.cern.gateway import CernClient, CernModel
 from f9_swarm.compute.hosts import LocalModel, choose_server
 from f9_swarm.config import Config, config_path, load_config
 from f9_swarm.log import logger, setup_logging
+from f9_swarm.swarm.allocations import hosts_for
 from f9_swarm.swarm.client import API_VARIABLE, HubClient, HubError
 from f9_swarm.swarm.copies import REPO, CopyError, write_changes
 from f9_swarm.swarm.resources import SOURCE_SPECS, ResourceTools, atlas_tools
@@ -123,8 +124,8 @@ def work(
     if isinstance(model, CernModel):
         run.host, run.model = "cern", model.name
         chat = CernClient(config.cern, model, config.agent.max_tokens, effort or model.effort)
-    elif isinstance(model, LocalModel):
-        hosts = [host for host in config.make_hosts() if host.name not in config.swarm.skip_hosts]
+    elif isinstance(model, LocalModel):  # not on a pc out of the model now, as the daemon says
+        hosts = hosts_for(config, model.name, client.get("/api/out").get("out") or {})
         server = choose_server(hosts, model, run, store)
         chat = ModelClient(server, config.agent.max_tokens, effort or model.effort, config.agent.request_timeout)
     else:

@@ -107,6 +107,8 @@ def config_file(tmp_path: Path) -> Callable[..., Path]:
                 (tmp_path / f"{name}.yaml").write_text(yaml.safe_dump(changes[name], sort_keys=False))
                 changes[name] = f"{name}.yaml"
         data: dict[str, Any] = {**BASE, "state_dir": str(tmp_path / "state"), **changes}
+        # A private folder of the test's own, never yours: it holds your runner's endpoint, your token and keys.
+        data["cern"] = {"private_dir": str(tmp_path / "private"), **(changes.get("cern") or {})}
         path = tmp_path / "config.yaml"
         path.write_text(yaml.safe_dump(data, sort_keys=False))
         return path

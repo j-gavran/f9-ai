@@ -533,7 +533,7 @@ def fake_meaning(text):
 def test_a_runner_embeds_for_the_daemon_which_keeps_the_vectors_of_its_board(swarm, monkeypatch, tmp_path):
     daemon, config, url = swarm
     monkeypatch.setattr(
-        runner_module, "embed", lambda config, texts, query=False: [fake_meaning(text) for text in texts]
+        runner_module, "embed", lambda config, texts, query=False, out=None: [fake_meaning(text) for text in texts]
     )
     monkeypatch.setattr(runner_module, "readiness", lambda config: {})  # it reaches the GPU pcs
     token = sign_in(daemon)

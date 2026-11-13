@@ -19,6 +19,7 @@ from urllib.parse import quote
 
 import httpx
 import pytest
+import yaml
 from conftest import BASE
 from test_crew import ROLES, add_task, make_swarm
 
@@ -159,7 +160,11 @@ def test_a_cern_model_and_the_cern_section_come_from_the_config(config_file, tmp
     assert (model.id, model.efforts, model.effort) == ("glm-x", ["none", "low", "high"], "high")
     assert config.cern.wireproxy == str(tmp_path / "bin" / "wireproxy")  # next to the config
     assert config.cern.proxy == ""  # none, on CERN's network
-    assert load_config(config_file()).cern == CernConfig()  # the defaults, without a cern section
+    bare = config_file()
+    data = yaml.safe_load(bare.read_text())
+    del data["cern"]  # which the tests' configs have, with a private folder of their own
+    bare.write_text(yaml.safe_dump(data))
+    assert load_config(bare).cern == CernConfig()  # the defaults, without a cern section
     shipped = load_config(DEFAULT_PATH)
     cern = [model.name for model in shipped.models.values() if isinstance(model, CernModel)]
     assert cern == ["cern-glm-5.3-flash", "cern-qwen3.8-27b", "cern-gemma-4-12b"] and shipped.cern.proxy == "tunnel"

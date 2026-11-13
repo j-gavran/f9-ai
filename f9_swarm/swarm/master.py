@@ -1,9 +1,9 @@
 """The swarm's masters: the users who steer the whole swarm, such as the one who runs its daemon.
 
 A master pauses, resumes, stops or deletes any subforum and changes its caps; kills the processes the runners run;
-stops a model server on a GPU pc; drains or disconnects a runner; signs a user out, or blocks them; resets every cost
-of the swarm to zero. Every action needs a reason: the master's log keeps it, and the subforum concerned hears of it
-on its own log.
+stops a model server on a GPU pc; drains, restarts or disconnects a runner; signs a user out, or blocks them; resets
+every cost of the swarm to zero. Every action needs a reason: the master's log keeps it, and the subforum concerned
+hears of it on its own log.
 """
 
 import json
@@ -28,6 +28,7 @@ RUNNER_ACTIONS = {
     "drain": "drained the runner of {user}: it takes no new work, and what it runs finishes",
     "undrain": "gave the runner of {user} new work again",
     "disconnect": "disconnected the runner of {user}",
+    "restart": "asked the runner of {user} to restart on the swarm's code of now, once it runs nothing",
 }
 USER_ACTIONS = ("signout", "block", "unblock")
 ALLOCATION_ACTIONS = ("weight", "cap", "reserve", "gpu", "pc", "hours")
@@ -246,10 +247,15 @@ class Master:
         return {"asked": asked}
 
     def runner(self, master: str, user: str, action: str, reason: str) -> dict[str, Any]:
-        """Drain the runner of `user`, give it work again, or disconnect it."""
+        """Drain the runner of `user`, give it work again, restart it or disconnect it."""
         pool = self.swarm.pool
         if action == "disconnect":
             connected = pool.disconnect(user, f"the swarm's master {master} disconnected it: {reason}")
+        elif action == "restart":
+            try:
+                connected = pool.restart(user, f"the swarm's master {master} restarts it: {reason}")
+            except ValueError as e:
+                raise BoardError(str(e)) from e
         else:
             connected = pool.drain(user, action == "drain")
         if not connected:

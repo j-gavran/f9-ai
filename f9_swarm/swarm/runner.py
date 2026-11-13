@@ -187,6 +187,8 @@ class Runner:
         self.runner = ""  # its token with the daemon
         self.proxy: Proxy | None = None
         self.endpoint: Endpoint | None = None  # the swarm's models behind OpenAI's and Anthropic's APIs, for you
+        self.pcs_out: dict[str, Any] = {}  # the pcs out of models now, as the daemon's last answer says
+        self.restarting = False  # a master asked it to restart: it starts again once stopped
         self._lock = threading.Lock()
         self._stopping = threading.Event()
         self._probing = False
@@ -206,8 +208,11 @@ class Runner:
             "POST",
             "/runner/hello",
             self.token,
-            {"host": self.host, "ready": readiness(self.config), "cern_ends": cern_session_ends(self.config)},
-        )
+            {
+                "host": self.host, "ready": readiness(self.config), "cern_ends": cern_session_ends(self.config),
+                "restarts": True,  # it restarts itself when a master asks
+            },
+        )  # fmt: skip
         self.runner = str(answer["runner"])
         self.forums = Path(str(answer.get("forums") or self.forums))
         self._ready_at = time.time()
@@ -289,6 +294,12 @@ class Runner:
         """Ask the runner to stop."""
         self._stopping.set()
 
+    def out(self) -> dict[str, Any]:
+        """Return the pcs out of models now, as the daemon said at the last poll, with why: the servers that the
+        endpoint, the embedder and Docling start leave them out, as an agent's do.
+        """
+        return self.pcs_out
+
     def run(self) -> None:
         """Run until stopped: poll the daemon, run its jobs, and tell it what ended."""
         prepare_shared()
@@ -346,6 +357,7 @@ class Runner:
             self._stopping.wait(5)
             return
         answer = response.json()
+        self.pcs_out = answer.get("out") or self.pcs_out
         with self._lock:
             for key in report["exits"]:
                 self.exits.pop(key, None)
@@ -363,6 +375,10 @@ class Runner:
         self.sync(answer.get("sources") or [])
         if answer.get("stop"):
             logger.info(f"This runner stops: {answer.get('why') or 'another runner of yours took over'}.")
+            self.stop()
+        elif answer.get("restart"):
+            logger.info(f"This runner restarts on the swarm's code of now: {answer.get('why') or 'a master asked'}.")
+            self.restarting = True
             self.stop()
 
     def handle(self, job: dict[str, Any]) -> None:
@@ -482,7 +498,8 @@ class Runner:
         the board waits for them, for a search or a planner's new task.
         """
         try:
-            vectors = embed(self.config, [str(text) for text in job["texts"]], bool(job.get("query")))
+            texts, out = [str(text) for text in job["texts"]], self.pcs_out.get("out") or {}
+            vectors = embed(self.config, texts, bool(job.get("query")), out)
             result: list[Any] = ["done", 0, json.dumps([base64.b64encode(vector).decode() for vector in vectors])]
         except (HostUnavailable, RuntimeError, OSError, ValueError, KeyError, httpx.HTTPError) as e:
             result = ["fail", None, f"{type(e).__name__}: {e}"]
@@ -497,7 +514,11 @@ class Runner:
         send its Markdown back at once; or why not: to wait while no pc serves the model, or that it failed.
         """
         try:
-            result: list[Any] = ["done", 0, markdown(self.config, Path(str(job["path"])))]
+            result: list[Any] = [
+                "done",
+                0,
+                markdown(self.config, Path(str(job["path"])), self.pcs_out.get("out") or {}),
+            ]
         except HostUnavailable as e:
             result = ["wait", None, str(e)]
         except Exception as e:  # noqa: BLE001  Docling fails in many ways, and the daemon hears of each
@@ -624,6 +645,13 @@ def main(argv: list[str]) -> int:
     except HubError as e:
         logger.error(str(e))
         return 1
+    if runner.restarting:  # a master asked: the same command again, in this process, on the swarm's code of now
+        logger.info("The runner starts again")
+        try:
+            os.execv(sys.executable, [sys.executable, "-m", "f9_swarm.swarm.runner", *argv])  # noqa: S606  itself
+        except OSError as e:
+            logger.error(f"The runner could not start again: {e}. Start it with `f9-swarm runner start`.")
+            return 1
     return 0
 
 

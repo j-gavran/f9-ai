@@ -30,6 +30,7 @@ from f9_swarm.cli import swarm as commands
 from f9_swarm.compute.hosts import Host, HostUnavailable, LocalModel, Server, choose_server, host_report, probe_all
 from f9_swarm.config import Config, Model, check_effort, config_path, load_config
 from f9_swarm.log import logger, setup_logging
+from f9_swarm.swarm.allocations import taken_out, why_out
 from f9_swarm.swarm.board import client_name
 from f9_swarm.swarm.client import HubError
 from f9_swarm.swarm.copies import CopyError
@@ -258,8 +259,8 @@ def execute(
     endpoint: dict[str, Any] | None = None,
 ) -> str:
     """Run the agent of `run` on the first of `models` that can serve, and return its report: a local or CERN model
-    through your runner's `endpoint`, when it serves one, in your fair share and from the whole pool, else directly;
-    Claude on your own login.
+    through your runner's `endpoint`, when it serves one, in your fair share and from the whole pool, on the pc you
+    name if you do, under the masters' allocations, else directly; Claude on your own login.
     """
     first = models[0]
     if isinstance(first, ClaudeModel):
@@ -273,7 +274,7 @@ def execute(
         run.host = "pool"
         run.model = first.name
         effort = args.effort or first.effort
-        client = EndpointClient(endpoint, first, settings.max_tokens, effort, settings.request_timeout)
+        client = EndpointClient(endpoint, first, settings.max_tokens, effort, settings.request_timeout, args.host or "")
     elif isinstance(first, CernModel):
         run.host = "cern"
         run.model = first.name
@@ -320,11 +321,13 @@ def cmd_run(args: argparse.Namespace, config: Config, parser: argparse.ArgumentP
         run.client = socket.gethostname()  # with the pid, tells a run whose process died
         run.pid = os.getpid()
         candidates = [find_host(hosts, args.host)] if args.host else hosts
-        endpoint = None if args.host else endpoint_of(config)  # a run on a pc you name goes there directly
+        if args.host and not isinstance(models[0], LocalModel):
+            raise ValueError("--host names a GPU pc, where a local model runs.")
+        endpoint = endpoint_of(config)  # a run on a pc you name too: the masters' allocations hold for every run
         if config.daemon.login_first and user_client(config) is None:
             raise ValueError(chat_commands.LOG_IN)
         claude = isinstance(models[0], ClaudeModel)  # on your login, or whole on a pledge: no endpoint
-        if config.daemon.login_first and endpoint is None and not args.host and not claude:
+        if config.daemon.login_first and endpoint is None and not claude:
             raise ValueError(
                 "Your runner shares the swarm's models with your runs, and it does not run here: start it with "
                 "`f9-swarm runner start`."
@@ -373,13 +376,28 @@ def cmd_run(args: argparse.Namespace, config: Config, parser: argparse.ArgumentP
 
 
 def cmd_server(args: argparse.Namespace, config: Config, parser: argparse.ArgumentParser) -> int:
-    """Start or stop the model servers of a host."""
+    """Start or stop the model servers of a host: none of a model the host is out of now, by the masters'
+    allocations, as the daemon says.
+    """
     try:
         servers = host_servers(find_host(config.make_hosts(), args.host), args.model)
     except ValueError as e:
         parser.error(str(e))
+    found: dict[str, Any] = {}  # the pcs out of models now
+    if args.action == "start":
+        client = user_client(config)
+        if client is not None:
+            found = client.get("/api/out")
+        elif config.daemon.login_first:
+            parser.error(f"{chat_commands.LOG_IN} The swarm's daemon says which pcs are out of models now.")
     failed = False
     for server in servers:
+        if args.action == "start" and taken_out(found.get("out") or {}, server.host.name, server.name):
+            logger.error(
+                f"{server.host.name} {server.name}: not started: {why_out(found, server.host.name, server.name)}"
+            )
+            failed = True
+            continue
         try:
             if args.action == "start":
                 server.ensure()

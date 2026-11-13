@@ -13,6 +13,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
+from f9_swarm.compute import docling as docling_module
 from f9_swarm.compute import embed as embed_module
 from f9_swarm.compute.hosts import GpuInfo, HostState, HostUnavailable, ServerState
 from f9_swarm.config import load_config
@@ -176,3 +177,31 @@ def test_the_8_gb_cards_embed_and_read_pdfs_alone(tmp_path):
     embedder = config.models["qwen3-embedding-0.6b"]
     assert embedder.hosts == ["pc11", "pc10", "pc02"] and "--parallel" in embedder.args
     assert embedder.args[embedder.args.index("--parallel") + 1] == "1"  # more slots bring nothing: more cards do
+
+
+def test_the_embedder_and_docling_leave_out_the_pcs_out_of_their_model(config_file, monkeypatch):
+    config = load_config(config_file())
+    model = SimpleNamespace(kind="embedding", name="looked", hosts=["a", "b"])
+    config.models["looked"] = model
+    monkeypatch.setattr(embed_module, "LocalModel", SimpleNamespace)
+    servers = {name: SimpleNamespace(root=f"http://{name}", host=SimpleNamespace(name=name)) for name in ("a", "b")}
+    for server in servers.values():
+        server.ensure = lambda: None  # it answers
+    hosts = [SimpleNamespace(name=name, servers={"looked": server}) for name, server in servers.items()]
+    monkeypatch.setattr(type(config), "make_hosts", lambda self: hosts)
+    monkeypatch.setitem(embed_module._servers, "looked", [servers["a"], servers["b"]])  # both answered before
+    monkeypatch.setitem(embed_module._looked, "looked", time.monotonic())
+    sent = []
+
+    def post(url, json, timeout):
+        sent.append(url.split("/")[2])
+        return answer(url, json["input"])
+
+    monkeypatch.setattr(embed_module.httpx, "post", post)
+    out = {"a": ["*"]}  # as the daemon says: a is out of every model now
+    assert lengths(embed_module.embed(config, ["x", "yy", "zzz"], out=out)) == [1, 2, 3] and set(sent) == {"b"}
+    sent.clear()
+    embed_module.embed(config, ["x", "yy"])
+    assert set(sent) == {"a", "b"}  # and back on it, once it is in
+    assert docling_module.servers_of(embed_module.leaving_out(config, "looked", out), model, 2) == [servers["b"]]
+    embed_module._busy.clear()

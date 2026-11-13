@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 from f9_swarm.compute.hosts import HostUnavailable, LocalModel, Server
+from f9_swarm.swarm.allocations import leaving_out
 
 if TYPE_CHECKING:
     from f9_swarm.config import Config
@@ -50,14 +51,18 @@ def pack(vector: list[float]) -> bytes:
     return struct.pack(f"{len(vector)}f", *vector)
 
 
-def embed(config: "Config", texts: list[str], query: bool = False) -> list[bytes]:
+def embed(
+    config: "Config", texts: list[str], query: bool = False, out: dict[str, list[str]] | None = None
+) -> list[bytes]:
     """Return the vectors of `texts`, in their order, from the servers of the embedding model; of searches if
     `query`. A batch is shared among the servers that answer, each its part at once; a single text goes to the least
-    busy. Raises RuntimeError without an embedding model, HostUnavailable without a pc to serve it.
+    busy; none on the pcs `out` of it now, as the daemon says. Raises RuntimeError without an embedding model,
+    HostUnavailable without a pc to serve it.
     """
     model = embedding_model(config.models)
     if model is None:
         raise RuntimeError("The config has no embedding model.")
+    config = leaving_out(config, model.name, out or {})
     inputs = [((QUERY + text) if query else text)[:TEXT_CHARS] for text in texts]
     servers = _servers_of(config, model)
     parts = _parts(inputs, len(servers))
@@ -168,8 +173,8 @@ def _servers_of(config: "Config", model: LocalModel) -> list[Server]:
     answered before; and those of its other pcs, started where their GPU has room, looked over at once when none
     answers, else every SERVERS_SECONDS beside the work, so that no search waits for a server to start.
     """
-    with _lock:
-        known = list(_servers.get(model.name, []))
+    with _lock:  # those that answered, but on a pc out of the model now
+        known = [server for server in _servers.get(model.name, []) if server.host.name not in config.swarm.skip_hosts]
         due = time.monotonic() - _looked.get(model.name, 0.0) > SERVERS_SECONDS and model.name not in _looking
     up = []
     for server in known:

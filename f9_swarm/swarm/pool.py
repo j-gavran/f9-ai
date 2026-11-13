@@ -151,8 +151,10 @@ class Runner:
     started: float = field(default_factory=time.time)
     jobs: list[dict[str, Any]] = field(default_factory=list)  # waiting for its next poll
     stop: bool = False  # it was replaced, or disconnected, and stops
-    why: str = ""  # why it stops, when a master disconnected it
+    why: str = ""  # why it stops, when a master disconnected it, or restarts
     draining: bool = False  # a master drains it: it takes no new process, and those it runs finish
+    restarts: bool = False  # of a version that restarts itself when a master asks
+    restart: bool = False  # a master asked it to restart, once it runs nothing: it takes no new work meanwhile
 
 
 class Pool:
@@ -184,13 +186,15 @@ class Pool:
 
     # The runners.
 
-    def hello(self, user: str, host: str, ready: dict[str, str | None], cern_ends: float | None) -> Runner:
-        """Register a runner of `user`, which gives the swarm their pledge, and return it. One runner per user: an
-        earlier one is told to stop, and the processes it ran are over.
+    def hello(
+        self, user: str, host: str, ready: dict[str, str | None], cern_ends: float | None, restarts: bool = False
+    ) -> Runner:
+        """Register a runner of `user`, which gives the swarm their pledge, and return it: one that `restarts` itself
+        when a master asks. One runner per user: an earlier one is told to stop, and the processes it ran are over.
         """
         pledge = self.board.pledge_of(user)
         models = {name: int(count) for name, count in pledge["models"].items() if name in self.models}
-        runner = Runner(user, host, models, float(pledge["daily_usd"]), ready, cern_ends)
+        runner = Runner(user, host, models, float(pledge["daily_usd"]), ready, cern_ends, restarts=restarts)
         with self._changed:
             for old in list(self.runners.values()):
                 if old.user == user:
@@ -300,9 +304,16 @@ class Pool:
                 if started is not None:
                     started.delivered = True
             stale = time.time() - self.probe[0] > 60
-            if runner.stop and self.runners.get(token) is runner:
-                self._drop(runner)  # a master disconnected it: it hears so now, and stops
-            return {"jobs": jobs, "probe": stale, "stop": runner.stop, "why": runner.why}
+            restart = runner.restart and not jobs and self.runners.get(token) is runner and self._idle(runner)
+            if (runner.stop or restart) and self.runners.get(token) is runner:
+                self._drop(runner)  # a master disconnected it, or restarts it: it hears so now, and stops
+            answer = {"jobs": jobs, "probe": stale, "stop": runner.stop, "why": runner.why, "restart": restart}
+            return {**answer, "out": self.allocations.out_answer()}  # the pcs its servers leave out now
+
+    def _idle(self, runner: Runner) -> bool:
+        """Return whether `runner` runs nothing for the swarm now, under the lock: no process, lease or job."""
+        running = any(p.runner == runner.token and p.code is None for p in self.processes.values())
+        return not running and not any(job.runner == runner.token for job in self.jobs.values())
 
     def bye(self, token: str) -> None:
         """Forget runner `token`, which stops: the processes it ran are over."""
@@ -353,7 +364,8 @@ class Pool:
                 found.append({
                     "user": runner.user, "host": runner.host, "pledge": runner.pledge, "daily_usd": runner.daily_usd,
                     "ready": runner.ready, "cern_ends": runner.cern_ends, "running": len(running),
-                    "since": runner.started, "draining": runner.draining,
+                    "since": runner.started, "draining": runner.draining, "restarts": runner.restarts,
+                    "restarting": runner.restart,
                 })  # fmt: skip
             return found
 
@@ -420,6 +432,24 @@ class Pool:
                     return True
         return False
 
+    def restart(self, user: str, why: str) -> bool:
+        """Ask the runner of `user` to restart, for `why`, on the swarm's code of now: it takes no new work, and
+        restarts at its first poll once it runs nothing. Return whether it is connected; ValueError when it is of a
+        version from before restarts.
+        """
+        with self._changed:
+            for runner in self.runners.values():
+                if runner.user == user:
+                    if not runner.restarts:
+                        raise ValueError(
+                            f"The runner of {user} is of a version from before restarts: {user} restarts it once, "
+                            "with `f9-swarm runner stop` and `f9-swarm runner start`, and a master can after."
+                        )
+                    runner.restart, runner.why = True, why
+                    self._changed.notify_all()
+                    return True
+        return False
+
     def disconnect(self, user: str, why: str) -> bool:
         """Tell the runner of `user` to stop, for `why`: its next poll stops it, and the processes it runs are over
         then. Return whether it was connected.
@@ -467,7 +497,7 @@ class Pool:
         it reaches the GPU pcs, since their servers' slots limit it; else what is left of its pledge for the model,
         while the model is ready there and the day's dollars last.
         """
-        if runner.draining or model not in self.models:
+        if runner.draining or runner.restart or model not in self.models:
             return 0
         if isinstance(self.models[model], LocalModel):
             return 0 if runner.ready.get(LOCAL) else UNLIMITED
@@ -895,9 +925,11 @@ class Pool:
     @staticmethod
     def _newest(runners: list[Runner]) -> Runner | None:
         """Return the runner of `runners` that signed in last, None without one: its code is the newest, and its
-        config knows the servers there are now.
+        config knows the servers there are now. Never one that restarts once idle: it takes no new work.
         """
-        return max(runners, key=lambda runner: runner.started, default=None)
+        return max(
+            (runner for runner in runners if not runner.restart), key=lambda runner: runner.started, default=None
+        )
 
     def ask(
         self, forum: str, owner: str, job: dict[str, Any], timeout: float, missing: str

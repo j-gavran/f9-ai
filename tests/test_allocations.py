@@ -16,7 +16,16 @@ from f9_swarm.agents.runs import Run, RunStore
 from f9_swarm.cli import master as master_commands
 from f9_swarm.config import load_config
 from f9_swarm.swarm import member
-from f9_swarm.swarm.allocations import SETTING, Allocations, span_of, taken_out, within
+from f9_swarm.swarm.allocations import (
+    SETTING,
+    Allocations,
+    hosts_for,
+    leaving_out,
+    span_of,
+    taken_out,
+    why_out,
+    within,
+)
 from f9_swarm.swarm.board import Board
 from f9_swarm.swarm.hub import route
 from f9_swarm.swarm.link import DaemonLink
@@ -271,3 +280,37 @@ def test_the_agents_of_an_owner_who_added_atlas_search_run_first_where_it_was_ad
     assert PoolExecutor(pool, "w", "carol", pool.board).atlas() is True
     assert pool.start("w", "carol", "t1", "f9_swarm.swarm.member", [], {}, pool.board.path, "claude", False) == "dave"
     assert pool.start("v", "erin", "t2", "f9_swarm.swarm.member", [], {}, pool.board.path, "claude", False) == "bob"
+
+
+def test_whatever_starts_a_server_leaves_out_the_pcs_out_of_its_model_now(pool, config_file):
+    config = load_config(config_file())
+    noon = time.mktime(time.strptime("2026-11-13 12:00", "%Y-%m-%d %H:%M"))
+    found = Allocations(out={"a": ["m"]}, hours={"b": "23:00-07:00"}).out_answer(noon)
+    assert found == {"out": {"a": ["m"], "b": ["*"]}, "hours": {"b": "23:00-07:00"}, "closed": ["b"]}
+    assert [host.name for host in hosts_for(config, "m", found["out"])] == []  # a out of m, b of all till 23:00
+    assert [host.name for host in hosts_for(config, "small", found["out"])] == ["a"]
+    assert why_out(found, "b", "m") == "b takes the swarm's work only 23:00-07:00, as the swarm's masters allow it"
+    assert why_out(found, "a", "m") == "the swarm's masters took a out of m"
+    assert leaving_out(config, "small", found["out"]).swarm.skip_hosts == [*config.swarm.skip_hosts, "b"]
+    assert leaving_out(config, "small", {}) is config  # for the embedder and Docling, which look over the pcs
+    pool.allocate(Allocations(out={"a": ["*"]}))
+    [token] = pool.runners
+    assert pool.poll(token, {}, 0)["out"]["out"] == {"a": ["*"]}  # every runner hears it, at every poll
+
+
+def test_a_server_starts_on_no_pc_out_of_its_model(config_file, monkeypatch, capsys):
+    from f9_swarm.cli import main as cli
+    from f9_swarm.compute import hosts
+
+    path = config_file(daemon={"login_first": True})
+    started = []
+    monkeypatch.setattr(hosts.Server, "ensure", lambda server: started.append((server.host.name, server.name)))
+    monkeypatch.setattr(hosts.Server, "root", property(lambda server: "http://127.0.0.1:1"))
+    found = {"out": {"b": ["*"]}, "hours": {"b": "23:00-07:00"}, "closed": ["b"]}
+    monkeypatch.setattr(cli, "user_client", lambda config: SimpleNamespace(get=lambda path: found))
+    assert cli.main(["server", "start", "b", "--config", str(path)]) == 1
+    assert started == [] and "b takes the swarm's work only 23:00-07:00" in capsys.readouterr().err
+    assert cli.main(["server", "start", "a", "--config", str(path)]) == 0 and started == [("a", "m")]
+    monkeypatch.setattr(cli, "user_client", lambda config: None)
+    with pytest.raises(SystemExit):  # the daemon says which pcs are out
+        cli.main(["server", "start", "a", "--config", str(path)])

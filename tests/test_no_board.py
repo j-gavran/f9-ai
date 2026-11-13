@@ -2,6 +2,7 @@
 `f9-swarm chat`."""
 
 import base64
+import contextlib
 import dataclasses
 import io
 import json
@@ -215,7 +216,9 @@ def test_claude_codes_system_messages_among_the_turns_go_to_the_system_prompt():
 
 
 def test_the_endpoint_serves_local_and_cern_models_to_your_key_alone(config, upstream, monkeypatch):
-    monkeypatch.setattr(endpoint_module.Places, "server", lambda places, model: upstream)  # a server that is up
+    monkeypatch.setattr(
+        endpoint_module.Places, "server", lambda places, model, found, host="": upstream
+    )  # a server that is up
     endpoint = Endpoint(config, "secret", 0)
     threading.Thread(target=endpoint.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{endpoint.server_address[1]}"
@@ -703,7 +706,7 @@ def test_a_subagent_runs_on_its_runners_resources_and_sends_its_report(config_fi
 
 
 def test_the_endpoint_waits_for_its_lease_and_gives_it_back(config, upstream, monkeypatch):
-    monkeypatch.setattr(endpoint_module.Places, "server", lambda places, model: upstream)
+    monkeypatch.setattr(endpoint_module.Places, "server", lambda places, model, found, host="": upstream)
     monkeypatch.setattr(endpoint_module.time, "sleep", lambda seconds: None)
     asked: list[str] = []
 
@@ -729,6 +732,9 @@ def test_the_endpoint_waits_for_its_lease_and_gives_it_back(config, upstream, mo
 
         def used(self, model: str, client: str, usage: dict[str, int], seconds: float) -> None:
             told.append((model, client, usage))
+
+        def out(self) -> dict[str, Any]:
+            return {}  # no pc is out of a model
 
     told: list[tuple[str, str, dict[str, int]]] = []
     endpoint = Endpoint(config, "secret", 0, Runner())
@@ -1267,3 +1273,96 @@ def test_vs_codes_workspace_folder_is_the_agents_folder(config, tmp_path, monkey
     plain = AssistantTools(config, tmp_path / "config.yaml", Daemon())
     said = plain.call("start_agent", json.dumps({"task": "Read a.py", "mode": "read"}))
     assert said.startswith(f"Error: {tmp_path} holds your home folder") and len(started) == 2  # nothing copied
+
+
+def test_the_endpoint_starts_no_server_on_a_pc_out_of_its_model_and_one_a_run_names_alone(
+    config, upstream, monkeypatch
+):
+    chosen: list[list[str]] = []
+
+    def choose(hosts: list[Any], model: Any, run: Any, store: Any) -> Any:
+        chosen.append([host.name for host in hosts])
+        return SimpleNamespace(host=hosts[0], ensure=lambda: None, root=upstream.root)
+
+    monkeypatch.setattr(endpoint_module, "choose_server", choose)
+    places = endpoint_module.Places(config)
+    model = config.models["m"]
+    found = {"out": {"a": ["m"]}, "hours": {}, "closed": []}
+    assert places.server(model, {}).host.name == "a" and chosen == [["a", "b"]]
+    assert places.server(model, found).host.name == "b" and chosen[-1] == ["b"]  # a went out: another server
+    assert places.server(model, {}, "a").host.name == "a" and chosen[-1] == ["a"]  # the pc a run names
+    with pytest.raises(endpoint_module.HostUnavailable, match="the swarm's masters took a out of m"):
+        places.hosts(model, found, "a")
+    with pytest.raises(ValueError, match="z is no pc of the swarm"):
+        places.hosts(model, {}, "z")
+    asked: list[str] = []
+
+    class Runner:  # your runner, which heard at its last poll that a is out of m
+        def lease(self, model: str) -> dict[str, Any]:
+            asked.append(model)
+            return {"lease": "l1"}
+
+        def release(self, key: str) -> None:
+            pass
+
+        def out(self) -> dict[str, Any]:
+            return found
+
+    endpoint = Endpoint(config, "secret", 0, Runner())
+    threading.Thread(target=endpoint.serve_forever, daemon=True).start()
+    try:
+        headers = {"x-api-key": "secret", endpoint_module.HOST_HEADER: "a"}
+        url = f"http://127.0.0.1:{endpoint.server_address[1]}/v1/messages"
+        answer = httpx.post(url, json={"model": "m", "messages": []}, headers=headers)
+        assert answer.status_code == 503 and "the swarm's masters took a out of m" in answer.text
+        assert asked == []  # refused before it waits for its turn
+    finally:
+        endpoint.shutdown()
+
+
+def test_a_subagent_starts_no_server_on_a_pc_out_of_its_model(config, tmp_path, monkeypatch):
+    chosen: list[list[str]] = []
+
+    class Chosen(Exception):
+        pass
+
+    def choose(hosts: list[Any], *args: Any) -> Any:
+        chosen.append([host.name for host in hosts])
+        raise Chosen
+
+    monkeypatch.setattr(subagent_module, "choose_server", choose)
+    client = SimpleNamespace(get=lambda path: {"out": {"a": ["m"]}} if path == "/api/out" else {})
+    with pytest.raises(Chosen):
+        subagent_module.work(config, client, "m", "none", tmp_path, None, "Say hi.")
+    assert chosen == [["b"]]  # as the daemon says
+
+
+def test_a_run_on_a_pc_you_name_goes_through_your_runner_too(config_file, tmp_path, upstream, monkeypatch, capsys):
+    path = config_file(daemon={"login_first": True}, agent={"models": ["m"]})
+    config = load_config(path)
+    monkeypatch.setattr(cli, "user_client", lambda config: object())  # logged in
+    named: list[str] = []
+
+    def server(places: Any, model: Any, found: Any, host: str = "") -> Any:
+        named.append(host)
+        raise ValueError(f"seen on {host}")  # the run ends here: where it asked is all this test needs
+
+    monkeypatch.setattr(endpoint_module.Places, "server", server)
+    run = ["run", "--config", str(path), "--model", "m", "--host", "b", "-m", "none", "Done?"]
+    with pytest.raises(SystemExit):
+        cli.main(run)
+    assert "start it with `f9-swarm runner start`" in capsys.readouterr().err  # no pc of its own choosing
+    endpoint = Endpoint(config, "secret", 0)
+    threading.Thread(target=endpoint.serve_forever, daemon=True).start()
+    try:
+        found = endpoint_module.endpoint_file(config)
+        found.parent.mkdir(parents=True, exist_ok=True)
+        found.write_text(json.dumps({"port": endpoint.server_address[1], "key": "secret", "pid": os.getpid()}))
+        with contextlib.suppress(SystemExit):
+            cli.main(run)
+        assert named == ["b"]  # through your runner, on the pc you named
+    finally:
+        endpoint.shutdown()
+    with pytest.raises(SystemExit):
+        cli.main(["run", "--config", str(path), "--model", "claude", "--host", "b", "-m", "none", "Done?"])
+    assert "--host names a GPU pc" in capsys.readouterr().err
