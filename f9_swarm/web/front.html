@@ -1482,6 +1482,7 @@ function codeRow(repo) {
 function codeGraph(repo) {
   const graph = repo.graph || {};
   if (graph.state !== "ready") return `<div class="card"><h3>Its graph</h3><div class="meta">${graph.state === "indexing" ? "graphify draws it now: look again in a minute." : "None yet: it is drawn after each clone and update."}</div></div>`;
+  if (!graph.page) return `<div class="card"><h3>Its graph</h3><div class="meta">graphify draws no page of a graph this big, of ${graph.nodes.toLocaleString()} nodes in ${graph.communities.toLocaleString()} communities: the agents search it all the same.</div></div>`;
   const page = `/api/code/graph.html?${new URLSearchParams({repo: repo.name, token})}`;
   return `<div class="card"><h3>Its graph</h3><div class="meta">As graphify drew it, of commit ${esc((graph.commit || repo.commit).slice(0, 8))}, with its communities in colors; a click on a node shows what it connects to. <a href="${esc(page)}" target="_blank" rel="noopener">Open it alone</a></div>
     <iframe class="code-graph" src="${esc(page)}" title="The graph of ${esc(repo.name)}"></iframe></div>`;

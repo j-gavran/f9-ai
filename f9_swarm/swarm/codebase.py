@@ -37,14 +37,21 @@ CODE = "code-base"  # the readiness of the code base, for a runner: of a version
 GIT_SECONDS = 1200.0  # for a runner's clone or update of a repository
 INDEX_SECONDS = 1800.0  # for graphify to draw a repository's graph
 QUERY_SECONDS = 60.0  # for graphify to answer a search or an explanation
+START_SECONDS = 600.0  # for graphify's server to load a repository's graph: one of 0.7 GB took half a minute, idle
 # graphify on the daemon's pc, which serves a model too: a graph drawn by few processes, at the lowest priority, so
 # that it takes only what the pc has spare; a search, which an agent waits for, below the daemon all the same.
 WORKERS = 4
 DRAWING = ["nice", "-n", "19"]
 ASKING = ["nice", "-n", "10"]
 IDLE_SECONDS = 600.0  # a repository's graph stays loaded this long after its last search, for the next ones
+# The largest graph.json graphify loads, to search it or to draw it anew, rather than its 512 MiB: athena's is 0.7 GB,
+# and a graph of that size holds some 1.5 GB of memory while it is loaded.
+GRAPH_BYTES = 1 << 30
 TOP = 15  # the most connected symbols, and the largest communities, of a repository's overview
 COMMUNITIES = "communities.json"  # beside a graph: its communities' ids, names and sizes
+# Beside a graph: graphify's mark of its page as not drawn anew yet, which it sets before it draws and clears once it
+# has drawn the page; it stays for a graph too big for a page.
+STALE = ".graph.html.stale"
 PROTOCOL = "2025-06-18"  # of MCP, which graphify's server speaks
 OUTPUT_CHARS = 4000  # of what git said when it failed, kept to say why
 READ_CHARS = 20000  # of a file that code_read gives at once, a page
@@ -327,7 +334,7 @@ class GraphServer:
         self.ident = 0
         hello = {"protocolVersion": PROTOCOL, "capabilities": {}, "clientInfo": {"name": "f9-swarm", "version": "1"}}
         with self.lock:
-            self._call("initialize", hello)
+            self._call("initialize", hello, START_SECONDS)  # it answers once it has loaded the graph
             self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
 
     def alive(self) -> bool:
@@ -339,12 +346,12 @@ class GraphServer:
         self.process.stdin.write(json.dumps(message) + "\n")
         self.process.stdin.flush()
 
-    def _call(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
-        """Return the result of `method` with `params`, under the lock: a server that takes more than QUERY_SECONDS is
+    def _call(self, method: str, params: dict[str, Any], seconds: float) -> dict[str, Any]:
+        """Return the result of `method` with `params`, under the lock: a server that takes more than `seconds` is
         stopped, and CodeError says so, as it does when it stopped by itself.
         """
         self.ident += 1
-        timer = threading.Timer(QUERY_SECONDS, self.process.kill)
+        timer = threading.Timer(seconds, self.process.kill)
         timer.start()
         try:
             self._send({"jsonrpc": "2.0", "id": self.ident, "method": method, "params": params})
@@ -366,7 +373,7 @@ class GraphServer:
         """Return the text of tool `name` with `arguments`; CodeError when it fails."""
         with self.lock:
             self.used = time.monotonic()  # its 10 minutes start again, and no search lasts them
-            result = self._call("tools/call", {"name": name, "arguments": arguments})
+            result = self._call("tools/call", {"name": name, "arguments": arguments}, QUERY_SECONDS)
         text = "\n".join(
             str(part.get("text", "")) for part in result.get("content") or [] if part.get("type") == "text"
         )
@@ -400,6 +407,7 @@ class CodeBase:
         self.repos = load(board.swarm_setting(SETTING))
         self._queue: queue.Queue[str] = queue.Queue()
         self._servers: dict[str, GraphServer] = {}  # graphify's servers of the graphs searched lately, by repository
+        self._starts: dict[str, threading.Lock] = {}  # held while a repository's server starts
         threading.Thread(target=self._index_forever, daemon=True, name="code-graphs").start()
         for repo in self.repos.values():  # the daemon stopped meanwhile: what ran then is over
             if repo.busy:
@@ -587,7 +595,7 @@ class CodeBase:
                 if done.returncode == 0:
                     data = json.loads((out / "graph.json").read_text(encoding="utf-8"))
                     (out / COMMUNITIES).write_text(json.dumps(communities_of(data)))  # their names, for code_community
-                    graph.update(counts(data), state="ready")
+                    graph.update(counts(data), state="ready", page=not (out / STALE).exists())
                 else:
                     graph["error"] = said or f"graphify ended with code {done.returncode}"
             except (OSError, subprocess.TimeoutExpired, ValueError) as e:
@@ -605,7 +613,8 @@ class CodeBase:
         """
         return {
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(out / "home"), "GRAPHIFY_OUT": str(out),
-            "GRAPHIFY_NO_TIPS": "1", "GRAPHIFY_MAX_WORKERS": str(WORKERS), "LANG": "C.UTF-8", "GIT_CONFIG_COUNT": "1",
+            "GRAPHIFY_NO_TIPS": "1", "GRAPHIFY_MAX_WORKERS": str(WORKERS), "GRAPHIFY_MAX_GRAPH_BYTES": str(GRAPH_BYTES),
+            "LANG": "C.UTF-8", "GIT_CONFIG_COUNT": "1",
             "GIT_CONFIG_KEY_0": "safe.directory", "GIT_CONFIG_VALUE_0": "*",
         }  # fmt: skip
 
@@ -624,27 +633,32 @@ class CodeBase:
         of the one that runs, else of one started now, which loads the graph and keeps it for the searches that follow.
         A server that fails is dropped, and the next search starts another.
         """
-        graph = self._graph(name)
-        with self._lock:
-            server = self._servers.get(name)
-            if server is None or not server.alive():
-                server = None
-        if server is None:
-            command = [*ASKING, str(Path(self.graphify).with_name("graphify-mcp")), "--graph", str(graph)]
-            server = GraphServer(command, self.folder / name, self._env(graph.parent))
-            with self._lock:
-                found = self._servers.get(name)
-                if found is not None and found.alive():  # another search started one meanwhile
-                    server.stop()
-                    server = found
-                else:
-                    self._servers[name] = server
+        server = self._server(name)
         try:
             said = server.tool(tool, arguments)
-        except ServerError:  # an answer that says no, such as of a name no node has, keeps the server
+        except ServerError:  # a server that failed goes; an answer that says no, such as of a name no node has, stays
             self._drop(name, server)
             raise
         return said.strip() or f"graphify found nothing in {name}."
+
+    def _server(self, name: str) -> GraphServer:
+        """Return graphify's server of the graph of repository `name`: the one that runs, else one started now. One
+        starts at a time for a repository, as it loads the whole graph: the searches that come meanwhile, of any user or
+        agent, wait for it rather than load the graph again.
+        """
+        graph = self._graph(name)
+        with self._lock:
+            start = self._starts.setdefault(name, threading.Lock())
+        with start:
+            with self._lock:
+                server = self._servers.get(name)
+                if server is not None and server.alive():
+                    return server
+            command = [*ASKING, str(Path(self.graphify).with_name("graphify-mcp")), "--graph", str(graph)]
+            server = GraphServer(command, self.folder / name, self._env(graph.parent))
+            with self._lock:
+                self._servers[name] = server
+            return server
 
     def _drop(self, name: str, server: "GraphServer | None" = None) -> None:
         """Stop the server of the graph of repository `name`, or that one alone when it is `server`."""

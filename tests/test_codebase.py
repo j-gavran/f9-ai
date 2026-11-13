@@ -8,6 +8,7 @@ import stat
 import subprocess
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -49,32 +50,44 @@ if args[:1] == ["update"]:
     out = Path(os.environ["GRAPHIFY_OUT"])
     assert os.environ["HOME"].startswith(str(out)) and args == ["update", ".", "--force"]
     assert os.environ["GRAPHIFY_MAX_WORKERS"] == "4" and os.nice(0) >= 19, "few processes, at the lowest priority"
+    assert os.environ["GRAPHIFY_MAX_GRAPH_BYTES"] == str(1 << 30), "a graph of up to 1 GiB, drawn anew"
     nodes = [{"id": "a", "label": "Fit", "community": 1, "community_name": "fit"},
              {"id": "b", "label": "run", "community": 1, "community_name": "fit"},
              {"id": "d", "label": "plot", "community": 2, "community_name": "fit"},
              {"id": "c", "label": "fit.py", "community": 0, "community_name": "files"}]  # a tie, by id
     links = [{"source": "a", "target": "b"}, {"source": "c", "target": "a"}]
+    (out / ".graph.html.stale").touch()  # as graphify marks its page until it has drawn it anew
     (out / "graph.json").write_text(json.dumps({"nodes": nodes, "links": links}))
-    (out / "graph.html").write_text("<html>the graph of " + os.path.basename(os.getcwd()) + "</html>")
+    if not Path("NOPAGE").exists():  # a graph too big for a page: the one before stays, marked
+        (out / "graph.html").write_text("<html>the graph of " + os.path.basename(os.getcwd()) + "</html>")
+        (out / ".graph.html.stale").unlink()
 else:
     sys.exit("searches go to graphify-mcp, which keeps the graph loaded")
 """
 FAKE_MCP = """#!{python}
-import json, os, sys
+import json, os, sys, time
 assert not any(key.endswith("_API_KEY") for key in os.environ), "graphify sees no key"
 assert os.nice(0) >= 10, "a search below the daemon"
+assert os.environ["GRAPHIFY_MAX_GRAPH_BYTES"] == str(1 << 30), "a graph of up to 1 GiB, loaded"
 graph = sys.argv[sys.argv.index("--graph") + 1]
+out = os.environ["GRAPHIFY_OUT"]
+with open(os.path.join(out, "starts"), "a") as starts:
+    starts.write(str(os.getpid()) + "\\n")
 for line in sys.stdin:
     message = json.loads(line)
     if "id" not in message:
         continue  # the client's notification that it is ready
     if message["method"] == "initialize":
         assert message["params"]["protocolVersion"] == "2025-06-18"
+        if os.path.exists(os.path.join(out, "SLOW")):
+            time.sleep(1.5)  # a big graph, which takes a while to load
         result = {"protocolVersion": "2025-06-18", "capabilities": {}, "serverInfo": {"name": "graphify", "version": "0"}}
     else:
         name, arguments = message["params"]["name"], message["params"]["arguments"]
         label = arguments.get("label", "")
         print(json.dumps({"jsonrpc": "2.0", "method": "notifications/message", "params": {"data": "a log line"}}), flush=True)
+        if label == "Slow":
+            time.sleep(3)  # longer than a search may take
         if label == "Many":
             result = {"content": [{"type": "text", "text": "Ambiguous: 'Many' matches 2 nodes in different files."}]}
         elif label == "Broken":
@@ -312,10 +325,11 @@ def test_a_user_adds_a_repository_that_their_runner_clones_and_graphify_draws_an
         ["dev", "main"],
         "bob",
     )
-    assert {key: repo["graph"][key] for key in ("nodes", "edges", "communities")} == {
+    assert {key: repo["graph"][key] for key in ("nodes", "edges", "communities", "page")} == {
         "nodes": 4,
         "edges": 2,
         "communities": 3,
+        "page": True,
     }
     assert repo["submodules"] == [
         {**submodules[0], "name": "atlas/athena", "added": False},
@@ -366,7 +380,18 @@ def test_a_user_adds_a_repository_that_their_runner_clones_and_graphify_draws_an
     assert server.process.poll() is not None and server_of(master, master.bob, FULL) != first  # loaded again
     daemon.code._servers[FULL].process.kill()  # one that stopped: the next search starts another
     daemon.code._servers[FULL].process.wait()
-    assert server_of(master, master.bob, FULL) > 0
+    graphs = code / ".graphs" / "ijs-f9-ljubljana" / "SeeSawML"
+    (graphs / "SLOW").touch()  # a big graph: it loads for longer than a search may take, and several search at once
+    monkeypatch.setattr(codebase, "QUERY_SECONDS", 0.5)
+    started = len((graphs / "starts").read_text().split())
+    with ThreadPoolExecutor(4) as searches:
+        answered = list(searches.map(lambda _: server_of(master, master.bob, FULL), range(4)))
+    assert len(set(answered)) == 1 and len((graphs / "starts").read_text().split()) == started + 1  # one start
+    slow = get(master, master.bob, "/api/code/explain", repo=FULL, symbol="Slow")  # a search that takes too long
+    assert slow.status_code == 400 and slow.json()["error"] == "graphify's server stopped without an answer."
+    assert FULL not in daemon.code._servers  # stopped: the next search starts another
+    monkeypatch.setattr(codebase, "QUERY_SECONDS", 60.0)
+    (graphs / "SLOW").unlink()
     text = get(master, master.bob, "/api/code/read", repo=FULL, file="src/fit.py").json()
     assert text.startswith("def fit():") and text.endswith(
         f"more characters: read on with offset {codebase.READ_CHARS}]"
@@ -441,6 +466,14 @@ def test_a_user_adds_a_repository_that_their_runner_clones_and_graphify_draws_an
     (folder / "BROKEN").unlink()
     assert call(master, master.bob, "/api/code/index", {"repo": FULL}).json()["graph"]["state"] == "indexing"
     wait_for(lambda: repo_of(master, master.bob, FULL)["graph"].get("state") == "ready")
+    for big in (True, False):  # a graph too big for graphify's page: it says so, and the page drawn before is old
+        if big:
+            (folder / "NOPAGE").touch()
+        else:
+            (folder / "NOPAGE").unlink()
+        call(master, master.bob, "/api/code/index", {"repo": FULL})
+        wait_for(lambda: repo_of(master, master.bob, FULL)["graph"].get("state") == "ready")
+        assert repo_of(master, master.bob, FULL)["graph"]["page"] is not big
     # A clone that fails says why, and stays to be tried again or removed.
     call(master, master.mine, "/api/code", {"url": "git@github.com:org/tool.git"})
     wait_for(lambda: repo_of(master, master.bob, "org/tool")["state"] == "failed")

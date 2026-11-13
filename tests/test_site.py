@@ -1345,7 +1345,7 @@ def test_the_code_base_page_adds_updates_and_switches_repositories_and_shows_a_g
       const repos = [
         {name: "ijs-f9-ljubljana/SeeSawML", url: "https://gitlab.cern.ch/ijs-f9-ljubljana/SeeSawML", branch: "main", added_by: "bob", added: now - 60,
          state: "ready", error: "", updated: now - 30, updated_by: "carol", commit: "a".repeat(40), subject: "First", committed: now - 3600,
-         branches: ["dev", "main"], folder: "/ceph/code/ijs-f9-ljubljana/SeeSawML", graph: {state: "ready", nodes: 6162, edges: 17469, communities: 294, commit: "a".repeat(40)},
+         branches: ["dev", "main"], folder: "/ceph/code/ijs-f9-ljubljana/SeeSawML", graph: {state: "ready", nodes: 6162, edges: 17469, communities: 294, commit: "a".repeat(40), page: true},
          submodules: [{path: "athena", url: "ssh://git@gitlab.cern.ch:7999/atlas/athena.git", name: "atlas/athena", added: true},
                       {path: "ext/tool", url: "git@github.com:org/tool.git", name: "org/tool", added: false},
                       {path: "odd", url: "file:///odd", name: "", added: false}]},
@@ -1358,12 +1358,16 @@ def test_the_code_base_page_adds_updates_and_switches_repositories_and_shows_a_g
       (async () => {
         const list = await viewCode("");
         const one = await viewCode("ijs-f9-ljubljana/SeeSawML");
+        const drawn = repos[0].graph;
+        repos[0].graph = {...drawn, nodes: 587121, communities: 31700, page: false};  // too big for graphify's page
+        const big = await viewCode("ijs-f9-ljubljana/SeeSawML");
+        repos[0].graph = drawn;
         front = {user: "dave", master: true};
         const master = await viewCode("");
         const missing = await viewCode("nope");
         api = async () => { throw new Error("The swarm has no code base: set swarm.code_dir in its config."); };
         const none = await viewCode("");
-        process.stdout.write(JSON.stringify({list, one, master, missing, none, mounts: mounts.length}));
+        process.stdout.write(JSON.stringify({list, one, big, master, missing, none, mounts: mounts.length}));
       })();
     """
     )
@@ -1405,8 +1409,11 @@ def test_the_code_base_page_adds_updates_and_switches_repositories_and_shows_a_g
     assert 'await api("/api/code", {url: link.dataset.codeAdd});' in page  # a submodule's Add adds it by its url
     assert 'const data = action === "switch" ? {repo: name, branch: select ? select.value : ""} : {repo: name};' in page
     assert 'await api(`/api/code/${action === "switch" ? "update" : action}`, data);' in page
+    assert "<iframe" not in found["big"] and (
+        "graphify draws no page of a graph this big, of 587,121 nodes in 31,700 communities" in found["big"]
+    )
     assert "No repository nope in the code base" in found["missing"]
-    assert "The swarm has no code base" in found["none"] and found["mounts"] == 4
+    assert "The swarm has no code base" in found["none"] and found["mounts"] == 5
     assert 'if (parts[0] === "code") return viewCode(' in page and '"code"]' in page[page.index("const LIVE") :][:80]
     held = 'location.hash.startsWith("#/master/crew/") || location.hash.startsWith("#/code/");'
     assert held in page[page.index("async function refresh(") :]  # a repository's graph holds still

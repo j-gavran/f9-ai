@@ -48,14 +48,20 @@ languages, and calls no model: the daemon runs it without any key. f9-swarm's 22
 only what the daemon's pc has spare.
 
 A search loads the repository's graph into graphify's server, graphify-mcp, which the daemon starts on the first
-search and keeps for the searches that follow: the first takes a second or so, the next ones a few hundredths. A
-graph searched no more for 10 minutes leaves the memory, and each search starts the 10 minutes again. A graph drawn
+search and keeps for the searches that follow, of every user and agent: the first takes a second or so, the next ones
+a few hundredths. While a server starts, the searches of its repository wait for it rather than load the graph again.
+A graph searched no more for 10 minutes leaves the memory, and each search starts the 10 minutes again. A graph drawn
 anew, or a repository removed, ends its server: the next search loads the new graph. The servers run below the
 daemon's priority, and several repositories' at once.
 
+graphify loads a graph of up to 1 GiB, as its graph.json, rather than its own 512 MiB. One of athena's size, some
+0.7 GB, loads in about half a minute and holds some 1.5 GB of memory while it is loaded; a search of it takes up to
+a few seconds. A larger graph cannot be searched.
+
 The **Code base** page lists the repositories with their branch, commit and graph, and what each user may do to
 them; a repository's page shows its graph as graphify draws it, with its communities in colors, a search, and each
-node's connections on a click. Above 5000 nodes, graphify draws its communities instead of its nodes.
+node's connections on a click. Above 5000 nodes, graphify draws its communities instead of its nodes; of a graph too
+big even for that, such as athena's, it draws no page, and the repository's page says so.
 
 ## The agents' tools
 
