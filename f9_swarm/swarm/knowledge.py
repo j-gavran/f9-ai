@@ -83,6 +83,8 @@ FIND = 5  # passages of one document that a find gives
 READ_CHARS = 20_000  # of a file, per read
 SIMILAR = 0.5  # documents this close in meaning are connected in the graph: almost every document's five nearest
 NEIGHBOURS = 5  # at most, for each document: the graph lays the documents out by them, as a map of meaning
+PARTS_KEPT = 64  # maps of a part of the base that it keeps, the latest asked for: see `part_places`
+PART_MOST = 2000  # documents of a part laid out alone, at most: a bigger part shows where it lies on the whole map
 HEAD_CHARS = 4000  # of the head of a document, which stands for it: the whole of it in 99 documents of 100
 HEAD_AUTHORS = 10  # authors in the head, then "et al.": a collaboration's thousands would fill it
 RECORDS = 100  # arXiv records asked for at once, ahead of a list of papers
@@ -837,6 +839,8 @@ class Knowledge:
         self._arxiv_lock = threading.Lock()
         self._arxiv_next = 0.0
         self._graph: tuple[int, dict[str, Any]] | None = None
+        self._parts: dict[tuple[str, tuple[str, ...]], dict[str, list[float]]] = {}  # by map and documents
+        self._parts_lock = threading.Lock()  # one part drawn at a time
         self._records: dict[str, dict[str, Any]] = {}  # arXiv records asked for ahead, by id
         self.owner_of = owner_of  # the user who owns a subforum: what its agents add, they add for that user
         self.uses_docling = uses_docling  # whether Docling writes the text of the documents without a TeX source
@@ -2377,6 +2381,48 @@ class Knowledge:
             }
             for (other, kind), score in found.items()
         ]
+
+    def part_places(self, docs: list[str]) -> dict[str, list[float]]:
+        """Return where the documents `docs`, a part of the base such as a topic's, lie on a map of their own, by id,
+        as the page shows them: laid out alone from where they lie on the map of meaning (see `layout.part` and
+        `layout.spread`), those that have a place on it. The base keeps the PARTS_KEPT latest, until the map of
+        meaning is drawn anew, and draws one at a time, in a process of its own, outside its lock.
+        """
+        wanted = tuple(sorted(set(docs)))
+        if len(wanted) > PART_MOST:
+            raise KnowledgeError(f"A part is laid out alone up to {PART_MOST} documents; this one has {len(wanted)}.")
+        with self._parts_lock:
+            with self._lock:
+                drawn = self._db.execute("SELECT value FROM meta WHERE key = 'map'").fetchone()
+                if drawn is None or not self._has_vectors():
+                    return {}
+                key = (str(drawn[0]), wanted)
+                if key in self._parts:
+                    self._parts[key] = self._parts.pop(key)  # the latest asked for
+                    return self._parts[key]
+                rows = []
+                for begin in range(0, len(wanted), 500):
+                    some = wanted[begin : begin + 500]
+                    marks = ", ".join("?" * len(some))
+                    rows += self._db.execute(
+                        f"SELECT c.doc, h.embedding, p.x, p.y FROM vec_heads h JOIN chunks c ON c.rowid = h.rowid"  # noqa: S608  our text
+                        f" JOIN places p ON p.doc = c.doc WHERE c.doc IN ({marks}) ORDER BY c.doc",
+                        some,
+                    ).fetchall()
+            if not rows:
+                return {}
+            places = layout.run(
+                [bytes(row["embedding"]) for row in rows], [(row["x"], row["y"]) for row in rows], alone=True
+            )
+            found = layout.spread({str(row["doc"]): place for row, place in zip(rows, places, strict=True)})
+            with self._lock:
+                self._parts = {
+                    old: kept for old, kept in self._parts.items() if old[0] == key[0]
+                }  # of the map of now alone
+                self._parts[key] = found
+                while len(self._parts) > PARTS_KEPT:
+                    del self._parts[next(iter(self._parts))]
+            return found
 
     def graph(self) -> dict[str, Any]:
         """Return the documents as a graph: a node for each, and for each topic, and edges of what cites what

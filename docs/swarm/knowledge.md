@@ -262,10 +262,17 @@ In a graph of documents:
   about half among its ten nearest on the map, where a layout of forces kept a tenth, and 85% of its neighbours on
   the map share a topic with it. Every five minutes the daemon looks whether a head changed, and if one did, draws
   the map anew, starting from the one before, so that the documents stay about where they were; it draws in a
-  process of its own, at a low priority, and serves the map before meanwhile. A topic, a search or a
-  neighbourhood shows its documents where they lie on it. A document new since the last drawing sits at the middle
-  of those it connects to until the next. Before the daemon drew a map, and on the map of the topics, the page lays
-  the graph out itself.
+  process of its own, at a low priority, and serves the map before meanwhile. **Every document** shows them where
+  they lie on it. A document new since the last drawing sits at the middle of those it connects to until the next.
+  Before the daemon drew a map, and on the map of the topics, the page lays the graph out itself.
+- **A part on a map of its own.** On the whole map, a topic's documents lie among those of other topics: some in a
+  group too close to read, others far out alone, without a line to the rest. So a topic, a search or a
+  neighbourhood shows its documents where they lie on the whole map, then moves them to a map of their own: t-SNE
+  of their heads alone, started from those places so that it keeps their arrangement, with no two on top of each
+  other. Measured on three topics of 168 to 424 documents, they keep more of their nearest about them (57% of each
+  one's ten nearest, where the whole map kept 52%), lie about three times as far apart for the size of the view,
+  and none lies far from all the others. The daemon draws one in about a second, one part at a time, and keeps
+  the latest 64 until it draws the whole map anew; your page keeps the latest 50, which show at once.
 - **Colors and sizes.** A document has the color of the first of its topics in the legend, grey for the rest; the
   more documents of the base cite it, the bigger it is.
 - **Lines.** What a summary names is drawn, and the citations where they are not too many to see; the lines of

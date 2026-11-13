@@ -60,6 +60,42 @@ def test_documents_close_in_meaning_lie_close_and_the_map_changes_little_as_docu
     assert layout.spread({}) == {} and layout.spread({"one": (5.0, 5.0)}) == {"one": [0.0, 0.0]}
 
 
+def spacing(places):
+    """Return the median distance of each place to its nearest, for the width of the map."""
+    distances = np.sqrt(((places[:, None] - places[None]) ** 2).sum(-1))
+    np.fill_diagonal(distances, np.inf)
+    return float(np.median(distances.min(1)) / np.ptp(places, axis=0).max())
+
+
+def test_a_part_laid_out_alone_keeps_its_groups_spreads_over_its_map_and_lays_none_on_another():
+    vectors, labels = clusters(each=30, groups=6)
+    whole = layout.draw(vectors)
+    chosen = np.r_[np.where(labels < 2)[0], np.where(labels == 5)[0][:3]]  # a topic: two groups, three of a third
+    vectors, start, labels = vectors[chosen], whole[chosen], labels[chosen]
+    vectors, start, labels = np.vstack([vectors, vectors[:1]]), np.vstack([start, start[:1]]), np.r_[labels, labels[0]]
+    own = layout.part(vectors, start)  # and a twin of its first, the same in meaning
+    assert kept_together(own, labels) == 1.0
+    assert spacing(own) > 2 * spacing(start)  # where on the whole map they lie far apart or in heaps
+    distances = np.sqrt(((own[:, None] - own[None]) ** 2).sum(-1))
+    np.fill_diagonal(distances, np.inf)
+    assert distances.min() >= 0.4 * np.median(distances.min(1))  # none on another, the twins neither
+    assert np.array_equal(own, layout.part(vectors, start))  # the same part, the same map
+    fresh = layout.part(vectors, np.full_like(start, np.nan))  # none on the map: from the principal components
+    assert kept_together(fresh, labels) == 1.0
+    width = np.ptp(shown(start), axis=0).max()
+    moved = np.median(np.linalg.norm(shown(own) - shown(start), axis=1)) / width
+    assert 2 * moved < np.median(np.linalg.norm(shown(fresh) - shown(start), axis=1)) / width  # it keeps its places
+    assert layout.part(vectors[:3], start[:3]).tolist() == [[0.0, 0.0], [1.0, 0.0], [2.0, 0.0]]  # too few: a row
+    heap = layout.apart(np.zeros((3, 2)))  # three in one place part, each its own way, not along a line
+    assert min(np.linalg.norm(heap[i] - heap[j]) for i, j in ((0, 1), (0, 2), (1, 2))) >= 0.99
+    assert np.ptp(heap, axis=0).min() > 0.5
+    pair = layout.apart(np.array([[0.0, 0.0], [0.2, 0.0], [10.0, 0.0], [10.0, 1.0]]))  # usually 0.6 to the nearest
+    assert np.allclose(pair[:2], [[-0.05, 0.0], [0.25, 0.0]])  # the two too close each move half of what they lack
+    assert np.array_equal(pair[2:], [[10.0, 0.0], [10.0, 1.0]])  # the others stay
+    assert layout.apart(np.array([[0.0, 0.0], [5.0, 0.0]])).tolist() == [[0.0, 0.0], [5.0, 0.0]]
+    assert layout.apart(np.zeros((1, 2))).tolist() == [[0.0, 0.0]]
+
+
 def test_the_map_is_drawn_in_a_process_of_its_own_and_says_why_it_failed(monkeypatch):
     vectors, labels = clusters(each=10)
     blobs = [vector.astype(np.float32).tobytes() for vector in vectors]
@@ -67,6 +103,10 @@ def test_the_map_is_drawn_in_a_process_of_its_own_and_says_why_it_failed(monkeyp
     assert len(places) == len(blobs) and kept_together(np.array(places), labels) == 1.0
     started = layout.run(blobs, [*places[:-1], None])  # from the map before, a new document at its neighbours
     assert kept_together(np.array(started), labels) == 1.0
+    alone = layout.run(blobs[:20], places[:20], alone=True)  # a part, laid out alone from its places on the map
+    sent = np.stack([np.frombuffer(blob, dtype=np.float32) for blob in blobs[:20]]).astype(np.float64)
+    sent /= np.linalg.norm(sent, axis=1, keepdims=True)
+    assert np.allclose(alone, layout.part(sent, np.array(places[:20])), atol=1e-6)
     monkeypatch.setattr(sys, "executable", "/bin/false")
     with pytest.raises(RuntimeError, match="the drawing failed"):
         layout.run(blobs, [None] * len(blobs))
