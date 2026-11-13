@@ -399,3 +399,47 @@ def test_the_daemon_says_which_pcs_are_out_of_models_now_to_users_and_subagents(
     answer = call(master, master.bob, "/api/out")
     assert answer.status_code == 200 and answer.json() == {"out": {"a": ["m"]}, "hours": {}, "closed": []}
     assert call(master, "not a token", "/api/out").status_code == 403
+
+
+def test_a_call_the_daemon_does_not_answer_in_time_says_so_and_goes_once(master, monkeypatch):
+    from f9_swarm.swarm import link as link_module
+
+    link = DaemonLink(master.config.daemon, [], master.config.state_dir, base=master.url)
+    monkeypatch.setattr(link_module, "RETRY_WAIT", 0.0)
+    sent = []
+
+    def request(method, url, **kwargs):
+        sent.append(kwargs["timeout"])
+        raise link_module.httpx.ReadTimeout("timed out")
+
+    monkeypatch.setattr(link._client, "request", request)
+    with pytest.raises(HubError, match="gave no answer to /api/user within 60 s"):
+        link.call("GET", "/api/user", master.mine)
+    assert sent == [60.0]  # not sent again: it may have been done
+    sent.clear()
+    with pytest.raises(HubError, match="gave no answer"):
+        link.forward("POST", "/api/knowledge/documents", {}, b"{}")
+    assert sent == [link_module.FORWARD_SECONDS]  # a runner passes a call on as long as its process waits
+    answers = [link_module.httpx.ConnectTimeout("no route"), link_module.httpx.Response(200, json={"user": "me"})]
+
+    def connect(method, url, **kwargs):
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(link._client, "request", connect)
+    assert link.call("GET", "/api/user", master.mine) == {"user": "me"}  # a connection that did not open: again
+
+
+def test_the_runners_proxy_answers_an_error_of_the_daemon_as_an_error(monkeypatch):
+    def forward(method, path, headers, body):
+        raise HubError("The swarm's daemon gave no answer to /api/x within 1800 s.")
+
+    proxy = runner_module.Proxy(SimpleNamespace(forward=forward))
+    threading.Thread(target=proxy.serve_forever, daemon=True).start()
+    try:
+        answer = httpx.post(f"http://127.0.0.1:{proxy.server_address[1]}/api/x", json={})
+        assert answer.status_code == 502 and "within 1800 s" in answer.json()["error"]  # not a dropped connection
+    finally:
+        proxy.shutdown()

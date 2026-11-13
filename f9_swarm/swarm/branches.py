@@ -9,6 +9,7 @@ accepted work. The user's own checkout and branches are never touched.
 
 import shutil
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
 
@@ -93,14 +94,40 @@ def start_integration(workdir: Path, directory: Path) -> str | None:
     return branch
 
 
-def merge(path: Path, branch: str, message: str, author: str = "f9-swarm") -> bool:
-    """Merge `branch` into the branch checked out at `path`. On a conflict, undo the merge and return False."""
+CONFLICT = "conflict"  # what `merge` says of work that conflicts with the branch it merges into
+
+
+def merge(path: Path, branch: str, message: str, author: str = "f9-swarm") -> str | None:
+    """Merge `branch` into the branch checked out at `path`, and return None; else undo the merge and return why
+    not: CONFLICT when the work of both sides conflicts, or what git said, such as of changes in the worktree that
+    the merge would overwrite.
+    """
     done = git(path, *as_author(author), "merge", *NO_HOOKS, "--no-ff", "--no-edit", "-m", message, branch)
     if done.returncode == 0:
-        return True
+        return None
+    conflicted = git(path, "diff", "--name-only", "--diff-filter=U").stdout.split()
     git(path, "merge", "--abort")
-    logger.info(f"Merging {branch} in {path.name} failed: {(done.stdout + done.stderr).strip()[:300]}")
-    return False
+    said = (done.stdout + done.stderr).strip()[:300]
+    logger.info(f"Merging {branch} in {path.name} failed: {said}")
+    return CONFLICT if conflicted else said or "git merge failed"
+
+
+def tidy(path: Path, keep: Path) -> tuple[list[str], Path | None]:
+    """Put the worktree at `path` back to its commit when something changed it, such as a script an agent ran there,
+    which would stop every merge into it: what changed, untracked files too, is kept as a patch in folder `keep`.
+    Return the files that changed, and the patch; none and None when nothing did.
+    """
+    status = git(path, "status", "--porcelain", "--untracked-files=all")
+    changed = [line[3:] for line in status.stdout.splitlines() if line.strip()]
+    if status.returncode != 0 or not changed:
+        return [], None
+    git(path, "add", "-A")
+    patch = git(path, "diff", "--cached", "--binary", "HEAD").stdout
+    keep.mkdir(parents=True, exist_ok=True)
+    saved = keep / f"{path.name}-{time.strftime('%Y%m%d-%H%M%S')}-{time.time_ns() % 1000000}.patch"
+    saved.write_text(patch)
+    git(path, "reset", "-q", "--hard", "HEAD")
+    return changed, saved
 
 
 def merged(path: Path, branch: str, into: str = "HEAD") -> bool:

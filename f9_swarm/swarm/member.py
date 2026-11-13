@@ -260,7 +260,7 @@ def build_on(client: HubClient, checkout: Path, directory: Path, task: dict[str,
         other = branch_of(checkout, directory, client.get(f"/api/tasks/{earlier}"))
         if other is None:
             continue
-        if merge(path, other, f"Build on task {task_ref(earlier)}", author=agent):
+        if merge(path, other, f"Build on task {task_ref(earlier)}", author=agent) is None:
             merged_in.append(task_ref(earlier))
         else:
             conflicts.append(f"`git merge {other}` (task {task_ref(earlier)})")

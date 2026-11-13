@@ -70,6 +70,7 @@ FIGURE_BYTES = 40_000_000  # of the figures of a TeX source; the rest stay out, 
 IMAGE_BYTES = 4000  # images of a PDF or a web page smaller than this, such as logos and icons, stay out
 IMAGE_MAX = 5_000_000  # bytes of one image of a web page, at most
 PAGE_IMAGES = 20  # images of a web page, at most
+IMAGES_SECONDS = 60.0  # spent on the images of a web page in all: a slow site's images stay out, not the add
 PAGES = 80  # pages of a PDF rendered as images, at most: its plots are mostly drawn, not images
 PAGE_DPI = 100
 CHUNK_CHARS = 1500  # a passage of the index, about 400 tokens
@@ -1182,10 +1183,13 @@ class Knowledge:
 
     def _images(self, markup: bytes, base: str) -> dict[str, bytes]:
         """Return the images of web page `markup` at `base`, as files under figures/: those that are public, between
-        IMAGE_BYTES and IMAGE_MAX, and at most PAGE_IMAGES.
+        IMAGE_BYTES and IMAGE_MAX, and at most PAGE_IMAGES, fetched within IMAGES_SECONDS in all.
         """
         found: dict[str, bytes] = {}
+        deadline = time.monotonic() + IMAGES_SECONDS
         for address in page_images(markup.decode("utf-8", errors="replace"), base):
+            if time.monotonic() > deadline:
+                break
             try:
                 image = self.fetch(address, {"Accept": "image/*"})
             except KnowledgeError:

@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 TOKEN_FILE = "swarm.token"  # noqa: S105  the name of the file in your private folder, not a token
 RETRY_SECONDS = 120.0  # a call waits this long for a daemon that restarts, or a tunnel that opens again
 STREAM_SECONDS = 1800.0  # an answer relayed from another runner, of a slow model, comes this long at most
+FORWARD_SECONDS = 1800.0  # a call a runner passes on for a process of its own: the process gives up first, if ever
 RETRY_WAIT = 2.0
 CHECK_SECONDS = 6.0  # a command that checks whether the daemon runs waits this long
 FORUM_HEADER = "X-F9-Forum"  # the subforum a user acts in
@@ -152,8 +153,11 @@ class DaemonLink:
             yield found
 
     def forward(self, method: str, path: str, headers: dict[str, str], body: bytes | None) -> httpx.Response:
-        """Pass a request of a process on this machine on to the daemon, as it came, and return the response."""
-        return self._send(method, path, headers, None, RETRY_SECONDS, content=body)
+        """Pass a request of a process on this machine on to the daemon, as it came, and return the response: as
+        long as the daemon takes, such as for a document of the knowledge base, as the process waits as long as it
+        wants, which a cut of the runner's own would leave without an answer.
+        """
+        return self._send(method, path, headers, FORWARD_SECONDS, RETRY_SECONDS, content=body)
 
     def _send(
         self, method: str, path: str, headers: dict[str, str], timeout: float | None, retry: float, **body: Any
@@ -168,6 +172,7 @@ class DaemonLink:
                 )  # fmt: skip
             except (
                 httpx.ConnectError,
+                httpx.ConnectTimeout,
                 httpx.RemoteProtocolError,
                 httpx.ReadError,
                 httpx.WriteError,
@@ -180,6 +185,9 @@ class DaemonLink:
                     ) from e
                 again = True
                 time.sleep(RETRY_WAIT)
+            except httpx.TimeoutException as e:  # it may have done it: not asked again
+                waited = timeout or self.settings.timeout
+                raise HubError(f"The swarm's daemon gave no answer to {path} within {waited:g} s.") from e
 
     def call(
         self, method: str, path: str, token: str, data: Any = None, headers: dict[str, str] | None = None,

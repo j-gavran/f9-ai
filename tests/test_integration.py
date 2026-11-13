@@ -10,7 +10,16 @@ from test_teamwork import Direct
 from f9_swarm.cli.swarm import show_diff
 from f9_swarm.swarm import member
 from f9_swarm.swarm.admin import briefing
-from f9_swarm.swarm.branches import branch_of, integration_tree, merged, remove_worktrees, tree_of, worktree
+from f9_swarm.swarm.branches import (
+    CONFLICT,
+    branch_of,
+    integration_tree,
+    merge,
+    merged,
+    remove_worktrees,
+    tree_of,
+    worktree,
+)
 from f9_swarm.swarm.powers import Actor
 
 ADMIN = Actor("admin", "admin")
@@ -250,3 +259,25 @@ def test_what_a_worktree_holds_when_the_swarm_stops_stays_on_its_branch(team):
     assert not path.exists()
     assert git(repo, "show", f"{branch}:calc.py") == "x = 1\ny = 2\n"
     assert git(repo, "log", "-1", "--format=%s", branch).strip() == "Task t7: unfinished when the swarm stopped"
+
+
+def test_changes_made_in_the_worktree_of_the_integration_branch_are_kept_and_undone_before_a_merge(team, monkeypatch):
+    hub = team
+    repo = repo_of(hub)
+    tree = integration_tree(hub.directory)
+    _, two = change(hub, monkeypatch, "Make x two", "calc.py", "x = 2\ny = 1\n")
+    _, three = change(hub, monkeypatch, "Make x three", "calc.py", "x = 3\ny = 1\n")  # from the same start
+    (tree / "calc.py").write_text("x = 9\ny = 1\n")  # as a script that an agent that reads ran there
+    (tree / "scratch.txt").write_text("a note\n")
+    branch = branch_of(repo, hub.directory, hub.board.get_task(hub.board.get_post(two)["task"]))
+    said = merge(tree, branch, "x")
+    assert said is not None and said != CONFLICT and "would be overwritten" in said  # no conflict: changes in the way
+    accept(hub, two)
+    integration = hub.board.get("integration")
+    assert git(repo, "show", f"{integration}:calc.py") == "x = 2\ny = 1\n"  # merged all the same
+    assert git(tree, "status", "--porcelain") == ""
+    [saved] = (hub.directory / "integration-changes").glob("*.patch")
+    assert "x = 9" in saved.read_text() and "scratch.txt" in saved.read_text()  # kept
+    assert not [task for task in hub.board.tasks("open") if task["title"].startswith("Merge the work of")]
+    three_branch = branch_of(repo, hub.directory, hub.board.get_task(hub.board.get_post(three)["task"]))
+    assert merge(tree, three_branch, "x") == CONFLICT and git(tree, "status", "--porcelain") == ""  # undone

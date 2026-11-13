@@ -659,3 +659,17 @@ def test_a_runner_fetches_nothing_but_cds_through_its_tunnel(monkeypatch):
     monkeypatch.setattr(knowledge_module, "public", lambda url: None)  # no name lookup in the test
     with pytest.raises(knowledge_module.KnowledgeError, match=r"is not fetched this way: cds\.cern\.ch alone is"):
         knowledge_module.fetch("https://gitlab.cern.ch/secret", {}, "http://proxy", ("cds.cern.ch",))
+
+
+def test_an_agents_add_waits_as_long_as_an_add_takes():
+    posted = []
+
+    def post(path, data, timeout=60.0):
+        posted.append((path, timeout))
+        return {"id": "arxiv-2401.00001", "title": "Charm", "files": []}
+
+    tools = SwarmTools(
+        None, "none", ToolsConfig(), SimpleNamespace(post=post), {"kind": "work", "skill_tools": ["knowledge_add"]}
+    )
+    assert tools.call("knowledge_add", '{"source": "2401.00001"}').startswith("Kept arxiv-2401.00001")
+    assert posted == [("/api/knowledge/documents", 600.0)]  # a TeX source, Docling and images take minutes

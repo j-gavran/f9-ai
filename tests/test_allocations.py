@@ -27,6 +27,7 @@ from f9_swarm.swarm.allocations import (
     within,
 )
 from f9_swarm.swarm.board import Board
+from f9_swarm.swarm.client import HubError
 from f9_swarm.swarm.hub import route
 from f9_swarm.swarm.link import DaemonLink
 from f9_swarm.swarm.pool import ATLAS, Pool, PoolExecutor
@@ -314,3 +315,11 @@ def test_a_server_starts_on_no_pc_out_of_its_model(config_file, monkeypatch, cap
     monkeypatch.setattr(cli, "user_client", lambda config: None)
     with pytest.raises(SystemExit):  # the daemon says which pcs are out
         cli.main(["server", "start", "a", "--config", str(path)])
+
+    def silent(path):
+        raise HubError("The swarm's daemon on pc12 does not answer")
+
+    monkeypatch.setattr(cli, "user_client", lambda config: SimpleNamespace(get=silent))
+    with pytest.raises(SystemExit):
+        cli.main(["server", "start", "a", "--config", str(path)])
+    assert "does not answer" in capsys.readouterr().err  # an error, not a traceback
