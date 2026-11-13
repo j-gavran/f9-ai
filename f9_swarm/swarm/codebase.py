@@ -35,6 +35,11 @@ CODE = "code-base"  # the readiness of the code base, for a runner: of a version
 GIT_SECONDS = 1200.0  # for a runner's clone or update of a repository
 INDEX_SECONDS = 1800.0  # for graphify to draw a repository's graph
 QUERY_SECONDS = 60.0  # for graphify to answer a search or an explanation
+# graphify on the daemon's pc, which serves a model too: a graph drawn by few processes, at the lowest priority, so
+# that it takes only what the pc has spare; a search, which an agent waits for, below the daemon all the same.
+WORKERS = 4
+DRAWING = ["nice", "-n", "19"]
+ASKING = ["nice", "-n", "10"]
 OUTPUT_CHARS = 4000  # of what git said when it failed, kept to say why
 READ_CHARS = 20000  # of a file that code_read gives at once, a page
 LISTED = 500  # entries of a folder that code_read lists at most
@@ -389,7 +394,7 @@ class CodeBase:
             out.mkdir(parents=True, exist_ok=True)
             try:
                 done = subprocess.run(
-                    [self.graphify, "update", ".", "--force"], cwd=self.folder / name, env=self._env(out),
+                    [*DRAWING, self.graphify, "update", ".", "--force"], cwd=self.folder / name, env=self._env(out),
                     capture_output=True, text=True, timeout=INDEX_SECONDS,
                 )  # fmt: skip
                 said = (done.stderr or done.stdout).strip()[-OUTPUT_CHARS:]
@@ -411,7 +416,7 @@ class CodeBase:
         """
         return {
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(out / "home"), "GRAPHIFY_OUT": str(out),
-            "GRAPHIFY_NO_TIPS": "1", "LANG": "C.UTF-8", "GIT_CONFIG_COUNT": "1",
+            "GRAPHIFY_NO_TIPS": "1", "GRAPHIFY_MAX_WORKERS": str(WORKERS), "LANG": "C.UTF-8", "GIT_CONFIG_COUNT": "1",
             "GIT_CONFIG_KEY_0": "safe.directory", "GIT_CONFIG_VALUE_0": "*",
         }  # fmt: skip
 
@@ -430,7 +435,7 @@ class CodeBase:
         graph = self._graph(name)
         try:
             done = subprocess.run(
-                [self.graphify, *args, "--graph", str(graph)], cwd=self.folder / name, env=self._env(graph.parent),
+                [*ASKING, self.graphify, *args, "--graph", str(graph)], cwd=self.folder / name, env=self._env(graph.parent),
                 capture_output=True, text=True, timeout=QUERY_SECONDS,
             )  # fmt: skip
         except (OSError, subprocess.TimeoutExpired) as e:

@@ -47,12 +47,14 @@ if args[:1] == ["update"]:
         sys.exit("graphify broke on this one")
     out = Path(os.environ["GRAPHIFY_OUT"])
     assert os.environ["HOME"].startswith(str(out)) and args == ["update", ".", "--force"]
+    assert os.environ["GRAPHIFY_MAX_WORKERS"] == "4" and os.nice(0) >= 19, "few processes, at the lowest priority"
     nodes = [{"id": "a", "label": "Fit", "community": 0}, {"id": "b", "label": "run", "community": 0},
              {"id": "c", "label": "fit.py", "community": 1}]
     links = [{"source": "a", "target": "b"}, {"source": "c", "target": "a"}]
     (out / "graph.json").write_text(json.dumps({"nodes": nodes, "links": links}))
     (out / "graph.html").write_text("<html>the graph of " + os.path.basename(os.getcwd()) + "</html>")
 else:
+    assert os.nice(0) >= 10, "a search below the daemon"
     print("[graphify] note: this graph uses an old node-ID scheme")
     print("asked: " + " ".join(args[:2]) + " in " + os.path.basename(os.getcwd()))
 """
