@@ -1998,6 +1998,9 @@ const KB_MARKS = 12;  // topics marked on a part of the base, the most used of i
 const KB_HITS = 30;  // documents a search shows
 const KB_TRAIL = 6;  // steps of the way to a part of the base that its address keeps, the latest
 const KB_FRESH = 60000;  // ms the page uses the graph of the base again before it asks for it anew
+const KB_PART_MOST = 2000;  // documents of a part that the daemon lays out alone, at most: see kbOwnPlaces
+const KB_OWN_KEPT = 50;  // parts laid out alone that this page keeps, the latest
+const KB_MORPH = 700;  // ms the documents take to move from the whole map to their part's own
 // What pulls on the map of the topics, and on a part of the base: there a document leans a little toward the other
 // documents of its topics too, which group its parts.
 const KB_PULL_MAP = {shares: 1};
@@ -2011,7 +2014,7 @@ const KB = {graph: null, nodes: [], docs: [], edges: [], pulling: [], members: n
   view: {x: 0, y: 0, k: 1}, alpha: 1, hover: null, selected: "", lit: null, hits: null, shown: {...KB_SHOWN}, frame: 0,
   drawing: 0, canvas: null, order: [], topics: [], list: {sort: "year", order: "", page: 1, topic: ""},
   scope: {kind: "all", topic: "", query: "", id: "", open: "", trail: ["all"]}, places: new Map(), index: new Map(),
-  fetched: 0, map: false, pull: KB_PULL, colored: [], titles: true, fade: false};
+  fetched: 0, map: false, pull: KB_PULL, colored: [], titles: true, fade: false, own: new Map(), morph: null};
 
 async function kbApi(path, params = {}, data) {
   const options = data === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(data)};
@@ -2356,14 +2359,18 @@ function kbMount() {
   KB.pull = KB.map ? KB_PULL_MAP : whole ? KB_PULL : KB_PULL_PART;
   KB.titles = !whole;  // every document: the names of the colored topics alone, its titles in its tooltips
   KB.fade = whole;  // and the documents of no colored topic fainter
-  // The daemon's map of meaning, once it drew one: every view but the map of the topics draws its places as they are,
-  // the same for everyone, and lays nothing out; a document new since then sits at the middle of those it connects to.
-  // Without it, the layout of forces below.
+  // The daemon's map of meaning, once it drew one: every view but the map of the topics draws its places, the same for
+  // everyone, and lays nothing out; a document new since then sits at the middle of those it connects to. Every
+  // document shows where it lies on it; a part, such as a topic, then moves to a map of its own (see kbOwnPlaces), at
+  // once if this page laid it out before. Without it, the layout of forces below.
   KB.served = !KB.map && part.nodes.some((node) => node.place);
+  KB.morph = null;
+  const own = KB.served && !whole ? KB.own.get(kbOwnKey(part)) : null;
   const old = KB.served ? new Map() : KB.places.get(kbHashOf(scope.trail)) || new Map();  // where each lay when this part showed before
   const kept = KB.served || old.size ? {} : kbPlaces();  // or where this browser saw each settle on the whole map, a start for a part
   KB.nodes = part.nodes.map((node, index) => {
-    const was = KB.served ? node.place && {x: node.place[0], y: node.place[1]}
+    const at = own ? own[node.id] : node.place;
+    const was = KB.served ? at && {x: at[0], y: at[1]}
       : old.get(node.id) || (kept[node.id] && {x: kept[node.id][0], y: kept[node.id][1]});
     const angle = index * 2.399963;
     const radius = (KB.map ? 60 : 30) * Math.sqrt(index + 1);
@@ -2403,6 +2410,7 @@ function kbMount() {
   if (!KB.autofit) kbFit();
   kbEvents(canvas);
   kbLoop();
+  if (KB.served && !whole && !own) kbOwnPlaces(part);
   const on = (id, type, handler) => document.getElementById(id).addEventListener(type, handler);
   on("kb-fit", "click", () => { KB.autofit = false; kbFit(); kbDraw(); });
   on("kb-reset", "click", kbReset);
@@ -2907,6 +2915,60 @@ function kbPlaceNew() {
   }
 }
 
+// The documents of a part with a place on the whole map, as the key of their own map: the graph's version and their ids.
+function kbOwnKey(part) {
+  const ids = kbOwnIds(part);
+  return ids.length >= 2 && ids.length <= KB_PART_MOST ? `${KB.graph.version}\n${ids.join("\n")}` : "";
+}
+
+function kbOwnIds(part) {
+  return part.nodes.filter((node) => node.kind !== "topic" && node.place).map((node) => node.id).sort();
+}
+
+// A part of the base, such as a topic, on a map of its own: on the whole map its documents lie among those of other
+// topics, some in a group too close to read, others far out alone, without a line to the rest. The daemon lays them
+// out alone, from where they lie on the whole map, and they move there, the view easing to fit them unless you moved
+// it; this page keeps the KB_OWN_KEPT latest, for when the part shows again. If it fails, the whole map's places stay.
+async function kbOwnPlaces(part) {
+  const key = kbOwnKey(part);
+  if (!key) return;
+  const docs = kbOwnIds(part);
+  const view = JSON.stringify(KB.view);
+  let places;
+  try { places = (await kbApi("/api/knowledge/places", {}, {docs})).places; } catch (error) { return; }
+  if (!places || !Object.keys(places).length) return;
+  KB.own.delete(key);
+  KB.own.set(key, places);
+  if (KB.own.size > KB_OWN_KEPT) KB.own.delete(KB.own.keys().next().value);
+  if (KB.part !== part || !KB.canvas || !KB.canvas.isConnected) return;  // another part shows by now
+  const begin = performance.now();
+  KB.morph = {begin, places, moves: KB.docs.filter((node) => places[node.id])
+    .map((node) => ({node, x0: node.x, y0: node.y, x1: places[node.id][0], y1: places[node.id][1]}))};
+  if (JSON.stringify(KB.view) === view) KB.autofit = true;  // the view is still the page's: it follows them
+  kbLoop();
+}
+
+// A step of the move to a part's own map, at time `now`: whether it goes on. Each document eases from where it was to
+// its own place, but the one you hold; at the end, those without one go to the middle of those they connect to.
+function kbMorphStep(now) {
+  const morph = KB.morph;
+  if (!morph) return false;
+  const t = Math.min(1, (now - morph.begin) / KB_MORPH);
+  const eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(2 - 2 * t, 2) / 2;
+  for (const move of morph.moves) {
+    if (move.node.fixed) continue;
+    move.node.x = move.x0 + (move.x1 - move.x0) * eased;
+    move.node.y = move.y0 + (move.y1 - move.y0) * eased;
+  }
+  if (t >= 1) {
+    KB.morph = null;
+    for (const node of KB.docs) node.placed = Boolean(morph.places[node.id]);
+    kbPlaceNew();
+  }
+  kbPlaceTopics();
+  return t < 1;
+}
+
 // Where this browser last saw each document settle, by its id; and keeping the places of now.
 function kbPlaces() {
   try { return JSON.parse(localStorage.getItem(KB_PLACES) || "{}") || {}; } catch (error) { return {}; }
@@ -2933,9 +2995,10 @@ function kbLoop() {
   const step = () => {
     const start = performance.now();
     while (KB.alpha > KB_SIM.alphaMin && performance.now() - start < KB_SIM.slice) { kbTick(); KB.moved = true; }
+    const moving = kbMorphStep(start);
     if (KB.autofit) kbFit(true);
     if (!kbDraw()) return;
-    if (KB.alpha > KB_SIM.alphaMin || KB.dragging) { KB.frame = requestAnimationFrame(step); return; }
+    if (KB.alpha > KB_SIM.alphaMin || KB.dragging || moving) { KB.frame = requestAnimationFrame(step); return; }
     if (KB.autofit) { KB.autofit = false; kbFit(); kbDraw(); }  // settled: the view fits it exactly
     if (KB.moved) { KB.moved = false; kbKeepPlaces(); }
   };

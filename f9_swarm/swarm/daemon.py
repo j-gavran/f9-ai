@@ -1397,6 +1397,9 @@ class Swarm:
             if len(parts) == 3 and parts[0] == "documents" and parts[2] == "file":
                 return base.read(parts[1], query.get("file", ""), int(query.get("offset", 0)))
         if method == "POST":
+            if parts == ["places"]:  # a part of the base on a map of its own: its documents, too many for an address
+                docs = data.get("docs")
+                return {"places": base.part_places([str(doc) for doc in docs] if isinstance(docs, list) else [])}
             if parts == ["documents"]:
                 allow("knowledge_add")
                 return base.add(

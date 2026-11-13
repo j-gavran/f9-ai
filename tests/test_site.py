@@ -940,6 +940,43 @@ def test_hidden_connections_show_around_the_focus_and_the_layout_is_kept_for_the
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_a_part_moves_from_the_whole_map_to_a_map_of_its_own(tmp_path):
+    code = """(() => {
+      KB.graph = {version: 7};
+      const part = {nodes: [{id: "b", kind: "arxiv", place: [0, 0]}, {id: "a", kind: "arxiv", place: [9, 9]},
+        {id: "n", kind: "arxiv"}, {id: "topic:x", kind: "topic"}]};
+      const key = kbOwnKey(part);
+      const [a, b, n, held] = [{id: "a", x: 0, y: 0}, {id: "b", x: 100, y: 0}, {id: "n", x: 900, y: 900}, {id: "h", x: 5, y: 5, fixed: true}];
+      const topic = {id: "topic:x", kind: "topic", x: 0, y: 0};
+      KB.docs = [a, b, n, held];
+      KB.edges = [{a: n, b: a, kind: "similar"}, {a: n, b, kind: "similar"}];
+      KB.members = new Map([[topic, [a, b]]]);
+      KB.morph = {begin: 0, places: {a: [40, 0], b: [60, 40], h: [99, 99]},
+        moves: [{node: a, x0: 0, y0: 0, x1: 40, y1: 0}, {node: b, x0: 100, y0: 0, x1: 60, y1: 40},
+                {node: held, x0: 5, y0: 5, x1: 99, y1: 99}]};
+      kbMorphStep(KB_MORPH / 4);
+      const quarter = [a.x, a.y, b.x, b.y];
+      const halfway = kbMorphStep(KB_MORPH / 2), middle = [a.x, a.y, b.x, b.y];
+      const goes = kbMorphStep(KB_MORPH);
+      return {key, quarter, halfway, middle, goes, a: [a.x, a.y], b: [b.x, b.y], held: [held.x, held.y], n: [n.x, n.y],
+        topic: [topic.x, topic.y], morph: KB.morph, none: kbOwnKey({nodes: [{id: "a", kind: "arxiv", place: [0, 0]}]})};
+    })()"""
+    found = run_front(tmp_path, code)
+    assert found["key"] == "7\na\nb"  # the documents with a place on the whole map, by the version of the graph
+    assert found["none"] == ""  # one alone is no part to lay out
+    assert found["quarter"] == [5, 0, 95, 5]  # eased: slow at first, an eighth of the way at a quarter of the time
+    assert found["halfway"] and found["middle"] == [20, 0, 80, 20]  # halfway at half the time
+    assert not found["goes"] and found["morph"] is None  # done
+    assert found["a"] == [40, 0] and found["b"] == [60, 40] and found["held"] == [5, 5]  # but the one you hold
+    assert abs(found["n"][0] - 50) <= 10 and abs(found["n"][1] - 20) <= 10  # without a place: amid those it joins
+    assert found["topic"] == [50, 20]  # a topic at the middle of its documents
+    page = FRONT.read_text()
+    mount = page[page.index("function kbMount(") : page.index("\n}\n", page.index("function kbMount("))]
+    assert "if (KB.served && !whole && !own) kbOwnPlaces(part);" in page and "KB.own.get(kbOwnKey(part))" in mount
+    assert 'kbApi("/api/knowledge/places", {}, {docs})' in page  # the documents in the body: too many for an address
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
 def test_the_map_names_the_biggest_topics_and_the_documents_cited_most_and_colors_by_topic(tmp_path):
     code = """(() => {
       const drawn = [];

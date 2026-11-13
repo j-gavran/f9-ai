@@ -84,6 +84,8 @@ def test_a_user_keeps_and_reads_the_knowledge_base_through_the_daemon(base):
     assert status == 400 and error["error"].startswith("Say what to find")
     status, graph = call(url, token, "GET", "/api/knowledge/graph")
     assert status == 200 and {node["id"] for node in graph["nodes"]} == {found["id"], page["id"]}
+    part = {"docs": [found["id"], page["id"]]}
+    assert call(url, token, "POST", "/api/knowledge/places", part) == (200, {"places": {}})  # no map of meaning yet
     status, text = call(url, token, "GET", f"/api/knowledge/documents/{found['id']}/file", file="source/main.tex")
     assert status == 200 and text.startswith("\\documentclass{article}")
     figure = daemon.knowledge.documents_dir / found["id"] / "figures"

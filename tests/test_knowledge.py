@@ -805,6 +805,39 @@ def test_the_map_of_meaning_is_drawn_when_the_heads_change_and_comes_with_the_gr
     assert kb.redraw() == 2 and kb.redraw() == 0
 
 
+def test_a_part_of_the_base_is_laid_out_alone_once_until_the_map_is_drawn_anew(kb, monkeypatch):
+    paper = kb.add("2401.00001v2", "researcher-1")["id"]
+    other = kb.add("2301.00002", "researcher-1")["id"]
+    pdf = kb.add("2402.00003", "researcher-1")["id"]
+    assert kb.part_places([paper, pdf]) == {}  # no map of meaning yet
+    kb.store_vectors([(chunk, vector(1.0, 0.1)) for chunk, _ in kb.unembedded(1000)], "embedder")
+    assert kb.redraw() == 3
+    drawn = []
+    run = knowledge_module.layout.run
+
+    def counted(vectors, start, alone=False):
+        if alone:
+            drawn.append(start)
+        return run(vectors, start, alone)
+
+    monkeypatch.setattr(knowledge_module.layout, "run", counted)
+    two = {paper: [-30.0, 0.0], pdf: [30.0, 0.0]}  # too few for t-SNE: in a row, by id, as the page spreads them
+    assert kb.part_places([pdf, paper, paper, "web-nowhere"]) == two  # the documents of the base, once each
+    assert drawn == [[(1.0, 0.0), (2.0, 0.0)]]  # from where they lie on the whole map: the 2nd and 3rd of a row
+    assert kb.part_places([paper, pdf, "web-nowhere"]) == two and len(drawn) == 1  # kept, by the documents asked for
+    assert set(kb.part_places([other, paper, pdf])) == {other, paper, pdf} and len(drawn) == 2  # another part
+    kb._db.execute("DELETE FROM places WHERE doc = ?", (other,))  # as one added since the map was drawn
+    assert kb.part_places([other, pdf]) == {pdf: [0.0, 0.0]}  # no place on the whole map, none on the part's
+    head = kb._db.execute("SELECT head FROM documents WHERE id = ?", (paper,)).fetchone()[0]
+    kb.store_vectors([(head, vector(0.0, 1.0))], "embedder")
+    assert kb.redraw() == 3
+    assert set(kb.part_places([paper, pdf])) == {paper, pdf} and len(drawn) == 4  # the map anew: drawn anew
+    assert len(kb._parts) == 1  # what it kept of the map before is gone
+    monkeypatch.setattr(knowledge_module, "PART_MOST", 2)
+    with pytest.raises(KnowledgeError, match="up to 2 documents"):
+        kb.part_places([other, paper, pdf])
+
+
 def test_docling_writes_the_text_of_a_document_without_a_tex_source_or_a_text_of_its_own():
     original = knowledge_module.original_of
     assert original(["paper.pdf", "page.html"]) == "paper.pdf"  # the PDF a journal's page leads to

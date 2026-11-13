@@ -6,6 +6,13 @@ its ten nearest on the map, and 85% of its neighbours there share a topic with i
 and 33%. It starts from the map before, so that the map changes little as documents come and go, or the first time
 from the documents' principal components. It runs in a process of its own, at a low priority and on a few cores, so
 that the daemon serves on meanwhile; the website draws the places it gives, the same for everyone.
+
+A part of the base, such as a topic's documents, gets a map of its own: on the whole map they lie among the documents
+of other topics, some in a group too close to read, others far out alone. Laid out alone, measured on three topics of
+168 to 424 documents, they keep more of their nearest about them (57% of each one's ten nearest, where the whole map
+kept 52%), lie about three times as far apart for the size of the map, and none lies far from all the others.
+Started from where they lie on the whole map, rather than from their principal components, they move about half as
+far to their own on four topics of five, which keeps the part's arrangement as the page goes from one to the other.
 """
 
 import math
@@ -22,6 +29,8 @@ NICE = 10  # its priority, below the daemon's
 PERPLEXITY = 30.0  # about how many neighbours each document holds close: t-SNE's usual
 SPACING = 30.0  # the scale of the map the page draws, as its own layout spreads documents around its middle
 NEAREST = 5  # placed documents at whose middle a new one starts
+APART = 0.5  # the share of their usual distance to their nearest that two documents of a part keep at least
+APART_ROUNDS = 50  # pushes apart, at most
 DRAW_SECONDS = 900.0  # at most, for a drawing: 30000 documents take about 30 s on 32 cores
 LIMITS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
 
@@ -44,6 +53,46 @@ def draw(vectors: np.ndarray, start: np.ndarray | None = None) -> np.ndarray:
         ).fit_transform(vectors),
         dtype=float,
     )
+
+
+def part(vectors: np.ndarray, start: np.ndarray) -> np.ndarray:
+    """Return the places of a part of the base, such as a topic's documents, of unit `vectors`, laid out alone: drawn
+    as the whole map is, of their own vectors alone, started from their places on the whole map, `start` (NaN where
+    one has none), so that the part keeps its arrangement there; then pushed `apart`.
+    """
+    return apart(draw(vectors, start))
+
+
+def apart(places: np.ndarray) -> np.ndarray:
+    """Return `places` with no two closer than APART of the usual distance of each to its nearest: documents that
+    t-SNE lays on top of each other, such as two of nearly the same text, side by side, where each can be seen and
+    pointed at. Each round moves the two of a pair too close half of what they lack each, in the line between them.
+    """
+    from scipy.spatial import cKDTree  # with scikit-learn
+
+    found = np.array(places, dtype=float)
+    if len(found) < 2:
+        return found
+    nearest = cKDTree(found).query(found, k=2)[0][:, 1]
+    apart_now = nearest[nearest > 0]
+    least = APART * float(np.median(apart_now)) if len(apart_now) else 1.0
+    for _ in range(APART_ROUNDS):
+        pairs = cKDTree(found).query_pairs(least * (1 - 1e-6), output_type="ndarray")
+        if not len(pairs):
+            break
+        first, second = pairs[:, 0], pairs[:, 1]
+        delta = found[first] - found[second]
+        distance = np.linalg.norm(delta, axis=1)
+        turn = np.arange(len(pairs)) * 2.399963  # two in the same place part each its own way
+        way = np.where(
+            (distance > 0)[:, None], delta / np.maximum(distance, 1e-300)[:, None], np.c_[np.cos(turn), np.sin(turn)]
+        )
+        push = way * ((least - distance) / 2)[:, None]
+        moves = np.zeros_like(found)
+        np.add.at(moves, first, push)
+        np.add.at(moves, second, -push)
+        found += moves
+    return found
 
 
 def started(vectors: np.ndarray, start: np.ndarray) -> np.ndarray:
@@ -72,17 +121,20 @@ def spread(places: dict[str, tuple[float, float]]) -> dict[str, list[float]]:
     return {doc: [round((x - middle_x) * scale, 1), round((y - middle_y) * scale, 1)] for doc, (x, y) in places.items()}
 
 
-def run(vectors: list[bytes], start: list[tuple[float, float] | None]) -> list[tuple[float, float]]:
+def run(
+    vectors: list[bytes], start: list[tuple[float, float] | None], alone: bool = False
+) -> list[tuple[float, float]]:
     """Return the places of the documents whose head vectors are `vectors`, float32 bytes, started from their places
-    before, `start` (None for a new one), drawn in a process of its own, at a low priority and on THREADS cores.
-    Raises RuntimeError when it fails, subprocess.TimeoutExpired after DRAW_SECONDS.
+    before, `start` (None for a new one), drawn in a process of its own, at a low priority and on THREADS cores: the
+    whole map, or with `alone`, a part laid out alone from its places on it (see `part`). Raises RuntimeError when it
+    fails, subprocess.TimeoutExpired after DRAW_SECONDS.
     """
     found = np.stack([np.frombuffer(vector, dtype=np.float32) for vector in vectors]).astype(np.float64)
     found /= np.maximum(np.linalg.norm(found, axis=1, keepdims=True), 1e-12)
     before = np.array([place if place is not None else (np.nan, np.nan) for place in start], dtype=float)
     with tempfile.TemporaryDirectory(prefix="f9-swarm-map-") as folder:
         source, target = Path(folder) / "heads.npz", Path(folder) / "places.npy"
-        np.savez(source, vectors=found, start=before.reshape(-1, 2))
+        np.savez(source, vectors=found, start=before.reshape(-1, 2), alone=alone)
         done = subprocess.run(
             [sys.executable, "-m", "f9_swarm.swarm.layout", str(source), str(target)],
             env={**os.environ, **dict.fromkeys(LIMITS, str(THREADS))},
@@ -102,8 +154,11 @@ def main(argv: list[str]) -> int:
     os.nice(NICE)
     source, target = argv
     with np.load(source) as data:
-        vectors, start = data["vectors"], data["start"]
-    np.save(target, draw(vectors, start if np.isfinite(start).all(axis=1).any() else None))
+        vectors, start, alone = data["vectors"], data["start"], bool(data["alone"])
+    if alone:
+        np.save(target, part(vectors, start))
+    else:
+        np.save(target, draw(vectors, start if np.isfinite(start).all(axis=1).any() else None))
     return 0
 
 
