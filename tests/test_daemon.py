@@ -258,8 +258,6 @@ def test_the_front_page_draws_what_the_swarm_does_now(swarm, runner, tmp_path):
     wait_for(lambda: FakeProcess.started)
     board = daemon.board.scope(forum)
     board.record_usage("w1", "m", "local", input_tokens=900, output_tokens=100, role="worker", requests=3)
-    post = hub.post(Actor("admin", "admin"), {"type": "conclusion", "title": "It was the fp16 softmax"})
-    board.update_post(post, verdict="accepted")
     agent = daemon.subagents.start(
         ME, {"task": "Read the papers.", "model": "claude", "mode": "none", "client": "VS Code"}
     )
@@ -271,7 +269,6 @@ def test_the_front_page_draws_what_the_swarm_does_now(swarm, runner, tmp_path):
     assert {agent["tier"] for agent in mine["crew"]} == {"claude"} and not mine["admin_awake"]  # idle ones too
     assert mine["tasks"] == {"working": 1} and mine["time"]["phase"] == "none"
     assert found["today"]["tokens"]["local"] == 1000 and found["today"]["requests"] == 3
-    assert found["results"][0]["title"] == "It was the fp16 softmax" and found["results"][0]["owner"] == ME
     assert [(job["forum"], job["what"], job["tier"]) for job in found["running"]] == [
         (forum, "task", "claude"), (f"~{ME}", "agent", "claude")
     ]  # fmt: skip  # what runs now, in every subforum and without a board
@@ -310,7 +307,6 @@ def test_the_front_page_draws_the_history_of_any_range(swarm, runner, tmp_path):
     board.add_task("admin", "Still open")  # neither done nor failed: not counted
     post = daemon.hubs[forum].post(Actor("admin", "admin"), {"type": "conclusion", "title": "It was the fp16 softmax"})
     board.update_post(post, verdict="accepted")
-    board.log("error", "hub", "swarm", "The Admin's wake failed: boom")
     board.record_tools("w1", {"read_file": 3, "post": 1, "aos_search": 1}, "board")
     board.record_tools("w2", {"swarm/post": 2, "atlas/aos_search": 2}, "board")  # as the board kept a Claude agent's
     board.record_tools("admin", {"admin/search": 1, "admin/accept": 1}, "board")  # and the Admin's, at first
@@ -346,24 +342,9 @@ def test_the_front_page_draws_the_history_of_any_range(swarm, runner, tmp_path):
     assert (today["done_own"], today["failed_own"]) == (1, 1)
     assert today["own_by"] == {"local": 20, "cern": 0, "claude": 0, "other": 0}  # outside the boards, by where it ran
     assert (today["own_requests"], today["own_clients"], today["opened"]) == (1, {"VS Code": 1}, 1)
-    assert days["outside"] == [{
-        "user": ME, "tokens": 20, "requests": 1, "usd": 0.0, "gpu_hours": 1.0, "subagents": {"done": 1, "failed": 1},
-        "sessions": 1, "session_calls": 2, "tool_calls": 2,
-    }]  # fmt: skip  # what each user did outside the boards
-    assert [(row["id"], row["status"], row["tier"]) for row in days["latest_subagents"]] == [
-        ("a1", "failed", "claude"), ("a2", "done", "local"),
-    ]  # fmt: skip  # the latest started first
-    assert [(row["user"], row["client"], row["calls"]) for row in days["latest_sessions"]] == [(ME, "VS Code", 2)]
+    assert set(days) == {"start", "end", "step", "buckets", "load", "pcs", "breakdowns"}  # what the page draws
     assert today["tools"] == {"board": 11, "agent": 0, "mcp": 2}
     assert today["slots"] == {"running": 1.0, "capacity": 2.0, "waiting": 1.0}  # of the GPU pcs' models
-    assert {row["tool"]: row["calls"] for row in days["tools"]} == {
-        "read_file": 3, "post": 3, "aos_search": 3, "knowledge_search": 2, "board_search": 1, "accept": 1,
-    }  # fmt: skip  # one name a tool, of any server
-    assert [row["mcp"] for row in days["tools"] if row["tool"] == "knowledge_search"] == [2]  # one tool, whoever called
-    users = {row["user"]: row for row in days["users"]}
-    assert (users[ME]["board"], users[ME]["own"]) == (1110, 20)
-    assert days["forums"] == [{"forum": forum, "owner": ME, "tokens": 1110, "usd": 0.25}]
-    assert [row["model"] for row in days["models"]].count("claude") == 1  # one row, whatever tier it was kept under
     found = days["breakdowns"]  # by user, model, subforum and tool: in the range, of all time, by source and by step
     assert [(row["name"], row["total"], row["board"], row["session"], row["all_time"]) for row in found["users"]] == [
         (ME, 1130, 1110, 20, 1130),
@@ -380,19 +361,15 @@ def test_the_front_page_draws_the_history_of_any_range(swarm, runner, tmp_path):
         None,
     )
     tools = {row["name"]: row for row in found["tools"]}
+    assert {name: row["total"] for name, row in tools.items()} == {
+        "read_file": 3, "post": 3, "aos_search": 3, "knowledge_search": 2, "board_search": 1, "accept": 1,
+    }  # fmt: skip  # one name a tool, of any server
     assert (tools["knowledge_search"]["session"], tools["read_file"]["board"]) == (2, 3)  # an MCP client's, an agent's
-    assert {(row["model"], row["tier"]) for row in days["models"]} == {
+    assert {(row["name"], row["tier"]) for row in found["models"]} == {
         ("m", "local"),
         ("claude", "claude"),
         ("gone-model", "other"),
-    }
-    assert days["clients"] == [{"client": "VS Code", "tokens": 20, "requests": 1}]
-    assert days["subagents"] == [
-        {"status": "done", "model": "m", "client": "VS Code", "n": 1, "files": 0},
-        {"status": "failed", "model": "claude", "client": "VS Code", "n": 1, "files": 2},
-    ]
-    assert days["sessions"] == [{"kind": "mcp", "client": "VS Code", "n": 1, "calls": 2}]
-    assert {row["kind"] for row in days["failures"]} == {"task", "subagent", "error"}
+    }  # one row a model, whatever tier it was kept under, as an Admin's
     assert days["pcs"][0]["host"] == "pc01" and days["pcs"][0]["cells"][-1]["utilization"] == 50.0
     assert [row for row in days["load"] if row["model"] == "m"] == [{"model": "m", "tier": "local", "cells": [None] * 29 + [
         {"running": 1.0, "capacity": 2.0, "waiting": 1.0, "most": 1.0}]}]  # fmt: skip  # beside the daemon's own samples
@@ -403,7 +380,6 @@ def test_the_front_page_draws_the_history_of_any_range(swarm, runner, tmp_path):
     assert sum(sum(bucket["tokens"].values()) for bucket in minutes["buckets"]) == 1130  # the same tokens
     before = history(**{"from": start - 86400, "to": start, "step": 3600}).json()
     assert sum(sum(bucket["tokens"].values()) for bucket in before["buckets"]) == 0  # a day before them: none
-    assert before["users"] == [] and before["forums"] == [] and before["models"] == [] and before["tools"] == []
     assert before["breakdowns"] == {"users": [], "models": [], "forums": [], "tools": []}
     assert history(**{"from": start, "to": end, "step": 7}).json()["error"].startswith("A step is one of")
     assert history(**{"from": end, "to": start, "step": 3600}).status_code == 400  # it ends before it starts
