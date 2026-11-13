@@ -14,7 +14,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from f9_swarm.swarm.branches import is_repository
+from f9_swarm.swarm.branches import is_repository, take_submodules
 from f9_swarm.swarm.client import HubError
 
 if TYPE_CHECKING:
@@ -110,6 +110,7 @@ def make_folder(directory: Path, workdir: Path | None, files: dict[str, Path]) -
             done = subprocess.run(first, capture_output=True, text=True, check=False)
             if done.returncode != 0:
                 raise HubError(f"Could not make the first commit of the copy: {done.stderr.strip()[:300]}")
+        take_submodules(repo, workdir)  # those of your folder: a clone has none checked out
     subprocess.run(["git", "-C", str(repo), "config", "core.sharedRepository", "group"], check=True)
     share(repo)
     return True

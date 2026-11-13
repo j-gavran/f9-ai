@@ -150,11 +150,14 @@ class ProxyHandler(BaseHTTPRequestHandler):
             kind = response.headers.get("Content-Type", "application/json")
         except HubError as e:
             status, content, kind = 502, json.dumps({"error": str(e)}).encode(), "application/json"
-        self.send_response(status)
-        self.send_header("Content-Type", kind)
-        self.send_header("Content-Length", str(len(content)))
-        self.end_headers()
-        self.wfile.write(content)
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(content)))
+            self.end_headers()
+            self.wfile.write(content)
+        except (BrokenPipeError, ConnectionResetError):
+            logger.debug(f"proxy: the process that asked {self.path} is gone before its answer")
 
     def do_GET(self) -> None:
         self._forward("GET")

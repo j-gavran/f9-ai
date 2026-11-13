@@ -1249,3 +1249,18 @@ def test_an_edit_corrects_a_title_authors_and_year_that_stay_when_fetched_again(
     gone = kb.edit(doc, {"authors": [], "year": ""}, "The thread names none.", "jang")
     assert "authors" not in gone and "year" not in gone
     assert "authors" not in kb.add(url, "worker-3")  # none, for good
+
+
+def test_the_images_of_a_page_come_within_their_time_and_the_page_without_the_rest(kb, web, monkeypatch):
+    url = "https://root-forum.cern.ch/t/plot/8"
+    markup = (
+        b"<title>Plots</title><p>" + b"Two plots of the fit. " * 10 + b'</p><img src="/one.png"><img src="/two.png">'
+    )
+    web.pages[url] = Page(url, "text/html", markup)
+    for name in ("one", "two"):
+        address = f"https://root-forum.cern.ch/{name}.png"
+        web.pages[address] = Page(address, "image/png", b"p" * 5000)
+    monkeypatch.setattr(knowledge_module, "IMAGES_SECONDS", -1.0)  # spent at once, as on a site that is slow
+    found = kb.add(url, "worker-1")
+    assert found["title"] == "Plots" and found["images"] == []  # kept, without its images
+    assert not any(address.endswith(".png") for address in web.asked)

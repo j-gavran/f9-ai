@@ -192,7 +192,7 @@ def test_the_swarm_commits_and_merges_past_the_hooks_of_the_repository(team):
     (path / "calc.py").write_text("x = 2\n")
     assert commit(path, task, "worker-1") is not None  # the hub's check holds the work to the rules instead
     git(repo, "checkout", "-q", "-b", "other")
-    assert branch == branch_of(repo, hub.directory, task) and merge(repo, branch, "Take x = 2")
+    assert branch == branch_of(repo, hub.directory, task) and merge(repo, branch, "Take x = 2") is None
     assert (repo / "calc.py").read_text() == "x = 2\n"
 
 

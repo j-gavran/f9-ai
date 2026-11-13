@@ -49,6 +49,7 @@ from f9_swarm.swarm.board import (
     topics_of,
 )
 from f9_swarm.swarm.branches import (
+    CONFLICT,
     accepted_tree,
     branch_of,
     integration_tree,
@@ -56,6 +57,7 @@ from f9_swarm.swarm.branches import (
     merged,
     remove_worktrees,
     start_integration,
+    tidy,
 )
 from f9_swarm.swarm.checks import Checker, before_of, check_text, command_of, current_base, facts, work_of
 from f9_swarm.swarm.closures import labels_of, register, status, table
@@ -947,20 +949,35 @@ class Hub:
     def integrate(self, post: dict[str, Any], task: dict[str, Any] | None, decider: str = "admin") -> None:
         """Merge the work of accepted conclusion `post` into the integration branch: that of its task, or for a
         roll-up, that of the conclusions of its subforum it cites. Work that conflicts becomes a task that merges it.
+        What changed the worktree of the integration branch itself, such as a script an agent that reads ran there,
+        is kept as a patch and undone first: it would stop every merge.
         """
         if not self.board.get("integration") or task is None:
             return
         sources = work_of(self.board, post)
         workdir = Path(self.board.get("workdir"))
         integration = self.board.get("integration")
+        tree = integration_tree(self.directory)
         with self._merging:
+            changed, saved = tidy(tree, self.directory / "integration-changes")
+            if changed:
+                files = ", ".join(changed[:5]) + (f" and {len(changed) - 5} more" if len(changed) > 5 else "")
+                self.board.log(
+                    "merge", "hub", "swarm",
+                    f"The worktree of {integration} had changes of its own, to {files}: kept in {saved} and undone, "
+                    "so that the accepted work merges.",
+                )  # fmt: skip
             for source in sources:
                 branch = branch_of(workdir, self.directory, source)
                 if branch is None or merged(workdir, branch, integration):
                     continue  # no work of its own, or merged already
                 message = f"Accepted #{post['id']}: {post['title']}"
-                if merge(integration_tree(self.directory), branch, message):
+                failed = merge(tree, branch, message)
+                if failed is None:
                     self.board.log("merge", "hub", "swarm", f"Merged {branch} into {integration}: {message}.")
+                    continue
+                if failed != CONFLICT:  # no conflict to resolve: a task would fail again for the same reason
+                    self.board.log("merge", "hub", "swarm", f"Merging {branch} into {integration} failed: {failed}")
                     continue
                 detail = (
                     f"{who(decider)} accepted conclusion #{post['id']}, whose work is on the branch {branch}, but it "

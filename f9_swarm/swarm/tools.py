@@ -14,6 +14,7 @@ from f9_swarm.swarm.knowledge import MIN_TOPICS, added_by, clean_topics
 POST_TYPES = [kind for kind in MEMBER_TYPES if kind != "conclusion"]  # a conclusion is a task's report
 MESSAGES = 30  # the latest messages the messages tool shows
 LIST_PER = 50  # documents on a page of knowledge_list
+ADD_SECONDS = 600.0  # an add of the knowledge base waits this long: a TeX source, Docling, the images, a file of CDS
 TAGS = 3  # topics that knowledge_search shows of each document
 REPORTS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "work": (
@@ -754,7 +755,7 @@ class SwarmTools(SourceTools, Tools):
         return "\n".join(lines) or "Nothing on the board matches."
 
     def _knowledge_add(self, source: str) -> str:
-        found = self.client.post("/api/knowledge/documents", {"source": source})
+        found = self.client.post("/api/knowledge/documents", {"source": source}, timeout=ADD_SECONDS)
         files = ", ".join(entry["path"] for entry in found.get("files", []))
         return f"Kept {found['id']}: {found.get('title', '')}, with {files}. Read it with knowledge_read."
 

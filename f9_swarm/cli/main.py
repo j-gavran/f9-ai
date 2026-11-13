@@ -387,7 +387,10 @@ def cmd_server(args: argparse.Namespace, config: Config, parser: argparse.Argume
     if args.action == "start":
         client = user_client(config)
         if client is not None:
-            found = client.get("/api/out")
+            try:
+                found = client.get("/api/out")
+            except HubError as e:
+                parser.error(f"The swarm's daemon says which pcs are out of models now, and does not answer: {e}")
         elif config.daemon.login_first:
             parser.error(f"{chat_commands.LOG_IN} The swarm's daemon says which pcs are out of models now.")
     failed = False
