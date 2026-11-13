@@ -196,6 +196,11 @@ const AGENT_STATES = [["done", "done", "done"], ["running", "working", "running"
 const FOCUSED_STEPS = 120;  // a chart of more steps than this leaves them out of the keyboard's way: they show on hover
 // The series of a chart by where its models run, in the order they stack: [key, name, class].
 const TIER_SERIES = [["local", "GPU pcs", "tier-local"], ["cern", "CERN", "tier-cern"], ["claude", "Claude", "tier-claude"], ["other", "other", "tier-other"]];
+// Where work came from: the agents of the subforums, a user's subagents, and a user's own sessions; of tool calls, the
+// last are their MCP clients. In the order of the daemon's cells.
+const SOURCE_SERIES = [["board", "agents of subforums", "src-board"], ["subagent", "subagents", "src-subagent"], ["session", "chats, VS Code, Claude Code and runs", "src-session"]];
+const TOOL_SOURCES = [["board", "agents of subforums", "src-board"], ["subagent", "subagents", "src-subagent"], ["session", "MCP clients", "src-session"]];
+const VIA_SOURCES = {board: "board", agent: "subagent", mcp: "session"};
 const DAY = 86400;
 const SPANS = [[3600, "1 hour"], [6 * 3600, "6 hours"], [DAY, "24 hours"], [7 * DAY, "7 days"], [30 * DAY, "30 days"], [90 * DAY, "90 days"]];
 const STEP_NAMES = [[60, "minute"], [300, "5 minutes"], [900, "15 minutes"], [3600, "hour"], [3 * 3600, "3 hours"], [6 * 3600, "6 hours"], [DAY, "day"]];
@@ -528,6 +533,10 @@ function homeHistory(history, now) {
       `${compact(sum((bucket) => bucket.own))} of them outside the boards`, "No tokens in this range.",
       columnChart(history, {label: "Tokens", series: TIER_SERIES, value: (bucket, key) => bucket.tokens[key] || 0, keyed: true,
         more: (bucket) => [["", "outside the boards", compact(bucket.own)]]})),
+    chartSection("Tokens, by where the work came from", compact(sum((bucket) => SOURCE_SERIES.reduce((total, [key]) => total + ((bucket.sources || {})[key] || 0), 0))),
+      `${compact(sum((bucket) => (bucket.sources || {}).subagent || 0))} by subagents · ${compact(sum((bucket) => (bucket.sources || {}).session || 0))} by the users' own sessions`,
+      "No tokens in this range.",
+      columnChart(history, {label: "Tokens", series: SOURCE_SERIES, value: (bucket, key) => (bucket.sources || {})[key] || 0, keyed: true})),
     chartSection("Requests to the models, by where they ran", compact(sum((bucket) => bucket.requests)), "", "No request in this range.",
       columnChart(history, {label: "Requests to the models", series: TIER_SERIES, value: (bucket, key) => (bucket.requests_by || {})[key] || 0, whole: true, keyed: true})),
     chartSection("Dollars spent, by where they ran", dollars(sum((bucket) => bucket.usd)), "the GPU pcs and the CERN AI Gateway are free",
@@ -547,17 +556,17 @@ function homeHistory(history, now) {
         more: (bucket) => [["", "subagents done", compact(bucket.done_own || 0)], ["", "subagents failed", compact(bucket.failed_own || 0)]]})),
     chartSection("Conclusions accepted", compact(sum((bucket) => bucket.accepted)), "", "No conclusion accepted in this range.",
       columnChart(history, {label: "Conclusions accepted", series: [["accepted", "conclusions accepted", "s-count"]], value: (bucket) => bucket.accepted, whole: true})),
-    chartSection("Tool calls", compact(sum(viaSum)), "by the agents of the subforums, the subagents and the users' MCP clients",
+    chartSection("Tool calls, by who called them", compact(sum(viaSum)), "the agents of the subforums, the subagents and the users' MCP clients",
       "No tool call in this range.",
-      columnChart(history, {label: "Tool calls", series: [["tools", "tool calls", "s-count"]], value: viaSum, whole: true,
-        more: (bucket) => VIAS.filter(([key]) => bucket.tools[key]).map(([key, name]) => ["", `by ${name}`, compact(bucket.tools[key])])})),
+      columnChart(history, {label: "Tool calls", series: TOOL_SOURCES, whole: true, keyed: true,
+        value: (bucket, key) => Object.entries(bucket.tools).filter(([via]) => VIA_SOURCES[via] === key).reduce((total, [, n]) => total + n, 0)})),
     chartSection("The subforums", "", "", "No subforum in this range.", lanesChart(history, now)),
     chartSection("How busy each GPU pc was", "", "", "No samples in this range: the daemon samples the GPU pcs every minute.",
-      heatChart(history.pcs.map((row) => ({name: row.host, tier: "local", cells: row.cells})), history, pcCell, "Each GPU pc's work in each step", "busy")),
+      heatChart(history.pcs.map((row) => ({name: row.host, color: "tier-local", cells: row.cells})), history, pcCell, "Each GPU pc's work in each step", "busy", "pc")),
     modelsChart(history),
   ];
   return `<div class="card home" id="history"><div class="label">History</div><h2 class="home-title">What the swarm did</h2>
-    ${rangeControls(bounds)}${charts.join("")}<div class="home-grid">${homeBreakdowns(history)}</div>${homeOutsideHistory(history)}</div>`;
+    ${rangeControls(bounds)}${charts.join("")}${homeBreakdowns(history)}${homeOutsideHistory(history)}</div>`;
 }
 
 // A measure of the history: its heading with its total in the range, a note under it, and its chart, or `empty` when
@@ -702,7 +711,7 @@ function modelsChart(history) {
   const button = (model, name, on, tier = "") => `<button type="button" data-load-model="${esc(model)}" class="${on ? "on" : ""}" aria-pressed="${on}">${tier ? `<i class="box tier-${esc(tier)}"></i>` : ""}${esc(name)}</button>`;
   const picker = `<div class="range-row model-pick" role="group" aria-label="The models drawn">${button("", "All models", !picked.length)}${rows.map((row) => button(row.model, row.model, picked.includes(row), row.tier)).join("")}</div>`;
   if (!picked.length) {
-    const heat = heatChart(rows.map((row) => ({name: row.model, tier: row.tier, cells: row.cells})), history, modelCell, "Each model's slots in use in each step", "in use");
+    const heat = heatChart(rows.map((row) => ({name: row.model, tier: row.tier, color: `tier-${row.tier}`, cells: row.cells})), history, modelCell, "Each model's slots in use in each step", "in use", "model");
     return chartSection("How full each model was", "", "each in its own color; pick models to compare them, each on a chart of its own", empty,
       picker + (heat || `<div class="empty-note">${esc(empty)}</div>`));
   }
@@ -752,11 +761,10 @@ function lanesChart(history, now) {
 
 // A heat map of time: a row for each pc or model, a cell for each step, in the color of where it runs, the stronger the
 // busier; no cell where the daemon sampled nothing. Null when it sampled nothing in the range.
-function heatChart(rows, history, cellOf, label, what) {
+function heatChart(rows, history, cellOf, label, what, kind) {
   const bounds = {from: history.start, to: history.end, step: history.step};
   const buckets = history.buckets;
   if (!rows.some((row) => row.cells.some(Boolean))) return null;
-  const kind = cellOf === pcCell ? "pc" : "model";
   homeHeat[kind] = {rows, buckets, step: bounds.step, cellOf};
   const rowH = 20, top = 4, axisH = 22;
   const height = top + rows.length * rowH + axisH;
@@ -770,7 +778,7 @@ function heatChart(rows, history, cellOf, label, what) {
       const x = timeX(bounds, bucket.start), width = Math.max(timeX(bounds, bucket.end) - x - (buckets.length <= 120 ? 1 : 0), 0.6);
       const level = Math.min(HEAT - 1, Math.floor(found.share * HEAT));
       const wait = found.waiting ? `<rect class="wait" x="${x.toFixed(2)}" y="${yy}" width="${width.toFixed(2)}" height="2"/>` : "";
-      return `<rect class="tier-${row.tier} heat-${level}" data-bucket="${step}" data-heat="${kind} ${index} ${step}" x="${x.toFixed(2)}" y="${yy + 2}" width="${width.toFixed(2)}" height="${rowH - 4}"/>${wait}`;
+      return `<rect class="${row.color} heat-${level}" data-bucket="${step}" data-heat="${kind} ${index} ${step}" x="${x.toFixed(2)}" y="${yy + 2}" width="${width.toFixed(2)}" height="${rowH - 4}"/>${wait}`;
     }).join("");
     return `<text class="lane-name" x="${TIME.left - 10}" y="${yy + rowH / 2 + 4}" text-anchor="end">${esc(name)}</text>${marks}`;
   }).join("");
@@ -778,7 +786,8 @@ function heatChart(rows, history, cellOf, label, what) {
   const scale = Array.from({length: HEAT}, (_, level) => `<i class="heat-swatch ${ramp} heat-${level}"></i>`).join("");
   const waits = rows.some((row) => row.cells.some((cell) => cell && cellOf(cell).waiting));
   const tiers = kind === "model" ? TIER_ORDER.filter((tier) => rows.some((row) => row.tier === tier)).map((tier) => `<span><i class="box tier-${tier}"></i>${TIER_NAMES[tier]}</span>`).join("") : "";
-  const key = `<div class="legend">${tiers}<span>${esc(what)}: none ${scale} all</span>${waits ? '<span><i class="box wait"></i>shares waited for it</span>' : ""}<span>no cell: no sample</span></div>`;
+  const sampled = kind === "pc" || kind === "model";  // samples, of which a step may have none; else counts, of which none is none
+  const key = `<div class="legend">${tiers}<span>${esc(what)}: ${sampled ? "none" : "little"} ${scale} ${sampled ? "all" : "most"}</span>${waits ? '<span><i class="box wait"></i>shares waited for it</span>' : ""}<span>${sampled ? "no cell: no sample" : "no cell: none"}</span></div>`;
   return `${key}${timeSvg(height, `${label}, ${rangeName(bounds)}`, `${body}${timeAxis(bounds, buckets, height - 6)}`)}`;
 }
 
@@ -808,23 +817,57 @@ function modelCell(cell) {
   return {share, rows, waiting: cell.most > 0};
 }
 
-// What the range holds by model, user, subforum and tool.
+// What the range holds by user, model, subforum and tool: of each, the most active, each a row of a heat map of its
+// steps, then its total in the range split by where the work came from, with its total of all time.
 function homeBreakdowns(history) {
-  const models = rankedBars(history.models.slice(0, 12), (row) => row.model, (row) => row.tokens,
-    (row) => `${compact(row.tokens)}${row.usd ? ` · ${dollars(row.usd)}` : ""}`,
-    (row) => tipOf(row.model, [[`tier-${row.tier}`, `on ${TIER_NAMES[row.tier]}`, ""], ["", "tokens in", compact(row.input)], ["", "read from the cache", compact(row.cached)],
-      ["", "tokens out", compact(row.output)], ["", "requests", compact(row.requests)], ["", "spent", dollars(row.usd)]]), (row) => `tier-${row.tier}`);
-  const users = rankedBars(history.users.slice(0, 12), (row) => row.user, (row) => row.board + row.own,
-    (row) => compact(row.board + row.own), (row) => tipOf(row.user, [["", "tokens on the boards", compact(row.board)], ["", "tokens outside them", compact(row.own)],
-      ["", "requests", compact(row.requests)], ["", "spent", dollars(row.usd)]]));
-  const forums = rankedBars(history.forums, (row) => row.forum, (row) => row.tokens, (row) => `${compact(row.tokens)}${row.usd ? ` · ${dollars(row.usd)}` : ""}`,
-    (row) => tipOf(row.forum, [["", "of", row.owner || "(deleted)"], ["", "tokens", compact(row.tokens)], ["", "spent", dollars(row.usd)]]));
-  const tools = rankedBars(history.tools, (row) => row.tool, (row) => row.calls, (row) => compact(row.calls),
-    (row) => tipOf(row.tool, VIAS.filter(([key]) => row[key]).map(([key, name]) => ["", `by ${name}`, compact(row[key])])));
-  return `<section><h3 class="home-sub">Models</h3>${legend(TIER_ORDER.filter((tier) => history.models.some((row) => row.tier === tier)).map((tier) => [`tier-${tier}`, TIER_NAMES[tier]]))}${models}</section>
-    <section><h3 class="home-sub">Who used the swarm</h3><div class="meta sub-note">tokens, on the boards and outside them</div>${users}</section>
-    <section><h3 class="home-sub">Subforums</h3><div class="meta sub-note">tokens, and dollars</div>${forums}</section>
-    <section><h3 class="home-sub">Tools called</h3><div class="meta sub-note">by the agents of the subforums, the subagents and the users' MCP clients</div>${tools}</section>`;
+  const found = history.breakdowns || {};
+  const tierOf = (row) => `<i class="tier-dot tier-${esc(row.tier)}" title="${esc(TIER_NAMES[row.tier] || row.tier)}"></i>`;
+  const money = (row) => (row.usd ? ` · ${dollars(row.usd)}` : "");
+  return [
+    breakdownSection(history, found.users || [], "users", "Who used the swarm", "tokens", SOURCE_SERIES, (row) => esc(row.name),
+      (row) => [["", "requests to the models", compact(row.requests)], ["", "spent", dollars(row.usd)]], money),
+    breakdownSection(history, found.models || [], "models", "Models", "tokens", SOURCE_SERIES, (row) => `${tierOf(row)}${esc(row.name)}`,
+      (row) => [[`tier-${row.tier}`, `on ${TIER_NAMES[row.tier] || row.tier}`, ""], ["", "tokens in", compact(row.input)], ["", "read from the cache", compact(row.cached)],
+        ["", "tokens out", compact(row.output)], ["", "requests", compact(row.requests)], ["", "spent", dollars(row.usd)]], money),
+    breakdownSection(history, found.forums || [], "forums", "Subforums, and the use outside them", "tokens", SOURCE_SERIES,
+      (row) => (row.own ? esc(row.name) : `<a href="${forumLink(row.name)}">${esc(row.name)}</a>`),
+      (row) => [["", "of", row.owner || "(deleted)"], ["", "requests to the models", compact(row.requests)], ["", "spent", dollars(row.usd)]], money),
+    breakdownSection(history, found.tools || [], "tools", "Tools called", "calls", TOOL_SOURCES, (row) => esc(row.name), () => [], () => ""),
+  ].join("");
+}
+
+// A breakdown of the range, of `rows` of the daemon: its heat map of time, one row each, the darker the more `unit` in
+// a step, on a scale of logarithms, as the most active do thousands of times more than the least; then each row's
+// total, split into `sources`, with its total of all time. `name` gives a row's name as HTML, `tip` the rows of its
+// tooltip besides its totals, and `extra` what its figure says after its total.
+function breakdownSection(history, rows, kind, title, unit, sources, name, tip, extra) {
+  const note = `the ${rows.length} that did the most in this range: a row each, darker the more ${unit} in a step`;
+  if (!rows.length) return `<section class="breakdown"><h3 class="home-sub">${esc(title)}</h3><div class="empty-note">None in this range.</div></section>`;
+  const sumOf = (cell) => (cell ? cell.reduce((total, n) => total + n, 0) : 0);
+  const most = Math.max(...rows.flatMap((row) => row.cells.map(sumOf)), 1);
+  const cellOf = (cell) => ({
+    share: Math.log1p(sumOf(cell)) / Math.log1p(most) - 1e-9, waiting: 0,
+    rows: [["", unit, compact(sumOf(cell))], ...sources.map(([, label, css], index) => (cell[index] ? [css, `by ${label}`, compact(cell[index])] : null)).filter(Boolean)],
+  });
+  const heat = heatChart(rows.map((row) => ({name: row.name, color: "ramp-ink", cells: row.cells})), history, cellOf, `${title}: ${unit} in each step`, unit, `b-${kind}`);
+  const parts = (row) => sources.map(([key, label, css]) => [css, label, row[key] || 0]);
+  const bars = splitBars(rows, name, parts, (row) => `${compact(row.total)}${extra(row)} · all time ${compact(row.all_time)}`,
+    (row) => tipOf(row.name, [["", `${unit} in this range`, compact(row.total)], ["", `${unit} of all time`, compact(row.all_time)],
+      ...sources.filter(([key]) => row[key]).map(([key, label, css]) => [css, `by ${label}`, compact(row[key])]), ...tip(row)]));
+  return `<section class="breakdown"><h3 class="home-sub">${esc(title)}</h3><div class="meta sub-note">${esc(note)}</div>
+    ${legend(sources.filter(([key]) => rows.some((row) => row[key])).map(([, label, css]) => [css, `by ${label}`]))}${heat || ""}${bars}</section>`;
+}
+
+// Totals split into their parts, as bars from one baseline, the largest first: each row its name (HTML), its bar of
+// parts side by side, the gap between them the card's, and its figure.
+function splitBars(rows, name, parts, figure, tip) {
+  const total = (row) => parts(row).reduce((sum, [, , value]) => sum + value, 0);
+  const max = Math.max(...rows.map(total), 1);
+  return `<div class="ranked">${rows.map((row) => `<div class="ranked-row" ${tip(row)}>
+    <span class="ranked-name">${name(row)}</span>
+    <span class="ranked-track"><span class="split" style="width:${Math.max((total(row) / max) * 100, 0.5).toFixed(2)}%">${parts(row).filter(([, , value]) => value)
+      .map(([css, , value]) => `<i class="${css}" style="flex-grow:${value}"></i>`).join("")}</span></span>
+    <span class="ranked-fig">${esc(figure(row))}</span></div>`).join("")}</div>`;
 }
 
 // The work outside the boards in the range: each user's own use, by their chats, VS Code, Claude Code and f9-swarm
@@ -839,6 +882,10 @@ function homeOutsideHistory(history) {
       "No tokens outside the boards in this range.",
       columnChart(history, {label: "Tokens outside the boards", series: TIER_SERIES, value: (bucket, key) => (bucket.own_by || {})[key] || 0, keyed: true,
         more: (bucket) => [["", "requests", compact(bucket.own_requests || 0)], ...fromClients(bucket)]})),
+    chartSection("Tokens outside the boards, by where the work came from", compact(sum((bucket) => ((bucket.sources || {}).subagent || 0) + ((bucket.sources || {}).session || 0))),
+      `${compact(sum((bucket) => (bucket.sources || {}).subagent || 0))} by subagents · ${compact(sum((bucket) => (bucket.sources || {}).session || 0))} by the users' own sessions`,
+      "No tokens outside the boards in this range.",
+      columnChart(history, {label: "Tokens outside the boards", series: SOURCE_SERIES.slice(1), value: (bucket, key) => (bucket.sources || {})[key] || 0, keyed: true})),
     chartSection("Subagents started", compact(sum((bucket) => bucket.subagents)), `${compact(sum((bucket) => bucket.done_own || 0))} done, ${compact(sum((bucket) => bucket.failed_own || 0))} failed`,
       "No subagent started in this range.",
       columnChart(history, {label: "Subagents started", series: [["subagents", "subagents started", "s-count"]], value: (bucket) => bucket.subagents, whole: true,
@@ -849,9 +896,16 @@ function homeOutsideHistory(history) {
         more: (bucket) => [["", "sessions opened", compact(bucket.opened || 0)]]})),
   ];
   const states = (row) => AGENT_STATES.filter(([status]) => row.subagents[status]).map(([status, , name]) => ["", `subagents ${name}`, compact(row.subagents[status])]);
-  const users = rankedBars(history.outside || [], (row) => row.user, (row) => row.tokens, (row) => `${compact(row.tokens)} · ${plural(row.requests, "request")}`,
-    (row) => tipOf(`${row.user}, outside the boards`, [["", "tokens", compact(row.tokens)], ["", "requests to the models", compact(row.requests)], ["", "spent", dollars(row.usd)],
-      ["", "GPU-hours", row.gpu_hours.toFixed(2)], ...states(row), ["", "MCP sessions", compact(row.sessions)], ["", "their tool calls", compact(row.session_calls)]]));
+  const split = Object.fromEntries(((history.breakdowns || {}).users || []).map((row) => [row.name, row]));
+  const outsideParts = (row) => SOURCE_SERIES.slice(1).map(([key, label, css]) => [css, label, (split[row.user] || {})[key] || 0]);
+  const outsideRows = (history.outside || []).filter((row) => outsideParts(row).some(([, , n]) => n) || row.tokens);
+  const users = outsideRows.length ? splitBars(outsideRows, (row) => esc(row.user),
+    (row) => (outsideParts(row).some(([, , n]) => n) ? outsideParts(row) : [["src-session", "outside the boards", row.tokens]]),
+    (row) => `${compact(row.tokens)} · ${plural(row.requests, "request")}`,
+    (row) => tipOf(`${row.user}, outside the boards`, [["", "tokens", compact(row.tokens)], ...outsideParts(row).filter(([, , n]) => n).map(([css, label, n]) => [css, `by ${label}`, compact(n)]),
+      ["", "requests to the models", compact(row.requests)], ["", "spent", dollars(row.usd)],
+      ["", "GPU-hours", row.gpu_hours.toFixed(2)], ...states(row), ["", "MCP sessions", compact(row.sessions)], ["", "their tool calls", compact(row.session_calls)]]))
+    : '<div class="empty-note">None in this range.</div>';
   const clients = rankedBars(history.clients, (row) => row.client, (row) => row.requests, (row) => `${compact(row.requests)} · ${compact(row.tokens)} tokens`,
     (row) => tipOf(row.client, [["", "requests to the models", compact(row.requests)], ["", "tokens", compact(row.tokens)]]));
   const counts = {};
@@ -868,7 +922,8 @@ function homeOutsideHistory(history) {
     <div class="meta sub-note">each user's own use, not of a subforum: their chats, VS Code, Claude Code and f9-swarm run, their subagents and their MCP clients</div>
     ${charts.join("")}
     <div class="home-grid">
-      <section><h3 class="home-sub">Who worked outside the boards</h3><div class="meta sub-note">tokens, and requests to the models</div>${users}</section>
+      <section><h3 class="home-sub">Who worked outside the boards</h3><div class="meta sub-note">tokens, by subagents and by their own sessions, and requests to the models</div>
+        ${legend(SOURCE_SERIES.slice(1).map(([, label, css]) => [css, `by ${label}`]))}${users}</section>
       <section><h3 class="home-sub">Apps that asked the models</h3><div class="meta sub-note">requests, and tokens</div>${clients}</section>
       <section><h3 class="home-sub">Latest subagents</h3><div class="meta sub-note">${compact(parts.reduce((total, [, , n]) => total + n, 0))} started, ${plural(files, "file")} changed</div>
         ${parts.some(([, , n]) => n) ? `${legend(parts.filter(([, , n]) => n).map(([key, name]) => [`p-${key}`, name]))}${thinBar(parts, "Subagents started in this range")}` : ""}

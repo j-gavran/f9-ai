@@ -300,6 +300,7 @@ def test_the_front_page_draws_the_history_of_any_range(swarm, runner, tmp_path):
         "w2", "claude", "claude", input_tokens=50, cached_tokens=40, output_tokens=10, usd=0.25, requests=1
     )
     board.record_usage("admin", "gone-model", "admin", output_tokens=7)  # a model no longer in the config
+    board.record_usage("admin", "claude", "admin", output_tokens=3)  # as an Admin's is kept: the same model as w2's
     own.record_usage(ME, "m", "local", input_tokens=20, role="session", client="VS Code", requests=1)
     board.record_gpu("pc01", 7200.0, True, 80, 200.0)
     own.record_gpu("m", 3600.0, True, None, 100.0)  # your subagents and chats on the GPU pcs
@@ -334,7 +335,8 @@ def test_the_front_page_draws_the_history_of_any_range(swarm, runner, tmp_path):
     days = history(**{"from": start, "to": end, "step": 86400}).json()
     assert len(days["buckets"]) == 30 and days["buckets"][-1]["start"] == midnight.timestamp()  # today, last
     today = days["buckets"][-1]
-    assert today["tokens"] == {"local": 1020, "cern": 0, "claude": 100, "other": 7} and today["own"] == 20
+    assert today["tokens"] == {"local": 1020, "cern": 0, "claude": 103, "other": 7} and today["own"] == 20
+    assert today["sources"] == {"board": 1110, "subagent": 0, "session": 20}  # where the tokens came from
     assert (today["usd"], today["requests"], today["gpu_hours"], today["kwh"]) == (0.25, 5, 3.0, 0.5)
     assert today["gpu_own"] == 1.0  # of them outside the boards
     assert today["requests_by"] == {"local": 4, "cern": 0, "claude": 1, "other": 0}  # by where they ran
@@ -360,8 +362,26 @@ def test_the_front_page_draws_the_history_of_any_range(swarm, runner, tmp_path):
     }  # fmt: skip  # one name a tool, of any server
     assert [row["mcp"] for row in days["tools"] if row["tool"] == "knowledge_search"] == [2]  # one tool, whoever called
     users = {row["user"]: row for row in days["users"]}
-    assert (users[ME]["board"], users[ME]["own"]) == (1107, 20)
-    assert days["forums"] == [{"forum": forum, "owner": ME, "tokens": 1107, "usd": 0.25}]
+    assert (users[ME]["board"], users[ME]["own"]) == (1110, 20)
+    assert days["forums"] == [{"forum": forum, "owner": ME, "tokens": 1110, "usd": 0.25}]
+    assert [row["model"] for row in days["models"]].count("claude") == 1  # one row, whatever tier it was kept under
+    found = days["breakdowns"]  # by user, model, subforum and tool: in the range, of all time, by source and by step
+    assert [(row["name"], row["total"], row["board"], row["session"], row["all_time"]) for row in found["users"]] == [
+        (ME, 1130, 1110, 20, 1130),
+    ]  # fmt: skip
+    assert [(row["name"], row["own"]) for row in found["forums"]] == [
+        (forum, False),
+        (f"{ME}, outside the boards", True),
+    ]
+    [claude] = [row for row in found["models"] if row["name"] == "claude"]
+    assert (claude["total"], claude["tier"], claude["cells"][-1], claude["cells"][0]) == (
+        103,
+        "claude",
+        [103, 0, 0],
+        None,
+    )
+    tools = {row["name"]: row for row in found["tools"]}
+    assert (tools["knowledge_search"]["session"], tools["read_file"]["board"]) == (2, 3)  # an MCP client's, an agent's
     assert {(row["model"], row["tier"]) for row in days["models"]} == {
         ("m", "local"),
         ("claude", "claude"),
@@ -381,10 +401,11 @@ def test_the_front_page_draws_the_history_of_any_range(swarm, runner, tmp_path):
     hour = now // 60 * 60 + 60
     minutes = history(**{"from": hour - 3600, "to": hour, "step": 60}).json()
     assert len(minutes["buckets"]) == 60 and minutes["buckets"][-1]["end"] == hour  # an hour, by the minute
-    assert sum(sum(bucket["tokens"].values()) for bucket in minutes["buckets"]) == 1127  # the same tokens
+    assert sum(sum(bucket["tokens"].values()) for bucket in minutes["buckets"]) == 1130  # the same tokens
     before = history(**{"from": start - 86400, "to": start, "step": 3600}).json()
     assert sum(sum(bucket["tokens"].values()) for bucket in before["buckets"]) == 0  # a day before them: none
     assert before["users"] == [] and before["forums"] == [] and before["models"] == [] and before["tools"] == []
+    assert before["breakdowns"] == {"users": [], "models": [], "forums": [], "tools": []}
     assert history(**{"from": start, "to": end, "step": 7}).json()["error"].startswith("A step is one of")
     assert history(**{"from": end, "to": start, "step": 3600}).status_code == 400  # it ends before it starts
     assert "at most 400 steps" in history(**{"from": now - 3 * 86400, "to": now, "step": 60}).json()["error"]
