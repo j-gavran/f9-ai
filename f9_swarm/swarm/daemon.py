@@ -819,11 +819,9 @@ class Swarm:
                 status = "done" if row["status"] == "done" else "failed"
                 bucket[status] += int(row["n"] or 0)
                 bucket[f"{status}_own"] += int(row["n"] or 0)
-        marks: dict[str, list[float]] = {}
         for row in raw["accepted"]:
             if (bucket := at(row)) is not None:
                 bucket["accepted"] += 1
-            marks.setdefault(row["forum"], []).append(float(row["created"]))
         for row in raw["subagents"]:
             if (bucket := at(row)) is not None:
                 bucket["subagents"] += int(row["n"] or 0)
@@ -886,13 +884,8 @@ class Swarm:
         failures = [{"kind": "task", **row} for row in raw["failed_tasks"]]
         failures += [{"kind": "subagent", **row} for row in raw["failed_agents"]]
         failures += [{"kind": "error", **row} for row in raw["errors"]]
-        lanes = [
-            {**forum, "accepted": marks.get(forum["forum"], [])}
-            for forum in forums
-            if forum["created"] < end and (forum["closed"] or time.time()) >= start
-        ]
         return {
-            "start": start, "end": end, "step": step, "buckets": buckets, "lanes": lanes,
+            "start": start, "end": end, "step": step, "buckets": buckets,
             "load": [{"model": model, "tier": self.tier(model), "cells": cells} for model, cells in sorted(loads.items())],
             "pcs": [{"host": host, "cells": cells} for host, cells in sorted(pcs.items())],
             "models": sorted(models, key=lambda row: -row["tokens"]),

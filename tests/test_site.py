@@ -1095,15 +1095,20 @@ def test_the_charts_of_home_have_round_ticks_whole_ones_for_a_count(tmp_path):
 
 def test_home_has_its_work_outside_the_boards_in_a_part_of_its_own_and_the_failures_after_the_results():
     page = FRONT.read_text()
-    assert "+ homeResults(now) + homeLatestFailures(history);" in page  # the latest failures, after the results
+    assert "homeHistory(history) + homeResults(now, history) + homeLatestFailures(history);" in page  # failures last
     breakdowns = page[page.index("function homeBreakdowns(") : page.index("function homeOutsideHistory(")]
     assert "Failures" not in breakdowns and "Outside the boards" not in breakdowns
     history = page[page.index("function homeHistory(") : page.index("function chartSection(")]
     assert "${homeOutsideHistory(history)}" in history and "Subagents started" not in history
+    assert '"The subforums"' not in history and "function lanesChart(" not in page  # no chart of the subforums
     outside = page[page.index("function homeOutsideHistory(") : page.index("function lasted(")]
     for part in ("Tokens outside the boards, by where they ran", "Subagents started", "Tool calls of the users' MCP clients",
-                 "Who worked outside the boards", "Apps that asked the models", "Latest subagents", "Latest MCP sessions"):  # fmt: skip
+                 "Who worked outside the boards", "Apps that asked the models"):  # fmt: skip
         assert part in outside
+    assert "Latest subagents" not in outside and "function homeOutside(" not in page  # no list of them on top
+    results = page[page.index("function homeResults(") : page.index("\n}\n", page.index("function latestOutside("))]
+    assert "${latestOutside(history)}" in results  # the latest subagents and MCP sessions, under the results
+    assert "Latest subagents" in results and "Latest MCP sessions" in results
 
 
 def test_each_subforum_has_a_tab_of_its_final_report():
@@ -1115,7 +1120,7 @@ def test_each_subforum_has_a_tab_of_its_final_report():
 
 def test_how_full_each_model_was_draws_every_model_or_those_its_viewer_picks_to_compare():
     page = FRONT.read_text()
-    chart = page[page.index("function modelsChart(") : page.index("// The subforums of the range")]
+    chart = page[page.index("function modelsChart(") : page.index("// A heat map of time")]
     assert 'button("", "All models", !picked.length)' in chart and "data-load-model=" in chart  # a button of each model
     assert (
         "heatChart(" in chart and "picked.map((row) =>" in chart
