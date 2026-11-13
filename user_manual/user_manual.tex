@@ -570,7 +570,8 @@ it, and the deputy accepts it:
     subforum. \\
   Subforums & Every subforum, with its owner, state and spend. \\
   Compute & The GPU pcs: how full each one is, and which models run on it. Here you reserve a pc whose GPU you
-    need, from now on for 30 minutes to a week, and release it early (Section~\ref{sec:reserve}). \\
+    need, from now or from a day and hour you pick on the calendar until another, such as for a night, and
+    release it early or cancel it (Section~\ref{sec:reserve}). \\
   Costs & What every subforum spent, in dollars, GPU-hours and kWh. \\
   Pledges & Who gives what to the swarm, and the runners. \\
   Your name & A menu: \emph{Your pledge}; and for the swarm's masters alone \emph{Swarm master}, where they pause,
@@ -788,11 +789,12 @@ for 30 minutes from now:
 f9-swarm complain --pc 12    # pc12
 \end{terminal}
 It starts nothing on the pc meanwhile, and its servers there stop at once; their agents go on on other pcs. For
-longer, reserve the pc on the \ui{Compute} page, from now on for 30 minutes to a week; a complaint is the same
-reservation, 30 minutes long. Your own Claude Code does it too, with the \texttt{reserve\_pc} tool of
-\cmd{f9-swarm mcp}. Release the pc there early, or with \texttt{release\_pc}. When the reservation ends, the
-swarm uses the pc again only while its GPU is free: it starts no server next to a job of yours, and gives the GPU
-up to any job that starts.
+longer, or for later, reserve the pc on the \ui{Compute} page: pick \ui{From} and \ui{To} on its calendar, such
+as from 23:00 today until 08:00 tomorrow for a night, up to 30 days ahead and for up to a week. A complaint is the
+same reservation, 30 minutes from now. Your own Claude Code does it too, with the \texttt{reserve\_pc} tool of
+\cmd{f9-swarm mcp}. Release a reservation there early, or cancel one to come, or with \texttt{release\_pc}. A
+reservation to come leaves the pc to the swarm until it begins. When it ends, the swarm uses the pc again only while
+its GPU is free: it starts no server next to a job of yours, and gives the GPU up to any job that starts.
 
 \subsection{Model servers}
 

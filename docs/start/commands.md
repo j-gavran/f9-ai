@@ -97,8 +97,8 @@ started. A server started by hand is never stopped.
 ## `f9-swarm complain`
 
 Keeps the swarm off the GPU of a pc you need, for 30 minutes from now. It reserves the pc, as the Compute page of
-the website does for as long as you choose, and as the `reserve_pc` tool of [`f9-swarm mcp`](without-a-board.md)
-does for your own Claude Code.
+the website does from and until a day and hour you pick, such as for a night, and as the `reserve_pc` tool of
+[`f9-swarm mcp`](without-a-board.md) does for your own Claude Code.
 
 ```bash
 f9-swarm complain --pc 12    # pc12, by its number; its name works too

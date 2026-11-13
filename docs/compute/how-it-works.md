@@ -54,13 +54,15 @@ tools run here, on local files               binary and models read from /ceph
   when the jobs of others on the GPU grow past `others_max_mib` while the server is idle. Any process of
   the configured llama-server binary is one of the swarm's servers, whoever started it, so the servers on
   one GPU do not push each other off.
-- **Reserved pcs.** A user who needs the GPU of a pc reserves it, from now on: on the Compute page of the
-  website, for 30 minutes to a week; with `f9-swarm complain --pc 12`, for 30 minutes; or with the `reserve_pc`
-  tool of `f9-swarm mcp`, as their own Claude Code is asked to. Nothing of the swarm starts on a reserved pc. Its
-  servers there stop at once, and their agents go on on other pcs. A server the probes still see there, such as
-  one that was loading, is asked again to stop every two minutes. A user who reserves a pc they hold already keeps
-  it until the later end; they, or a master, release it early. Once it ends, the pc is the swarm's again, only
-  while its GPU has room, as above.
+- **Reserved pcs.** A user who needs the GPU of a pc reserves it: on the Compute page of the website, from now or
+  from a day and hour of its calendar up to 30 days ahead, until another, such as from 23:00 today until 08:00
+  tomorrow for a night, up to a week; with `f9-swarm complain --pc 12`, for 30 minutes from now; or with the
+  `reserve_pc` tool of `f9-swarm mcp`, as their own Claude Code is asked to, from now or from a time to come.
+  While a reservation holds, nothing of the swarm starts on its pc, its servers there stop, and their agents go on
+  on other pcs; one to come leaves the pc to the swarm until it begins. A server the probes still see on a pc
+  reserved now, such as one that was loading, is asked again to stop every two minutes. A user's reservations of
+  one pc that overlap or meet are one; they, or a master, release one early or cancel one to come. Once it ends,
+  the pc is the swarm's again, only while its GPU has room, as above.
 - **The right model.** A server is used only when it serves the expected model: its alias, set with
   `--alias {name}`, or a model file of the same name. This also covers servers started by hand, which
   report their file.

@@ -957,12 +957,14 @@ class Swarm:
 
     def compute(self) -> list[dict[str, Any]]:
         """Return the GPU pcs, as the runners saw them at their latest probe, for the front page: each with its
-        reservations that hold now, `reserved`.
+        reservations that hold now, `reserved`, and those to come, `upcoming`.
         """
         report = host_report(self.hosts, self.pool.states(self.hosts))
-        held = self.pool.reservations_now()
+        now, booked = time.time(), self.pool.reservations_ahead()
         for host in report:
-            host["reserved"] = [dataclasses.asdict(found) for found in held if found.pc == host["name"]]
+            mine = [dataclasses.asdict(found) for found in booked if found.pc == host["name"]]
+            host["reserved"] = [found for found in mine if found["since"] <= now]
+            host["upcoming"] = [found for found in mine if found["since"] > now]
         return report
 
     # The pcs the users reserve.
@@ -975,42 +977,61 @@ class Swarm:
             raise BoardError(str(e)) from None
 
     def reserve(self, user: str, data: dict[str, Any]) -> dict[str, Any]:
-        """Reserve the pc that `data` names for `user`, for its `minutes` from now: the swarm keeps off it, and its
-        servers there stop now, whatever runs. Return the reservation, the servers the latest probe saw up or loading
-        there, and the users whose runners were asked to stop them.
+        """Reserve the pc that `data` names for `user`, from its `start` until its `end`, in seconds since 1970, or for
+        its `minutes` from its `start`, by default now: the swarm keeps off it while it holds, and its servers there
+        stop, at once when it holds now.
+        Return the reservation, with those of `user` of the pc it overlaps or meets; the servers the latest probe saw
+        up or loading there, which stop now; and the users whose runners were asked to stop them.
         """
         pc = self.pc_named(str(data.get("pc") or ""))
+        now = time.time()
         try:
-            minutes = reservations.minutes_of(data.get("minutes"))
+            since, until = reservations.times_of(data.get("start"), data.get("minutes"), data.get("end"), now)
         except ValueError as e:
             raise BoardError(str(e)) from None
-        made = self.pool.reserve(pc, user, minutes)
-        held = reservations.held_text(made)
-        served = [
-            name for name, model in self.config.models.items() if isinstance(model, LocalModel) and pc in model.hosts
-        ]
-        asked = self.pool.clear(pc, served, held)
-        [state] = self.pool.states([host for host in self.hosts if host.name == pc])
-        running = sorted(name for name, server in state.servers.items() if server.healthy or server.supervised)
-        text = f"{held}, for {minutes:g} minutes from now: the swarm keeps off it"
+        made = self.pool.reserve(pc, user, since, until)
+        held = reservations.held_text(made, now)
+        asked: list[str] = []
+        running: list[str] = []
+        if made.since <= now:  # it holds now: the servers there stop at once; else as it begins, see Pool.keep_off
+            served = [
+                name
+                for name, model in self.config.models.items()
+                if isinstance(model, LocalModel) and pc in model.hosts
+            ]
+            asked = self.pool.clear(pc, served, held)
+            [state] = self.pool.states([host for host in self.hosts if host.name == pc])
+            running = sorted(name for name, server in state.servers.items() if server.healthy or server.supervised)
+        text = f"{held}: the swarm keeps off it"
         self.board.log(reservations.KIND, user, pc, text)
         logger.info(text)
         return {"reservation": dataclasses.asdict(made), "servers": running, "asked": asked}
 
     def unreserve(self, user: str, data: dict[str, Any]) -> dict[str, Any]:
-        """Release the reservation of the pc that `data` names: `user`'s own, or a master's of another user, whom
-        `data` names; the swarm uses the pc again, once its GPU is free. Return the pc.
+        """Release a reservation, or cancel one to come: the one `data` names by its `id`; else the one of the pc it
+        names, by `user`, or by the user it names, that holds now, else their next one. `user` releases their own; a
+        master any. Return the pc and the reservation.
         """
-        pc = self.pc_named(str(data.get("pc") or ""))
-        whose = str(data.get("user") or user)
-        if whose != user and not self.is_master(user):
-            raise Forbidden(f"The reservation of {pc} is {whose}'s: they release it, or a master does.")
-        if not self.pool.unreserve(pc, whose):
-            raise NotFound(f"{whose} holds no reservation of {pc} now.")
-        text = f"{user} released the reservation of {pc}{f' by {whose}' if whose != user else ''}"
-        self.board.log(reservations.KIND, user, pc, text)
+        ident = str(data.get("id") or "")
+        if ident:
+            found = self.pool.reservation(ident)
+            if found is None:
+                raise NotFound("No such reservation now: it is over, or released already.")
+        else:
+            pc = self.pc_named(str(data.get("pc") or ""))
+            whose = str(data.get("user") or user)
+            found = self.pool.next_reservation(pc, whose)
+            if found is None:
+                raise NotFound(f"{whose} holds no reservation of {pc} now, nor one to come.")
+        if found.user != user and not self.is_master(user):
+            raise Forbidden(f"The reservation of {found.pc} is {found.user}'s: they release it, or a master does.")
+        if self.pool.unreserve(found.id) is None:
+            raise NotFound("No such reservation now: it is over, or released already.")
+        whose = "their" if found.user == user else f"{found.user}'s"
+        text = f"{user} released {whose} reservation of {found.pc} {reservations.span_text(found)}"
+        self.board.log(reservations.KIND, user, found.pc, text)
         logger.info(text)
-        return {"released": pc}
+        return {"released": found.pc, "reservation": dataclasses.asdict(found)}
 
     def costs(self) -> dict[str, Any]:
         """Return what every subforum spent together, for the front page, with the owner and state of each; and what
