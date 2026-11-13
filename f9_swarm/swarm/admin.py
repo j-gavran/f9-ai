@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from f9_swarm.agents.tools import ToolError
 from f9_swarm.config import Config, Model
 from f9_swarm.log import logger
 from f9_swarm.swarm.board import Board, BoardError, counted, plural, task_number, task_ref, tool_counts
@@ -21,6 +22,8 @@ from f9_swarm.swarm.closures import summary
 from f9_swarm.swarm.crew import Crew
 from f9_swarm.swarm.lifecycle import caps_text, spend_text, time_left, time_text
 from f9_swarm.swarm.roles import DeskModels
+from f9_swarm.swarm.tools import CODE_TOOLS, code_explain, code_read, code_search
+from f9_swarm.swarm.tools import SPECS as AGENT_SPECS
 
 URGENT = 3  # items of these stakes wake the Admin at once, such as blockers for it, challenged conclusions, the report
 ROLE_PROMPT_CHARS = 300  # of the prompt of a role of the library, as the Admin reads it
@@ -54,13 +57,22 @@ AREA_TASKS = 10  # or tasks of work open or under way
 AREA_STRAYS = 3  # tasks of work open or under way in no subforum, while some are open, from which the briefing says so
 WAKE = "wake"  # the key of the Admin's wake among the processes of the executor
 SHARED = 0o640  # the files of a wake: the daemon writes its order, the runner of the swarm's owner its result
+CODE_BASE = (
+    "The swarm has a code base: git repositories the users added, such as the group's analysis code, each with a "
+    "graph of its code, which you and every agent read. When the goal concerns one of them, see what is there with "
+    "code_search without repo, find the parts you need with code_search, see what a symbol connects to with "
+    "code_explain and read files with code_read, before you plan; name the repository, its files and its symbols in "
+    "the tasks you make, as the agents read it too. Its repositories are shared copies: no task changes them."
+)
 
 
 def manual_of(config: Config) -> str:
-    """Return the Admin's manual, of the subforum's version of the prompts or else the config's, and after it the
-    skills of the swarm that name the Admin, such as swarm-architect.
+    """Return the Admin's manual, of the subforum's version of the prompts or else the config's, with the code base
+    when the swarm has one, and after it the skills of the swarm that name the Admin, such as swarm-architect.
     """
     manual = config.prompts.text("admin.md") or MANUAL
+    if config.swarm.code_dir:
+        manual = f"{manual}\n\n{CODE_BASE}"
     skills = [skill for skill in config.skills.values() if "admin" in skill.agents]
     if not skills:
         return manual
@@ -520,6 +532,7 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         {"reason": {"type": "string"}},
         ["reason"],
     ),
+    **{name: AGENT_SPECS[name] for name in CODE_TOOLS},  # the code base, which every agent reads
 }
 
 
@@ -562,10 +575,19 @@ class AdminTools:
             return "Error: arguments must be a JSON object."
         try:
             return str(getattr(self, f"_{name}")(**kwargs))
-        except HubError as e:
+        except (HubError, ToolError) as e:
             return f"Error: {e}"
         except (TypeError, ValueError) as e:
             return f"Error: wrong arguments for {name}: {e}"
+
+    def _code_search(self, repo: str = "", query: str = "") -> str:
+        return code_search(self.client, repo, query)
+
+    def _code_explain(self, repo: str, symbol: str) -> str:
+        return code_explain(self.client, repo, symbol)
+
+    def _code_read(self, repo: str, path: str = "", offset: int = 0) -> str:
+        return code_read(self.client, repo, path, offset)
 
     def _files(self, path: str = "") -> str:
         found = self.client.get("/api/files", at=path)

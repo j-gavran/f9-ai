@@ -598,6 +598,33 @@ def board_tools(
     return {**tools, "report": REPORTS[kind]}
 
 
+CODE_TOOLS = ("code_search", "code_explain", "code_read")  # every agent's, the Admin's too, and every user's
+
+
+def code_search(client: Any, repo: str = "", query: str = "") -> str:
+    """Return the answer of tool code_search through `client`, of the daemon: the code base's repositories without
+    `repo`, else the part of the graph of `repo` that answers `query`.
+    """
+    if not repo.strip():
+        lines = [repo_line(found) for found in client.get("/api/code")["repos"]]
+        return "\n".join(lines) or "The code base has no repository yet: a user adds one on its page of the website."
+    if not query.strip():
+        raise ToolError("Give a question, or words, to look for in the repository.")
+    return str(client.get(f"/api/code/{quote(repo.strip())}/search", q=query))
+
+
+def code_explain(client: Any, repo: str, symbol: str) -> str:
+    """Return the answer of tool code_explain through `client`: what `symbol` of `repo` is, and what it connects to."""
+    return str(client.get(f"/api/code/{quote(repo.strip())}/explain", symbol=symbol))
+
+
+def code_read(client: Any, repo: str, path: str = "", offset: int = 0) -> str:
+    """Return the answer of tool code_read through `client`: file `path` of `repo`, a page from `offset`, or a folder's
+    entries.
+    """
+    return str(client.get(f"/api/code/{quote(repo.strip())}/read", file=path, offset=int(offset)))
+
+
 def repo_line(found: dict[str, Any]) -> str:
     """Return a repository of the code base in a line, for a model: its name, branch and commit, its graph, and where
     it comes from and is.
@@ -708,21 +735,13 @@ class SourceTools:
         return "\n".join(lines)
 
     def _code_search(self, repo: str = "", query: str = "") -> str:
-        if not repo.strip():
-            lines = [repo_line(found) for found in self.client.get("/api/code")["repos"]]
-            return (
-                "\n".join(lines) or "The code base has no repository yet: a user adds one on its page of the website."
-            )
-        if not query.strip():
-            raise ToolError("Give a question, or words, to look for in the repository.")
-        return str(self.client.get(f"/api/code/{quote(repo.strip())}/search", q=query))
+        return code_search(self.client, repo, query)
 
     def _code_explain(self, repo: str, symbol: str) -> str:
-        return str(self.client.get(f"/api/code/{quote(repo.strip())}/explain", symbol=symbol))
+        return code_explain(self.client, repo, symbol)
 
     def _code_read(self, repo: str, path: str = "", offset: int = 0) -> str:
-        found = self.client.get(f"/api/code/{quote(repo.strip())}/read", file=path, offset=int(offset))
-        return truncate(str(found), self.config.max_output_chars)
+        return truncate(code_read(self.client, repo, path, offset), self.config.max_output_chars)
 
     def _arxiv_search(self, query: str, max: int = 10) -> str:  # noqa: A002  the name the model sees
         lines = []
