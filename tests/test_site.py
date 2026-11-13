@@ -1,5 +1,6 @@
 import datetime as dt
 import json
+import math
 import os
 import re
 import shutil
@@ -1130,22 +1131,65 @@ def test_the_charts_of_home_have_round_ticks_whole_ones_for_a_count(tmp_path):
     assert "Show as a table" not in front and "sparkline" not in front  # every measure a chart of its own
 
 
-def test_home_has_its_work_outside_the_boards_in_a_part_of_its_own_and_the_failures_after_the_results():
+def test_home_draws_each_measure_on_a_card_of_its_own_and_the_work_outside_the_boards_last():
     page = FRONT.read_text()
-    assert "homeHistory(history) + homeResults(now, history) + homeLatestFailures(history);" in page  # failures last
-    breakdowns = page[page.index("function homeBreakdowns(") : page.index("function homeOutsideHistory(")]
-    assert "Failures" not in breakdowns and "Outside the boards" not in breakdowns
+    assert "return homeNow(now, hosts) + homeModels(now) + homeGpus(hosts) + homeHistory(history);" in page  # no lists
+    for gone in ("function homeResults(", "function homeLatestFailures(", "function latestOutside(", "Latest subagents",
+                 "Latest MCP sessions", "The latest failures", "Who worked outside the boards", "Apps that asked the models",
+                 "ramp-ink"):  # fmt: skip
+        assert gone not in page
+    assert "--viz-ink" not in (FRONT.parent / "site.css").read_text()  # no black ink for the activity
+    section = page[page.index("function chartSection(") : page.index("\n}\n", page.index("function chartSection("))]
+    assert '<section class="card chart-card">' in section  # each measure on a card of its own
     history = page[page.index("function homeHistory(") : page.index("function chartSection(")]
-    assert "${homeOutsideHistory(history)}" in history and "Subagents started" not in history
-    assert '"The subforums"' not in history and "function lanesChart(" not in page  # no chart of the subforums
-    outside = page[page.index("function homeOutsideHistory(") : page.index("function lasted(")]
-    for part in ("Tokens outside the boards, by where they ran", "Subagents started", "Tool calls of the users' MCP clients",
-                 "Who worked outside the boards", "Apps that asked the models"):  # fmt: skip
+    assert '<div class="card home part-head" id="history">' in history and "${homeOutsideHistory(history)}" in history
+    breakdown = page[page.index("function breakdownSection(") : page.index("// Totals split into their parts")]
+    assert "laneChart(rows, history, sources," in breakdown and "heatChart(" not in breakdown  # lanes, not heat
+    outside = page[page.index("function homeOutsideHistory(") : page.index("function ticks(")]
+    for part in (
+        "Tokens outside the boards, by where they ran",
+        "Subagents started",
+        "Tool calls of the users' MCP clients",
+    ):
         assert part in outside
-    assert "Latest subagents" not in outside and "function homeOutside(" not in page  # no list of them on top
-    results = page[page.index("function homeResults(") : page.index("\n}\n", page.index("function latestOutside("))]
-    assert "${latestOutside(history)}" in results  # the latest subagents and MCP sessions, under the results
-    assert "Latest subagents" in results and "Latest MCP sessions" in results
+    assert '<div class="card home part-head"><div class="label">Outside the boards</div>' in outside
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_a_breakdown_draws_a_lane_each_in_the_colors_of_where_the_work_came_from(tmp_path):
+    page = FRONT.read_text()
+    charts = page[page.index("const esc = ") : page.index("\n}\n", page.index("function heatTip(")) + 3]
+    script = tmp_path / "lanes.js"
+    script.write_text(
+        charts
+        + """
+      const history = {start: 0, end: 300, step: 100, buckets: [0, 1, 2].map((i) => ({start: i * 100, end: i * 100 + 100}))};
+      const rows = [{name: "jang", cells: [[1000, 10, 0], null, [0, 0, 5]]}, {name: "miham", cells: [null, [0, 0, 1], null]}];
+      const svg = laneChart(rows, history, SOURCE_SERIES, "Who used the swarm", "tokens", "b-users");
+      const columns = [...svg.matchAll(/<g class="lane-step" data-bucket="(\\d+)" data-heat="b-users (\\d+) \\d+">(.*?)<\\/g>/g)].map((m) => ({
+        row: Number(m[2]), step: Number(m[1]), parts: [...m[3].matchAll(/class="(src-[a-z]+)"/g)].map((c) => c[1]),
+        top: Math.min(...[...m[3].matchAll(/Q[\\d.]+,([\\d.]+)/g)].map((q) => Number(q[1]))),
+        floor: Number(/<rect class="hit" x="[\\d.]+" y="([\\d.]+)"/.exec(m[3])[1]) + LANE.height}));
+      process.stdout.write(JSON.stringify({columns, lane: LANE, tip: heatTip("b-users 0 0")[1], miham: heatTip("b-users 1 1")[1],
+        none: laneChart([{name: "x", cells: [null, null, null]}], history, SOURCE_SERIES, "x", "tokens", "b-x")}));
+    """
+    )
+    found = json.loads(
+        subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60).stdout
+    )
+    columns = {(column["row"], column["step"]): column for column in found["columns"]}
+    assert set(columns) == {(0, 0), (0, 2), (1, 1)}  # a column for each step that did something, in its row's lane
+    assert columns[0, 0]["parts"] == ["src-board", "src-subagent"]  # split by where it came from, from the floor up
+    assert columns[0, 2]["parts"] == columns[1, 1]["parts"] == ["src-session"]
+    height = found["lane"]["height"]
+    assert columns[0, 0]["top"] == pytest.approx(columns[0, 0]["floor"] - height, abs=0.01)  # the most, the lane full
+    tall = math.log1p(1) / math.log1p(1010) * height  # 1 token of 1,010 at most: on a scale of logarithms
+    assert columns[1, 1]["top"] == pytest.approx(columns[1, 1]["floor"] - tall, abs=0.01)
+    assert columns[1, 1]["floor"] - columns[0, 0]["floor"] == found["lane"]["pitch"]  # the next lane, below
+    assert found["tip"] == [["", "tokens", "1,010"], ["src-board", "by agents of subforums", "1,000"],
+                            ["src-subagent", "by subagents", "10"]]  # fmt: skip
+    assert found["miham"] == [["", "tokens", "1"], ["src-session", "by chats, VS Code, Claude Code and runs", "1"]]
+    assert found["none"] is None  # no lanes when no row did anything
 
 
 def test_each_subforum_has_a_tab_of_its_final_report():

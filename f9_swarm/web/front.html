@@ -190,9 +190,6 @@ const TASK_PARTS = [
 ];
 const WHAT = {task: "a task", admin: "the Admin", agent: "an agent without a board", session: "a chat's request"};
 const VIAS = [["board", "agents of subforums"], ["agent", "subagents"], ["mcp", "MCP clients"]];
-// A subagent's state, the key of its color, and its name.
-const AGENT_STATES = [["done", "done", "done"], ["running", "working", "running"], ["waiting", "waiting", "waiting"], ["failed", "failed", "failed"],
-  ["stopped", "stopped", "stopped"]];
 const FOCUSED_STEPS = 120;  // a chart of more steps than this leaves them out of the keyboard's way: they show on hover
 // The series of a chart by where its models run, in the order they stack: [key, name, class].
 const TIER_SERIES = [["local", "GPU pcs", "tier-local"], ["cern", "CERN", "tier-cern"], ["claude", "Claude", "tier-claude"], ["other", "other", "tier-other"]];
@@ -211,6 +208,7 @@ const SHORTEST = 300;  // the shortest range, in seconds: five steps of a minute
 const RANGE_KEY = "f9-swarm-home-range";  // where this tab keeps the range its viewer picked
 const MODELS_KEY = "f9-swarm-home-models";  // and the models its viewer picked of How full each model was, or none
 const HEAT = 6;  // the steps of a heat map, from little to all: its color ever stronger
+const LANE = {height: 30, pitch: 42};  // a lane of a breakdown, and the room it takes with the gap to the next
 // The charts of time share their geometry, so that their times line up, one above the other.
 const TIME = {width: 760, left: 150, right: 10};
 TIME.plot = TIME.width - TIME.left - TIME.right;
@@ -272,16 +270,6 @@ function thinBar(parts, label) {
 
 function legend(items) {
   return `<div class="legend">${items.map(([key, name, shape = "box"]) => `<span><i class="${shape} ${key}"></i>${esc(name)}</span>`).join("")}</div>`;
-}
-
-// Bars of one hue from one baseline, the largest first: each row its name, its bar and its figure.
-function rankedBars(rows, label, value, figure, tip, color = () => "") {
-  if (!rows.length) return '<div class="empty-note">None in this range.</div>';
-  const max = Math.max(...rows.map(value), 1);
-  return `<div class="ranked">${rows.map((row) => `<div class="ranked-row" ${tip(row)}>
-    <span class="ranked-name">${esc(label(row))}</span>
-    <span class="ranked-track"><i class="${color(row)}" style="width:${Math.max((value(row) / max) * 100, 0.5).toFixed(2)}%"></i></span>
-    <span class="ranked-fig">${esc(figure(row))}</span></div>`).join("")}</div>`;
 }
 
 // The range of time drawn: kept in this tab, and reached by the presets, the steps, panning, zooming out, and a drag
@@ -375,7 +363,7 @@ async function viewHome() {
   const range = `/api/history?${new URLSearchParams({from: bounds.from, to: bounds.to, step: bounds.step})}`;
   const [now, history, hosts] = await Promise.all([api("/api/activity"), apiQuery(range), api("/api/compute").catch(() => [])]);
   homeDrawn = {from: history.start, to: history.end, step: history.step, buckets: history.buckets};
-  return homeNow(now, hosts) + homeModels(now) + homeGpus(hosts) + homeHistory(history) + homeResults(now, history) + homeLatestFailures(history);
+  return homeNow(now, hosts) + homeModels(now) + homeGpus(hosts) + homeHistory(history);
 }
 
 // A GET of the daemon's API at `path`, which has its own query already.
@@ -491,9 +479,9 @@ function homeGpus(hosts) {
     <div class="meta" style="margin-top:6px">As the runners last saw them, with each server's requests at that moment; <a href="#/compute">Compute</a> has every detail.</div></div>`;
 }
 
-// The history of the range picked: a chart of time for each measure, all of one size and their times one above the
-// other, which a drag or a click zooms into; then what the range holds by model, user, subforum, tool and client, and
-// its failures.
+// The history of the range picked: a chart of time for each measure, each on a card of its own, all of one size and
+// their times one above the other, which a drag or a click zooms into; then what each user, model, subforum and tool
+// did in it; then the work outside the boards.
 function homeHistory(history) {
   const bounds = {from: history.start, to: history.end, step: history.step};
   const sum = (pick) => history.buckets.reduce((total, bucket) => total + pick(bucket), 0);
@@ -535,14 +523,14 @@ function homeHistory(history) {
       heatChart(history.pcs.map((row) => ({name: row.host, color: "tier-local", cells: row.cells})), history, pcCell, "Each GPU pc's work in each step", "busy", "pc")),
     modelsChart(history),
   ];
-  return `<div class="card home" id="history"><div class="label">History</div><h2 class="home-title">What the swarm did</h2>
-    ${rangeControls(bounds)}${charts.join("")}${homeBreakdowns(history)}${homeOutsideHistory(history)}</div>`;
+  return `<div class="card home part-head" id="history"><div class="label">History</div><h2 class="home-title">What the swarm did</h2>
+    ${rangeControls(bounds)}</div>${charts.join("")}${homeBreakdowns(history)}${homeOutsideHistory(history)}`;
 }
 
-// A measure of the history: its heading with its total in the range, a note under it, and its chart, or `empty` when
-// the range has none of it.
+// A measure of the history, on a card of its own: its heading with its total in the range, a note under it, and its
+// chart, or `empty` when the range has none of it.
 function chartSection(title, total, note, empty, chart) {
-  return `<section class="history-chart"><h3 class="home-sub">${esc(title)}${chart && total ? ` <b class="chart-total">${esc(total)}</b>` : ""}</h3>
+  return `<section class="card chart-card"><h3 class="home-sub">${esc(title)}${chart && total ? ` <b class="chart-total">${esc(total)}</b>` : ""}</h3>
     ${note ? `<div class="meta sub-note">${esc(note)}</div>` : ""}${chart || `<div class="empty-note">${esc(empty)}</div>`}</section>`;
 }
 
@@ -710,7 +698,7 @@ function heatChart(rows, history, cellOf, label, what, kind) {
   const buckets = history.buckets;
   if (!rows.some((row) => row.cells.some(Boolean))) return null;
   homeHeat[kind] = {rows, buckets, step: bounds.step, cellOf};
-  const rowH = 20, top = 4, axisH = 22;
+  const rowH = 28, top = 4, axisH = 22;
   const height = top + rows.length * rowH + axisH;
   const body = rows.map((row, index) => {
     const yy = top + index * rowH;
@@ -721,18 +709,61 @@ function heatChart(rows, history, cellOf, label, what, kind) {
       const found = cellOf(cell);
       const x = timeX(bounds, bucket.start), width = Math.max(timeX(bounds, bucket.end) - x - (buckets.length <= 120 ? 1 : 0), 0.6);
       const level = Math.min(HEAT - 1, Math.floor(found.share * HEAT));
-      const wait = found.waiting ? `<rect class="wait" x="${x.toFixed(2)}" y="${yy}" width="${width.toFixed(2)}" height="2"/>` : "";
-      return `<rect class="${row.color} heat-${level}" data-bucket="${step}" data-heat="${kind} ${index} ${step}" x="${x.toFixed(2)}" y="${yy + 2}" width="${width.toFixed(2)}" height="${rowH - 4}"/>${wait}`;
+      const wait = found.waiting ? `<rect class="wait" x="${x.toFixed(2)}" y="${yy + 1}" width="${width.toFixed(2)}" height="2.5"/>` : "";
+      return `<rect class="${row.color} heat-${level}" data-bucket="${step}" data-heat="${kind} ${index} ${step}" x="${x.toFixed(2)}" y="${yy + 4}" width="${width.toFixed(2)}" height="${rowH - 8}" rx="2"/>${wait}`;
     }).join("");
     return `<text class="lane-name" x="${TIME.left - 10}" y="${yy + rowH / 2 + 4}" text-anchor="end">${esc(name)}</text>${marks}`;
   }).join("");
-  const ramp = kind === "pc" ? "tier-local" : "ramp-ink";
+  const ramp = kind === "pc" ? "tier-local" : "ramp-neutral";  // a model's in the color of where it runs, above
   const scale = Array.from({length: HEAT}, (_, level) => `<i class="heat-swatch ${ramp} heat-${level}"></i>`).join("");
   const waits = rows.some((row) => row.cells.some((cell) => cell && cellOf(cell).waiting));
   const tiers = kind === "model" ? TIER_ORDER.filter((tier) => rows.some((row) => row.tier === tier)).map((tier) => `<span><i class="box tier-${tier}"></i>${TIER_NAMES[tier]}</span>`).join("") : "";
-  const sampled = kind === "pc" || kind === "model";  // samples, of which a step may have none; else counts, of which none is none
-  const key = `<div class="legend">${tiers}<span>${esc(what)}: ${sampled ? "none" : "little"} ${scale} ${sampled ? "all" : "most"}</span>${waits ? '<span><i class="box wait"></i>shares waited for it</span>' : ""}<span>${sampled ? "no cell: no sample" : "no cell: none"}</span></div>`;
+  const key = `<div class="legend">${tiers}<span>${esc(what)}: none ${scale} all</span>${waits ? '<span><i class="box wait"></i>shares waited for it</span>' : ""}<span>no cell: no sample</span></div>`;
   return `${key}${timeSvg(height, `${label}, ${rangeName(bounds)}`, `${body}${timeAxis(bounds, buckets, height - 6)}`)}`;
+}
+
+// The work of each row of a breakdown in time: a lane each, and in it a column for each step as tall as its `unit`, on
+// a scale of logarithms, as the most active do thousands of times more than the least, the same scale for every lane;
+// each column split into where its work came from, in the colors of `sources`, the order of the daemon's cells, from
+// the floor up. A column's tooltip says how much of each. None, null, when no row did anything.
+function laneChart(rows, history, sources, label, unit, kind) {
+  const bounds = {from: history.start, to: history.end, step: history.step};
+  const buckets = history.buckets;
+  const sumOf = (cell) => (cell ? cell.reduce((total, n) => total + n, 0) : 0);
+  const most = Math.max(...rows.flatMap((row) => row.cells.map(sumOf)), 0);
+  if (!most) return null;
+  const cellOf = (cell) => ({rows: [["", unit, compact(sumOf(cell))],
+    ...sources.map(([, name, css], index) => (cell[index] ? [css, `by ${name}`, compact(cell[index])] : null)).filter(Boolean)]});
+  homeHeat[kind] = {rows, buckets, step: bounds.step, cellOf};
+  const top = 6, axisH = 22;
+  const height = top + rows.length * LANE.pitch + axisH;
+  const body = rows.map((row, index) => {
+    const floor = top + index * LANE.pitch + LANE.height;
+    const name = row.name.length > 22 ? `${row.name.slice(0, 21)}…` : row.name;
+    const columns = buckets.map((bucket, step) => {
+      const cell = row.cells[step];
+      const total = sumOf(cell);
+      if (!total) return "";
+      const x0 = timeX(bounds, bucket.start), band = timeX(bounds, bucket.end) - x0;
+      const barW = band >= 6 ? Math.min(24, band - 2) : Math.max(band, 0.6);
+      const x = x0 + (band - barW) / 2;
+      const tall = Math.max((Math.log1p(total) / Math.log1p(most)) * LANE.height, 2);
+      const gap = barW >= 4 && tall >= 10 ? 1.5 : 0;  // the surface between the parts of a column
+      const present = sources.map((source, part) => [source[2], (cell || [])[part] || 0]).filter(([, n]) => n);
+      let base = floor;
+      const parts = present.map(([css, n], order) => {
+        const h = (n / total) * tall;
+        const last = order === present.length - 1;
+        const topY = base - h;
+        base = topY;
+        return `<path class="${css}" d="${columnPath(x, last ? topY : topY + gap, barW, Math.max(h - (last ? 0 : gap), 0.6), last)}"/>`;
+      }).join("");
+      return `<g class="lane-step" data-bucket="${step}" data-heat="${kind} ${index} ${step}"><rect class="hit" x="${x0.toFixed(2)}" y="${floor - LANE.height}" width="${Math.max(band, 1).toFixed(2)}" height="${LANE.height}"/>${parts}</g>`;
+    }).join("");
+    return `<text class="lane-name" x="${TIME.left - 10}" y="${floor - LANE.height / 2 + 4}" text-anchor="end">${esc(name)}</text>
+      <line class="lane-floor" x1="${TIME.left}" x2="${TIME.width - TIME.right}" y1="${floor}" y2="${floor}"/>${columns}`;
+  }).join("");
+  return timeSvg(height, `${label}, ${rangeName(bounds)}`, `${body}${timeAxis(bounds, buckets, height - 6)}`);
 }
 
 // The tooltip of a cell of a heat map, made when the pointer comes: [title, rows].
@@ -780,26 +811,21 @@ function homeBreakdowns(history) {
   ].join("");
 }
 
-// A breakdown of the range, of `rows` of the daemon: its heat map of time, one row each, the darker the more `unit` in
-// a step, on a scale of logarithms, as the most active do thousands of times more than the least; then each row's
-// total, split into `sources`, with its total of all time. `name` gives a row's name as HTML, `tip` the rows of its
-// tooltip besides its totals, and `extra` what its figure says after its total.
+// A breakdown of the range, of `rows` of the daemon, on a card of its own: a lane each of its `unit` in time (see
+// laneChart); then each row's total, split into `sources` as its lane, with its total of all time. One legend, of the
+// sources, for both. `name` gives a row's name as HTML, `tip` the rows of its tooltip besides its totals, and `extra`
+// what its figure says after its total.
 function breakdownSection(history, rows, kind, title, unit, sources, name, tip, extra) {
-  const note = `the ${rows.length} that did the most in this range: a row each, darker the more ${unit} in a step`;
-  if (!rows.length) return `<section class="breakdown"><h3 class="home-sub">${esc(title)}</h3><div class="empty-note">None in this range.</div></section>`;
-  const sumOf = (cell) => (cell ? cell.reduce((total, n) => total + n, 0) : 0);
-  const most = Math.max(...rows.flatMap((row) => row.cells.map(sumOf)), 1);
-  const cellOf = (cell) => ({
-    share: Math.log1p(sumOf(cell)) / Math.log1p(most) - 1e-9, waiting: 0,
-    rows: [["", unit, compact(sumOf(cell))], ...sources.map(([, label, css], index) => (cell[index] ? [css, `by ${label}`, compact(cell[index])] : null)).filter(Boolean)],
-  });
-  const heat = heatChart(rows.map((row) => ({name: row.name, color: "ramp-ink", cells: row.cells})), history, cellOf, `${title}: ${unit} in each step`, unit, `b-${kind}`);
+  const note = `the ${rows.length} that did the most in this range: a lane each, a column for each step as tall as its ${unit}, on a scale of logarithms`;
+  if (!rows.length) return `<section class="card chart-card breakdown"><h3 class="home-sub">${esc(title)}</h3><div class="empty-note">None in this range.</div></section>`;
+  const lanes = laneChart(rows, history, sources, `${title}: ${unit} in each step`, unit, `b-${kind}`);
   const parts = (row) => sources.map(([key, label, css]) => [css, label, row[key] || 0]);
   const bars = splitBars(rows, name, parts, (row) => `${compact(row.total)}${extra(row)} · all time ${compact(row.all_time)}`,
     (row) => tipOf(row.name, [["", `${unit} in this range`, compact(row.total)], ["", `${unit} of all time`, compact(row.all_time)],
       ...sources.filter(([key]) => row[key]).map(([key, label, css]) => [css, `by ${label}`, compact(row[key])]), ...tip(row)]));
-  return `<section class="breakdown"><h3 class="home-sub">${esc(title)}</h3><div class="meta sub-note">${esc(note)}</div>
-    ${legend(sources.filter(([key]) => rows.some((row) => row[key])).map(([, label, css]) => [css, `by ${label}`]))}${heat || ""}${bars}</section>`;
+  return `<section class="card chart-card breakdown"><h3 class="home-sub">${esc(title)}</h3><div class="meta sub-note">${esc(note)}</div>
+    ${legend(sources.filter(([key]) => rows.some((row) => row[key])).map(([, label, css]) => [css, `by ${label}`]))}${lanes || ""}
+    <h4 class="totals-head">In all, in this range</h4>${bars}</section>`;
 }
 
 // Totals split into their parts, as bars from one baseline, the largest first: each row its name (HTML), its bar of
@@ -815,8 +841,7 @@ function splitBars(rows, name, parts, figure, tip) {
 }
 
 // The work outside the boards in the range: each user's own use, by their chats, VS Code, Claude Code and f9-swarm
-// run, their subagents and their MCP clients. Its charts of time, lined up with those above; then who did it, and with
-// which apps. The latest subagents and MCP sessions are under Results.
+// run, their subagents and their MCP clients, in charts of time lined up with those above.
 function homeOutsideHistory(history) {
   const sum = (pick) => history.buckets.reduce((total, bucket) => total + pick(bucket), 0);
   const fromClients = (bucket) => Object.entries(bucket.own_clients || {}).sort((a, b) => b[1] - a[1]).map(([client, n]) => ["", `from ${client}`, compact(n)]);
@@ -839,60 +864,9 @@ function homeOutsideHistory(history) {
       columnChart(history, {label: "MCP tool calls", series: [["mcp", "MCP tool calls", "s-count"]], value: (bucket) => bucket.tools.mcp || 0, whole: true,
         more: (bucket) => [["", "sessions opened", compact(bucket.opened || 0)]]})),
   ];
-  const states = (row) => AGENT_STATES.filter(([status]) => row.subagents[status]).map(([status, , name]) => ["", `subagents ${name}`, compact(row.subagents[status])]);
-  const split = Object.fromEntries(((history.breakdowns || {}).users || []).map((row) => [row.name, row]));
-  const outsideParts = (row) => SOURCE_SERIES.slice(1).map(([key, label, css]) => [css, label, (split[row.user] || {})[key] || 0]);
-  const outsideRows = (history.outside || []).filter((row) => outsideParts(row).some(([, , n]) => n) || row.tokens);
-  const users = outsideRows.length ? splitBars(outsideRows, (row) => esc(row.user),
-    (row) => (outsideParts(row).some(([, , n]) => n) ? outsideParts(row) : [["src-session", "outside the boards", row.tokens]]),
-    (row) => `${compact(row.tokens)} · ${plural(row.requests, "request")}`,
-    (row) => tipOf(`${row.user}, outside the boards`, [["", "tokens", compact(row.tokens)], ...outsideParts(row).filter(([, , n]) => n).map(([css, label, n]) => [css, `by ${label}`, compact(n)]),
-      ["", "requests to the models", compact(row.requests)], ["", "spent", dollars(row.usd)],
-      ["", "GPU-hours", row.gpu_hours.toFixed(2)], ...states(row), ["", "MCP sessions", compact(row.sessions)], ["", "their tool calls", compact(row.session_calls)]]))
-    : '<div class="empty-note">None in this range.</div>';
-  const clients = rankedBars(history.clients, (row) => row.client, (row) => row.requests, (row) => `${compact(row.requests)} · ${compact(row.tokens)} tokens`,
-    (row) => tipOf(row.client, [["", "requests to the models", compact(row.requests)], ["", "tokens", compact(row.tokens)]]));
-  return `<h2 class="home-title home-part">Outside the boards</h2>
-    <div class="meta sub-note">each user's own use, not of a subforum: their chats, VS Code, Claude Code and f9-swarm run, their subagents and their MCP clients</div>
-    ${charts.join("")}
-    <div class="home-grid">
-      <section><h3 class="home-sub">Who worked outside the boards</h3><div class="meta sub-note">tokens, by subagents and by their own sessions, and requests to the models</div>
-        ${legend(SOURCE_SERIES.slice(1).map(([, label, css]) => [css, `by ${label}`]))}${users}</section>
-      <section><h3 class="home-sub">Apps that asked the models</h3><div class="meta sub-note">requests, and tokens</div>${clients}</section>
-    </div>`;
-}
-
-// How long something lasted, in short: 40 s, 12 min, 3 h 5 min.
-function lasted(seconds) {
-  const s = Math.max(0, Math.round(seconds || 0));
-  if (s < 60) return `${s} s`;
-  if (s < 3600) return `${Math.round(s / 60)} min`;
-  const minutes = Math.round((s % 3600) / 60);
-  return `${Math.floor(s / 3600)} h${minutes ? ` ${minutes} min` : ""}`;
-}
-
-// The latest failures of the range picked above: of tasks, subagents and the swarm itself, the latest first.
-function homeLatestFailures(history) {
-  return `<div class="card home"><div class="label">Failures</div><h3 class="home-sub">The latest failures</h3>
-    <div class="meta sub-note">${esc(rangeName({from: history.start, to: history.end, step: history.step}))}</div>${homeFailures(history)}</div>`;
-}
-
-function homeFailures(history) {
-  if (!history.failures.length) return '<div class="empty-note">No failure in this range.</div>';
-  const items = history.failures.map((row) => {
-    const when = `<span class="meta">${ago(row.time)}</span>`;
-    if (row.kind === "task") {
-      return `<li><span class="fail-mark" aria-hidden="true">&#10007;</span><a href="${forumLink(row.forum, `#/tasks`)}">t${row.id} ${esc(row.title)}</a>
-        <span class="meta">task failed in ${esc(row.forum)}${row.model ? ` on ${esc(row.model)}` : ""}</span> ${when}</li>`;
-    }
-    if (row.kind === "subagent") {
-      return `<li><span class="fail-mark" aria-hidden="true">&#10007;</span>subagent ${esc(row.id)} of ${esc(row.user)}
-        <span class="meta">on ${esc(row.model)}${row.client ? `, from ${esc(row.client)}` : ""}</span> ${when}</li>`;
-    }
-    return `<li><span class="fail-mark" aria-hidden="true">&#10007;</span>${esc(row.reason).slice(0, 160)}
-      <span class="meta">in ${esc(row.forum || "the swarm")}</span> ${when}</li>`;
-  }).join("");
-  return `<ul class="failures">${items}</ul>`;
+  return `<div class="card home part-head"><div class="label">Outside the boards</div><h2 class="home-title">Each user's own use</h2>
+    <div class="meta">not of a subforum: their chats, VS Code, Claude Code and f9-swarm run, their subagents and their MCP clients &middot; ${esc(rangeName({from: history.start, to: history.end, step: history.step}))}</div></div>
+    ${charts.join("")}`;
 }
 
 // Nice round ticks from 0 to past `max`: four or five of them, whole numbers when `whole`, such as a count.
@@ -905,36 +879,6 @@ function ticks(max, whole = false) {
   const found = [];
   for (let index = 0; index * step < max + step; index++) found.push(Number((index * step).toPrecision(12)));
   return found;
-}
-
-// The latest results: the conclusions the Admins accepted, newest first, each opening on its board.
-function homeResults(now, history) {
-  const items = now.results.map((post) => `<li><span class="tick-ok" aria-hidden="true">&#10003;</span>
-    <a href="${forumLink(post.forum, `#/t/${post.id}`)}">${mathHtml(post.title)}</a>
-    <span class="meta">in ${esc(post.forum)}${post.owner ? ` (${esc(post.owner)})` : ""} &middot; ${ago(post.created)}</span></li>`).join("");
-  return `<div class="card home"><div class="label">Results</div><h3 class="home-sub">The latest accepted conclusions</h3>
-    ${items ? `<ul class="results">${items}</ul>` : '<div class="empty-note">No conclusion accepted yet: an Admin accepts one when its subforum has found something.</div>'}
-    <div class="home-grid">${latestOutside(history)}</div></div>`;
-}
-
-// The latest subagents and MCP sessions of the users, of the range picked above: the work outside the boards, as it went.
-function latestOutside(history) {
-  const counts = {};
-  for (const row of history.subagents) counts[row.status] = (counts[row.status] || 0) + row.n;
-  const parts = AGENT_STATES.map(([status, key, name]) => [key, name, counts[status] || 0]);
-  const files = history.subagents.reduce((sum, row) => sum + (row.files || 0), 0);
-  const mark = (status) => status === "done" ? '<span class="tick-ok" aria-hidden="true">&#10003;</span>'
-    : status === "failed" ? '<span class="fail-mark" aria-hidden="true">&#10007;</span>' : '<span class="run-mark" aria-hidden="true">&bull;</span>';
-  const agents = (history.latest_subagents || []).map((row) => `<li>${mark(row.status)}<b>${esc(row.user)}</b>'s subagent, ${esc(row.status)}
-    <span class="meta">on <i class="box tier-${esc(row.tier)}"></i>${esc(row.model)}, ${esc(row.mode)} mode${row.client ? `, from ${esc(row.client)}` : ""}${row.ended ? `, ${lasted(row.ended - (row.started || row.created))}` : ""}${row.files ? `, ${plural(row.files, "file")} changed` : ""} &middot; ${ago(row.created)}</span></li>`).join("");
-  const sessions = (history.latest_sessions || []).map((row) => `<li>${mark(row.ended ? "ended" : "open")}<b>${esc(row.user)}</b>'s ${esc(row.client || "MCP client")}
-    <span class="meta">${plural(row.calls, "tool call")}, ${row.ended ? lasted(row.ended - row.started) : `open ${lasted(row.seen - row.started)}`} &middot; ${ago(row.started)}</span></li>`).join("");
-  const range = esc(rangeName({from: history.start, to: history.end, step: history.step}));
-  return `<section><h3 class="home-sub">Latest subagents</h3><div class="meta sub-note">${compact(parts.reduce((total, [, , n]) => total + n, 0))} started, ${plural(files, "file")} changed &middot; ${range}</div>
-        ${parts.some(([, , n]) => n) ? `${legend(parts.filter(([, , n]) => n).map(([key, name]) => [`p-${key}`, name]))}${thinBar(parts, "Subagents started in this range")}` : ""}
-        ${agents ? `<ul class="results outside-list">${agents}</ul>` : '<div class="empty-note">None in this range.</div>'}</section>
-      <section><h3 class="home-sub">Latest MCP sessions</h3><div class="meta sub-note">${range}</div>
-        ${sessions ? `<ul class="results outside-list">${sessions}</ul>` : '<div class="empty-note">None in this range.</div>'}</section>`;
 }
 
 // The range's controls, and zooming: a drag across a chart of time picks a part of the range; a click on a step, or

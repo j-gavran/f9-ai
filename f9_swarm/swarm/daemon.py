@@ -88,8 +88,6 @@ SAMPLE_SECONDS = 60.0  # how busy the pcs and the models are is sampled this oft
 PROBE_FRESH = 300.0  # a probe of the pcs by the runners is sampled while at most this old
 SESSION_SECONDS = 300.0  # an MCP session that told nothing for this long is over
 SESSION_ID = re.compile(r"[0-9a-f]{16}")  # the id an MCP session gives itself
-RESULTS = 8  # the latest accepted conclusions on the front page
-FORUM_ROWS = 12  # the subforums that used the most in a range of history, on the front page
 ITEM_ROWS = 12  # of each breakdown of a range of history: the users, models, subforums and tools that did the most
 SOURCES = (
     "board",
@@ -97,8 +95,6 @@ SOURCES = (
     "session",
 )  # where work came from: a subforum's agents, a user's subagents, their sessions
 VIA_SOURCE = {"board": "board", "agent": "subagent", "mcp": "session"}  # a tool's caller, as a source
-TOOL_ROWS = 25  # the tools called the most in a range of history
-FAILURE_ROWS = 15  # the latest failures in a range of history
 TIERS = ("local", "cern", "claude")  # where a model runs: the GPU pcs, the CERN AI Gateway, Claude
 BODY_LIMIT = 4_000_000  # bytes of a request
 KATEX = WEB / "katex"  # KaTeX, which typesets the knowledge base's math on the website
@@ -609,8 +605,7 @@ class Swarm:
     def activity(self) -> dict[str, Any]:
         """Return what the swarm does now, for the front page: every process that runs; the open subforums, each with
         its crew, every agent at work or not, and whether its Admin is awake; the subagents and the sessions of the
-        users without a board; how busy each model is; the runners; today's tokens and dollars; and the latest
-        accepted conclusions.
+        users without a board; how busy each model is; the runners; and today's tokens and dollars.
         """
         now = time.time()
         running = []
@@ -649,12 +644,10 @@ class Swarm:
         today = dt.datetime.fromtimestamp(now, tz=dt.UTC).astimezone()
         midnight = today.replace(hour=0, minute=0, second=0, microsecond=0)
         day = self.history(midnight.timestamp(), (midnight + dt.timedelta(days=1)).timestamp(), DAY, details=False)
-        owners = {forum["forum"]: forum["owner"] for forum in self.listed_forums()}
-        results = [{**post, "owner": owners.get(post["forum"], "")} for post in self.board.accepted(RESULTS)]
         return {
             "now": now, "running": running, "forums": forums, "subagents": agents,
             "sessions": self.board.open_sessions(now - SESSION_SECONDS), "models": self.loads(),
-            "runners": self.pool.listing(), "today": day["buckets"][0], "results": results,
+            "runners": self.pool.listing(), "today": day["buckets"][0],
         }  # fmt: skip
 
     def listed_forums(self) -> list[dict[str, Any]]:
@@ -850,26 +843,6 @@ class Swarm:
             }  # fmt: skip
         forums = self.listed_forums()
         owners = {forum["forum"]: forum["owner"] for forum in forums}
-        users: dict[str, dict[str, Any]] = {}
-        listed = []
-        for row in raw["by_forum"]:
-            forum = str(row["forum"])
-            own = forum.startswith(YOURS)
-            user = forum[len(YOURS) :] if own else owners.get(forum) or "(deleted subforums)"
-            entry = users.setdefault(user, {"user": user, "board": 0, "own": 0, "usd": 0.0, "requests": 0})
-            entry["own" if own else "board"] += int(row["tokens"] or 0)
-            entry["usd"] += float(row["usd"] or 0)
-            entry["requests"] += int(row["requests"] or 0)
-            if not own and forum not in ("", "*"):
-                listed.append({"forum": forum, "owner": owners.get(forum, ""), "tokens": int(row["tokens"] or 0),
-                               "usd": float(row["usd"] or 0)})  # fmt: skip
-        tools: dict[str, dict[str, Any]] = {}
-        for row in raw["by_tool"]:
-            name = tool_name(str(row["tool"]))  # as it counts now, whatever name it was recorded by
-            entry = tools.setdefault(name, {"tool": name, "calls": 0, **dict.fromkeys(TOOL_VIAS, 0)})
-            if row["via"] in TOOL_VIAS:
-                entry[row["via"]] += int(row["n"] or 0)
-                entry["calls"] += int(row["n"] or 0)
         merged: dict[str, dict[str, Any]] = {}  # by model: a model recorded under two tiers, such as an Admin's, is one
         for row in raw["by_model"]:
             entry = merged.setdefault(str(row["model"]), {
@@ -879,27 +852,11 @@ class Swarm:
             for key in ("input", "cached", "output", "requests"):
                 entry[key] += int(row[key] or 0)
             entry["usd"] += float(row["usd"] or 0)
-        models = [{**entry, "tokens": entry["input"] + entry["cached"] + entry["output"]} for entry in merged.values()]
-        outside = self.outside(raw, users)
-        failures = [{"kind": "task", **row} for row in raw["failed_tasks"]]
-        failures += [{"kind": "subagent", **row} for row in raw["failed_agents"]]
-        failures += [{"kind": "error", **row} for row in raw["errors"]]
         return {
             "start": start, "end": end, "step": step, "buckets": buckets,
             "load": [{"model": model, "tier": self.tier(model), "cells": cells} for model, cells in sorted(loads.items())],
             "pcs": [{"host": host, "cells": cells} for host, cells in sorted(pcs.items())],
-            "models": sorted(models, key=lambda row: -row["tokens"]),
-            "users": sorted(users.values(), key=lambda row: -(row["board"] + row["own"])),
-            "forums": sorted(listed, key=lambda row: -row["tokens"])[:FORUM_ROWS],
-            "clients": sorted(raw["by_client"], key=lambda row: -int(row["requests"] or 0)),
-            "tools": sorted(tools.values(), key=lambda row: -row["calls"])[:TOOL_ROWS],
-            "subagents": raw["by_subagent"], "sessions": raw["by_session"], "outside": outside,
-            "breakdowns": self.breakdowns(raw, len(buckets), index, owners, {row["model"]: row for row in models})
-            if details
-            else {},
-            "latest_subagents": [{**row, "tier": self.tier(row["model"])} for row in raw["latest_subagents"]],
-            "latest_sessions": raw["latest_sessions"],
-            "failures": sorted(failures, key=lambda row: -float(row["time"] or 0))[:FAILURE_ROWS],
+            "breakdowns": self.breakdowns(raw, len(buckets), index, owners, merged) if details else {},
         }  # fmt: skip
 
     def breakdowns(
@@ -967,39 +924,6 @@ class Swarm:
         return {
             kind: sorted(found.values(), key=lambda row: -row["total"])[:ITEM_ROWS] for kind, found in kinds.items()
         }
-
-    @staticmethod
-    def outside(raw: dict[str, list[dict[str, Any]]], users: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
-        """Return what each user did outside the boards in the range of history `raw`, the most tokens first: their
-        tokens, requests and dollars there, as `users` counts them, their GPU-hours, their subagents by state, their
-        MCP sessions with their tool calls, and the tool calls of their subagents and MCP clients.
-        """
-        found: dict[str, dict[str, Any]] = {}
-
-        def of(user: str) -> dict[str, Any]:
-            used = users.get(user, {})
-            return found.setdefault(user, {
-                "user": user, "tokens": int(used.get("own") or 0), "requests": 0, "usd": 0.0, "gpu_hours": 0.0,
-                "subagents": {}, "sessions": 0, "session_calls": 0, "tool_calls": 0,
-            })  # fmt: skip
-
-        for row in raw["by_forum"]:
-            if str(row["forum"]).startswith(YOURS):
-                entry = of(str(row["forum"])[len(YOURS) :])
-                entry["requests"] += int(row["requests"] or 0)
-                entry["usd"] += float(row["usd"] or 0)
-        for row in raw["own_gpu"]:
-            of(str(row["forum"])[len(YOURS) :])["gpu_hours"] += float(row["gpu_hours"] or 0)
-        for row in raw["own_tools"]:
-            of(str(row["forum"])[len(YOURS) :])["tool_calls"] += int(row["n"] or 0)
-        for row in raw["user_subagents"]:
-            states = of(str(row["user"]))["subagents"]
-            states[row["status"]] = states.get(row["status"], 0) + int(row["n"] or 0)
-        for row in raw["user_sessions"]:
-            entry = of(str(row["user"]))
-            entry["sessions"] += int(row["n"] or 0)
-            entry["session_calls"] += int(row["calls"] or 0)
-        return sorted(found.values(), key=lambda row: (-row["tokens"], -row["requests"], row["user"]))
 
     def front(self, user: str) -> dict[str, Any]:
         """Return what every page of the website shows, for `user`: the subforums, the topics of every subforum, the

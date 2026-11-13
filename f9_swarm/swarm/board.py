@@ -1868,9 +1868,10 @@ class Board:
         """Return what the whole board recorded from `start` to `end`, for the front page's pictures: by bucket `b`,
         of `step` seconds from `start` or the local date when `step` is None, the tokens, dollars and requests by model
         and tier, in a subforum or outside every board (`own`); the GPU-hours and kWh, alike; the tasks done and
-        failed, and the subagents that ended so; the conclusions accepted; the subagents started; the tool calls; and
-        the samples of the pcs and of the models' slots. Of the whole range besides: the usage by subforum, by model and by client; the tool calls by tool;
-        the subagents by status, model and client; the sessions by client; and the latest failures.
+        failed, and the subagents that ended so; the conclusions accepted; the subagents started; the tool calls; the
+        requests of each client and the MCP sessions opened, outside the boards; and the samples of the pcs and of the
+        models' slots. Of the whole range besides, the usage by model; and with `details`, what the breakdowns by who
+        and what take.
         """
 
         def bucket(column: str) -> tuple[str, list[Any]]:
@@ -1949,12 +1950,6 @@ class Board:
                 start,
                 end,
             ),
-            "by_forum": self._all(
-                f"SELECT forum, {tokens} AS tokens, SUM(usd) AS usd, SUM(requests) AS requests FROM usage"  # noqa: S608  our text
-                f" WHERE {span} GROUP BY forum",
-                start,
-                end,
-            ),
             "by_model": self._all(
                 "SELECT model, tier, SUM(input_tokens) AS input, SUM(cached_tokens) AS cached,"  # noqa: S608  our text
                 " SUM(output_tokens) AS output, SUM(usd) AS usd, SUM(requests) AS requests FROM usage"
@@ -1962,31 +1957,8 @@ class Board:
                 start,
                 end,
             ),
-            "by_client": self._all(
-                f"SELECT client, {tokens} AS tokens, SUM(requests) AS requests FROM usage WHERE client != ''"  # noqa: S608  our text
-                f" AND {span} GROUP BY client",
-                start,
-                end,
-            ),
-            "by_tool": self._all(
-                f"SELECT tool, via, SUM(calls) AS n FROM tools WHERE {span} GROUP BY tool, via",  # noqa: S608  our text
-                start,
-                end,
-            ),
-            "by_subagent": self._all(
-                "SELECT status, model, client, COUNT(*) AS n, SUM(files) AS files FROM subagents"
-                " WHERE created >= ? AND created < ? GROUP BY status, model, client",
-                start,
-                end,
-            ),
-            "by_session": self._all(
-                "SELECT kind, client, COUNT(*) AS n, SUM(calls) AS calls FROM sessions WHERE started < ? AND seen >= ?"
-                " GROUP BY kind, client",
-                end,
-                start,
-            ),
-            # Outside the boards, a user's own use: by bucket, the requests of each client and the MCP sessions
-            # opened; by user, what each used; the latest subagents and MCP sessions.
+            # Outside the boards, a user's own use, by bucket: the requests of each client, and the MCP sessions
+            # opened.
             "own_clients": self._all(
                 f"SELECT {by_time} AS b, client, SUM(requests) AS n FROM usage WHERE {span}"  # noqa: S608  our text
                 f" AND substr(forum, 1, 1) = '{YOURS}' GROUP BY b, client",
@@ -1997,60 +1969,6 @@ class Board:
             "opened": self._all(
                 f"SELECT {by_start} AS b, COUNT(*) AS n FROM sessions WHERE started >= ? AND started < ? GROUP BY b",  # noqa: S608  our text
                 *opened,
-                start,
-                end,
-            ),
-            "own_gpu": self._all(
-                "SELECT forum, SUM(CASE WHEN serving THEN seconds ELSE 0 END) / 3600.0 AS gpu_hours FROM gpu"  # noqa: S608  our text
-                f" WHERE {span} AND substr(forum, 1, 1) = '{YOURS}' GROUP BY forum",
-                start,
-                end,
-            ),
-            "own_tools": self._all(
-                f"SELECT forum, SUM(calls) AS n FROM tools WHERE {span} AND substr(forum, 1, 1) = '{YOURS}'"  # noqa: S608  our text
-                " GROUP BY forum",
-                start,
-                end,
-            ),
-            "user_subagents": self._all(
-                "SELECT user, status, COUNT(*) AS n FROM subagents WHERE created >= ? AND created < ?"
-                " GROUP BY user, status",
-                start,
-                end,
-            ),
-            "user_sessions": self._all(
-                "SELECT user, COUNT(*) AS n, SUM(calls) AS calls FROM sessions WHERE started < ? AND seen >= ?"
-                " GROUP BY user",
-                end,
-                start,
-            ),
-            "latest_subagents": self._all(
-                "SELECT id, user, model, mode, client, status, created, started, ended, files FROM subagents"
-                " WHERE created >= ? AND created < ? ORDER BY created DESC LIMIT 12",
-                start,
-                end,
-            ),
-            "latest_sessions": self._all(
-                "SELECT user, kind, client, started, seen, ended, calls FROM sessions WHERE started < ? AND seen >= ?"
-                " ORDER BY started DESC LIMIT 12",
-                end,
-                start,
-            ),
-            "failed_tasks": self._all(
-                "SELECT forum, id, title, model, updated AS time FROM tasks WHERE status = 'failed'"
-                " AND updated >= ? AND updated < ? ORDER BY updated DESC LIMIT 12",
-                start,
-                end,
-            ),
-            "failed_agents": self._all(
-                "SELECT id, user, model, client, ended AS time FROM subagents WHERE status = 'failed'"
-                " AND ended >= ? AND ended < ? ORDER BY ended DESC LIMIT 12",
-                start,
-                end,
-            ),
-            "errors": self._all(
-                "SELECT forum, actor, reason, created AS time FROM events WHERE kind = 'error'"
-                " AND created >= ? AND created < ? ORDER BY created DESC LIMIT 12",
                 start,
                 end,
             ),
@@ -2077,14 +1995,6 @@ class Board:
         )
         found["all_tools"] = self._all("SELECT tool, via, SUM(calls) AS n FROM tools GROUP BY tool, via")
         return found
-
-    def accepted(self, limit: int) -> list[dict[str, Any]]:
-        """Return the latest `limit` conclusions accepted in every subforum, the latest first."""
-        return self._all(
-            "SELECT forum, id, title, created FROM posts WHERE type = 'conclusion' AND verdict = 'accepted'"
-            " ORDER BY created DESC LIMIT ?",
-            limit,
-        )
 
     def spent_by(self, runner: str, since: float) -> float:
         """Return the dollars that the pledge of user `runner` paid since `since`, in every subforum."""
