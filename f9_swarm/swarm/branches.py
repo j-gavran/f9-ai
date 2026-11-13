@@ -39,6 +39,56 @@ def is_repository(path: Path) -> bool:
     return found.returncode == 0 and found.stdout.strip() == "true"
 
 
+FILE_TRANSPORT = ("-c", "protocol.file.allow=always")  # submodules from the copies on disk, which git refuses unasked
+
+
+def top_of_repository(path: Path) -> bool:
+    """Return whether `path` is the top of a git work tree of its own: not a folder in another, such as a submodule
+    that is not checked out.
+    """
+    found = git(path, "rev-parse", "--show-toplevel")
+    return path.is_dir() and found.returncode == 0 and Path(found.stdout.strip()).resolve() == path.resolve()
+
+
+def take_submodules(repo: Path, source: Path) -> str:
+    """Check out the submodules of `repo`, a copy of the repository at `source`, recursively: each from its checkout
+    in `source` when it has one, without the network. The worktrees of the copy then take theirs from the copy's own,
+    which every runner reads, as `source` is its user's alone. Return what went wrong, "" when nothing did or it has
+    no submodules.
+    """
+    if not (repo / ".gitmodules").is_file():
+        return ""
+    found = git(repo, "config", "-f", ".gitmodules", "--get-regexp", r"^submodule\..*\.path$")
+    names = []
+    for line in found.stdout.splitlines():
+        key, _, where = line.partition(" ")
+        name = key.removeprefix("submodule.").removesuffix(".path")
+        names.append(name)
+        if top_of_repository(source / where):
+            git(repo, "config", f"submodule.{name}.url", str((source / where).resolve()))
+    done = git(repo, *FILE_TRANSPORT, "submodule", "update", "--init", "--recursive", "--quiet")
+    for name in names:
+        module = repo / ".git" / "modules" / name
+        if module.is_dir():
+            git(repo, "config", f"submodule.{name}.url", str(module))
+    if done.returncode != 0:
+        said = done.stderr.strip()[:300]
+        logger.warning(f"The submodules of {repo} are not all there: {said}")
+        return said
+    return ""
+
+
+def submodules(path: Path) -> None:
+    """Check out the submodules of the worktree at `path`, recursively, from the copies of the subforum's repository
+    (see `take_submodules`): its agents build and run with them. One that cannot come is left out, with a warning.
+    """
+    if not (path / ".gitmodules").is_file():
+        return
+    done = git(path, *FILE_TRANSPORT, "submodule", "update", "--init", "--recursive", "--quiet")
+    if done.returncode != 0:
+        logger.warning(f"The submodules of {path.name} are not all there: {done.stderr.strip()[:300]}")
+
+
 def has_branch(path: Path, branch: str) -> bool:
     """Return whether the repository of `path` has branch `branch`."""
     return git(path, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}").returncode == 0
@@ -91,6 +141,7 @@ def start_integration(workdir: Path, directory: Path) -> str | None:
         added = git(workdir, "worktree", "add", "-q", "-b", branch, str(path), "HEAD")
     if added.returncode != 0:
         raise RuntimeError(f"Cannot check out the integration branch {branch}: {added.stderr.strip()[:300]}")
+    submodules(path)
     return branch
 
 
@@ -165,6 +216,7 @@ def worktree(workdir: Path, directory: Path, task: dict[str, Any], agent: str) -
             raise RuntimeError(
                 f"Cannot check out the work of task {task_ref(task['id'])}: {added.stderr.strip()[:300]}"
             )
+        submodules(path)
         return path, known
     branch = f"swarm/{directory.name}/t{task['id']}-{agent}"
     start = git(workdir, "rev-parse", base_of(workdir, directory)).stdout.strip()
@@ -172,6 +224,7 @@ def worktree(workdir: Path, directory: Path, task: dict[str, Any], agent: str) -
     if added.returncode != 0:
         raise RuntimeError(f"Cannot make the worktree of task {task_ref(task['id'])}: {added.stderr.strip()[:300]}")
     git(workdir, "update-ref", start_ref(directory, path.name), start)  # for its diff, once it is merged
+    submodules(path)
     return path, branch
 
 
@@ -220,6 +273,7 @@ def checkout(workdir: Path, directory: Path, name: str, branch: str) -> Path:
         added = git(workdir, "worktree", "add", "-q", "--detach", str(path), branch)
         if added.returncode != 0:
             raise RuntimeError(f"Cannot check out {branch}: {added.stderr.strip()[:300]}")
+        submodules(path)
     return path
 
 

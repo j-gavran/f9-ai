@@ -388,6 +388,17 @@ task: each is a whole checkout of the repository. When the task ends, its work i
 worktree goes; a retry or a fix makes it again from the branch, and a review reads the work in a checkout of its
 own, gone when the review ends.
 
+**Submodules:**
+- **The copy of your repository** takes the git submodules from your folder, where you checked them out, without
+  the network.
+- **Every worktree** takes its submodules from the copy, which every runner reads, so agents build and run with
+  them.
+- **One that cannot come** is left out, with a warning in the log.
+
+**Changes in the integration worktree:** agents that only read work there, and may run scripts that change files.
+Before the hub merges accepted work, it keeps such changes as a patch in `integration-changes/` of the subforum's
+folder and undoes them. Only a real conflict becomes a merge task.
+
 The hub keeps the subforum's integration branch, `swarm/<subforum>/integration`, in the copy of your repository.
 It starts at the commit your checkout had when the subforum opened, and when the Admin accepts a conclusion, the
 hub merges the conclusion's branch into it; for a

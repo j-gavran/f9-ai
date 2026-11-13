@@ -1119,6 +1119,41 @@ def test_a_repository_without_a_commit_is_copied_with_a_first_one_to_branch_from
     assert left.returncode != 0  # the folder itself stays as it is
 
 
+def test_a_copy_of_a_repository_has_its_submodules_and_so_have_the_worktrees_of_the_work(tmp_path):
+    from f9_swarm.swarm.branches import checkout, drop, start_integration, worktree
+
+    def git(path, *args):
+        command = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "protocol.file.allow=always"]
+        return subprocess.run([*command, "-C", str(path), *args], capture_output=True, text=True, check=True).stdout
+
+    lib, project = tmp_path / "lib", tmp_path / "project"
+    for path in (lib, project):
+        git(tmp_path, "init", "-q", str(path))
+    (lib / "lib.txt").write_text("lib v1\n")
+    git(lib, "add", "-A")
+    git(lib, "commit", "-qm", "lib")
+    (project / "main.txt").write_text("main\n")
+    git(project, "add", "-A")
+    git(project, "commit", "-qm", "main")
+    git(project, "submodule", "-q", "add", str(lib), "deps/lib")
+    git(project, "commit", "-qm", "the library")
+    (tmp_path / "forums").mkdir()
+    directory = tmp_path / "forums" / "subs"
+    assert forums.make_folder(directory, project, {})
+    repo = directory / "repo"
+    assert (repo / "deps" / "lib" / "lib.txt").read_text() == "lib v1\n"  # from your folder's checkout of it
+    project.rename(tmp_path / "gone")  # the runners of others never read your folder: the copy has the submodules
+    lib.rename(tmp_path / "gone-lib")
+    start_integration(repo, directory)
+    assert (directory / "worktrees" / "integration" / "deps" / "lib" / "lib.txt").is_file()
+    path, _ = worktree(repo, directory, {"id": 3, "kind": "work", "parent": None}, "worker-1")
+    assert (path / "deps" / "lib" / "lib.txt").read_text() == "lib v1\n"  # its agent builds and runs with them
+    look = checkout(repo, directory, "r4", "HEAD")
+    assert (look / "deps" / "lib" / "lib.txt").is_file()
+    drop(repo, path)
+    assert not path.exists()  # and the worktree goes with them when its task ends
+
+
 def test_the_name_suggested_for_a_subforum_is_the_first_words_of_its_goal():
     name = forums.suggest_name
     assert name("Fix add in calc.py so that it adds") == "fix-add-in-calc-py-so-that-it-adds"
