@@ -42,6 +42,8 @@ SOURCE_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "arxiv_search": SKILL_SPECS["arxiv_search"],
     "code_search": SPECS["code_search"],
     "code_explain": SPECS["code_explain"],
+    "code_path": SPECS["code_path"],
+    "code_community": SPECS["code_community"],
     "code_read": SPECS["code_read"],
 }
 AGENT_STATES = ("running", "done", "failed", "stopped")

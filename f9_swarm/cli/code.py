@@ -5,7 +5,7 @@ clone and update on ceph, with the graphs graphify draws of them.
 import argparse
 import sys
 from typing import Any
-from urllib.parse import quote, urlencode
+from urllib.parse import urlencode
 
 from f9_swarm.config import Config
 from f9_swarm.swarm.client import HubError
@@ -31,14 +31,25 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     branch.add_argument("branch")
     remove = actions.add_parser("remove", parents=[common], help="remove a repository you added, with its graph")
     remove.add_argument("repo")
-    search = actions.add_parser("search", parents=[common], help="search a repository by its graph")
+    search = actions.add_parser(
+        "search", parents=[common], help="search a repository by its graph, or without a query see its overview"
+    )
     search.add_argument("repo")
-    search.add_argument("query", help="a question, or words")
+    search.add_argument("query", nargs="?", default="", help="a question, or words (default: the overview)")
     explain = actions.add_parser(
         "explain", parents=[common], help="a file, class or function of a repository, and what it connects to"
     )
     explain.add_argument("repo")
     explain.add_argument("symbol")
+    path = actions.add_parser("path", parents=[common], help="how two symbols of a repository connect")
+    path.add_argument("repo")
+    path.add_argument("source")
+    path.add_argument("target")
+    community = actions.add_parser(
+        "community", parents=[common], help="the members of a community of a repository, by its id or name"
+    )
+    community.add_argument("repo")
+    community.add_argument("community")
 
 
 def _print(text: str) -> None:
@@ -87,15 +98,21 @@ def _act(args: argparse.Namespace, link: DaemonLink, token: str) -> int:
         _print(f"Added {repo['name']}: your runner clones it from {repo['remote']}, then graphify draws its graph.")
         _print("`f9-swarm code list` shows when it is ready.")
     elif action in ("update", "branch"):
-        data = {"branch": args.branch} if action == "branch" else {}
-        repo = link.call("POST", f"/api/code/{quote(args.repo)}/update", token, data)
+        data = {"repo": args.repo, **({"branch": args.branch} if action == "branch" else {})}
+        repo = link.call("POST", "/api/code/update", token, data)
         to = f" to {args.branch}" if action == "branch" else f" ({repo['branch']})"
         _print(f"Your runner updates {repo['name']}{to}, then graphify draws its graph again.")
     elif action == "remove":
-        link.call("POST", f"/api/code/{quote(args.repo)}/remove", token, {})
-        _print(f"Removed {args.repo}, its folder and its graph.")
+        removed = link.call("POST", "/api/code/remove", token, {"repo": args.repo})["removed"]
+        _print(f"Removed {removed}, its folder and its graph.")
     elif action == "search":
-        _print(link.call("GET", f"/api/code/{quote(args.repo)}/search?{urlencode({'q': args.query})}", token))
+        _print(link.call("GET", f"/api/code/search?{urlencode({'repo': args.repo, 'q': args.query})}", token))
+    elif action == "path":
+        asked = urlencode({"repo": args.repo, "source": args.source, "target": args.target})
+        _print(link.call("GET", f"/api/code/path?{asked}", token))
+    elif action == "community":
+        asked = urlencode({"repo": args.repo, "community": args.community})
+        _print(link.call("GET", f"/api/code/community?{asked}", token))
     else:
-        _print(link.call("GET", f"/api/code/{quote(args.repo)}/explain?{urlencode({'symbol': args.symbol})}", token))
+        _print(link.call("GET", f"/api/code/explain?{urlencode({'repo': args.repo, 'symbol': args.symbol})}", token))
     return 0

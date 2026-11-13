@@ -22,7 +22,7 @@ from f9_swarm.swarm.closures import summary
 from f9_swarm.swarm.crew import Crew
 from f9_swarm.swarm.lifecycle import caps_text, spend_text, time_left, time_text
 from f9_swarm.swarm.roles import DeskModels
-from f9_swarm.swarm.tools import CODE_TOOLS, code_explain, code_read, code_search
+from f9_swarm.swarm.tools import CODE_TOOLS, code_community, code_explain, code_path, code_read, code_search
 from f9_swarm.swarm.tools import SPECS as AGENT_SPECS
 
 URGENT = 3  # items of these stakes wake the Admin at once, such as blockers for it, challenged conclusions, the report
@@ -60,9 +60,10 @@ SHARED = 0o640  # the files of a wake: the daemon writes its order, the runner o
 CODE_BASE = (
     "The swarm has a code base: git repositories the users added, such as the group's analysis code, each with a "
     "graph of its code, which you and every agent read. When the goal concerns one of them, see what is there with "
-    "code_search without repo, find the parts you need with code_search, see what a symbol connects to with "
-    "code_explain and read files with code_read, before you plan; name the repository, its files and its symbols in "
-    "the tasks you make, as the agents read it too. Its repositories are shared copies: no task changes them."
+    "code_search without repo, a repository's overview with code_search without query, the parts you need with "
+    "code_search, what a symbol connects to with code_explain, and files with code_read, before you plan; name the "
+    "repository, its files and its symbols in the tasks you make, as the agents read it too. Its repositories are "
+    "shared copies: no task changes them."
 )
 
 
@@ -585,6 +586,12 @@ class AdminTools:
 
     def _code_explain(self, repo: str, symbol: str) -> str:
         return code_explain(self.client, repo, symbol)
+
+    def _code_path(self, repo: str, source: str, target: str) -> str:
+        return code_path(self.client, repo, source, target)
+
+    def _code_community(self, repo: str, community: str) -> str:
+        return code_community(self.client, repo, community)
 
     def _code_read(self, repo: str, path: str = "", offset: int = 0) -> str:
         return code_read(self.client, repo, path, offset)

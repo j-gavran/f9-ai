@@ -95,7 +95,7 @@ Your Claude Code then has the tools of server `f9-swarm`:
 |---|---|
 | `knowledge_search`, `knowledge_read` | the group's knowledge base: search it by meaning and words, and read a document, its summary or a passage |
 | `arxiv_search` | arXiv, in its query language |
-| `code_search`, `code_explain`, `code_read` | the group's [code base](../swarm/code-base.md): its repositories, searched by their graphs, a symbol and what it connects to, and their files |
+| `code_search`, `code_explain`, `code_path`, `code_community`, `code_read` | the group's [code base](../swarm/code-base.md): its repositories, each one's overview, searched by their graphs, a symbol and what it connects to, how two connect, a community's members, and their files |
 | ATLAS Search's tools | when you added your ATLAS token, see [ATLAS Search](../swarm/atlas.md) |
 | `models` | the swarm's models: where each runs, and what it costs |
 | `start_agent` | an agent of the swarm on a task, in the background: on a model of the swarm, with the tools of its mode on a copy of a folder, and the shared sources; from the whole pledge, in your fair share. Start several to work side by side |

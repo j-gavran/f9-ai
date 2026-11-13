@@ -1157,6 +1157,8 @@ class Swarm:
         """
         self.pool.upkeep()
         self.pool.keep_off(self.hosts)  # a server that runs on a reserved pc all the same stops
+        if self.code is not None:
+            self.code.reap()  # the graphs searched no more for a while leave the memory
         self.subagents.step()
         try:
             self.optimizer.step()
@@ -1484,22 +1486,31 @@ class Swarm:
                 return {"repos": code.listing()}
             if parts == [] and method == "POST":
                 return code.add(changing(), str(data.get("url") or ""), str(data.get("branch") or ""))
-            name, rest = parts[0], parts[1:]
-            if method == "GET" and rest == ["search"]:
-                return code.search(name, query.get("q", ""), int(query.get("budget") or BUDGET))
-            if method == "GET" and rest == ["explain"]:
-                return code.explain(name, query.get("symbol", ""))
-            if method == "GET" and rest == ["read"]:
-                return code.read(name, query.get("file", ""), int(query.get("offset") or 0))
-            if method == "POST" and rest == ["update"]:
-                return code.update(changing(), name, str(data.get("branch") or ""))
-            if method == "POST" and rest == ["index"]:
-                changing()
-                return code.reindex(name)
-            if method == "POST" and rest == ["remove"]:
-                mover = changing()
-                code.remove(mover, name, self.is_master(mover))
-                return {"removed": name}
+            # The repository a call is of, by its name, such as atlas/athena, which has slashes: a parameter, never a
+            # part of the path.
+            action = "/".join(parts)
+            if method == "GET":
+                name = query.get("repo", "")
+                if action == "search":
+                    return code.search(name, query.get("q", ""), int(query.get("budget") or BUDGET))
+                if action == "explain":
+                    return code.explain(name, query.get("symbol", ""))
+                if action == "path":
+                    return code.path(name, query.get("source", ""), query.get("target", ""))
+                if action == "community":
+                    return code.community(name, query.get("community", ""), int(query.get("budget") or BUDGET))
+                if action == "read":
+                    return code.read(name, query.get("file", ""), int(query.get("offset") or 0))
+            if method == "POST":
+                name = str(data.get("repo") or "")
+                if action == "update":
+                    return code.update(changing(), name, str(data.get("branch") or ""))
+                if action == "index":
+                    changing()
+                    return code.reindex(name)
+                if action == "remove":
+                    mover = changing()
+                    return {"removed": code.remove(mover, name, self.is_master(mover))}
         except Missing as e:
             raise NotFound(str(e)) from None
         except PermissionError as e:
@@ -1557,6 +1568,8 @@ class Swarm:
                 hub.checker.stop(5)  # their processes run on, on the runners, and their hubs go on at the next start
             (self.directory / "daemon.json").unlink(missing_ok=True)
             (self.directory / "login.sock").unlink(missing_ok=True)
+            if self.code is not None:
+                self.code.close()  # graphify's servers of the graphs searched lately
             self.library.close()
             self.board.close()
             logger.info("The swarm's daemon stopped")
@@ -1705,12 +1718,12 @@ class DaemonHandler(BaseHTTPRequestHandler):
             if parts[:2] == ["api", "knowledge"]:
                 self._json(200, swarm.knowledge_api(token, method, parts[2:], query, data))
                 return
-            if parts[:2] == ["api", "code"] and parts[3:] == ["graph.html"] and method == "GET":
+            if parts == ["api", "code", "graph.html"] and method == "GET":
                 swarm.code_caller(token)  # a user's, or an agent's
                 if swarm.code is None:
                     raise NotFound("The swarm has no code base: set swarm.code_dir in its config.")
                 try:
-                    self._send(200, swarm.code.graph_html(parts[2]), "text/html")
+                    self._send(200, swarm.code.graph_html(query.get("repo", "")), "text/html")
                 except Missing as e:
                     raise NotFound(str(e)) from None
                 except CodeError as e:

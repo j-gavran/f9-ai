@@ -4,7 +4,6 @@ import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
 
 from f9_swarm.agents.tools import ToolError, Tools, ToolsConfig, truncate
 from f9_swarm.atlas.search import AtlasTools, McpError
@@ -415,15 +414,20 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         "Search a repository of the swarm's code base by its graph, which graphify draws from the code: every file, "
         "class and function, and what calls, imports and inherits what. Give a question or words, such as how the fit "
         "is configured, and get the symbols that answer it, each with its file and line, and how they connect. "
-        "Without repo, it lists the repositories, with their branch and commit. The code base holds the repositories "
-        "the users added, such as the group's analysis code: when your task concerns one of them, search it before "
-        "you guess how it works; read its files with code_read, and see what a symbol connects to with code_explain.",
+        "Without query, the repository's overview: its size, its most connected symbols, which everything flows "
+        "through, and its largest communities. Without repo, the repositories, with their branch and commit. The code "
+        "base holds the repositories the users added, such as the group's analysis code: when your task concerns one "
+        "of them, look at it before you guess how it works; read its files with code_read.",
         {
             "repo": {
                 "type": "string",
-                "description": "The repository, by its name, such as SeeSawML; empty to list them",
+                "description": "The repository, by its name, such as atlas/athena, or its last part when no other "
+                "repository ends so; empty to list them",
             },
-            "query": {"type": "string", "description": "What you look for: a question, or words"},
+            "query": {
+                "type": "string",
+                "description": "What you look for: a question, or words; empty for the overview",
+            },
         },
         [],
     ),
@@ -432,17 +436,37 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         "what it connects to: what it calls and what calls it, what it imports, contains and inherits, each with its "
         "file and line.",
         {
-            "repo": {"type": "string", "description": "The repository, by its name, such as SeeSawML"},
+            "repo": {"type": "string", "description": "The repository, by its name, such as atlas/athena"},
             "symbol": {"type": "string", "description": "Its name, such as Pool or admits"},
         },
         ["repo", "symbol"],
+    ),
+    "code_path": (
+        "Show how two symbols of a repository of the code base connect: the shortest path between them in its graph, "
+        "hop by hop, such as what calls what, with how sure each hop is.",
+        {
+            "repo": {"type": "string", "description": "The repository, by its name, such as atlas/athena"},
+            "source": {"type": "string", "description": "The first symbol, such as Trainer"},
+            "target": {"type": "string", "description": "The second, such as BatchLoader"},
+        },
+        ["repo", "source", "target"],
+    ),
+    "code_community": (
+        "List the members of a community of a repository of the code base, a part of it whose symbols belong "
+        "together, each with its file: by the community's id, as code_search's overview gives them, or its name, as "
+        "a search shows it after community=.",
+        {
+            "repo": {"type": "string", "description": "The repository, by its name, such as atlas/athena"},
+            "community": {"type": "string", "description": "Its id, such as 3, or its name"},
+        },
+        ["repo", "community"],
     ),
     "code_read": (
         "Read a file of a repository of the code base, page by page with offset; or the entries of a folder of it, "
         "its root without path. Its folders are shared copies of their remotes, which the users update: read them, "
         "never change them; change code in your working directory.",
         {
-            "repo": {"type": "string", "description": "The repository, by its name, such as SeeSawML"},
+            "repo": {"type": "string", "description": "The repository, by its name, such as atlas/athena"},
             "path": {"type": "string", "description": "The file or folder in the repository, such as src/fit.py"},
             "offset": {"type": "integer", "description": "The character to read from, for the next page"},
         },
@@ -598,7 +622,7 @@ def board_tools(
     return {**tools, "report": REPORTS[kind]}
 
 
-CODE_TOOLS = ("code_search", "code_explain", "code_read")  # every agent's, the Admin's too, and every user's
+CODE_TOOLS = ("code_search", "code_explain", "code_path", "code_community", "code_read")  # every agent's and user's
 
 
 def code_search(client: Any, repo: str = "", query: str = "") -> str:
@@ -608,21 +632,29 @@ def code_search(client: Any, repo: str = "", query: str = "") -> str:
     if not repo.strip():
         lines = [repo_line(found) for found in client.get("/api/code")["repos"]]
         return "\n".join(lines) or "The code base has no repository yet: a user adds one on its page of the website."
-    if not query.strip():
-        raise ToolError("Give a question, or words, to look for in the repository.")
-    return str(client.get(f"/api/code/{quote(repo.strip())}/search", q=query))
+    return str(client.get("/api/code/search", repo=repo, q=query))  # without query, its overview
 
 
 def code_explain(client: Any, repo: str, symbol: str) -> str:
     """Return the answer of tool code_explain through `client`: what `symbol` of `repo` is, and what it connects to."""
-    return str(client.get(f"/api/code/{quote(repo.strip())}/explain", symbol=symbol))
+    return str(client.get("/api/code/explain", repo=repo, symbol=symbol))
+
+
+def code_path(client: Any, repo: str, source: str, target: str) -> str:
+    """Return the answer of tool code_path through `client`: how `source` and `target` of `repo` connect."""
+    return str(client.get("/api/code/path", repo=repo, source=source, target=target))
+
+
+def code_community(client: Any, repo: str, community: str) -> str:
+    """Return the answer of tool code_community through `client`: the members of `community` of `repo`."""
+    return str(client.get("/api/code/community", repo=repo, community=str(community)))
 
 
 def code_read(client: Any, repo: str, path: str = "", offset: int = 0) -> str:
     """Return the answer of tool code_read through `client`: file `path` of `repo`, a page from `offset`, or a folder's
     entries.
     """
-    return str(client.get(f"/api/code/{quote(repo.strip())}/read", file=path, offset=int(offset)))
+    return str(client.get("/api/code/read", repo=repo, file=path, offset=int(offset)))
 
 
 def repo_line(found: dict[str, Any]) -> str:
@@ -739,6 +771,12 @@ class SourceTools:
 
     def _code_explain(self, repo: str, symbol: str) -> str:
         return code_explain(self.client, repo, symbol)
+
+    def _code_path(self, repo: str, source: str, target: str) -> str:
+        return code_path(self.client, repo, source, target)
+
+    def _code_community(self, repo: str, community: str) -> str:
+        return code_community(self.client, repo, community)
 
     def _code_read(self, repo: str, path: str = "", offset: int = 0) -> str:
         return truncate(code_read(self.client, repo, path, offset), self.config.max_output_chars)
