@@ -54,18 +54,51 @@ if args[:1] == ["update"]:
     (out / "graph.json").write_text(json.dumps({"nodes": nodes, "links": links}))
     (out / "graph.html").write_text("<html>the graph of " + os.path.basename(os.getcwd()) + "</html>")
 else:
-    assert os.nice(0) >= 10, "a search below the daemon"
-    print("[graphify] note: this graph uses an old node-ID scheme")
-    print("asked: " + " ".join(args[:2]) + " in " + os.path.basename(os.getcwd()))
+    sys.exit("searches go to graphify-mcp, which keeps the graph loaded")
+"""
+FAKE_MCP = """#!{python}
+import json, os, sys
+assert not any(key.endswith("_API_KEY") for key in os.environ), "graphify sees no key"
+assert os.nice(0) >= 10, "a search below the daemon"
+graph = sys.argv[sys.argv.index("--graph") + 1]
+for line in sys.stdin:
+    message = json.loads(line)
+    if "id" not in message:
+        continue  # the client's notification that it is ready
+    if message["method"] == "initialize":
+        assert message["params"]["protocolVersion"] == "2025-06-18"
+        result = {"protocolVersion": "2025-06-18", "capabilities": {}, "serverInfo": {"name": "graphify", "version": "0"}}
+    else:
+        name, arguments = message["params"]["name"], message["params"]["arguments"]
+        label = arguments.get("label", "")
+        print(json.dumps({"jsonrpc": "2.0", "method": "notifications/message", "params": {"data": "a log line"}}), flush=True)
+        if label == "Many":
+            result = {"content": [{"type": "text", "text": "Ambiguous: 'Many' matches 2 nodes in different files."}]}
+        elif label == "Broken":
+            result = {"content": [{"type": "text", "text": "No node Broken."}], "isError": True}
+        elif name == "get_node":
+            result = {"content": [{"type": "text", "text": "Node: " + label}]}
+        else:
+            text = name + " " + json.dumps(arguments, sort_keys=True) + " by " + str(os.getpid())
+            result = {"content": [{"type": "text", "text": text + " of " + os.path.basename(os.path.dirname(graph))}]}
+    print(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}), flush=True)
 """
 
 
 def fake_graphify(tmp_path: Path) -> Path:
-    """Return a graphify that draws a small graph, and answers with what it was asked."""
-    path = tmp_path / "graphify"
-    path.write_text(FAKE_GRAPHIFY.replace("{python}", sys.executable))
-    path.chmod(0o755)
-    return path
+    """Return a graphify that draws a small graph, with beside it a graphify-mcp that answers with what it was asked,
+    and which of its processes did.
+    """
+    for name, text in (("graphify", FAKE_GRAPHIFY), ("graphify-mcp", FAKE_MCP)):
+        (tmp_path / name).write_text(text.replace("{python}", sys.executable))
+        (tmp_path / name).chmod(0o755)
+    return tmp_path / "graphify"
+
+
+def server_of(found, token, repo):
+    """Return which process of graphify-mcp answers the searches of `repo` now, as a search says."""
+    said = get(found, token, f"/api/code/{repo}/search", q="which").json()
+    return int(said.split(" by ")[1].split()[0])
 
 
 def git_out(folder: Path, *args: str) -> str:
@@ -245,10 +278,28 @@ def test_a_user_adds_a_repository_that_their_runner_clones_and_graphify_draws_an
         and "text/html" in page.headers["content-type"]
     )
     said = get(master, master.bob, "/api/code/SeeSawML/search", q="how is the fit run").json()
-    assert said == "asked: query how is the fit run in SeeSawML"  # graphify's notes left out
+    asked = {"depth": 2, "question": "how is the fit run", "token_budget": 2000}
+    assert said.startswith(f"query_graph {json.dumps(asked, sort_keys=True)} by ") and said.endswith(" of SeeSawML")
+    first = server_of(master, master.bob, "SeeSawML")
+    assert server_of(master, master.bob, "SeeSawML") == first  # the graph stays loaded, in one process
+    explained = get(master, master.bob, "/api/code/SeeSawML/explain", symbol="Fit").json()
     assert (
-        get(master, master.bob, "/api/code/SeeSawML/explain", symbol="Fit").json() == "asked: explain Fit in SeeSawML"
-    )
+        explained.startswith("Node: Fit\n\nget_neighbors ") and '"label": "Fit"' in explained
+    )  # and what it connects to
+    assert get(master, master.bob, "/api/code/SeeSawML/explain", symbol="Many").json().startswith("Ambiguous: 'Many'")
+    broken = get(master, master.bob, "/api/code/SeeSawML/explain", symbol="Broken")
+    assert broken.status_code == 400 and broken.json()["error"] == "No node Broken."
+    server = daemon.code._servers["SeeSawML"]
+    server.used -= codebase.IDLE_SECONDS - 60  # searched 9 minutes ago
+    assert daemon.code.reap() == [] and server_of(master, master.bob, "SeeSawML") == first  # a search: 10 more
+    server.used -= 120  # 2 minutes after that search, 11 after the one before
+    assert daemon.code.reap() == [] and daemon.code._servers["SeeSawML"] is server
+    server.used -= codebase.IDLE_SECONDS + 1  # idle for 10 minutes: the daemon's rounds stop it
+    wait_for(lambda: "SeeSawML" not in daemon.code._servers)
+    assert server.process.poll() is not None and server_of(master, master.bob, "SeeSawML") != first  # loaded again
+    daemon.code._servers["SeeSawML"].process.kill()  # one that stopped: the next search starts another
+    daemon.code._servers["SeeSawML"].process.wait()
+    assert server_of(master, master.bob, "SeeSawML") > 0
     text = get(master, master.bob, "/api/code/SeeSawML/read", file="src/fit.py").json()
     assert text.startswith("def fit():") and text.endswith(
         f"more characters: read on with offset {codebase.READ_CHARS}]"
@@ -286,6 +337,8 @@ def test_a_user_adds_a_repository_that_their_runner_clones_and_graphify_draws_an
     assert (job["action"], job["branch"], job["remote"]) == ("sync", "dev", remote)
     answer(daemon, runner, job, {**state, "branch": "dev", "commit": "b" * 40, "subject": "On dev"})
     wait_for(lambda: repo_of(master, master.bob, "SeeSawML")["branch"] == "dev")
+    wait_for(lambda: repo_of(master, master.bob, "SeeSawML")["graph"].get("state") == "ready")
+    assert "SeeSawML" not in daemon.code._servers  # its server held the graph of main: the next search loads dev's
     assert call(master, master.mine, "/api/code/SeeSawML/update", {}).json()["state"] == "updating"
     wait_for(lambda: repo_of(master, master.bob, "SeeSawML")["state"] == "failed")
     assert "No runner of" in repo_of(master, master.bob, "SeeSawML")["error"]  # the master runs none here
@@ -324,7 +377,7 @@ def test_a_user_adds_a_repository_that_their_runner_clones_and_graphify_draws_an
     assert (
         code_commands._act(SimpleNamespace(code_command="search", repo="SeeSawML", query="fit"), link, master.bob) == 0
     )
-    assert capsys.readouterr().out == "asked: query fit in SeeSawML\n"
+    assert capsys.readouterr().out.startswith('query_graph {"depth": 2, "question": "fit", "token_budget": 2000} by ')
     # Who added it, or a master, removes it, through their runner; nobody else.
     denied = call(master, carol, "/api/code/SeeSawML/remove", {})
     assert (
@@ -337,10 +390,13 @@ def test_a_user_adds_a_repository_that_their_runner_clones_and_graphify_draws_an
         removed.update(job)
         answer(daemon, runner, job, {})
 
+    server_of(master, master.bob, "SeeSawML")
+    loaded = daemon.code._servers["SeeSawML"]
     threading.Thread(target=deliver, daemon=True).start()
     assert call(master, master.bob, "/api/code/SeeSawML/remove", {}).json() == {"removed": "SeeSawML"}
     assert (removed["action"], removed["dir"]) == ("remove", str(folder))
     assert "SeeSawML" not in daemon.code.repos and not (code / ".graphs" / "SeeSawML").exists()
+    assert loaded.process.poll() is not None and "SeeSawML" not in daemon.code._servers  # its server, too
     reasons = [event["reason"] for event in daemon.board.events(limit=40) if event["kind"] == "code"][::-1]
     assert reasons[:2] == [f"bob added SeeSawML to the code base, from {url}", "bob switched SeeSawML to dev"]
     assert reasons[-1] == "bob removed SeeSawML from the code base"

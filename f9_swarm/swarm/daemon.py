@@ -1157,6 +1157,8 @@ class Swarm:
         """
         self.pool.upkeep()
         self.pool.keep_off(self.hosts)  # a server that runs on a reserved pc all the same stops
+        if self.code is not None:
+            self.code.reap()  # the graphs searched no more for a while leave the memory
         self.subagents.step()
         try:
             self.optimizer.step()
@@ -1557,6 +1559,8 @@ class Swarm:
                 hub.checker.stop(5)  # their processes run on, on the runners, and their hubs go on at the next start
             (self.directory / "daemon.json").unlink(missing_ok=True)
             (self.directory / "login.sock").unlink(missing_ok=True)
+            if self.code is not None:
+                self.code.close()  # graphify's servers of the graphs searched lately
             self.library.close()
             self.board.close()
             logger.info("The swarm's daemon stopped")

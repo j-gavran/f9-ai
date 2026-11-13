@@ -40,6 +40,8 @@ QUERY_SECONDS = 60.0  # for graphify to answer a search or an explanation
 WORKERS = 4
 DRAWING = ["nice", "-n", "19"]
 ASKING = ["nice", "-n", "10"]
+IDLE_SECONDS = 600.0  # a repository's graph stays loaded this long after its last search, for the next ones
+PROTOCOL = "2025-06-18"  # of MCP, which graphify's server speaks
 OUTPUT_CHARS = 4000  # of what git said when it failed, kept to say why
 READ_CHARS = 20000  # of a file that code_read gives at once, a page
 LISTED = 500  # entries of a folder that code_read lists at most
@@ -62,6 +64,10 @@ class CodeError(RuntimeError):
 
 class Missing(CodeError):
     """The code base has no such repository."""
+
+
+class ServerError(CodeError):
+    """graphify's server of a graph did not answer: it stopped, timed out, or said what is no answer."""
 
 
 def remote_of(url: str) -> tuple[str, str]:
@@ -238,6 +244,82 @@ def run_job(job: dict[str, Any], code_dir: str) -> list[Any]:
 # The daemon's part: the repositories on the board, their git work handed to the runners, and their graphs.
 
 
+class GraphServer:
+    """graphify's server of the graph of one repository, graphify-mcp over stdio: started for a search, it loads the
+    graph once and answers the searches that follow at once, one at a time, until the daemon stops it.
+    """
+
+    def __init__(self, command: list[str], cwd: Path, env: dict[str, str]) -> None:
+        try:
+            self.process = subprocess.Popen(
+                command, cwd=cwd, env=env, text=True, bufsize=1,
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            )  # fmt: skip
+        except OSError as e:
+            raise ServerError(f"graphify's server did not start: {e}") from None
+        self.lock = threading.Lock()  # one question at a time
+        self.used = time.monotonic()  # when it last answered: the daemon stops it IDLE_SECONDS later
+        self.ident = 0
+        hello = {"protocolVersion": PROTOCOL, "capabilities": {}, "clientInfo": {"name": "f9-swarm", "version": "1"}}
+        with self.lock:
+            self._call("initialize", hello)
+            self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+
+    def alive(self) -> bool:
+        """Return whether the server runs."""
+        return self.process.poll() is None
+
+    def _send(self, message: dict[str, Any]) -> None:
+        assert self.process.stdin is not None  # noqa: S101  it was started with a pipe
+        self.process.stdin.write(json.dumps(message) + "\n")
+        self.process.stdin.flush()
+
+    def _call(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        """Return the result of `method` with `params`, under the lock: a server that takes more than QUERY_SECONDS is
+        stopped, and CodeError says so, as it does when it stopped by itself.
+        """
+        self.ident += 1
+        timer = threading.Timer(QUERY_SECONDS, self.process.kill)
+        timer.start()
+        try:
+            self._send({"jsonrpc": "2.0", "id": self.ident, "method": method, "params": params})
+            assert self.process.stdout is not None  # noqa: S101  it was started with a pipe
+            for line in self.process.stdout:
+                found = json.loads(line)
+                if found.get("id") != self.ident:
+                    continue  # a notification of the server's, such as a log line
+                if "error" in found:
+                    raise ServerError(f"graphify's server: {found['error'].get('message', found['error'])}")
+                return dict(found.get("result") or {})
+        except (OSError, ValueError) as e:
+            raise ServerError(f"graphify's server failed: {e}") from None
+        finally:
+            timer.cancel()
+        raise ServerError("graphify's server stopped without an answer.")
+
+    def tool(self, name: str, arguments: dict[str, Any]) -> str:
+        """Return the text of tool `name` with `arguments`; CodeError when it fails."""
+        with self.lock:
+            self.used = time.monotonic()  # its 10 minutes start again, and no search lasts them
+            result = self._call("tools/call", {"name": name, "arguments": arguments})
+        text = "\n".join(
+            str(part.get("text", "")) for part in result.get("content") or [] if part.get("type") == "text"
+        )
+        if result.get("isError"):
+            raise CodeError(text or f"graphify's {name} failed.")
+        return text
+
+    def stop(self) -> None:
+        """Stop the server: it ends at the end of its input, else is killed."""
+        try:
+            if self.process.stdin is not None:
+                self.process.stdin.close()
+            self.process.wait(timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            self.process.kill()
+            self.process.wait()
+
+
 class CodeBase:
     """The code base on the daemon: its repositories, kept on the board; their clones and updates, handed to the runner
     of the user who asks; and their graphs, which graphify draws here, one at a time.
@@ -252,6 +334,7 @@ class CodeBase:
         self._lock = threading.Lock()
         self.repos = load(board.swarm_setting(SETTING))
         self._queue: queue.Queue[str] = queue.Queue()
+        self._servers: dict[str, GraphServer] = {}  # graphify's servers of the graphs searched lately, by repository
         threading.Thread(target=self._index_forever, daemon=True, name="code-graphs").start()
         for repo in self.repos.values():  # the daemon stopped meanwhile: what ran then is over
             if repo.busy:
@@ -325,6 +408,7 @@ class CodeBase:
         status, _, output = self.pool.git(user, job, GIT_SECONDS)
         if status != "done":
             raise CodeError(f"The folder of {name} was not removed: {output}")
+        self._drop(name)
         shutil.rmtree(self.graphs / name, ignore_errors=True)
         with self._lock:
             self.repos.pop(name, None)
@@ -408,6 +492,7 @@ class CodeBase:
             if name in self.repos:
                 self.repos[name].graph = graph
         self._save()
+        self._drop(name)  # its server holds the graph before: the next search loads this one
         logger.info(f"The graph of {name}: {graph.get('nodes', 0)} nodes, {graph['state']}")
 
     def _env(self, out: Path) -> dict[str, str]:
@@ -430,20 +515,59 @@ class CodeBase:
             )
         return path
 
-    def _ask(self, name: str, args: list[str]) -> str:
-        """Return graphify's answer to `args` on the graph of repository `name`."""
+    def _ask(self, name: str, tool: str, arguments: dict[str, Any]) -> str:
+        """Return the answer of tool `tool` of graphify's server of the graph of repository `name`, with `arguments`:
+        of the one that runs, else of one started now, which loads the graph and keeps it for the searches that follow.
+        A server that fails is dropped, and the next search starts another.
+        """
         graph = self._graph(name)
+        with self._lock:
+            server = self._servers.get(name)
+            if server is None or not server.alive():
+                server = None
+        if server is None:
+            command = [*ASKING, str(Path(self.graphify).with_name("graphify-mcp")), "--graph", str(graph)]
+            server = GraphServer(command, self.folder / name, self._env(graph.parent))
+            with self._lock:
+                found = self._servers.get(name)
+                if found is not None and found.alive():  # another search started one meanwhile
+                    server.stop()
+                    server = found
+                else:
+                    self._servers[name] = server
         try:
-            done = subprocess.run(
-                [*ASKING, self.graphify, *args, "--graph", str(graph)], cwd=self.folder / name, env=self._env(graph.parent),
-                capture_output=True, text=True, timeout=QUERY_SECONDS,
-            )  # fmt: skip
-        except (OSError, subprocess.TimeoutExpired) as e:
-            raise CodeError(f"graphify did not answer: {e}") from None
-        said = "\n".join(
-            line for line in f"{done.stdout}\n{done.stderr}".splitlines() if not line.startswith("[graphify] note:")
-        )
+            said = server.tool(tool, arguments)
+        except ServerError:  # an answer that says no, such as of a name no node has, keeps the server
+            self._drop(name, server)
+            raise
         return said.strip() or f"graphify found nothing in {name}."
+
+    def _drop(self, name: str, server: "GraphServer | None" = None) -> None:
+        """Stop the server of the graph of repository `name`, or that one alone when it is `server`."""
+        with self._lock:
+            found = self._servers.get(name)
+            if found is None or (server is not None and found is not server):
+                return
+            del self._servers[name]
+        found.stop()
+
+    def reap(self) -> list[str]:
+        """Stop the servers of the graphs searched no more for IDLE_SECONDS; return their repositories."""
+        now = time.monotonic()
+        with self._lock:
+            idle = [
+                name for name, server in self._servers.items() if now - server.used > IDLE_SECONDS or not server.alive()
+            ]
+        for name in idle:
+            self._drop(name)
+        return idle
+
+    def close(self) -> None:
+        """Stop every server of a graph, as the daemon stops."""
+        with self._lock:
+            names = list(self._servers)
+        for name in names:
+            self._drop(name)
 
     def search(self, name: str, question: str, budget: int = BUDGET) -> str:
         """Return the part of the graph of repository `name` that answers `question`: its nodes, the files and lines
@@ -451,7 +575,8 @@ class CodeBase:
         """
         if not question.strip():
             raise CodeError("Give words to look for, or a question.")
-        return self._ask(name, ["query", question.strip(), "--budget", str(max(200, min(int(budget), 20000)))])
+        budget = max(200, min(int(budget), 20000))
+        return self._ask(name, "query_graph", {"question": question.strip(), "depth": 2, "token_budget": budget})
 
     def explain(self, name: str, symbol: str) -> str:
         """Return what symbol `symbol` of repository `name` is and what it connects to: what it calls, what calls it,
@@ -459,7 +584,11 @@ class CodeBase:
         """
         if not symbol.strip():
             raise CodeError("Name a file, class or function.")
-        return self._ask(name, ["explain", symbol.strip()])
+        node = self._ask(name, "get_node", {"label": symbol.strip()})
+        if not node.startswith("Node:"):  # several match, or none: graphify says which, and how to name one
+            return node
+        neighbors = self._ask(name, "get_neighbors", {"label": symbol.strip(), "token_budget": BUDGET})
+        return f"{node}\n\n{neighbors}"
 
     def read(self, name: str, path: str = "", offset: int = 0) -> str:
         """Return file `path` of repository `name`, a page from `offset`; or a folder's entries, its root without

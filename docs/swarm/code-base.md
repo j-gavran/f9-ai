@@ -33,7 +33,14 @@ a password for it. Its readiness says when it cannot.
 After each clone and update, the daemon draws the repository's graph with graphify, one repository at a time, in
 `.graphs` of the code base, outside the repository itself. graphify reads the code with tree-sitter, for some 40
 languages, and calls no model: the daemon runs it without any key. f9-swarm's 221 files take some 8 seconds, for
-6162 nodes and 17469 edges in 294 communities.
+6162 nodes and 17469 edges in 294 communities. It reads with 4 processes, at the lowest priority, so that it takes
+only what the daemon's pc has spare.
+
+A search loads the repository's graph into graphify's server, graphify-mcp, which the daemon starts on the first
+search and keeps for the searches that follow: the first takes a second or so, the next ones a few hundredths. A
+graph searched no more for 10 minutes leaves the memory, and each search starts the 10 minutes again. A graph drawn
+anew, or a repository removed, ends its server: the next search loads the new graph. The servers run below the
+daemon's priority, and several repositories' at once.
 
 The **Code base** page lists the repositories with their branch, commit and graph, and what each user may do to
 them; a repository's page shows its graph as graphify draws it, with its communities in colors, a search, and each
@@ -73,8 +80,8 @@ The shared config sets `swarm.code_dir` and `swarm.graphify`. graphify runs from
 its tree-sitter grammars stay out of the swarm's:
 
 ```bash
-uv venv /ceph/grid/home/atlas/jang/local_llm/graphify-env --python 3.12
-VIRTUAL_ENV=/ceph/grid/home/atlas/jang/local_llm/graphify-env uv pip install graphifyy==0.9.103
+uv venv /ceph/grid/home/atlas/jang/local_llm/graphify-env --python /usr/bin/python3.14   # the system's, not AFS's
+VIRTUAL_ENV=/ceph/grid/home/atlas/jang/local_llm/graphify-env uv pip install "graphifyy[mcp]==0.9.103"
 mkdir -p /ceph/grid/home/atlas/jang/local_llm/code_base
 chgrp f9 /ceph/grid/home/atlas/jang/local_llm/code_base && chmod 2775 /ceph/grid/home/atlas/jang/local_llm/code_base
 ```
