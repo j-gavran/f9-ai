@@ -290,23 +290,28 @@ button.pill { border: 0; cursor: pointer; font-family: inherit; line-height: inh
 /* The home page's pictures. The colors of where a model runs are the first three of the reference categorical
    palette, checked for color vision and contrast on these cards in both themes: the GPU pcs green (its aqua), CERN
    blue, Claude orange. A legend goes with every chart of more than one series, and its tooltips name what they show,
-   as the light theme's aqua is under 3:1. */
+   as the light theme's aqua is under 3:1. Where work came from takes the next three slots, violet, magenta and
+   yellow, checked alike among themselves: the agents of the subforums, a user's subagents, a user's own sessions
+   and MCP clients. They never share a chart with where a model runs. */
 :root {
   --viz-local: #1baf7a; --viz-cern: #2a78d6; --viz-claude: #eb6834; --viz-other: #898781;
   --viz-open: #6250d6; --viz-closed: #c3c8d6; --viz-ink: #121a33;
   --viz-done: #5b6684; --viz-working: #9aa4bf; --viz-waiting: #dde3ee; --viz-free: #eef1f8;
+  --viz-board: #6250d6; --viz-subagent: #e87ba4; --viz-session: #eda100;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --viz-local: #199e70; --viz-cern: #3987e5; --viz-claude: #d95926; --viz-other: #898781;
     --viz-open: #9085e9; --viz-closed: #3a4466; --viz-ink: #e6ebff;
     --viz-done: #8f9bc2; --viz-working: #56618a; --viz-waiting: #2a355c; --viz-free: #151d3b;
+    --viz-board: #9085e9; --viz-subagent: #d55181; --viz-session: #c98500;
   }
 }
 :root[data-theme="dark"] {
     --viz-local: #199e70; --viz-cern: #3987e5; --viz-claude: #d95926; --viz-other: #898781;
     --viz-open: #9085e9; --viz-closed: #3a4466; --viz-ink: #e6ebff;
     --viz-done: #8f9bc2; --viz-working: #56618a; --viz-waiting: #2a355c; --viz-free: #151d3b;
+    --viz-board: #9085e9; --viz-subagent: #d55181; --viz-session: #c98500;
 }
 .home-title { margin: 2px 0 10px; font-size: 18px; }
 .home-sub { margin: 4px 0 8px; font-size: 14px; }
@@ -329,7 +334,9 @@ button.pill { border: 0; cursor: pointer; font-family: inherit; line-height: inh
 .p-free { background: var(--viz-free); box-shadow: inset 0 0 0 1px var(--line); }
 .p-stopped { background: var(--viz-other); }
 .s-done { fill: var(--viz-done); background: var(--viz-done); } .s-failed { fill: var(--bad); background: var(--bad); }
-.s-count { fill: var(--viz-done); background: var(--viz-done); } .ramp-ink { background: var(--viz-ink); }
+.s-count { fill: var(--viz-done); background: var(--viz-done); } .ramp-ink { fill: var(--viz-ink); background: var(--viz-ink); }
+.src-board { fill: var(--viz-board); background: var(--viz-board); } .src-subagent { fill: var(--viz-subagent); background: var(--viz-subagent); }
+.src-session { fill: var(--viz-session); background: var(--viz-session); }
 .lane-open { fill: var(--viz-open); background: var(--viz-open); } .lane-closed { fill: var(--viz-closed); background: var(--viz-closed); }
 .legend i.mark { background: var(--viz-ink); }
 .work { display: grid; gap: 2px; }
@@ -403,6 +410,16 @@ svg.chart [data-heat]:hover { stroke: var(--viz-ink); stroke-width: 1; }
 .ranked-track i[class^="tier-"] { background: var(--dot); }
 .ranked-row:hover .ranked-track i, .ranked-row:focus .ranked-track i { filter: brightness(1.15); }
 .ranked-fig { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* A total split by where it came from: one bar, its parts side by side with a gap of the card between them. */
+.split { display: flex; gap: 2px; height: 8px; min-width: 2px; }
+.ranked-track .split i { display: block; height: 8px; min-width: 2px; border-radius: 0; }
+.ranked-track .split i:last-child { border-radius: 0 4px 4px 0; }
+.ranked-track .split .src-board { background: var(--viz-board); } .ranked-track .split .src-subagent { background: var(--viz-subagent); }
+.ranked-track .split .src-session { background: var(--viz-session); }
+.ranked-row:hover .split i, .ranked-row:focus .split i { filter: brightness(1.15); }
+.breakdown { margin-top: 18px; }
+.breakdown .ranked { margin-top: 10px; max-width: 760px; }
+.tier-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--dot); }
 .meters { display: grid; gap: 0; }
 .meter-row { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(80px, 1.6fr) minmax(0, 1.3fr); gap: 12px; align-items: center;
   padding: 5px 0; border-top: 1px solid var(--line); font-size: 13px; }

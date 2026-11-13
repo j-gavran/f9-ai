@@ -1862,7 +1862,9 @@ class Board:
             )
         return {"calls": calls, "gpu": gpu}
 
-    def history(self, start: float, end: float, step: float | None) -> dict[str, list[dict[str, Any]]]:
+    def history(
+        self, start: float, end: float, step: float | None, details: bool = True
+    ) -> dict[str, list[dict[str, Any]]]:
         """Return what the whole board recorded from `start` to `end`, for the front page's pictures: by bucket `b`,
         of `step` seconds from `start` or the local date when `step` is None, the tokens, dollars and requests by model
         and tier, in a subforum or outside every board (`own`); the GPU-hours and kWh, alike; the tasks done and
@@ -1883,7 +1885,7 @@ class Board:
         by_created, created = bucket("created")
         by_end, ended = bucket("ended")
         by_start, opened = bucket("started")
-        return {
+        found = {
             "usage": self._all(
                 f"SELECT {by_time} AS b, model, tier, substr(forum, 1, 1) = '~' AS own, {tokens} AS tokens,"  # noqa: S608  our text
                 f" SUM(usd) AS usd, SUM(requests) AS requests FROM usage WHERE {span} GROUP BY b, model, tier, own",
@@ -2053,6 +2055,28 @@ class Board:
                 end,
             ),
         }
+        if not details:  # the totals alone, such as today's for the front page's now: no breakdowns by who and what
+            return {**found, "items": [], "tool_items": [], "all_usage": [], "all_tools": []}
+        # By bucket, and of all time, for the breakdowns: the usage of each subforum or user's own use (forum ~user),
+        # model and role, and the tool calls of each tool and caller.
+        found["items"] = self._all(
+            f"SELECT {by_time} AS b, forum, model, tier, role, {tokens} AS tokens, SUM(usd) AS usd,"  # noqa: S608  our text
+            f" SUM(requests) AS requests FROM usage WHERE {span} GROUP BY b, forum, model, tier, role",
+            *at,
+            start,
+            end,
+        )
+        found["tool_items"] = self._all(
+            f"SELECT {by_time} AS b, tool, via, SUM(calls) AS n FROM tools WHERE {span} GROUP BY b, tool, via",  # noqa: S608  our text
+            *at,
+            start,
+            end,
+        )
+        found["all_usage"] = self._all(
+            f"SELECT forum, model, tier, role, {tokens} AS tokens FROM usage GROUP BY forum, model, tier, role"  # noqa: S608  our text
+        )
+        found["all_tools"] = self._all("SELECT tool, via, SUM(calls) AS n FROM tools GROUP BY tool, via")
+        return found
 
     def accepted(self, limit: int) -> list[dict[str, Any]]:
         """Return the latest `limit` conclusions accepted in every subforum, the latest first."""

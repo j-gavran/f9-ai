@@ -90,6 +90,13 @@ SESSION_SECONDS = 300.0  # an MCP session that told nothing for this long is ove
 SESSION_ID = re.compile(r"[0-9a-f]{16}")  # the id an MCP session gives itself
 RESULTS = 8  # the latest accepted conclusions on the front page
 FORUM_ROWS = 12  # the subforums that used the most in a range of history, on the front page
+ITEM_ROWS = 12  # of each breakdown of a range of history: the users, models, subforums and tools that did the most
+SOURCES = (
+    "board",
+    "subagent",
+    "session",
+)  # where work came from: a subforum's agents, a user's subagents, their sessions
+VIA_SOURCE = {"board": "board", "agent": "subagent", "mcp": "session"}  # a tool's caller, as a source
 TOOL_ROWS = 25  # the tools called the most in a range of history
 FAILURE_ROWS = 15  # the latest failures in a range of history
 TIERS = ("local", "cern", "claude")  # where a model runs: the GPU pcs, the CERN AI Gateway, Claude
@@ -156,7 +163,7 @@ class Swarm:
         self._stopping = threading.Event()
         self._read_wait = ""  # why Docling waits, said in the log once
         self._front: tuple[float, int, dict[str, Any]] | None = None
-        self._histories: dict[tuple[float, float, int], tuple[float, dict[str, Any]]] = {}  # ranges, when made
+        self._histories: dict[tuple[float, float, int, bool], tuple[float, dict[str, Any]]] = {}  # ranges, when made
         self._sampled = 0.0  # when the pcs and the models were last sampled
         self._turn = 0  # the subforum whose hub goes first in the next round, in turn
         self._backed_up = 0.0
@@ -641,7 +648,7 @@ class Swarm:
             })  # fmt: skip
         today = dt.datetime.fromtimestamp(now, tz=dt.UTC).astimezone()
         midnight = today.replace(hour=0, minute=0, second=0, microsecond=0)
-        day = self.history(midnight.timestamp(), (midnight + dt.timedelta(days=1)).timestamp(), DAY)
+        day = self.history(midnight.timestamp(), (midnight + dt.timedelta(days=1)).timestamp(), DAY, details=False)
         owners = {forum["forum"]: forum["owner"] for forum in self.listed_forums()}
         results = [{**post, "owner": owners.get(post["forum"], "")} for post in self.board.accepted(RESULTS)]
         return {
@@ -713,9 +720,10 @@ class Swarm:
         for (forum, model), seconds in used.items():
             self.board.scope(forum).record_gpu(model, seconds, True, None, power.get(model))
 
-    def history(self, start: float, end: float, step: int) -> dict[str, Any]:
+    def history(self, start: float, end: float, step: int, details: bool = True) -> dict[str, Any]:
         """Return the swarm's history from `start` to `end` in buckets of `step` seconds, one of STEPS, local days for
-        DAY, for the pictures of the front page: made again at most every HISTORY_SECONDS.
+        DAY, for the pictures of the front page: made again at most every HISTORY_SECONDS. Without `details`, the
+        totals alone, without its breakdowns by who and what, as the front page's now takes today's.
         """
         if step not in STEPS:
             raise BoardError(f"A step is one of {', '.join(str(step) for step in STEPS)} seconds.")
@@ -723,20 +731,20 @@ class Swarm:
             raise BoardError(f"A range of history ends after it starts, at most {MAX_DAYS} days later.")
         if (end - start) / step > MAX_BUCKETS:
             raise BoardError(f"A range of history has at most {MAX_BUCKETS} steps: take longer ones.")
-        key = (start, end, step)
+        key = (start, end, step, details)
         now = time.time()
         with self._lock:
             cached = self._histories.get(key)
         if cached is not None and now - cached[0] < HISTORY_SECONDS:
             return cached[1]
-        found = self._history(start, end, step)
+        found = self._history(start, end, step, details)
         with self._lock:
             self._histories[key] = (now, found)
             for old in sorted(self._histories, key=lambda each: self._histories[each][0])[:-HISTORY_KEPT]:
                 del self._histories[old]
         return found
 
-    def _history(self, start: float, end: float, step: int) -> dict[str, Any]:
+    def _history(self, start: float, end: float, step: int, details: bool = True) -> dict[str, Any]:
         """Return the swarm's history for `history`."""
         if step == DAY:  # local days, which are 23 or 25 hours long when the clocks change
             first = dt.datetime.fromtimestamp(start, tz=dt.UTC).astimezone().date()
@@ -748,12 +756,12 @@ class Swarm:
             ]
             keys: list[Any] = [date.isoformat() for date in dates]
             start, end = edges[0], edges[-1]
-            raw = self.board.history(start, end, None)
+            raw = self.board.history(start, end, None, details)
         else:
             count = math.ceil((end - start) / step)
             edges = [start + index * step for index in range(count + 1)]
             keys = list(range(count))
-            raw = self.board.history(start, end, step)
+            raw = self.board.history(start, end, step, details)
         index = {key: position for position, key in enumerate(keys)}
         buckets = [
             {
@@ -762,6 +770,7 @@ class Swarm:
                 "own": 0, "usd": 0.0, "requests": 0, "gpu_hours": 0.0, "kwh": 0.0, "gpu_own": 0.0, "done": 0,
                 "failed": 0, "done_own": 0, "failed_own": 0, "accepted": 0, "own_by": dict.fromkeys((*TIERS, "other"), 0),
                 "own_requests": 0, "own_clients": {}, "opened": 0, "subagents": 0, "tools": dict.fromkeys(TOOL_VIAS, 0),
+                "sources": dict.fromkeys(SOURCES, 0),
                 "slots": {"running": 0.0, "capacity": 0.0, "waiting": 0.0},
             }
             for position in range(len(keys))
@@ -784,6 +793,12 @@ class Swarm:
                     bucket["own_requests"] += requests
                 bucket["usd"] += usd
                 bucket["requests"] += requests
+        for row in raw["items"]:  # where the tokens came from: a subforum's agents, a user's subagents or sessions
+            if (bucket := at(row)) is not None:
+                forum = str(row["forum"])
+                own = forum.startswith(YOURS)
+                source = "board" if not own else "subagent" if row["role"] == "subagent" else "session"
+                bucket["sources"][source] += int(row["tokens"] or 0)
         for row in raw["gpu"]:
             if (bucket := at(row)) is not None:
                 bucket["gpu_hours"] += float(row["gpu_hours"] or 0)
@@ -857,10 +872,16 @@ class Swarm:
             if row["via"] in TOOL_VIAS:
                 entry[row["via"]] += int(row["n"] or 0)
                 entry["calls"] += int(row["n"] or 0)
-        models = []
+        merged: dict[str, dict[str, Any]] = {}  # by model: a model recorded under two tiers, such as an Admin's, is one
         for row in raw["by_model"]:
-            models.append({**row, "tier": self.tier(row["model"], row["tier"]),
-                           "tokens": int(row["input"] or 0) + int(row["cached"] or 0) + int(row["output"] or 0)})  # fmt: skip
+            entry = merged.setdefault(str(row["model"]), {
+                "model": str(row["model"]), "tier": self.tier(row["model"], row["tier"]), "input": 0, "cached": 0,
+                "output": 0, "usd": 0.0, "requests": 0,
+            })  # fmt: skip
+            for key in ("input", "cached", "output", "requests"):
+                entry[key] += int(row[key] or 0)
+            entry["usd"] += float(row["usd"] or 0)
+        models = [{**entry, "tokens": entry["input"] + entry["cached"] + entry["output"]} for entry in merged.values()]
         outside = self.outside(raw, users)
         failures = [{"kind": "task", **row} for row in raw["failed_tasks"]]
         failures += [{"kind": "subagent", **row} for row in raw["failed_agents"]]
@@ -880,10 +901,79 @@ class Swarm:
             "clients": sorted(raw["by_client"], key=lambda row: -int(row["requests"] or 0)),
             "tools": sorted(tools.values(), key=lambda row: -row["calls"])[:TOOL_ROWS],
             "subagents": raw["by_subagent"], "sessions": raw["by_session"], "outside": outside,
+            "breakdowns": self.breakdowns(raw, len(buckets), index, owners, {row["model"]: row for row in models})
+            if details
+            else {},
             "latest_subagents": [{**row, "tier": self.tier(row["model"])} for row in raw["latest_subagents"]],
             "latest_sessions": raw["latest_sessions"],
             "failures": sorted(failures, key=lambda row: -float(row["time"] or 0))[:FAILURE_ROWS],
         }  # fmt: skip
+
+    def breakdowns(
+        self, raw: dict[str, list[dict[str, Any]]], count: int, index: dict[Any, int], owners: dict[str, str],
+        models: dict[str, dict[str, Any]],
+    ) -> dict[str, list[dict[str, Any]]]:  # fmt: skip
+        """Return what the range of history `raw`, of `count` buckets by `index`, holds by user, model, subforum and
+        tool, a user's own use outside the boards among the subforums: of the ITEM_ROWS of each that did the most, the
+        tokens (of a tool, its calls) in the range and of all time, by where they came from (SOURCES), and in each
+        bucket, as `cells`: none, or those of each source.
+        """
+        kinds: dict[str, dict[str, dict[str, Any]]] = {"users": {}, "models": {}, "forums": {}, "tools": {}}
+
+        def entry(kind: str, name: str, **more: Any) -> dict[str, Any]:
+            if name not in kinds[kind]:
+                kinds[kind][name] = {
+                    "name": name, "total": 0, "all_time": 0, "usd": 0.0, "requests": 0, **dict.fromkeys(SOURCES, 0),
+                    "cells": [None] * count, **more,
+                }  # fmt: skip
+            return kinds[kind][name]
+
+        def add(found: dict[str, Any], b: Any, source: str, n: int, usd: float = 0.0, requests: int = 0) -> None:
+            found["total"] += n
+            found[source] += n
+            found["usd"] += usd
+            found["requests"] += requests
+            position = index.get(b)
+            if position is not None and n:
+                cell = found["cells"][position] or [0] * len(SOURCES)
+                cell[SOURCES.index(source)] += n
+                found["cells"][position] = cell
+
+        def named(forum: str, role: str) -> tuple[str, str, str]:
+            own = forum.startswith(YOURS)
+            user = forum[len(YOURS) :] if own else owners.get(forum) or "(deleted subforums)"
+            source = "board" if not own else "subagent" if role == "subagent" else "session"
+            return user, f"{user}, outside the boards" if own else forum, source
+
+        for row in raw["items"]:
+            user, place, source = named(str(row["forum"]), str(row["role"]))
+            n, usd, requests = int(row["tokens"] or 0), float(row["usd"] or 0), int(row["requests"] or 0)
+            model = str(row["model"])
+            known = models.get(model, {})
+            for found in (
+                entry("users", user), entry("forums", place, owner=user, own=source != "board"),
+                entry("models", model, tier=self.tier(model, row["tier"]), **{key: known.get(key, 0) for key in ("input", "cached", "output")}),
+            ):  # fmt: skip
+                add(found, row["b"], source, n, usd, requests)
+        for row in raw["tool_items"]:
+            add(
+                entry("tools", tool_name(str(row["tool"]))),
+                row["b"],
+                VIA_SOURCE.get(str(row["via"]), "board"),
+                int(row["n"] or 0),
+            )
+        for row in raw["all_usage"]:
+            user, place, _ = named(str(row["forum"]), str(row["role"]))
+            for kind, name in (("users", user), ("forums", place), ("models", str(row["model"]))):
+                if name in kinds[kind]:
+                    kinds[kind][name]["all_time"] += int(row["tokens"] or 0)
+        for row in raw["all_tools"]:
+            name = tool_name(str(row["tool"]))
+            if name in kinds["tools"]:
+                kinds["tools"][name]["all_time"] += int(row["n"] or 0)
+        return {
+            kind: sorted(found.values(), key=lambda row: -row["total"])[:ITEM_ROWS] for kind, found in kinds.items()
+        }
 
     @staticmethod
     def outside(raw: dict[str, list[dict[str, Any]]], users: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
