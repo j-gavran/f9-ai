@@ -581,3 +581,81 @@ def test_the_daemon_reads_no_pdf_with_a_preset_docling_does_not_have(base, caplo
     assert not reader.is_alive()  # back at once
     assert "Docling reads no PDF: docling.preset granite_doclin is none of Docling's: " in caplog.text
     assert daemon.knowledge.unread() is None  # not even queued: each would fail, and keep pdftotext's text for good
+
+
+def test_an_agent_corrects_a_title_only_with_a_skill_that_gives_knowledge_edit(base, tmp_path):
+    daemon, config, url = base
+    token = sign_in(daemon)
+    page = {"source": "https://root-forum.cern.ch/t/slow-draw/123"}
+    doc = call(url, token, "POST", "/api/knowledge/documents", page)[1]["id"]
+    forum = join(daemon, config, token, repository(tmp_path / "proj"))
+    hub = daemon.hubs[forum]
+    hub.crew.config.skills["curate"] = Skill("curate", "Keep it in order.", "Correct titles.", tools=["knowledge_edit"])
+    hub.crew.hire("admin", "worker", "claude")
+    [librarian] = hub.crew.hire("admin", "worker", "claude", skills=["curate"])
+    edit = {"title": "Why TTree::Draw is slow", "reason": "Its first post says so."}
+    path = f"/api/knowledge/documents/{doc}/edit"
+    status, error = call(url, hub.board.token("worker-1"), "POST", path, edit)
+    assert status == 403 and error["error"] == "worker-1 has no skill that gives knowledge_edit."
+    status, edited = call(url, hub.board.token(librarian), "POST", path, edit)
+    assert status == 200 and edited["title"] == "Why TTree::Draw is slow" and edited["edited"] == ["title"]
+    status, error = call(url, token, "POST", path, {"journal": "Phys. Rev. D", "reason": "r"})  # a user's too
+    assert status == 400 and "no journal" in error["error"]
+    posted = []
+    answer = {"id": doc, "title": "Why", "authors": ["A", "B", "C", "D"], "year": "2024"}
+    keeper = SimpleNamespace(post=lambda path, data: posted.append((path, data)) or answer)
+    tools = SwarmTools(None, "none", ToolsConfig(), keeper, {"kind": "work", "skill_tools": ["knowledge_edit"]})
+    assert "knowledge_edit" in board_tools("work", [], ["knowledge_edit"]) and "knowledge_edit" in SKILL_SPECS
+    assert tools.call("knowledge_edit", f'{{"document": "{doc}", "reason": "r"}}') == (
+        "Error: Give the title, the authors or the year that you correct."
+    )
+    said = tools.call("knowledge_edit", f'{{"document": "{doc}", "year": 2024, "reason": "Its page."}}')
+    assert said == f"{doc} is now: Why, by A, B, C et al., 2024."
+    assert posted == [(path, {"year": "2024", "reason": "Its page."})]
+
+
+def test_a_file_of_cds_comes_through_the_tunnel_to_cern_of_a_runner_of_a_cern_pledge(base, monkeypatch):
+    daemon, config, url = base
+    asked = []
+
+    def fetch(address, headers, proxy, hosts):
+        asked.append((address, proxy, hosts))
+        return Page(address.replace("http:", "https:"), "application/pdf", b"%PDF-1.5 " + b"x" * 20)
+
+    monkeypatch.setattr(runner_module, "fetch", fetch)
+    monkeypatch.setattr(runner_module, "proxy_url", lambda settings: "http://proxy")
+    monkeypatch.setattr(runner_module, "readiness", lambda config: {"cern-tunnel": None})
+    monkeypatch.setattr(runner_module, "PART_BYTES", 8)  # the file comes in parts
+    pdf = "http://cds.cern.ch/record/2206133/files/ATLAS-CONF-2016-051.pdf"
+    with pytest.raises(knowledge_module.KnowledgeError, match="No runner of a pledge of CERN models has its tunnel"):
+        daemon.through_cern(pdf)
+    token = sign_in(daemon)
+    running = Runner(config, DaemonLink(config.daemon, [], config.state_dir, base=url), token)
+    thread = threading.Thread(target=running.run, daemon=True)
+    thread.start()
+    try:
+        wait_for(lambda: daemon.pool.runners)
+        [registered] = daemon.pool.runners.values()
+        assert registered.ready == {"cern-tunnel": None}
+        with pytest.raises(knowledge_module.KnowledgeError, match="No runner of a pledge of CERN models"):
+            daemon.through_cern(pdf)  # its user pledges no CERN model: their tunnel is theirs
+        daemon.pool.models["glm"] = daemon_module.CernModel(name="glm", family="glm", id="glm-x", context=32768)
+        registered.pledge = {"glm": 1}  # it pledges a CERN model now
+        found = daemon.through_cern(pdf)
+        assert (found.url, found.type, found.body) == (
+            pdf.replace("http:", "https:"),
+            "application/pdf",
+            b"%PDF-1.5 " + b"x" * 20,
+        )
+        assert asked == [(pdf, "http://proxy", ("cds.cern.ch",))]  # through its tunnel, to CDS alone
+        with pytest.raises(daemon_module.BoardError, match="No such job of this runner"):
+            daemon.pool.part("another runner", "a job", b"x")
+    finally:
+        running.stop()
+        thread.join(timeout=10)
+
+
+def test_a_runner_fetches_nothing_but_cds_through_its_tunnel(monkeypatch):
+    monkeypatch.setattr(knowledge_module, "public", lambda url: None)  # no name lookup in the test
+    with pytest.raises(knowledge_module.KnowledgeError, match=r"is not fetched this way: cds\.cern\.ch alone is"):
+        knowledge_module.fetch("https://gitlab.cern.ch/secret", {}, "http://proxy", ("cds.cern.ch",))

@@ -39,6 +39,18 @@ from f9_swarm.swarm import layout
 ARXIV_API = "https://export.arxiv.org/api/query"
 ARXIV_SOURCE = "https://arxiv.org/e-print/{id}"
 ARXIV_PDF = "https://arxiv.org/pdf/{id}"
+# INSPIRE's API, as its website shows a record with JavaScript alone: the fields a document takes of a record.
+INSPIRE_API = "https://inspirehep.net/api/literature?q={query}&fields={fields}"
+INSPIRE_FIELDS = (
+    "titles,authors.full_name,collaborations.value,earliest_date,publication_info.year,abstracts.value,"
+    "arxiv_eprints.value,dois.value,report_numbers.value,documents.url,external_system_identifiers"
+)
+# CDS's interface for programs, OAI-PMH: its website and its files are behind a bot check, its records are not.
+CDS_API = "https://cds.cern.ch/oai2d?verb=GetRecord&metadataPrefix=marcxml&identifier=oai:cds.cern.ch:{record}"
+CDS_TRIES = 3  # times a busy OAI-PMH, which answers HTTP 503 to say "later", is asked
+CDS_HOSTS = ("cds.cern.ch",)  # what a runner fetches through its tunnel to CERN: CDS's files, nothing else of CERN
+CDS_WAIT = 2.0  # seconds between them
+ARCHIVE_API = "https://archive.org/metadata/{item}/metadata"  # the record of an item of the Internet Archive
 USER_AGENT = "f9-swarm"  # a generic name, as arXiv asks of the clients of its API
 ARXIV_GAP = 3.0  # seconds between two requests to arXiv, as its terms ask
 FETCH_SECONDS = 60.0
@@ -76,6 +88,10 @@ RECORDS = 100  # arXiv records asked for at once, ahead of a list of papers
 TOPICS = 8  # of a document, at most: a review files a paper under one to seven of its sections
 MIN_TOPICS = 3  # that a summary files its document under, at least
 TOPIC_CHARS = 64  # of a topic, cut after a whole word
+WALL_CHARS = 3000  # of text, at most, of a page that checks whether a person asks: a document's page has more
+EMPTY_CHARS = 100  # of text, at least, of a page of a document: one with less is filled by JavaScript, or empty
+TITLE_HEADINGS = 3  # of the first headings of a text, of which the first that is a title names an untitled document
+EDITABLE = ("title", "authors", "year")  # of a document, what an edit sets: such as a title its source gave wrong
 # How the list of documents sorts, by each column: the newest first, then titles, kinds and users A to Z.
 SORTS = {
     "year": ("year = '', year {}, added DESC", "desc"),
@@ -102,6 +118,52 @@ ARXIV_LINK = re.compile(
 BARE_ADDRESS = re.compile(r"^(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?/\S*$", re.IGNORECASE)
 DOI = re.compile(r"^(?:doi:\s*|https?://(?:dx\.)?doi\.org/)?(10\.\d{4,9}/\S+)$", re.IGNORECASE)
 ARXIV_DOI = re.compile(r"^10\.48550/arxiv\.(.+)$", re.IGNORECASE)
+# The records of sites that show them with JavaScript alone, or behind a bot check: they come by their APIs.
+INSPIRE_LINK = re.compile(r"^https?://(?:www\.)?inspirehep\.net/(?:api/)?literature/(\d+)/?(?:[?#].*)?$", re.I)
+CDS_LINK = re.compile(r"^https?://cds\.cern\.ch/record/(\d+)(?:[/?#].*)?$", re.I)
+ARCHIVE_LINK = re.compile(r"^https?://(?:www\.)?archive\.org/details/([^/?#]+)", re.I)
+MARC = "{http://www.loc.gov/MARC21/slim}"
+# What sites give a program instead of the document: a check whether a person asks, by a mark of its markup. A mark
+# counts on a page of little text alone, as the page of a document may load the script of a check too.
+WALLS = (
+    ("Cloudflare's bot check", re.compile(
+        r"<title>\s*(?:just a moment|attention required)|cf-browser-verification|cf_chl_opt|cf-turnstile", re.I
+    )),
+    ("Anubis's bot check", re.compile(r"\banubis\b|\bnot a bot\b", re.I)),
+    ("an Incapsula block", re.compile(r"incapsula|_incap_", re.I)),
+    ("an AWS WAF bot check", re.compile(r"awswaf|aws-waf", re.I)),
+    ("Radware's bot check", re.compile(r"perfdrive|radware", re.I)),
+    ("DDoS-Guard's bot check", re.compile(r"ddos-guard", re.I)),
+    ("a CAPTCHA", re.compile(
+        r"captcha|human verification|verify (?:that )?you are (?:a )?human|are you a robot|\bnot a robot\b", re.I
+    )),
+)  # fmt: skip
+# The markup a title may hold, such as <i>EM</i> in a journal's record: its words stay.
+TITLE_TAGS = re.compile(
+    r"</?(?:i|b|u|em|strong|sub|sup|scp|span|small|tt|font|br|a|mml:[a-z]+|jats:[a-z-]+)(?:\s[^<>]*)?/?>", re.I
+)
+# A number in front of a title: an article's of an old journal, such as LIII. or I.—, or a section's of a manual's
+# page, such as 8.8.3.
+NUMBERED = re.compile(r"^(?:[IVXLC]{2,}\.\s+|[IVXLC]+\.\s*[\u2013\u2014]\s*|\d+(?:\.\d+)*\.\s+)")
+SITE_SEPARATORS = (
+    " | ",
+    " - ",
+    " \u2013 ",
+    " \u2014 ",
+    " \u00b7 ",
+    " :: ",
+    " : ",
+)  # between a page's title and its site's name
+# What is not a document's title, as the metadata of a PDF or the first headings of its text may give: a section,
+# a file's name, a draft's or a template's words.
+NOT_TITLE = re.compile(
+    r"^(?:abstract|contents|table of contents|introduction|preface|foreword|acknowledge?ments?|references|"
+    r"bibliography|summary|untitled|no title|title|document\s*\d*|draft|.*\bdraft|preprint typeset .*|"
+    r"powerpoint presentation|slide \d+|microsoft (?:word|powerpoint|excel) - .*|"
+    r".*\.(?:pdf|docx?|tex|dvi|ps|eps|pptx?|indd|qxd|rtf|txt))$",
+    re.I,
+)
+NOT_TITLE_START = re.compile(r"^(?:\d+(?:\.\d+)*\.?|[IVX]+\.|©|\(c\)|copyright)\s", re.I)  # a section, a copyright
 # What a text cites: arXiv papers in their usual spellings, DOIs, links, and [[id]], a summary's link to a document.
 ARXIV_REF = re.compile(
     r"(?:arxiv[:\s]\s*|arxiv\.org/(?:abs|pdf)/|eprint\s*=\s*[{\"]\s*|\\eprint\{)(\d{4}\.\d{4,5}|[a-z][a-z.-]*/\d{7})",
@@ -176,14 +238,20 @@ def public(url: str) -> None:
             raise KnowledgeError(f"{parts.hostname} is not on the public internet: only public pages are fetched.")
 
 
-def fetch(url: str, headers: dict[str, str] | None = None) -> Page:
+def fetch(
+    url: str, headers: dict[str, str] | None = None, proxy: str | None = None, hosts: tuple[str, ...] = ()
+) -> Page:
     """Return what `url` gives, following its redirects, each of them to the public internet; at most MAX_BYTES. A
     site that cannot be reached, such as one whose TLS handshake fails, or that times out, is a KnowledgeError, which
-    says why to the agent or person who added it.
+    says why to the agent or person who added it. Through `proxy` if given, such as the tunnel to CERN of a runner,
+    and then to the hosts of `hosts` alone, at every redirect: nothing else of the network it leads into.
     """
-    with httpx.Client(timeout=FETCH_SECONDS, headers={"User-Agent": USER_AGENT, **(headers or {})}) as client:
+    agent = {"User-Agent": USER_AGENT, **(headers or {})}
+    with httpx.Client(timeout=FETCH_SECONDS, headers=agent, proxy=proxy) as client:
         for _ in range(REDIRECTS + 1):
             public(url)
+            if hosts and (urlsplit(url).hostname or "").lower() not in hosts:
+                raise KnowledgeError(f"{url} is not fetched this way: {', '.join(hosts)} alone is.")
             try:
                 with client.stream("GET", url) as response:
                     if response.is_redirect and "location" in response.headers:
@@ -237,9 +305,10 @@ class _Reader(html.parser.HTMLParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag == "meta":
             found = dict(attrs)
-            name = str(found.get("name") or found.get("property") or "").lower()
-            if name and found.get("content"):
-                self.meta.setdefault(name, []).append(" ".join(str(found["content"]).split()))
+            content = " ".join(str(found.get("content") or "").split())
+            names = {str(found.get(key) or "").lower() for key in ("name", "property")} - {""}
+            for name in sorted(names) if content else []:  # such as name="title" property="og:title": both
+                self.meta.setdefault(name, []).append(content)
             return
         if tag == "main":
             self._main += 1
@@ -349,6 +418,102 @@ def page_text(markup: str) -> tuple[str, str]:
     return title, text
 
 
+def wall_of(markup: str) -> str:
+    """Return what web page `markup` is when a site gave it instead of the document: a bot check, such as
+    Cloudflare's or Anubis's, or a page without text or images, which JavaScript alone fills; "" for the page of a
+    document, such as a forum's post of a line and a plot.
+    """
+    _, text, tags = page_info(markup)
+    if scholarly(tags).get("title"):
+        return ""  # the record of a work, which no bot check has
+    if len(text) < WALL_CHARS:
+        for name, mark in WALLS:
+            if mark.search(markup):
+                return name
+    if len(text) < EMPTY_CHARS and not _read(markup).images:
+        return "a page without text, which JavaScript alone fills, or an empty one"
+    return ""
+
+
+def site_of(tags: dict[str, list[str]]) -> str:
+    """Return the name of the site of a page by its meta tags, such as GitHub: "" when they do not say."""
+    return next((tags[name][0] for name in ("og:site_name", "application-name") if tags.get(name)), "")
+
+
+def clean_title(text: str, site: str = "") -> str:
+    """Return title `text` of a record or a page without its markup and entities, such as <i>EM</i>, without the
+    number in front of it, such as LIII. or 8.8.3., and without the name of its site `site` before or after it, such
+    as "| Wiley" or "GitHub - ".
+    """
+    title = " ".join(html.unescape(TITLE_TAGS.sub("", text)).split())
+    names = {site, re.sub(r"\.(?:com|org|net|edu|gov|io)$", "", site, flags=re.I)} - {""}
+    for name in sorted(names, key=len, reverse=True):
+        for separator in SITE_SEPARATORS:
+            if title.lower().endswith((separator + name).lower()):
+                title = title[: -len(separator + name)]
+            elif title.lower().startswith((name + separator).lower()):
+                title = title[len(name + separator) :]
+    return NUMBERED.sub("", title, count=1).strip() or " ".join(text.split())
+
+
+def a_title(text: str) -> bool:
+    """Return whether `text` may be the title of a document: words, and not a section such as Abstract or 1.
+    Introduction, a copyright, a file's name or a draft's word, as the metadata of a PDF or its first headings may
+    give.
+    """
+    words = text.split()
+    return 2 <= len(words) <= 40 and len(text) >= 10 and not NOT_TITLE.match(text) and not NOT_TITLE_START.match(text)
+
+
+def pdf_title(path: Path) -> str:
+    """Return the title that PDF `path` gives in its metadata, cleaned, or "" when it gives none, or what is not one,
+    such as a file's name or "ATLAS draft".
+    """
+    try:
+        done = subprocess.run(["pdfinfo", "-enc", "UTF-8", str(path)], capture_output=True, timeout=60, check=False)
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return ""
+    found = re.search(r"^Title:[ \t]*(.*)$", done.stdout.decode("utf-8", errors="replace"), re.MULTILINE)
+    title = clean_title(found.group(1)) if found else ""
+    return title if a_title(title) else ""
+
+
+def title_in(text: str) -> str:
+    """Return the title that Markdown `text` of a document starts with: the first of its first TITLE_HEADINGS
+    headings that may be one, such as Docling writes of a PDF; "" when none may.
+    """
+    for mark in list(MD_HEADING.finditer(text))[:TITLE_HEADINGS]:
+        heading = clean_title(mark.group(1).strip("*_ "))
+        if a_title(heading):
+            return heading
+    return ""
+
+
+def person(name: str) -> str:
+    """Return the name of a person as one writes it: "Cowan, Glen" is Glen Cowan, and "Bellman, Richard, 1920-1984"
+    of a library's record Richard Bellman.
+    """
+    name = re.sub(r",\s*(?:\d{4}\s*-\s*(?:\d{4})?|-\s*\d{4})\.?$", "", " ".join(name.split()))
+    return " ".join(reversed(name.split(", ", 1))) if ", " in name else name
+
+
+def retitled(text: str, old: dict[str, Any], new: dict[str, Any]) -> str:
+    """Return `text`, the text of a document whose head document_text wrote of meta `old`, with the head of meta
+    `new` in its place: its title and its authors, then the rest as it was.
+    """
+    rest = text
+    heading = f"# {old.get('title')}\n" if old.get("title") else ""
+    if heading and rest.startswith(heading):
+        rest = rest[len(heading) :].lstrip("\n")
+        authors = ", ".join(old.get("authors") or [])
+        if authors and rest.startswith(f"{authors}\n"):
+            rest = rest[len(authors) :].lstrip("\n")
+    head = [f"# {new['title']}"] if new.get("title") else []
+    if new.get("authors"):
+        head.append(", ".join(new["authors"]))
+    return "\n\n".join([*head, rest.strip()]).strip() + "\n"
+
+
 def scholarly(tags: dict[str, list[str]]) -> dict[str, Any]:
     """Return what the meta tags of a page say of the work it shows: title, authors, year, DOI, journal, abstract and
     the address of its PDF, from the tags that Google Scholar reads, then those of Dublin Core and Open Graph.
@@ -358,12 +523,12 @@ def scholarly(tags: dict[str, list[str]]) -> dict[str, Any]:
         return next((tags[name][0] for name in names if tags.get(name)), "")
 
     found: dict[str, Any] = {}
-    title = first("citation_title", "dc.title", "og:title")
+    title = clean_title(first("citation_title", "dc.title", "og:title"), site_of(tags))
     if title:
         found["title"] = title
     authors = tags.get("citation_author") or tags.get("dc.creator") or []
     if authors:  # "Cowan, Glen" is Glen Cowan
-        found["authors"] = [" ".join(reversed(name.split(", ", 1))) if ", " in name else name for name in authors]
+        found["authors"] = [person(name) for name in authors]
     year = re.search(
         r"\b(1[89]\d\d|20\d\d)\b",
         first(
@@ -570,6 +735,67 @@ def arxiv_entries(feed: bytes) -> list[dict[str, Any]]:
     return found
 
 
+def inspire_record(found: dict[str, Any]) -> dict[str, Any]:
+    """Return what a record of INSPIRE's API, its metadata, says of a work: title, authors (else its collaborations),
+    year, abstract, report number, arXiv id, DOI, the addresses of the PDFs INSPIRE keeps, and its record in CDS.
+    """
+
+    def items(key: str) -> list[dict[str, Any]]:
+        return [item for item in found.get(key) or [] if isinstance(item, dict)]
+
+    def first(key: str, field: str = "value") -> str:
+        return next((str(item[field]) for item in items(key) if item.get(field)), "")
+
+    names = [person(str(author["full_name"])) for author in items("authors") if author.get("full_name")]
+    teams = [f"{team['value']} Collaboration" for team in items("collaborations") if team.get("value")]
+    year = first("publication_info", "year") or str(found.get("earliest_date") or "")[:4]
+    abstract = first("abstracts")
+    return {
+        "title": clean_title(first("titles", "title")), "authors": names or teams,
+        "year": year if re.fullmatch(r"\d{4}", year) else "",
+        "abstract": page_text(abstract)[1] if "<" in abstract else " ".join(abstract.split()),
+        "report": first("report_numbers"), "arxiv": first("arxiv_eprints"), "doi": first("dois").lower(),
+        "pdfs": [str(item["url"]) for item in items("documents") if item.get("url")],
+        "cds": next((str(item["value"]) for item in items("external_system_identifiers")
+                     if item.get("schema") == "CDS" and item.get("value")), ""),
+    }  # fmt: skip
+
+
+def cds_record(xml: bytes) -> dict[str, Any]:
+    """Return what a record of CDS in MARCXML, as its OAI-PMH gives it, says of a work: title, authors (else its
+    collaborations), year, abstract, report number, arXiv id, DOI and the addresses of its PDFs. An answer without a
+    record, such as OAI-PMH's error for an id it has not, says nothing: its title is "".
+    """
+    try:
+        root = ET.fromstring(xml)  # noqa: S314  the answer of CDS's own interface
+    except ET.ParseError as e:
+        raise KnowledgeError(f"CDS answered with no record: {e}.") from e
+    fields: dict[str, list[dict[str, str]]] = {}
+    for field in root.iter(f"{MARC}datafield"):
+        codes: dict[str, str] = {}
+        for sub in field.findall(f"{MARC}subfield"):
+            codes.setdefault(str(sub.get("code")), " ".join((sub.text or "").split()))
+        fields.setdefault(str(field.get("tag")), []).append(codes)
+
+    def first(tag: str, code: str = "a") -> str:
+        return next((codes[code] for codes in fields.get(tag, []) if codes.get(code)), "")
+
+    numbers = [codes for codes in fields.get("037", []) if codes.get("a")]  # report numbers, and arXiv's
+    subtitle = first("245", "b")
+    year = re.search(r"\b(1[89]\d\d|20\d\d)\b", first("260", "c") or first("269", "c"))
+    return {
+        "title": clean_title(first("245") + (f": {subtitle}" if subtitle else "")),
+        "authors": [person(codes["a"]) for tag in ("100", "700") for codes in fields.get(tag, []) if codes.get("a")]
+        or [codes["g"] for codes in fields.get("710", []) if codes.get("g")],
+        "year": year.group(1) if year else "", "abstract": first("520"),
+        "report": next((codes["a"] for codes in numbers if codes.get("9", "").lower() != "arxiv"), ""),
+        "arxiv": next((codes["a"] for codes in numbers if codes.get("9", "").lower() == "arxiv"), ""),
+        "doi": next((codes["a"] for codes in fields.get("024", []) if codes.get("2", "").upper() == "DOI"
+                     and codes.get("a")), "").lower(),
+        "pdfs": [codes["u"] for codes in fields.get("856", []) if codes.get("u", "").lower().endswith(".pdf")],
+    }  # fmt: skip
+
+
 def _write(path: Path, text: str | bytes) -> None:
     """Write `path` whole, readable by everyone: through a file beside it, so no reader sees half of it."""
     temporary = path.with_name(f".{path.name}.tmp")
@@ -598,11 +824,14 @@ class Knowledge:
         fetcher: Fetch | None = None,
         owner_of: Callable[[str], str] | None = None,
         uses_docling: bool = False,
+        through_cern: Callable[[str], Page] | None = None,
     ) -> None:
         self.folder = _folder(folder)
         self.documents_dir = _folder(folder / "documents")
         self.trash = _folder(folder / ".trash")
         self.fetch = fetcher or (lambda url, headers: fetch(url, headers))
+        # A file of CDS, fetched through a runner's tunnel to CERN, whose network CDS lets in without its bot check.
+        self.through_cern = through_cern
         self._lock = threading.RLock()
         self._arxiv_lock = threading.Lock()
         self._arxiv_next = 0.0
@@ -661,6 +890,10 @@ class Knowledge:
         elif (doi := doi_of(source)) is not None:
             arxiv = ARXIV_DOI.match(doi)
             found = self._arxiv(*(arxiv_id(arxiv.group(1)) or (arxiv.group(1), ""))) if arxiv else self._doi(doi)
+        elif (record := INSPIRE_LINK.match(source)) is not None:
+            found = self._inspire(record.group(1))
+        elif (record := CDS_LINK.match(source)) is not None:
+            found = self._cds(record.group(1))
         elif source.startswith(("http://", "https://")):
             found = self._url(source)
         else:
@@ -733,7 +966,7 @@ class Knowledge:
         except (KnowledgeError, ValueError):
             record = {}
         if isinstance(record, dict) and record:
-            meta["title"] = " ".join(str(record.get("title") or "").split())
+            meta["title"] = clean_title(str(record.get("title") or ""))  # such as LIII. <i>On lines and planes</i>
             meta["authors"] = [
                 " ".join(f"{author.get('given', '')} {author.get('family', '')}".split())
                 for author in record.get("author") or []
@@ -749,24 +982,43 @@ class Knowledge:
         """Return the meta and the files of DOI `doi`: its record, and the page or PDF it leads to when public."""
         meta = {**self._record(doi), "source": f"doi:{doi}", "url": f"https://doi.org/{doi}"}
         files: dict[str, bytes] = {}
+        wall = ""
         try:
             page = self.fetch(meta["url"], {"Accept": "text/html,application/pdf"})
-            files, found = self._scholarly(page_files(page, self.uses_docling))
-            meta["url"] = page.url
-            meta.update({key: value for key, value in found.items() if value and not meta.get(key)})
+            files = page_files(page, self.uses_docling)
+            wall = wall_of(files["page.html"].decode("utf-8", errors="replace")) if "page.html" in files else ""
+            if wall:
+                files = {}  # a bot check, not the article: its record stays, as behind a paywall
+            else:
+                files, found = self._scholarly(files)
+                meta["url"] = page.url
+                meta.update({key: value for key, value in found.items() if value and not meta.get(key)})
         except KnowledgeError:
             pass  # behind a paywall or a login: the record stays, and the abstract when it has one
         if not files and not meta.get("title"):
-            raise KnowledgeError(f"Nothing was found for DOI {doi}.")
+            raise KnowledgeError(
+                f"Nothing was found for DOI {doi}{f': its site answered with {wall}' if wall else ''}."
+            )
         return meta, files
 
     def _url(self, url: str) -> tuple[dict[str, Any], dict[str, bytes]]:
-        """Return the meta and the files of the page or PDF at `url`."""
+        """Return the meta and the files of the page or PDF at `url`: never a page that a site gives a program instead
+        of the document, such as a bot check.
+        """
         page = self.fetch(url, {})
         files = page_files(page, self.uses_docling)
         if not files:
             raise KnowledgeError(f"{url} is {page.type or 'of no media type'}, which the knowledge base cannot read.")
+        wall = wall_of(files["page.html"].decode("utf-8", errors="replace")) if "page.html" in files else ""
+        if wall:
+            raise KnowledgeError(
+                f"{url} answered with {wall}, not the document, and the base keeps nothing of it. Add the document by "
+                "its arXiv id, DOI, INSPIRE or CDS record, or another copy of it, such as its PDF."
+            )
         files, found = self._scholarly(files)
+        item = ARCHIVE_LINK.match(page.url) or ARCHIVE_LINK.match(url)
+        if item is not None and "page.html" in files:  # its page's title has the site's words around it
+            found.update(self._archive(item.group(1)))
         meta: dict[str, Any] = {**found, "source": url, "url": page.url}
         if found.get("doi"):  # a journal's page: the same document as its DOI's
             meta.update(kind="doi", id=f"doi-{slug(found['doi'], 80)}-{short_hash(found['doi'])}")
@@ -781,6 +1033,152 @@ class Knowledge:
         if "page.html" in files:
             files = {**files, **self._images(files["page.html"], page.url)}
         return meta, files
+
+    def _inspire(self, record: str) -> tuple[dict[str, Any], dict[str, bytes]]:
+        """Return the meta and the files of INSPIRE record `record`, by INSPIRE's API, as its website shows a record
+        with JavaScript alone: its arXiv paper, with its TeX, when it names one; else its DOI's document; else the
+        record, with the PDF that INSPIRE keeps, or CDS's.
+        """
+        url = INSPIRE_API.format(query=quote(f"control_number:{record}"), fields=INSPIRE_FIELDS)
+        try:
+            hits = json.loads(self.fetch(url, {"Accept": "application/json"}).text())["hits"]["hits"]
+        except (ValueError, KeyError, TypeError) as e:
+            raise KnowledgeError(f"INSPIRE answered with no record {record}: {e}.") from e
+        if not hits:
+            raise KnowledgeError(f"INSPIRE has no record {record}.")
+        found = inspire_record(hits[0].get("metadata") or {})
+        link = f"https://inspirehep.net/literature/{record}"
+        return self._paper_of(found, link, lambda: self._first_pdf(found["pdfs"]) or self._cds_pdf(found["cds"]))
+
+    def _cds(self, record: str) -> tuple[dict[str, Any], dict[str, bytes]]:
+        """Return the meta and the files of CDS record `record`, by CDS's OAI-PMH, as its website and its files are
+        behind a bot check: its arXiv paper, with its TeX, when it names one; else its DOI's document; else the
+        record, with its PDF from INSPIRE's copy, or from CDS through a runner's tunnel to CERN.
+        """
+        found = self._cds_record(record)
+        link = f"https://cds.cern.ch/record/{record}"
+        return self._paper_of(found, link, lambda: self._inspire_pdf(found["report"]) or self._cds_pdf(record, found))
+
+    def _cds_record(self, record: str) -> dict[str, Any]:
+        """Return what CDS record `record` says of its work, see `cds_record`: a busy OAI-PMH, which answers HTTP 503
+        to say "later", is asked CDS_TRIES times.
+        """
+        url = CDS_API.format(record=record)
+        for tries in range(1, CDS_TRIES + 1):
+            try:
+                found = cds_record(self.fetch(url, {"Accept": "text/xml"}).body)
+                break
+            except KnowledgeError as e:
+                if "HTTP 503" not in str(e) or tries == CDS_TRIES:
+                    raise
+                time.sleep(CDS_WAIT)
+        if not found["title"]:
+            raise KnowledgeError(f"CDS has no record {record}.")
+        return found
+
+    def _paper_of(
+        self, record: dict[str, Any], link: str, pdf: Callable[[], bytes | None]
+    ) -> tuple[dict[str, Any], dict[str, bytes]]:
+        """Return the meta and the files of the work of `record`, of INSPIRE or CDS at `link`: its arXiv paper, with
+        its TeX, when it names one; else its DOI's document, with what the record says besides; else the record, with
+        the PDF that `pdf` brings, its title with its report number, such as ATLAS-CONF-2016-051.
+        """
+        paper = arxiv_id(record["arxiv"]) if record.get("arxiv") else None
+        if paper is not None:
+            return self._arxiv(*paper)
+        if record.get("doi"):
+            try:
+                meta, files = self._doi(record["doi"])
+            except KnowledgeError:
+                pass  # nothing at its DOI: the record's own
+            else:
+                for key in ("title", "authors", "year", "abstract"):
+                    if record.get(key) and not meta.get(key):
+                        meta[key] = record[key]
+                return meta, files
+        body = pdf()
+        files = {"paper.pdf": body} if body else {}
+        if not files and not record.get("abstract"):
+            raise KnowledgeError(f"{link} has neither a PDF nor an abstract that the base could fetch.")
+        title, report = str(record["title"]), str(record.get("report") or "")
+        kind = "pdf" if files else "web"
+        parts = urlsplit(link)
+        meta = {
+            **{key: record[key] for key in ("authors", "year", "abstract") if record.get(key)},
+            "title": f"{title} ({report})" if report and report not in title else title,
+            "kind": kind, "id": f"{kind}-{slug((parts.hostname or '') + parts.path)}-{short_hash(link)}",
+            "source": link, "url": link,
+        }  # fmt: skip
+        return meta, files
+
+    def _first_pdf(self, urls: list[str]) -> bytes | None:
+        """Return the first PDF that `urls` give, None when none does."""
+        for url in urls:
+            try:
+                page = self.fetch(url, {"Accept": "application/pdf"})
+            except KnowledgeError:
+                continue
+            if page.body[:5] == b"%PDF-":
+                return page.body
+        return None
+
+    def _inspire_pdf(self, report: str) -> bytes | None:
+        """Return the PDF that INSPIRE keeps of the work of report number `report`, such as a conference note of
+        ATLAS or CMS: None when it keeps none, or does not answer.
+        """
+        if not report:
+            return None
+        url = INSPIRE_API.format(query=quote(f'r "{report}"'), fields="documents.url")
+        try:
+            hits = json.loads(self.fetch(url, {"Accept": "application/json"}).text())["hits"]["hits"]
+            urls = [
+                str(item["url"]) for item in (hits[0].get("metadata") or {}).get("documents") or [] if item.get("url")
+            ]
+        except (KnowledgeError, ValueError, KeyError, TypeError, IndexError, AttributeError):
+            return None
+        return self._first_pdf(urls)
+
+    def _cds_pdf(self, record: str, found: dict[str, Any] | None = None) -> bytes | None:
+        """Return the PDF of CDS record `record`, whose record `found` names its files: fetched through a runner's
+        tunnel to CERN, as CDS lets CERN's network in without its bot check. None without a tunnel, or a PDF.
+        """
+        if not record or self.through_cern is None:
+            return None
+        try:
+            urls = (found or self._cds_record(record))["pdfs"]
+        except KnowledgeError:
+            return None
+        for url in urls:
+            try:
+                page = self.through_cern(url)
+            except KnowledgeError:
+                continue
+            if page.body[:5] == b"%PDF-":
+                return page.body
+        return None
+
+    def _archive(self, item: str) -> dict[str, Any]:
+        """Return the title, authors and year of item `item` of the Internet Archive, from its record, whose page's
+        title has the site's words too: nothing when it does not answer.
+        """
+        try:
+            found = json.loads(self.fetch(ARCHIVE_API.format(item=quote(item)), {"Accept": "application/json"}).text())
+        except (KnowledgeError, ValueError):
+            return {}
+        result = found.get("result") if isinstance(found, dict) else None
+        if not isinstance(result, dict):
+            return {}
+
+        def listed(value: Any) -> list[str]:
+            return [str(item) for item in (value if isinstance(value, list) else [value]) if item]
+
+        year = re.search(r"\b(1[5-9]\d\d|20\d\d)\b", str(result.get("date") or result.get("year") or ""))
+        record = {
+            "title": clean_title(next(iter(listed(result.get("title"))), "")),
+            "authors": [person(name) for name in listed(result.get("creator"))],
+            "year": year.group(1) if year else "",
+        }
+        return {key: value for key, value in record.items() if value}
 
     def _images(self, markup: bytes, base: str) -> dict[str, bytes]:
         """Return the images of web page `markup` at `base`, as files under figures/: those that are public, between
@@ -864,8 +1262,22 @@ class Knowledge:
                     self.tag(twin, topics, who, forum)
                 return self.get(twin)
             old = self._meta(doc) or (self._meta(twin) if twin is not None else None)
+            written = {"title": meta.get("title") or title, "authors": meta.get("authors")}  # its text's head
             if not meta.get("title"):
                 meta["title"] = title or Path(str(meta.get("source") or doc)).name
+                if not title:
+                    meta["untitled"] = True  # named by its address, until its text names it, see keep_reading
+            edited = [key for key in (old or {}).get("edited") or [] if key in EDITABLE]
+            for key in edited:  # what a person or an agent corrected stays, whatever its source says now
+                if old is not None and key in old:
+                    meta[key] = old[key]
+                else:
+                    meta.pop(key, None)
+            if edited:
+                meta["edited"] = edited
+                if "title" in edited:
+                    meta.pop("untitled", None)
+                readable = retitled(readable, written, meta)
             _write(fresh / "text.md", readable[:TEXT_CHARS])
             kept = folder if (folder / "summary.md").is_file() else self.documents_dir / str(twin)
             if old is not None and (kept / "summary.md").is_file() and "summary.md" not in files:
@@ -996,7 +1408,11 @@ class Knowledge:
             meta = self._meta(doc)
             if meta is None:
                 return False
-            self._rewrite(doc, meta, document_text(meta, "", body))
+            named = title_in(body) if meta.get("untitled") else ""
+            if named:  # a document named by its address has the title its text starts with
+                meta["title"] = named
+                del meta["untitled"]
+            self._rewrite(doc, meta, document_text({**meta, "title": ""} if meta.get("untitled") else meta, "", body))
             self._write_index()
             self._log("read", doc, "docling", "", "Docling read it: its text has its tables and formulas now.")
             return True
@@ -1065,9 +1481,12 @@ class Knowledge:
             body = source_text(folder / "source")
         else:
             body = pdf_text(folder / "paper.pdf") if "paper.pdf" in files else ""
+            if "paper.pdf" in files and "page.html" not in files and not meta.get("title"):
+                title = pdf_title(folder / "paper.pdf")  # what it names itself, not the last part of its address
             if "page.html" in files:
                 markup = files["page.html"].decode("utf-8", errors="replace")
-                title, page = page_text(markup)
+                named, page, tags = page_info(markup)
+                title = clean_title(named, site_of(tags)) if named else ""
                 if not body.strip():  # no PDF, or one without text, such as a scan: the page's
                     try:
                         written = docling.page_markdown(markup, MAIN_CHARS, _Reader.SKIP) if self.uses_docling else ""
@@ -1127,6 +1546,52 @@ class Knowledge:
                 self.version += 1
                 self._log("topics", doc, who, forum, ", ".join(merged))
             return merged
+
+    def edit(self, doc: str, changes: dict[str, Any], reason: str, who: str, forum: str = "") -> dict[str, Any]:
+        """Set the title, the authors or the year of document `doc` to those of `changes`, for `reason`, such as a
+        title its source gave wrong, and return it. They stay when it is fetched again; the head of its text says them
+        too, and it is indexed anew, as its passages are embedded with its title. The log keeps what they were.
+        """
+        if not reason.strip():
+            raise KnowledgeError("Say why, such as where the right title comes from.")
+        unknown = sorted(set(changes) - set(EDITABLE))
+        if unknown or not changes:
+            raise KnowledgeError(f"Give the {', '.join(EDITABLE)} to set: no {', '.join(unknown) or 'change'}.")
+        new: dict[str, Any] = {}
+        if "title" in changes:
+            new["title"] = " ".join(str(changes["title"] or "").split())
+            if not new["title"]:
+                raise KnowledgeError("A document has a title.")
+        if "authors" in changes:
+            authors = changes["authors"]
+            if not isinstance(authors, list):
+                raise KnowledgeError("Give the authors as a list of names, each as First Last.")
+            new["authors"] = [" ".join(str(name).split()) for name in authors if str(name).strip()]
+        if "year" in changes:
+            new["year"] = str(changes["year"] or "").strip()
+            if new["year"] and not re.fullmatch(r"1\d{3}|20\d\d", new["year"]):
+                raise KnowledgeError(f"A year is four digits, such as 2012: not {new['year']}.")
+        with self._lock:
+            folder = self._folder_of(doc)
+            meta = self._meta(doc) or {}
+            done = {key: [meta.get(key) or None, value or None] for key, value in new.items()}
+            done = {key: values for key, values in done.items() if values[0] != values[1]}
+            if not done:
+                return self.get(doc)
+            edited = {**meta, **{key: value for key, value in new.items() if value}}
+            for key in (key for key, value in new.items() if not value):
+                edited.pop(key, None)  # no authors, or no year, said
+            edited["edited"] = sorted({*(meta.get("edited") or []), *done})
+            if "title" in done:
+                edited.pop("untitled", None)
+            text = folder / "text.md"
+            if text.is_file():
+                _write(text, retitled(text.read_text(errors="replace"), meta, edited))
+            _write(folder / "meta.json", json.dumps(edited, indent=1, sort_keys=True))
+            self._log("edit", doc, who, forum, reason.strip(), done)
+            self._index(doc)
+            self._write_index()
+            return self.get(doc)
 
     def remove(self, doc: str, reason: str, who: str, forum: str = "") -> str:
         """Move document `doc` to the trash, for `reason`, and return where it went."""
@@ -1197,11 +1662,17 @@ class Knowledge:
                 self.version += 1
         return named
 
-    def _log(self, action: str, doc: str, who: str, forum: str, reason: str = "") -> None:
-        """Add a line to the log of the knowledge base: who did what, when, from which subforum, and why."""
-        line = {"time": time.time(), "action": action, "document": doc, "by": who, "in": forum}
+    def _log(
+        self, action: str, doc: str, who: str, forum: str, reason: str = "", changes: dict[str, Any] | None = None
+    ) -> None:
+        """Add a line to the log of the knowledge base: who did what, when, from which subforum, and why; of an edit,
+        what it changed, each as it was and as it is.
+        """
+        line: dict[str, Any] = {"time": time.time(), "action": action, "document": doc, "by": who, "in": forum}
         if reason:
             line["reason"] = reason
+        if changes:
+            line["changes"] = changes
         path = self.folder / "log.jsonl"
         with path.open("a") as log:
             log.write(json.dumps(line) + "\n")

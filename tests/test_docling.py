@@ -261,7 +261,7 @@ def test_the_pool_has_a_runner_that_reaches_the_gpu_pcs_read_a_pdf_and_takes_its
 
 
 def test_a_runner_says_it_reads_pdfs_when_docling_is_installed(monkeypatch, tmp_path):
-    cern = SimpleNamespace(private=lambda: tmp_path)
+    cern = SimpleNamespace(private=lambda: tmp_path, proxy="")  # at CERN: no tunnel
     config = SimpleNamespace(models={}, cern=cern, claude=None, atlas=AtlasConfig())
     assert runner_module.readiness(config)[DOCLING] is None
     monkeypatch.setattr(runner_module.importlib.util, "find_spec", lambda name: None)

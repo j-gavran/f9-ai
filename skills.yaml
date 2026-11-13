@@ -262,7 +262,8 @@ find-sources:
     databases that index them, theses and reports, documentation and code, and forums and issue trackers.
     knowledge_todo names the papers the base's documents cite most and it lacks.
     Add with knowledge_add every source you find that touches the question, the paper and the talk about it alike,
-    the documentation and the posts about it: an arXiv id brings its TeX, a DOI or a web address its page or PDF.
+    the documentation and the posts about it: an arXiv id brings its TeX, a DOI or a web address its page or PDF, an
+    INSPIRE or CDS record its paper, such as a conference note of ATLAS or CMS.
     Add the sources, not summaries of them: the librarian summarizes them. The base keeps sources only: a page it
     cannot fetch, such as one behind a login, stays out, and you cite its address in your post. Add only with
     knowledge_add: never write in the base's folder, as the base takes no document written there by hand.
@@ -273,8 +274,8 @@ find-sources:
 curate-knowledge:
   description: Keep the knowledge base in order and up to date, with summaries in a short template and clear topics.
   agents: [librarian]
-  tools: [knowledge_summarize, knowledge_tag, knowledge_add, knowledge_remove, knowledge_topics, knowledge_list,
-          knowledge_todo]
+  tools: [knowledge_summarize, knowledge_tag, knowledge_edit, knowledge_add, knowledge_remove, knowledge_topics,
+          knowledge_list, knowledge_todo]
   instructions: |
     knowledge_todo lists the documents without a summary, the most cited first, and the papers the base's documents
     cite most and it lacks. knowledge_list lists the documents of a topic, page by page, to go through them.
@@ -301,6 +302,8 @@ curate-knowledge:
     knowledge_topics where one fits, else new ones of a few words, never a vague one such as software or estimation.
     knowledge_tag fixes them: with replace, give the topics it keeps and the new ones, to drop a vague or wrong
     topic, or to merge two topics that mean the same into the one the base uses more.
+    knowledge_edit corrects a title, authors or a year that the source gave wrong, such as a file's name for a title,
+    or a site's name around it: give what the document itself says, and where you read it as the reason.
     knowledge_add of a source the base has fetches it again, such as a forum thread that grew; of a paper that
     knowledge_todo names, adds it, when it fits the base's topics.
     Remove, with knowledge_remove and the reason, only duplicates and withdrawn papers.
