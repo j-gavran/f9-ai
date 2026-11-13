@@ -13,9 +13,10 @@ try { const theme = localStorage.getItem("f9-swarm-theme"); if (theme === "light
 .goal-line { color: var(--text); margin: 4px 0 2px; overflow-wrap: anywhere; }
 .where { color: var(--muted); font-size: 12px; }
 #who:hover { box-shadow: 0 0 0 1px var(--accent); text-decoration: none; }
-/* The Master page: the actions of each row, the allocations' form, and the masters' log. */
-.alloc-form { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; margin-top: 10px; }
-.alloc-form label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
+/* The Master page: the actions of each row, the allocations' form, and the masters' log; the Compute page's
+   reservation of a pc, a form of the same kind. */
+.alloc-form, .reserve-form { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; margin-top: 10px; }
+.alloc-form label, .reserve-form label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
 .alloc-form label[hidden] { display: none; }
 .alloc-form label.wide { flex: 1 1 260px; }
 .acts a { margin-right: 10px; font-size: 12px; white-space: nowrap; }
@@ -329,6 +330,12 @@ function dateText(seconds, weekday = false) {
 
 function clockText(seconds) {
   return new Date(seconds * 1000).toLocaleTimeString("en-GB", {hour: "2-digit", minute: "2-digit"});
+}
+
+// The time of a moment to come, such as the end of a reservation: 16:45 today, Sat, Nov 14 16:45 another day.
+function untilText(seconds) {
+  const today = new Date(seconds * 1000).toDateString() === new Date().toDateString();
+  return today ? clockText(seconds) : `${dateText(seconds, true)} ${clockText(seconds)}`;
 }
 
 // When a step of `step` seconds starts, in a range of `span`, as short as it says enough.
@@ -1303,29 +1310,84 @@ async function viewCompute() {
   const rows = probed.map((host) => {
     // At a glance, how taken each pc is: its GPU's memory, which a model's server holds while it runs, whether it
     // works or waits, and the models that run on it; every model it may serve, with the rest, once opened. Its load
-    // is a moment's: an idle server is at 0 %, and a desktop may load a GPU no model is on.
-    const state = host.error ? "unreachable" : host.usable ? "usable" : "no room";
+    // is a moment's: an idle server is at 0 %, and a desktop may load a GPU no model is on. A reserved pc says who
+    // holds it, until when: the swarm keeps off it.
+    const held = host.reserved || [];
+    const state = host.error ? "unreachable" : held.length ? "reserved" : host.usable ? "usable" : "no room";
     const gpu = host.gpus[0];
     const load = gpu && gpu.utilization !== null ? `, ${gpu.utilization} % load` : "";
     const memory = gpu ? `${(gpu.used_mib / 1024).toFixed(1)} of ${Math.round(gpu.total_mib / 1024)} GB${load}` : "";
     const running = host.servers.filter((server) => server.healthy || server.supervised);
-    const what = host.error ? esc(host.status) : running.length
+    const holders = held.length ? `reserved by ${esc(held.map((found) => found.user).join(", "))} until ${untilText(held.at(-1).until)}` : "";
+    const what = host.error ? esc(host.status) : [holders, running.length
       ? running.map((server) => `${esc(server.name)} ${server.healthy ? `${server.in_use} of ${server.capacity} slot(s)` : "starting"}`).join(", ")
-      : "idle";
+      : holders ? "" : "idle"].filter(Boolean).join(" &middot; ");
     let bar = "";
     if (gpu && !host.error) {
       const taken = gpu.total_mib ? gpu.used_mib / gpu.total_mib : 0;
       bar = `<span class="busy" title="${Math.round(100 * taken)} % of its GPU memory taken${load}"><span class="meter ${taken > .9 ? "hot" : ""}"><span style="width:${Math.round(100 * taken)}%"></span></span><span class="busy-share">${Math.round(100 * taken)} %</span></span>`;
     }
     return `<details class="task" data-host="${esc(host.name)}"${openHosts.has(host.name) ? " open" : ""}>
-      <summary><span class="tid">${esc(host.name)}</span><span class="pill small ${host.error ? "bad" : host.usable ? "ok" : "warn"}">${state}</span>
+      <summary><span class="tid">${esc(host.name)}</span><span class="pill small ${host.error ? "bad" : host.usable && !held.length ? "ok" : "warn"}">${state}</span>
         ${bar}<span class="what">${what}</span><span class="side">${memory}</span></summary>
       <div class="task-body">${hostDetails(host)}</div></details>`;
   }).join("");
   return `<div class="card goal"><div class="label">Compute</div><h2>The GPU pcs</h2>
     <div class="meta">As the runners saw them at their last probe, once a minute. F9 pledges their models, and the users share them fairly. The bar is how much of each GPU's memory is taken, which a model's server holds while it runs. Click a pc for its GPU, processes, the models it may serve and their slots.</div></div>
+    ${reserveCard(hosts)}
     ${rows || '<div class="card empty">No runner has probed the GPU pcs yet: they show once a runner runs.</div>'}`;
 }
+
+// How long the Compute page reserves a pc for, from now on, in minutes: a week at most.
+const RESERVE_LENGTHS = [[30, "30 minutes"], [60, "1 hour"], [120, "2 hours"], [240, "4 hours"], [480, "8 hours"],
+  [1440, "1 day"], [4320, "3 days"], [10080, "1 week"]];
+
+// A user reserves a pc for its GPU: from now on the swarm keeps off it, as `f9-swarm complain` does for 30 minutes.
+// The reservations that hold now follow, each released by its user or a master.
+function reserveCard(hosts) {
+  const options = (pairs) => pairs.map(([value, label]) => `<option value="${esc(value)}">${esc(label)}</option>`).join("");
+  const held = hosts.flatMap((host) => (host.reserved || []).map((found) => ({...found, pc: host.name})));
+  const release = (found) => found.user === front.user || front.master
+    ? ` <a href="#" data-release="${esc(JSON.stringify({pc: found.pc, user: found.user}))}">Release</a>` : "";
+  const lines = held.map((found) => `<div class="event"><b>${esc(found.pc)}</b> reserved by ${esc(found.user)} until ${untilText(found.until)}${release(found)}</div>`).join("");
+  mounts.push(() => {
+    const form = document.getElementById("reserve-form");
+    if (form) form.addEventListener("input", () => { editing = true; });  // the page holds still while it is filled in
+  });
+  return `<div class="card"><h3>Reserve a pc</h3>
+    <form class="form reserve-form" id="reserve-form">
+      <label>Pc <select name="pc">${options(hosts.map((host) => [host.name, host.name]))}</select></label>
+      <label>For <select name="minutes">${options(RESERVE_LENGTHS)}</select></label>
+      <button type="submit" class="primary">Reserve from now</button><span class="hint note"></span>
+    </form>
+    <div class="meta" style="margin-top:6px">A reserved pc's GPU is yours: the swarm starts nothing on it, and its servers there stop at once, their agents going on on other pcs. Once the reservation ends, the swarm uses the pc again only while its GPU is free. In a terminal, <code>f9-swarm complain --pc 12</code> reserves pc12 for 30 minutes.</div>
+    ${lines ? `<div class="section" style="margin-top:14px"><h3>Reserved now</h3>${lines}</div>` : ""}</div>`;
+}
+
+document.addEventListener("submit", async (event) => {
+  const form = event.target.closest("#reserve-form");
+  if (!form) return;
+  event.preventDefault();
+  const fields = Object.fromEntries(new FormData(form));
+  try {
+    await api("/api/reservations", {pc: fields.pc, minutes: Number(fields.minutes)});
+    editing = false;
+    refresh(true);
+  } catch (error) {
+    form.querySelector(".note").textContent = error.message;
+  }
+});
+document.addEventListener("click", async (event) => {
+  const link = event.target.closest("[data-release]");
+  if (!link) return;
+  event.preventDefault();
+  try {
+    await api("/api/reservations/release", JSON.parse(link.dataset.release));
+  } catch (error) {
+    alert(error.message);
+  }
+  refresh(true);
+});
 
 // The masters' reset of the books: every cost of the swarm to zero, once "reset" is typed, and a reason given.
 const RESET_ASK = "Type reset to clear every cost of the swarm to zero: this tab, each subforum's costs and what its caps count, and each pledge's spend today. It cannot be undone; the board's backups keep the old.";

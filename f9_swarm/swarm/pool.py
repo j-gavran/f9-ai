@@ -22,10 +22,12 @@ from typing import Any
 from f9_swarm.cern.gateway import CernModel
 from f9_swarm.compute.hosts import GpuInfo, GpuProcess, Host, HostState, LocalModel, ServerState, SlotState
 from f9_swarm.log import logger
+from f9_swarm.swarm import reservations
 from f9_swarm.swarm.admin import WAKE
-from f9_swarm.swarm.allocations import ALL, SETTING, Allocations, who_of
+from f9_swarm.swarm.allocations import ALL, SETTING, Allocations, taken_out, who_of
 from f9_swarm.swarm.board import YOURS, Board, BoardError
 from f9_swarm.swarm.executor import Executor
+from f9_swarm.swarm.reservations import Reservation
 from f9_swarm.swarm.roles import slots
 
 SILENT_SECONDS = 90.0  # a runner that has not polled for this long is gone, and the processes it ran with it
@@ -46,6 +48,7 @@ PROBE_SECONDS = 600.0  # a server keeps the state that a runner's probe saw this
 EMBED_SECONDS = 60.0  # how long the board waits for a runner's embeddings, its server's start included
 LEASE_SECONDS = 1800.0  # a lease that is not given back for this long is over: a request takes no longer
 ROUTE_WAIT = 3.0  # seconds a session waits to ask again for a pledge of a model, its turn not come yet
+KEEP_OFF_SECONDS = 120.0  # how often a server the probes still see on a reserved pc is asked again to stop
 
 
 def state_to_json(state: HostState) -> dict[str, Any]:
@@ -176,6 +179,9 @@ class Pool:
         self._spent: dict[str, tuple[float, float]] = {}  # user: (when, dollars today)
         self._unmetered: dict[tuple[str, str], float] = {}  # GPU-seconds outside the boards, by (forum, model)
         self.allocations = Allocations.load(board.swarm_setting(SETTING))  # what the masters allocate
+        self.reserved = reservations.load(board.swarm_setting(reservations.SETTING))  # the pcs the users reserve
+        self._reserving = threading.Lock()  # one change of the reservations at a time, with the board's copy
+        self._kept_off: dict[tuple[str, str], float] = {}  # (pc, model) of a reserved pc: when asked to stop last
 
     def allocate(self, allocations: Allocations) -> None:
         """Keep what the masters allocate, on the board too: it holds from the next process on."""
@@ -183,6 +189,98 @@ class Pool:
             self.allocations = allocations
             self._changed.notify_all()
         self.board.set_swarm_setting(SETTING, allocations.dump())
+
+    # The pcs the users reserve.
+
+    def reserve(self, pc: str, user: str, minutes: float) -> Reservation:
+        """Reserve pc `pc` for `user` for `minutes` from now, on the board too, and return the reservation: whatever
+        starts a server leaves the pc out from its next look on.
+        """
+        with self._reserving:
+            with self._changed:
+                self.reserved, made = reservations.reserve(self.reserved, pc, user, minutes, time.time())
+                text = reservations.dump(self.reserved)
+                self._changed.notify_all()
+            self.board.set_swarm_setting(reservations.SETTING, text)
+        return made
+
+    def unreserve(self, pc: str, user: str) -> bool:
+        """Release the reservation of pc `pc` by `user`, on the board too; return whether they held one."""
+        with self._reserving:
+            with self._changed:
+                left = reservations.release(self.reserved, pc, user, time.time())
+                if left is None:
+                    return False
+                self.reserved, text = left, reservations.dump(left)
+                self._changed.notify_all()
+            self.board.set_swarm_setting(reservations.SETTING, text)
+        return True
+
+    def reservations_now(self) -> list[Reservation]:
+        """Return the reservations of pcs that hold now, the earliest end first."""
+        with self._lock:
+            return reservations.current(self.reserved, time.time())
+
+    def out_now(self) -> dict[str, list[str]]:
+        """Return the pcs out of models now, each with those models: as the masters took them out, or outside their
+        hours; and the pcs the users reserve, out of every model.
+        """
+        with self._lock:
+            out: dict[str, list[str]] = self._out()["out"]
+            return out
+
+    def out_answer(self) -> dict[str, Any]:
+        """Return the pcs out of models now, for whatever starts a server: see `out_now`, with the hours of the pcs
+        that have some and those outside them now, `closed`, and who reserved each pc reserved, until when,
+        `reserved`, to say why.
+        """
+        with self._lock:
+            return self._out()
+
+    def _out(self) -> dict[str, Any]:
+        """Return `out_answer`, under the lock."""
+        now = time.time()
+        answer = self.allocations.out_answer(now)
+        held = reservations.current(self.reserved, now)  # the earliest end first: a pc's latest one is its own
+        answer["reserved"] = {found.pc: {"user": found.user, "until": found.until} for found in held}
+        for found in held:
+            answer["out"][found.pc] = [ALL]
+        return answer
+
+    def clear(self, pc: str, models: list[str], why: str) -> list[str]:
+        """Ask the runners to stop the servers of `models` on pc `pc` now, for `why`, as a user just reserved it: a
+        runner without one running there stops nothing. Return the users asked.
+        """
+        users: list[str] = []
+        for model in models:
+            users = self.stop_server(pc, model, why)
+        with self._lock:
+            self._kept_off.update(dict.fromkeys(((pc, model) for model in models), time.time()))
+        return users
+
+    def keep_off(self, hosts: list[Host]) -> list[tuple[str, str]]:
+        """Ask the runners again to stop each server on a reserved pc of `hosts` that the latest probes see up or
+        loading: one that started all the same, such as one that was loading as the pc was reserved, or by a runner
+        that had not heard yet; each at most every KEEP_OFF_SECONDS. Return the servers asked to stop, pc and model.
+        """
+        now = time.time()
+        with self._lock:
+            held = {found.pc: found for found in reservations.current(self.reserved, now)}
+            self._kept_off = {key: when for key, when in self._kept_off.items() if key[0] in held}
+        if not held:
+            return []
+        due = []
+        for host, state in zip(hosts, self.states(hosts), strict=True):
+            if host.name in held and state.error is None:
+                due += [
+                    (host.name, name) for name, server in state.servers.items() if server.healthy or server.supervised
+                ]
+        with self._lock:
+            due = [key for key in due if now - self._kept_off.get(key, 0.0) >= KEEP_OFF_SECONDS]
+            self._kept_off.update(dict.fromkeys(due, now))
+        for pc, model in due:
+            self.stop_server(pc, model, reservations.held_text(held[pc]))
+        return due
 
     # The runners.
 
@@ -231,13 +329,14 @@ class Pool:
         pledges = self.board.pledges()
         with self._lock:
             runners = list(self.runners.values())
+            out = self._out()["out"]
             found: dict[str, dict[str, Any]] = {}
             for name, model in self.models.items():
                 running = sum(1 for p in self.processes.values() if p.model == name and p.code is None and not p.own)
                 if isinstance(model, LocalModel):
                     if model.kind == "chat":
                         reached = any(not runner.ready.get(LOCAL) for runner in runners)
-                        hosts = [pc for pc in model.hosts if not self.allocations.taken_out(pc, name)]  # by masters
+                        hosts = [pc for pc in model.hosts if not taken_out(out, pc, name)]  # by masters, or reserved
                         agents = slots(model.args) * len(hosts)
                         found[name] = {
                             "backend": model.backend, "agents": agents, "hosts": hosts, "users": [GPU_OWNER],
@@ -308,7 +407,7 @@ class Pool:
             if (runner.stop or restart) and self.runners.get(token) is runner:
                 self._drop(runner)  # a master disconnected it, or restarts it: it hears so now, and stops
             answer = {"jobs": jobs, "probe": stale, "stop": runner.stop, "why": runner.why, "restart": restart}
-            return {**answer, "out": self.allocations.out_answer()}  # the pcs its servers leave out now
+            return {**answer, "out": self._out()}  # the pcs its servers leave out now
 
     def _idle(self, runner: Runner) -> bool:
         """Return whether `runner` runs nothing for the swarm now, under the lock: no process, lease or job."""
@@ -462,15 +561,16 @@ class Pool:
                     return True
         return False
 
-    def stop_server(self, host: str, model: str) -> list[str]:
-        """Ask every runner that reaches the GPU pcs to stop its server of `model` on `host`: a server runs as the
-        user whose agent started it, so only their runner has one there to stop. Return the users asked.
+    def stop_server(self, host: str, model: str, why: str = "") -> list[str]:
+        """Ask every runner that reaches the GPU pcs to stop its server of `model` on `host`, for `why`, which its log
+        says: a server runs as the user whose agent started it, so only their runner has one there to stop. Return the
+        users asked.
         """
         users = []
         with self._changed:
             for runner in self.runners.values():
                 if not runner.ready.get(LOCAL):
-                    runner.jobs.append({"kind": "stop_server", "host": host, "model": model})
+                    runner.jobs.append({"kind": "stop_server", "host": host, "model": model, "why": why})
                     users.append(runner.user)
             self._changed.notify_all()
         return users
@@ -1062,7 +1162,7 @@ class PoolExecutor(Executor):
         return self.pool.supply()
 
     def taken_out(self) -> dict[str, list[str]]:
-        return self.pool.allocations.out_now()
+        return self.pool.out_now()
 
     def sharers(self, model: str) -> int:
         return self.pool.sharers(model, self.forum)

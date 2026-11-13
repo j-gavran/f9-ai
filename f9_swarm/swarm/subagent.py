@@ -27,17 +27,17 @@ from typing import Any
 
 from f9_swarm.agents.agent import Agent, Directive, system_prompt
 from f9_swarm.agents.claude import ClaudeModel, ClaudeSession, SessionOptions
-from f9_swarm.agents.model import ChatModel, ModelClient
+from f9_swarm.agents.model import ChatModel
 from f9_swarm.agents.runs import Run, RunStore
 from f9_swarm.agents.sandbox import sandbox_dirs, write_settings
 from f9_swarm.atlas.search import SERVER, claude_server
 from f9_swarm.cern.gateway import CernClient, CernModel
-from f9_swarm.compute.hosts import LocalModel, choose_server
+from f9_swarm.compute.hosts import LocalModel
 from f9_swarm.config import Config, config_path, load_config
 from f9_swarm.log import logger, setup_logging
-from f9_swarm.swarm.allocations import hosts_for
 from f9_swarm.swarm.client import API_VARIABLE, HubClient, HubError
 from f9_swarm.swarm.copies import REPO, CopyError, write_changes
+from f9_swarm.swarm.member import local_client
 from f9_swarm.swarm.resources import SOURCE_SPECS, ResourceTools, atlas_tools
 from f9_swarm.swarm.subagents import CAP_VARIABLE, TASK_VARIABLE
 
@@ -125,9 +125,14 @@ def work(
         run.host, run.model = "cern", model.name
         chat = CernClient(config.cern, model, config.agent.max_tokens, effort or model.effort)
     elif isinstance(model, LocalModel):  # not on a pc out of the model now, as the daemon says
-        hosts = hosts_for(config, model.name, client.get("/api/out").get("out") or {})
-        server = choose_server(hosts, model, run, store)
-        chat = ModelClient(server, config.agent.max_tokens, effort or model.effort, config.agent.request_timeout)
+
+        def out() -> dict[str, list[str]]:
+            try:
+                return dict(client.get("/api/out").get("out") or {})
+            except HubError:
+                return {}  # the daemon does not answer, such as while it restarts: none is known out
+
+        chat = local_client(config, model, effort or model.effort, run, store, out)
     else:
         raise ValueError(f"{model_name} is no chat model.")
     tools = ResourceTools(folder, mode, config.tools, client, atlas_tools(config))

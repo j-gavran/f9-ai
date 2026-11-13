@@ -1254,3 +1254,50 @@ def test_the_final_report_shows_the_report_alone_and_the_masters_have_prompt_opt
     assert 'id="optimize-link" hidden>Prompt optimization</a>' in header
     assert 'getElementById("optimize-link").hidden = !front.master' in front
     assert 'getElementById("optimize-link").hidden = !answer.master' in page
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_the_compute_page_reserves_a_pc_and_its_user_or_a_master_releases_it(tmp_path):
+    page = FRONT.read_text()
+    helpers = page[page.index("function dateText(") : page.index("// When a step of `step` seconds starts")]
+    card = page[
+        page.index("const RESERVE_LENGTHS") : page.index(
+            "document.addEventListener", page.index("function reserveCard(")
+        )
+    ]
+    script = tmp_path / "reserve.js"
+    script.write_text(
+        page[page.index("const esc = ") : page.index("\n", page.index("const esc = "))]
+        + "\nlet mounts = [];\nlet editing = false;\nlet front = {user: 'bob', master: false};\n"
+        + helpers
+        + card
+        + """
+      const soon = Date.now() / 1000 + 1800;
+      const hosts = [{name: "pc12", reserved: [{user: "bob", since: 0, until: soon}, {user: "carol", since: 0, until: soon + 60}]},
+                     {name: "pc13", reserved: []}];
+      const mine = reserveCard(hosts);
+      front = {user: "dave", master: true};
+      process.stdout.write(JSON.stringify({mine, master: reserveCard(hosts), none: reserveCard([{name: "pc13", reserved: []}]),
+        until: untilText(soon), later: untilText(soon + 3 * 86400)}));
+    """
+    )
+    found = json.loads(
+        subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60).stdout
+    )
+    assert '<option value="pc12">pc12</option><option value="pc13">pc13</option>' in found["mine"]  # every pc
+    assert (
+        '<option value="30">30 minutes</option>' in found["mine"]
+        and '<option value="10080">1 week</option>' in found["mine"]
+    )
+    assert f"<b>pc12</b> reserved by bob until {found['until']}" in found["mine"]
+    releases = re.findall(r'data-release="([^"]+)"', found["mine"])
+    assert releases == ["{&quot;pc&quot;:&quot;pc12&quot;,&quot;user&quot;:&quot;bob&quot;}"]  # bob's own alone
+    assert len(re.findall(r"data-release=", found["master"])) == 2  # a master releases any
+    assert "Reserved now" not in found["none"] and 'id="reserve-form"' in found["none"]
+    assert re.fullmatch(r"\d\d:\d\d", found["until"]) and re.fullmatch(
+        r"[A-Z][a-z]{2}, [A-Z][a-z]{2} \d+ \d\d:\d\d", found["later"]
+    )
+    view = page[page.index("async function viewCompute(") : page.index("// How long the Compute page reserves a pc")]
+    assert "${reserveCard(hosts)}" in view and 'held.length ? "reserved"' in view  # a reserved pc says so, and who
+    handlers = page[page.index('closest("#reserve-form")') - 200 : page.index('"/api/reservations/release"') + 80]
+    assert 'api("/api/reservations", {pc: fields.pc, minutes: Number(fields.minutes)})' in handlers

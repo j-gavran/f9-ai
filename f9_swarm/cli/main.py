@@ -23,6 +23,7 @@ from f9_swarm.agents.tools import MODE_TOOLS
 from f9_swarm.cern import cli as cern_commands
 from f9_swarm.cern.gateway import CernClient, CernModel
 from f9_swarm.cli import chat as chat_commands
+from f9_swarm.cli import complain as complain_commands
 from f9_swarm.cli import daemon as daemon_commands
 from f9_swarm.cli import knowledge as knowledge_commands
 from f9_swarm.cli import master as master_commands
@@ -51,6 +52,7 @@ EPILOG = """examples:
   f9-swarm hosts                                               which GPU hosts are up, free or busy
   f9-swarm check                                               full report: GPU use, who uses it, who is logged in
   f9-swarm server start PC                                     start the servers of PC, a pc of hosts, and print their URLs
+  f9-swarm complain --pc 12                                    keep the swarm off pc12's GPU for 30 minutes from now
   f9-swarm start -C ~/proj "Find why the loss goes NaN"         start a swarm with a goal
   f9-swarm board                                               the URL of the swarm's live website
   f9-swarm wait                                                wait until something needs the Admin
@@ -125,6 +127,7 @@ def build_parser() -> argparse.ArgumentParser:
     daemon_commands.add_commands(subcommands, common)
     knowledge_commands.add_commands(subcommands, common)
     master_commands.add_commands(subcommands, common)
+    complain_commands.add_commands(subcommands, common)
     return parser
 
 
@@ -460,6 +463,8 @@ def main(argv: list[str] | None = None) -> int:
         return knowledge_commands.main(args, config)
     if args.command == "master":
         return master_commands.main(args, config)
+    if args.command == "complain":
+        return complain_commands.main(args, config)
     if args.command in ("login", "daemon", "runner"):
         return daemon_commands.main(args, config, path.resolve())
     if args.command == "run":

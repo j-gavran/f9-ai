@@ -436,14 +436,15 @@ class Runner:
                 self.results[str(job["id"])] = result  # the next poll brings it
 
     def stop_server(self, job: dict[str, Any]) -> None:
-        """Stop the server of a model on a GPU pc that a master asked to stop, when it is ours: it runs as the user
-        whose agent started it, and the others' runners find none of theirs there.
+        """Stop the server of a model on a GPU pc, as a master asked or a user reserved the pc, when it is ours: it
+        runs as the user whose agent started it, and the others' runners find none of theirs there.
         """
+        why = str(job.get("why") or "the swarm's master asked")
         for host in self.config.make_hosts():
             server = host.servers.get(str(job["model"])) if host.name == job["host"] else None
             if server is not None:
                 try:
-                    logger.info(f"The swarm's master stops {server.name} on {host.name}: {server.stop()}")
+                    logger.info(f"{server.name} on {host.name} stops, as {why}: {server.stop()}")
                 except HostUnavailable as e:
                     logger.warning(f"The server of {server.name} on {host.name} did not stop: {e}")
 

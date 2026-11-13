@@ -1,6 +1,7 @@
 """Streaming chat client for an OpenAI-compatible model server."""
 
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol, cast
 
@@ -73,11 +74,19 @@ class ChatModel(Protocol):
         ...
 
 
+def again(server: Server) -> Server:
+    """Return `server`, started again if it stopped: where a run goes on when its connection drops, by default."""
+    server.ensure()
+    return server
+
+
 class ModelClient:
-    """Chat with the model on `server`, and bring the server back when the connection drops.
+    """Chat with the model on `server`, and go on when the connection drops: on the server `place` gives, by default
+    the same one, started again.
 
     The server may have stopped while idle, during a long tool call for example. `Server.ensure` starts it
-    again, and opens a new tunnel when the old one broke.
+    again, and opens a new tunnel when the old one broke. It may have stopped as its pc was reserved, too: `place`
+    gives a server on another pc then.
     """
 
     def __init__(
@@ -86,8 +95,10 @@ class ModelClient:
         max_tokens: int,
         effort: str | None = None,
         request_timeout: float = 1800.0,
+        place: Callable[[Server], Server] = again,
     ) -> None:
         self.server = server
+        self.place = place
         self.model, self.n_ctx = model_info(server.root)
         self.request_timeout = request_timeout
         self._client: openai.OpenAI | None = None
@@ -111,7 +122,10 @@ class ModelClient:
             except openai.APIConnectionError as e:
                 logger.info(f"Connection to the model failed ({type(e).__name__}), retry {attempt}/{ATTEMPTS - 1}")
                 time.sleep(3 * attempt)
-                self.server.ensure()
+                server = self.place(self.server)
+                if server is not self.server:  # on another pc: its context may be smaller, at a fallback
+                    self.server = server
+                    self.model, self.n_ctx = model_info(server.root)
         return self._stream(messages, tools, think, max_tokens)
 
     def _stream(

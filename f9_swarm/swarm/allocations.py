@@ -9,7 +9,7 @@ idle. The daemon keeps the allocations on the board, so they hold across its res
 pool applies them when a subforum, or a user's session without a board, asks for room on a model; and whatever
 starts a server of a model leaves out the pcs out of it now, as the daemon says: a board's agent, a subagent, the
 endpoint of a runner with the requests of its user's chats and runs, `f9-swarm server start`, the embedder and
-Docling.
+Docling. A pc a user reserved is out of every model too, see `reservations`: the pool says both at once.
 """
 
 import dataclasses
@@ -18,6 +18,8 @@ import re
 import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
+
+from f9_swarm.swarm.reservations import when
 
 if TYPE_CHECKING:
     from f9_swarm.compute.hosts import Host
@@ -60,8 +62,12 @@ def leaving_out(config: "Config", model: str, out: dict[str, list[str]]) -> "Con
 
 def why_out(found: dict[str, Any], pc: str, model: str) -> str:
     """Return why pc `pc` takes no new work on `model` now, by `found`, the pcs out now as the daemon gives them (see
-    `Allocations.out_answer`): outside the hours a master allowed it, or taken out of the model by a master.
+    `Pool.out_answer`): a user reserved it, it is outside the hours a master allowed it, or a master took it out of
+    the model.
     """
+    held = (found.get("reserved") or {}).get(pc)
+    if held:
+        return f"{held['user']} reserved {pc} until {when(float(held['until']))}"
     if pc in (found.get("closed") or []):
         return f"{pc} takes the swarm's work only {found['hours'][pc]}, as the swarm's masters allow it"
     every = ALL in (found.get("out") or {}).get(pc, [])
