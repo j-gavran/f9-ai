@@ -1343,9 +1343,12 @@ def test_the_code_base_page_adds_updates_and_switches_repositories_and_shows_a_g
         + """
       const now = Date.now() / 1000;
       const repos = [
-        {name: "SeeSawML", url: "https://gitlab.cern.ch/ijs-f9-ljubljana/SeeSawML", branch: "main", added_by: "bob", added: now - 60,
+        {name: "ijs-f9-ljubljana/SeeSawML", url: "https://gitlab.cern.ch/ijs-f9-ljubljana/SeeSawML", branch: "main", added_by: "bob", added: now - 60,
          state: "ready", error: "", updated: now - 30, updated_by: "carol", commit: "a".repeat(40), subject: "First", committed: now - 3600,
-         branches: ["dev", "main"], folder: "/ceph/code/SeeSawML", graph: {state: "ready", nodes: 6162, edges: 17469, communities: 294, commit: "a".repeat(40)}},
+         branches: ["dev", "main"], folder: "/ceph/code/ijs-f9-ljubljana/SeeSawML", graph: {state: "ready", nodes: 6162, edges: 17469, communities: 294, commit: "a".repeat(40)},
+         submodules: [{path: "athena", url: "ssh://git@gitlab.cern.ch:7999/atlas/athena.git", name: "atlas/athena", added: true},
+                      {path: "ext/tool", url: "git@github.com:org/tool.git", name: "org/tool", added: false},
+                      {path: "odd", url: "file:///odd", name: "", added: false}]},
         {name: "tool", url: "git@github.com:org/tool.git", branch: "", added_by: "carol", added: now - 10, state: "cloning", error: "",
          updated: 0, updated_by: "", commit: "", subject: "", committed: 0, branches: [], folder: "/ceph/code/tool", graph: {}},
         {name: "broken", url: "https://x/broken", branch: "main", added_by: "carol", added: now - 5, state: "ready", error: "",
@@ -1354,7 +1357,7 @@ def test_the_code_base_page_adds_updates_and_switches_repositories_and_shows_a_g
       let api = async () => ({repos});
       (async () => {
         const list = await viewCode("");
-        const one = await viewCode("SeeSawML");
+        const one = await viewCode("ijs-f9-ljubljana/SeeSawML");
         front = {user: "dave", master: true};
         const master = await viewCode("");
         const missing = await viewCode("nope");
@@ -1375,21 +1378,33 @@ def test_the_code_base_page_adds_updates_and_switches_repositories_and_shows_a_g
 
     def actions(html: str) -> list[tuple[str, str]]:
         return re.findall(
-            r'data-code="\{&quot;name&quot;:&quot;(\w+)&quot;,&quot;action&quot;:&quot;(\w+)&quot;\}"', html
+            r'data-code="\{&quot;name&quot;:&quot;([\w/.-]+)&quot;,&quot;action&quot;:&quot;(\w+)&quot;\}"', html
         )
 
+    seesaw = "ijs-f9-ljubljana/SeeSawML"  # a repository by its path on its host, so that forks stay apart
     assert actions(listing) == [
-        ("SeeSawML", "update"), ("SeeSawML", "switch"), ("SeeSawML", "remove"),  # bob's, which bob removes
+        (seesaw, "update"), (seesaw, "switch"), (seesaw, "remove"),  # bob's, which bob removes
         ("broken", "update"), ("broken", "switch"), ("broken", "index"),  # carol's: no Remove for bob
     ]  # fmt: skip
+    assert f'<a href="#/code/ijs-f9-ljubljana%2FSeeSawML"><b>{seesaw}</b></a>' in listing
     assert "its runner is at it" in listing and "graphify: graphify broke" in listing  # tool is being cloned
-    assert ("broken", "remove") in actions(found["master"]) and ("SeeSawML", "remove") in actions(found["master"])
+    assert ("broken", "remove") in actions(found["master"]) and (seesaw, "remove") in actions(found["master"])
+    assert (  # its submodules are left out, each a repository of its own to add unless it is in already
+        "Its submodules are repositories of their own, left out of it: "
+        'athena <span class="meta">(in the code base as atlas/athena)</span> &middot; '
+        'ext/tool <a href="#" data-code-add="git@github.com:org/tool.git" title="git@github.com:org/tool.git">Add org/tool</a>'
+        ' &middot; odd <span class="meta">(file:///odd)</span>'
+    ) in listing
+    assert listing.count("Its submodules") == 1  # the others have none
     one = found["one"]
-    assert one.count('class="event code-repo"') == 1 and '<a href="#/code">Repositories</a> &rsaquo; SeeSawML' in one
+    assert one.count('class="event code-repo"') == 1 and f'<a href="#/code">Repositories</a> &rsaquo; {seesaw}' in one
     assert (
-        '<iframe class="code-graph" src="/api/code/SeeSawML/graph.html?token=t0k"' in one
+        '<iframe class="code-graph" src="/api/code/graph.html?repo=ijs-f9-ljubljana%2FSeeSawML&amp;token=t0k"' in one
         and "of commit aaaaaaaa" in one
     )
+    assert 'await api("/api/code", {url: link.dataset.codeAdd});' in page  # a submodule's Add adds it by its url
+    assert 'const data = action === "switch" ? {repo: name, branch: select ? select.value : ""} : {repo: name};' in page
+    assert 'await api(`/api/code/${action === "switch" ? "update" : action}`, data);' in page
     assert "No repository nope in the code base" in found["missing"]
     assert "The swarm has no code base" in found["none"] and found["mounts"] == 4
     assert 'if (parts[0] === "code") return viewCode(' in page and '"code"]' in page[page.index("const LIVE") :][:80]

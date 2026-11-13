@@ -1435,7 +1435,7 @@ async function viewCode(open) {
     }
   });
   const head = `<div class="card goal"><div class="label">Code base</div><h2>The code the agents read</h2>
-    <div class="meta">Git repositories the users add. Your runner clones one with your ssh key into the shared folder on ceph, where every agent reads it. Any user updates it, or switches it to another branch, as it is on its remote: it is never changed here, nor pushed. After each change graphify draws the graph of its code, with no model: every file, class and function, and what calls, imports and inherits what. The agents search it with code_search, code_explain and code_read, and so does your own Claude Code, with <code>f9-swarm mcp</code>; in a terminal, <code>f9-swarm code</code>.</div>
+    <div class="meta">Git repositories the users add. Your runner clones one with your ssh key into the shared folder on ceph, where every agent reads it. Any user updates it, or switches it to another branch, as it is on its remote: it is never changed here, nor pushed. After each change graphify draws the graph of its code, with no model: every file, class and function, and what calls, imports and inherits what. A repository goes by its path on its host, such as atlas/athena, so that forks of one name stay apart; its submodules are left out, each to add as a repository of its own. The agents search it with code_search, code_explain, code_path, code_community and code_read, and so does your own Claude Code, with <code>f9-swarm mcp</code>; in a terminal, <code>f9-swarm code</code>.</div>
     <form class="form code-form" id="code-add">
       <label class="wide">Repository <input name="url" placeholder="https://gitlab.cern.ch/ijs-f9-ljubljana/SeeSawML" required></label>
       <label>Branch <input name="branch" placeholder="its default"></label>
@@ -1446,7 +1446,9 @@ async function viewCode(open) {
   return `${head}${rows ? `<div class="card"><h3>Repositories</h3>${rows}</div>` : '<div class="card empty">No repository yet: add one above.</div>'}`;
 }
 
-// A repository of the code base: its branch and commit, its graph, who added and updated it, and what a user does to it.
+// A repository of the code base, by its path on its host, such as atlas/athena: its branch and commit, its graph, who
+// added and updated it, and what a user does to it; and its submodules, which it leaves out as repositories of their
+// own, each to add unless it is in already.
 function codeRow(repo) {
   const graph = repo.graph || {};
   const busy = ["cloning", "updating"].includes(repo.state);
@@ -1463,9 +1465,14 @@ function codeRow(repo) {
     repo.added_by === front.user || front.master ? act("Remove", "remove", true) : "",
   ].join("");
   const updated = repo.updated ? `, updated by ${esc(repo.updated_by)} ${ago(repo.updated)}` : "";
+  const submodules = (repo.submodules || []).map((sub) => sub.added
+    ? `${esc(sub.path)} <span class="meta">(in the code base as ${esc(sub.name)})</span>`
+    : sub.name ? `${esc(sub.path)} <a href="#" data-code-add="${esc(sub.url)}" title="${esc(sub.url)}">Add ${esc(sub.name)}</a>`
+    : `${esc(sub.path)} <span class="meta">(${esc(sub.url)})</span>`).join(" &middot; ");
   return `<div class="event code-repo"><div><a href="#/code/${encodeURIComponent(repo.name)}"><b>${esc(repo.name)}</b></a>${state}
       <span class="meta">${esc(repo.branch || "its default branch")}</span>${commit}</div>
     <div class="meta">${drawn} &middot; added by ${esc(repo.added_by)} ${ago(repo.added)}${updated} &middot; ${esc(repo.url)} &middot; <span class="mono">${esc(repo.folder)}</span></div>
+    ${submodules ? `<div class="meta">Its submodules are repositories of their own, left out of it: ${submodules}</div>` : ""}
     ${repo.error ? `<div class="meta error">${esc(repo.error)}</div>` : ""}${graph.state === "failed" && graph.error ? `<div class="meta error">graphify: ${esc(graph.error)}</div>` : ""}
     <div class="acts">${acts}</div></div>`;
 }
@@ -1475,9 +1482,9 @@ function codeRow(repo) {
 function codeGraph(repo) {
   const graph = repo.graph || {};
   if (graph.state !== "ready") return `<div class="card"><h3>Its graph</h3><div class="meta">${graph.state === "indexing" ? "graphify draws it now: look again in a minute." : "None yet: it is drawn after each clone and update."}</div></div>`;
-  const page = `/api/code/${encodeURIComponent(repo.name)}/graph.html?${new URLSearchParams({token})}`;
-  return `<div class="card"><h3>Its graph</h3><div class="meta">As graphify drew it, of commit ${esc((graph.commit || repo.commit).slice(0, 8))}, with its communities in colors; a click on a node shows what it connects to. <a href="${page}" target="_blank" rel="noopener">Open it alone</a></div>
-    <iframe class="code-graph" src="${page}" title="The graph of ${esc(repo.name)}"></iframe></div>`;
+  const page = `/api/code/graph.html?${new URLSearchParams({repo: repo.name, token})}`;
+  return `<div class="card"><h3>Its graph</h3><div class="meta">As graphify drew it, of commit ${esc((graph.commit || repo.commit).slice(0, 8))}, with its communities in colors; a click on a node shows what it connects to. <a href="${esc(page)}" target="_blank" rel="noopener">Open it alone</a></div>
+    <iframe class="code-graph" src="${esc(page)}" title="The graph of ${esc(repo.name)}"></iframe></div>`;
 }
 
 document.addEventListener("submit", async (event) => {
@@ -1494,15 +1501,26 @@ document.addEventListener("submit", async (event) => {
   }
 });
 document.addEventListener("click", async (event) => {
+  const link = event.target.closest("[data-code-add]");  // a submodule, as a repository of its own
+  if (!link) return;
+  event.preventDefault();
+  try {
+    await api("/api/code", {url: link.dataset.codeAdd});
+  } catch (error) {
+    alert(error.message);
+  }
+  refresh(true);
+});
+document.addEventListener("click", async (event) => {
   const link = event.target.closest("[data-code]");
   if (!link) return;
   event.preventDefault();
   const {name, action} = JSON.parse(link.dataset.code);
   if (action === "remove" && !confirm(`Remove ${name} from the code base, with its folder and its graph?`)) return;
   const select = document.querySelector(`select[data-code-branch="${CSS.escape(name)}"]`);
-  const data = action === "switch" ? {branch: select ? select.value : ""} : {};
+  const data = action === "switch" ? {repo: name, branch: select ? select.value : ""} : {repo: name};
   try {
-    await api(`/api/code/${encodeURIComponent(name)}/${action === "switch" ? "update" : action}`, data);
+    await api(`/api/code/${action === "switch" ? "update" : action}`, data);
   } catch (error) {
     alert(error.message);
   }

@@ -669,7 +669,11 @@ f9-swarm code add https://gitlab.cern.ch/ijs-f9-ljubljana/SeeSawML
 f9-swarm code list                 # its branch, commit and graph
 \end{terminal}
         Your runner clones it with your ssh key into \path{/ceph/grid/home/atlas/jang/local_llm/code_base}, where
-        everyone reads it; a private repository of a group you are in works too.
+        everyone reads it; a private repository of a group you are in works too. It goes by its path, such as
+        \texttt{ijs-f9-ljubljana/SeeSawML}, so that a fork of the same name, such as
+        \texttt{atlas-dch-seesaw-analyses/athena} beside \texttt{atlas/athena}, is a repository of its own; its
+        last part, \texttt{SeeSawML}, is enough while no other repository has it. Its submodules are left out: add
+        each as a repository of its own, with a click on its page.
   \item \textbf{Update} it, or \textbf{switch} it to another branch, on its page, or with
         \cmd{f9-swarm code update} and \cmd{f9-swarm code branch}: your runner brings it to the branch as it is on
         its remote, and graphify draws the graph again. It is never changed there, nor pushed.
