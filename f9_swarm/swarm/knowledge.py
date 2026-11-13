@@ -177,26 +177,32 @@ def public(url: str) -> None:
 
 
 def fetch(url: str, headers: dict[str, str] | None = None) -> Page:
-    """Return what `url` gives, following its redirects, each of them to the public internet; at most MAX_BYTES."""
+    """Return what `url` gives, following its redirects, each of them to the public internet; at most MAX_BYTES. A
+    site that cannot be reached, such as one whose TLS handshake fails, or that times out, is a KnowledgeError, which
+    says why to the agent or person who added it.
+    """
     with httpx.Client(timeout=FETCH_SECONDS, headers={"User-Agent": USER_AGENT, **(headers or {})}) as client:
         for _ in range(REDIRECTS + 1):
             public(url)
-            with client.stream("GET", url) as response:
-                if response.is_redirect and "location" in response.headers:
-                    url = urljoin(url, response.headers["location"])
-                    continue
-                if response.status_code >= 400:
-                    raise KnowledgeError(f"{url} answered HTTP {response.status_code}.")
-                body = bytearray()
-                for piece in response.iter_bytes():
-                    body += piece
-                    if len(body) > MAX_BYTES:
-                        raise KnowledgeError(f"{url} is larger than {MAX_BYTES // 1_000_000} MB.")
-                kind, _, rest = response.headers.get("content-type", "").partition(";")
-                charset = re.search(r"charset=([\w.-]+)", rest)
-                return Page(
-                    str(response.url), kind.strip().lower(), bytes(body), charset.group(1) if charset else "utf-8"
-                )
+            try:
+                with client.stream("GET", url) as response:
+                    if response.is_redirect and "location" in response.headers:
+                        url = urljoin(url, response.headers["location"])
+                        continue
+                    if response.status_code >= 400:
+                        raise KnowledgeError(f"{url} answered HTTP {response.status_code}.")
+                    body = bytearray()
+                    for piece in response.iter_bytes():
+                        body += piece
+                        if len(body) > MAX_BYTES:
+                            raise KnowledgeError(f"{url} is larger than {MAX_BYTES // 1_000_000} MB.")
+                    kind, _, rest = response.headers.get("content-type", "").partition(";")
+                    charset = re.search(r"charset=([\w.-]+)", rest)
+                    return Page(
+                        str(response.url), kind.strip().lower(), bytes(body), charset.group(1) if charset else "utf-8"
+                    )
+            except httpx.HTTPError as e:
+                raise KnowledgeError(f"{url} could not be fetched: {type(e).__name__}: {e}.") from e
     raise KnowledgeError(f"{url} redirects more than {REDIRECTS} times.")
 
 
