@@ -22,7 +22,7 @@ from f9_swarm.swarm.closures import summary
 from f9_swarm.swarm.crew import Crew
 from f9_swarm.swarm.lifecycle import caps_text, spend_text, time_left, time_text
 from f9_swarm.swarm.roles import DeskModels
-from f9_swarm.swarm.tools import CODE_TOOLS, CodeTools
+from f9_swarm.swarm.tools import CODE_GUIDE, CODE_TOOLS, CodeTools
 from f9_swarm.swarm.tools import SPECS as AGENT_SPECS
 
 URGENT = 3  # items of these stakes wake the Admin at once, such as blockers for it, challenged conclusions, the report
@@ -542,9 +542,20 @@ class AdminTools(CodeTools):
     run in the agent loop of an Admin on a CERN or local model; and the code base's, which every agent reads.
     """
 
+    # Loaded when a Claude session starts; the others when it searches for them.
+    upfront: tuple[str, ...] = ("add_task", "hire", "accept", "reject", "post")
+
     def __init__(self, client: HubClient) -> None:
         self.client = client
         self.changed: set[str] = set()  # the files a run changed: the Admin changes none
+
+    def instructions(self) -> str:
+        """Return what a Claude Admin hears of these tools at the start of its session."""
+        return (
+            "The Admin's powers over its subforum, as its manual describes them: its inbox and tasks, its crew and "
+            "their hiring, its decisions on the conclusions, its phases, rounds and caps, and its final report."
+            f"\n\n{CODE_GUIDE}"
+        )
 
     def finishes(self, name: str) -> bool:
         """Return whether tool `name` ends the wake: none does, the Admin's last reply ends it."""

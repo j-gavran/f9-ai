@@ -106,6 +106,14 @@ Your Claude Code then has the tools of server `f9-swarm`:
 
 An agent of `start_agent` runs as `f9-swarm run` does, on the runner the pool picked; its transcript stays there.
 
+Claude Code shows Claude only the server's instructions and its tools' names when a session starts, and loads a
+tool's description and parameters when Claude searches for it. The instructions of `f9-swarm` say what each part is
+for and where to start, such as `code_list_projects` and `code_get_architecture` for the code base, and
+`knowledge_search`, `code_list_projects`, `code_search_graph` and `start_agent` load at once.
+[`f9-swarm list-all-mcp-tools`](commands.md#f9-swarm-list-all-tools-and-list-all-mcp-tools) shows both. A session
+keeps the tools its server had when it started: after the swarm gains a tool, reconnect `f9-swarm` with `/mcp`, or
+start a new session.
+
 ## `f9-swarm run`
 
 `f9-swarm run` needs your login, in the shared config (`daemon.login_first`), and on a local or CERN model your

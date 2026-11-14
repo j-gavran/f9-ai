@@ -129,22 +129,28 @@ f9-swarm code remove SeeSawML                                        # one you a
 
 ## `f9-swarm list-all-tools` and `list-all-mcp-tools`
 
-Every tool of the agents, as their models see it: the definition that goes with every request to an agent's model,
-in JSON, with its size in characters and about tokens, at 4 characters a token. Claude Code gets the same through
-MCP. First comes what each kind of agent carries with every request: the file tools of each mode, an agent of a
-subforum by the kind of its task, the Admin, `f9-swarm run` and `chat`, and `f9-swarm mcp`. Then each tool, by who
-has it: the file tools, the board's, those of each kind of task, the reports, the skills', the Admin's, those
-without a board and `f9-swarm mcp`'s own; a tool that several have is written once. ATLAS Search's tools show when you
-added your ATLAS token. It is the place to look before cutting a tool's description or parameters.
+Every tool of the agents, as their models see it, at about 4 characters a token. First a table of what each agent
+carries with every request: the file tools of each mode, an agent of a subforum by the kind of its task, the Admin,
+`f9-swarm run` and `chat`, and `f9-swarm mcp`. Then each tool in a line, with its tokens and the first sentence of its
+description, under who has it: the file tools, the board's, those of each kind of task, the reports, the skills', the
+Admin's, those without a board and `f9-swarm mcp`'s own; a tool that several have is named again, not written again.
+A tool's whole definition, as its model gets it with every request, shows with its name; every one's with `--full`.
+ATLAS Search's tools show when you added your ATLAS token. It is the place to look before cutting a tool's description
+or parameters.
 
-`list-all-mcp-tools` lists the tools of the swarm's MCP servers instead, each as its server lists it to an MCP client,
-under the name Claude Code gives it, such as `mcp__swarm__report`: `f9-swarm mcp` for your own Claude Code and VS
-Code, the server of a user's subagent on Claude, the board's server of a Claude agent of a subforum by the kind of its
-task, the Admin's, and ATLAS Search's own when you added your token. First comes what each of those clients carries.
+`list-all-mcp-tools` lists the tools of the swarm's MCP servers instead, as each lists them to Claude Code and VS
+Code: `f9-swarm mcp` for your own Claude Code and VS Code, the server of a user's subagent on Claude, the board's
+server of a Claude agent of a subforum by the kind of its task, the Admin's, and ATLAS Search's own when you added
+your token. Claude Code names a tool `mcp__SERVER__NAME`, such as `mcp__swarm__report`, and shows Claude at the start
+of a session a server's instructions and its tools' names alone: the table gives what each client carries in all and
+at the start of a session, and each server shows its instructions, with a `*` before the tools that load at once.
+A name, Claude Code's or the tool's, shows a tool's whole `tools/list` entry.
 
 ```bash
 f9-swarm list-all-tools | less
+f9-swarm list-all-tools code_trace_path       # its whole definition, as the agents' models get it
 f9-swarm list-all-mcp-tools | less
+f9-swarm list-all-mcp-tools mcp__swarm__report  # each kind of task's, as the board's server lists it
 ```
 
 ## `f9-swarm cern`

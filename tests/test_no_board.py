@@ -25,6 +25,7 @@ from test_crew import FakeProcess
 from test_daemon import ME, repository, runner, sign_in, swarm, wait_for  # noqa: F401  the fixtures
 
 from f9_swarm.agents.runs import Run
+from f9_swarm.agents.tools import ToolsConfig
 from f9_swarm.cern.gateway import CernModel
 from f9_swarm.cli import chat as chat_module
 from f9_swarm.cli import main as cli
@@ -40,8 +41,9 @@ from f9_swarm.swarm.mcp import BoardServer, Session
 from f9_swarm.swarm.pool import ROUTE_WAIT, Pool
 from f9_swarm.swarm.powers import Forbidden
 from f9_swarm.swarm.relays import Relays
-from f9_swarm.swarm.resources import AssistantTools, ResourceTools, user_client
+from f9_swarm.swarm.resources import AGENTS_GUIDE, ATLAS_GUIDE, AssistantTools, ResourceTools, user_client
 from f9_swarm.swarm.subagents import KEEP_SECONDS, Subagents
+from f9_swarm.swarm.tools import CODE_GUIDE, KNOWLEDGE_GUIDE
 
 GLM = {"backend": "cern", "family": "glm", "id": "glm-x", "context": 8192, "max_tokens": 4096}
 
@@ -366,11 +368,20 @@ def test_your_claude_starts_agents_from_the_swarms_pledge_and_waits_for_their_re
     )
     served = BoardServer(tools).answer({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
     assert served is not None and "start_agent" in [tool["name"] for tool in served["result"]["tools"]]
+    upfront = {
+        tool["name"] for tool in served["result"]["tools"] if tool.get("_meta") == {"anthropic/alwaysLoad": True}
+    }
+    assert upfront == {"knowledge_search", "code_list_projects", "code_search_graph", "start_agent"}  # at once
     server = BoardServer(tools)  # as `f9-swarm mcp` wires it: the client that starts an agent is told
     tools.asker = lambda: client_name(server.client_name)
-    server.answer(
+    hello = server.answer(
         {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"clientInfo": {"name": "Visual Studio Code"}}}
     )
+    told = hello["result"]["instructions"] if hello is not None else ""  # what Claude Code shows at a session's start
+    assert told.startswith("F9 Swarm: the F9 group's shared resources.") and told.endswith(AGENTS_GUIDE)
+    assert KNOWLEDGE_GUIDE in told and CODE_GUIDE in told and ATLAS_GUIDE not in told  # no ATLAS token here
+    sources = ResourceTools(tmp_path, "none", ToolsConfig(), tools.client).instructions()  # a Claude subagent's
+    assert sources.startswith("F9 Swarm's shared sources:") and AGENTS_GUIDE not in sources and CODE_GUIDE in sources
     tools.call("start_agent", json.dumps({"task": "Find the bottom paper.", "model": "glm", "mode": "none"}))
     assert started[-1]["client"] == "VS Code"
 
@@ -800,11 +811,16 @@ def test_your_mcp_server_tells_the_daemon_of_its_session():
             return {"taken": True}
 
     class Tools:
+        upfront: tuple[str, ...] = ()
+
         def schemas(self) -> list[dict[str, Any]]:
             return []
 
         def call(self, name: str, arguments: str) -> str:
             return "ok"
+
+        def instructions(self) -> str:
+            return ""
 
     server = BoardServer(Tools())
     server.session = Session(Daemon())  # as `f9-swarm mcp` has it

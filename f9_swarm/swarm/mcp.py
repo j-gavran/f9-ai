@@ -36,11 +36,17 @@ CLOSE_SECONDS = 5.0  # the last word of a session that ends waits for the daemon
 
 
 class ToolSet(Protocol):
-    """Tools that a server offers: their OpenAI definitions, and a call of one with its JSON arguments."""
+    """Tools that a server offers: their OpenAI definitions, and a call of one with its JSON arguments; what a client
+    hears of them at the start of its session, and those it loads at once.
+    """
+
+    upfront: tuple[str, ...]  # the tools a Claude session loads at its start, rather than on its search for them
 
     def schemas(self) -> list[dict[str, Any]]: ...
 
     def call(self, name: str, arguments: str) -> str: ...
+
+    def instructions(self) -> str: ...
 
 
 class Session:
@@ -147,17 +153,18 @@ class BoardServer:
         self._stdout.flush()
 
     def tool_list(self) -> list[dict[str, Any]]:
-        """Return the tools in the shape MCP wants."""
+        """Return the tools in the shape MCP wants, those that load upfront marked so for Claude Code."""
         listed = []
         for schema in self.tools.schemas():
             function = schema["function"]
-            listed.append(
-                {
-                    "name": function["name"],
-                    "description": function["description"],
-                    "inputSchema": function["parameters"],
-                }
-            )
+            entry = {
+                "name": function["name"],
+                "description": function["description"],
+                "inputSchema": function["parameters"],
+            }
+            if function["name"] in self.tools.upfront:
+                entry["_meta"] = {"anthropic/alwaysLoad": True}
+            listed.append(entry)
         return listed
 
     def answer(self, request: dict[str, Any]) -> dict[str, Any] | None:
@@ -177,6 +184,7 @@ class BoardServer:
                 "protocolVersion": params.get("protocolVersion", PROTOCOL),
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": "f9-swarm", "version": "0.1.0"},
+                "instructions": self.tools.instructions(),  # what Claude Code shows of the server at a session's start
             }
         elif method == "tools/list":
             result = {"tools": self.tool_list()}
