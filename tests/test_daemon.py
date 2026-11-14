@@ -31,7 +31,7 @@ from f9_swarm.swarm import runner as runner_module
 from f9_swarm.swarm.board import BoardError
 from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.daemon import Swarm
-from f9_swarm.swarm.link import AS_HEADER, FORUM_HEADER, DaemonConfig, DaemonLink, ask
+from f9_swarm.swarm.link import FORUM_HEADER, DaemonConfig, DaemonLink, ask
 from f9_swarm.swarm.mcp import Session
 from f9_swarm.swarm.pool import GONE, MAX_PLEDGE, Pool, check_pledge, state_to_json
 from f9_swarm.swarm.powers import Actor
@@ -85,7 +85,7 @@ def swarm(config_file, tmp_path, monkeypatch, fake_claude):
     path = config_file(
         roles=ROLES,
         claude={"command": str(command)},
-        swarm={"dir": str(tmp_path / "swarms"), "refresh": 0.1, "admin_mode": "manual"},
+        swarm={"dir": str(tmp_path / "swarms"), "refresh": 0.1},
         cern={"private_dir": str(tmp_path / "private")},
         daemon={"host": socket.gethostname(), "dir": str(home), "port": port, "forums": str(tmp_path / "forums"),
                 "poll_seconds": 1, "masters": []},  # no master but in the tests of the masters
@@ -109,18 +109,23 @@ def sign_in(daemon: Swarm) -> str:
 def join(
     daemon: Swarm, config, token: str, workdir: Path, goal: str = "Find the NaN", crew=QUOTA, **settings
 ) -> str:  # fmt: skip
-    """Open a subforum for `goal` with the user of `token`, its folder made as `f9-swarm start` makes it, and pick
-    its `crew` on its website, unless it is None.
+    """Open a subforum for `goal` with the user of `token`, its folder made as their runner makes it, and pick its
+    `crew` on its website, unless it is None. The test plays its Admin: the hub wakes none.
     """
     forum = f"{forums.suggest_name(goal)}-{len(daemon.board.forums())}"  # unique among the test's subforums
     forums.make_folder(daemon.forums / forum, workdir, config.files)
     url = f"http://127.0.0.1:{config.daemon.port}"
-    link = DaemonLink(config.daemon, [], config.state_dir, base=url)
-    link.call("POST", "/join", token, {"forum": forum, "goal": goal, "source": str(workdir), **settings})
+    daemon.join(daemon.user(token), {"forum": forum, "goal": goal, "source": str(workdir), **settings})
+    daemon.board.scope(forum).set("admin_mode", "manual")
     if crew is not None:
         answer = httpx.post(f"{url}/f/{forum}/api/crew/settings", params={"token": token}, json=crew)
         assert answer.status_code == 200, answer.text
     return forum
+
+
+def admin_of(daemon: Swarm, url: str, forum: str) -> HubClient:
+    """Return a client of subforum `forum` as its Admin, by the Admin's own token, as its wakes have it."""
+    return HubClient(0, daemon.board.scope(forum).token("admin"), base=url)
 
 
 @pytest.fixture
@@ -149,7 +154,7 @@ def test_a_user_signs_in_by_the_login_socket(swarm):
     assert daemon.board.user_of(first["token"]) == ME
 
 
-def test_a_user_joins_with_a_subforum_whose_admin_is_theirs(swarm, tmp_path):
+def test_a_user_opens_a_subforum_whose_admin_is_the_hubs(swarm, tmp_path):
     daemon, config, url = swarm
     token = sign_in(daemon)
     forum = join(daemon, config, token, repository(tmp_path / "proj"), topics=["PyTorch"])
@@ -165,15 +170,16 @@ def test_a_user_joins_with_a_subforum_whose_admin_is_theirs(swarm, tmp_path):
     assert goal["body"] == "Find the NaN" and goal["topics"] == ["pytorch"]
     assert {actor["name"] for actor in board.actors()} == {"admin", ME}
     assert forum in daemon.hubs
-    # The owner acts as its Admin through the daemon, and as its user on the website.
-    admin = HubClient(0, token, base=url, headers={FORUM_HEADER: forum, AS_HEADER: "admin"})
-    assert admin.get("/api/me")["rank"] == "admin"
-    assert admin.post("/api/posts", {"type": "guidance", "title": "Start with the loss"})["id"]
+    # Its owner is its user, from a terminal as on the website: its Admin is the hub's alone, by its own token.
+    owner = HubClient(0, token, base=url, headers={FORUM_HEADER: forum, "X-F9-As": "admin"})  # asks in vain
+    assert owner.get("/api/me")["rank"] == "user"
+    assert owner.post("/api/posts", {"type": "question", "title": "Start with the loss?"})["id"]
     assert httpx.get(f"{url}/f/{forum}/api/me", params={"token": token}).json()["rank"] == "user"
-    with pytest.raises(HubError, match="already, or was"):
-        DaemonLink(config.daemon, [], config.state_dir, base=url).call(
-            "POST", "/join", token, {"forum": forum, "goal": "Again"}
-        )
+    assert admin_of(daemon, url, forum).get("/api/me")["rank"] == "admin"
+    with pytest.raises(BoardError, match="already, or was"):
+        daemon.join(ME, {"forum": forum, "goal": "Again"})
+    gone = httpx.post(f"{url}/join", params={"token": token}, json={"forum": "other", "goal": "Again"})
+    assert gone.status_code == 404  # a subforum opens on the website alone
 
 
 def test_others_read_a_subforum_and_its_owner_alone_writes_and_acts_in_it(swarm, tmp_path):
@@ -189,9 +195,10 @@ def test_others_read_a_subforum_and_its_owner_alone_writes_and_acts_in_it(swarm,
         f"{url}/f/{forum}/api/posts", params={"token": theirs}, json={"type": "question", "title": "Hi"}
     )
     assert allowed.status_code == 200
-    stranger = HubClient(0, mine, base=url, headers={FORUM_HEADER: forum, AS_HEADER: "admin"})
-    with pytest.raises(HubError, match="not yours"):
-        stranger.get("/api/state")
+    stranger = HubClient(0, mine, base=url, headers={FORUM_HEADER: forum})  # in another's subforum: a reader
+    assert stranger.get("/api/me")["rank"] == "viewer"
+    with pytest.raises(HubError, match="may not post"):
+        stranger.post("/api/posts", {"type": "question", "title": "Hi"})
     page = httpx.get(f"{url}/f/{forum}/")
     assert page.status_code == 200 and f'const BASE = "/f/{forum}";' in page.text and "{{style}}" not in page.text
     assert httpx.get(f"{url}/api/front", params={"token": "nope"}).status_code == 403
@@ -463,10 +470,10 @@ def test_every_page_has_the_subforums_their_topics_and_the_runners(swarm, runner
 def test_a_closed_subforum_keeps_its_board(swarm, runner, tmp_path):
     daemon, config, url = swarm
     forum = join(daemon, config, runner.token, repository(tmp_path / "proj"))
-    admin = HubClient(0, runner.token, base=url, headers={FORUM_HEADER: forum, AS_HEADER: "admin"})
-    admin.post("/api/stop", {"reason": "done"})
+    owner = HubClient(0, runner.token, base=url, headers={FORUM_HEADER: forum})  # its owner stops it, as on its page
+    owner.post("/api/stop", {"reason": "done"})
     wait_for(lambda: (daemon.forums / forum / "report.md").is_file())
-    assert forum not in daemon.hubs and admin.get("/api/state")["status"] == "stopped"
+    assert forum not in daemon.hubs and owner.get("/api/state")["status"] == "stopped"
     assert httpx.get(f"{url}/f/{forum}/api/threads", params={"token": runner.token}).status_code == 200
 
 
@@ -485,7 +492,7 @@ def test_a_subforum_has_no_caps_unless_it_is_given_some(swarm, tmp_path):
     )
     assert daemon.board.scope(timed).get("time_limit_minutes") == "120.0"  # from the form's hours, or --hours
     assert daemon.board.scope(timed).get("wrap_up_percent") == "75.0"
-    with pytest.raises(HubError, match="above 0 and at most 100"):
+    with pytest.raises(BoardError, match="above 0 and at most 100"):
         join(
             daemon,
             config,
@@ -498,7 +505,7 @@ def test_a_subforum_has_no_caps_unless_it_is_given_some(swarm, tmp_path):
     assert board.get("finding_checks") == ""  # checked, as by default
     talk = join(daemon, config, token, repository(tmp_path / "talk"), "Write the talk", finding_checks=False)
     assert daemon.board.scope(talk).get("finding_checks") == "off"  # unticked on the form, or --no-finding-checks
-    with pytest.raises(HubError, match="must not be negative, 0 for none"):
+    with pytest.raises(BoardError, match="must not be negative, 0 for none"):
         join(daemon, config, token, repository(tmp_path / "third"), "Find the leak", budget_usd=-1)
 
 
@@ -513,11 +520,69 @@ def test_a_deleted_subforum_is_yours_no_more_and_the_board_link_needs_none(swarm
     assert cli.main(["board", *options]) == 0
     out = capsys.readouterr().out
     assert out.count("http://") == 1 and "/?token=" in out and "/f/" not in out  # the front page
-    assert cli.main(["board", "--swarm", "gone", *options]) == 0  # the link needs no subforum
-    assert "/?token=" in capsys.readouterr().out
     assert cli.main(["status", *options]) == 1
     captured = capsys.readouterr()
-    assert "You act in no subforum: open one on the website" in captured.out + captured.err
+    assert "Name the subforum with --swarm: its name, on the swarm's website." in captured.out + captured.err
+
+
+def test_the_commands_read_a_subforum_and_talk_to_its_admin_when_its_owner_allows_it(
+    swarm, tmp_path, capsys, monkeypatch
+):
+    daemon, config, url = swarm
+    token = sign_in(daemon)
+    options = ["--config", str(daemon.config_file)]
+    for gone in (["start", "Find the NaN"], ["post", "guidance", "Hi"], ["hire", "worker", "--model", "m"], ["stop"]):
+        with pytest.raises(SystemExit):  # a subforum opens, and is steered, on the website alone
+            cli.main([*gone, *options])
+        assert f"invalid choice: '{gone[0]}'" in capsys.readouterr().err
+    forum = join(daemon, config, token, repository(tmp_path / "proj"))
+    forums.set_current(config, forum)
+    assert cli.main(["status", *options]) == 0
+    out = capsys.readouterr().out
+    assert f"swarm    {forum}, running" in out and "talk     none from outside its website" in out
+    assert cli.main(["board", *options]) == 0
+    out = capsys.readouterr().out
+    assert out.count("http://") == 1 and "/?token=" in out and "/f/" not in out  # the front page alone
+    assert cli.main(["talk", forum, "Look at the loss", "--wait", "0", *options]) == 1  # its owner did not allow it
+    assert "takes no messages from outside its website" in capsys.readouterr().err
+    board, hub, admin = daemon.board.scope(forum), daemon.hubs[forum], admin_of(daemon, url, forum)
+    board.set("external", "1")
+    assert cli.main(["talk", forum, "Look at the loss first", "--wait", "0", *options]) == 3
+    out = capsys.readouterr().out
+    assert f"Sent as {ME}, message #" in out and "No answer yet" in out
+    [item] = [found for found in board.inbox("admin") if found["kind"] == "message"]
+    assert item["stakes"] == 3 and f"from {ME}, from outside the website: Look at the loss first" in item["subject"]
+    assert hub.desk.due(hub.desk.waiting())  # urgent: it wakes the Admin at once
+    admin.post("/api/messages", {"to": ME, "body": "On it: the loss first."})
+    assert not [found for found in board.inbox("admin") if found["kind"] == "message"]  # answered
+    assert cli.main(["talk", forum, *options]) == 0
+    out = capsys.readouterr().out
+    assert f"{ME}: Look at the loss first" in out and "admin: On it: the loss first." in out
+
+    def answer():
+        wait_for(lambda: any(found["body"] == "And the scheduler?" for found in board.messages(ME, other="admin")))
+        admin.post("/api/messages", {"to": ME, "body": "The scheduler is next."})
+
+    monkeypatch.setattr("f9_swarm.cli.swarm.TALK_POLL", 0.05)
+    thread = threading.Thread(target=answer)
+    thread.start()
+    assert cli.main(["talk", forum, "And the scheduler?", "--wait", "20", *options]) == 0  # it waits for the answer
+    thread.join()
+    assert "admin: The scheduler is next." in capsys.readouterr().out
+    # Another user talks as a guest of its board, by their name, and reads their own conversation alone.
+    guest = HubClient(0, daemon.board.user_token("bob"), base=url, headers={FORUM_HEADER: forum})
+    assert guest.get("/api/talk") == {"as": "bob", "messages": []} and board.actor("bob") is None
+    sent = guest.post("/api/talk", {"text": "Is the scheduler checked?"})
+    assert sent["as"] == "bob" and board.actor("bob")["rank"] == "guest" and not board.actor("bob")["spec"]
+    admin.post("/api/messages", {"to": "bob", "body": "Next."})
+    assert [found["body"] for found in guest.get("/api/talk")["messages"]] == ["Next.", "Is the scheduler checked?"]
+    assert guest.get("/api/me")["rank"] == "viewer"  # on its board, it reads as everyone does
+    with pytest.raises(HubError, match="to the Admin needs a text"):
+        guest.post("/api/talk", {"text": "  "})
+    board.set("external", "")
+    with pytest.raises(HubError, match="did not allow external communication"):
+        guest.post("/api/talk", {"text": "Again?"})
+    assert hub.guest_name("admin") == "guest-admin" and hub.guest_name(ME) == f"guest-{ME}"  # names taken already
 
 
 def fake_meaning(text):
@@ -573,52 +638,6 @@ def test_the_daemon_takes_up_the_subforums_it_ran(swarm, tmp_path):
     again = Swarm(config, daemon.config_file)
     again.load()
     assert forum in again.hubs
-
-
-def test_the_commands_open_a_subforum_act_in_it_and_close_it(swarm, tmp_path, capsys, monkeypatch):
-    daemon, config, _ = swarm
-    monkeypatch.setattr("f9_swarm.cli.swarm.start_runner", lambda config, config_file: True)
-    monkeypatch.setattr(cli_daemon, "start_runner", lambda config, config_file: True)
-    project = repository(tmp_path / "proj")
-    options = ["--config", str(daemon.config_file)]
-    assert cli.main(["login", *options]) == 0
-    out = capsys.readouterr().out
-    assert f"Signed in to the swarm as {ME}" in out and "To pledge your Claude account and CERN models" in out
-    started = ["start", "Find the NaN", "-C", str(project), "--topic", "nan", "--no-finding-checks", *options]
-    assert cli.main(started) == 0
-    out = capsys.readouterr().out
-    forum = forums.current(config)
-    assert forum == "find-the-nan"  # named after its goal, unless named with --name
-    assert daemon.board.scope(forum).get("finding_checks") == "off"
-    folders = set(daemon.forums.iterdir())
-    assert cli.main(["start", "Find the NaN", "-C", str(project), *options]) == 1
-    assert "A subforum is called find-the-nan already, or was: pick another name. Name it with --name." in (
-        capsys.readouterr().err)  # fmt: skip
-    daemon.board.scope("gone-one").record_usage("worker-1", "m", "local", output_tokens=5, runner=ME)
-    daemon.board.delete_forum("gone-one")  # deleted: its books still name it
-    assert "gone-one" not in daemon.board.forums() and "gone-one" in daemon.board.forum_names()
-    assert cli.main(["start", "Find it", "--name", "gone-one", "-C", str(project), *options]) == 1
-    assert "already, or was" in capsys.readouterr().err and set(daemon.forums.iterdir()) == folders  # no folder left
-    forums.set_current(config, forum)
-    assert f"Subforum {forum} opened on the swarm" in out and "Your runner started" in out and "Caps: none." in out
-    assert "No agent works until you pick its crew, on its website" in out
-    assert f"/f/{forum}/?token=" in out and out.count("http://") == 1 and "#/crew\n" in out  # one link: its crew
-    assert (daemon.forums / forum / "repo" / ".git").is_dir()
-    assert not daemon.hubs[forum].crew.offers()  # no crew until its owner picks one, whatever the config's file
-    assert daemon.board.scope(forum).get("owner") == ME
-    assert cli.main(["board", *options]) == 0
-    out = capsys.readouterr().out
-    assert out.count("http://") == 1 and "/?token=" in out and "/f/" not in out  # the front page alone
-    assert "From another, forward its port first: ssh -N -L" in out
-    assert cli.main(["post", "guidance", "Start with the loss", *options]) == 0
-    assert cli.main(["status", *options]) == 0
-    out = capsys.readouterr().out
-    assert f"swarm    {forum}, running" in out and "spend    $0 (no cap), 0 GPU-hours (no cap)" in out
-    assert "round    0, of votes on the board" in out
-    assert cli.main(["stop", "--reason", "done", *options]) == 0
-    assert f"Subforum {forum} stopped" in capsys.readouterr().out
-    assert cli.main(["report", *options]) == 0
-    assert "Find the NaN" in capsys.readouterr().out
 
 
 def pledged(tmp_path, agents=1, daily_usd=0.0):
@@ -941,7 +960,7 @@ def test_a_subforum_has_no_crew_until_its_owner_picks_one_on_its_website(swarm, 
     bob = daemon.board.user_token("bob")
     assert httpx.get(settings, params={"token": bob}).json()["editable"] is False
     assert httpx.post(settings, params={"token": bob}, json=QUOTA).status_code == 403
-    admin = HubClient(0, token, base=url, headers={FORUM_HEADER: forum, AS_HEADER: "admin"})
+    admin = admin_of(daemon, url, forum)
     with pytest.raises(HubError, match="Only the owner of the subforum sets its crew"):
         admin.post("/api/crew/settings", QUOTA)  # the Admin hires within the crew, and never sets it
     quota = {**QUOTA, "models": ["local", {"model": "claude", "agents": 1}]}
@@ -989,7 +1008,7 @@ def test_a_subforum_opens_from_the_website_its_folder_made_by_your_runner(swarm,
     data = {
         "title": "Fix the  NaN", "description": "Find why the loss is NaN; done when a test shows it fixed.",
         "workdir": str(repository(tmp_path / "proj")), "topics": ["nan"], "crew": crew, "budget_usd": 3,
-        "check": "true", "name": "nan-hunt",
+        "check": "true", "name": "nan-hunt", "external": True,
     }  # fmt: skip
     opened = httpx.post(f"{url}/api/forums", params={"token": runner.token}, json=data, timeout=60)
     assert opened.status_code == 200, opened.text
@@ -999,7 +1018,11 @@ def test_a_subforum_opens_from_the_website_its_folder_made_by_your_runner(swarm,
     goal = board.get_post(int(board.get("goal_post")))
     assert (goal["title"], goal["body"]) == ("Fix the NaN", data["description"])
     assert board.get("goal") == f"Fix the NaN\n\n{data['description']}"
-    assert board.get("admin_mode") == "headless" and float(board.get("budget_usd")) == 3.0
+    assert daemon.hubs[forum].desk.mode() == "headless" and float(board.get("budget_usd")) == 3.0
+    assert board.get("external") == "1" and daemon.hubs[forum].state()["external"]  # the form's box, ticked
+    assert 'name="external"' in front
+    page = httpx.get(f"{url}/f/{forum}/").text  # its owner's caps and stop, and what its side panel tells
+    assert 'id="forum-caps"' in page and 'id="stop-forum"' in page and "f9-swarm talk" in page
     assert board.get("check") == "true"  # the form's check command
     assert 'name="finding_checks" checked' in front
     assert board.get("source") == str(tmp_path / "proj") and (daemon.forums / forum / "repo" / ".git").is_dir()

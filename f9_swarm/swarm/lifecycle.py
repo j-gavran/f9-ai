@@ -21,7 +21,6 @@ from f9_swarm.swarm.roles import RESERVED
 HUB_START_TIMEOUT = 30.0  # seconds for the hub to bind its port
 GONE = ".gone-"  # the start of the name of a directory on its way out, see `discard`
 GONE_RETRY = 600.0  # seconds between tries at such a directory that would not all go, such as files of another user
-ADMIN_MODES = ("headless", "manual")
 # The files a swarm keeps a copy of, as NAME.yaml in its directory: the models of its crew, the specialists the
 # Admin may hire, and the skills of the agents. Skills come last, since they name specialists.
 SWARM_FILES = ("crew", "specialists", "skills", "prompts")  # prompts: a version of the optimized prompts
@@ -51,7 +50,6 @@ class SwarmConfig:
     stall_minutes: float = 20.0  # a task without a sign of life for this long has failed
     attempts: int = 2  # runs of a task that end without a report, by a crash or a stall, before it fails for good
     max_runs: int = 4  # runs of a task at most: one stopped at its budget goes on in the next, up to the last
-    admin_mode: str = "headless"  # headless: the hub wakes the Admin as a Claude session; manual: you are the Admin
     admin_wait_minutes: float = 20.0  # an item waits this long, so that one wake handles several
     admin_wakes_per_hour: int = 4
     stall_hours: float = 2.0  # without a conclusion accepted for this long, the Admin decides: stop or continue
@@ -96,9 +94,6 @@ class SwarmConfig:
         self.max_runs = int(self.max_runs)
         if self.stall_minutes <= 0 or self.attempts < 1 or self.max_runs < 1:
             raise ValueError("swarm.stall_minutes, swarm.attempts and swarm.max_runs must be positive.")
-        self.admin_mode = str(self.admin_mode)
-        if self.admin_mode not in ADMIN_MODES:
-            raise ValueError(f"swarm.admin_mode '{self.admin_mode}' is not one of {', '.join(ADMIN_MODES)}.")
         self.admin_wait_minutes = float(self.admin_wait_minutes)
         self.admin_wakes_per_hour = int(self.admin_wakes_per_hour)
         for name in ("narrow_workers",):
@@ -243,7 +238,6 @@ def create(
     budget_usd: float,
     budget_gpu_hours: float,
     files: dict[str, Path] | None = None,
-    admin_mode: str | None = None,
     check: str | None = None,
     check_before: str | None = None,
     time_limit_minutes: float = 0.0,
@@ -257,9 +251,6 @@ def create(
     0 for none, and `wrap_up_percent` the share of it from which its Admin wraps up.
     """
     minutes, percent = check_time(time_limit_minutes, wrap_up_percent or settings.wrap_up_percent)
-    admin_mode = admin_mode or settings.admin_mode
-    if admin_mode not in ADMIN_MODES:
-        raise ValueError(f"The Admin is {' or '.join(ADMIN_MODES)}, not {admin_mode}.")
     directory = settings.directory() / new_id(goal)
     directory.mkdir(mode=0o700, parents=True)
     board = Board(directory / "swarm.db", settings.title_chars, settings.body_chars, settings.admin_body_chars)
@@ -273,7 +264,6 @@ def create(
             ("budget_gpu_hours", str(budget_gpu_hours)),
             ("time_limit_minutes", str(minutes)),
             ("wrap_up_percent", str(percent)),
-            ("admin_mode", admin_mode),
             ("phase", "wide"),
         ):
             board.set(key, value)

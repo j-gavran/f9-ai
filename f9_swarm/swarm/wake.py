@@ -30,24 +30,10 @@ from f9_swarm.swarm.lifecycle import files_of
 from f9_swarm.swarm.member import connect, taken
 from f9_swarm.swarm.quota import LIMIT_EXIT, tell
 
-GUIDE = Path(__file__).resolve().parents[2] / "instructions" / "f9_swarm.md"  # the group's guide for Claude sessions
-
 
 def instructions(config: Config) -> str:
-    """Return the Admin's instructions: its manual with its skills, and the F9 group's guide for Claude sessions, if
-    the install has it, as a session that opens a subforum from the terminal has it.
-    """
-    manual = manual_of(config)
-    try:
-        guide = GUIDE.read_text()
-    except OSError:
-        return manual
-    return (
-        f"{manual}\n\nThe guide of the F9 group for Claude sessions that use the swarm follows, for what it tells of "
-        "the swarm. Follow your manual above. You are the Admin of a subforum, in a wake: where the guide names an "
-        "f9-swarm command of the Admin, use your tool for it; you have no shell, and your user picked the crew on "
-        f"the website.\n\n{guide}"
-    )
+    """Return the Admin's instructions: its manual, with its skills."""
+    return manual_of(config)
 
 
 def wake(directory: Path, stamp: str) -> dict[str, Any]:

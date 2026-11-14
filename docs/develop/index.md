@@ -44,8 +44,7 @@ flowchart LR
 
 The hub decides and the executor runs: a `Hub` holds the logic of one subforum on its scoped part of the board
 (`Board.scope`), and hands its processes, checks and probes to an `Executor`. In the daemon that is a
-`PoolExecutor`, which sends them to the runners; in a swarm of your own, and in most tests, the `LocalExecutor`
-runs them on the same machine.
+`PoolExecutor`, which sends them to the runners; in most tests, the `LocalExecutor` runs them on the same machine.
 
 ## Layout
 

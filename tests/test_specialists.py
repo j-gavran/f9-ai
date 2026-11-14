@@ -1,18 +1,12 @@
 import json
 import time
-from pathlib import Path
 
 import pytest
-import yaml
 from test_crew import ROLES, add_task, make_swarm
 from test_teamwork import ADMIN, Direct
 
 from f9_swarm.agents.tools import ToolsConfig
-from f9_swarm.cli import main as cli
-from f9_swarm.compute import hosts
-from f9_swarm.compute.hosts import HostState
-from f9_swarm.config import load_config
-from f9_swarm.swarm import lifecycle, member
+from f9_swarm.swarm import member
 from f9_swarm.swarm.admin import AdminTools
 from f9_swarm.swarm.board import BoardError
 from f9_swarm.swarm.powers import Actor
@@ -92,49 +86,6 @@ def test_agents_have_the_skills_of_their_role_and_those_the_admin_gives(hub):
     text = member.preamble(actor, spec_of(hub.config.roles, actor), skills, "Digest")
     assert "\n\nYour skills\n\nkahan: Sum floats exactly.\nUse math.fsum.\n\nplots: Plot with matplotlib.\n" in text
     assert "Your skills" not in member.preamble(actor, spec_of(hub.config.roles, actor), [], "Digest")
-
-
-def test_start_takes_the_specialists_and_skills_files_by_path(config_file, tmp_path, capsys, monkeypatch):
-    monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: HostState(error="no ssh in tests"))
-    swarm = {"dir": str(tmp_path / "swarms"), "refresh": 0.2}
-    path = config_file(roles={"worker": {}}, crew={"models": ["m"]}, swarm=swarm)
-    config = ["--config", str(path)]
-    mine = tmp_path / "mine"
-    mine.mkdir()
-    specialists = {"numerics": {"description": "Knows floating point.", "models": ["m"]}}
-    (mine / "specialists.yaml").write_text(yaml.safe_dump(specialists))
-    skills = {"kahan": {"description": "Sum floats exactly.", "instructions": "Use math.fsum.", "agents": ["numerics"]}}
-    (mine / "skills.yaml").write_text(yaml.safe_dump(skills))
-    with pytest.raises(SystemExit):
-        cli.main(["start", "Find the NaN", "--specialists", str(mine / "nope.yaml"), *config])
-    error = capsys.readouterr().err
-    assert f"The specialists file {mine / 'nope.yaml'} does not exist." in error and "Traceback" not in error
-    with pytest.raises(SystemExit):
-        cli.main(["start", "Find the NaN", "--crew", "crew.yaml", *config])  # the crew is picked on the website
-    assert "unrecognized arguments: --crew" in capsys.readouterr().err
-    monkeypatch.chdir(mine)  # a relative path is relative to where the command runs
-    files = ["--specialists", "specialists.yaml", "--skills", "skills.yaml"]
-    assert cli.main(["start", "Find the NaN", "--admin", "manual", *files, *config]) == 0
-    try:
-        directory = lifecycle.current(load_config(path).swarm)
-        assert isinstance(directory, Path)
-        for name in ("specialists", "skills"):
-            assert (directory / f"{name}.yaml").read_text() == (mine / f"{name}.yaml").read_text()
-        (mine / "specialists.yaml").write_text("{}\n")  # a later change of the file does not reach the swarm
-        capsys.readouterr()
-        assert cli.main(["agents", *config]) == 0
-        out = capsys.readouterr().out
-        assert "- numerics (like worker; on m): Knows floating point." in out
-        assert "- kahan (for numerics): Sum floats exactly." in out
-        assert "- claude" not in out  # the crew file of the config offers m alone
-        assert cli.main(["hire", "numerics", "--model", "m", *config]) == 0
-        assert "Hired numerics-1." in capsys.readouterr().out
-        assert cli.main(["hire", "worker", "--model", "m", "--skill", "kahan", *config]) == 0
-        assert cli.main(["agents", *config]) == 0
-        out = capsys.readouterr().out
-        assert "- numerics-1: numerics on m; skills kahan;" in out and "- worker-1: worker on m; skills kahan;" in out
-    finally:
-        assert cli.main(["stop", *config]) == 0
 
 
 def test_a_task_for_a_busy_specialist_falls_back_to_its_role(config_file, tmp_path, monkeypatch):

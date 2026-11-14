@@ -26,14 +26,16 @@ ADMIN_ONLY = {
     "promote",
     "retire",
     "hire",
-    "reallocate",  # large compute reallocations: budgets, phases, which models play which roles
+    "reallocate",  # large compute reallocations: phases, which models play which roles
+    "caps",  # change the caps of the subforum's spend: its owner's too
     "sign_off",  # the final report
     "overturn",  # give an agent back the points of a penalty
     "pin",
     "stop",
 }
 RANKS = ("member", "staff", "lead")  # the Admin, the viewer and the user are fixed ranks
-USER_POWERS = {"post", "message", "vote"}  # the swarm's owner on the website: comments, messages and votes
+# The owner of a subforum, on its website: comments, messages and votes, its caps, and stopping it.
+USER_POWERS = {"post", "message", "vote", "caps", "stop"}
 DEFAULT_POWERS = {
     "member": ["post", "message", "report", "vote", "create_task"],
     "staff": [

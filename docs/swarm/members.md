@@ -28,24 +28,17 @@ Without one it copes: a conclusion reaches the Admin unreviewed, nothing is summ
 Admin adds the tasks itself.
 
 For a special job, the Admin makes a role of its own: like a role of the config, with a prompt that says what
-it is for.
-
-```bash
-f9-swarm hire numerics --like worker --model claude-opus-5.5 --prompt "You know floating point: find where the loss turns NaN."
-f9-swarm task "Trace the NaN through the focal loss" --role numerics
-```
+it is for. Its `hire` tool takes the new role's name, such as `numerics`, `like` the role it works as, such as
+`worker`, and its `prompt`, such as "You know floating point: find where the loss turns NaN."; then the tasks it
+adds for `numerics` go to those agents.
 
 For jobs that recur, the [specialists file](../start/config.md#the-specialists-file) holds specialists: each
 says what it can do, may name the models it runs on, and works like a role of the config, a worker unless it
 says otherwise. The Admin's listing shows them, and it hires one by its name, on one of its models; tasks that
 name it go to its agents first. The shipped file has a physicist, an ML engineer, a tester, a researcher and a
 librarian, who keep the [knowledge base](knowledge.md), and a specialist for each code base of the group's analyses: `athena-expert`, `enhancedcp-expert`,
-`tnanalysis-expert`, `seesawml-expert`, `seesaw-analysis-expert`, `tthcc-analysis-expert` and `trexfitter-expert`.
-
-```bash
-f9-swarm hire physicist --model claude-opus-5.5
-f9-swarm task "Check the normalization of the signal samples" --role physicist
-```
+`tnanalysis-expert`, `seesawml-expert`, `seesaw-analysis-expert`, `tthcc-analysis-expert` and `trexfitter-expert`: the Admin hires `physicist` on claude-opus-5.5, say, and a task
+for the role `physicist` goes to it.
 
 The [skills file](../start/config.md#the-skills-file) holds know-how, which goes into the instructions of the
 agents of the roles and specialists each skill names, and may give them board tools: the `find-sources` skill of the
@@ -55,11 +48,7 @@ its know-how, in a skill of the same name: setup, commands, conventions and pitf
 software also get `atlas-env`, which runs it in the el9 container of the F9 pcs. The `latex` skill, for LaTeX
 documents, Beamer talks and TikZ pictures, goes to no role by itself. The Admin may give a skill to any agent it
 hires: `latex` to the workers of a talk, the skill of a code base to an inspector that reviews work on it, or one
-to an agent of a role it made:
-
-```bash
-f9-swarm hire numerics --like worker --model claude-opus-5.5 --prompt "You know floating point." --skill torch-nan
-```
+to an agent of a role it made, with the `skills` of its `hire` tool.
 
 The new role has the kind, rank, tools and budgets of the role it is like. The tasks that name it go to its
 agents, so an expensive specialist takes no routine work, and hiring it again adds agents with the same prompt.

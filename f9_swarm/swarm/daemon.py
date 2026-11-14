@@ -68,8 +68,8 @@ from f9_swarm.swarm.hub import LOGO, Hub, NotFound, check_crew, crew_options, ro
 from f9_swarm.swarm.knowledge import FETCH_SECONDS, FIND, Knowledge, KnowledgeError, Page
 from f9_swarm.swarm.lens import COOKIE, HOP, HOST, HOURS, Lens
 from f9_swarm.swarm.library import CONFIG, EDITABLE, NOTE_CHARS, TEXT_CHARS, Library, description_of
-from f9_swarm.swarm.lifecycle import ADMIN_MODES, check_time, files_of, time_left
-from f9_swarm.swarm.link import AS_HEADER, FORUM_HEADER, prepare_shared
+from f9_swarm.swarm.lifecycle import check_time, files_of, time_left
+from f9_swarm.swarm.link import FORUM_HEADER, prepare_shared
 from f9_swarm.swarm.master import Master
 from f9_swarm.swarm.optimize import Optimizer
 from f9_swarm.swarm.pool import MAX_PLEDGE, MIN_CLAUDE, YOURS, Pool, PoolExecutor
@@ -414,8 +414,8 @@ class Swarm:
                     logger.warning(f"Subforum {forum} does not start: {type(e).__name__}: {e}")
 
     def join(self, user: str, data: dict[str, Any]) -> dict[str, Any]:
-        """Open subforum `data["forum"]` for `user`, with its goal and settings, and return where it is. Its folder,
-        with the copy of the repository and the swarm files, was made by the user's command.
+        """Open subforum `data["forum"]` for `user`, with its goal and settings, and return where it is: the hub wakes
+        its Admin. Its folder, with the copy of the repository and the swarm files, was made by the user's runner.
         """
         with self._lock:
             try:
@@ -428,9 +428,6 @@ class Swarm:
             goal = str(data.get("goal", "")).strip()
             if not goal or len(goal) > self.config.swarm.admin_body_chars:
                 raise BoardError(f"The goal is empty or longer than {self.config.swarm.admin_body_chars} characters.")
-            admin_mode = str(data.get("admin_mode") or self.config.swarm.admin_mode)
-            if admin_mode not in ADMIN_MODES:
-                raise BoardError(f"The Admin is {' or '.join(ADMIN_MODES)}, not {admin_mode}.")
             caps: dict[str, float] = {}  # 0 for no cap, the default
             for key in ("budget_usd", "budget_gpu_hours"):
                 given = data.get(key)
@@ -464,7 +461,7 @@ class Swarm:
                 ("budget_gpu_hours", str(caps["budget_gpu_hours"])),
                 ("time_limit_minutes", str(minutes)),
                 ("wrap_up_percent", str(percent)),
-                ("admin_mode", admin_mode),
+                ("external", "1" if data.get("external") else ""),  # anyone of the swarm may message its Admin
                 ("phase", "wide"),
                 ("run_on", run_on),
                 ("topics", json.dumps(topics_of(data.get("topics")))),
@@ -536,9 +533,7 @@ class Swarm:
         if status != "ok" or code != 0:
             raise BoardError(f"Your runner could not make the folder of the subforum: {output}")
         made = json.loads(output)
-        answer = self.join(user, {
-            **data, "forum": forum, "goal": goal, "title": title, "source": made["workdir"], "admin_mode": "headless",
-        })  # fmt: skip
+        answer = self.join(user, {**data, "forum": forum, "goal": goal, "title": title, "source": made["workdir"]})
         self.hub_of(forum).set_crew(Actor(owner_actor(self.board.scope(forum)), "user"), settings)
         return answer
 
@@ -1610,18 +1605,36 @@ class Swarm:
             raise Forbidden(f"The swarm's master blocked {found}: {blocked}")
         return found
 
-    def as_user(self, forum: str, user: str, admin: bool) -> Actor:
-        """Return who `user` is in subforum `forum`: its Admin when they own it and ask to be, else its user, and in
-        the subforum of another a viewer, who reads.
+    def as_user(self, forum: str, user: str) -> Actor:
+        """Return who `user` is in subforum `forum`: its user when they own it, and in the subforum of another a viewer,
+        who reads. Its Admin is the hub's alone.
         """
         board = self.board.scope(forum)
         if board.get("owner") != user:
-            if admin and self.is_master(user):
-                return Actor("admin", "admin")  # a master acts as the Admin of any subforum
-            if admin:
-                raise Forbidden(f"Subforum {forum} is not yours: its owner's Admin is in charge of it.")
             return Actor("viewer", "viewer")
-        return Actor("admin", "admin") if admin else Actor(owner_actor(board), "user")
+        return Actor(owner_actor(board), "user")
+
+    def talk(self, forum: str, user: str, method: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Send `user`'s message from outside the website to the Admin of subforum `forum`, whose owner allows external
+        communication, and return its id; or return their conversation with its Admin. Any user of the swarm may: its
+        owner as themself, another as a guest of the board, by their name. A message wakes the Admin at once.
+        """
+        if not forum:
+            raise BoardError("Say which subforum's Admin you talk to.")
+        hub = self.hub_of(forum)
+        board = hub.board
+        if board.get("external") != "1":
+            raise Forbidden(
+                f"The Admin of subforum {forum} takes no messages from outside its website: its owner did not allow "
+                "external communication."
+            )
+        name = owner_actor(board) if board.get("owner") == user else hub.guest_name(user)
+        if method != "POST":
+            return {"as": name, "messages": board.messages(name, limit=100, other="admin")}
+        if forum not in self.hubs:
+            raise BoardError(f"Subforum {forum} does not run: its Admin answers no more.")
+        rank = "user" if board.get("owner") == user else "guest"
+        return {"as": name, "id": hub.talk(Actor(name, rank), str(data.get("text") or ""))}
 
 
 class DaemonServer(ThreadingHTTPServer):
@@ -1682,9 +1695,6 @@ class DaemonHandler(BaseHTTPRequestHandler):
                 return
             if parts[:1] == ["runner"] and method == "POST":
                 self._json(200, self.runner(swarm, parts[1:], token, data))
-                return
-            if parts == ["join"] and method == "POST":
-                self._json(200, swarm.join(swarm.user(token), data))
                 return
             if parts == ["api", "front"]:
                 self._json(200, swarm.front(swarm.user(token)))
@@ -1829,9 +1839,12 @@ class DaemonHandler(BaseHTTPRequestHandler):
                     return
                 if parts[2:3] == ["api"]:
                     hub = swarm.hub_of(forum)
-                    actor = swarm.as_user(forum, swarm.user(token), admin=False)
+                    actor = swarm.as_user(forum, swarm.user(token))
                     self._json(200, route(hub, actor, method, "/" + "/".join(parts[2:]), query, data))
                     return
+            if parts == ["api", "talk"]:  # a user, from outside the website, to the Admin of a subforum that allows it
+                self._json(200, swarm.talk(self.headers.get(FORUM_HEADER, ""), swarm.user(token), method, data))
+                return
             if parts[:1] == ["api"]:
                 hub, actor = self.caller(swarm, token)
                 self._json(200, route(hub, actor, method, url.path, query, data))
@@ -1850,9 +1863,7 @@ class DaemonHandler(BaseHTTPRequestHandler):
             self._json(500, {"error": f"{type(e).__name__}: {e}"})
 
     def caller(self, swarm: Swarm, token: str) -> tuple[Hub, Actor]:
-        """Return the hub and the caller of an API call: an agent or a wake by its token, or a user
-        acting in a subforum, as its Admin if they own it and ask to.
-        """
+        """Return the hub and the caller of an API call: an agent or a wake by its token, or a user in a subforum."""
         found = swarm.board.find_actor(token)
         if found is not None:
             forum, actor = found
@@ -1864,12 +1875,7 @@ class DaemonHandler(BaseHTTPRequestHandler):
         forum = self.headers.get(FORUM_HEADER, "")
         if not forum:
             raise BoardError("Say which subforum you act in.")
-        hub = swarm.hub_of(forum)
-        acting = swarm.as_user(forum, user, self.headers.get(AS_HEADER) == "admin")
-        if acting.rank == "admin" and self.command == "POST" and swarm.owner_of(forum) != user:
-            path = self.path.split("?")[0]
-            swarm.master.record(user, f"acted as the Admin of subforum {forum}: POST {path}", "as its Admin", forum)
-        return hub, acting
+        return swarm.hub_of(forum), swarm.as_user(forum, user)
 
     def runner(self, swarm: Swarm, parts: list[str], token: str, data: dict[str, Any]) -> Any:
         """Answer a runner: its hello, its polls and its goodbye."""
