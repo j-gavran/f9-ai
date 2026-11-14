@@ -9,6 +9,7 @@ from f9_swarm.agents.tools import ToolError, Tools, ToolsConfig, truncate
 from f9_swarm.atlas.search import AtlasTools, McpError
 from f9_swarm.swarm.board import MEMBER_TYPES, VOTED_TYPES, ref_of, task_ref
 from f9_swarm.swarm.client import HubClient, HubError
+from f9_swarm.swarm.codebase import PROJECT, TOOLS, tool_specs
 from f9_swarm.swarm.knowledge import MIN_TOPICS, added_by, clean_topics
 
 POST_TYPES = [kind for kind in MEMBER_TYPES if kind != "conclusion"]  # a conclusion is a task's report
@@ -410,68 +411,27 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         },
         ["document"],
     ),
-    "code_search": (
-        "Search a repository of the swarm's code base by its graph, which graphify draws from the code: every file, "
-        "class and function, and what calls, imports and inherits what. Give a question or words, such as how the fit "
-        "is configured, and get the symbols that answer it, each with its file and line, and how they connect. "
-        "Without query, the repository's overview: its size, its most connected symbols, which everything flows "
-        "through, and its largest communities. Without repo, the repositories, with their branch and commit. The code "
-        "base holds the repositories the users added, such as the group's analysis code: when your task concerns one "
-        "of them, look at it before you guess how it works; read its files with code_read.",
-        {
-            "repo": {
-                "type": "string",
-                "description": "The repository, by its name, such as atlas/athena, or its last part when no other "
-                "repository ends so; empty to list them",
-            },
-            "query": {
-                "type": "string",
-                "description": "What you look for: a question, or words; empty for the overview",
-            },
-        },
+    "code_list_projects": (
+        "List the repositories of the swarm's code base: the git repositories the users added, such as the group's "
+        "analysis code, each with its branch and commit, its index by codebase-memory-mcp and its folder. Every other "
+        "code_ tool takes one of them as its project, by its name. When your task concerns one of them, look at it "
+        "before you guess how it works: code_get_architecture for an overview, code_search_graph for its symbols, "
+        "code_search_code for text, code_trace_path for what calls what, code_read for its files.",
+        {},
         [],
-    ),
-    "code_explain": (
-        "Explain a file, class or function of a repository of the code base by its graph: what it is and where, and "
-        "what it connects to: what it calls and what calls it, what it imports, contains and inherits, each with its "
-        "file and line.",
-        {
-            "repo": {"type": "string", "description": "The repository, by its name, such as atlas/athena"},
-            "symbol": {"type": "string", "description": "Its name, such as Pool or admits"},
-        },
-        ["repo", "symbol"],
-    ),
-    "code_path": (
-        "Show how two symbols of a repository of the code base connect: the shortest path between them in its graph, "
-        "hop by hop, such as what calls what, with how sure each hop is.",
-        {
-            "repo": {"type": "string", "description": "The repository, by its name, such as atlas/athena"},
-            "source": {"type": "string", "description": "The first symbol, such as Trainer"},
-            "target": {"type": "string", "description": "The second, such as BatchLoader"},
-        },
-        ["repo", "source", "target"],
-    ),
-    "code_community": (
-        "List the members of a community of a repository of the code base, a part of it whose symbols belong "
-        "together, each with its file: by the community's id, as code_search's overview gives them, or its name, as "
-        "a search shows it after community=.",
-        {
-            "repo": {"type": "string", "description": "The repository, by its name, such as atlas/athena"},
-            "community": {"type": "string", "description": "Its id, such as 3, or its name"},
-        },
-        ["repo", "community"],
     ),
     "code_read": (
         "Read a file of a repository of the code base, page by page with offset; or the entries of a folder of it, "
         "its root without path. Its folders are shared copies of their remotes, which the users update: read them, "
         "never change them; change code in your working directory.",
         {
-            "repo": {"type": "string", "description": "The repository, by its name, such as atlas/athena"},
+            "project": {"type": "string", "description": PROJECT},
             "path": {"type": "string", "description": "The file or folder in the repository, such as src/fit.py"},
             "offset": {"type": "integer", "description": "The character to read from, for the next page"},
         },
-        ["repo"],
+        ["project"],
     ),
+    **tool_specs(),  # the tools of codebase-memory-mcp that read its index of a repository
 }
 # The tools that skills give, such as research: their agents keep the knowledge base, which everyone reads.
 SKILL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
@@ -622,50 +582,50 @@ def board_tools(
     return {**tools, "report": REPORTS[kind]}
 
 
-CODE_TOOLS = ("code_search", "code_explain", "code_path", "code_community", "code_read")  # every agent's and user's
+CODE_TOOLS = ("code_list_projects", "code_read", *TOOLS)  # every agent's and user's
 
 
-def code_search(client: Any, repo: str = "", query: str = "") -> str:
-    """Return the answer of tool code_search through `client`, of the daemon: the code base's repositories without
-    `repo`, else the part of the graph of `repo` that answers `query`.
+class CodeTools:
+    """The tools that read the code base through `client`, a client of the daemon: its repositories, their files,
+    and the tools of codebase-memory-mcp on their indexes, each as a method of its name.
     """
-    if not repo.strip():
-        lines = [repo_line(found) for found in client.get("/api/code")["repos"]]
+
+    client: Any
+
+    def _code_list_projects(self) -> str:
+        lines = [repo_line(found) for found in self.client.get("/api/code")["repos"]]
         return "\n".join(lines) or "The code base has no repository yet: a user adds one on its page of the website."
-    return str(client.get("/api/code/search", repo=repo, q=query))  # without query, its overview
+
+    def _code_read(self, project: str, path: str = "", offset: int = 0) -> str:
+        return str(self.client.get("/api/code/read", repo=project, file=path, offset=int(offset)))
+
+    def _code_tool(self, tool: str, arguments: dict[str, Any]) -> str:
+        """Return the answer of codebase-memory-mcp's tool `tool` with `arguments`, through the daemon."""
+        return str(self.client.post("/api/code/tool", {"tool": tool, "arguments": arguments}))
 
 
-def code_explain(client: Any, repo: str, symbol: str) -> str:
-    """Return the answer of tool code_explain through `client`: what `symbol` of `repo` is, and what it connects to."""
-    return str(client.get("/api/code/explain", repo=repo, symbol=symbol))
+def code_method(tool: str) -> Callable[..., str]:
+    """Return the method of the agents' tool of codebase-memory-mcp's tool `tool`."""
+
+    def method(self: CodeTools, **arguments: Any) -> str:
+        return self._code_tool(tool, arguments)
+
+    return method
 
 
-def code_path(client: Any, repo: str, source: str, target: str) -> str:
-    """Return the answer of tool code_path through `client`: how `source` and `target` of `repo` connect."""
-    return str(client.get("/api/code/path", repo=repo, source=source, target=target))
-
-
-def code_community(client: Any, repo: str, community: str) -> str:
-    """Return the answer of tool code_community through `client`: the members of `community` of `repo`."""
-    return str(client.get("/api/code/community", repo=repo, community=str(community)))
-
-
-def code_read(client: Any, repo: str, path: str = "", offset: int = 0) -> str:
-    """Return the answer of tool code_read through `client`: file `path` of `repo`, a page from `offset`, or a folder's
-    entries.
-    """
-    return str(client.get("/api/code/read", repo=repo, file=path, offset=int(offset)))
+for _name, _tool in TOOLS.items():
+    setattr(CodeTools, f"_{_name}", code_method(_tool))
 
 
 def repo_line(found: dict[str, Any]) -> str:
-    """Return a repository of the code base in a line, for a model: its name, branch and commit, its graph, and where
+    """Return a repository of the code base in a line, for a model: its name, branch and commit, its index, and where
     it comes from and is.
     """
     graph = found.get("graph") or {}
-    drawn = f"{graph['nodes']} nodes" if graph.get("state") == "ready" else f"graph {graph.get('state') or 'not drawn'}"
+    index = f"{graph['nodes']} nodes" if graph.get("state") == "ready" else f"index {graph.get('state') or 'not made'}"
     state = "" if found["state"] == "ready" else f", {found['state']}"
     commit = f" at {found['commit'][:8]}: {found['subject']}" if found.get("commit") else ""
-    return f"{found['name']} ({found['branch'] or 'default branch'}{commit}; {drawn}{state}) from {found['url']}, in {found['folder']}"
+    return f"{found['name']} ({found['branch'] or 'default branch'}{commit}; {index}{state}) from {found['url']}, in {found['folder']}"
 
 
 def created(task_id: int, name: str = "") -> str:
@@ -690,9 +650,10 @@ def render(post: dict[str, Any], forum: str | None = None) -> str:
     return text
 
 
-class SourceTools:
-    """The tools that read the swarm's shared sources, with or without a board: its knowledge base and arXiv, through
-    `client`, a client of the daemon or of a hub, and ATLAS Search, through `atlas`, when the agent may read it.
+class SourceTools(CodeTools):
+    """The tools that read the swarm's shared sources, with or without a board: its knowledge base, arXiv and its code
+    base, through `client`, a client of the daemon or of a hub, and ATLAS Search, through `atlas`, when the agent may
+    read it.
     """
 
     client: Any
@@ -766,20 +727,11 @@ class SourceTools:
             )
         return "\n".join(lines)
 
-    def _code_search(self, repo: str = "", query: str = "") -> str:
-        return code_search(self.client, repo, query)
+    def _code_read(self, project: str, path: str = "", offset: int = 0) -> str:
+        return truncate(super()._code_read(project, path, offset), self.config.max_output_chars)
 
-    def _code_explain(self, repo: str, symbol: str) -> str:
-        return code_explain(self.client, repo, symbol)
-
-    def _code_path(self, repo: str, source: str, target: str) -> str:
-        return code_path(self.client, repo, source, target)
-
-    def _code_community(self, repo: str, community: str) -> str:
-        return code_community(self.client, repo, community)
-
-    def _code_read(self, repo: str, path: str = "", offset: int = 0) -> str:
-        return truncate(code_read(self.client, repo, path, offset), self.config.max_output_chars)
+    def _code_tool(self, tool: str, arguments: dict[str, Any]) -> str:
+        return truncate(super()._code_tool(tool, arguments), self.config.max_output_chars)
 
     def _arxiv_search(self, query: str, max: int = 10) -> str:  # noqa: A002  the name the model sees
         lines = []

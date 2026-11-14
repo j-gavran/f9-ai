@@ -87,11 +87,11 @@ def preamble(
     if code:
         more.append(
             "The swarm has a code base: git repositories the users added, such as the group's analysis code, each "
-            "with a graph of its code. When your task concerns one of them, list them with code_search without repo, "
-            "get a repository's overview with code_search without query, find what you need with code_search, see "
-            "what a symbol connects to with code_explain, how two connect with code_path and what belongs together "
-            "with code_community, and read its files with code_read; cite a file by its repository, path and line. "
-            "They are shared copies: never change them."
+            "indexed by codebase-memory-mcp. When your task concerns one of them, list them with code_list_projects, "
+            "get a repository's overview with code_get_architecture, find its symbols with code_search_graph and text "
+            "with code_search_code, see what calls what with code_trace_path, read a symbol with "
+            "code_get_code_snippet and files with code_read; the other code_ tools query its graph further. Cite a "
+            "file by its repository, path and line. They are shared copies: never change them."
         )
     if atlas:
         more.append(

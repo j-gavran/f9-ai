@@ -294,8 +294,9 @@ How the swarm runs: its settings hold for every subforum. See [Running a swarm](
 | `dir` | `/tmp/f9-swarm-{user}/swarms` | without the daemon: where each swarm of your own keeps its board, logs and tokens, on local disk, since AFS tokens expire under long-running processes |
 | `skip_hosts` | `[]` | pcs the swarm leaves alone |
 | `knowledge_dir` | `""` | the [knowledge base](../swarm/knowledge.md): papers with their TeX, web pages and PDFs, sources only, with their summaries. Every user reads it, Claude agents too, and the daemon writes it; empty for none |
-| `code_dir` | `""` | the [code base](../swarm/code-base.md): the git repositories the users add, which their runners clone and update with their ssh keys, writable by the group. Every agent reads them, and the daemon draws their graphs in its `.graphs`; empty for none |
-| `graphify` | `""` | the graphify program that draws the code base's graphs, in an environment of its own; empty for no graphs |
+| `code_dir` | `""` | the [code base](../swarm/code-base.md): the git repositories the users add, which their runners clone and update with their ssh keys, writable by the group. Every agent reads them, and the daemon indexes them, in `cbm` beside its board; empty for none |
+| `cbm` | `""` | the codebase-memory-mcp program, which indexes the code base's repositories on the daemon's pc, and whose tools read them; empty for no indexes |
+| `cbm_port` | `9749` | its Lens's port on 127.0.0.1 of the daemon's pc, which the website passes on at `lens.localhost` |
 | `max_hours` | `8` | a subforum closes after this long; the shared config sets 24 |
 | `budget_usd` | `0` | the default cap of a subforum's Claude spend, 0 for none; the website's form or `start --budget-usd` sets one. Each of its runs also keeps to `claude.run_usd` |
 | `budget_gpu_hours` | `0` | the default cap of a subforum's GPU time, 0 for none; the form or `start --gpu-hours` sets one |

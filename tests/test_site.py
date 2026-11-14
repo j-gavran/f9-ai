@@ -1326,7 +1326,7 @@ def test_the_compute_page_reserves_a_pc_from_a_day_and_hour_until_another_and_it
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
-def test_the_code_base_page_adds_updates_and_switches_repositories_and_shows_a_graph(tmp_path):
+def test_the_code_base_page_adds_updates_and_switches_repositories_and_launches_their_lens(tmp_path):
     page = FRONT.read_text()
     ago = page[page.index("function ago(") : page.index("\n}\n", page.index("function ago(")) + 3]
     view = page[
@@ -1338,6 +1338,7 @@ def test_the_code_base_page_adds_updates_and_switches_repositories_and_shows_a_g
     script.write_text(
         page[page.index("const esc = ") : page.index("\n", page.index("const esc = "))]
         + "\nlet mounts = [];\nlet editing = false;\nlet front = {user: 'bob', master: false};\nconst token = 't0k';\n"
+        + "const location = {protocol: 'http:', port: '8765'};\n"
         + ago
         + view
         + """
@@ -1345,29 +1346,26 @@ def test_the_code_base_page_adds_updates_and_switches_repositories_and_shows_a_g
       const repos = [
         {name: "ijs-f9-ljubljana/SeeSawML", url: "https://gitlab.cern.ch/ijs-f9-ljubljana/SeeSawML", branch: "main", added_by: "bob", added: now - 60,
          state: "ready", error: "", updated: now - 30, updated_by: "carol", commit: "a".repeat(40), subject: "First", committed: now - 3600,
-         branches: ["dev", "main"], folder: "/ceph/code/ijs-f9-ljubljana/SeeSawML", graph: {state: "ready", nodes: 6162, edges: 17469, communities: 294, commit: "a".repeat(40), page: true},
+         branches: ["dev", "main"], folder: "/ceph/code/ijs-f9-ljubljana/SeeSawML", graph: {state: "ready", nodes: 5661, edges: 33842, commit: "a".repeat(40)},
+         project: "ijs-f9-ljubljana-SeeSawML",
          submodules: [{path: "athena", url: "ssh://git@gitlab.cern.ch:7999/atlas/athena.git", name: "atlas/athena", added: true},
                       {path: "ext/tool", url: "git@github.com:org/tool.git", name: "org/tool", added: false},
                       {path: "odd", url: "file:///odd", name: "", added: false}]},
         {name: "tool", url: "git@github.com:org/tool.git", branch: "", added_by: "carol", added: now - 10, state: "cloning", error: "",
-         updated: 0, updated_by: "", commit: "", subject: "", committed: 0, branches: [], folder: "/ceph/code/tool", graph: {}},
+         updated: 0, updated_by: "", commit: "", subject: "", committed: 0, branches: [], folder: "/ceph/code/tool", graph: {}, project: "tool"},
         {name: "broken", url: "https://x/broken", branch: "main", added_by: "carol", added: now - 5, state: "ready", error: "",
          updated: 0, updated_by: "", commit: "b".repeat(40), subject: "B", committed: now, branches: ["main"], folder: "/ceph/code/broken",
-         graph: {state: "failed", error: "graphify broke"}}];
+         graph: {state: "failed", error: "it broke"}, project: "broken"}];
       let api = async () => ({repos});
       (async () => {
         const list = await viewCode("");
         const one = await viewCode("ijs-f9-ljubljana/SeeSawML");
-        const drawn = repos[0].graph;
-        repos[0].graph = {...drawn, nodes: 587121, communities: 31700, page: false};  // too big for graphify's page
-        const big = await viewCode("ijs-f9-ljubljana/SeeSawML");
-        repos[0].graph = drawn;
         front = {user: "dave", master: true};
         const master = await viewCode("");
         const missing = await viewCode("nope");
         api = async () => { throw new Error("The swarm has no code base: set swarm.code_dir in its config."); };
         const none = await viewCode("");
-        process.stdout.write(JSON.stringify({list, one, big, master, missing, none, mounts: mounts.length}));
+        process.stdout.write(JSON.stringify({list, one, master, missing, none, mounts: mounts.length}));
       })();
     """
     )
@@ -1376,8 +1374,11 @@ def test_the_code_base_page_adds_updates_and_switches_repositories_and_shows_a_g
     )
     listing = found["list"]
     assert 'id="code-add"' in listing and 'placeholder="https://gitlab.cern.ch/ijs-f9-ljubljana/SeeSawML"' in listing
-    assert listing.count('class="event code-repo"') == 3 and "<iframe" not in listing  # the list holds no graph
-    assert "graph of 6,162 nodes, 17,469 edges and 294 communities" in listing and "updated by carol" in listing
+    assert listing.count('class="event code-repo"') == 3 and "<iframe" not in listing
+    assert "index of 5,661 nodes and 33,842 edges" in listing and "updated by carol" in listing
+    lens = "http://lens.localhost:8765/?project=ijs-f9-ljubljana-SeeSawML&amp;workspace=architecture&amp;token=t0k"
+    assert listing.count('target="_blank" rel="noopener"') == 1  # the one indexed: its Lens, at this page's port
+    assert f'<a href="{lens}" target="_blank" rel="noopener" title="Lens of ijs-f9-ljubljana/SeeSawML' in listing
     assert '<option value="dev">dev</option><option value="main" selected>main</option>' in listing
 
     def actions(html: str) -> list[tuple[str, str]]:
@@ -1391,7 +1392,7 @@ def test_the_code_base_page_adds_updates_and_switches_repositories_and_shows_a_g
         ("broken", "update"), ("broken", "switch"), ("broken", "index"),  # carol's: no Remove for bob
     ]  # fmt: skip
     assert f'<a href="#/code/ijs-f9-ljubljana%2FSeeSawML"><b>{seesaw}</b></a>' in listing
-    assert "its runner is at it" in listing and "graphify: graphify broke" in listing  # tool is being cloned
+    assert "its runner is at it" in listing and "codebase-memory-mcp: it broke" in listing  # tool is being cloned
     assert ("broken", "remove") in actions(found["master"]) and (seesaw, "remove") in actions(found["master"])
     assert (  # its submodules are left out, each a repository of its own to add unless it is in already
         "Its submodules are repositories of their own, left out of it: "
@@ -1402,23 +1403,15 @@ def test_the_code_base_page_adds_updates_and_switches_repositories_and_shows_a_g
     assert listing.count("Its submodules") == 1  # the others have none
     one = found["one"]
     assert one.count('class="event code-repo"') == 1 and f'<a href="#/code">Repositories</a> &rsaquo; {seesaw}' in one
-    assert (
-        '<iframe class="code-graph" src="/api/code/graph.html?repo=ijs-f9-ljubljana%2FSeeSawML&amp;token=t0k"' in one
-        and "of commit aaaaaaaa" in one
-    )
+    assert f'<a href="{lens}"' in one and "<iframe" not in one
     assert 'await api("/api/code", {url: link.dataset.codeAdd});' in page  # a submodule's Add adds it by its url
     assert 'const data = action === "switch" ? {repo: name, branch: select ? select.value : ""} : {repo: name};' in page
     assert 'await api(`/api/code/${action === "switch" ? "update" : action}`, data);' in page
-    assert "<iframe" not in found["big"] and (
-        "graphify draws no page of a graph this big, of 587,121 nodes in 31,700 communities" in found["big"]
-    )
     assert "No repository nope in the code base" in found["missing"]
-    assert "The swarm has no code base" in found["none"] and found["mounts"] == 5
+    assert "The swarm has no code base" in found["none"] and found["mounts"] == 4
     assert 'if (parts[0] === "code") return viewCode(' in page and '"code"]' in page[page.index("const LIVE") :][:80]
-    held = 'location.hash.startsWith("#/master/crew/") || location.hash.startsWith("#/code/");'
-    assert held in page[page.index("async function refresh(") :]  # a repository's graph holds still
-    assert (
-        'location.hash.startsWith("#/knowledge") || location.hash.startsWith("#/code/");  // their graphs wide' in page
-    )
+    held = 'const form = FORMS.includes(view) || location.hash.startsWith("#/master/crew/");'
+    assert held in page[page.index("async function refresh(") :]  # a repository's page follows it live, as the list
+    assert 'const wide = location.hash.startsWith("#/knowledge");  // its graph wide' in page
     header = FRONT.with_name("header.html").read_text()
     assert '<a href="#/code" data-view="code">Code base</a>' in header

@@ -35,7 +35,8 @@ class SwarmConfig:
     skip_hosts: list[str] = field(default_factory=list)  # hosts a swarm leaves alone
     knowledge_dir: str = ""  # the knowledge base, which every user reads and the daemon writes; empty: none
     code_dir: str = ""  # the code base: the repositories the users add, which their runners clone; empty: none
-    graphify: str = ""  # the program that draws the graphs of the code base's repositories; empty: none
+    cbm: str = ""  # codebase-memory-mcp, which indexes the code base's repositories on the daemon's pc; empty: none
+    cbm_port: int = 9749  # its Lens's port on 127.0.0.1 of the daemon's pc, which the website passes on
     max_hours: float = 8.0  # a swarm stops after this long, below the lifetime of a Kerberos ticket
     budget_usd: float = 0.0  # the default cap of a subforum's Claude spend: 0 for none
     budget_gpu_hours: float = 0.0  # the default cap of a subforum's GPU time: 0 for none
@@ -88,7 +89,8 @@ class SwarmConfig:
             raise ValueError(f"swarm.skip_hosts must be a list, got {self.skip_hosts!r}.")
         self.knowledge_dir = str(Path(str(self.knowledge_dir)).expanduser()) if self.knowledge_dir else ""
         self.code_dir = str(Path(str(self.code_dir)).expanduser()) if self.code_dir else ""
-        self.graphify = str(Path(str(self.graphify)).expanduser()) if self.graphify else ""
+        self.cbm = str(Path(str(self.cbm)).expanduser()) if self.cbm else ""
+        self.cbm_port = int(self.cbm_port)
         self.stall_minutes = float(self.stall_minutes)
         self.attempts = int(self.attempts)
         self.max_runs = int(self.max_runs)

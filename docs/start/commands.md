@@ -111,21 +111,19 @@ Compute page releases it early. See [reserved pcs](../compute/how-it-works.md#se
 
 ## `f9-swarm code`
 
-The [code base](../swarm/code-base.md): the git repositories the users add, which every agent reads, each with its
-graph by graphify. A repository goes by its path on its host, such as `ijs-f9-ljubljana/SeeSawML`; its last part
+The [code base](../swarm/code-base.md): the git repositories the users add, which every agent reads, each indexed by
+codebase-memory-mcp. A repository goes by its path on its host, such as `ijs-f9-ljubljana/SeeSawML`; its last part
 names it too while no other repository ends so.
 
 ```bash
 f9-swarm code add https://gitlab.cern.ch/ijs-f9-ljubljana/SeeSawML   # your runner clones it, with your ssh key
-f9-swarm code list                                                   # the repositories, their branch and graph
+f9-swarm code list                                                   # the repositories, their branch and index
 f9-swarm code branch SeeSawML dev                                    # switch it to another branch of its remote
 f9-swarm code update SeeSawML                                        # its branch as it is on its remote now
-f9-swarm code search SeeSawML "how is the fit configured"            # search it by its graph
-f9-swarm code explain SeeSawML Trainer                               # a symbol, and what it connects to
-f9-swarm code search SeeSawML                                        # its overview: core symbols, communities
-f9-swarm code path SeeSawML TrainedModel BatchModel                  # how two symbols connect
-f9-swarm code community SeeSawML torch                               # a community's members, by id or name
-f9-swarm code remove SeeSawML                                        # one you added, with its graph
+f9-swarm code search SeeSawML "fit config"                           # its symbols, by words
+f9-swarm code tool get_architecture '{"project": "SeeSawML"}'        # its overview
+f9-swarm code tool trace_path '{"project": "SeeSawML", "function_name": "fit"}'  # what calls it
+f9-swarm code remove SeeSawML                                        # one you added, with its index
 ```
 
 ## `f9-swarm cern`

@@ -1,0 +1,1046 @@
+[
+ {
+  "annotations": {
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false,
+   "readOnlyHint": true
+  },
+  "description": "Find symbols via BM25 query, regex name/qn filters, or semantic_query. Rows keep qn/file/lines and in/out over CALLS/USAGE/CALL_REFERENCE/INHERITS/IMPLEMENTS.",
+  "inputSchema": {
+   "properties": {
+    "detail": {
+     "default": "default",
+     "enum": [
+      "ids",
+      "default"
+     ],
+     "type": "string"
+    },
+    "exclude_entry_points": {
+     "type": "boolean"
+    },
+    "fields": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "file_pattern": {
+     "type": "string"
+    },
+    "format": {
+     "default": "tree",
+     "enum": [
+      "tree",
+      "json"
+     ],
+     "type": "string"
+    },
+    "include_connected": {
+     "type": "boolean"
+    },
+    "kind": {
+     "description": "Resource kind, e.g. Deployment.",
+     "type": "string"
+    },
+    "label": {
+     "type": "string"
+    },
+    "limit": {
+     "default": 50,
+     "maximum": 500,
+     "minimum": 1,
+     "type": "integer"
+    },
+    "max_degree": {
+     "type": "integer"
+    },
+    "max_output_tokens": {
+     "default": 3200,
+     "maximum": 1000000,
+     "minimum": 128,
+     "type": "integer"
+    },
+    "min_degree": {
+     "type": "integer"
+    },
+    "name_pattern": {
+     "type": "string"
+    },
+    "namespace": {
+     "description": "Resource namespace.",
+     "type": "string"
+    },
+    "offset": {
+     "default": 0,
+     "minimum": 0,
+     "type": "integer"
+    },
+    "project": {
+     "type": "string"
+    },
+    "qn_pattern": {
+     "type": "string"
+    },
+    "query": {
+     "type": "string"
+    },
+    "relationship": {
+     "type": "string"
+    },
+    "semantic_limit": {
+     "default": 50,
+     "maximum": 500,
+     "minimum": 0,
+     "type": "integer"
+    },
+    "semantic_offset": {
+     "default": 0,
+     "maximum": 99998,
+     "minimum": 0,
+     "type": "integer"
+    },
+    "semantic_query": {
+     "description": "Not with query.",
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "project"
+   ],
+   "type": "object"
+  },
+  "name": "search_graph"
+ },
+ {
+  "annotations": {
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false,
+   "readOnlyHint": true
+  },
+  "description": "Graph-ranked text search: compact symbols, full bounded source, or file paths.",
+  "inputSchema": {
+   "properties": {
+    "context": {
+     "default": 0,
+     "maximum": 200,
+     "minimum": 0,
+     "type": "integer"
+    },
+    "debug": {
+     "default": false,
+     "description": "Add scope_ms/scan_ms/enrich_ms phase timings.",
+     "type": "boolean"
+    },
+    "directory_limit": {
+     "default": 20,
+     "maximum": 64,
+     "minimum": 0,
+     "type": "integer"
+    },
+    "directory_offset": {
+     "default": 0,
+     "minimum": 0,
+     "type": "integer"
+    },
+    "file_pattern": {
+     "type": "string"
+    },
+    "format": {
+     "default": "tree",
+     "enum": [
+      "tree",
+      "json"
+     ],
+     "type": "string"
+    },
+    "limit": {
+     "default": 10,
+     "maximum": 500,
+     "minimum": 1,
+     "type": "integer"
+    },
+    "match_limit": {
+     "default": 8,
+     "maximum": 500,
+     "minimum": 1,
+     "type": "integer"
+    },
+    "max_output_tokens": {
+     "maximum": 1000000,
+     "minimum": 128,
+     "type": "integer"
+    },
+    "mode": {
+     "default": "compact",
+     "enum": [
+      "compact",
+      "full",
+      "files"
+     ],
+     "type": "string"
+    },
+    "path_filter": {
+     "type": "string"
+    },
+    "pattern": {
+     "type": "string"
+    },
+    "project": {
+     "type": "string"
+    },
+    "raw_content_offset": {
+     "description": "Raw-line byte offset; omit for match-centered preview.",
+     "minimum": 0,
+     "type": "integer"
+    },
+    "raw_limit": {
+     "default": 5,
+     "maximum": 100,
+     "minimum": 0,
+     "type": "integer"
+    },
+    "raw_offset": {
+     "default": 0,
+     "minimum": 0,
+     "type": "integer"
+    },
+    "regex": {
+     "default": false,
+     "type": "boolean"
+    },
+    "result_limit": {
+     "default": 10,
+     "maximum": 500,
+     "minimum": 1,
+     "type": "integer"
+    },
+    "result_offset": {
+     "default": 0,
+     "minimum": 0,
+     "type": "integer"
+    },
+    "source_max_lines": {
+     "default": 20,
+     "maximum": 200,
+     "minimum": 1,
+     "type": "integer"
+    }
+   },
+   "required": [
+    "pattern",
+    "project"
+   ],
+   "type": "object"
+  },
+  "name": "search_code"
+ },
+ {
+  "annotations": {
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false,
+   "readOnlyHint": true
+  },
+  "description": "Read-only Cypher for multi-hop, aggregation, complexity, or cross-service analysis. Default: 200 visible rows with exact/lower-bound totals and truncation; continue safely with next_cursor. graph=missed is a file tree of flagged coverage gaps; absence is not proof of completeness. Use get_graph_schema(diagnostics=full) for properties.",
+  "inputSchema": {
+   "properties": {
+    "cursor": {
+     "description": "Snapshot continuation; keep query/project/graph. Format, budget, and max_rows may change.",
+     "type": "string"
+    },
+    "format": {
+     "default": "tree",
+     "description": "tree may use local @N+suffix prefix refs; json uses direct strings.",
+     "enum": [
+      "tree",
+      "json"
+     ],
+     "type": "string"
+    },
+    "graph": {
+     "default": "code",
+     "description": "code graph (default) or missed coverage-gap file tree.",
+     "enum": [
+      "code",
+      "missed"
+     ],
+     "type": "string"
+    },
+    "max_output_tokens": {
+     "description": "Sizing hint; hard ceiling is 4 UTF-8 bytes/token. Rows stay whole.",
+     "maximum": 1000000,
+     "minimum": 128,
+     "type": "integer"
+    },
+    "max_rows": {
+     "default": 200,
+     "description": "Visible rows (default 200; max 99998); 0 uses the legacy maximum. Evaluation is unchanged.",
+     "minimum": 0,
+     "type": "integer"
+    },
+    "offset": {
+     "default": 0,
+     "description": "Live compatibility paging; cannot be combined with cursor.",
+     "minimum": 0,
+     "type": "integer"
+    },
+    "project": {
+     "type": "string"
+    },
+    "query": {
+     "description": "Cypher query",
+     "type": "string"
+    }
+   },
+   "required": [
+    "query",
+    "project"
+   ],
+   "type": "object"
+  },
+  "name": "query_graph"
+ },
+ {
+  "annotations": {
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false,
+   "readOnlyHint": true
+  },
+  "description": "Trace callers/callees, data flow, or cross-service paths. Defaults exclude tests and resolver evidence. Rows keep qn/hop with explicit totals, relations, and continuations.",
+  "inputSchema": {
+   "properties": {
+    "cursor": {
+     "description": "Pass next/next_cursor with traversal args unchanged; budget may increase.",
+     "type": "string"
+    },
+    "depth": {
+     "default": 3,
+     "maximum": 15,
+     "minimum": 1,
+     "type": "integer"
+    },
+    "direction": {
+     "default": "both",
+     "enum": [
+      "inbound",
+      "outbound",
+      "both"
+     ],
+     "type": "string"
+    },
+    "edge_types": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "format": {
+     "default": "tree",
+     "description": "tree chooses smaller complete direct/grouped output; json uses stable grouped tables.",
+     "enum": [
+      "tree",
+      "json"
+     ],
+     "type": "string"
+    },
+    "function_name": {
+     "type": "string"
+    },
+    "include_evidence": {
+     "default": false,
+     "description": "Add resolver class and confidence.",
+     "type": "boolean"
+    },
+    "include_tests": {
+     "default": false,
+     "type": "boolean"
+    },
+    "limit": {
+     "default": 100,
+     "description": "Rows/page; gte flags the 5000-node engine ceiling.",
+     "maximum": 5000,
+     "minimum": 1,
+     "type": "integer"
+    },
+    "max_output_tokens": {
+     "default": 3200,
+     "description": "Sizing hint; hard ceiling is 4 UTF-8 bytes/token. Evidence/args yield before nearest graph rows.",
+     "maximum": 1000000,
+     "minimum": 128,
+     "type": "integer"
+    },
+    "mode": {
+     "default": "calls",
+     "description": "calls; argument-aware data_flow; service edges; topology: infra objects, routes, controllers (from a Resource/Route); deploy: what CI jobs and scripts run and deploy; run: what a Service runs (image, Dockerfile, program, env).",
+     "enum": [
+      "calls",
+      "data_flow",
+      "cross_service",
+      "topology",
+      "deploy",
+      "run"
+     ],
+     "type": "string"
+    },
+    "parameter_name": {
+     "description": "data_flow parameter filter.",
+     "type": "string"
+    },
+    "project": {
+     "type": "string"
+    },
+    "risk_labels": {
+     "default": false,
+     "description": "Add hop-risk labels.",
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "function_name",
+    "project"
+   ],
+   "type": "object"
+  },
+  "name": "trace_path"
+ },
+ {
+  "annotations": {
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false,
+   "readOnlyHint": true
+  },
+  "description": "Read a search_graph symbol. auto bounds source and outlines large containers; full restores up to 500 lines. Source/outline pages continue; coverage_note marks gaps.",
+  "inputSchema": {
+   "properties": {
+    "format": {
+     "default": "tree",
+     "enum": [
+      "tree",
+      "json"
+     ],
+     "type": "string"
+    },
+    "include_neighbors": {
+     "default": false,
+     "type": "boolean"
+    },
+    "max_lines": {
+     "maximum": 500,
+     "minimum": 1,
+     "type": "integer"
+    },
+    "max_output_tokens": {
+     "description": "auto/outline sizing hint (default 2500), hard ceiling 4 UTF-8 bytes/token. Lines stay whole; explicit full is uncapped unless set.",
+     "maximum": 1000000,
+     "minimum": 128,
+     "type": "integer"
+    },
+    "member_limit": {
+     "default": 50,
+     "maximum": 500,
+     "minimum": 1,
+     "type": "integer"
+    },
+    "member_offset": {
+     "default": 0,
+     "minimum": 0,
+     "type": "integer"
+    },
+    "project": {
+     "type": "string"
+    },
+    "qualified_name": {
+     "description": "search_graph qn, or short name.",
+     "type": "string"
+    },
+    "source_mode": {
+     "default": "auto",
+     "description": "auto outlines 200+ line containers; full returns source; outline lists members.",
+     "enum": [
+      "auto",
+      "full",
+      "outline"
+     ],
+     "type": "string"
+    },
+    "start_line": {
+     "minimum": 1,
+     "type": "integer"
+    }
+   },
+   "required": [
+    "qualified_name",
+    "project"
+   ],
+   "type": "object"
+  },
+  "name": "get_code_snippet"
+ },
+ {
+  "annotations": {
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false,
+   "readOnlyHint": true
+  },
+  "description": "Declaration outline of one exact repository-relative file: optional exact label filter, source order, exact total/offset/limit paging; file/folder/container nodes excluded.",
+  "inputSchema": {
+   "additionalProperties": false,
+   "properties": {
+    "file_path": {
+     "description": "Exact repository-relative file path",
+     "type": "string"
+    },
+    "format": {
+     "default": "tree",
+     "enum": [
+      "tree",
+      "json"
+     ],
+     "type": "string"
+    },
+    "labels": {
+     "description": "Optional exact node-label filter",
+     "items": {
+      "type": "string"
+     },
+     "maxItems": 16,
+     "type": "array"
+    },
+    "limit": {
+     "default": 100,
+     "maximum": 200,
+     "minimum": 1,
+     "type": "integer"
+    },
+    "offset": {
+     "default": 0,
+     "minimum": 0,
+     "type": "integer"
+    },
+    "project": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "project",
+    "file_path"
+   ],
+   "type": "object"
+  },
+  "name": "get_file_outline"
+ },
+ {
+  "annotations": {
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false,
+   "readOnlyHint": true
+  },
+  "description": "Bounded static architecture; poll pending jobs. include_behavior_evidence=true adds indexed call arguments, parameter declarations and return types; not full dataflow or runtime traces.",
+  "inputSchema": {
+   "properties": {
+    "aspects": {
+     "description": "Default: languages/packages/entry_points. overview omits file_tree. cycles/system_structure opt-in; system_structure alone, no path.",
+     "items": {
+      "enum": [
+       "all",
+       "overview",
+       "structure",
+       "dependencies",
+       "routes",
+       "languages",
+       "packages",
+       "entry_points",
+       "hotspots",
+       "boundaries",
+       "layers",
+       "file_tree",
+       "clusters",
+       "cycles",
+       "system_structure"
+      ],
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "entry_node_id": {
+     "description": "Start symbol.",
+     "minimum": 1,
+     "type": "integer"
+    },
+    "expected_generation": {
+     "description": "Required generation.",
+     "minLength": 1,
+     "type": "string"
+    },
+    "format": {
+     "default": "tree",
+     "enum": [
+      "tree",
+      "json"
+     ],
+     "type": "string"
+    },
+    "include_behavior_evidence": {
+     "default": false,
+     "description": "system_structure only.",
+     "type": "boolean"
+    },
+    "path": {
+     "description": "Directory prefix.",
+     "type": "string"
+    },
+    "project": {
+     "type": "string"
+    },
+    "target_node_id": {
+     "description": "Requires entry_node_id.",
+     "minimum": 1,
+     "type": "integer"
+    }
+   },
+   "required": [
+    "project"
+   ],
+   "type": "object"
+  },
+  "name": "get_architecture"
+ },
+ {
+  "annotations": {
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false,
+   "readOnlyHint": true
+  },
+  "description": "Get node-label and edge-type counts. diagnostics=full also lists queryable properties.",
+  "inputSchema": {
+   "properties": {
+    "diagnostics": {
+     "default": "none",
+     "enum": [
+      "none",
+      "full"
+     ],
+     "type": "string"
+    },
+    "format": {
+     "default": "tree",
+     "enum": [
+      "tree",
+      "json"
+     ],
+     "type": "string"
+    },
+    "limit": {
+     "default": 50,
+     "maximum": 500,
+     "minimum": 1,
+     "type": "integer"
+    },
+    "offset": {
+     "default": 0,
+     "minimum": 0,
+     "type": "integer"
+    },
+    "project": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "project"
+   ],
+   "type": "object"
+  },
+  "name": "get_graph_schema"
+ },
+ {
+  "annotations": {
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false,
+   "readOnlyHint": true
+  },
+  "description": "Map a Git diff to files and impact. Page with snapshot cursors.",
+  "inputSchema": {
+   "properties": {
+    "base_branch": {
+     "description": "Default: origin/HEAD, else main, else master, else the upstream.",
+     "type": "string"
+    },
+    "changed_cursor": {
+     "type": "string"
+    },
+    "changed_limit": {
+     "default": 20,
+     "maximum": 5000,
+     "minimum": 0,
+     "type": "integer"
+    },
+    "changed_offset": {
+     "default": 0,
+     "minimum": 0,
+     "type": "integer"
+    },
+    "config_path": {
+     "description": "Project config override; absolute or project-relative.",
+     "type": "string"
+    },
+    "depth": {
+     "default": 2,
+     "type": "integer"
+    },
+    "direction": {
+     "default": "inbound",
+     "description": "inbound=callers; outbound=dependencies; both=union.",
+     "enum": [
+      "inbound",
+      "outbound",
+      "both"
+     ],
+     "type": "string"
+    },
+    "edge_types": {
+     "description": "Inbound walk; default CALLS.",
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "fixpoint": {
+     "description": "Walk to closure; no depth.",
+     "type": "boolean"
+    },
+    "format": {
+     "default": "tree",
+     "enum": [
+      "tree",
+      "json"
+     ],
+     "type": "string"
+    },
+    "impact_cursor": {
+     "type": "string"
+    },
+    "impact_offset": {
+     "default": 0,
+     "minimum": 0,
+     "type": "integer"
+    },
+    "limit": {
+     "default": 200,
+     "maximum": 5000,
+     "type": "integer"
+    },
+    "max_output_tokens": {
+     "default": 3200,
+     "description": "Sizing hint; hard ceiling is 4 UTF-8 bytes/token.",
+     "maximum": 1000000,
+     "minimum": 128,
+     "type": "integer"
+    },
+    "module_cursor": {
+     "type": "string"
+    },
+    "module_limit": {
+     "default": 20,
+     "maximum": 256,
+     "minimum": 0,
+     "type": "integer"
+    },
+    "module_offset": {
+     "default": 0,
+     "minimum": 0,
+     "type": "integer"
+    },
+    "project": {
+     "type": "string"
+    },
+    "scope": {
+     "default": "impact",
+     "enum": [
+      "files",
+      "impact",
+      "tests"
+     ],
+     "type": "string"
+    },
+    "seed_cursor": {
+     "description": "Continue seeds:list; excludes nonzero seed_offset.",
+     "type": "string"
+    },
+    "seed_filter": {
+     "default": "all",
+     "description": "Product excludes indexed test metadata and configured test globs.",
+     "enum": [
+      "all",
+      "product"
+     ],
+     "type": "string"
+    },
+    "seed_limit": {
+     "default": 50,
+     "maximum": 1000,
+     "minimum": 0,
+     "type": "integer"
+    },
+    "seed_offset": {
+     "default": 0,
+     "minimum": 0,
+     "type": "integer"
+    },
+    "seeds": {
+     "default": "none",
+     "description": "List changed-symbol seeds with independent pagination.",
+     "enum": [
+      "none",
+      "list"
+     ],
+     "type": "string"
+    },
+    "since": {
+     "type": "string"
+    },
+    "via": {
+     "description": "Add via_qn, via_edge.",
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "project"
+   ],
+   "type": "object"
+  },
+  "name": "detect_changes"
+ },
+ {
+  "annotations": {
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false,
+   "readOnlyHint": true
+  },
+  "description": "Compare two indexed snapshots: deterministic target-only additions and base-only removals of stable node/edge identities; each set capped by limit and a 512 KiB budget with exact totals and truncation reasons.",
+  "inputSchema": {
+   "additionalProperties": false,
+   "properties": {
+    "base_project": {
+     "minLength": 1,
+     "type": "string"
+    },
+    "limit": {
+     "default": 200,
+     "maximum": 1000,
+     "minimum": 1,
+     "type": "integer"
+    },
+    "scan_limit": {
+     "default": 2000000,
+     "maximum": 10000000,
+     "minimum": 1,
+     "type": "integer"
+    },
+    "target_project": {
+     "minLength": 1,
+     "type": "string"
+    }
+   },
+   "required": [
+    "base_project",
+    "target_project"
+   ],
+   "type": "object"
+  },
+  "name": "compare_graphs"
+ },
+ {
+  "annotations": {
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false,
+   "readOnlyHint": true
+  },
+  "description": "Project readiness, counts, root, watch state, coverage gaps, and doc_links (doc-comment references: MENTIONS edges, unresolved by reason). diagnostics adds coverage rows; verbose adds Git paths. Best-effort only; verify cited paths with check_index_coverage.",
+  "inputSchema": {
+   "properties": {
+    "diagnostics": {
+     "default": "none",
+     "description": "Coverage rows: counts, five samples, or up to 500.",
+     "enum": [
+      "none",
+      "summary",
+      "full"
+     ],
+     "type": "string"
+    },
+    "format": {
+     "default": "tree",
+     "enum": [
+      "tree",
+      "json"
+     ],
+     "type": "string"
+    },
+    "project": {
+     "type": "string"
+    },
+    "verbose": {
+     "default": false,
+     "description": "Add worktree/shadow Git paths for index-location debugging.",
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "project"
+   ],
+   "type": "object"
+  },
+  "name": "index_status"
+ },
+ {
+  "annotations": {
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false,
+   "readOnlyHint": true
+  },
+  "description": "Best-effort exact-path/scope coverage and freshness, paged separately. full diagnostics adds raw detail. Clean is not proof of completeness.",
+  "inputSchema": {
+   "properties": {
+    "diagnostics": {
+     "default": "none",
+     "enum": [
+      "none",
+      "full"
+     ],
+     "type": "string"
+    },
+    "format": {
+     "default": "tree",
+     "enum": [
+      "tree",
+      "json"
+     ],
+     "type": "string"
+    },
+    "path_limit": {
+     "default": 20,
+     "maximum": 128,
+     "minimum": 1,
+     "type": "integer"
+    },
+    "path_offset": {
+     "default": 0,
+     "minimum": 0,
+     "type": "integer"
+    },
+    "paths": {
+     "items": {
+      "type": "string"
+     },
+     "maxItems": 128,
+     "type": "array"
+    },
+    "project": {
+     "type": "string"
+    },
+    "scope_limit": {
+     "default": 20,
+     "maximum": 1000,
+     "minimum": 1,
+     "type": "integer"
+    },
+    "scope_offset": {
+     "default": 0,
+     "minimum": 0,
+     "type": "integer"
+    },
+    "scopes": {
+     "items": {
+      "type": "string"
+     },
+     "maxItems": 32,
+     "type": "array"
+    }
+   },
+   "required": [
+    "project"
+   ],
+   "type": "object"
+  },
+  "name": "check_index_coverage"
+ },
+ {
+  "annotations": {
+   "destructiveHint": true,
+   "idempotentHint": false,
+   "openWorldHint": false,
+   "readOnlyHint": false
+  },
+  "description": "Outline an ADR by default; get reads it; update replaces it",
+  "inputSchema": {
+   "additionalProperties": false,
+   "properties": {
+    "content": {
+     "description": "Whole document for update",
+     "type": "string"
+    },
+    "format": {
+     "default": "tree",
+     "enum": [
+      "tree",
+      "json"
+     ],
+     "type": "string"
+    },
+    "mode": {
+     "default": "outline",
+     "description": "outline pages headings; get reads; update replaces the whole document; set_sections rewrites only the named sections and leaves every other byte untouched (an identical repeated write is byte-identical, so retrying is safe); sections is legacy.",
+     "enum": [
+      "outline",
+      "get",
+      "update",
+      "set_sections",
+      "sections"
+     ],
+     "type": "string"
+    },
+    "project": {
+     "type": "string"
+    },
+    "section_limit": {
+     "default": 50,
+     "maximum": 500,
+     "minimum": 1,
+     "type": "integer"
+    },
+    "section_offset": {
+     "default": 0,
+     "minimum": 0,
+     "type": "integer"
+    },
+    "section_updates": {
+     "additionalProperties": {
+      "type": "string"
+     },
+     "description": "set_sections: section name -> new body. Any heading name works; names match exactly, including case.",
+     "type": "object"
+    }
+   },
+   "required": [
+    "project"
+   ],
+   "type": "object"
+  },
+  "name": "manage_adr"
+ }
+]

@@ -26,7 +26,7 @@ from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.copies import CopyError, make_copy, patched_files, repo_root
 from f9_swarm.swarm.link import DaemonLink, token_path
 from f9_swarm.swarm.reservations import AHEAD_DAYS, COMPLAINT_MINUTES, Reservation, reserved_lines, span_text
-from f9_swarm.swarm.tools import SKILL_SPECS, SPECS, SourceTools
+from f9_swarm.swarm.tools import CODE_TOOLS, SKILL_SPECS, SPECS, SourceTools
 
 # The shared sources, described for an agent that has no board.
 SOURCE_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
@@ -40,11 +40,7 @@ SOURCE_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     ),
     "knowledge_read": SPECS["knowledge_read"],
     "arxiv_search": SKILL_SPECS["arxiv_search"],
-    "code_search": SPECS["code_search"],
-    "code_explain": SPECS["code_explain"],
-    "code_path": SPECS["code_path"],
-    "code_community": SPECS["code_community"],
-    "code_read": SPECS["code_read"],
+    **{name: SPECS[name] for name in CODE_TOOLS},  # the code base, with codebase-memory-mcp's tools
 }
 AGENT_STATES = ("running", "done", "failed", "stopped")
 WAIT_MAX = 600.0  # seconds that agent_status waits at most for agents to end

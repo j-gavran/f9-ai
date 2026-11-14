@@ -1,13 +1,13 @@
-"""The code base: the git repositories the users add, which every agent reads, each with its graph by graphify.
+"""The code base: the git repositories the users add, which every agent reads, each indexed by codebase-memory-mcp.
 
 A user adds a repository on the Code base page of the website, or with `f9-swarm code add URL`: their runner clones it
 with their ssh key into a folder of `swarm.code_dir` on ceph, where everyone, every agent and the daemon read it. Any
 user updates it, or switches it to another branch: their runner fetches it and checks the branch out as it is on the
 remote, so a repository of the code base is always a branch of its remote, never changed here and never pushed. After
-each change the daemon draws its graph with graphify, beside it: every file, class and function, what calls, imports
-and inherits what, and its communities, from the code alone, with no model. The agents of the subforums, the users'
-subagents and their own Claude Code search the graph, explain a symbol by what it connects to, and read the files,
-through the daemon.
+each change the daemon indexes it with codebase-memory-mcp, from the code alone, with no model: every file, class and
+function, what calls, imports and inherits what, with a search by words and by meaning. The agents of the subforums,
+the users' subagents and their own Claude Code have its tools that read the index, through the daemon, and the users
+look at it in its Lens, through the website.
 """
 
 import json
@@ -19,7 +19,6 @@ import shutil
 import subprocess
 import threading
 import time
-from collections import Counter
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -32,31 +31,45 @@ if TYPE_CHECKING:
 
 SETTING = "code_base"  # the setting of the whole board that keeps the repositories
 KIND = "code"  # the kind of the board's events that keep who added, updated and removed which repository
-GRAPHS = ".graphs"  # the folder of the code base with each repository's graph, which the daemon writes
 CODE = "code-base"  # the readiness of the code base, for a runner: of a version that clones, with git
 GIT_SECONDS = 1200.0  # for a runner's clone or update of a repository
-INDEX_SECONDS = 1800.0  # for graphify to draw a repository's graph
-QUERY_SECONDS = 60.0  # for graphify to answer a search or an explanation
-START_SECONDS = 600.0  # for graphify's server to load a repository's graph: one of 0.7 GB took half a minute, idle
-# graphify on the daemon's pc, which serves a model too: a graph drawn by few processes, at the lowest priority, so
-# that it takes only what the pc has spare; a search, which an agent waits for, below the daemon all the same.
+INDEX_SECONDS = 3600.0  # for codebase-memory-mcp to index a repository: athena took 4 minutes
+QUERY_SECONDS = 60.0  # for one of its tools to answer, or one of its commands to run
+# codebase-memory-mcp on the daemon's pc, which serves a model too: its daemon below the swarm's, which every index and
+# answer runs in, and an index by few processes, so that it takes what the pc has spare.
+NICE = ["nice", "-n", "10"]
 WORKERS = 4
-DRAWING = ["nice", "-n", "19"]
-ASKING = ["nice", "-n", "10"]
-IDLE_SECONDS = 600.0  # a repository's graph stays loaded this long after its last search, for the next ones
-# The largest graph.json graphify loads, to search it or to draw it anew, rather than its 512 MiB: athena's is 0.7 GB,
-# and a graph of that size holds some 1.5 GB of memory while it is loaded.
-GRAPH_BYTES = 1 << 30
-TOP = 15  # the most connected symbols, and the largest communities, of a repository's overview
-COMMUNITIES = "communities.json"  # beside a graph: its communities' ids, names and sizes
-# Beside a graph: graphify's mark of its page as not drawn anew yet, which it sets before it draws and clears once it
-# has drawn the page; it stays for a graph too big for a page.
-STALE = ".graph.html.stale"
-PROTOCOL = "2025-06-18"  # of MCP, which graphify's server speaks
+ANSWER_CHARS = 30000  # of an answer of one of its tools, at most: a name that thousands of symbols have says it all
+# The tools of codebase-memory-mcp that every agent and user has, by their names here: those that read the index. The
+# daemon indexes a repository after each clone and update and deletes its index with it; nobody but the users writes
+# into the index, which every agent shares: they write a repository's decision record in Lens.
+TOOLS = {
+    "code_search_graph": "search_graph",
+    "code_search_code": "search_code",
+    "code_query_graph": "query_graph",
+    "code_trace_path": "trace_path",
+    "code_get_code_snippet": "get_code_snippet",
+    "code_get_file_outline": "get_file_outline",
+    "code_get_architecture": "get_architecture",
+    "code_get_graph_schema": "get_graph_schema",
+    "code_detect_changes": "detect_changes",
+    "code_compare_graphs": "compare_graphs",
+    "code_index_status": "index_status",
+    "code_check_index_coverage": "check_index_coverage",
+    "code_manage_adr": "manage_adr",
+}
+# Their schemas, as codebase-memory-mcp of the version in the config lists them.
+SCHEMAS = {tool["name"]: tool for tool in json.loads(Path(__file__).with_name("cbm_tools.json").read_text())}
+REPOS = ("project", "base_project", "target_project")  # their parameters that name a repository
+HIDDEN = ("config_path", "content", "section_updates")  # a file of any path; a record's text, which agents never write
+ADR_READS = ("outline", "get", "sections")  # the modes of manage_adr that read the record
+PROJECT = (
+    "The repository of the code base, by its name, such as atlas/athena, or its last part when no other repository "
+    "ends so"
+)
 OUTPUT_CHARS = 4000  # of what git said when it failed, kept to say why
 READ_CHARS = 20000  # of a file that code_read gives at once, a page
 LISTED = 500  # entries of a folder that code_read lists at most
-BUDGET = 2000  # tokens of a search's answer, by default
 # A repository's name, its path on its host, such as atlas/athena: parts of letters, digits, '.', '_' and '-', each
 # from a letter or a digit, so that none goes up a folder.
 NAME = re.compile(r"^(?=.{1,200}$)[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)*$")
@@ -72,15 +85,11 @@ NO_PUSH = "push-is-disabled"  # the push URL of every repository: a push goes no
 
 
 class CodeError(RuntimeError):
-    """A repository could not be cloned, updated, removed, searched or read."""
+    """A repository could not be cloned, updated, removed, indexed, searched or read."""
 
 
 class Missing(CodeError):
     """The code base has no such repository."""
-
-
-class ServerError(CodeError):
-    """graphify's server of a graph did not answer: it stopped, timed out, or said what is no answer."""
 
 
 def remote_of(url: str) -> tuple[str, str]:
@@ -123,7 +132,7 @@ def branch_of(text: str) -> str:
 
 @dataclass
 class Repo:
-    """A repository of the code base: where it comes from, its branch and commit, and its graph."""
+    """A repository of the code base: where it comes from, its branch and commit, and its index."""
 
     name: str
     url: str  # as the user gave it
@@ -140,7 +149,8 @@ class Repo:
     committed: float = 0.0
     branches: list[str] = field(default_factory=list)  # the remote's branches, as of the last fetch
     submodules: list[dict[str, str]] = field(default_factory=list)  # left out: the path and URL of each, to add
-    graph: dict[str, Any] = field(default_factory=dict)  # state (indexing, ready, failed), nodes, edges, communities
+    graph: dict[str, Any] = field(default_factory=dict)  # its index: state (indexing, ready, failed), nodes, edges
+    project: str = ""  # its name in codebase-memory-mcp, which has no slashes, such as atlas-athena
 
     @property
     def busy(self) -> bool:
@@ -313,108 +323,111 @@ def run_job(job: dict[str, Any], code_dir: str) -> list[Any]:
         return ["fail", None, str(e)[-OUTPUT_CHARS:]]
 
 
-# The daemon's part: the repositories on the board, their git work handed to the runners, and their graphs.
+# The daemon's part: the repositories on the board, their git work handed to the runners, and their indexes.
 
 
-class GraphServer:
-    """graphify's server of the graph of one repository, graphify-mcp over stdio: started for a search, it loads the
-    graph once and answers the searches that follow at once, one at a time, until the daemon stops it.
+class Memory:
+    """codebase-memory-mcp on the daemon's machine: its daemon, which indexes the repositories of `root` into `cache`,
+    answers its tools and serves Lens on `port` of 127.0.0.1, below the swarm's daemon; and its commands, which that
+    daemon runs.
     """
 
-    def __init__(self, command: list[str], cwd: Path, env: dict[str, str]) -> None:
-        try:
-            self.process = subprocess.Popen(
-                command, cwd=cwd, env=env, text=True, bufsize=1,
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            )  # fmt: skip
-        except OSError as e:
-            raise ServerError(f"graphify's server did not start: {e}") from None
-        self.lock = threading.Lock()  # one question at a time
-        self.used = time.monotonic()  # when it last answered: the daemon stops it IDLE_SECONDS later
-        self.ident = 0
-        hello = {"protocolVersion": PROTOCOL, "capabilities": {}, "clientInfo": {"name": "f9-swarm", "version": "1"}}
-        with self.lock:
-            self._call("initialize", hello, START_SECONDS)  # it answers once it has loaded the graph
-            self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+    def __init__(self, binary: str, cache: Path, root: Path, port: int) -> None:
+        self.binary = binary
+        self.cache = cache
+        self.root = root
+        self.port = port
 
-    def alive(self) -> bool:
-        """Return whether the server runs."""
-        return self.process.poll() is None
-
-    def _send(self, message: dict[str, Any]) -> None:
-        assert self.process.stdin is not None  # noqa: S101  it was started with a pipe
-        self.process.stdin.write(json.dumps(message) + "\n")
-        self.process.stdin.flush()
-
-    def _call(self, method: str, params: dict[str, Any], seconds: float) -> dict[str, Any]:
-        """Return the result of `method` with `params`, under the lock: a server that takes more than `seconds` is
-        stopped, and CodeError says so, as it does when it stopped by itself.
+    def _env(self) -> dict[str, str]:
+        """Return its environment: its indexes and home in `cache`, of the code base alone, by few processes, and none
+        of the daemon's keys.
         """
-        self.ident += 1
-        timer = threading.Timer(seconds, self.process.kill)
-        timer.start()
-        try:
-            self._send({"jsonrpc": "2.0", "id": self.ident, "method": method, "params": params})
-            assert self.process.stdout is not None  # noqa: S101  it was started with a pipe
-            for line in self.process.stdout:
-                found = json.loads(line)
-                if found.get("id") != self.ident:
-                    continue  # a notification of the server's, such as a log line
-                if "error" in found:
-                    raise ServerError(f"graphify's server: {found['error'].get('message', found['error'])}")
-                return dict(found.get("result") or {})
-        except (OSError, ValueError) as e:
-            raise ServerError(f"graphify's server failed: {e}") from None
-        finally:
-            timer.cancel()
-        raise ServerError("graphify's server stopped without an answer.")
+        return {
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(self.cache / "home"),
+            "CBM_CACHE_DIR": str(self.cache), "CBM_ALLOWED_ROOT": str(self.root), "CBM_WORKERS": str(WORKERS),
+            "LANG": "C.UTF-8",
+        }  # fmt: skip
 
-    def tool(self, name: str, arguments: dict[str, Any]) -> str:
-        """Return the text of tool `name` with `arguments`; CodeError when it fails."""
-        with self.lock:
-            self.used = time.monotonic()  # its 10 minutes start again, and no search lasts them
-            result = self._call("tools/call", {"name": name, "arguments": arguments}, QUERY_SECONDS)
-        text = "\n".join(
-            str(part.get("text", "")) for part in result.get("content") or [] if part.get("type") == "text"
-        )
-        if result.get("isError"):
-            raise CodeError(text or f"graphify's {name} failed.")
-        return text
+    def run(self, args: list[str], timeout: float, data: str | None = None) -> str:
+        """Return what its command `args` said, given `data`; CodeError with why when it fails."""
+        try:
+            done = subprocess.run(
+                [*NICE, self.binary, *args], input=data or "", env=self._env(), capture_output=True, text=True,
+                timeout=timeout,
+            )  # fmt: skip
+        except subprocess.TimeoutExpired:
+            raise CodeError(f"codebase-memory-mcp's {args[-1]} took more than {timeout:.0f} s.") from None
+        except OSError as e:
+            raise CodeError(f"codebase-memory-mcp did not run: {e}") from None
+        if done.returncode != 0:
+            said = (done.stderr or done.stdout).strip()
+            raise CodeError(said[-OUTPUT_CHARS:] or f"codebase-memory-mcp's {args[-1]} failed.")
+        return done.stdout
+
+    def start(self) -> None:
+        """Start its daemon, with Lens, or leave the one that runs: with no watcher, which would poll every repository
+        on ceph, as the daemon indexes each after its changes.
+        """
+        (self.cache / "home").mkdir(parents=True, exist_ok=True)
+        self.run(["config", "set", "watcher_enabled", "false"], QUERY_SECONDS)
+        self.run(["daemon", "start", f"--port={self.port}"], QUERY_SECONDS)
 
     def stop(self) -> None:
-        """Stop the server: it ends at the end of its input, else is killed."""
-        try:
-            if self.process.stdin is not None:
-                self.process.stdin.close()
-            self.process.wait(timeout=5)
-        except (OSError, subprocess.TimeoutExpired):
-            self.process.kill()
-            self.process.wait()
+        """Stop its daemon."""
+        self.run(["daemon", "stop"], QUERY_SECONDS)
+
+    def tool(self, name: str, arguments: dict[str, Any], timeout: float) -> str:
+        """Return the answer of its tool `name` with `arguments`, within `timeout` seconds."""
+        return self.run(["cli", "--quiet", name], timeout, json.dumps(arguments))
 
 
 class CodeBase:
     """The code base on the daemon: its repositories, kept on the board; their clones and updates, handed to the runner
-    of the user who asks; and their graphs, which graphify draws here, one at a time.
+    of the user who asks; and their indexes, which codebase-memory-mcp makes here, one at a time, and reads.
     """
 
-    def __init__(self, folder: Path, board: "Board", pool: "Pool", graphify: str = "") -> None:
+    def __init__(self, folder: Path, board: "Board", pool: "Pool", memory: Memory | None = None) -> None:
         self.folder = folder
-        self.graphs = folder / GRAPHS
         self.board = board
         self.pool = pool
-        self.graphify = graphify
+        self.memory = memory
         self._lock = threading.Lock()
         self.repos = load(board.swarm_setting(SETTING))
         self._queue: queue.Queue[str] = queue.Queue()
-        self._servers: dict[str, GraphServer] = {}  # graphify's servers of the graphs searched lately, by repository
-        self._starts: dict[str, threading.Lock] = {}  # held while a repository's server starts
-        threading.Thread(target=self._index_forever, daemon=True, name="code-graphs").start()
-        for repo in self.repos.values():  # the daemon stopped meanwhile: what ran then is over
-            if repo.busy:
+        indexed = self._start()
+        for repo in self.repos.values():
+            if repo.busy:  # the daemon stopped meanwhile: what ran then is over
                 repo.state, repo.error = "failed", "The daemon restarted meanwhile: update it again."
-            if repo.graph.get("state") == "indexing":
+            repo.project = repo.project or self._project(repo.name)
+            if repo.state == "ready" and (repo.graph.get("state") == "indexing" or repo.project not in indexed):
+                repo.graph = {**repo.graph, "state": "indexing", "error": ""}  # an index lost, or never made
                 self._queue.put(repo.name)
         self._save()
+        threading.Thread(target=self._index_forever, daemon=True, name="code-indexes").start()
+
+    def _start(self) -> set[str]:
+        """Start codebase-memory-mcp's daemon; return the repositories it has indexed, by their projects, none without
+        it.
+        """
+        if self.memory is None:
+            return set()
+        try:
+            self.memory.start()
+            said = json.loads(self.memory.tool("list_projects", {"format": "json", "limit": 500}, QUERY_SECONDS))
+        except (CodeError, ValueError) as e:
+            logger.warning(f"codebase-memory-mcp did not start: {e}")
+            return set()
+        return {str(found["name"]) for found in said.get("projects") or []}
+
+    def _project(self, name: str) -> str:
+        """Return a name for repository `name` in codebase-memory-mcp, which has no slashes, that no other has."""
+        base = name.replace("/", "-")
+        taken = {repo.project for repo in self.repos.values() if repo.name != name}
+        project, number = base, 1
+        while project in taken:
+            number += 1
+            project = f"{base}-{number}"
+        return project
 
     def _save(self) -> None:
         """Keep the repositories on the board."""
@@ -430,13 +443,16 @@ class CodeBase:
 
     def resolve(self, name: str) -> str:
         """Return the whole name of repository `name`: itself, or the one repository whose name ends with it, such as
-        ijs-f9-ljubljana/SeeSawML of SeeSawML; Missing when none is, CodeError when several are, such as two forks.
+        ijs-f9-ljubljana/SeeSawML of SeeSawML, or whose project it is; Missing when none is, CodeError when several
+        are, such as two forks.
         """
         name = name.strip().strip("/")
         with self._lock:
             if name in self.repos:
                 return name
-            ends = sorted(whole for whole in self.repos if whole.endswith(f"/{name}"))
+            ends = sorted(
+                whole for whole, repo in self.repos.items() if whole.endswith(f"/{name}") or repo.project == name
+            )  # or its project, as codebase-memory-mcp's answers name it
         if not ends:
             raise Missing(f"No repository {name or 'named'} in the code base.")
         if len(ends) > 1:
@@ -470,7 +486,7 @@ class CodeBase:
         with self._lock:
             if name in self.repos:
                 raise CodeError(f"{name} is in the code base already: update it there, or switch its branch.")
-            repo = Repo(name, url.strip(), remote, chosen, user, time.time())
+            repo = Repo(name, url.strip(), remote, chosen, user, time.time(), project=self._project(name))
             self.repos[name] = repo
             asked = asdict(repo)  # as it is now: the clone changes it
         self._save()
@@ -500,7 +516,7 @@ class CodeBase:
         return asked
 
     def remove(self, user: str, name: str, master: bool = False) -> str:
-        """Remove repository `name`, its folder and its graph: of `user`, who added it, or a master. Return its whole
+        """Remove repository `name`, its folder and its index: of `user`, who added it, or a master. Return its whole
         name.
         """
         name = self.resolve(name)
@@ -514,9 +530,11 @@ class CodeBase:
         status, _, output = self.pool.git(user, job, GIT_SECONDS)
         if status != "done":
             raise CodeError(f"The folder of {name} was not removed: {output}")
-        self._drop(name)
-        shutil.rmtree(self.graphs / name, ignore_errors=True)
-        prune(self.graphs, self.graphs / name)
+        if self.memory is not None:
+            try:
+                self.memory.tool("delete_project", {"project": repo.project}, QUERY_SECONDS)
+            except CodeError as e:  # an index that stays, of a repository gone, takes some disk
+                logger.warning(f"The index of {name} was not deleted: {e}")
         with self._lock:
             self.repos.pop(name, None)
         self._save()
@@ -524,20 +542,20 @@ class CodeBase:
         return name
 
     def reindex(self, name: str) -> dict[str, Any]:
-        """Draw the graph of repository `name` again, after the others that wait. Return it."""
+        """Index repository `name` again, after the others that wait. Return it."""
         name = self.resolve(name)
         with self._lock:
             repo = self._get(name)
             if repo.state != "ready":
                 raise CodeError(f"{name} is not cloned and up to date: update it first.")
             repo.graph = {**repo.graph, "state": "indexing", "error": ""}
-            asked = asdict(repo)  # as it is now: the drawing changes it
+            asked = asdict(repo)  # as it is now: the index changes it
         self._save()
         self._queue.put(name)
         return asked
 
     def _git(self, user: str, name: str, action: str, branch: str) -> None:
-        """Have the runner of `user` clone or update repository `name` to `branch`, then draw its graph."""
+        """Have the runner of `user` clone or update repository `name` to `branch`, then index it."""
         repo = self._get(name)
         job = {
             "kind": "code",
@@ -566,195 +584,71 @@ class CodeBase:
             logger.warning(f"The code base's {action} of {name} for {user} failed: {output[:300]}")
 
     def _index_forever(self) -> None:
-        """Draw the graphs that wait, one at a time, as long as the daemon runs."""
+        """Index the repositories that wait, one at a time, as long as the daemon runs."""
         while True:
             name = self._queue.get()
             try:
                 self._index(name)
-            except Exception as e:  # noqa: BLE001  a graph that fails must not stop the others
-                logger.warning(f"The graph of {name} was not drawn: {e}")
+            except Exception as e:  # noqa: BLE001  an index that fails must not stop the others
+                logger.warning(f"{name} was not indexed: {e}")
 
     def _index(self, name: str) -> None:
-        """Draw the graph of repository `name` with graphify, beside it, from its code alone."""
+        """Index repository `name` with codebase-memory-mcp, from its code alone."""
         with self._lock:
             repo = self.repos.get(name)
         if repo is None:
             return
-        out = self.graphs / name
         graph: dict[str, Any] = {"state": "failed", "built": time.time(), "commit": repo.commit}
-        if not self.graphify:
-            graph["error"] = "The swarm has no graphify: set swarm.graphify in its config."
+        if self.memory is None:
+            graph["error"] = "The swarm has no codebase-memory-mcp: set swarm.cbm in its config."
         else:
-            out.mkdir(parents=True, exist_ok=True)
+            asked = {"repo_path": str(self.folder / name), "name": repo.project}
             try:
-                done = subprocess.run(
-                    [*DRAWING, self.graphify, "update", ".", "--force"], cwd=self.folder / name, env=self._env(out),
-                    capture_output=True, text=True, timeout=INDEX_SECONDS,
-                )  # fmt: skip
-                said = (done.stderr or done.stdout).strip()[-OUTPUT_CHARS:]
-                if done.returncode == 0:
-                    data = json.loads((out / "graph.json").read_text(encoding="utf-8"))
-                    (out / COMMUNITIES).write_text(json.dumps(communities_of(data)))  # their names, for code_community
-                    graph.update(counts(data), state="ready", page=not (out / STALE).exists())
-                else:
-                    graph["error"] = said or f"graphify ended with code {done.returncode}"
-            except (OSError, subprocess.TimeoutExpired, ValueError) as e:
+                said = json.loads(self.memory.tool("index_repository", asked, INDEX_SECONDS))
+                graph.update(state="ready", nodes=int(said["nodes"]), edges=int(said["edges"]))
+            except (CodeError, ValueError, KeyError) as e:
                 graph["error"] = str(e)
         with self._lock:
             if name in self.repos:
                 self.repos[name].graph = graph
         self._save()
-        self._drop(name)  # its server holds the graph before: the next search loads this one
-        logger.info(f"The graph of {name}: {graph.get('nodes', 0)} nodes, {graph['state']}")
-
-    def _env(self, out: Path) -> dict[str, str]:
-        """Return the environment of graphify: its output and home in `out`, no tips, and none of the daemon's keys,
-        so that it never calls a model.
-        """
-        return {
-            "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(out / "home"), "GRAPHIFY_OUT": str(out),
-            "GRAPHIFY_NO_TIPS": "1", "GRAPHIFY_MAX_WORKERS": str(WORKERS), "GRAPHIFY_MAX_GRAPH_BYTES": str(GRAPH_BYTES),
-            "LANG": "C.UTF-8", "GIT_CONFIG_COUNT": "1",
-            "GIT_CONFIG_KEY_0": "safe.directory", "GIT_CONFIG_VALUE_0": "*",
-        }  # fmt: skip
-
-    def _graph(self, name: str) -> Path:
-        """Return the graph of repository `name`, CodeError when it has none yet."""
-        repo = self._get(name)
-        path = self.graphs / name / "graph.json"
-        if repo.graph.get("state") != "ready" or not path.is_file():
-            raise CodeError(
-                f"{name} has no graph yet: {repo.graph.get('error') or 'graphify draws it after its clone'}."
-            )
-        return path
-
-    def _ask(self, name: str, tool: str, arguments: dict[str, Any]) -> str:
-        """Return the answer of tool `tool` of graphify's server of the graph of repository `name`, with `arguments`:
-        of the one that runs, else of one started now, which loads the graph and keeps it for the searches that follow.
-        A server that fails is dropped, and the next search starts another.
-        """
-        server = self._server(name)
-        try:
-            said = server.tool(tool, arguments)
-        except ServerError:  # a server that failed goes; an answer that says no, such as of a name no node has, stays
-            self._drop(name, server)
-            raise
-        return said.strip() or f"graphify found nothing in {name}."
-
-    def _server(self, name: str) -> GraphServer:
-        """Return graphify's server of the graph of repository `name`: the one that runs, else one started now. One
-        starts at a time for a repository, as it loads the whole graph: the searches that come meanwhile, of any user or
-        agent, wait for it rather than load the graph again.
-        """
-        graph = self._graph(name)
-        with self._lock:
-            start = self._starts.setdefault(name, threading.Lock())
-        with start:
-            with self._lock:
-                server = self._servers.get(name)
-                if server is not None and server.alive():
-                    return server
-            command = [*ASKING, str(Path(self.graphify).with_name("graphify-mcp")), "--graph", str(graph)]
-            server = GraphServer(command, self.folder / name, self._env(graph.parent))
-            with self._lock:
-                self._servers[name] = server
-            return server
-
-    def _drop(self, name: str, server: "GraphServer | None" = None) -> None:
-        """Stop the server of the graph of repository `name`, or that one alone when it is `server`."""
-        with self._lock:
-            found = self._servers.get(name)
-            if found is None or (server is not None and found is not server):
-                return
-            del self._servers[name]
-        found.stop()
-
-    def reap(self) -> list[str]:
-        """Stop the servers of the graphs searched no more for IDLE_SECONDS; return their repositories."""
-        now = time.monotonic()
-        with self._lock:
-            idle = [
-                name for name, server in self._servers.items() if now - server.used > IDLE_SECONDS or not server.alive()
-            ]
-        for name in idle:
-            self._drop(name)
-        return idle
+        logger.info(f"The index of {name}: {graph.get('nodes', 0)} nodes, {graph['state']}")
 
     def close(self) -> None:
-        """Stop every server of a graph, as the daemon stops."""
-        with self._lock:
-            names = list(self._servers)
-        for name in names:
-            self._drop(name)
-
-    def search(self, name: str, question: str, budget: int = BUDGET) -> str:
-        """Return the part of the graph of repository `name` that answers `question`: its nodes, the files and lines
-        they are at, and how they connect.
-        """
-        name = self.resolve(name)
-        if not question.strip():
-            return self._overview(name)
-        budget = max(200, min(int(budget), 20000))
-        return self._ask(name, "query_graph", {"question": question.strip(), "depth": 2, "token_budget": budget})
-
-    def _overview(self, name: str) -> str:
-        """Return what repository `name` is made of, for a first look: its counts, its most connected symbols, which
-        everything flows through, and its largest communities, by id.
-        """
-        stats = self._ask(name, "graph_stats", {})
-        hubs = self._ask(name, "god_nodes", {"top_n": TOP})
-        largest = ", ".join(f"{ident} {label} ({size})" for ident, label, size in self._communities(name)[:TOP])
-        return (
-            f"{stats}\n\n{hubs}\n\nThe largest communities, by id: {largest or 'none'}.\n\nNext: code_community for a "
-            "community's members, code_explain for a symbol, code_path for how two connect, code_search with a question."
-        )
-
-    def _communities(self, name: str) -> list[list[Any]]:
-        """Return the communities of the graph of repository `name`, as communities_of gives them; none without."""
+        """Stop codebase-memory-mcp's daemon, as the daemon stops."""
+        if self.memory is None:
+            return
         try:
-            return list(json.loads((self._graph(name).parent / COMMUNITIES).read_text(encoding="utf-8")))
-        except (OSError, ValueError):
-            return []
+            self.memory.stop()
+        except CodeError as e:
+            logger.warning(f"codebase-memory-mcp's daemon did not stop: {e}")
 
-    def path(self, name: str, source: str, target: str) -> str:
-        """Return how symbols `source` and `target` of repository `name` connect: the shortest path between them in its
-        graph, hop by hop, with how sure each hop is.
+    def tool(self, name: str, arguments: dict[str, Any]) -> str:
+        """Return the answer of codebase-memory-mcp's tool `name`, one that reads the index, with `arguments`: of the
+        repositories it names by their names here, and of its parameters that agents set.
         """
-        name = self.resolve(name)
-        if not source.strip() or not target.strip():
-            raise CodeError("Name the two symbols, such as two classes or functions.")
-        return self._ask(name, "shortest_path", {"source": source.strip(), "target": target.strip()})
+        if name not in TOOLS.values():
+            raise CodeError(f"No tool {name} of the code base.")
+        if name == "manage_adr" and arguments.get("mode", "outline") not in ADR_READS:
+            raise CodeError("The agents read a decision record; the users write it, in Lens.")
+        properties = SCHEMAS[name]["inputSchema"]["properties"]
+        asked = {key: value for key, value in arguments.items() if key in properties and key not in HIDDEN}
+        for key in REPOS:
+            if key in properties:
+                asked[key] = self._indexed(self.resolve(str(asked.get(key) or ""))).project
+        if self.memory is None:
+            raise CodeError("The swarm has no codebase-memory-mcp: set swarm.cbm in its config.")
+        said = self.memory.tool(name, asked, QUERY_SECONDS).strip() or "codebase-memory-mcp found nothing."
+        if len(said) > ANSWER_CHARS:
+            return f"{said[:ANSWER_CHARS]}\n[... cut at {ANSWER_CHARS} of {len(said)} characters: narrow it, or page]"
+        return said
 
-    def community(self, name: str, which: str, budget: int = BUDGET) -> str:
-        """Return the members of community `which` of repository `name`, by its id or its name, each with its file."""
-        name = self.resolve(name)
-        which = which.strip()
-        if which.isdigit():
-            ident = int(which)
-        else:
-            found = [entry for entry in self._communities(name) if str(entry[1]).lower() == which.lower()]
-            if not found:
-                largest = ", ".join(f"{entry[0]} {entry[1]}" for entry in self._communities(name)[:TOP])
-                raise CodeError(f"No community {which or 'named'} in {name}: the largest are {largest or 'none'}.")
-            if len(found) > 1:
-                ids = ", ".join(f"{entry[0]} ({entry[2]} nodes)" for entry in found)
-                return f"Several communities of {name} are named {which}: {ids}. Ask for one by its id."
-            ident = int(found[0][0])
-        budget = max(200, min(int(budget), 20000))
-        return self._ask(name, "get_community", {"community_id": ident, "token_budget": budget})
-
-    def explain(self, name: str, symbol: str) -> str:
-        """Return what symbol `symbol` of repository `name` is and what it connects to: what it calls, what calls it,
-        what it imports and inherits, each with its file and line.
-        """
-        name = self.resolve(name)
-        if not symbol.strip():
-            raise CodeError("Name a file, class or function.")
-        node = self._ask(name, "get_node", {"label": symbol.strip()})
-        if not node.startswith("Node:"):  # several match, or none: graphify says which, and how to name one
-            return node
-        neighbors = self._ask(name, "get_neighbors", {"label": symbol.strip(), "token_budget": BUDGET})
-        return f"{node}\n\n{neighbors}"
+    def _indexed(self, name: str) -> Repo:
+        """Return repository `name`, CodeError when it has no index yet."""
+        repo = self._get(name)
+        if repo.graph.get("state") != "ready":
+            raise CodeError(f"{name} has no index yet: {repo.graph.get('error') or 'it is indexed after its clone'}.")
+        return repo
 
     def read(self, name: str, path: str = "", offset: int = 0) -> str:
         """Return file `path` of repository `name`, a page from `offset`; or a folder's entries, its root without
@@ -783,31 +677,29 @@ class CodeBase:
         more = f"\n\n[{left} more characters: read on with offset {start + len(page)}]" if left > 0 else ""
         return page + more
 
-    def graph_html(self, name: str) -> bytes:
-        """Return the page of the graph of repository `name` that graphify draws, to look at in a browser."""
-        name = self.resolve(name)
-        page = self._graph(name).parent / "graph.html"
-        if not page.is_file():
-            raise CodeError(f"{name} has no page of its graph.")
-        return page.read_bytes()
 
-
-def counts(data: dict[str, Any]) -> dict[str, Any]:
-    """Return how big graph `data`, of a graph.json, is: its nodes, edges and communities."""
-    nodes = data.get("nodes") or []
-    edges = data.get("links") or data.get("edges") or []
-    communities = {node.get("community") for node in nodes if node.get("community") is not None}
-    return {"nodes": len(nodes), "edges": len(edges), "communities": len(communities)}
-
-
-def communities_of(data: dict[str, Any]) -> list[list[Any]]:
-    """Return the communities of graph `data`, of a graph.json: the id, name and size of each, the largest first."""
-    sizes: Counter[int] = Counter()
-    names: dict[int, str] = {}
-    for node in data.get("nodes") or []:
-        ident = node.get("community")
-        if ident is None:
-            continue
-        sizes[ident] += 1
-        names.setdefault(ident, str(node.get("community_name") or f"Community {ident}"))
-    return [[ident, names[ident], size] for ident, size in sorted(sizes.items(), key=lambda item: (-item[1], item[0]))]
+def tool_specs() -> dict[str, tuple[str, dict[str, Any], list[str]]]:
+    """Return the specs of the tools of codebase-memory-mcp that every agent has, as the agents' tools are: by their
+    names here, as it describes them, of a repository of the code base where it takes a project, without what agents
+    never set, and manage_adr with its modes that read.
+    """
+    specs = {}
+    for name, tool in TOOLS.items():
+        schema = SCHEMAS[tool]["inputSchema"]
+        properties: dict[str, Any] = {}
+        for key, value in schema["properties"].items():
+            if key in REPOS:
+                properties[key] = {"type": "string", "description": PROJECT}
+            elif key == "mode" and tool == "manage_adr":
+                properties[key] = {"type": "string", "enum": list(ADR_READS), "default": "outline"}
+            elif key not in HIDDEN:
+                properties[key] = value
+        described = (
+            "Read the architecture decision record of a repository: its outline, its whole text with get, or its "
+            "sections. The users write it, in Lens."
+            if tool == "manage_adr"
+            else SCHEMAS[tool]["description"]
+        )
+        description = f"{described} codebase-memory-mcp's {tool}, on a repository of the swarm's code base."
+        specs[name] = (description, properties, list(schema.get("required") or []))
+    return specs
