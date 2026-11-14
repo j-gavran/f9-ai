@@ -64,7 +64,15 @@ with open(cache / "calls", "a") as calls:
 if args[:1] in (["config"], ["daemon"]):
     sys.exit(0)
 assert args[:2] == ["cli", "--quiet"], args
-tool, asked = args[2], json.loads(sys.stdin.read())
+tool = args[2]
+if tool == "list_projects":  # a tool with no argument it needs reads flags alone, never its input
+    names = [path.stem for path in sorted(cache.glob("*.db"))]
+    if args[3:] == ["--format", "json", "--limit", "500"]:
+        print(json.dumps({"projects": [{"name": name} for name in names]}))
+    else:
+        print("projects: " + str(len(names)) + "  (cols: name)")
+    sys.exit(0)
+asked = json.loads(sys.stdin.read())
 with open(cache / "asked", "a") as log:
     log.write(json.dumps([tool, asked]) + "\\n")
 if tool == "index_repository":
@@ -75,8 +83,6 @@ if tool == "index_repository":
     files = [path for path in folder.rglob("*") if path.is_file() and ".git" not in path.parts]
     (cache / (asked["name"] + ".db")).write_text("an index")
     print(json.dumps({"project": asked["name"], "status": "indexed", "nodes": 10 * len(files), "edges": 3}))
-elif tool == "list_projects":
-    print(json.dumps({"projects": [{"name": path.stem} for path in sorted(cache.glob("*.db"))]}))
 elif tool == "delete_project":
     (cache / (asked["project"] + ".db")).unlink()
     print(json.dumps({"project": asked["project"], "status": "deleted"}))
@@ -285,7 +291,7 @@ def test_a_user_adds_a_repository_that_their_runner_clones_and_codebase_memory_i
     assert calls(cache) == [
         ["config", "set", "watcher_enabled", "false"],  # no watcher polls the repositories on ceph
         ["daemon", "start", "--port=9749"],  # its daemon, with Lens
-        ["cli", "--quiet", "list_projects"],  # the repositories it has indexed: none
+        ["cli", "--quiet", "list_projects", "--format", "json", "--limit", "500"],  # what it has indexed: none
     ]
     runner = Runner("bob", "pc9", {}, 0.0, {CODE: None}, None)
     daemon.pool.runners[runner.token] = runner
@@ -450,6 +456,9 @@ def test_a_user_adds_a_repository_that_their_runner_clones_and_codebase_memory_i
     # The daemon starting again finds what ran then over, and indexes again what codebase-memory-mcp lost.
     daemon.code.repos["org/tool"].state = "cloning"
     daemon.code.repos[FULL].project = ""  # as of a repository added before projects
+    kept = daemon.code.repos["other/SeeSawML"]
+    kept.state, kept.graph = "ready", {"state": "ready", "nodes": 1, "edges": 0}  # indexed, and its index kept
+    (cache / "other-SeeSawML.db").write_text("an index")
     daemon.code._save()
     (cache / f"{PROJECT}.db").unlink()  # its index lost, as of a disk wiped
     before = len(asked(cache))
@@ -458,7 +467,7 @@ def test_a_user_adds_a_repository_that_their_runner_clones_and_codebase_memory_i
     daemon.code = restarted
     wait_for(lambda: repo_of(master, master.bob, FULL)["graph"].get("state") == "ready")
     again_indexed = [arguments["name"] for name, arguments in asked(cache)[before:] if name == "index_repository"]
-    assert again_indexed == [PROJECT]  # it alone: the others have no clone
+    assert again_indexed == [PROJECT]  # it alone: the fork has its index yet, the others no clone
     # The terminal's `f9-swarm code`, through the daemon.
     link = DaemonLink(master.config.daemon, [], master.config.state_dir, base=master.url)
     assert code_commands._act(SimpleNamespace(code_command="list"), link, master.bob) == 0
