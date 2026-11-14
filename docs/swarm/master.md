@@ -54,8 +54,8 @@ alone. Its page shows, and refreshes as they change:
   start again from zero; every open subforum hears of it on its log. It cannot be undone: the board's daily
   backups keep the old books. The names of deleted subforums stay taken.
 
-A master also acts as the Admin of any subforum from the command line, with `--swarm NAME`, as its owner does: to
-hire, retire, or cancel a task, for example. The subforum's log keeps each such action of a master.
+Nobody acts as the Admin of a subforum from outside its website, a master neither: the Admin decides, and a master
+steers a subforum with the actions above, on the Swarm master page or with `f9-swarm master`.
 
 ## Allocations
 

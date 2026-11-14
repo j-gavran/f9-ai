@@ -33,7 +33,7 @@ from f9_swarm.compute.embed import embed, embedding_model
 from f9_swarm.compute.hosts import Host, HostState, HostUnavailable, LocalModel, host_report, model_power
 from f9_swarm.config import Config, check_effort, config_path, load_config, parse_crew
 from f9_swarm.log import logger, setup_logging
-from f9_swarm.swarm.admin import AdminDesk, briefing
+from f9_swarm.swarm.admin import URGENT, AdminDesk, briefing
 from f9_swarm.swarm.board import (
     ADMIN_TYPES,
     MEMBER_TYPES,
@@ -67,7 +67,7 @@ from f9_swarm.swarm.library import Library
 from f9_swarm.swarm.lifecycle import check_time, discard, files_of, time_left, time_text
 from f9_swarm.swarm.powers import Actor, Forbidden, PowersConfig
 from f9_swarm.swarm.reputation import Reputation
-from f9_swarm.swarm.roles import NAME, SKILL_TOOLS, CrewFile, slots, spec_of
+from f9_swarm.swarm.roles import NAME, RESERVED, SKILL_TOOLS, CrewFile, slots, spec_of
 from f9_swarm.web import page
 
 LOGO = Path(__file__).resolve().parents[2] / "docs" / "images" / "f9swarm_emblem.png"
@@ -385,6 +385,7 @@ class Hub:
             "messages_waiting": len(board.waiting_messages()),
             "phase": board.get("phase") or "wide",
             "finding_checks": board.get("finding_checks") != "off",  # another agent checks each new finding
+            "external": board.get("external") == "1",  # anyone of the swarm may message its Admin, from outside
             "hold": self.hold(),  # the tasks the Admin holds new work for, and why
             "round": int(board.get("round") or 0),  # the board's last round of votes
             "crew_set": bool(board.get("crew") or self.config.crew.models or self.config.crew.admin),
@@ -649,6 +650,30 @@ class Hub:
             for item in self.board.inbox("admin"):
                 if item["kind"] == "message" and item["agent"] == recipient:
                     self.board.resolve(item["id"], f"answered in message #{sent}")
+        return sent
+
+    def guest_name(self, user: str) -> str:
+        """Return the name of user `user` on this board as a guest, who talks to its Admin from outside the website:
+        their own, unless the hub, an agent or its owner has it.
+        """
+        found = self.board.actor(user)
+        if user in RESERVED or (found is not None and found["rank"] != "guest"):
+            return f"guest-{user}"
+        return user
+
+    def talk(self, actor: Actor, text: str) -> int:
+        """Send the message of `actor`, from outside the website, to the Admin, and return its id: an urgent item of
+        its inbox, which wakes it at once, and its answer goes back to `actor` as a message. A guest, a user of the
+        swarm who does not own the subforum, joins its board to talk.
+        """
+        if not text.strip():
+            raise BoardError("A message to the Admin needs a text.")
+        if actor.rank == "guest" and self.board.actor(actor.name) is None:
+            self.board.add_actor(actor.name, "guest")
+        sent = self.board.message(actor.name, "admin", text)
+        excerpt = " ".join(text.split())
+        subject = f"#{sent} from {actor.name}, from outside the website: {excerpt}"[:EXCERPT]
+        self.board.raise_item("admin", "message", subject, stakes=URGENT, agent=actor.name)
         return sent
 
     def coordinates(self, board: Board, name: str) -> bool:
@@ -1150,7 +1175,7 @@ class Hub:
 
     def undesigned(self) -> bool:
         """Return whether the hub's own Admin must still design the swarm before it hires: it has neither a design
-        nor a crew. An Admin at the terminal keeps its design itself.
+        nor a crew. A subforum opened with a manual Admin before keeps its design itself.
         """
         return self.desk.mode() == "headless" and not self.board.get("design") and not self.crew.agents()
 
@@ -1538,8 +1563,8 @@ class Hub:
         path.write_text(self.report())
 
     def set_budget(self, actor: Actor, data: dict[str, Any]) -> None:
-        """Change the caps of the session's spend: 0 lifts one."""
-        self.powers.check(actor, "reallocate")
+        """Change the caps of the session's spend: 0 lifts one. Its Admin may, and its owner, on its website."""
+        self.powers.check(actor, "caps")
         for key in ("budget_usd", "budget_gpu_hours"):
             if data.get(key) is not None:
                 value = float(data[key])

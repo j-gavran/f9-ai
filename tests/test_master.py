@@ -16,7 +16,7 @@ from f9_swarm.cli import master as master_commands
 from f9_swarm.compute import hosts
 from f9_swarm.swarm import runner as runner_module
 from f9_swarm.swarm.client import HubClient, HubError
-from f9_swarm.swarm.link import AS_HEADER, FORUM_HEADER, DaemonConfig, DaemonLink
+from f9_swarm.swarm.link import FORUM_HEADER, DaemonConfig, DaemonLink
 from f9_swarm.swarm.pool import LOCAL, Process, Runner
 from f9_swarm.swarm.powers import Forbidden
 
@@ -213,19 +213,13 @@ def test_a_master_signs_a_user_out_and_blocks_them_but_no_master(master):
     assert users["bob"]["blocked"] == "" and users["bob"]["subforums"] == 1
 
 
-def test_a_master_acts_as_the_admin_of_any_subforum_and_the_log_keeps_it(master):
+def test_nobody_acts_as_the_admin_of_a_subforum_from_outside_its_website_a_master_neither(master):
     daemon, forum = master.daemon, master.forum
-    admin = HubClient(0, master.mine, base=master.url, headers={FORUM_HEADER: forum, AS_HEADER: "admin"})
-    assert admin.get("/api/me")["rank"] == "admin"
-    admin.post("/api/posts", {"type": "guidance", "title": "Profile first"})
-    assert logged(daemon.board.scope(forum)) == [
-        f"The swarm's master {ME} acted as the Admin of subforum {forum}: POST /api/posts: as its Admin"
-    ]
-    carol = HubClient(
-        0, daemon.board.user_token("carol"), base=master.url, headers={FORUM_HEADER: forum, AS_HEADER: "admin"}
-    )
-    with pytest.raises(HubError, match="not yours"):
-        carol.get("/api/me")
+    reader = HubClient(0, master.mine, base=master.url, headers={FORUM_HEADER: forum, "X-F9-As": "admin"})
+    assert reader.get("/api/me")["rank"] == "viewer"  # the master reads it, as everyone does
+    with pytest.raises(HubError, match="may not post"):
+        reader.post("/api/posts", {"type": "guidance", "title": "Profile first"})
+    assert logged(daemon.board.scope(forum)) == []
 
 
 def test_the_masters_are_a_list_of_user_names():

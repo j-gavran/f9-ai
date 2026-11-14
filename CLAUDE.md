@@ -17,8 +17,8 @@ default, not a goal.
 Run everything through `uv` from the repo root: `uv sync` once, then `uv run f9-swarm ...`.
 Usage, commands and the design are in `docs/` (built with Zensical, see `docs/develop/docs.md`),
 every setting is in `config.yaml`, with the roles of a swarm's agents. The specialists the Admin may hire are in
-`specialists.yaml` and the agents' skills in `skills.yaml`; `f9-swarm start` takes others with `--specialists`
-and `--skills`. A subforum's crew and each user's pledge are on the swarm's board, set on its website (and the
+`specialists.yaml` and the agents' skills in `skills.yaml`, which a new subforum keeps a copy of. A subforum opens
+on the swarm's website alone, with a headless Admin the hub wakes. A subforum's crew and each user's pledge are on the swarm's board, set on its website (and the
 pledge by `f9-swarm login`), never in files.
 
 - The shared install is this checkout on `/ceph/grid/home/atlas/jang/local_llm/f9-swarm`, and

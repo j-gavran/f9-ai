@@ -5,8 +5,8 @@
 # the role they are like (default: the description). `models` limits the models it may run on, when it needs
 # that: models of config.yaml, or `local` for every local chat model; without it, any model. The crew still caps
 # the agents on each model. A specialist works like a role of config.yaml, `like` (default worker), with its kind of
-# tasks, tools and budgets. The Admin may still make up specialists of its own. `f9-swarm start` takes this file,
-# or the one you pass with `--specialists`, and the swarm keeps a copy.
+# tasks, tools and budgets. The Admin may still make up specialists of its own. A new subforum takes a copy of
+# this file, which it keeps while it runs.
 
 physicist:
   description: >-

@@ -463,7 +463,7 @@ async function viewCrew() {
     ${crew.editable ? `<td><button type="button" class="retire" data-retire="${esc(agent.name)}" data-working="${agent.task || ""}">Retire</button></td>` : ""}</tr>`).join("");
   const offers = crew.offers.map((offer) => `${esc(offer.model)}${offer.agents ? ` &times;${offer.agents}` : ""}${offer.effort ? ` at ${esc(offer.effort)}` : ""}`).join(", ");
   const admin = crew.admin ? `Its Admin wakes on ${crew.admin.models.map(esc).join(", then ")}${crew.admin.effort ? ` at ${esc(crew.admin.effort)} effort` : ""}.`
-    : crew.admin_mode === "manual" ? "Its Admin is its owner, or their Claude Code session." : "It has no Admin to wake.";
+    : crew.admin_mode === "manual" ? "It was opened with a manual Admin, played from outside: the hub wakes none for it." : "It has no Admin to wake.";
   return `<div class="card goal"><div class="label">Crew</div><h2>Who works on this subforum</h2><div class="meta">${status} ${admin}</div></div>
     <div class="card" id="crew-editor"></div>
     <div class="card"><h3>Its agents now</h3>${rows ? `<table><tr><th>Name</th><th>Role</th><th>Model</th><th>Doing</th>${crew.editable ? "<th></th>" : ""}</tr>${rows}</table>` : '<div class="meta">None yet.</div>'}
@@ -826,7 +826,9 @@ function renderSide() {
   document.getElementById("side").innerHTML = `
     <div class="card"><h3>${BASE ? "Subforum" : "Swarm"}</h3><div class="meta mono">${esc(state.swarm)}</div>
       <div class="meta">started ${ago(state.created)} by ${esc(state.owner)}</div><div class="meta">working on ${esc(state.workdir)}</div>
-      ${BASE && me && me.rank === "user" ? '<div class="meta" style="margin-top:6px"><a href="#" class="danger" id="delete-forum">Delete this subforum</a></div>' : ""}</div>
+      ${BASE && state.external ? `<div class="meta" title="its owner allowed external communication">anyone of the swarm, or their Claude Code, may message its Admin: <span class="mono">f9-swarm talk ${esc(state.swarm)}</span></div>` : ""}
+      ${BASE && me && me.rank === "user" ? `<div class="meta" style="margin-top:6px"><a href="#" id="forum-caps">Change its caps</a>${state.status === "stopped" ? "" : ' &middot; <a href="#" id="stop-forum">Stop it</a>'}
+        &middot; <a href="#" class="danger" id="delete-forum">Delete this subforum</a></div>` : ""}</div>
     <div class="card"><h3>Activity</h3>
       <div class="side-link"><a href="#/inbox">Inbox</a><span class="pill ${state.inbox ? "warn" : ""}">${state.inbox}</span></div>
       <div class="side-link"><a href="#/messages">Messages</a>${state.messages_waiting ? `<span class="pill warn" title="messages that wait for an answer">${state.messages_waiting}</span>` : '<span class="meta">between agents</span>'}</div>
@@ -996,6 +998,22 @@ document.addEventListener("click", (event) => {
     const working = retire.dataset.working;
     if (!confirm(`Retire ${retire.dataset.retire}?${working ? ` Its task t${working} stops.` : ""}`)) return;
     send("/api/crew/retire", {agent: retire.dataset.retire}).then(() => refresh(true), (error) => alert(error.message));
+    return;
+  }
+  if (event.target.closest("#forum-caps")) {  // its owner's: more money, or none, is theirs to decide
+    event.preventDefault();
+    const usd = prompt(`The cap of the Claude spend of ${state.swarm}, in dollars, 0 for none: it spent $${state.spend.usd.toFixed(2)}.`, String(state.budget_usd || 0));
+    if (usd === null) return;
+    const gpu = prompt(`The cap of its GPU time, in GPU-hours, 0 for none: it used ${state.spend.gpu_hours.toFixed(2)}.`, String(state.budget_gpu_hours || 0));
+    if (gpu === null) return;
+    send("/api/budget", {budget_usd: Number(usd), budget_gpu_hours: Number(gpu)}).then(() => refresh(true), (error) => alert(error.message));
+    return;
+  }
+  if (event.target.closest("#stop-forum")) {
+    event.preventDefault();
+    const why = prompt(`Stop subforum ${state.swarm}: its tasks stop, its report goes to report.md in its folder, and its board stays for everyone to read. Why?`);
+    if (why === null) return;
+    send("/api/stop", {reason: why.trim() || "stopped by its owner"}).then(() => refresh(true), (error) => alert(error.message));
     return;
   }
   if (event.target.closest("#delete-forum")) {

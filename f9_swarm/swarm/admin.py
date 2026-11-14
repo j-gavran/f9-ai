@@ -187,7 +187,8 @@ unless something on the board contradicts it. You need not check it again. The d
 it with what is wrong, or add a task that checks it. To have it fixed once more, add a task with fixes.
 - A roll-up is the conclusion in which the lead of an area sums up its results. Accepting it closes the area.
 - blocker, question, mention, message: answer it, or add the task it needs. Answer a message with message and its id \
-as reply_to.
+as reply_to. A message from outside the website, of a user of the swarm or their Claude Code, woke you: answer it \
+first.
 - hire: ready tasks wait for agents. Hire at once, where the item shows room.
 - idle: agents have nothing to do. Add the tasks that are missing, or retire the agents the work cannot use.
 - failed, tools: a task failed, after the hub started it again, or needs a tool that no agent has. If the goal still \
@@ -1182,8 +1183,10 @@ class AdminDesk:
         return self.executor.running(WAKE)
 
     def mode(self) -> str:
-        """Return who plays the Admin of this swarm: headless or manual."""
-        return self.board.get("admin_mode") or self.settings.admin_mode
+        """Return who plays the Admin: headless, the hub's own, which it wakes, as in every subforum it opens; or
+        manual, of a subforum opened so before, until it closes, or a test's, for which the hub wakes none.
+        """
+        return "manual" if self.board.get("admin_mode") == "manual" else "headless"
 
     def waiting(self) -> list[dict[str, Any]]:
         """Return the inbox items that came in since the last wake that ended well."""

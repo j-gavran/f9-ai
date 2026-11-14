@@ -58,9 +58,9 @@ EPILOG = """examples:
   f9-swarm code add https://gitlab.cern.ch/GROUP/REPO          add a repository to the code base, which agents read
   f9-swarm list-all-tools                                      every tool of the agents, as their models see it
   f9-swarm list-all-mcp-tools                                  every tool of the swarm's MCP servers, as Claude gets it
-  f9-swarm start -C ~/proj "Find why the loss goes NaN"         start a swarm with a goal
-  f9-swarm board                                               the URL of the swarm's live website
-  f9-swarm wait                                                wait until something needs the Admin
+  f9-swarm board                                               your link to the swarm's website, where subforums open
+  f9-swarm status --swarm NAME                                 the state of a subforum: goal, spend, tasks, inbox
+  f9-swarm talk NAME "Look at the pT cut first"                message the Admin of a subforum that allows it
 
 `run` prints the final report to stdout (or a JSON object with --json), progress to stderr.
 Exit codes of `run`: 0 done, 1 error, 2 turn limit reached, 130 interrupted."""
@@ -69,11 +69,10 @@ RESULT_FIELDS = (
     "id", "status", "host", "model", "mode", "workdir", "turns", "tool_calls", "files_changed", "elapsed_s", "cost_usd",
 )  # fmt: skip
 OVERRIDES = ("max_turns", "max_tokens")  # flags that override the agent config
+# The subforum commands: they read a subforum, and talk to its Admin; a subforum opens and is steered on the website.
 SWARM_COMMANDS = {
-    "start", "stop", "status", "board", "post", "say", "task", "tasks", "read", "search", "inbox", "wait",
-    "accept", "reject", "budget", "agents", "hire", "cancel", "diff", "brief", "close", "phase", "round", "promote",
-    "retire", "overturn", "roles", "skills", "make-skill", "report", "write-report", "sign-off", "approve-checkpoint", "subforum", "vote", "leaderboard", "checks",
-    "closures", "finding-checks", "hold", "manual", "close-subforum",
+    "manual", "status", "board", "tasks", "agents", "roles", "skills", "diff", "read", "search", "leaderboard", "inbox",
+    "checks", "closures", "brief", "report", "talk",
 }  # fmt: skip
 
 
@@ -436,31 +435,25 @@ def main(argv: list[str] | None = None) -> int:
 
     path = config_path(args.config)
     try:
-        config = load_config(path, commands.swarm_files(args))  # `start` may name other swarm files
+        config = load_config(path)
     except (OSError, ValueError, yaml.YAMLError) as e:
         parser.error(f"bad config {path}: {e}")
     if args.command in SWARM_COMMANDS:
         try:
-            if args.command == "start":
-                return commands.start(args, config, path.resolve())
-            if args.command == "manual":  # of the subforum you act in: its skills and its version of the prompts
+            if args.command == "talk":
+                return commands.talk(args, config)
+            if args.command == "board":
+                return commands.board(config)
+            if args.command == "manual":  # of a subforum: its skills and its version of the prompts
                 return commands.manual(commands.subforum_config(config, path, args.swarm))
             if args.command == "report" and args.swarm is None and not commands.has_current(config):
                 return commands.last_report(config)
-            if args.command == "board" and (
-                config.daemon.host or (args.swarm is None and not commands.has_current(config))
-            ):
-                return commands.board(args, config, None)  # on the swarm's daemon, the link to its front page alone
             directory = commands.find_swarm(config, args.swarm)
-            if args.command == "stop":
-                return commands.stop(args, config, directory)
             if args.command == "status":
-                return commands.status(args, config, directory)
-            if args.command == "board":
-                return commands.board(args, config, directory)
+                return commands.status(config, directory)
             if args.command == "report":
-                return commands.report(args, config, directory)
-            return commands.act(args, config, directory)
+                return commands.report(config, directory)
+            return commands.show(args, config, directory)
         except HubError as e:
             logger.error(str(e))
             return 1

@@ -274,7 +274,6 @@ def test_other_swarm_files_replace_those_of_the_config_and_a_bad_one_names_itsel
         ({"roles": {"worker": {}}, "skills": {"k y": {"description": "x", "instructions": "y"}}}, "Skill name 'k y'"),
         ({"agent": {"models": "m"}}, "agent.models must be a list"),
         ({"agent": {"models": ["claude"]}}, "agent.models names claude, which is not a local chat model"),
-        ({"swarm": {"admin_mode": "auto"}}, "swarm.admin_mode 'auto' is not one of headless, manual"),
         ({"swarm": {"admin_wakes_per_hour": 0}}, "admin_wakes_per_hour must be positive"),
         ({"swarm": {"budget_usd": -1}}, "swarm.budget_usd must not be negative, 0 for no cap"),
         ({"swarm": {"news_similarity": 1.5}}, "swarm.news_similarity is a closeness in meaning, above 0 and at most 1"),

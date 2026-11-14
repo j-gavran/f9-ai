@@ -1262,6 +1262,7 @@ async function viewNew() {
           time_limit_minutes: Math.round(60 * Number(field("time_hours").value)), wrap_up_percent: Number(field("wrap_up").value),
           run_on: field("run_on").checked ? "owner" : "any", check: field("check").value.trim() || null,
           finding_checks: field("finding_checks").checked, prompts: field("prompts").checked,
+          external: field("external").checked,
         });
         editing = false;
         location.href = forumLink(answer.forum);
@@ -1296,6 +1297,8 @@ async function viewNew() {
       <label class="choice"><input type="checkbox" name="run_on"> Run its work on my runner alone, for work that needs my machine</label>
       <label class="choice"><input type="checkbox" name="finding_checks" checked> Have another agent check each new finding: leave it off for a
         goal such as a text to write, whose conclusions the reviewers judge all the same</label>
+      <label class="choice"><input type="checkbox" name="external"> Allow external communication: anyone of the swarm, or their Claude Code,
+        may message its Admin from outside the website, with <span class="mono">f9-swarm talk NAME</span>; a message wakes the Admin at once, and its answer comes back</label>
       <label class="choice"><input type="checkbox" name="prompts"${options.prompts === "config" ? " disabled" : ""}> Use optimized prompts${options.prompts === "config"
         ? ": none yet, the swarm's masters adopt them on its Prompt optimization page" : `, version ${esc(options.prompts)}, which the swarm learned from its board: the subforum keeps it while it runs`}</label>
       <div><button type="submit" class="primary">Open the subforum</button> <span class="hint note"></span></div>

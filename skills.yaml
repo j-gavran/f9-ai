@@ -2,7 +2,7 @@
 # for, in a line the Admin reads, the instructions themselves, and `agents`: the roles of config.yaml and the
 # specialists whose agents have it, or admin for the Admin, whose skills follow its manual. The Admin may give a
 # skill to any agent it hires, too. Keep a skill short: it goes into the prompt of every agent that has it.
-# `f9-swarm start` takes this file, or the one you pass with `--skills`, and the swarm keeps a copy.
+# A new subforum takes a copy of this file, which it keeps while it runs.
 
 pytest:
   description: Run Python tests, narrowest first, and write a test that fails before a fix.

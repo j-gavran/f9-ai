@@ -27,12 +27,11 @@ from f9_swarm.agents.runs import Run, RunStore
 from f9_swarm.cern import gateway, vpn
 from f9_swarm.cern.gateway import CernClient, CernConfig, CernModel, GatewayError
 from f9_swarm.cli import main as cli
-from f9_swarm.cli import swarm as swarm_commands
 from f9_swarm.compute import hosts
 from f9_swarm.compute.hosts import HostState
 from f9_swarm.config import DEFAULT_PATH, load_config
 from f9_swarm.swarm import member
-from f9_swarm.swarm.client import HubClient, HubError
+from f9_swarm.swarm.client import HubClient
 from f9_swarm.swarm.hub import Hub
 from f9_swarm.swarm.powers import Actor
 from f9_swarm.swarm.tools import CODE_TOOLS
@@ -847,21 +846,3 @@ def test_run_on_a_model_of_the_gateway(config_file, tmp_path, fake_gateway, caps
     with pytest.raises(SystemExit):
         cli.main(["run", "--config", str(path), "--model", "glm", "--effort", "max", "Done?"])
     assert "run.effort 'max' does not suit glm, which takes none, low, high" in capsys.readouterr().err
-
-
-def test_start_says_which_agents_on_the_gateway_would_wait(config_file, tmp_path, monkeypatch, capsys):
-    monkeypatch.delenv(gateway.KEY_ENV, raising=False)
-    swarm = {"dir": str(tmp_path / "swarms")}
-    path = config_file(
-        roles={"worker": {}}, swarm=swarm,
-        crew={"models": ["local", {"model": "glm", "effort": "low"}, {"model": "glm", "effort": "high"}]},
-        models={**BASE["models"], "glm": GLM}, cern={"private_dir": str(tmp_path / "private"), "proxy": ""},
-    )  # fmt: skip
-
-    def made(*args: Any) -> Path:
-        raise HubError("stopped here")
-
-    monkeypatch.setattr(swarm_commands.lifecycle, "create", made)
-    assert cli.main(["start", "Find the NaN", "--config", str(path)]) == 1
-    out = capsys.readouterr().out
-    assert out.count("Agents on glm wait until this is fixed: No CERN API key in ") == 1

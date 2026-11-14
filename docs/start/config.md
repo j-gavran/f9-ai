@@ -2,9 +2,8 @@
 
 Every setting is in `config.yaml` at the root of the checkout. The specialists the Admin may hire by name and the
 agents' skills are in two files it names: the [specialists file](#the-specialists-file) `specialists.yaml` and the
-[skills file](#the-skills-file) `skills.yaml`. Use another config with `--config PATH` or `$F9_SWARM_CONFIG`, and
-other files for a subforum with `f9-swarm start --specialists PATH` and `--skills PATH`. The shared install's
-files are everyone's: to change one for your subforums, copy it, edit the copy and pass it. Unknown keys are an
+[skills file](#the-skills-file) `skills.yaml`. Use another config with `--config PATH` or `$F9_SWARM_CONFIG`. The
+shared install's files are everyone's, and a new subforum keeps a copy of each while it runs. Unknown keys are an
 error, so a typo does not go unnoticed. Command line options of `run` override the `agent` section.
 
 Two things are no files: the [crew](#the-crew) of a subforum, which its owner picks on its website, and your
@@ -291,7 +290,7 @@ How the swarm runs: its settings hold for every subforum. See [Running a swarm](
 
 | Key | Default | Meaning |
 |---|---|---|
-| `dir` | `/tmp/f9-swarm-{user}/swarms` | without the daemon: where each swarm of your own keeps its board, logs and tokens, on local disk, since AFS tokens expire under long-running processes |
+| `dir` | `/tmp/f9-swarm-{user}/swarms` | where a hub without the daemon, as the tests run one, keeps its board, logs and tokens, on local disk, since AFS tokens expire under long-running processes |
 | `skip_hosts` | `[]` | pcs the swarm leaves alone |
 | `knowledge_dir` | `""` | the [knowledge base](../swarm/knowledge.md): papers with their TeX, web pages and PDFs, sources only, with their summaries. Every user reads it, Claude agents too, and the daemon writes it; empty for none |
 | `code_dir` | `""` | the [code base](../swarm/code-base.md): the git repositories the users add, which their runners clone and update with their ssh keys, writable by the group. Every agent reads them, and the daemon indexes them, in `cbm` beside its board; empty for none |
@@ -310,7 +309,6 @@ How the swarm runs: its settings hold for every subforum. See [Running a swarm](
 | `stall_minutes` | `20` | a task without a sign of life for this long has failed |
 | `attempts` | `2` | runs of a task that end without a report, by a crash or a stall, before it fails for good; a run that a restart of the hub ended does not count |
 | `max_runs` | `4` | runs of a task at most: a run stopped at its turns or budget, or that reports itself blocked once told to wrap up, goes on in the next from its branch, with no item for the Admin; the last one fails |
-| `admin_mode` | `headless` | who is the Admin of a swarm started from a terminal: `headless`, a fresh Claude session the hub wakes when the inbox needs it, or `manual`, you. A Claude Code session that starts a swarm is its Admin. `start --admin` overrides both |
 | `admin_wait_minutes` | `20` | how long an item waits, so that one wake handles several; blockers that tag the Admin or that no worker could help with, challenged conclusions, a paused swarm, the work done and the final report wake the Admin at once |
 | `admin_wakes_per_hour` | `4` | the most wakes in an hour; the rest wait |
 | `stall_hours` | `2` | without a conclusion accepted for this long, the Admin decides whether to stop or change course |
@@ -394,8 +392,8 @@ and the final report; and their effort, or each model's own. They are any models
 or local. A crew picked on the website always has them. A Claude or CERN model runs on what the users pledge, and its agents
 wait while nobody pledges it.
 
-A swarm of your own, without the daemon, may take its crew from a crew file that the config names with `crew:`,
-until you pick one on its website:
+A hub without the daemon, as the tests run one, may take its crew from a crew file that the config names with
+`crew:`:
 
 ```yaml
 admin:

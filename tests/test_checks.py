@@ -11,11 +11,10 @@ from test_shared_work import call, git, work
 from test_teamwork import Direct
 
 from f9_swarm.agents.claude import ClaudeModel, SessionOptions, session_command
-from f9_swarm.cli.swarm import _print_checks, wait
 from f9_swarm.config import ClaudeConfig
 from f9_swarm.swarm import lifecycle, member
 from f9_swarm.swarm.admin import briefing
-from f9_swarm.swarm.checks import FIX_TITLE, facts
+from f9_swarm.swarm.checks import FIX_TITLE, checks_lines, facts
 from f9_swarm.swarm.lifecycle import scratch_of
 from f9_swarm.swarm.powers import Actor
 from f9_swarm.swarm.roles import CrewAgent
@@ -78,8 +77,7 @@ def test_the_hub_checks_the_work_of_a_conclusion_before_its_review(team, monkeyp
     assert "\nREADY: endorsed by a reviewer, and its work merges and passes\n" in text
     assert "\nReview #" in text and ", endorse by reviewer-1 on small: Holds\n" in text
     assert "the integration branch at" in text and "passes it, 1 warnings." in text
-    _print_checks(hub.checks())
-    out = capsys.readouterr().out
+    out = "\n".join(checks_lines(hub.checks(), ""))
     assert f"#{conclusion:<5} READY" in out and "The integration branch at" in out
     # Once the integration branch moves on, the check is old: checked again, it is ready again.
     _, other = change(hub, monkeypatch, "Add z", "z.py", "z = 1\n")
@@ -175,25 +173,6 @@ def test_a_decision_cancels_the_reviews_and_fixes_still_to_come(team, monkeypatc
     assert hub.board.get_task(fix)["status"] == "cancelled"
     reasons = [event["reason"] for event in hub.board.events() if event["kind"] == "cancel"]
     assert f"Task t{review['id']} is over: #{conclusion} was accepted already." in reasons
-
-
-def test_wait_returns_each_item_once(team, capsys):
-    hub = team
-    client = Direct(hub, ADMIN)
-    for item in hub.board.inbox("admin"):
-        hub.board.resolve(item["id"], "Not in this test.")
-    hub.board.raise_item("admin", "blocker", "The data is missing", stakes=3)
-    assert wait(client, hub.directory, 0) == 0
-    assert "The data is missing" in capsys.readouterr().out
-    assert wait(client, hub.directory, 0) == 3  # returned before: wait waits for new items
-    assert "Nothing new waits for the Admin" in capsys.readouterr().out
-    hub.board.raise_item("admin", "blocker", "The GPU is gone", stakes=3)
-    assert wait(client, hub.directory, 0) == 0
-    out = capsys.readouterr().out
-    assert "The GPU is gone" in out and "The data is missing" not in out
-    assert wait(client, hub.directory, 0, every=True) == 0
-    out = capsys.readouterr().out
-    assert "The GPU is gone" in out and "The data is missing" in out
 
 
 def test_an_idle_item_closes_when_the_agents_have_work_again(config_file, tmp_path, monkeypatch):
@@ -318,8 +297,8 @@ def test_the_tests_a_piece_of_work_changes_must_fail_on_the_code_before_it(team,
     assert "Change a test so that it fails on the code before your change and passes with it" in revise["detail"]
     for conclusion in (untested, tests_only):  # nothing to prove: no test, or nothing but tests
         assert hub.board.last_check(conclusion)["status"] == "pass"
-    _print_checks(hub.checks())
-    assert f"Before the work: `{sys.executable} -B {{tests}}` runs the tests it changes" in capsys.readouterr().out
+    out = "\n".join(checks_lines(hub.checks(), ""))
+    assert f"Before the work: `{sys.executable} -B {{tests}}` runs the tests it changes" in out
 
 
 def test_the_admin_sets_the_check_of_the_swarm(team, monkeypatch):

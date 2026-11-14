@@ -54,7 +54,7 @@ from f9_swarm.swarm.codebase import CODE, run_job
 from f9_swarm.swarm.endpoint import Endpoint, answer, open_endpoint
 from f9_swarm.swarm.executor import LocalExecutor
 from f9_swarm.swarm.knowledge import CDS_HOSTS, KnowledgeError, fetch
-from f9_swarm.swarm.link import AS_HEADER, FORUM_HEADER, DaemonLink, prepare_shared, user_token
+from f9_swarm.swarm.link import FORUM_HEADER, DaemonLink, prepare_shared, user_token
 from f9_swarm.swarm.pool import ATLAS, DOCLING, LOCAL, PART_BYTES, TUNNEL, state_to_json
 from f9_swarm.swarm.quota import LIMIT_EXIT, QuotaReader, told
 from f9_swarm.swarm.translate import usage_of
@@ -153,7 +153,7 @@ class ProxyHandler(BaseHTTPRequestHandler):
     def _forward(self, method: str) -> None:
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length) if length else None
-        names = ("Authorization", "Content-Type", FORUM_HEADER, AS_HEADER)
+        names = ("Authorization", "Content-Type", FORUM_HEADER)
         headers = {name: str(self.headers[name]) for name in names if self.headers.get(name)}
         try:
             response = self.server.link.forward(method, self.path, headers, body)

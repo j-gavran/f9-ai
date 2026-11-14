@@ -32,7 +32,6 @@ FORWARD_SECONDS = 1800.0  # a call a runner passes on for a process of its own: 
 RETRY_WAIT = 2.0
 CHECK_SECONDS = 6.0  # a command that checks whether the daemon runs waits this long
 FORUM_HEADER = "X-F9-Forum"  # the subforum a user acts in
-AS_HEADER = "X-F9-As"  # admin: a user acts as the Admin of their own subforum
 # Asks the login socket for your token, with the Python of the daemon's machine and its standard library alone.
 ASK = """import socket, sys
 with socket.socket(socket.AF_UNIX) as sock:
@@ -203,13 +202,11 @@ class DaemonLink:
             raise HubError(str(answer.get("error", answer)) if isinstance(answer, dict) else str(answer))
         return answer
 
-    def client(self, token: str, forum: str = "", admin: bool = False) -> HubClient:
-        """Return a client of the daemon's API as the user of `token`, acting in subforum `forum`, as its Admin if
-        `admin`.
+    def client(self, token: str, forum: str = "") -> HubClient:
+        """Return a client of the daemon's API as the user of `token`, in subforum `forum`: its owner, or a reader of
+        another's. Nobody acts as a subforum's Admin from outside its website.
         """
         headers = {FORUM_HEADER: forum} if forum else {}
-        if admin:
-            headers[AS_HEADER] = "admin"
         return HubClient(0, token, base=self.base(), headers=headers)
 
     def close(self) -> None:
