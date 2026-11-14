@@ -1074,6 +1074,18 @@ function viewTopics() {
   return `<div class="card"><h3>Topics of every subforum</h3><div>${items || '<span class="meta">No post has a topic yet.</span>'}</div></div>`;
 }
 
+// When a window of a Claude quota resets, `when` in seconds since the epoch: its time, its weekday when not soon, and
+// how long until then.
+function untilText(when) {
+  const left = when - Date.now() / 1000;
+  if (left <= 0) return "now";
+  const time = new Date(when * 1000);
+  const day = left > 20 * 3600 ? `${time.toLocaleDateString([], {weekday: "short"})} ` : "";
+  const hours = Math.floor(left / 3600);
+  const span = hours >= 24 ? `${Math.floor(hours / 24)} d ${hours % 24} h` : `${hours} h ${Math.floor((left % 3600) / 60)} min`;
+  return `${day}${time.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})}, in ${span}`;
+}
+
 // What the swarm runs on: the GPU pcs, which F9 pledges, and what each user pledges of their Claude account and
 // CERN models, which their runner gives while it runs.
 function viewPledges() {
@@ -1094,19 +1106,33 @@ function viewPledges() {
     if (why) return `<span class="error" title="${esc(why)}">no answer from CERN, until ${time}</span>`;
     return `<span class="${left < 3600 ? "soon" : ""}">until ${time}, in ${Math.floor(left / 3600)} h ${Math.floor((left % 3600) / 60)} min</span>`;
   };
+  // What each user's Claude login has left of its quota, as their runner last read it, and the share the swarm may use.
+  const quota = (pledge, runner) => {
+    const claude = Object.keys(pledge.models).some((model) => ((front.supply || {})[model] || {}).backend === "claude");
+    if (!claude) return '<span class="meta">-</span>';
+    const share = `the swarm stops at ${pledge.quota_pct}%`;
+    if (!runner || !runner.quota) return `<span class="meta">${share}; not read yet</span>`;
+    const windows = runner.quota.windows || {};
+    const left = [["five_hour", "5 hours"], ["seven_day", "week"]].filter(([key]) => windows[key]).map(([key, label]) =>
+      `<div>${label}: <b>${Math.max(0, Math.round(100 - windows[key].pct))}% left</b>${windows[key].resets ? `, resets ${untilText(windows[key].resets)}` : ""}</div>`).join("");
+    const why = runner.quota_why ? `<div class="error">No agent on it now: ${esc(runner.quota_why)}</div>` : "";
+    const error = runner.quota.error ? `<div class="meta">Read ${runner.quota.read ? ago(runner.quota.read) : "never"}: ${esc(runner.quota.error)}</div>` : "";
+    return `${left || '<span class="meta">no window read</span>'}<div class="meta">${share}</div>${why}${error}`;
+  };
   const users = new Set([...Object.keys(front.pledges || {}), ...front.runners.map((runner) => runner.user)]);
   const rows = [...users].sort().map((user) => {
-    const pledge = (front.pledges || {})[user] || {models: {}, daily_usd: 0};
+    const pledge = (front.pledges || {})[user] || {models: {}, daily_usd: 0, quota_pct: 50};
     const runner = front.runners.find((found) => found.user === user);
     const given = Object.entries(pledge.models).map(([model, count]) => `${esc(model)} &times;${count}`).join(", ") || "the GPU pcs alone";
     const where = runner ? `${esc(runner.host)}, ${runner.running} running, since ${ago(runner.since)}` : '<span class="meta">not running</span>';
-    return `<tr><td>${esc(user)}</td><td>${given}</td><td>${pledge.daily_usd ? `$${pledge.daily_usd} a day` : "no cap"}</td><td>${where}</td><td>${cern(pledge, runner)}</td></tr>`;
+    return `<tr><td>${esc(user)}</td><td>${given}</td><td>${pledge.daily_usd ? `$${pledge.daily_usd} a day` : "no cap"}</td><td>${quota(pledge, runner)}</td><td>${where}</td><td>${cern(pledge, runner)}</td></tr>`;
   }).join("");
   return `<div class="card"><h3>What the swarm runs on</h3>
     <table><tr><th>Model</th><th>Where</th><th>Agents at once</th><th>Pledged by</th><th>Now</th></tr>${models}</table></div>
     <div class="card"><h3>Pledges and runners</h3>
-    <table><tr><th>User</th><th>Pledge</th><th>Day</th><th>Runner</th><th>CERN VPN</th></tr>${rows || '<tr><td colspan="5" class="meta">Nobody pledges yet.</td></tr>'}</table>
+    <table><tr><th>User</th><th>Pledge</th><th>Day</th><th>Claude quota</th><th>Runner</th><th>CERN VPN</th></tr>${rows || '<tr><td colspan="6" class="meta">Nobody pledges yet.</td></tr>'}</table>
     <div class="meta" style="margin-top:6px">A runner gives its user's pledge while it runs: <span class="mono">f9-swarm login</span> starts yours. <a href="#/pledge">Your pledge</a>.
+      Of a Claude account, the swarm uses a share of its quota: it starts no agent on it once that much of the 5 hours or of the week is used, its user's own use counted, and those that run finish.
       The CERN models of a pledge last as long as its user's eduVPN session to CERN, 12 hours from their sign-in, which <span class="mono">f9-swarm cern vpn login</span> renews.</div></div>
     <div class="card"><h3>What the swarm's masters allocate</h3>${allocationLines(front.allocations).map((line) => `<div class="side-link"><span>${line}</span></div>`).join("")
       || '<div class="meta">Nothing: the users share each model equally, and then the subforums of each user.</div>'}</div>`;
@@ -1149,6 +1175,14 @@ async function viewPledge() {
   };
   const runner = mine.runner ? `Your runner runs on ${esc(mine.runner.host)}, since ${ago(mine.runner.since)}, with ${mine.runner.running} process(es): it gives your pledge.`
     : 'Your runner does not run: it gives your pledge while it runs. Start it with <span class="mono">f9-swarm login</span> on your machine.';
+  // What your Claude login used of its quota, as your runner last read it: it reads it while you pledge Claude.
+  const reading = mine.runner && mine.runner.quota ? mine.runner.quota : null;
+  const windows = reading ? reading.windows || {} : {};
+  const used = [["five_hour", "the 5 hours"], ["seven_day", "the week"]].filter(([key]) => windows[key]).map(([key, label]) =>
+    `${windows[key].pct}% of ${label}${windows[key].resets ? ` (resets ${untilText(windows[key].resets)})` : ""}`).join(", ");
+  const share = mine.models.some((model) => model.backend === "claude") ? `<label class="inline">At most <input name="quota" type="number" min="1" max="100" step="1" value="${mine.pledge.quota_pct}" style="width:70px"> percent of your Claude quota, of the week and of each 5 hours
+        <span class="hint">${used ? `used now: ${used}` : "your runner reads what you used while you pledge Claude"}${reading && reading.error ? ` &middot; ${esc(reading.error)}` : ""}</span></label>
+      <div class="hint">Anthropic counts one quota for your account: your own use counts too, and what the swarm leaves is yours. Agents that run when it is reached finish.</div>` : "";
   mounts.push(() => {
     const form = document.getElementById("pledge");
     form.addEventListener("input", () => { editing = true; });
@@ -1159,8 +1193,9 @@ async function viewPledge() {
         if (Number(input.value) > 0) models[input.dataset.model] = Number(input.value);
       }
       const note = form.querySelector(".note");
+      const share = form.elements.namedItem("quota");
       try {
-        await api("/api/pledge", {models, daily_usd: Number(form.elements.namedItem("daily").value) || 0});
+        await api("/api/pledge", {models, daily_usd: Number(form.elements.namedItem("daily").value) || 0, quota_pct: share ? Number(share.value) : mine.pledge.quota_pct});
         editing = false;
         note.textContent = "Saved: it counts at once.";
       } catch (error) {
@@ -1174,6 +1209,7 @@ async function viewPledge() {
     <form class="card form" id="pledge">
       ${group("claude", "Claude", `On your Claude account: Claude Code, signed in on the machine of your runner. At least ${mine.min_claude} agents at once in all, or none.`)}
       ${group("cern", "CERN AI Gateway", 'On your CERN key and eduVPN tunnel, which <span class="mono">f9-swarm cern</span> sets up.')}
+      ${share}
       <label class="inline">At most <input name="daily" type="number" min="0" step="0.5" value="${mine.pledge.daily_usd}" style="width:90px"> dollars a day, 0 for no cap
         <span class="hint">spent today: $${Number(mine.spent_today || 0).toFixed(2)}</span></label>
       <div><button type="submit" class="primary">Save the pledge</button> <span class="hint note"></span></div>

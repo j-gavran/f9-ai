@@ -20,6 +20,7 @@ from f9_swarm.config import load_config
 from f9_swarm.swarm import lifecycle
 from f9_swarm.swarm.client import HubClient
 from f9_swarm.swarm.hub import Hub
+from f9_swarm.swarm.quota import QuotaError
 
 # A small config: one local model on hosts a and b, a second one on b only, and a Claude model.
 BASE: dict[str, Any] = {
@@ -72,6 +73,23 @@ def away_from_the_repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     branches in its git repository, which must never be the one the tests run from.
     """
     monkeypatch.chdir(tmp_path)
+
+
+@pytest.fixture(autouse=True)
+def no_claude_login(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep every test off your Claude login and off Anthropic: a runner reads its user's quota with the login's
+    token. Claude Code counts as logged in, with no token to read a quota with, in a folder outside the test's own;
+    a test of the reading sets one.
+    """
+    login = tmp_path_factory.mktemp("claude-login")
+    (login / ".credentials.json").write_text("{}")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(login))
+    monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
+
+    def refuse(token: str) -> dict[str, Any]:
+        raise QuotaError("A test never asks Anthropic.")
+
+    monkeypatch.setattr("f9_swarm.swarm.quota.fetch", refuse)
 
 
 @pytest.fixture(autouse=True)

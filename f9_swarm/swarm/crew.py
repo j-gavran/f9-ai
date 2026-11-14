@@ -27,6 +27,7 @@ from f9_swarm.swarm.library import QUERY as LIBRARY_QUERY
 from f9_swarm.swarm.library import SKILL_QUERY, Library, description_of
 from f9_swarm.swarm.lifecycle import GONE, discard, scratch_of
 from f9_swarm.swarm.powers import Actor, Forbidden
+from f9_swarm.swarm.quota import LIMIT_EXIT
 from f9_swarm.swarm.reputation import Reputation
 from f9_swarm.swarm.roles import (
     NAME,
@@ -2168,7 +2169,11 @@ class Crew:
                         self._release(task, f"it showed no sign of life for {self.settings.stall_minutes:g} minutes")
                 continue
             self.executor.forget(key)
-            if task is not None and task["status"] == "working":
+            if task is not None and task["status"] == "working" and code == LIMIT_EXIT:
+                # Its Claude login met its usage limit, no fault of the task's: on the pool the login takes no agent
+                # until the limit resets, and the task waits for another; else each run would meet it, and count.
+                self._release(task, "its Claude login met its usage limit", failed=not self.executor.shared)
+            elif task is not None and task["status"] == "working":
                 self._release(task, f"its process ended with code {code} before it reported")
             elif task is not None and task["status"] == "cancelled" and task["assignee"]:
                 agent = self.board.actor(task["assignee"])

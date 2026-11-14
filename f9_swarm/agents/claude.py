@@ -7,6 +7,7 @@ files or MCP servers, and anything that would need a permission prompt is refuse
 
 import json
 import os
+import re
 import signal
 import subprocess
 import time
@@ -37,6 +38,20 @@ READ_GIT = [
     for rest in ("", " *")
 ]  # fmt: skip
 EFFORTS = ("low", "medium", "high", "xhigh", "max")  # what `claude --effort` takes
+# What Claude Code says of a usage limit its login met, in the result or the error of a session that ends at it.
+LIMIT_WORDS = re.compile(r"hit your limit|usage limit|limit reached", re.IGNORECASE)
+
+
+class UsageLimit(RuntimeError):
+    """A session met a usage limit of its Claude login, as Anthropic counts it: of the 5-hour window, of the week, or
+    of a model's weekly share. `window` names it as Claude Code does, such as five_hour, and `resets` is when it
+    resets, in seconds since the epoch; empty when the session did not say.
+    """
+
+    def __init__(self, text: str, window: str = "", resets: float = 0.0) -> None:
+        super().__init__(text)
+        self.window = window
+        self.resets = resets
 
 
 @dataclass
@@ -197,12 +212,16 @@ class ClaudeSession:
         self._base = (0, 0, 0, 0.0)  # the run's tokens and dollars before this session
         self._usage: dict[str, dict[str, Any]] = {}  # the usage of each response of the session, by message id
         self.before_turn = before_turn  # asked at every new turn; it can stop the session, not talk to it
+        self._limit: tuple[str, float] | None = (
+            None  # the usage limit its login met, as Claude Code said: window, reset
+        )
 
     def execute(self, run: Run, store: RunStore) -> str:
         """Run the session for the last user message of `run` and return its final report."""
         start = time.monotonic()
         self._base = (run.prompt_tokens, run.cached_tokens, run.completion_tokens, run.cost_usd)
         self._usage = {}
+        self._limit = None
         command = session_command(self.config, self.model, run.mode, self.effort, self.options, run.workdir)
         task = str(run.messages[-1]["content"])
         logger.debug(f"Starting {self.model.name}: {' '.join(command[:4])} ...")
@@ -227,6 +246,9 @@ class ClaudeSession:
                     continue
                 if event.get("type") == "result":
                     result = event
+                    continue
+                if event.get("type") == "rate_limit_event":
+                    self._limited(event)
                     continue
                 turns = run.turns
                 self._record(run, event)
@@ -256,12 +278,34 @@ class ClaudeSession:
             return run.final
         if result is None:
             stderr = process.stderr.read().strip() if process.stderr else ""
-            raise RuntimeError(f"Claude Code exited with code {process.returncode}: {stderr[-500:] or 'no result'}")
+            text = f"Claude Code exited with code {process.returncode}: {stderr[-500:] or 'no result'}"
+            if self._limit is not None or LIMIT_WORDS.search(stderr):
+                raise self._usage_limit(text)
+            raise RuntimeError(text)
         self._finish(run, result)
         store.save(run)
         if run.status == "error":
+            # An error of Anthropic's API ends a session as a result that says it; another of its own ends as its kind.
+            said = result.get("subtype") == "success" and LIMIT_WORDS.search(run.final or "")
+            if self._limit is not None or said:
+                raise self._usage_limit(run.error or "")
             raise RuntimeError(run.error)
         return run.final or ""
+
+    def _limited(self, event: dict[str, Any]) -> None:
+        """Keep the usage limit that `event` says the login met: Claude Code tells the state of its login's limits
+        whenever it changes, as rejected once a request met one.
+        """
+        info = event.get("rate_limit_info")
+        if isinstance(info, dict) and info.get("status") == "rejected":
+            resets = info.get("resetsAt")
+            when = float(resets) if isinstance(resets, int | float) and not isinstance(resets, bool) else 0.0
+            self._limit = (str(info.get("rateLimitType") or ""), when)
+
+    def _usage_limit(self, text: str) -> UsageLimit:
+        """Return the error of a session that ended at a usage limit of its login, `text` saying how it ended."""
+        window, resets = self._limit or ("", 0.0)
+        return UsageLimit(f"The Claude login met its usage limit. {text}", window, resets)
 
     @staticmethod
     def _event(line: str) -> dict[str, Any] | None:

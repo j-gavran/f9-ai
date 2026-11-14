@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from f9_swarm.agents.agent import Agent
-from f9_swarm.agents.claude import ClaudeModel, ClaudeSession, SessionOptions
+from f9_swarm.agents.claude import ClaudeModel, ClaudeSession, SessionOptions, UsageLimit
 from f9_swarm.agents.runs import Run, RunStore
 from f9_swarm.config import Config, load_config
 from f9_swarm.swarm.admin import SHARED, SPECS, AdminTools, manual_of, order_file, result_file, write_private
@@ -28,6 +28,7 @@ from f9_swarm.swarm.board import ADMIN_SERVER
 from f9_swarm.swarm.client import api_client, api_env
 from f9_swarm.swarm.lifecycle import files_of
 from f9_swarm.swarm.member import connect, taken
+from f9_swarm.swarm.quota import LIMIT_EXIT, tell
 
 GUIDE = Path(__file__).resolve().parents[2] / "instructions" / "f9_swarm.md"  # the group's guide for Claude sessions
 
@@ -62,11 +63,14 @@ def wake(directory: Path, stamp: str) -> dict[str, Any]:
     run.client = socket.gethostname()
     run.pid = os.getpid()
     store = RunStore(directory / "runs")
+    limited = False
     try:
         if isinstance(model, ClaudeModel):
             session(config, model, order, directory, run, store)
         else:
             loop(config, model.name, order["effort"], directory, run, store)
+    except UsageLimit as e:  # the login met its usage limit: its runner tells the daemon, and the next round wakes
+        run.status, run.error, limited = "error", str(e), tell(e) or True  # the Admin on a pledge, if need be
     except Exception as e:  # noqa: BLE001  the hub hears of a failed wake, and tries again
         run.status = "error"
         run.error = str(e)
@@ -74,7 +78,7 @@ def wake(directory: Path, stamp: str) -> dict[str, Any]:
         "run": run.id, "model": model.name, "status": run.status, "usd": run.cost_usd, "turns": run.turns,
         "final": run.final or run.error, "error": run.error, "input_tokens": run.prompt_tokens,
         "cached_tokens": run.cached_tokens, "output_tokens": run.completion_tokens, "seconds": run.elapsed_s,
-        "tools": run.tool_counts(),
+        "tools": run.tool_counts(), "limited": limited,
     }  # fmt: skip
 
 
@@ -114,7 +118,7 @@ def main(argv: list[str]) -> int:
     except Exception as e:  # noqa: BLE001  told to the hub, which logs it
         result = {"status": "error", "error": f"{type(e).__name__}: {e}"}
     write_private(result_file(directory, stamp), json.dumps(result), SHARED)
-    return 0
+    return LIMIT_EXIT if result.get("limited") else 0
 
 
 if __name__ == "__main__":

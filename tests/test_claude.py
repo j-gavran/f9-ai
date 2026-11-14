@@ -6,7 +6,14 @@ from pathlib import Path
 import pytest
 
 from f9_swarm.agents.agent import Directive, system_prompt
-from f9_swarm.agents.claude import ClaudeConfig, ClaudeModel, ClaudeSession, SessionOptions, session_command
+from f9_swarm.agents.claude import (
+    ClaudeConfig,
+    ClaudeModel,
+    ClaudeSession,
+    SessionOptions,
+    UsageLimit,
+    session_command,
+)
 from f9_swarm.agents.runs import Run, RunStore
 
 FAKE_CLAUDE = Path(__file__).with_name("fake_claude.py")
@@ -100,6 +107,29 @@ def test_a_failed_session_raises(claude, tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_CLAUDE_END", "crash")
     with pytest.raises(RuntimeError, match="not logged in"):
         ClaudeSession(config, MODEL).execute(new_run(tmp_path), store)
+
+
+def test_a_session_at_its_logins_usage_limit_says_which_and_until_when(claude, tmp_path, monkeypatch):
+    config, _ = claude
+    store = RunStore(tmp_path / "runs")
+    monkeypatch.setenv("FAKE_CLAUDE_END", "limit")  # Claude Code tells the limit met, then ends with what it says
+    with pytest.raises(UsageLimit, match="You've hit your limit") as met:
+        ClaudeSession(config, MODEL).execute(new_run(tmp_path), store)
+    assert (met.value.window, met.value.resets) == ("five_hour", 1800000000.0)
+    monkeypatch.setenv("FAKE_CLAUDE_END", "limit-text")  # an older Claude Code, which says it in words alone
+    with pytest.raises(UsageLimit) as met:
+        ClaudeSession(config, MODEL).execute(new_run(tmp_path), store)
+    assert (met.value.window, met.value.resets) == ("", 0.0)
+    monkeypatch.setenv("FAKE_CLAUDE_END", "limit-crash")  # no result: what it said on stderr
+    with pytest.raises(UsageLimit, match="usage limit reached"):
+        ClaudeSession(config, MODEL).execute(new_run(tmp_path), store)
+    monkeypatch.setenv("FAKE_CLAUDE_END", "rejected-done")  # a request refused, and the session ended well
+    run = new_run(tmp_path)
+    assert ClaudeSession(config, MODEL).execute(run, store) == "main is in cli.py." and run.status == "done"
+    monkeypatch.setenv("FAKE_CLAUDE_END", "error")  # an end of its own, not a limit
+    with pytest.raises(RuntimeError) as other:
+        ClaudeSession(config, MODEL).execute(new_run(tmp_path), store)
+    assert not isinstance(other.value, UsageLimit)
 
 
 def test_the_board_comes_as_mcp_tools(tmp_path):

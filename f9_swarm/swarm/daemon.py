@@ -1073,12 +1073,15 @@ class Swarm:
         }  # fmt: skip
 
     def set_pledge(self, user: str, data: dict[str, Any]) -> dict[str, Any]:
-        """Keep what `user` pledges the swarm, and return their pledge as `pledge` does."""
-        pledge = self.pool.set_pledge(user, data.get("models") or {}, data.get("daily_usd"))
+        """Keep what `user` pledges the swarm, and return their pledge as `pledge` does: the share of their Claude
+        quota they had, unless they give another.
+        """
+        share = data.get("quota_pct", self.board.pledge_of(user)["quota_pct"])
+        pledge = self.pool.set_pledge(user, data.get("models") or {}, data.get("daily_usd"), share)
         self._front = None  # the front page shows every pledge
         given = ", ".join(f"{name} x{count}" for name, count in pledge["models"].items()) or "nothing but the GPU pcs"
         cap = f"at most ${pledge['daily_usd']:g} a day" if pledge["daily_usd"] else "no cap a day"
-        logger.info(f"{user} pledges {given}, {cap}")
+        logger.info(f"{user} pledges {given}, {cap}, up to {pledge['quota_pct']:g}% of their Claude quota")
         return self.pledge(user)
 
     # The rounds.

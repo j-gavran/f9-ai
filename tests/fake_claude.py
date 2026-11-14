@@ -1,7 +1,10 @@
 """Stand-in for `claude -p --output-format stream-json`: prints a scripted session as stream events.
 
 It writes its arguments to $FAKE_CLAUDE_ARGS, and $FAKE_CLAUDE_END picks the ending: success (default),
-error (a failed result) or crash (no result, an error on stderr and exit code 1).
+error (a failed result), crash (no result, an error on stderr and exit code 1), limit (the login's usage limit met,
+as Claude Code tells it: a rejected rate_limit_event, then a result that says so), limit-text (the result alone),
+limit-crash (no result, the limit on stderr) or rejected-done (a rejected rate_limit_event, and a session that ends
+well all the same).
 """
 
 import json
@@ -36,6 +39,9 @@ if __name__ == "__main__":
     if end == "crash":
         sys.stderr.write("Error: not logged in\n")
         sys.exit(1)
+    if end == "limit-crash":
+        sys.stderr.write("Error: Claude AI usage limit reached\n")
+        sys.exit(1)
     emit({"type": "system", "subtype": "init", "session_id": "s1"})
     # One turn with a text block and a tool call, streamed as two events with the same message id.
     # Every event of a response carries its usage, as Claude Code streams them.
@@ -57,7 +63,13 @@ if __name__ == "__main__":
         "cache_read_input_tokens": 12000,
         "output_tokens": 75,
     }
-    if end == "error":
+    if end in ("limit", "rejected-done"):
+        info = {"status": "rejected", "resetsAt": 1800000000, "rateLimitType": "five_hour", "isUsingOverage": False}
+        emit({"type": "rate_limit_event", "rate_limit_info": info, "uuid": "u1", "session_id": "s1"})
+    if end in ("limit", "limit-text"):
+        said = "You've hit your limit · resets 3am (Europe/Ljubljana)"
+        emit({"type": "result", "subtype": "success", "is_error": True, "result": said, "usage": usage})
+    elif end == "error":
         emit({"type": "result", "subtype": "error_max_budget_usd", "is_error": True, "result": "", "usage": usage})
     else:
         emit(

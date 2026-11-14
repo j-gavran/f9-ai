@@ -60,6 +60,7 @@ ADDED = (
     ("tasks", "version", "TEXT NOT NULL DEFAULT ''"),
     ("posts", "version", "TEXT NOT NULL DEFAULT ''"),
     ("posts", "evidence", "TEXT NOT NULL DEFAULT '{}'"),
+    ("pledges", "quota_pct", "REAL NOT NULL DEFAULT 50"),
 )
 # The columns taken out since, which a board made before goes without when it opens: table, column.
 DROPPED = (("tasks", "merge"),)  # what its owner said became of a task's accepted work
@@ -67,6 +68,7 @@ DROPPED = (("tasks", "merge"),)  # what its owner said became of a task's accept
 # re-checks of accepted results by a master's agents; the board's own checks, reviews and decisions are the truth.
 DROPPED_TABLES = ("audits",)
 DROPPED_SETTINGS = ("audits", "audit_run")
+SHARE = 50.0  # the share of its Claude quota a pledge gives the swarm unless its user says, in percent: the schema's
 PROMPTS = "config"  # the version of the prompts a subforum runs with when none is chosen: those of the config
 TOOL_VIAS = (
     "board",
@@ -146,7 +148,8 @@ CREATE TABLE IF NOT EXISTS users (
     name TEXT PRIMARY KEY, token TEXT UNIQUE NOT NULL, created REAL NOT NULL, blocked TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS pledges (
-    name TEXT PRIMARY KEY, models TEXT NOT NULL DEFAULT '{}', daily_usd REAL NOT NULL DEFAULT 0, updated REAL NOT NULL
+    name TEXT PRIMARY KEY, models TEXT NOT NULL DEFAULT '{}', daily_usd REAL NOT NULL DEFAULT 0, updated REAL NOT NULL,
+    quota_pct REAL NOT NULL DEFAULT 50
 );
 CREATE TABLE IF NOT EXISTS usage (
     id INTEGER PRIMARY KEY, forum TEXT NOT NULL DEFAULT '', runner TEXT NOT NULL DEFAULT '', time REAL NOT NULL, actor TEXT NOT NULL, role TEXT NOT NULL DEFAULT '',
@@ -371,6 +374,14 @@ def task_number(value: Any) -> int | None:
 def mentioned(text: str) -> set[str]:
     """Return the names that `text` mentions with @, such as worker-2 in "@worker-2, which loss?"."""
     return {name.rstrip("-_") for name in MENTION.findall(text)}
+
+
+def _pledge(row: dict[str, Any]) -> dict[str, Any]:
+    """Return a pledge as its row of the board has it."""
+    return {
+        "models": json.loads(row["models"]), "daily_usd": float(row["daily_usd"]), "quota_pct": float(row["quota_pct"]),
+        "updated": row["updated"],
+    }  # fmt: skip
 
 
 def _rows(rows: list[sqlite3.Row]) -> list[dict[str, Any]]:
@@ -2112,29 +2123,30 @@ class Board:
         return self._all("SELECT name, created, blocked FROM users ORDER BY created")
 
     def pledge_of(self, user: str) -> dict[str, Any]:
-        """Return what `user` gives the swarm: agents at once by model, and dollars a day, 0 for no cap."""
-        row = self._one("SELECT models, daily_usd, updated FROM pledges WHERE name = ?", user)
+        """Return what `user` gives the swarm: agents at once by model, dollars a day, 0 for no cap, and the share of
+        their Claude quota the swarm may use, in percent.
+        """
+        row = self._one("SELECT models, daily_usd, quota_pct, updated FROM pledges WHERE name = ?", user)
         if row is None:
-            return {"models": {}, "daily_usd": 0.0, "updated": None}
-        return {"models": json.loads(row["models"]), "daily_usd": float(row["daily_usd"]), "updated": row["updated"]}
+            return {"models": {}, "daily_usd": 0.0, "quota_pct": SHARE, "updated": None}
+        return _pledge(row)
 
-    def set_pledge(self, user: str, models: dict[str, int], daily_usd: float) -> None:
-        """Keep what `user` gives the swarm: agents at once by model, and dollars a day."""
+    def set_pledge(self, user: str, models: dict[str, int], daily_usd: float, quota_pct: float = SHARE) -> None:
+        """Keep what `user` gives the swarm: agents at once by model, dollars a day and the share of their Claude
+        quota.
+        """
         with self._write() as db:
             db.execute(
-                "INSERT INTO pledges (name, models, daily_usd, updated) VALUES (?, ?, ?, ?) ON CONFLICT(name) DO UPDATE"
-                " SET models = excluded.models, daily_usd = excluded.daily_usd, updated = excluded.updated",
-                (user, json.dumps(models), daily_usd, time.time()),
+                "INSERT INTO pledges (name, models, daily_usd, quota_pct, updated) VALUES (?, ?, ?, ?, ?)"
+                " ON CONFLICT(name) DO UPDATE SET models = excluded.models, daily_usd = excluded.daily_usd,"
+                " quota_pct = excluded.quota_pct, updated = excluded.updated",
+                (user, json.dumps(models), daily_usd, quota_pct, time.time()),
             )
 
     def pledges(self) -> dict[str, dict[str, Any]]:
         """Return what each user gives the swarm, by user."""
-        found = {}
-        for row in self._all("SELECT name, models, daily_usd, updated FROM pledges ORDER BY name"):
-            found[str(row["name"])] = {
-                "models": json.loads(row["models"]), "daily_usd": float(row["daily_usd"]), "updated": row["updated"],
-            }  # fmt: skip
-        return found
+        rows = self._all("SELECT name, models, daily_usd, quota_pct, updated FROM pledges ORDER BY name")
+        return {str(row["name"]): _pledge(row) for row in rows}
 
     def user_of(self, token: str) -> str | None:
         """Return the user whose token is `token`, or None."""

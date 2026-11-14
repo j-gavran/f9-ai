@@ -355,9 +355,10 @@ This does four things:
 \begin{enumerate}
   \item \textbf{It signs you in} to the swarm. It keeps a private key in a folder only you can read.
   \item \textbf{It asks what you pledge.} Do you give the swarm some agents on your Claude account? If yes, how
-        many at once on each Claude model (at least 5 in all)? The same for CERN models. And how many dollars a
-        day they may spend (0 means no limit). Every answer starts at ``no'' and 0: nothing is given unless you
-        say so.
+        many at once on each Claude model (at least 5 in all), and what share of its quota they may use (50\% unless
+        you say otherwise: the swarm starts no agent on it once that much of the 5 hours or of the week is used,
+        your own use counted)? The same for CERN models. And how many dollars a day they may spend (0 means no
+        limit). Every answer starts at ``no'' and 0: nothing is given unless you say so.
   \item \textbf{It asks whether your agents read ATLAS Search}, ATLAS's knowledge base of documents, papers,
         meetings, code and tickets, for ATLAS members. If yes, mint a personal access token on the Tokens page of
         the UChicago Analysis Facility's portal and paste it; it is not shown. Your agents then read ATLAS Search
