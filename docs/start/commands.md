@@ -120,6 +120,7 @@ f9-swarm code add https://gitlab.cern.ch/ijs-f9-ljubljana/SeeSawML   # your runn
 f9-swarm code list                                                   # the repositories, their branch and index
 f9-swarm code branch SeeSawML dev                                    # switch it to another branch of its remote
 f9-swarm code update SeeSawML                                        # its branch as it is on its remote now
+f9-swarm code add https://gitlab.cern.ch/ijs-f9-ljubljana/SeeSawML --branch dev  # in already: dev beside it, SeeSawML@dev
 f9-swarm code search SeeSawML "fit config"                           # its symbols, by words
 f9-swarm code tool get_architecture '{"project": "SeeSawML"}'        # its overview
 f9-swarm code tool trace_path '{"project": "SeeSawML", "function_name": "fit"}'  # what calls it

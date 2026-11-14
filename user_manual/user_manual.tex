@@ -678,6 +678,10 @@ f9-swarm code list                 # its branch, commit and index
   \item \textbf{Update} it, or \textbf{switch} it to another branch, on its page, or with
         \cmd{f9-swarm code update} and \cmd{f9-swarm code branch}: your runner brings it to the branch as it is on
         its remote, and it is indexed again. It is never changed there, nor pushed.
+  \item \textbf{A branch of its own}: add the repository again with another branch, or \ui{Add beside} with a
+        branch chosen on its row. That branch is then an entry of its own, such as
+        \texttt{ijs-f9-ljubljana/SeeSawML@dev}, with its own clone and index, beside the repository, which stays as
+        it is for everyone; the agents compare the two.
   \item \textbf{See its graph}: \ui{Launch graph} beside a repository on the \ui{Code base} page opens its Lens, in
         a new tab: its architecture, its graph and its source. Chrome and Firefox open it as they are; Safari needs
         the line \texttt{127.0.0.1 lens.localhost} in \path{/etc/hosts}. Whoever added a repository, or a master,

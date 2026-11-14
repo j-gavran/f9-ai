@@ -1355,7 +1355,10 @@ def test_the_code_base_page_adds_updates_and_switches_repositories_and_launches_
          updated: 0, updated_by: "", commit: "", subject: "", committed: 0, branches: [], folder: "/ceph/code/tool", graph: {}, project: "tool"},
         {name: "broken", url: "https://x/broken", branch: "main", added_by: "carol", added: now - 5, state: "ready", error: "",
          updated: 0, updated_by: "", commit: "b".repeat(40), subject: "B", committed: now, branches: ["main"], folder: "/ceph/code/broken",
-         graph: {state: "failed", error: "it broke"}, project: "broken"}];
+         graph: {state: "failed", error: "it broke"}, project: "broken"},
+        {name: "ijs-f9-ljubljana/SeeSawML@dev", url: "https://gitlab.cern.ch/ijs-f9-ljubljana/SeeSawML", branch: "dev", added_by: "bob", added: now - 2,
+         state: "ready", error: "", updated: 0, updated_by: "", commit: "c".repeat(40), subject: "On dev", committed: now, branches: ["dev", "main"],
+         folder: "/ceph/code/ijs-f9-ljubljana/SeeSawML@dev", graph: {state: "ready", nodes: 5700, edges: 33900}, project: "ijs-f9-ljubljana-SeeSawML-dev"}];
       let api = async () => ({repos});
       (async () => {
         const list = await viewCode("");
@@ -1374,23 +1377,28 @@ def test_the_code_base_page_adds_updates_and_switches_repositories_and_launches_
     )
     listing = found["list"]
     assert 'id="code-add"' in listing and 'placeholder="https://gitlab.cern.ch/ijs-f9-ljubljana/SeeSawML"' in listing
-    assert listing.count('class="event code-repo"') == 3 and "<iframe" not in listing
+    assert listing.count('class="event code-repo"') == 4 and "<iframe" not in listing
     assert "index of 5,661 nodes and 33,842 edges" in listing and "updated by carol" in listing
     lens = "http://lens.localhost:8765/?project=ijs-f9-ljubljana-SeeSawML&amp;workspace=architecture&amp;token=t0k"
-    assert listing.count('target="_blank" rel="noopener"') == 1  # the one indexed: its Lens, at this page's port
+    assert listing.count('target="_blank" rel="noopener"') == 2  # the two indexed: their Lens, at this page's port
     assert f'<a href="{lens}" target="_blank" rel="noopener" title="Lens of ijs-f9-ljubljana/SeeSawML' in listing
     assert '<option value="dev">dev</option><option value="main" selected>main</option>' in listing
 
     def actions(html: str) -> list[tuple[str, str]]:
         return re.findall(
-            r'data-code="\{&quot;name&quot;:&quot;([\w/.-]+)&quot;,&quot;action&quot;:&quot;(\w+)&quot;\}"', html
+            r'data-code="\{&quot;name&quot;:&quot;([\w/.@-]+)&quot;,&quot;action&quot;:&quot;(\w+)&quot;\}"', html
         )
 
     seesaw = "ijs-f9-ljubljana/SeeSawML"  # a repository by its path on its host, so that forks stay apart
     assert actions(listing) == [
-        (seesaw, "update"), (seesaw, "switch"), (seesaw, "remove"),  # bob's, which bob removes
-        ("broken", "update"), ("broken", "switch"), ("broken", "index"),  # carol's: no Remove for bob
+        (seesaw, "update"), (seesaw, "switch"), (seesaw, "beside"), (seesaw, "remove"),  # bob's, which bob removes
+        ("broken", "update"), ("broken", "switch"), ("broken", "beside"), ("broken", "index"),  # carol's: no Remove
+        (f"{seesaw}@dev", "update"), (f"{seesaw}@dev", "remove"),  # a branch of its own keeps its branch: no switch
     ]  # fmt: skip
+    assert (
+        f'data-code-url="https://gitlab.cern.ch/ijs-f9-ljubljana/SeeSawML" aria-label="Branch of {seesaw}"' in listing
+    )
+    assert f'aria-label="Branch of {seesaw}@dev"' not in listing
     assert f'<a href="#/code/ijs-f9-ljubljana%2FSeeSawML"><b>{seesaw}</b></a>' in listing
     assert "its runner is at it" in listing and "codebase-memory-mcp: it broke" in listing  # tool is being cloned
     assert ("broken", "remove") in actions(found["master"]) and (seesaw, "remove") in actions(found["master"])
@@ -1407,6 +1415,8 @@ def test_the_code_base_page_adds_updates_and_switches_repositories_and_launches_
     assert 'await api("/api/code", {url: link.dataset.codeAdd});' in page  # a submodule's Add adds it by its url
     assert 'const data = action === "switch" ? {repo: name, branch: select ? select.value : ""} : {repo: name};' in page
     assert 'await api(`/api/code/${action === "switch" ? "update" : action}`, data);' in page
+    beside = 'if (action === "beside") await api("/api/code", {url: select.dataset.codeUrl, branch: select.value});'
+    assert beside in page  # the branch chosen, as an entry of its own beside the repository
     assert "No repository nope in the code base" in found["missing"]
     assert "The swarm has no code base" in found["none"] and found["mounts"] == 4
     assert 'if (parts[0] === "code") return viewCode(' in page and '"code"]' in page[page.index("const LIVE") :][:80]
