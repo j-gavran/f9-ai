@@ -26,7 +26,7 @@ from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.copies import CopyError, make_copy, patched_files, repo_root
 from f9_swarm.swarm.link import DaemonLink, token_path
 from f9_swarm.swarm.reservations import AHEAD_DAYS, COMPLAINT_MINUTES, Reservation, reserved_lines, span_text
-from f9_swarm.swarm.tools import CODE_TOOLS, SKILL_SPECS, SPECS, SourceTools
+from f9_swarm.swarm.tools import CODE_GUIDE, CODE_TOOLS, KNOWLEDGE_GUIDE, SKILL_SPECS, SPECS, SourceTools
 
 # The shared sources, described for an agent that has no board.
 SOURCE_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
@@ -42,6 +42,19 @@ SOURCE_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "arxiv_search": SKILL_SPECS["arxiv_search"],
     **{name: SPECS[name] for name in CODE_TOOLS},  # the code base, with codebase-memory-mcp's tools
 }
+# What a client of `f9-swarm mcp` is told, besides the guides of the knowledge base and the code base: of ATLAS Search,
+# and of the agents and pcs of the swarm.
+ATLAS_GUIDE = (
+    "ATLAS Search, with your ATLAS token: ATLAS's internal notes, twiki pages, Indico meetings, papers, GitLab code and "
+    "JIRA tickets. For anything about ATLAS, search it before the web: aos_describe first, to pick a scope, aos_search "
+    "to find, aos_inspect to read a hit before you cite it, aos_aggregate to count."
+)
+AGENTS_GUIDE = (
+    "Agents on the swarm's models: models lists the models, those of the group's GPU pcs first, which are free; "
+    "start_agent starts an agent on a task in the background and returns its id at once; agent_status waits for "
+    "agents and gives their reports, with the patch of what each changed; stop_agent stops one. reserve_pc and "
+    "release_pc keep the swarm off a GPU pc while you use it yourself."
+)
 AGENT_STATES = ("running", "done", "failed", "stopped")
 WAIT_MAX = 600.0  # seconds that agent_status waits at most for agents to end
 POLL = 2.0  # seconds between looks at the agents it waits for
@@ -84,6 +97,10 @@ class ResourceTools(SourceTools, Tools):
     the daemon as you, if you are logged in, and ATLAS Search through `atlas`, if you added it.
     """
 
+    # Loaded when a Claude session starts; the others when it searches for them.
+    upfront: tuple[str, ...] = ("knowledge_search", "code_list_projects", "code_search_graph")
+    intro = "F9 Swarm's shared sources: the F9 group's knowledge base and its code base."
+
     def __init__(
         self,
         workdir: Path,
@@ -96,6 +113,11 @@ class ResourceTools(SourceTools, Tools):
         super().__init__(workdir, mode, config, allow_outside)
         self.client = client
         self.atlas = atlas
+
+    def instructions(self) -> str:
+        """Return what a client of these tools hears of them at the start of its session."""
+        parts = [self.intro, KNOWLEDGE_GUIDE, CODE_GUIDE, *([ATLAS_GUIDE] if self.atlas is not None else [])]
+        return "\n\n".join(parts)
 
     def sources(self) -> dict[str, tuple[str, dict[str, Any], list[str]]]:
         """Return the specs of the shared sources it has: none when you are not logged in."""
@@ -219,6 +241,12 @@ class AssistantTools(ResourceTools):
     models, which it starts, waits for and stops, as `f9-swarm run` runs one. They need no board.
     """
 
+    upfront: tuple[str, ...] = (*ResourceTools.upfront, "start_agent")
+    intro = (
+        "F9 Swarm: the F9 group's shared resources. Search these tools when a task needs the group's papers and "
+        "documents, its code, ATLAS's internal knowledge, or agents on the group's GPU models."
+    )
+
     def __init__(
         self,
         config: Config,
@@ -233,6 +261,10 @@ class AssistantTools(ResourceTools):
         self.given = workdir  # the folder of `f9-swarm mcp -C`, such as the chat's
         self.roots: Callable[[], list[Path]] = list  # the client's workspace folders, as its server asks for them
         self.asker: Callable[[], str] = str  # the name of the client, such as VS Code, as its server heard it
+
+    def instructions(self) -> str:
+        """Return what your Claude Code hears of these tools at the start of its session: the agents too."""
+        return f"{super().instructions()}\n\n{AGENTS_GUIDE}"
 
     def folder(self, workdir: str) -> Path:
         """Return the folder an agent with files works on a copy of: `workdir`, else that of `f9-swarm mcp -C`, such

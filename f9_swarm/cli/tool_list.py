@@ -1,12 +1,12 @@
-"""`f9-swarm list-all-tools` and `list-all-mcp-tools`: every tool of the swarm's agents, as their models see it, the
-definition that goes with each request, with its size; and every tool of the swarm's MCP servers, as each lists it to
-Claude Code and VS Code. Each after how much each kind of agent or client carries, so that the tools can be cut to what
-they need.
+"""`f9-swarm list-all-tools` and `list-all-mcp-tools`: what the swarm's agents, and the clients of its MCP servers, carry
+with every request, then each tool in a line under who has it; a tool's whole definition, as its model or client gets
+it, when asked by its name, or every one with --full.
 """
 
 import argparse
 import json
 import sys
+import textwrap
 from pathlib import Path
 from typing import Any
 
@@ -29,24 +29,30 @@ from f9_swarm.swarm.resources import (
 from f9_swarm.swarm.tools import LEADERBOARD, REPORTS, SKILL_SPECS, SPECS, STAFF, SwarmTools, board_tools
 
 CHARS_PER_TOKEN = 4  # a rough count of a definition's tokens: a model's own tokenizer makes it exact
+WIDTH = 120  # of a line of the lists
+NAMES = 32  # the column of the tools' names
+UPFRONT = {"anthropic/alwaysLoad": True}  # the mark of a tool that a Claude session loads at its start
 YOURS = "f9-swarm"  # the server of `f9-swarm mcp` in your own Claude Code, as the docs add it, and a Claude subagent's
 BOARD = "swarm"  # the board's server in the session of a Claude agent of a subforum, as member.py names it
-Groups = list[tuple[str, str, dict[str, dict[str, Any]]]]  # each group's title, who has it, and its tools by name
+Tools = dict[str, dict[str, Any]]  # tools by name: each one's definition, as its model or client gets it
+Group = tuple[str, Tools, str]  # who has the tools, the tools, and what a client reads of them at a session's start
 
 
 def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     """Add `list-all-tools` and `list-all-mcp-tools` to `commands`."""
-    commands.add_parser(
-        "list-all-tools", parents=[common], help="every tool of the agents, as their models see it, with its size"
-    )
-    commands.add_parser(
-        "list-all-mcp-tools",
-        parents=[common],
-        help="every tool of the swarm's MCP servers, as Claude Code and VS Code get it, with its size",
-    )
+    for name, text in (
+        ("list-all-tools", "every tool of the agents, as their models see it, with its size"),
+        (
+            "list-all-mcp-tools",
+            "every tool of the swarm's MCP servers, as Claude Code and VS Code get it, with its size",
+        ),
+    ):
+        command = commands.add_parser(name, parents=[common], help=text)
+        command.add_argument("names", nargs="*", help="tools to show whole, as their model gets them: code_trace_path")
+        command.add_argument("--full", action="store_true", help="show every tool whole")
 
 
-def definitions(specs: dict[str, tuple[str, dict[str, Any], list[str]]]) -> dict[str, dict[str, Any]]:
+def definitions(specs: dict[str, tuple[str, dict[str, Any], list[str]]]) -> Tools:
     """Return the definitions of the tools of `specs`, by name, as an agent's model gets them with each request."""
     found = {}
     for name, (description, properties, required) in specs.items():
@@ -54,56 +60,54 @@ def definitions(specs: dict[str, tuple[str, dict[str, Any], list[str]]]) -> dict
     return found
 
 
-def size(found: dict[str, dict[str, Any]]) -> int:
+def size(found: Tools) -> int:
     """Return the characters of the definitions of `found`, as JSON."""
     return sum(len(json.dumps(definition)) for definition in found.values())
 
 
-def files_of(mode: str) -> dict[str, dict[str, Any]]:
+def files_of(mode: str) -> Tools:
     """Return the definitions of the file tools of `mode`."""
     return definitions({name: TOOL_SPECS[name] for name in MODE_TOOLS[mode]})
 
 
-def groups_of(atlas: dict[str, dict[str, Any]]) -> Groups:
-    """Return the tools of the agents in groups, by who has them, with ATLAS Search's `atlas`: each group's title,
-    who has it, and its tools.
-    """
-    modes = "; ".join(f"{mode}: {', '.join(names) or 'none'}" for mode, names in MODE_TOOLS.items())
-    groups = [
-        ("File tools", f"every agent, by the mode of its role: {modes}", files_of("full")),
-        (
-            "The board's",
-            "every agent of a subforum: the board, the knowledge base and the code base",
-            definitions(SPECS),
-        ),
+def groups_of(atlas: Tools) -> list[Group]:
+    """Return the tools of the agents in groups, by who has them, with ATLAS Search's `atlas`."""
+    modes: list[str] = []
+    before: set[str] = set()
+    for mode, names in MODE_TOOLS.items():  # each mode has those of the one before, and more
+        more = [name for name in names if name not in before]
+        if more:
+            modes.append(f"{mode} {'adds' if before else 'has'} {', '.join(more)}")
+        before.update(names)
+    groups: list[Group] = [
+        (f"File tools: every agent, by the mode of its role ({'; '.join(modes)})", files_of("full"), ""),
+        ("The board's: every agent of a subforum, with the knowledge base and the code base", definitions(SPECS), ""),
     ]
     for kind, specs in STAFF.items():
-        groups.append((f"Tasks of {kind}", f"an agent on a task of {kind}, besides the board's", definitions(specs)))
+        groups.append((f"Tasks of {kind}: an agent on a task of {kind}, besides the board's", definitions(specs), ""))
     reports = {}
     for kind, spec in REPORTS.items():
-        reports[f"report, of a task of {kind}"] = definitions({"report": spec})["report"]
-    groups.append(("Reports", "an agent on a task, the report of its kind, which ends it", reports))
-    groups.append(("Skills", "an agent whose skills give them, such as research", definitions(SKILL_SPECS)))
-    groups.append(("The leaderboard", "the roles that moderate or decide", definitions({"leaderboard": LEADERBOARD})))
-    groups.append(("The Admin's", "the Admin of a subforum", definitions(ADMIN_SPECS)))
-    groups.append(("Without a board", "f9-swarm run, chat and mcp, when you are logged in", definitions(SOURCE_SPECS)))
+        reports[f"report ({kind})"] = definitions({"report": spec})["report"]
+    groups.append(("Reports: an agent on a task, the report of its kind, which ends it", reports, ""))
+    groups.append(("Skills: an agent whose skills give them, such as research", definitions(SKILL_SPECS), ""))
+    leaderboard = definitions({"leaderboard": LEADERBOARD})
+    groups.append(("The leaderboard: the roles that moderate or decide", leaderboard, ""))
+    groups.append(("The Admin's: the Admin of a subforum", definitions(ADMIN_SPECS), ""))
     groups.append(
-        ("f9-swarm mcp's own", "your own Claude Code and VS Code, besides those", definitions(ASSISTANT_SPECS))
+        ("Without a board: f9-swarm run, chat and mcp, when you are logged in", definitions(SOURCE_SPECS), "")
     )
+    groups.append(("f9-swarm mcp's own: your Claude Code and VS Code, besides those", definitions(ASSISTANT_SPECS), ""))
     if atlas:
-        groups.append(("ATLAS Search", "every agent of a user who added their ATLAS token", atlas))
+        groups.append(("ATLAS Search: every agent of a user who added their ATLAS token", atlas, ""))
     return groups
 
 
-def carried(atlas: dict[str, dict[str, Any]]) -> list[tuple[str, dict[str, dict[str, Any]]]]:
+def carried(atlas: Tools) -> list[tuple[str, Tools]]:
     """Return what each kind of agent carries with each request, with ATLAS Search's `atlas`: who, and its tools."""
-    found = [(f"the file tools of mode {mode}", files_of(mode)) for mode in MODE_TOOLS]
+    found = [(f"file tools of mode {mode}", files_of(mode)) for mode in MODE_TOOLS]
     for kind in REPORTS:
         found.append(
-            (
-                f"an agent of a subforum on a task of {kind}, besides its file tools",
-                definitions(board_tools(kind, [kind])),
-            )
+            (f"a subforum's agent on a task of {kind}, besides its file tools", definitions(board_tools(kind, [kind])))
         )
     found.append(("the Admin of a subforum", definitions(ADMIN_SPECS)))
     found.append(("f9-swarm run and chat, besides the file tools", definitions(SOURCE_SPECS)))
@@ -113,20 +117,48 @@ def carried(atlas: dict[str, dict[str, Any]]) -> list[tuple[str, dict[str, dict[
     return found
 
 
-def write(heading: str, intro: str, carrying: str, carried: list[tuple[str, dict[str, Any]]], groups: Groups) -> None:
-    """Print `heading` and `intro`, what each of `carried` carries with every request under `carrying`, then the tools
-    of `groups`, each written once, by its name.
+def described(definition: dict[str, Any]) -> str:
+    """Return the description of `definition`, of an agent's tool or of an MCP server's."""
+    return str(definition.get("function", definition).get("description") or "")
+
+
+def line(text: str, width: int) -> str:
+    """Return the first sentence of `text`, on one line of at most `width` characters."""
+    text = " ".join(text.split())
+    end = text.find(". ")
+    first = text[: end + 1] if end >= 0 else text
+    return first if len(first) <= width else f"{first[: width - 1].rstrip()}…"
+
+
+def table(head: str, rows: list[tuple[str, int, int, int | None]], start: str = "") -> None:
+    """Print table `rows` under `head`: who, their tools, their tokens, and with `start` the tokens that a session reads
+    at its start.
     """
     out = sys.stdout
-    out.write(f"# {heading}\n\n{intro} Tokens are counted at {CHARS_PER_TOKEN} characters each.\n\n## {carrying}\n\n")
-    for who, found in carried:
-        chars = size(found)
-        out.write(f"- {who}: {len(found)} tools, {chars} characters, about {chars // CHARS_PER_TOKEN} tokens\n")
-    if not any(title == "ATLAS Search" for title, _, _ in groups):
-        out.write("- ATLAS Search's tools are not listed: you added no ATLAS token, or ATLAS Search does not answer\n")
-    shown: set[str] = set()  # the definitions written, as JSON: one that several groups have is written once
-    for title, who, found in groups:
-        out.write(f"\n## {title}: {len(found)} tools, {size(found)} characters\n\nFor {who}.\n")
+    out.write(f"{head:<76} {'tools':>5} {'tokens':>8}{f' {start:>13}' if start else ''}\n")
+    for who, count, chars, first in rows:
+        out.write(f"  {who:<74} {count:>5} {chars // CHARS_PER_TOKEN:>8,}")
+        out.write(f" {first // CHARS_PER_TOKEN:>13,}\n" if first is not None else "\n")
+
+
+def catalog(groups: list[Group], upfront: bool = False) -> None:
+    """Print the tools of `groups` in a line each, under who has them, with what a client reads of a group at a
+    session's start; a tool that groups before had, as it is, by its name alone. With `upfront`, mark the tools that
+    load at a session's start.
+    """
+    out = sys.stdout
+    shown: set[str] = set()  # the definitions written, as JSON
+    told: set[str] = set()  # the instructions written
+    named: dict[tuple[str, ...], str] = {}  # the lists of tools as above written, with who had them first
+    for who, found, instructions in groups:
+        head = f"{who}: {len(found)} tools, about {size(found) // CHARS_PER_TOKEN:,} tokens"
+        out.write(f"\n{textwrap.fill(head, WIDTH, subsequent_indent='  ')}\n")
+        if instructions and instructions not in told:
+            told.add(instructions)
+            out.write(f"  What Claude reads of it when a session starts ({len(instructions):,} characters):\n")
+            for paragraph in instructions.split("\n\n"):
+                wrapped = textwrap.wrap(paragraph, WIDTH - 6)
+                out.write("".join(f"    | {text}\n" for text in wrapped) + "    |\n")
         same = []
         for name, definition in found.items():
             text = json.dumps(definition)
@@ -134,70 +166,140 @@ def write(heading: str, intro: str, carrying: str, carried: list[tuple[str, dict
                 same.append(name)
                 continue
             shown.add(text)
-            out.write(f"\n### {name}: {len(text)} characters, about {len(text) // CHARS_PER_TOKEN} tokens\n\n")
-            out.write(f"```json\n{json.dumps(definition, indent=2, ensure_ascii=False)}\n```\n")
-        if same:
-            out.write(f"\nAs above: {', '.join(same)}.\n")
+            mark = "* " if upfront and definition.get("_meta") == UPFRONT else "  "
+            tokens = len(text) // CHARS_PER_TOKEN
+            out.write(f"  {mark}{name:<{NAMES}} {tokens:>5}  {line(described(definition), WIDTH - NAMES - 12)}\n")
+        if tuple(same) in named:
+            out.write(f"    As above: the same {len(same)} tools as for {named[tuple(same)]}.\n")
+        elif same:
+            named[tuple(same)] = who
+            out.write(
+                textwrap.fill(f"As above: {', '.join(same)}.", WIDTH, initial_indent="    ", subsequent_indent="    ")
+            )
+            out.write("\n")
 
 
-def main(args: argparse.Namespace, config: Config) -> int:
-    """Print what each kind of agent carries with each request, then every tool, as the agents' models see it."""
-    reads = atlas_tools(config)
-    atlas = {name: tool_schema(name, text, schema) for name, (text, schema) in (reads.specs if reads else {}).items()}
-    write(
-        "The tools of F9 Swarm's agents",
-        "Each tool as its definition goes with every request to an agent's model; Claude Code gets the same through "
-        "MCP, with its parameters as inputSchema.",
-        "What each agent carries with every request",
-        carried(atlas),
-        groups_of(atlas),
-    )
+def whole(groups: list[Group], names: list[str]) -> int:
+    """Print the whole definitions of the tools of `groups` named `names`, or of every one without names, each once;
+    1 when a name is no tool. A name may be one that Claude Code gives a tool, such as mcp__swarm__report.
+    """
+    out = sys.stdout
+    asked = {name: name.split("__", 2)[-1] if name.startswith("mcp__") else name for name in names}
+    shown: set[str] = set()
+    found: set[str] = set()
+    for who, tools, _ in groups:
+        for name, definition in tools.items():
+            bare = str(definition.get("function", definition).get("name") or name)
+            if names and name not in asked.values() and bare not in asked.values():
+                continue
+            found.update((name, bare))
+            text = json.dumps(definition)
+            if text in shown:
+                continue
+            shown.add(text)
+            out.write(f"\n{name}, for {who.split(':')[0]}: {len(text):,} characters, about ")
+            out.write(
+                f"{len(text) // CHARS_PER_TOKEN:,} tokens\n{json.dumps(definition, indent=2, ensure_ascii=False)}\n"
+            )
+    missing = [name for name in names if asked[name] not in found]
+    if missing:
+        sys.stderr.write(f"No tool {', '.join(missing)}.\n")
+        return 1
     return 0
 
 
-def listed(tools: ToolSet, server: str) -> dict[str, dict[str, Any]]:
-    """Return what the MCP server of `tools` lists, each tool by the name Claude Code gives it on `server`."""
-    return {f"mcp__{server}__{entry['name']}": entry for entry in BoardServer(tools).tool_list()}
+def main(args: argparse.Namespace, config: Config) -> int:
+    """Print what each kind of agent carries with each request, then every tool in a line, or whole on asking."""
+    reads = atlas_tools(config)
+    atlas = {name: tool_schema(name, text, schema) for name, (text, schema) in (reads.specs if reads else {}).items()}
+    groups = groups_of(atlas)
+    if args.names or args.full:
+        return whole(groups, args.names)
+    intro = (
+        f"What an agent's model gets with every request, at about {CHARS_PER_TOKEN} characters a token. A tool's "
+        "whole definition, as the model gets it: f9-swarm list-all-tools NAME, or every one with --full."
+    )
+    sys.stdout.write(f"The tools of F9 Swarm's agents\n\n{textwrap.fill(intro, WIDTH)}\n\n")
+    rows: list[tuple[str, int, int, int | None]] = [
+        (who, len(found), size(found), None) for who, found in carried(atlas)
+    ]
+    table("What each agent carries", rows)
+    if not atlas:
+        sys.stdout.write(
+            "  ATLAS Search's tools are not listed: you added no ATLAS token, or ATLAS Search does not answer.\n"
+        )
+    catalog(groups)
+    return 0
+
+
+def listed(tools: ToolSet) -> Tools:
+    """Return what the MCP server of `tools` lists, by name."""
+    return {entry["name"]: entry for entry in BoardServer(tools).tool_list()}
+
+
+def at_start(found: Tools, instructions: str) -> int:
+    """Return the characters a Claude session reads of the server of `found` at its start: its instructions, the
+    tools that load upfront, and the names of the others.
+    """
+    upfront = {name: entry for name, entry in found.items() if entry.get("_meta") == UPFRONT}
+    return len(instructions) + size(upfront) + sum(len(name) for name in found if name not in upfront)
 
 
 def mcp_main(args: argparse.Namespace, config: Config) -> int:
-    """Print what each client of the swarm's MCP servers carries with each request, then every tool, as its server
-    lists it.
+    """Print what each client of the swarm's MCP servers carries, then every tool in a line under its server, with
+    what Claude reads of the server when a session starts; or tools whole on asking.
     """
     reads = atlas_tools(config)
     nobody = HubClient(0, "")  # the servers' tools are listed here, never called
     folder = Path.cwd()
-    yours = listed(AssistantTools(config, config_path(args.config), nobody, reads, folder), YOURS)
-    sources = listed(ResourceTools(folder, "none", ToolsConfig(), nobody), YOURS)
-    carried = [("your own Claude Code and VS Code, through f9-swarm mcp", yours), ("a subagent on Claude", sources)]
-    groups: Groups = [
-        ("f9-swarm mcp", f"your own Claude Code and VS Code, as server {YOURS}", yours),
-        ("A subagent's", f"a user's subagent on Claude, as server {YOURS}", sources),
+    yours_tools = AssistantTools(config, config_path(args.config), nobody, reads, folder)
+    sources_tools = ResourceTools(folder, "none", ToolsConfig(), nobody)
+    admin_tools = AdminTools(nobody)
+    groups: list[Group] = [
+        (
+            f"f9-swarm mcp, server {YOURS}: your own Claude Code and VS Code",
+            listed(yours_tools),
+            yours_tools.instructions(),
+        ),
+        (f"Server {YOURS} of a subagent on Claude", listed(sources_tools), sources_tools.instructions()),
     ]
+    rows = [("your own Claude Code and VS Code: f9-swarm mcp", groups[0]), ("a subagent on Claude", groups[1])]
     for kind in REPORTS:
         tools = SwarmTools(folder, "none", ToolsConfig(), nobody, {"kind": kind, "role_kinds": [kind]})
-        board = listed(tools, BOARD)
-        carried.append((f"a Claude agent of a subforum on a task of {kind}", board))
-        groups.append(
-            (f"A task of {kind}", f"a Claude agent of a subforum on a task of {kind}, as server {BOARD}", board)
+        group = (
+            f"Server {BOARD} of a Claude agent of a subforum, on a task of {kind}",
+            listed(tools),
+            tools.instructions(),
         )
-    admin = listed(AdminTools(nobody), ADMIN_SERVER)
-    carried.append(("the Admin of a subforum on Claude", admin))
-    groups.append(("The Admin's", f"the Admin of a subforum on Claude, as server {ADMIN_SERVER}", admin))
-    if reads is not None:  # its own server, which a Claude session reaches itself
-        atlas = {}
-        for name, (text, schema) in reads.specs.items():
-            atlas[f"mcp__{ATLAS_SERVER}__{name}"] = {"name": name, "description": text, "inputSchema": schema}
-        carried.append(("ATLAS Search, besides, in a Claude session of a user who added their token", atlas))
-        groups.append(
-            ("ATLAS Search", f"a Claude session of a user who added their token, as server {ATLAS_SERVER}", atlas)
-        )
-    write(
-        "The tools of F9 Swarm's MCP servers",
-        "Each tool as its MCP server lists it to Claude Code or VS Code, under the name Claude Code gives it: mcp__, "
-        "the server's name and the tool's. Your own Claude Code names f9-swarm mcp as you added it, f9-swarm in the docs.",
-        "What each client carries with every request",
-        carried,
-        groups,
+        groups.append(group)
+        rows.append((f"a subforum's Claude agent on a task of {kind}", group))
+    groups.append(
+        (f"Server {ADMIN_SERVER} of the Admin of a subforum on Claude", listed(admin_tools), admin_tools.instructions())
     )
+    rows.append(("the Admin of a subforum on Claude", groups[-1]))
+    if reads is not None:  # its own server, which a Claude session reaches itself
+        atlas = {
+            name: {"name": name, "description": text, "inputSchema": schema}
+            for name, (text, schema) in reads.specs.items()
+        }
+        groups.append((f"Server {ATLAS_SERVER} of ATLAS Search, for a user who added their token", atlas, ""))
+        rows.append(("ATLAS Search's own server, besides, for a user who added their token", groups[-1]))
+    if args.names or args.full:
+        return whole(groups, args.names)
+    intro = (
+        "At the start of a session, Claude Code shows Claude a server's instructions and the names of its tools alone, "
+        "and loads a tool's description and parameters when Claude searches for it; a tool marked * loads at once. "
+        f"Claude Code names a tool mcp__SERVER__NAME. About {CHARS_PER_TOKEN} characters a token. A tool's whole "
+        "tools/list entry: f9-swarm list-all-mcp-tools NAME, or every one with --full."
+    )
+    sys.stdout.write(f"The tools of F9 Swarm's MCP servers\n\n{textwrap.fill(intro, WIDTH)}\n\n")
+    lines: list[tuple[str, int, int, int | None]] = []
+    for who, (_, found, instructions) in rows:
+        lines.append((who, len(found), size(found), at_start(found, instructions)))
+    table("What each client carries", lines, "at its start")
+    if reads is None:
+        sys.stdout.write(
+            "  ATLAS Search's tools are not listed: you added no ATLAS token, or ATLAS Search does not answer.\n"
+        )
+    catalog(groups, upfront=True)
     return 0

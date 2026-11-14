@@ -583,6 +583,25 @@ def board_tools(
 
 
 CODE_TOOLS = ("code_list_projects", "code_read", *TOOLS)  # every agent's and user's
+# What a client of an MCP server is told of its tools at the start of a session, when Claude Code shows it their names
+# alone: of the knowledge base, and of the code base.
+KNOWLEDGE_GUIDE = (
+    "The knowledge base: the papers, PDFs, manuals, web pages and forum threads that the F9 group keeps, most with a "
+    "summary. When a task needs what an outside source says, search it with knowledge_search before the web or your "
+    "memory, and read a document, a file of it, or the passages that answer a question with knowledge_read; "
+    "arxiv_search searches arXiv itself."
+)
+CODE_GUIDE = (
+    "The code base: the git repositories the users added, such as the group's analysis code and athena, indexed by "
+    "codebase-memory-mcp. Every code_ tool takes a repository as its project: its name, such as atlas/athena, its "
+    "last part, such as athena, or a branch added as an entry of its own, such as SeeSawML@dev. Start with "
+    "code_list_projects, then code_get_architecture for a repository's overview. Find symbols with code_search_graph "
+    "and text with code_search_code, follow what calls what with code_trace_path, and read a symbol with "
+    "code_get_code_snippet and a file with code_read. code_query_graph runs Cypher on the graph; code_detect_changes "
+    "shows what a branch's commits reach, with base_branch main; code_compare_graphs compares a repository with a "
+    "branch or a fork of it; code_index_status, code_check_index_coverage and code_get_graph_schema describe an index; "
+    "code_manage_adr reads a repository's decision record. The repositories are shared copies: never change them."
+)
 
 
 class CodeTools:
@@ -747,6 +766,9 @@ class SourceTools(CodeTools):
 class SwarmTools(SourceTools, Tools):
     """The file tools of `mode`, plus the board, messages and the report of task `task`."""
 
+    # Loaded when a Claude session starts; the others when it searches for them.
+    upfront: tuple[str, ...] = ("report", "post", "board_search")
+
     def __init__(
         self,
         workdir: Path,
@@ -767,6 +789,13 @@ class SwarmTools(SourceTools, Tools):
         self.reported: int | None = None  # the post of the report, once there is one
         self.role_kinds = [str(kind) for kind in task.get("role_kinds") or []]  # its role's kinds, which may add tools
         self.skill_tools = [str(name) for name in task.get("skill_tools") or []]  # and its skills, such as research
+
+    def instructions(self) -> str:
+        """Return what a Claude agent of a subforum hears of these tools at the start of its session."""
+        return (
+            "Your subforum's board: read and search it, post what you find, message the other agents, and hand your "
+            f"task in with report, which ends it.\n\n{KNOWLEDGE_GUIDE}\n\n{CODE_GUIDE}"
+        )
 
     def finishes(self, name: str) -> bool:
         """Return whether tool `name` hands the task's report in."""
