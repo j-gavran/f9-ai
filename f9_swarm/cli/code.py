@@ -22,7 +22,12 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     actions.add_parser("list", parents=[common], help="the repositories, with their branch, commit and index")
     add = actions.add_parser("add", parents=[common], help="add a repository: your runner clones it with your ssh key")
     add.add_argument("url", help="its https or ssh URL, such as https://gitlab.cern.ch/ijs-f9-ljubljana/SeeSawML")
-    add.add_argument("--branch", default="", help="its branch (default: the remote's default)")
+    add.add_argument(
+        "--branch",
+        default="",
+        help="its branch (default: the remote's default); of a repository in already, that branch as an entry of its "
+        "own beside it, such as REPO@dev",
+    )
     update = actions.add_parser(
         "update", parents=[common], help="update a repository to its branch as it is on its remote now"
     )

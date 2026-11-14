@@ -235,7 +235,14 @@ def test_a_runner_clones_updates_and_removes_a_repository_with_git_and_never_pus
     status, _, said = run_job({**job, "action": "sync", "branch": "main"}, str(code))
     assert status == "done" and json.loads(said)["subject"] == "Second" and (folder / "a.txt").read_text() == "two\n"
     assert json.loads(run_job({**job, "action": "sync", "branch": ""}, str(code))[2])["branch"] == "main"  # its own
-    for elsewhere in (tmp_path / "elsewhere", code / ".." / "elsewhere", code / "grp" / ".." / ".." / "x", code):
+    beside = {**job, "dir": str(code / "grp" / "proj@dev"), "branch": "dev"}  # a branch of its own, beside it
+    status, _, said = run_job(beside, str(code))
+    assert status == "done" and json.loads(said)["branch"] == "dev" and (code / "grp" / "proj@dev" / "dev.txt").exists()
+    assert run_job({"action": "remove", "dir": str(code / "grp" / "proj@dev")}, str(code)) == ["done", 0, "{}"]
+    for elsewhere in (
+        tmp_path / "elsewhere", code / ".." / "elsewhere", code / "grp" / ".." / ".." / "x", code,
+        code / "grp" / "proj@x" / ".." / ".." / "y",
+    ):  # fmt: skip
         refused = run_job({**job, "dir": str(elsewhere)}, str(code))
         assert refused[0] == "fail" and "is not a folder of the code base here" in refused[2]
     assert run_job(job, "")[0] == "fail"  # a runner of a config without a code base
@@ -508,6 +515,94 @@ def test_a_user_adds_a_repository_that_their_runner_clones_and_codebase_memory_i
     assert reasons[-1] == f"bob removed {FULL} from the code base"
     daemon.code.close()  # as the daemon stops: codebase-memory-mcp's daemon, with Lens
     assert calls(cache)[-1] == ["daemon", "stop"]
+
+
+def test_a_branch_of_a_repository_is_an_entry_of_its_own_beside_it_with_its_own_clone_and_index(
+    master,  # noqa: F811  the fixture
+    tmp_path,
+):
+    daemon = master.daemon
+    code = tmp_path / "code"
+    code.mkdir()
+    cache = tmp_path / "cbm"
+    daemon.code = CodeBase(code, daemon.board, daemon.pool, Memory(str(fake_cbm(tmp_path)), cache, code, 9749))
+    runner = Runner("bob", "pc9", {}, 0.0, {CODE: None}, None)
+    daemon.pool.runners[runner.token] = runner
+    url = "https://gitlab.cern.ch/ijs-f9-ljubljana/SeeSawML"
+    state = {"commit": "a" * 40, "subject": "First", "committed": 1.0, "branches": ["dev", "feature/fit", "main"]}
+    group = code / "ijs-f9-ljubljana"
+
+    def cloned(name: str, branch: str, folder: Path) -> None:
+        job = next_job(runner)
+        assert (job["action"], job["dir"], job["branch"]) == ("clone", str(folder), branch)
+        folder.mkdir(parents=True)
+        (folder / "fit.py").write_text("x = 1\n")
+        answer(daemon, runner, job, {**state, "branch": branch or "main"})
+        wait_for(lambda: repo_of(master, master.bob, name)["graph"].get("state") == "ready")
+
+    def tool(name: str, arguments: dict) -> httpx.Response:
+        return call(master, master.bob, "/api/code/tool", {"tool": name, "arguments": arguments})
+
+    call(master, master.bob, "/api/code", {"url": url})
+    cloned("ijs-f9-ljubljana/SeeSawML", "", group / "SeeSawML")
+    for same in ("", "main"):  # the repository again, of the branch it has: in already
+        refused = call(master, master.bob, "/api/code", {"url": url, "branch": same})
+        assert (
+            refused.status_code == 400 and "add another branch of it as an entry of its own" in refused.json()["error"]
+        )
+    dev = call(master, master.bob, "/api/code", {"url": url, "branch": "dev"}).json()
+    assert (dev["name"], dev["branch"], dev["project"]) == (
+        "ijs-f9-ljubljana/SeeSawML@dev",
+        "dev",
+        "ijs-f9-ljubljana-SeeSawML-dev",
+    )  # its project as codebase-memory-mcp names it, dashes for its slashes and its '@'
+    cloned("ijs-f9-ljubljana/SeeSawML@dev", "dev", group / "SeeSawML@dev")
+    indexed = {"repo_path": str(group / "SeeSawML@dev"), "name": "ijs-f9-ljubljana-SeeSawML-dev"}
+    assert asked(cache)[-1] == ["index_repository", indexed]
+    seesaw = repo_of(master, master.bob, "ijs-f9-ljubljana/SeeSawML")
+    assert seesaw["branch"] == "main" and seesaw["folder"] == str(group / "SeeSawML")  # as it is, for everyone
+    again = call(master, master.bob, "/api/code", {"url": url, "branch": "dev"})
+    assert (
+        again.status_code == 400
+        and "ijs-f9-ljubljana/SeeSawML@dev is in the code base already" in again.json()["error"]
+    )
+    fit = call(master, master.bob, "/api/code", {"url": url, "branch": "feature/fit"}).json()
+    assert (fit["name"], fit["project"]) == (
+        "ijs-f9-ljubljana/SeeSawML@feature/fit",
+        "ijs-f9-ljubljana-SeeSawML-feature-fit",
+    )
+    cloned("ijs-f9-ljubljana/SeeSawML@feature/fit", "feature/fit", group / "SeeSawML@feature~fit")  # no branch has '~'
+    compared = tool("compare_graphs", {"base_project": "SeeSawML", "target_project": "SeeSawML@dev"}).json()
+    assert compared == (
+        'compare_graphs {"base_project": "ijs-f9-ljubljana-SeeSawML", "target_project": "ijs-f9-ljubljana-SeeSawML-dev"}'
+    )  # what the branch changed
+    changes = tool("detect_changes", {"project": "SeeSawML@dev", "base_branch": "main"}).json()
+    assert changes == 'detect_changes {"base_branch": "origin/main", "project": "ijs-f9-ljubljana-SeeSawML-dev"}'
+    assert tool("detect_changes", {"project": "SeeSawML@dev", "base_branch": "origin/main"}).json() == changes
+    for name in ("dev", "fit", "SeeSawML@fit", "feature/fit", "SeeSawML@feature"):  # whole parts, its branch whole
+        assert tool("search_graph", {"project": name, "query": "x"}).status_code == 404, name
+    assert tool("search_graph", {"project": "SeeSawML@feature/fit", "query": "x"}).status_code == 200
+    kept = call(master, master.bob, "/api/code/update", {"repo": "SeeSawML@dev", "branch": "main"})
+    assert kept.status_code == 400 and kept.json()["error"] == (
+        "ijs-f9-ljubljana/SeeSawML@dev keeps its own branch: add ijs-f9-ljubljana/SeeSawML@main beside it."
+    )
+    assert call(master, master.bob, "/api/code/update", {"repo": "SeeSawML@dev"}).json()["state"] == "updating"
+    job = next_job(runner)
+    assert (job["action"], job["branch"], job["dir"]) == ("sync", "dev", str(group / "SeeSawML@dev"))  # its own branch
+    answer(daemon, runner, job, {**state, "branch": "dev", "commit": "b" * 40})
+    wait_for(lambda: repo_of(master, master.bob, "ijs-f9-ljubljana/SeeSawML@dev")["commit"] == "b" * 40)
+    removed = {}
+
+    def deliver():
+        job = next_job(runner)
+        removed.update(job)
+        answer(daemon, runner, job, {})
+
+    threading.Thread(target=deliver, daemon=True).start()
+    gone = call(master, master.bob, "/api/code/remove", {"repo": "SeeSawML@dev"}).json()
+    assert gone == {"removed": "ijs-f9-ljubljana/SeeSawML@dev"} and removed["dir"] == str(group / "SeeSawML@dev")
+    wait_for(lambda: asked(cache)[-1] == ["delete_project", {"project": "ijs-f9-ljubljana-SeeSawML-dev"}])
+    assert "ijs-f9-ljubljana/SeeSawML" in daemon.code.repos  # the repository stays, and its other branch
 
 
 def test_the_daemon_runs_the_codebase_memory_mcp_of_its_config_beside_its_board_with_lens(swarm, tmp_path):  # noqa: F811

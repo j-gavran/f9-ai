@@ -1433,7 +1433,7 @@ async function viewCode(open) {
     }
   });
   const head = `<div class="card goal"><div class="label">Code base</div><h2>The code the agents read</h2>
-    <div class="meta">Git repositories the users add. Your runner clones one with your ssh key into the shared folder on ceph, where every agent reads it. Any user updates it, or switches it to another branch, as it is on its remote: it is never changed here, nor pushed. After each change codebase-memory-mcp indexes its code, with no model: every file, class and function, and what calls, imports and inherits what, searched by words and by meaning. Its Lens shows a repository's architecture and graph, and its source. A repository goes by its path on its host, such as atlas/athena, so that forks of one name stay apart; its submodules are left out, each to add as a repository of its own. The agents have every tool of codebase-memory-mcp that reads an index, as code_search_graph, code_trace_path and the other code_ tools, with code_list_projects and code_read, and so does your own Claude Code, with <code>f9-swarm mcp</code>; in a terminal, <code>f9-swarm code</code>.</div>
+    <div class="meta">Git repositories the users add. Your runner clones one with your ssh key into the shared folder on ceph, where every agent reads it. Any user updates it, or switches it to another branch, as it is on its remote: it is never changed here, nor pushed. After each change codebase-memory-mcp indexes its code, with no model: every file, class and function, and what calls, imports and inherits what, searched by words and by meaning. Its Lens shows a repository's architecture and graph, and its source. A repository goes by its path on its host, such as atlas/athena, so that forks of one name stay apart; its submodules are left out, each to add as a repository of its own. Add a repository again with another branch, or <b>Add beside</b> on its row, and that branch is an entry of its own beside it, such as atlas/athena@dev, with its own clone and index, while the repository stays as it is for everyone; the agents compare the two with code_compare_graphs. The agents have every tool of codebase-memory-mcp that reads an index, as code_search_graph, code_trace_path and the other code_ tools, with code_list_projects and code_read, and so does your own Claude Code, with <code>f9-swarm mcp</code>; in a terminal, <code>f9-swarm code</code>.</div>
     <form class="form code-form" id="code-add">
       <label class="wide">Repository <input name="url" placeholder="https://gitlab.cern.ch/ijs-f9-ljubljana/SeeSawML" required></label>
       <label>Branch <input name="branch" placeholder="its default"></label>
@@ -1456,10 +1456,11 @@ function codeRow(repo) {
   const commit = repo.commit ? ` <span class="mono">${esc(repo.commit.slice(0, 8))}</span> ${esc(repo.subject)} <span class="meta">${ago(repo.committed)}</span>` : "";
   const act = (label, action, danger = false) => `<a href="#"${danger ? ' class="danger"' : ""} data-code="${esc(JSON.stringify({name: repo.name, action}))}">${label}</a>`;
   const branches = (repo.branches || []).map((branch) => `<option value="${esc(branch)}"${branch === repo.branch ? " selected" : ""}>${esc(branch)}</option>`).join("");
+  const own = repo.name.includes("@");  // a branch added as an entry of its own, which keeps its branch
   const acts = busy ? '<span class="meta">its runner is at it</span>' : [
     graph.state === "ready" ? lensLink(repo) : "",
     act("Update", "update"),
-    branches ? `<select data-code-branch="${esc(repo.name)}" aria-label="Branch of ${esc(repo.name)}">${branches}</select>${act("Switch", "switch")}` : "",
+    branches && !own ? `<select data-code-branch="${esc(repo.name)}" data-code-url="${esc(repo.url)}" aria-label="Branch of ${esc(repo.name)}">${branches}</select>${act("Switch", "switch")}${act("Add beside", "beside")}` : "",
     repo.state === "ready" && graph.state === "failed" ? act("Index it again", "index") : "",
     repo.added_by === front.user || front.master ? act("Remove", "remove", true) : "",
   ].join("");
@@ -1518,7 +1519,8 @@ document.addEventListener("click", async (event) => {
   const select = document.querySelector(`select[data-code-branch="${CSS.escape(name)}"]`);
   const data = action === "switch" ? {repo: name, branch: select ? select.value : ""} : {repo: name};
   try {
-    await api(`/api/code/${action === "switch" ? "update" : action}`, data);
+    if (action === "beside") await api("/api/code", {url: select.dataset.codeUrl, branch: select.value});  // its own entry
+    else await api(`/api/code/${action === "switch" ? "update" : action}`, data);
   } catch (error) {
     alert(error.message);
   }

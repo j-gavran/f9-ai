@@ -64,8 +64,8 @@ REPOS = ("project", "base_project", "target_project")  # their parameters that n
 HIDDEN = ("config_path", "content", "section_updates")  # a file of any path; a record's text, which agents never write
 ADR_READS = ("outline", "get", "sections")  # the modes of manage_adr that read the record
 PROJECT = (
-    "The repository of the code base, by its name, such as atlas/athena, or its last part when no other repository "
-    "ends so"
+    "The repository of the code base, by its name, such as atlas/athena, or a branch of it added as an entry of its "
+    "own, such as atlas/athena@dev; its last part, such as athena@dev, when no other ends so"
 )
 OUTPUT_CHARS = 4000  # of what git said when it failed, kept to say why
 READ_CHARS = 20000  # of a file that code_read gives at once, a page
@@ -73,6 +73,9 @@ LISTED = 500  # entries of a folder that code_read lists at most
 # A repository's name, its path on its host, such as atlas/athena: parts of letters, digits, '.', '_' and '-', each
 # from a letter or a digit, so that none goes up a folder.
 NAME = re.compile(r"^(?=.{1,200}$)[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)*$")
+# The folder of an entry, beside its repository's: a branch added as an entry of its own, such as atlas/athena@dev, in
+# athena@dev, the slashes of its branch as '~', which no branch has, such as athena@feature~fit.
+FOLDER = re.compile(r"^(?=.{1,400}$)[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)*(?:@[A-Za-z0-9._+~-]+)?$")
 BRANCH = re.compile(r"^(?!-)(?!.*\.\.)(?!.*//)(?!.*@\{)[A-Za-z0-9._/+-]{1,200}(?<![./])(?<!\.lock)$")
 GITLAB = re.compile(r"^https://gitlab\.cern\.ch/([A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)+?)(?:\.git)?/?(?:/-/.*)?$")
 SSH_URL = re.compile(r"^ssh://[A-Za-z0-9._-]+@[A-Za-z0-9.-]+(?::\d+)?/[A-Za-z0-9._/~-]+$")
@@ -120,6 +123,12 @@ def remote_of(url: str) -> tuple[str, str]:
             f"{name} is no name for a repository of the code base: parts of letters, digits, '.', '_' and '-'."
         )
     return remote, name
+
+
+def folder_of(name: str) -> str:
+    """Return the folder of entry `name` in the code base: its own name, the slashes of a branch of its own as '~'."""
+    path, at, branch = name.partition("@")
+    return path + at + branch.replace("/", "~")
 
 
 def branch_of(text: str) -> str:
@@ -302,7 +311,7 @@ def run_job(job: dict[str, Any], code_dir: str) -> list[Any]:
     try:
         root = Path(code_dir) if code_dir else None
         folder = Path(str(job["dir"]))
-        if root is None or not folder.is_relative_to(root) or not NAME.match(folder.relative_to(root).as_posix()):
+        if root is None or not folder.is_relative_to(root) or not FOLDER.match(folder.relative_to(root).as_posix()):
             raise CodeError(f"{folder} is not a folder of the code base here ({code_dir or 'none'}).")
         action = str(job["action"])
         if action == "remove":
@@ -421,8 +430,10 @@ class CodeBase:
         return {str(found["name"]) for found in said.get("projects") or []}
 
     def _project(self, name: str) -> str:
-        """Return a name for repository `name` in codebase-memory-mcp, which has no slashes, that no other has."""
-        base = name.replace("/", "-")
+        """Return a name for repository `name` in codebase-memory-mcp, as it names it, with dashes for its slashes and
+        any '@', that no other has.
+        """
+        base = re.sub(r"[^A-Za-z0-9._-]", "-", name)
         taken = {repo.project for repo in self.repos.values() if repo.name != name}
         project, number = base, 1
         while project in taken:
@@ -444,16 +455,21 @@ class CodeBase:
 
     def resolve(self, name: str) -> str:
         """Return the whole name of repository `name`: itself, or the one repository whose name ends with it, such as
-        ijs-f9-ljubljana/SeeSawML of SeeSawML, or whose project it is; Missing when none is, CodeError when several
-        are, such as two forks.
+        ijs-f9-ljubljana/SeeSawML of SeeSawML and of a branch of its own ijs-f9-ljubljana/SeeSawML@dev of SeeSawML@dev,
+        or whose project it is; Missing when none is, CodeError when several are, such as two forks.
         """
         name = name.strip().strip("/")
+        path, at, branch = name.partition("@")
         with self._lock:
             if name in self.repos:
                 return name
-            ends = sorted(
-                whole for whole, repo in self.repos.items() if whole.endswith(f"/{name}") or repo.project == name
-            )  # or its project, as codebase-memory-mcp's answers name it
+            ends = []
+            for whole, repo in self.repos.items():
+                whole_path, whole_at, whole_branch = whole.partition("@")
+                ending = whole_path.endswith(f"/{path}") and (whole_at, whole_branch) == (at, branch)
+                if ending or repo.project == name:  # or its project, as codebase-memory-mcp's answers name it
+                    ends.append(whole)
+            ends.sort()
         if not ends:
             raise Missing(f"No repository {name or 'named'} in the code base.")
         if len(ends) > 1:
@@ -477,16 +493,24 @@ class CodeBase:
                     except ValueError:
                         whole = ""  # a URL the code base clones nothing of
                     submodules.append({**sub, "name": whole, "added": whole in self.repos})
-                listed.append({**asdict(repo), "folder": str(self.folder / repo.name), "submodules": submodules})
+                folder = str(self.folder / folder_of(repo.name))
+                listed.append({**asdict(repo), "folder": folder, "submodules": submodules})
             return listed
 
     def add(self, user: str, url: str, branch: str = "") -> dict[str, Any]:
-        """Add the repository of `url` for `user`, of `branch` or its default: their runner clones it. Return it."""
+        """Add the repository of `url` for `user`, of `branch` or its default, or that branch as an entry of its own,
+        such as atlas/athena@dev, when the repository is in already: their runner clones it. Return it.
+        """
         remote, name = remote_of(url)
         chosen = branch_of(branch) if branch.strip() else ""
         with self._lock:
+            if name in self.repos and chosen and chosen != self.repos[name].branch:
+                name = f"{name}@{chosen}"  # beside it: the repository stays as it is for everyone
             if name in self.repos:
-                raise CodeError(f"{name} is in the code base already: update it there, or switch its branch.")
+                raise CodeError(
+                    f"{name} is in the code base already: update it there, switch its branch, or add another branch "
+                    "of it as an entry of its own."
+                )
             repo = Repo(name, url.strip(), remote, chosen, user, time.time(), project=self._project(name))
             self.repos[name] = repo
             asked = asdict(repo)  # as it is now: the clone changes it
@@ -505,6 +529,8 @@ class CodeBase:
         chosen = branch_of(branch) if branch.strip() else ""
         with self._lock:
             repo = self._get(name)
+            if "@" in name and chosen and chosen != repo.branch:
+                raise CodeError(f"{name} keeps its own branch: add {name.partition('@')[0]}@{chosen} beside it.")
             if repo.busy:
                 raise CodeError(f"{name} is being {'cloned' if repo.state == 'cloning' else 'updated'} now.")
             repo.state, repo.error = "updating", ""
@@ -527,7 +553,7 @@ class CodeBase:
                 raise PermissionError(f"{repo.added_by} added {name}: they remove it, or a master does.")
             if repo.busy:
                 raise CodeError(f"{name} is being cloned or updated now: remove it once that is over.")
-        job = {"kind": "code", "action": "remove", "dir": str(self.folder / name)}
+        job = {"kind": "code", "action": "remove", "dir": str(self.folder / folder_of(name))}
         status, _, output = self.pool.git(user, job, GIT_SECONDS)
         if status != "done":
             raise CodeError(f"The folder of {name} was not removed: {output}")
@@ -561,7 +587,7 @@ class CodeBase:
         job = {
             "kind": "code",
             "action": action,
-            "dir": str(self.folder / name),
+            "dir": str(self.folder / folder_of(name)),
             "remote": repo.remote,
             "branch": branch,
         }
@@ -603,7 +629,7 @@ class CodeBase:
         if self.memory is None:
             graph["error"] = "The swarm has no codebase-memory-mcp: set swarm.cbm in its config."
         else:
-            asked = {"repo_path": str(self.folder / name), "name": repo.project}
+            asked = {"repo_path": str(self.folder / folder_of(name)), "name": repo.project}
             try:
                 said = json.loads(self.memory.tool("index_repository", asked, INDEX_SECONDS))
                 graph.update(state="ready", nodes=int(said["nodes"]), edges=int(said["edges"]))
@@ -637,6 +663,9 @@ class CodeBase:
         for key in REPOS:
             if key in properties:
                 asked[key] = self._indexed(self.resolve(str(asked.get(key) or ""))).project
+        base = str(asked.get("base_branch") or "")
+        if base and not base.startswith("origin/"):  # a clone holds its own branch alone: the others are the remote's
+            asked["base_branch"] = f"origin/{base}"
         if self.memory is None:
             raise CodeError("The swarm has no codebase-memory-mcp: set swarm.cbm in its config.")
         said = self.memory.tool(name, asked, QUERY_SECONDS).strip() or "codebase-memory-mcp found nothing."
@@ -656,7 +685,7 @@ class CodeBase:
         `path`. Nothing of its .git, nor outside it.
         """
         name = self.resolve(name)
-        root = (self.folder / self._get(name).name).resolve()
+        root = (self.folder / folder_of(self._get(name).name)).resolve()
         target = (root / path.strip().lstrip("/")).resolve()
         if not target.is_relative_to(root) or ".git" in target.relative_to(root).parts:
             raise CodeError(f"{path} is no file of {name}.")

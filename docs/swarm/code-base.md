@@ -30,6 +30,15 @@ which every user and every agent reads.
   fetches it and checks the branch out as it is on the remote. Whatever was changed in the folder is dropped, so a
   repository of the code base is always a branch of its remote. Everyone sees the new code at once, and its index
   follows.
+- **Branches of their own.** Add a repository that is in already again with another branch, or click **Add beside**
+  with a branch chosen on its row, and that branch is an entry of its own beside it, `NAME@BRANCH`, such as
+  `ijs-f9-ljubljana/SeeSawML@dev`: its own clone, in `SeeSawML@dev` beside the repository's folder, a branch's slashes
+  as `~`, as in `SeeSawML@feature~fit`, and its own index, while the repository stays as it is for everyone. It keeps
+  its branch: an update brings it to that branch as it is on its remote, and another branch is another entry. Its last
+  part names it too, such as `SeeSawML@dev`. The agents search it as any repository, compare it with the repository
+  with `code_compare_graphs`, and see what its commits reach with `code_detect_changes` and `base_branch` `main`: a
+  clone holds its own branch alone, so the code base asks for the remote's, `origin/main`. It costs a clone and an
+  index of its own: some 1.6 GB of index for athena, little for the others.
 - **Never pushed.** A runner only clones, fetches and checks out; the push URL of every repository goes nowhere. Its
   git refuses local and command transports, such as a `file://` URL.
 - **Removing one.** Whoever added it, or a master, removes it: its folder and its index go, and its group's folder
@@ -51,8 +60,9 @@ are SQLite databases in `cbm` beside the board, on the daemon's local disk, outs
 repositories on ceph, as the daemon indexes each after its changes. A repository that it has no index of, such as
 one indexed before the daemon's disk was wiped, is indexed again when the daemon starts.
 
-In the index, a repository is a project of codebase-memory-mcp, of its name with its slashes as dashes:
-`atlas/athena` is `atlas-athena`. Its answers name a repository so, and the tools take either name.
+In the index, a repository is a project of codebase-memory-mcp, of its name with its slashes and any `@` as dashes:
+`atlas/athena` is `atlas-athena`, and `atlas/athena@dev` is `atlas-athena-dev`. Its answers name a repository so, and
+the tools take either name.
 
 On the daemon's pc, athena's fork, of some 53 000 files, took 4 minutes, for 498 000 nodes and 2.1 million edges,
 with 5 GB of memory while it indexed and a database of 1.6 GB after. f9-swarm takes 4 seconds, for 5 700 nodes.
@@ -93,7 +103,7 @@ codebase-memory-mcp that reads an index, by its name with `code_` before it, as 
 | `code_get_architecture` | its overview: languages, packages, entry points, hotspots, clusters and more |
 | `code_get_graph_schema` | its kinds of nodes and edges, and their counts |
 | `code_detect_changes` | what a git diff changes, such as since a commit or from a branch, and what that reaches |
-| `code_compare_graphs` | what two repositories' indexes differ in, such as of two forks |
+| `code_compare_graphs` | what two repositories' indexes differ in, such as a repository and a branch of its own, or two forks |
 | `code_index_status` | its index: how ready it is, its counts, and what it missed |
 | `code_check_index_coverage` | whether paths of it are indexed |
 | `code_manage_adr` | its decision record, to read: the users write it in Lens |
@@ -112,7 +122,7 @@ Code session that started `f9-swarm mcp` before the code base came gets its tool
 | Command | What it does |
 |---|---|
 | `f9-swarm code list` | the repositories, with their branch, commit and index |
-| `f9-swarm code add URL [--branch B]` | adds a repository: your runner clones it |
+| `f9-swarm code add URL [--branch B]` | adds a repository: your runner clones it; of one in already, branch `B` as an entry of its own beside it, such as `SeeSawML@dev` |
 | `f9-swarm code update REPO` | updates it to its branch as it is on its remote now; `REPO` is its whole name, such as `atlas/athena`, or its last part while that is the only one |
 | `f9-swarm code branch REPO BRANCH` | switches it to another branch of its remote |
 | `f9-swarm code remove REPO` | removes a repository you added, with its index |
