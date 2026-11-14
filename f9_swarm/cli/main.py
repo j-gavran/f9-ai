@@ -57,6 +57,7 @@ EPILOG = """examples:
   f9-swarm complain --pc 12                                    keep the swarm off pc12's GPU for 30 minutes from now
   f9-swarm code add https://gitlab.cern.ch/GROUP/REPO          add a repository to the code base, which agents read
   f9-swarm list-all-tools                                      every tool of the agents, as their models see it
+  f9-swarm list-all-mcp-tools                                  every tool of the swarm's MCP servers, as Claude gets it
   f9-swarm start -C ~/proj "Find why the loss goes NaN"         start a swarm with a goal
   f9-swarm board                                               the URL of the swarm's live website
   f9-swarm wait                                                wait until something needs the Admin
@@ -475,6 +476,8 @@ def main(argv: list[str] | None = None) -> int:
         return code_commands.main(args, config)
     if args.command == "list-all-tools":
         return tool_list.main(args, config)
+    if args.command == "list-all-mcp-tools":
+        return tool_list.mcp_main(args, config)
     if args.command in ("login", "daemon", "runner"):
         return daemon_commands.main(args, config, path.resolve())
     if args.command == "run":
