@@ -1978,7 +1978,8 @@ class DaemonHandler(BaseHTTPRequestHandler):
             kept = urlencode({key: value for key, value in query.items() if key != "token"})
             self.send_response(303)
             self.send_header("Location", f"{path}?{kept}" if kept else path)
-            cookie = f"{COOKIE}={session}; Path=/; HttpOnly; SameSite=Strict; Max-Age={int(HOURS * 3600)}"
+            # Lax: the link is on the board's site, and a Strict cookie follows no navigation another site starts.
+            cookie = f"{COOKIE}={session}; Path=/; HttpOnly; SameSite=Lax; Max-Age={int(HOURS * 3600)}"
             self.send_header("Set-Cookie", cookie)
             self.send_header("Content-Length", "0")
             self.end_headers()
