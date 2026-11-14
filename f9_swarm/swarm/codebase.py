@@ -413,7 +413,8 @@ class CodeBase:
             return set()
         try:
             self.memory.start()
-            said = json.loads(self.memory.tool("list_projects", {"format": "json", "limit": 500}, QUERY_SECONDS))
+            listing = ["cli", "--quiet", "list_projects", "--format", "json", "--limit", "500"]
+            said = json.loads(self.memory.run(listing, QUERY_SECONDS))  # by flags: it reads no input, as it needs none
         except (CodeError, ValueError) as e:
             logger.warning(f"codebase-memory-mcp did not start: {e}")
             return set()
