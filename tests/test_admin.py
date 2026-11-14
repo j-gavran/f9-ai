@@ -21,6 +21,7 @@ from f9_swarm.swarm.board import BoardError
 from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.hub import Hub
 from f9_swarm.swarm.powers import Actor
+from f9_swarm.swarm.quota import LIMIT_EXIT, told
 from f9_swarm.swarm.roles import DeskModels, desk_text
 
 MODELS = {**BASE["models"], "big": {"backend": "claude", "family": "c", "id": "claude-big", "effort": "high"}}
@@ -403,6 +404,29 @@ def test_a_failed_wake_is_metered_and_tried_again(hub, monkeypatch):
     assert hub.board.get("admin_handled") == ""
     assert "not logged in" in hub.board.events("swarm")[0]["reason"]
     assert hub.desk.due(hub.desk.waiting())  # the blocker still waits, within the quota of wakes
+
+
+def test_a_wake_at_the_usage_limit_of_its_login_tells_its_runner(hub, monkeypatch, tmp_path):
+    monkeypatch.setenv("FAKE_CLAUDE_END", "limit")
+    monkeypatch.setenv("TMPDIR", str(tmp_path))  # the scratch its runner gives it
+    hub.post(WORKER, {"type": "blocker", "title": "No data", "body": "@admin"})
+    hub.desk.tick()
+    hub.desk.join(10)
+    last = json.loads(hub.board.get("last_wake"))
+    assert last["status"] == "error" and "hit your limit" in last["final"]
+    assert "The Claude login met its usage limit" in hub.board.events("swarm")[0]["reason"]
+    assert (told(tmp_path)["window"], told(tmp_path)["resets"]) == ("five_hour", 1800000000)
+    assert hub.desk.due(hub.desk.waiting())  # the blocker waits for the next wake, on a pledge if need be
+
+
+def test_a_wake_that_met_the_usage_limit_ends_so_for_its_runner(tmp_path, monkeypatch):
+    (tmp_path / "logs").mkdir()
+    for limited, code in ((True, LIMIT_EXIT), (False, 0)):
+        monkeypatch.setattr(
+            wake_module, "wake", lambda directory, stamp, said=limited: {"status": "error", "limited": said}
+        )
+        assert wake_module.main([str(tmp_path), "1"]) == code
+        assert json.loads((tmp_path / "logs" / "wake-1-result.json").read_text())["limited"] == limited
 
 
 def test_the_admin_tools_act_through_the_hub_with_its_powers(running):

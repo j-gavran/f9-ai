@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from f9_swarm.agents.agent import Agent, Directive, system_prompt
-from f9_swarm.agents.claude import ClaudeModel, ClaudeSession, SessionOptions
+from f9_swarm.agents.claude import ClaudeModel, ClaudeSession, SessionOptions, UsageLimit
 from f9_swarm.agents.model import ChatModel, ModelClient
 from f9_swarm.agents.runs import Run, RunStore
 from f9_swarm.agents.sandbox import sandbox_dirs, write_settings
@@ -43,6 +43,7 @@ from f9_swarm.swarm.branches import (
 from f9_swarm.swarm.branches import checkout as checkout_branch
 from f9_swarm.swarm.client import HubClient, HubError, api_client, api_env
 from f9_swarm.swarm.lifecycle import files_of, scratch_of
+from f9_swarm.swarm.quota import LIMIT_EXIT, tell
 from f9_swarm.swarm.roles import CrewAgent, Skill, spec_of
 from f9_swarm.swarm.tools import TITLES, SwarmTools, board_tools, render
 
@@ -551,6 +552,7 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
     settings = dataclasses.replace(config.agent, max_turns=max_turns(task, spec), mode=spec.mode)
     beat = heartbeat(client, task, model_name)
     effort = spec.effort or model.effort  # the agent's, else the model's own
+    met: UsageLimit | None = None  # the usage limit of its Claude login that its session met
     if isinstance(model, ClaudeModel):
         tokens = int((budget or {}).get("tokens") or spec.task_tokens)
         state = client.get("/api/state")
@@ -562,6 +564,9 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
             final = claude_session(
                 claude, model, effort, directory, client, task, run, store, beat, prompt, branch, scratch, atlas
             )  # fmt: skip
+        except UsageLimit as e:  # no quota left on its login now: the task goes back to open, its work on its branch
+            logger.warning(f"The Claude session met the usage limit of its login: {e}")
+            run.status, final, met = "error", f"Stopped: {e}", e
         except RuntimeError as e:  # its cost is metered and its work kept below, and the task goes on or fails
             logger.warning(f"The Claude session ended badly: {e}")
             run.status = "error"
@@ -582,6 +587,13 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
             logger.warning(f"The CERN AI Gateway cannot be used: {e}")
             run.status = "error"
             final = f"Stopped: {e}"
+    if met is not None:  # no report: its runner tells the daemon, which keeps the login off until the limit resets
+        beat(run)  # meters its last turn
+        if temporary is not None:
+            drop(checkout, temporary)
+        tell(met)
+        logger.info(f"Task {task_ref(task_id)} ended at the usage limit of its Claude login: it goes back to open")
+        return LIMIT_EXIT
     # A Claude session reports through the MCP server of the board, and a cancelled task reports nothing.
     if tools.reported is None and client.get(f"/api/tasks/{task_id}")["status"] == "working":
         # The model ended without the report tool: its last reply is the report.

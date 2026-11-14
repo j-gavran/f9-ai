@@ -24,6 +24,7 @@ from conftest import BASE
 from test_crew import FakeProcess
 from test_daemon import ME, repository, runner, sign_in, swarm, wait_for  # noqa: F401  the fixtures
 
+from f9_swarm.agents.claude import UsageLimit
 from f9_swarm.agents.runs import Run
 from f9_swarm.agents.tools import ToolsConfig
 from f9_swarm.cern.gateway import CernModel
@@ -33,6 +34,7 @@ from f9_swarm.config import load_config
 from f9_swarm.swarm import copies, member, translate
 from f9_swarm.swarm import endpoint as endpoint_module
 from f9_swarm.swarm import pool as pool_module
+from f9_swarm.swarm import quota as quota_module
 from f9_swarm.swarm import subagent as subagent_module
 from f9_swarm.swarm.board import Board, BoardError, client_name
 from f9_swarm.swarm.endpoint import Endpoint, endpoint_of, open_endpoint
@@ -40,6 +42,7 @@ from f9_swarm.swarm.hub import NotFound
 from f9_swarm.swarm.mcp import BoardServer, Session
 from f9_swarm.swarm.pool import ROUTE_WAIT, Pool
 from f9_swarm.swarm.powers import Forbidden
+from f9_swarm.swarm.quota import LIMIT_EXIT
 from f9_swarm.swarm.relays import Relays
 from f9_swarm.swarm.resources import AGENTS_GUIDE, ATLAS_GUIDE, AssistantTools, ResourceTools, user_client
 from f9_swarm.swarm.subagents import KEEP_SECONDS, Subagents
@@ -1180,6 +1183,21 @@ def test_a_claude_subagent_on_another_users_runner_is_sandboxed(config_file, tmp
     monkeypatch.setenv("F9_SWARM_SUBAGENT_CAP", "12.5")  # a pass of a distillation, say: its own cap of dollars
     assert subagent_module.main(["a3", "claude", "write", str(copy), "-", "."]) == 0
     assert caps == [0.0, 0.0, 12.5]  # claude.run_usd, 0: no cap of its own; then its own cap
+
+    class Limited(Session):  # the runner's Claude login met its usage limit
+        def execute(self, run: Any, store: Any) -> str:
+            raise UsageLimit("The Claude login met its usage limit.", "seven_day", 1800000000.0)
+
+    reports: list[dict[str, Any]] = []
+    monkeypatch.setattr(subagent_module, "ClaudeSession", Limited)
+    monkeypatch.setattr(
+        subagent_module.HubClient, "post", lambda client, where, data: reports.append(data) or {"taken": True}
+    )
+    assert subagent_module.main(["a4", "claude", "write", str(copy), "-", "."]) == LIMIT_EXIT  # for its runner
+    assert (
+        reports[-1]["status"] == "error" and "UsageLimit: The Claude login met its usage limit." in reports[-1]["final"]
+    )
+    assert quota_module.told(tmp_path)["window"] == "seven_day"  # its user hears of it, and the daemon holds the login
 
 
 def test_the_chat_says_the_window_it_gives_claude_code(config, tmp_path, monkeypatch, capsys):

@@ -17,6 +17,7 @@ from f9_swarm.swarm.board import Board, BoardError
 from f9_swarm.swarm.client import HubClient
 from f9_swarm.swarm.hub import Hub, NotFound, crew_of, kept_crew, route
 from f9_swarm.swarm.powers import Actor, Forbidden
+from f9_swarm.swarm.quota import LIMIT_EXIT
 
 ROLES = {
     "worker": {"mode": "read", "task_tokens": 1000, "task_minutes": 30},
@@ -135,6 +136,22 @@ def test_only_runs_that_end_without_a_report_use_up_the_tries_of_a_task(swarm):
         found = swarm.board.get_task(task)
         assert (found["status"], found["failures"]) == expected
     assert [item["kind"] for item in swarm.board.inbox("admin")] == ["failed"]
+
+
+def test_a_run_at_the_usage_limit_of_its_claude_login_fails_none_on_the_pool(swarm):
+    task = add_task(swarm, "Find the NaN")
+    swarm.crew.schedule()
+    FakeProcess.started[-1].code = LIMIT_EXIT
+    swarm.crew.check()
+    found = swarm.board.get_task(task)
+    assert (found["status"], found["failures"]) == ("open", 1)  # without a pool to hold the login, it counts
+    swarm.crew.executor.shared = True  # on the pool, the login takes no agent until the limit resets
+    swarm.crew.schedule()
+    FakeProcess.started[-1].code = LIMIT_EXIT
+    swarm.crew.check()
+    found = swarm.board.get_task(task)
+    assert (found["status"], found["failures"]) == ("open", 1)
+    assert "goes back to open: its Claude login met its usage limit." in swarm.board.events()[0]["reason"]
 
 
 def test_a_process_that_ended_is_dealt_with_once_and_forgotten(swarm):

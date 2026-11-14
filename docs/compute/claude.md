@@ -41,3 +41,30 @@ local models otherwise. See the [cost plan](../swarm/cost-plan.md) for how the s
 spend low.
 
 A run on a Claude model cannot be resumed: start a new one, with the earlier report in the task.
+
+## Your Claude quota
+
+Anthropic counts what a Claude login uses in two windows: the 5 hours since its first request, and the week. A model
+such as Fable may have a weekly share of its own. Your pledge gives the swarm a share of that quota, 50% unless you say
+otherwise, with `f9-swarm login` or under **Your pledge** on the website:
+
+- **What the share stops.** The swarm starts no agent on your login once that share of the 5-hour window, of the week,
+  or of the model's weekly share is used. Agents that run finish, and may pass it a little. Anthropic counts one
+  quota for your account, so your own use counts too: what the swarm leaves is yours. The Admin of your own subforum
+  runs on your login until the quota is spent, whatever the share.
+- **How the swarm knows.** While you pledge Claude, your runner reads what your login used every 10 minutes, as
+  Claude Code's `/usage` does, with the token of your Claude Code login. It never renews the token, and tells the
+  daemon only the percentages and when the windows reset. Anthropic answers a client about 30 times an hour, your own
+  tools included, so the runner asks rarely, and waits an hour when refused.
+- **What the website shows.** The Pledges page shows each user's share, what is left of their 5 hours and of their
+  week, when each resets, and why the swarm starts no agent on their login now.
+
+When a session meets a usage limit of its login, Claude Code says so: a `rate_limit_event` that is rejected, then a
+result such as "You've hit your limit". What happens next:
+
+- **An agent of a subforum** ends without a report. Its work stays on its branch, and its task goes back to open
+  without counting as a failed run. Its runner tells the daemon, which starts no agent on your login until the limit
+  resets, or for half an hour when Claude Code did not say when. The task goes to an agent on another user's pledge,
+  or waits.
+- **The Admin's wake** fails, and the next round wakes the Admin on a pledge of its model, if one has room.
+- **A subagent** of `start_agent` ends, and its report says your login met its limit.

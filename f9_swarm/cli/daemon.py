@@ -13,6 +13,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from f9_swarm.agents.claude import ClaudeModel
 from f9_swarm.atlas.search import AtlasTools, McpError
 from f9_swarm.cern import vpn
 from f9_swarm.config import Config
@@ -89,7 +90,7 @@ def login(
             _print("")
             _print(f"Nothing pledged now. To pledge later: {WEBSITE}.")
             return 1
-        _print(f"You pledge {pledge_text(pledge)}. To change it: {WEBSITE}.")
+        _print(f"You pledge {pledge_text(pledge, config)}. To change it: {WEBSITE}.")
         try:
             _print(ask_atlas(config, ask, secret))
         except (EOFError, KeyboardInterrupt):
@@ -102,8 +103,9 @@ def login(
 
 def ask_pledge(config: Config, token: str, ask: Callable[[str], str]) -> dict[str, Any]:
     """Ask what you pledge the swarm: agents at once on each model of your Claude account and of your CERN models,
-    and the dollars a day they may spend; send it to the daemon, and return your pledge. Nothing is pledged unless you
-    say so: each answer is no, and each count 0, until you pledged it before.
+    the share of your Claude quota they may use, and the dollars a day they may spend; send it to the daemon, and
+    return your pledge. Nothing is pledged unless you say so: each answer is no, and each count 0, until you pledged
+    it before.
     """
     link = DaemonLink.of(config)
     found = link.call("GET", "/api/pledge", token, retry=CHECK_SECONDS)
@@ -134,10 +136,14 @@ def ask_pledge(config: Config, token: str, ask: Callable[[str], str]) -> dict[st
             _print(
                 f"A pledge of your Claude account is at least {least} agents at once in all, not {given}: give more."
             )
+    share = float(old["quota_pct"])
+    if any(models.get(model["name"]) for model in found["models"] if model["backend"] == "claude"):
+        question = "At most what percent of your Claude quota, of the week and of each 5 hours, may it use?"
+        share = percent(ask, question, share)
     daily = float(old["daily_usd"])  # none at first: the accounts are subscriptions
     if any(models.values()):
         daily = dollars(ask, "At most how many dollars a day may it spend? 0 for no cap", daily)
-    answer = link.call("POST", "/api/pledge", token, {"models": models, "daily_usd": daily})
+    answer = link.call("POST", "/api/pledge", token, {"models": models, "daily_usd": daily, "quota_pct": share})
     return dict(answer["pledge"])
 
 
@@ -219,12 +225,31 @@ def dollars(ask: Callable[[str], str], question: str, default: float) -> float:
         _print("Give 0, for no cap, or more dollars.")
 
 
-def pledge_text(pledge: dict[str, Any]) -> str:
-    """Return what `pledge` gives the swarm, in a line."""
+def percent(ask: Callable[[str], str], question: str, default: float) -> float:
+    """Return the answer to `question`, a percent from 1 to 100, `default` without one."""
+    while True:
+        answer = ask(f"{question} [{default:g}]: ").strip().rstrip("%")
+        if not answer:
+            return default
+        try:
+            value = float(answer)
+        except ValueError:
+            value = 0.0
+        if 1 <= value <= 100:
+            return value
+        _print("Give a percent from 1 to 100.")
+
+
+def pledge_text(pledge: dict[str, Any], config: Config) -> str:
+    """Return what `pledge` gives the swarm, in a line: of a Claude model, the share of the quota too."""
     given = ", ".join(f"{name} x{count}" for name, count in pledge["models"].items())
     if not given:
         return "nothing but the GPU pcs, which are everyone's"
-    return f"{given}, {f'at most ${pledge["daily_usd"]:g} a day' if pledge['daily_usd'] else 'with no cap a day'}"
+    claude = any(isinstance(config.models.get(name), ClaudeModel) for name in pledge["models"])
+    share = f", up to {pledge['quota_pct']:g}% of your Claude quota" if claude else ""
+    return (
+        f"{given}{share}, {f'at most ${pledge["daily_usd"]:g} a day' if pledge['daily_usd'] else 'with no cap a day'}"
+    )
 
 
 def daemon_pid(settings: DaemonConfig) -> int | None:
@@ -353,7 +378,8 @@ def runner(action: str, config: Config, config_file: Path) -> int:
     with contextlib.suppress(HubError):
         link, token = DaemonLink.of(config), user_token(config, sign=False)
         _print(
-            f"Your pledge: {pledge_text(link.call('GET', '/api/pledge', token)['pledge'])}. To change it: {WEBSITE}."
+            f"Your pledge: {pledge_text(link.call('GET', '/api/pledge', token)['pledge'], config)}. To change it: "
+            f"{WEBSITE}."
         )
         front = link.call("GET", "/api/front", token)
         for found in front["runners"]:

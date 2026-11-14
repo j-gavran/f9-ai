@@ -10,11 +10,13 @@ from test_shared_work import work
 from test_teamwork import Direct
 
 from f9_swarm.agents.agent import WRAP_UP
+from f9_swarm.agents.claude import UsageLimit
 from f9_swarm.agents.model import Reply, ToolCall
 from f9_swarm.swarm import member
 from f9_swarm.swarm.board import BoardError
 from f9_swarm.swarm.member import run_cap
 from f9_swarm.swarm.powers import Actor
+from f9_swarm.swarm.quota import LIMIT_EXIT, told
 
 ADMIN = Actor("admin", "admin")
 
@@ -211,6 +213,26 @@ def test_a_claude_session_stopped_at_its_dollars_is_metered_and_goes_on(crew, mo
     assert crew.board.get_post(found["result"])["title"].startswith("Unfinished, its next run goes on: Stopped")
     budget = crew.crew.budget("claudia")["tokens"]
     assert caps == [max(crew.config.claude.run_usd, round(budget * (1.25 + 5) / 1e6, 2))]
+
+
+def test_a_claude_session_at_its_logins_usage_limit_reports_nothing_and_tells_its_runner(crew, monkeypatch, tmp_path):
+    task = crew.add_task(ADMIN, {"title": "Find the NaN", "role": "worker", "to": "claudia"})
+    crew.crew.schedule()
+
+    def session(
+        config, model, effort, directory, client, task, run, store, beat, prompt, branch=None, scratch=None, atlas=None
+    ):
+        run.cost_usd = 0.2
+        raise UsageLimit("The Claude login met its usage limit.", "five_hour", 1800000000.0)
+
+    monkeypatch.setattr(member, "claude_session", session)
+    monkeypatch.setenv("TMPDIR", str(tmp_path))  # the scratch its runner gives it
+    client = Direct(crew, Actor("claudia", "member"))
+    assert member.work(crew.config, crew.directory, client, task, "claude") == LIMIT_EXIT
+    assert not crew.board.get_task(task)["result"]  # no report: its task goes back to open, as its process ends
+    assert crew.board.spend()["usd"] == pytest.approx(0.2)  # metered all the same
+    said = {"window": "five_hour", "resets": 1800000000.0, "text": "The Claude login met its usage limit."}
+    assert told(tmp_path) == said  # for its runner, which tells the daemon
 
 
 def test_a_comment_keeps_its_text_unless_replaced(crew):

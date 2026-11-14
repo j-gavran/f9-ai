@@ -6,7 +6,8 @@ runs, and a change counts at once.
 It runs as you, with your Kerberos ticket, your Claude login and your CERN key:
 - the agents of tasks from any subforum, on the models you pledged and on the GPU pcs, which F9 pledges;
 - the Admin's wakes and the checks of your own subforums;
-- probes of the GPU pcs, when the daemon asks.
+- probes of the GPU pcs, when the daemon asks;
+- readings of what your Claude login used of its quota, while you pledge Claude: see `quota`.
 
 The processes it starts reach the daemon through it: it serves the daemon's API on 127.0.0.1 and passes each call
 on. A task from another user's subforum runs its commands in a sandbox that sees its work, not your home. It also
@@ -55,6 +56,7 @@ from f9_swarm.swarm.executor import LocalExecutor
 from f9_swarm.swarm.knowledge import CDS_HOSTS, KnowledgeError, fetch
 from f9_swarm.swarm.link import AS_HEADER, FORUM_HEADER, DaemonLink, prepare_shared, user_token
 from f9_swarm.swarm.pool import ATLAS, DOCLING, LOCAL, PART_BYTES, TUNNEL, state_to_json
+from f9_swarm.swarm.quota import LIMIT_EXIT, QuotaReader, told
 from f9_swarm.swarm.translate import usage_of
 
 OUTPUT_CHARS = 200_000  # of a check's output, sent back
@@ -201,6 +203,9 @@ class Runner:
         self.endpoint: Endpoint | None = None  # the swarm's models behind OpenAI's and Anthropic's APIs, for you
         self.pcs_out: dict[str, Any] = {}  # the pcs out of models now, as the daemon's last answer says
         self.restarting = False  # a master asked it to restart: it starts again once stopped
+        self.quota = QuotaReader()  # what your Claude login used of its quota
+        self.read_quota = False  # whether the daemon asks for it: while you pledge Claude
+        self.limits: dict[str, dict[str, Any]] = {}  # the usage limits the processes that ended met, by key, to tell
         self._lock = threading.Lock()
         self._stopping = threading.Event()
         self._probing = False
@@ -338,6 +343,8 @@ class Runner:
         with self._lock:
             running = [key for key in self.executor.keys() if self.executor.poll(key) is None]
             report: dict[str, Any] = {"running": running, "exits": dict(self.exits), "results": dict(self.results)}
+            if self.limits:
+                report["limits"] = dict(self.limits)
             report["wait"] = BUSY_WAIT if running or self.shells or self.making else self.config.daemon.poll_seconds
             if self.probed is not None:
                 report["probe"], report["hosts"] = self.probed
@@ -345,6 +352,10 @@ class Runner:
             report["ready"] = readiness(self.config)
             report["cern_ends"] = cern_session_ends(self.config)
             self._ready_at = time.time()
+        if self.read_quota:
+            self.quota.start()  # in the background, when it is time
+            if self.quota.reading is not None:
+                report["quota"] = self.quota.reading
         return report
 
     def step(self) -> None:
@@ -370,9 +381,12 @@ class Runner:
             return
         answer = response.json()
         self.pcs_out = answer.get("out") or self.pcs_out
+        self.read_quota = bool(answer.get("quota"))
         with self._lock:
             for key in report["exits"]:
                 self.exits.pop(key, None)
+            for key in report.get("limits") or {}:
+                self.limits.pop(key, None)
             for job in report["results"]:
                 self.results.pop(job, None)
             if "probe" in report:
@@ -502,10 +516,18 @@ class Runner:
             if code is None:
                 continue
             self.executor.forget(key)
-            shutil.rmtree(self.scratch / key.replace("/", "-"), ignore_errors=True)
+            scratch = self.scratch / key.replace("/", "-")
+            limit = told(scratch) if code == LIMIT_EXIT else None  # the usage limit of your Claude login it met
+            shutil.rmtree(scratch, ignore_errors=True)
             with self._lock:
                 self.exits[key] = code
-            logger.info(f"{key} ended with code {code}")
+                if code == LIMIT_EXIT:
+                    self.limits[key] = limit or {}
+            if code == LIMIT_EXIT:
+                self.quota.soon()  # what is left, read again as soon as Anthropic may be asked
+                logger.info(f"{key} met the usage limit of your Claude login")
+            else:
+                logger.info(f"{key} ended with code {code}")
 
     def shell(self, job: dict[str, Any]) -> None:
         """Run the shell command of a job, such as a check, and keep its result for the next poll."""

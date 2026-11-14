@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from f9_swarm.agents.agent import Agent, Directive, system_prompt
-from f9_swarm.agents.claude import ClaudeModel, ClaudeSession, SessionOptions
+from f9_swarm.agents.claude import ClaudeModel, ClaudeSession, SessionOptions, UsageLimit
 from f9_swarm.agents.model import ChatModel
 from f9_swarm.agents.runs import Run, RunStore
 from f9_swarm.agents.sandbox import sandbox_dirs, write_settings
@@ -38,6 +38,7 @@ from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm.client import API_VARIABLE, HubClient, HubError
 from f9_swarm.swarm.copies import REPO, CopyError, write_changes
 from f9_swarm.swarm.member import local_client
+from f9_swarm.swarm.quota import LIMIT_EXIT, tell
 from f9_swarm.swarm.resources import SOURCE_SPECS, ResourceTools, atlas_tools
 from f9_swarm.swarm.subagents import CAP_VARIABLE, TASK_VARIABLE
 
@@ -148,11 +149,15 @@ def main(argv: list[str]) -> int:
     copy = Path(copy_arg) if copy_arg != "-" else None
     folder = copy / REPO / subdir if copy is not None else Path(os.environ.get("TMPDIR") or tempfile.gettempdir())
     run: Run | None = None
+    limit: UsageLimit | None = None
     try:
         run, final = work(
             config, client, model_name, mode, folder, None if effort == "-" else effort, os.environ[TASK_VARIABLE]
         )
         status = run.status
+    except UsageLimit as e:  # its user hears of it; its runner tells the daemon, which keeps the login off a while
+        logger.error(f"Subagent {agent} met the usage limit of the Claude login: {e}")
+        status, final, limit = "error", f"{type(e).__name__}: {e}", e
     except Exception as e:  # noqa: BLE001  its user hears of whatever failed
         logger.error(f"Subagent {agent} failed: {e}")
         status, final = "error", f"{type(e).__name__}: {e}"
@@ -173,6 +178,9 @@ def main(argv: list[str]) -> int:
     except HubError as e:
         logger.error(f"The report of subagent {agent} did not reach the daemon: {e}")
         return 1
+    if limit is not None:
+        tell(limit)
+        return LIMIT_EXIT
     return 0 if status == "done" else 2
 
 

@@ -708,8 +708,9 @@ def test_a_process_the_runner_runs_and_the_pool_does_not_know_is_killed(tmp_path
 
 def test_a_pledge_names_claude_and_cern_models_of_the_config(config_file):
     models = load_config(config_file()).models
-    assert check_pledge(models, {"claude": "5"}, "2") == ({"claude": 5}, 2.0)
-    assert check_pledge(models, {"claude": 0}, None) == ({}, 0.0)  # none of it: the GPU pcs alone
+    assert check_pledge(models, {"claude": "5"}, "2") == ({"claude": 5}, 2.0, 50.0)  # half the quota, unless said
+    assert check_pledge(models, {"claude": 0}, None, "100") == ({}, 0.0, 100.0)  # none of it: the GPU pcs alone
+    assert check_pledge(models, {"claude": 5}, 0, None)[2] == 50.0
     for pledge, daily, why in (
         ({"m": 1}, 0, "F9 pledges"), ({"nope": 1}, 0, "not a model"), ({"claude": MAX_PLEDGE + 1}, 0, "0 to 20"),
         ({"claude": -1}, 0, "0 to 20"), ({"claude": True}, 0, "number of agents"), ({"claude": 5}, -1, "for none"),
@@ -718,6 +719,9 @@ def test_a_pledge_names_claude_and_cern_models_of_the_config(config_file):
     ):  # fmt: skip
         with pytest.raises(ValueError, match=why):
             check_pledge(models, pledge, daily)
+    for share, why in ((0, "1 to 100 percent, not 0"), (101, "1 to 100"), (True, "1 to 100"), ("half", "a percent")):
+        with pytest.raises(ValueError, match=why):
+            check_pledge(models, {"claude": 5}, 0, share)
 
 
 def test_a_runner_gives_the_pledge_its_user_sets_and_a_change_counts_at_once(swarm, runner):
@@ -734,6 +738,25 @@ def test_a_runner_gives_the_pledge_its_user_sets_and_a_change_counts_at_once(swa
         {"claude": 6},
         3.0,
     )
+    assert daemon.board.pledge_of(ME)["quota_pct"] == 50.0 == daemon.pool.runner(runner.runner).quota_pct
+    share = {"models": {"claude": 6}, "daily_usd": 3, "quota_pct": 30}
+    assert (
+        httpx.post(f"{url}/api/pledge", params={"token": runner.token}, json=share).json()["pledge"]["quota_pct"] == 30
+    )
+    assert daemon.pool.runner(runner.runner).quota_pct == 30.0
+    # Its user pledges Claude, so their runner reads the quota: here a login without a token, which it says.
+    wait_for(lambda: (daemon.pool.runner(runner.runner).quota or {}).get("error"))
+    assert daemon.pool.runner(runner.runner).quota == {
+        "read": 0.0,
+        "windows": {},
+        "error": "Claude Code is not logged in here",
+    }
+    same = {"models": {"claude": 6}, "daily_usd": 3}  # without one: the share it had
+    assert (
+        httpx.post(f"{url}/api/pledge", params={"token": runner.token}, json=same).json()["pledge"]["quota_pct"] == 30
+    )
+    none = httpx.post(f"{url}/api/pledge", params={"token": runner.token}, json={**same, "quota_pct": 0})
+    assert none.status_code == 400 and "1 to 100 percent" in none.json()["error"]
     few = httpx.post(f"{url}/api/pledge", params={"token": runner.token}, json={"models": {"claude": 2}})
     assert few.status_code == 400 and "at least 5 agents at once in all" in few.json()["error"]
     assert daemon.board.pledge_of(ME)["daily_usd"] == 3.0
@@ -771,19 +794,23 @@ def test_login_asks_what_you_pledge_and_starts_your_runner(swarm, capsys, monkey
     out = capsys.readouterr().out
     assert "You pledge nothing but the GPU pcs" in out and "Your runner started" in out
     assert "ATLAS Search is not added; `f9-swarm login` asks again." in out
-    answers = iter(["y", "maybe", "y", "30", "3", "5", "7", ""])  # a Claude pledge is at least five agents in all
+    answers = iter(["y", "maybe", "y", "30", "3", "5", "0", "40%", "7", ""])  # a Claude pledge is five agents at least
     assert cli_daemon.login(config, daemon.config_file, ask) == 0
     asked.pop()  # ATLAS Search, asked last
     assert asked.count("  claude, agents at once [0]: ") == 5 and asked[-1].endswith("0 for no cap [0]: ")
-    assert daemon.board.pledge_of(ME)["models"] == {"claude": 5} and daemon.board.pledge_of(ME)["daily_usd"] == 7.0
+    share = "At most what percent of your Claude quota, of the week and of each 5 hours, may it use? [50]: "
+    assert asked.count(share) == 2  # 0 is no share: 1 to 100
+    pledge = daemon.board.pledge_of(ME)
+    assert (pledge["models"], pledge["daily_usd"], pledge["quota_pct"]) == ({"claude": 5}, 7.0, 40.0)
     out = capsys.readouterr().out
     assert out.count("Give a number from 0 to 20.") == 3 and "Answer y or n." not in out
-    assert "at least 5 agents at once in all, not 3: give more." in out
-    assert "You pledge claude x5, at most $7 a day." in out
-    answers = iter(["perhaps", "", "", "", ""])  # again: what you pledged is the default
+    assert "at least 5 agents at once in all, not 3: give more." in out and "Give a percent from 1 to 100." in out
+    assert "You pledge claude x5, up to 40% of your Claude quota, at most $7 a day." in out
+    answers = iter(["perhaps", "", "", "", "", ""])  # again: what you pledged is the default
     assert cli_daemon.login(config, daemon.config_file, ask) == 0
     asked.pop()
-    assert asked[-4:] == [asked[0].replace("[y/N]", "[Y/n]")] * 2 + ["  claude, agents at once [5]: ", asked[-1]]
+    assert asked[-5:-2] == [asked[0].replace("[y/N]", "[Y/n]")] * 2 + ["  claude, agents at once [5]: "]
+    assert asked[-2] == share.replace("[50]", "[40]")
     assert asked[-1].endswith("[7]: ") and daemon.board.pledge_of(ME)["models"] == {"claude": 5}
     assert "Answer y or n." in capsys.readouterr().out
     answers = iter(["n", ""])  # and no means none
@@ -1241,3 +1268,5 @@ def test_the_pledges_page_shows_until_when_each_users_cern_pledge_lasts(swarm):
     page = httpx.get(f"{url}/", params={"token": token}).text
     assert "<th>CERN VPN</th>" in page and "runner.cern_ends" in page and 'id="notice"' not in page
     assert "no answer from CERN" in page  # its runner's check that the gateway answers
+    assert "<th>Claude quota</th>" in page and "% left</b>" in page and "runner.quota_why" in page
+    assert 'name="quota" type="number" min="1" max="100"' in page  # your pledge's share
