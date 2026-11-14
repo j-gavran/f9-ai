@@ -126,6 +126,20 @@ f9-swarm code tool trace_path '{"project": "SeeSawML", "function_name": "fit"}' 
 f9-swarm code remove SeeSawML                                        # one you added, with its index
 ```
 
+## `f9-swarm list-all-tools`
+
+Every tool of the agents, as their models see it: the definition that goes with every request to an agent's model,
+in JSON, with its size in characters and about tokens, at 4 characters a token. Claude Code gets the same through
+MCP. First comes what each kind of agent carries with every request: the file tools of each mode, an agent of a
+subforum by the kind of its task, the Admin, `f9-swarm run` and `chat`, and `f9-swarm mcp`. Then each tool, by who
+has it: the file tools, the board's, those of each kind of task, the reports, the skills', the Admin's, those
+without a board and `f9-swarm mcp`'s own; a tool that several have is written once. ATLAS Search's tools show when you
+added your ATLAS token. It is the place to look before cutting a tool's description or parameters.
+
+```bash
+f9-swarm list-all-tools | less
+```
+
 ## `f9-swarm cern`
 
 The models of the [CERN AI Gateway](../compute/cern.md): your API key, the eduVPN tunnel that reaches the

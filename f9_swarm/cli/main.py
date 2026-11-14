@@ -29,6 +29,7 @@ from f9_swarm.cli import daemon as daemon_commands
 from f9_swarm.cli import knowledge as knowledge_commands
 from f9_swarm.cli import master as master_commands
 from f9_swarm.cli import swarm as commands
+from f9_swarm.cli import tool_list
 from f9_swarm.compute.hosts import Host, HostUnavailable, LocalModel, Server, choose_server, host_report, probe_all
 from f9_swarm.config import Config, Model, check_effort, config_path, load_config
 from f9_swarm.log import logger, setup_logging
@@ -55,6 +56,7 @@ EPILOG = """examples:
   f9-swarm server start PC                                     start the servers of PC, a pc of hosts, and print their URLs
   f9-swarm complain --pc 12                                    keep the swarm off pc12's GPU for 30 minutes from now
   f9-swarm code add https://gitlab.cern.ch/GROUP/REPO          add a repository to the code base, which agents read
+  f9-swarm list-all-tools                                      every tool of the agents, as their models see it
   f9-swarm start -C ~/proj "Find why the loss goes NaN"         start a swarm with a goal
   f9-swarm board                                               the URL of the swarm's live website
   f9-swarm wait                                                wait until something needs the Admin
@@ -131,6 +133,7 @@ def build_parser() -> argparse.ArgumentParser:
     master_commands.add_commands(subcommands, common)
     complain_commands.add_commands(subcommands, common)
     code_commands.add_commands(subcommands, common)
+    tool_list.add_commands(subcommands, common)
     return parser
 
 
@@ -470,6 +473,8 @@ def main(argv: list[str] | None = None) -> int:
         return complain_commands.main(args, config)
     if args.command == "code":
         return code_commands.main(args, config)
+    if args.command == "list-all-tools":
+        return tool_list.main(args, config)
     if args.command in ("login", "daemon", "runner"):
         return daemon_commands.main(args, config, path.resolve())
     if args.command == "run":
