@@ -590,7 +590,7 @@ def test_lens_passes_codebase_memory_s_pages_on_for_a_signed_in_user_and_refuses
         and signed.headers["location"] == "/?project=ijs-f9-ljubljana-SeeSawML&workspace=architecture"
     )
     session = signed.headers["set-cookie"].split(";")[0]
-    assert session.startswith("f9_lens=") and "HttpOnly; SameSite=Strict; Max-Age=43200" in signed.headers["set-cookie"]
+    assert session.startswith("f9_lens=") and "HttpOnly; SameSite=Lax; Max-Age=43200" in signed.headers["set-cookie"]
     page = lens("GET", "/?project=x&workspace=architecture", session, headers={"Referer": f"http://{host}/"})
     assert page.status_code == 200 and page.json() == {
         "method": "GET", "path": "/?project=x&workspace=architecture", "Host": f"127.0.0.1:{port}", "Origin": None,
