@@ -475,8 +475,10 @@ swarm:
                              # writes it, for the agents whose skills keep it; its index is beside the board
   code_dir: /ceph/grid/home/atlas/jang/local_llm/code_base  # the code base: the git repositories the users add,
                              # which their runners clone and update with their ssh keys, writable by the group; every
-                             # agent reads them, and the daemon draws their graphs beside them, in .graphs
-  graphify: /ceph/grid/home/atlas/jang/local_llm/graphify-env/bin/graphify  # draws those graphs, from the code alone
+                             # agent reads them, and the daemon indexes them, in cbm beside its board
+  cbm: /ceph/grid/home/atlas/jang/local_llm/codebase-memory-mcp/v0.12.1/codebase-memory-mcp  # indexes them, from the
+                             # code alone; its tools read the indexes, for every agent and user
+  cbm_port: 9749             # its Lens, on 127.0.0.1 of the daemon's pc: the website passes it on at lens.localhost
   max_hours: 24              # a subforum closes after this long; open another to go on
   budget_usd: 0              # the default cap of a subforum's Claude spend, 0 for none; `start --budget-usd` sets one
   budget_gpu_hours: 0        # the default cap of a subforum's GPU time, 0 for none; `start --gpu-hours` sets one

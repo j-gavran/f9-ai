@@ -35,6 +35,7 @@ from f9_swarm.swarm import member
 from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.hub import Hub
 from f9_swarm.swarm.powers import Actor
+from f9_swarm.swarm.tools import CODE_TOOLS
 
 KEY = "sk-test-0123"
 GLM = {
@@ -831,8 +832,7 @@ def test_a_run_reads_the_shared_sources_while_you_are_logged_in(config_file, tmp
     monkeypatch.setattr(cli, "user_client", lambda config: object())  # logged in
     assert cli.main(["run", "--config", str(path), "--model", "glm", "-m", "none", "Done?"]) == 0
     names = {tool["function"]["name"] for tool in fake_gateway.requests[-1].get("tools") or []}
-    shared = {"knowledge_search", "knowledge_read", "arxiv_search", "code_search", "code_explain", "code_path"}
-    shared |= {"code_community", "code_read"}
+    shared = {"knowledge_search", "knowledge_read", "arxiv_search", *CODE_TOOLS}
     assert names == shared  # the knowledge base, arXiv and the code base, no board
 
 

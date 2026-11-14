@@ -1,19 +1,23 @@
 """The code base: the git repositories the users add, which their runners clone and update on the shared folder, the
-graphs graphify draws of them, and the agents' tools that read them through the daemon.
+indexes codebase-memory-mcp makes of them, its tools that read them for the agents through the daemon, and its Lens.
 """
 
+import dataclasses
 import json
 import os
 import stat
 import subprocess
 import sys
 import threading
-from concurrent.futures import ThreadPoolExecutor
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 
 import httpx
 import pytest
+import yaml
 from test_daemon import ME, wait_for
 from test_master import call, master, swarm  # noqa: F401  the fixtures
 
@@ -22,7 +26,12 @@ from f9_swarm.swarm import codebase
 from f9_swarm.swarm.codebase import (
     CODE,
     NO_PUSH,
+    PROJECT,
+    SCHEMAS,
+    TOOLS,
     CodeBase,
+    CodeError,
+    Memory,
     Repo,
     branch_of,
     dump,
@@ -30,95 +39,76 @@ from f9_swarm.swarm.codebase import (
     remote_of,
     resolve_url,
     run_job,
+    tool_specs,
 )
+from f9_swarm.swarm.daemon import Swarm
+from f9_swarm.swarm.lens import Lens
 from f9_swarm.swarm.link import DaemonLink
 from f9_swarm.swarm.member import preamble
 from f9_swarm.swarm.pool import Runner
-from f9_swarm.swarm.resources import SOURCE_SPECS
+from f9_swarm.swarm.resources import SOURCE_SPECS, ResourceTools
 from f9_swarm.swarm.roles import CrewAgent
-from f9_swarm.swarm.tools import SPECS, SourceTools, repo_line
+from f9_swarm.swarm.tools import CODE_TOOLS, SPECS, SourceTools, repo_line
 
 GITLAB = "ssh://git@gitlab.cern.ch:7999/ijs-f9-ljubljana/{}.git"
-FAKE_GRAPHIFY = """#!{python}
-import json, os, sys
+FAKE_CBM = """#!{python}
+import json, os, sys, time
 from pathlib import Path
 args = sys.argv[1:]
-assert not any(key.endswith("_API_KEY") for key in os.environ), "graphify sees no key"
-if args[:1] == ["update"]:
-    if Path("BROKEN").exists():
-        sys.exit("graphify broke on this one")
-    out = Path(os.environ["GRAPHIFY_OUT"])
-    assert os.environ["HOME"].startswith(str(out)) and args == ["update", ".", "--force"]
-    assert os.environ["GRAPHIFY_MAX_WORKERS"] == "4" and os.nice(0) >= 19, "few processes, at the lowest priority"
-    assert os.environ["GRAPHIFY_MAX_GRAPH_BYTES"] == str(1 << 30), "a graph of up to 1 GiB, drawn anew"
-    nodes = [{"id": "a", "label": "Fit", "community": 1, "community_name": "fit"},
-             {"id": "b", "label": "run", "community": 1, "community_name": "fit"},
-             {"id": "d", "label": "plot", "community": 2, "community_name": "fit"},
-             {"id": "c", "label": "fit.py", "community": 0, "community_name": "files"}]  # a tie, by id
-    links = [{"source": "a", "target": "b"}, {"source": "c", "target": "a"}]
-    (out / ".graph.html.stale").touch()  # as graphify marks its page until it has drawn it anew
-    (out / "graph.json").write_text(json.dumps({"nodes": nodes, "links": links}))
-    if not Path("NOPAGE").exists():  # a graph too big for a page: the one before stays, marked
-        (out / "graph.html").write_text("<html>the graph of " + os.path.basename(os.getcwd()) + "</html>")
-        (out / ".graph.html.stale").unlink()
+assert not any(key.endswith("_API_KEY") for key in os.environ), "codebase-memory-mcp sees no key"
+cache = Path(os.environ["CBM_CACHE_DIR"])
+assert os.environ["HOME"] == str(cache / "home") and os.environ["CBM_WORKERS"] == "4", "its home in its cache, 4 processes"
+assert os.nice(0) >= 10, "below the daemon"
+with open(cache / "calls", "a") as calls:
+    calls.write(json.dumps(args) + "\\n")
+if args[:1] in (["config"], ["daemon"]):
+    sys.exit(0)
+assert args[:2] == ["cli", "--quiet"], args
+tool, asked = args[2], json.loads(sys.stdin.read())
+with open(cache / "asked", "a") as log:
+    log.write(json.dumps([tool, asked]) + "\\n")
+if tool == "index_repository":
+    folder = Path(asked["repo_path"])
+    assert str(folder).startswith(os.environ["CBM_ALLOWED_ROOT"]), "the code base's folder alone"
+    if (folder / "BROKEN").exists():
+        sys.exit(json.dumps({"project": asked["name"], "status": "error", "hint": "Pipeline failed."}))
+    files = [path for path in folder.rglob("*") if path.is_file() and ".git" not in path.parts]
+    (cache / (asked["name"] + ".db")).write_text("an index")
+    print(json.dumps({"project": asked["name"], "status": "indexed", "nodes": 10 * len(files), "edges": 3}))
+elif tool == "list_projects":
+    print(json.dumps({"projects": [{"name": path.stem} for path in sorted(cache.glob("*.db"))]}))
+elif tool == "delete_project":
+    (cache / (asked["project"] + ".db")).unlink()
+    print(json.dumps({"project": asked["project"], "status": "deleted"}))
+elif not (cache / (str(asked.get("project") or asked.get("base_project")) + ".db")).exists():
+    sys.exit(json.dumps({"error": "project not found or not indexed"}))
+elif asked.get("query") == "slow":
+    time.sleep(3)
+elif asked.get("query") == "huge":
+    print("x" * 40000)
 else:
-    sys.exit("searches go to graphify-mcp, which keeps the graph loaded")
-"""
-FAKE_MCP = """#!{python}
-import json, os, sys, time
-assert not any(key.endswith("_API_KEY") for key in os.environ), "graphify sees no key"
-assert os.nice(0) >= 10, "a search below the daemon"
-assert os.environ["GRAPHIFY_MAX_GRAPH_BYTES"] == str(1 << 30), "a graph of up to 1 GiB, loaded"
-graph = sys.argv[sys.argv.index("--graph") + 1]
-out = os.environ["GRAPHIFY_OUT"]
-with open(os.path.join(out, "starts"), "a") as starts:
-    starts.write(str(os.getpid()) + "\\n")
-for line in sys.stdin:
-    message = json.loads(line)
-    if "id" not in message:
-        continue  # the client's notification that it is ready
-    if message["method"] == "initialize":
-        assert message["params"]["protocolVersion"] == "2025-06-18"
-        if os.path.exists(os.path.join(out, "SLOW")):
-            time.sleep(1.5)  # a big graph, which takes a while to load
-        result = {"protocolVersion": "2025-06-18", "capabilities": {}, "serverInfo": {"name": "graphify", "version": "0"}}
-    else:
-        name, arguments = message["params"]["name"], message["params"]["arguments"]
-        label = arguments.get("label", "")
-        print(json.dumps({"jsonrpc": "2.0", "method": "notifications/message", "params": {"data": "a log line"}}), flush=True)
-        if label == "Slow":
-            time.sleep(3)  # longer than a search may take
-        if label == "Many":
-            result = {"content": [{"type": "text", "text": "Ambiguous: 'Many' matches 2 nodes in different files."}]}
-        elif label == "Broken":
-            result = {"content": [{"type": "text", "text": "No node Broken."}], "isError": True}
-        elif name == "get_node":
-            result = {"content": [{"type": "text", "text": "Node: " + label}]}
-        elif name == "graph_stats":
-            result = {"content": [{"type": "text", "text": "Nodes: 4\\nEdges: 2"}]}
-        elif name == "god_nodes":
-            result = {"content": [{"type": "text", "text": "God nodes (most connected):\\n  1. Fit - 2 edges"}]}
-        else:
-            text = name + " " + json.dumps(arguments, sort_keys=True) + " by " + str(os.getpid())
-            result = {"content": [{"type": "text", "text": text + " of " + os.path.basename(os.path.dirname(graph))}]}
-    print(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}), flush=True)
+    print(tool + " " + json.dumps(asked, sort_keys=True))
 """
 
 
-def fake_graphify(tmp_path: Path) -> Path:
-    """Return a graphify that draws a small graph, with beside it a graphify-mcp that answers with what it was asked,
-    and which of its processes did.
+def fake_cbm(tmp_path: Path) -> Path:
+    """Return a codebase-memory-mcp whose index of a repository is a file of its cache, and whose other tools say what
+    they were asked; it logs every command it ran, and what each tool was asked.
     """
-    for name, text in (("graphify", FAKE_GRAPHIFY), ("graphify-mcp", FAKE_MCP)):
-        (tmp_path / name).write_text(text.replace("{python}", sys.executable))
-        (tmp_path / name).chmod(0o755)
-    return tmp_path / "graphify"
+    path = tmp_path / "codebase-memory-mcp"
+    path.write_text(FAKE_CBM.replace("{python}", sys.executable))
+    path.chmod(0o755)
+    return path
 
 
-def server_of(found, token, repo):
-    """Return which process of graphify-mcp answers the searches of `repo` now, as a search says."""
-    said = get(found, token, "/api/code/search", repo=repo, q="which").json()
-    return int(said.split(" by ")[1].split()[0])
+def calls(cache: Path) -> list[list[str]]:
+    """Return the commands codebase-memory-mcp ran, each by its arguments."""
+    return [json.loads(line) for line in (cache / "calls").read_text().splitlines()]
+
+
+def asked(cache: Path) -> list[list]:
+    """Return the tools of codebase-memory-mcp that ran, each with its arguments."""
+    return [json.loads(line) for line in (cache / "asked").read_text().splitlines()]
 
 
 def git_out(folder: Path, *args: str) -> str:
@@ -277,7 +267,7 @@ def repo_of(found, token, name):
     return next(repo for repo in call(found, token, "/api/code").json()["repos"] if repo["name"] == name)
 
 
-def test_a_user_adds_a_repository_that_their_runner_clones_and_graphify_draws_and_agents_read(
+def test_a_user_adds_a_repository_that_their_runner_clones_and_codebase_memory_indexes_and_agents_read(
     master,  # noqa: F811  the fixture
     tmp_path,
     monkeypatch,
@@ -285,16 +275,30 @@ def test_a_user_adds_a_repository_that_their_runner_clones_and_graphify_draws_an
 ):
     daemon = master.daemon
     FULL = "ijs-f9-ljubljana/SeeSawML"  # its name: its path on its host
+    PROJECT = "ijs-f9-ljubljana-SeeSawML"  # its project in codebase-memory-mcp, which has no slashes
     code = tmp_path / "code"
     code.mkdir()
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "a key graphify never sees")
-    daemon.code = CodeBase(code, daemon.board, daemon.pool, str(fake_graphify(tmp_path)))
+    cache = tmp_path / "cbm"
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "a key codebase-memory-mcp never sees")
+    memory = Memory(str(fake_cbm(tmp_path)), cache, code, 9749)
+    daemon.code = CodeBase(code, daemon.board, daemon.pool, memory)
+    assert calls(cache) == [
+        ["config", "set", "watcher_enabled", "false"],  # no watcher polls the repositories on ceph
+        ["daemon", "start", "--port=9749"],  # its daemon, with Lens
+        ["cli", "--quiet", "list_projects"],  # the repositories it has indexed: none
+    ]
     runner = Runner("bob", "pc9", {}, 0.0, {CODE: None}, None)
     daemon.pool.runners[runner.token] = runner
     url = "https://gitlab.cern.ch/ijs-f9-ljubljana/SeeSawML/-/tree/main"
     added = call(master, master.bob, "/api/code", {"url": url}).json()
     remote = GITLAB.format("SeeSawML")
-    assert (added["name"], added["remote"], added["state"], added["added_by"]) == (FULL, remote, "cloning", "bob")
+    assert (added["name"], added["remote"], added["state"], added["added_by"], added["project"]) == (
+        FULL,
+        remote,
+        "cloning",
+        "bob",
+        PROJECT,
+    )
     job = next_job(runner)
     assert job == {
         "kind": "code",
@@ -325,73 +329,49 @@ def test_a_user_adds_a_repository_that_their_runner_clones_and_graphify_draws_an
         ["dev", "main"],
         "bob",
     )
-    assert {key: repo["graph"][key] for key in ("nodes", "edges", "communities", "page")} == {
-        "nodes": 4,
-        "edges": 2,
-        "communities": 3,
-        "page": True,
+    assert {key: repo["graph"][key] for key in ("nodes", "edges", "commit")} == {
+        "nodes": 10,
+        "edges": 3,
+        "commit": "a" * 40,
     }
+    assert asked(cache)[-1] == ["index_repository", {"repo_path": str(folder), "name": PROJECT}]
     assert repo["submodules"] == [
         {**submodules[0], "name": "atlas/athena", "added": False},
         {**submodules[1], "name": "", "added": False},
     ]  # each a repository of its own, to add; one the code base clones nothing of
+    assert repo["folder"] == str(folder)
+
+    def tool(token, name, arguments):
+        return call(master, token, "/api/code/tool", {"tool": name, "arguments": arguments})
+
+    said = tool(master.bob, "search_graph", {"project": "SeeSawML", "query": "fit", "bogus": 1}).json()
     assert (
-        repo["folder"] == str(folder) and (code / ".graphs" / "ijs-f9-ljubljana" / "SeeSawML" / "graph.json").is_file()
-    )
-    page = get(master, master.bob, "/api/code/graph.html", repo=FULL)
-    assert (
-        page.status_code == 200
-        and page.text == "<html>the graph of SeeSawML</html>"
-        and "text/html" in page.headers["content-type"]
-    )
-    said = get(master, master.bob, "/api/code/search", repo="SeeSawML", q="how is the fit run").json()  # its short name
-    asked = {"depth": 2, "question": "how is the fit run", "token_budget": 2000}
-    assert said.startswith(f"query_graph {json.dumps(asked, sort_keys=True)} by ") and said.endswith(" of SeeSawML")
-    first = server_of(master, master.bob, FULL)
-    assert server_of(master, master.bob, FULL) == first  # the graph stays loaded, in one process
-    explained = get(master, master.bob, "/api/code/explain", repo=FULL, symbol="Fit").json()
-    assert (
-        explained.startswith("Node: Fit\n\nget_neighbors ") and '"label": "Fit"' in explained
-    )  # and what it connects to
-    assert get(master, master.bob, "/api/code/explain", repo=FULL, symbol="Many").json().startswith("Ambiguous: 'Many'")
-    broken = get(master, master.bob, "/api/code/explain", repo=FULL, symbol="Broken")
-    assert broken.status_code == 400 and broken.json()["error"] == "No node Broken."
-    overview = get(master, master.bob, "/api/code/search", repo=FULL, q=" ").json()  # no question: what it is made of
-    assert overview.startswith("Nodes: 4\nEdges: 2\n\nGod nodes (most connected):\n  1. Fit - 2 edges\n\n")
-    assert "The largest communities, by id: 1 fit (2), 0 files (1), 2 fit (1)." in overview  # the largest first
-    path = get(master, master.bob, "/api/code/path", repo=FULL, source="Fit", target="run").json()
-    assert path.startswith('shortest_path {"source": "Fit", "target": "run"} by ')
-    assert get(master, master.bob, "/api/code/path", repo=FULL, source="Fit", target=" ").status_code == 400
-    by_id = get(master, master.bob, "/api/code/community", repo=FULL, community="1").json()
-    assert by_id.startswith('get_community {"community_id": 1, "token_budget": 2000} by ')
-    by_name = get(master, master.bob, "/api/code/community", repo=FULL, community="Files").json()
-    assert by_name.startswith('get_community {"community_id": 0, "token_budget": 2000} by ')  # by its name
-    several = get(master, master.bob, "/api/code/community", repo=FULL, community="fit").json()
-    assert several == f"Several communities of {FULL} are named fit: 1 (2 nodes), 2 (1 nodes). Ask for one by its id."
-    unknown = get(master, master.bob, "/api/code/community", repo=FULL, community="nope")
-    assert unknown.status_code == 400 and unknown.json()["error"].endswith("the largest are 1 fit, 0 files, 2 fit.")
-    server = daemon.code._servers[FULL]
-    server.used -= codebase.IDLE_SECONDS - 60  # searched 9 minutes ago
-    assert daemon.code.reap() == [] and server_of(master, master.bob, FULL) == first  # a search: 10 more
-    server.used -= 120  # 2 minutes after that search, 11 after the one before
-    assert daemon.code.reap() == [] and daemon.code._servers[FULL] is server
-    server.used -= codebase.IDLE_SECONDS + 1  # idle for 10 minutes: the daemon's rounds stop it
-    wait_for(lambda: FULL not in daemon.code._servers)
-    assert server.process.poll() is not None and server_of(master, master.bob, FULL) != first  # loaded again
-    daemon.code._servers[FULL].process.kill()  # one that stopped: the next search starts another
-    daemon.code._servers[FULL].process.wait()
-    graphs = code / ".graphs" / "ijs-f9-ljubljana" / "SeeSawML"
-    (graphs / "SLOW").touch()  # a big graph: it loads for longer than a search may take, and several search at once
-    monkeypatch.setattr(codebase, "QUERY_SECONDS", 0.5)
-    started = len((graphs / "starts").read_text().split())
-    with ThreadPoolExecutor(4) as searches:
-        answered = list(searches.map(lambda _: server_of(master, master.bob, FULL), range(4)))
-    assert len(set(answered)) == 1 and len((graphs / "starts").read_text().split()) == started + 1  # one start
-    slow = get(master, master.bob, "/api/code/explain", repo=FULL, symbol="Slow")  # a search that takes too long
-    assert slow.status_code == 400 and slow.json()["error"] == "graphify's server stopped without an answer."
-    assert FULL not in daemon.code._servers  # stopped: the next search starts another
+        said == f'search_graph {{"project": "{PROJECT}", "query": "fit"}}'
+    )  # its last part, and no parameter it lacks
+    assert tool(master.bob, "trace_path", {"project": PROJECT, "function_name": "fit"}).json() == (
+        f'trace_path {{"function_name": "fit", "project": "{PROJECT}"}}'
+    )  # by its project too, as codebase-memory-mcp's answers name it
+    changes = tool(master.bob, "detect_changes", {"project": FULL, "since": "HEAD~3", "config_path": "/etc/passwd"})
+    assert changes.json() == f'detect_changes {{"project": "{PROJECT}", "since": "HEAD~3"}}'  # no file of any path
+    compared = tool(master.bob, "compare_graphs", {"base_project": FULL, "target_project": "SeeSawML"}).json()
+    assert compared == f'compare_graphs {{"base_project": "{PROJECT}", "target_project": "{PROJECT}"}}'
+    record = tool(master.bob, "manage_adr", {"project": FULL, "mode": "get"}).json()
+    assert record == f'manage_adr {{"mode": "get", "project": "{PROJECT}"}}'
+    written = tool(master.bob, "manage_adr", {"project": FULL, "mode": "update", "content": "Ours"})
+    assert written.status_code == 400
+    assert written.json()["error"] == "The agents read a decision record; the users write it, in Lens."
+    for name in ("index_repository", "delete_project", "ingest_traces", "list_projects", ""):
+        refused = tool(master.bob, name, {"project": FULL, "repo_path": str(folder)})
+        assert refused.status_code == 400 and refused.json()["error"] == f"No tool {name} of the code base."
+    assert tool(master.bob, "search_graph", {"query": "fit"}).status_code == 404  # of no repository
+    assert tool(master.bob, "search_graph", {"project": "Nope", "query": "fit"}).status_code == 404
+    huge = tool(master.bob, "search_graph", {"project": FULL, "query": "huge"}).json()
+    cut = f"[... cut at {codebase.ANSWER_CHARS} of 40000 characters: narrow it, or page]"
+    assert huge == "x" * codebase.ANSWER_CHARS + "\n" + cut
+    monkeypatch.setattr(codebase, "QUERY_SECONDS", 1.0)
+    slow = tool(master.bob, "search_graph", {"project": FULL, "query": "slow"})
+    assert slow.status_code == 400 and slow.json()["error"] == "codebase-memory-mcp's search_graph took more than 1 s."
     monkeypatch.setattr(codebase, "QUERY_SECONDS", 60.0)
-    (graphs / "SLOW").unlink()
     text = get(master, master.bob, "/api/code/read", repo=FULL, file="src/fit.py").json()
     assert text.startswith("def fit():") and text.endswith(
         f"more characters: read on with offset {codebase.READ_CHARS}]"
@@ -404,19 +384,13 @@ def test_a_user_adds_a_repository_that_their_runner_clones_and_graphify_draws_an
         f"\n\n[{len(whole) - 2 * codebase.READ_CHARS} more characters: read on with offset {2 * codebase.READ_CHARS}]"
     )  # the next page
     assert get(master, master.bob, "/api/code/read", repo=FULL).json() == f"{FULL}, its root:\nsrc/"  # no .git
-    for path in (
-        "../../.graphs/ijs-f9-ljubljana/SeeSawML/graph.json",
-        ".git/config",
-        "src/none.py",
-    ):  # outside it, its .git, none
+    for path in ("../../outside.txt", ".git/config", "src/none.py"):  # outside it, its .git, none
         assert get(master, master.bob, "/api/code/read", repo=FULL, file=path).status_code == 400
     assert get(master, master.bob, "/api/code/read", repo="Nope", file="a").status_code == 404
     # Agents read it, and change nothing; nobody but a user does.
     agent = daemon.hubs[master.forum].board.token("admin")
-    assert (
-        get(master, agent, "/api/code").status_code == 200
-        and get(master, agent, "/api/code/search", repo=FULL, q="x").status_code == 200
-    )
+    assert get(master, agent, "/api/code").status_code == 200
+    assert tool(agent, "search_graph", {"project": FULL, "query": "x"}).status_code == 200
     refused = call(master, agent, "/api/code", {"url": "https://gitlab.cern.ch/a/b"})
     assert refused.status_code == 403 and "reads the code base; the users change it" in refused.json()["error"]
     assert call(master, agent, "/api/code/update", {"repo": FULL}).status_code == 403
@@ -425,13 +399,15 @@ def test_a_user_adds_a_repository_that_their_runner_clones_and_graphify_draws_an
     again = call(master, master.mine, "/api/code", {"url": "https://gitlab.cern.ch/ijs-f9-ljubljana/SeeSawML"})
     assert again.status_code == 400 and "is in the code base already" in again.json()["error"]
     fork = call(master, master.mine, "/api/code", {"url": "https://gitlab.cern.ch/other/SeeSawML"}).json()
-    assert fork["name"] == "other/SeeSawML"  # a fork: a repository of its own, beside it
-    two = get(master, master.bob, "/api/code/search", repo="SeeSawML", q="x")
+    assert (fork["name"], fork["project"]) == ("other/SeeSawML", "other-SeeSawML")  # a fork: one of its own, beside it
+    two = tool(master.bob, "search_graph", {"project": "SeeSawML", "query": "x"})
     assert two.status_code == 400 and two.json()["error"] == (
         "2 repositories are named SeeSawML: ijs-f9-ljubljana/SeeSawML, other/SeeSawML. Name one by its whole name."
     )
-    part = get(master, master.bob, "/api/code/search", repo="SawML", q="x")  # a name is whole parts, never their ends
+    part = tool(master.bob, "search_graph", {"project": "SawML", "query": "x"})  # a name is whole parts, not their ends
     assert part.status_code == 404 and part.json()["error"] == "No repository SawML in the code base."
+    twin = call(master, master.mine, "/api/code", {"url": "https://gitlab.cern.ch/ijs-f9/ljubljana-SeeSawML"}).json()
+    assert twin["project"] == f"{PROJECT}-2"  # its name with dashes for slashes is the other one's project already
     athena = call(master, master.mine, "/api/code", {"url": "https://gitlab.cern.ch/atlas/athena"}).json()
     assert repo_of(master, master.bob, FULL)["submodules"][0]["added"] and athena["name"] == "atlas/athena"
     assert call(master, master.bob, "/api/code", {"url": "/home/bob/secret"}).status_code == 400
@@ -443,10 +419,11 @@ def test_a_user_adds_a_repository_that_their_runner_clones_and_graphify_draws_an
     assert busy.status_code == 400 and "is being updated now" in busy.json()["error"]
     job = next_job(runner)
     assert (job["action"], job["branch"], job["remote"]) == ("sync", "dev", remote)
+    indexes = len(asked(cache))
     answer(daemon, runner, job, {**state, "branch": "dev", "commit": "b" * 40, "subject": "On dev"})
     wait_for(lambda: repo_of(master, master.bob, FULL)["branch"] == "dev")
     wait_for(lambda: repo_of(master, master.bob, FULL)["graph"].get("state") == "ready")
-    assert FULL not in daemon.code._servers  # its server held the graph of main: the next search loads dev's
+    assert asked(cache)[indexes:] == [["index_repository", {"repo_path": str(folder), "name": PROJECT}]]  # dev's
     assert call(master, master.mine, "/api/code/update", {"repo": FULL}).json()["state"] == "updating"
     wait_for(lambda: repo_of(master, master.bob, FULL)["state"] == "failed")
     assert "No runner of" in repo_of(master, master.bob, FULL)["error"]  # the master runs none here
@@ -456,49 +433,49 @@ def test_a_user_adds_a_repository_that_their_runner_clones_and_graphify_draws_an
     call(master, carol, "/api/code/update", {"repo": FULL})
     wait_for(lambda: "version from before the code base" in repo_of(master, master.bob, FULL)["error"])
     assert old.jobs == []
-    # A graph that graphify cannot draw says why; it is drawn again on asking.
+    # An index that codebase-memory-mcp cannot make says why; it is made again on asking.
     (folder / "BROKEN").write_text("")
     assert call(master, master.bob, "/api/code/update", {"repo": FULL}).status_code == 200
     answer(daemon, runner, next_job(runner), state)
     wait_for(lambda: repo_of(master, master.bob, FULL)["graph"].get("state") == "failed")
-    assert "graphify broke on this one" in repo_of(master, master.bob, FULL)["graph"]["error"]
-    assert get(master, master.bob, "/api/code/search", repo=FULL, q="x").status_code == 400  # no graph now
+    assert "Pipeline failed." in repo_of(master, master.bob, FULL)["graph"]["error"]
+    unindexed = tool(master.bob, "search_graph", {"project": FULL, "query": "x"})
+    assert unindexed.status_code == 400 and unindexed.json()["error"].startswith(f"{FULL} has no index yet: ")
     (folder / "BROKEN").unlink()
     assert call(master, master.bob, "/api/code/index", {"repo": FULL}).json()["graph"]["state"] == "indexing"
     wait_for(lambda: repo_of(master, master.bob, FULL)["graph"].get("state") == "ready")
-    for big in (True, False):  # a graph too big for graphify's page: it says so, and the page drawn before is old
-        if big:
-            (folder / "NOPAGE").touch()
-        else:
-            (folder / "NOPAGE").unlink()
-        call(master, master.bob, "/api/code/index", {"repo": FULL})
-        wait_for(lambda: repo_of(master, master.bob, FULL)["graph"].get("state") == "ready")
-        assert repo_of(master, master.bob, FULL)["graph"]["page"] is not big
     # A clone that fails says why, and stays to be tried again or removed.
     call(master, master.mine, "/api/code", {"url": "git@github.com:org/tool.git"})
     wait_for(lambda: repo_of(master, master.bob, "org/tool")["state"] == "failed")
-    # The daemon starting again finds what ran then over.
+    # The daemon starting again finds what ran then over, and indexes again what codebase-memory-mcp lost.
     daemon.code.repos["org/tool"].state = "cloning"
+    daemon.code.repos[FULL].project = ""  # as of a repository added before projects
     daemon.code._save()
-    restarted = CodeBase(code, daemon.board, daemon.pool, str(fake_graphify(tmp_path)))
+    (cache / f"{PROJECT}.db").unlink()  # its index lost, as of a disk wiped
+    before = len(asked(cache))
+    restarted = CodeBase(code, daemon.board, daemon.pool, memory)
     assert restarted.repos["org/tool"].state == "failed" and "restarted meanwhile" in restarted.repos["org/tool"].error
     daemon.code = restarted
+    wait_for(lambda: repo_of(master, master.bob, FULL)["graph"].get("state") == "ready")
+    again_indexed = [arguments["name"] for name, arguments in asked(cache)[before:] if name == "index_repository"]
+    assert again_indexed == [PROJECT]  # it alone: the others have no clone
     # The terminal's `f9-swarm code`, through the daemon.
     link = DaemonLink(master.config.daemon, [], master.config.state_dir, base=master.url)
-    args = SimpleNamespace(code_command="list")
-    assert code_commands._act(args, link, master.bob) == 0
+    assert code_commands._act(SimpleNamespace(code_command="list"), link, master.bob) == 0
     printed = capsys.readouterr().out
-    assert "SeeSawML" in printed and "graph of 4 nodes, 2 edges, 3 communities; added by bob" in printed
+    assert "SeeSawML" in printed and "index of 10 nodes and 3 edges; added by bob" in printed
     assert "tool" in printed and f"from git@github.com:org/tool.git, in {code / 'org' / 'tool'}" in printed
     assert code_commands._act(SimpleNamespace(code_command="search", repo=FULL, query="fit"), link, master.bob) == 0
-    assert capsys.readouterr().out.startswith('query_graph {"depth": 2, "question": "fit", "token_budget": 2000} by ')
-    asked = SimpleNamespace(code_command="path", repo=FULL, source="Fit", target="Loader")
-    assert code_commands._act(asked, link, master.bob) == 0
-    assert capsys.readouterr().out.startswith('shortest_path {"source": "Fit", "target": "Loader"} by ')
-    asked = SimpleNamespace(code_command="community", repo=FULL, community="1")
-    assert code_commands._act(asked, link, master.bob) == 0
-    assert capsys.readouterr().out.startswith('get_community {"community_id": 1, "token_budget": 2000} by ')
-    # Who added it, or a master, removes it, through their runner; nobody else.
+    assert capsys.readouterr().out == f'search_graph {{"project": "{PROJECT}", "query": "fit"}}\n'
+    traced = json.dumps({"project": FULL, "function_name": "fit"})
+    assert (
+        code_commands._act(SimpleNamespace(code_command="tool", name="trace_path", arguments=traced), link, master.bob)
+        == 0
+    )
+    assert capsys.readouterr().out == f'trace_path {{"function_name": "fit", "project": "{PROJECT}"}}\n'
+    with pytest.raises(ValueError, match="is no JSON object of arguments"):
+        code_commands._act(SimpleNamespace(code_command="tool", name="trace_path", arguments="[1]"), link, master.bob)
+    # Who added it, or a master, removes it, through their runner, with its index; nobody else.
     denied = call(master, carol, "/api/code/remove", {"repo": FULL})
     assert (
         denied.status_code == 403
@@ -511,57 +488,217 @@ def test_a_user_adds_a_repository_that_their_runner_clones_and_graphify_draws_an
         removed.update(job)
         answer(daemon, runner, job, {})
 
-    server_of(master, master.bob, FULL)
-    loaded = daemon.code._servers[FULL]
     threading.Thread(target=deliver, daemon=True).start()
     assert call(master, master.bob, "/api/code/remove", {"repo": f" {FULL}/"}).json() == {"removed": FULL}  # as typed
     assert (removed["action"], removed["dir"]) == ("remove", str(folder))
-    assert FULL not in daemon.code.repos and not (code / ".graphs" / "ijs-f9-ljubljana" / "SeeSawML").exists()
-    assert loaded.process.poll() is not None and FULL not in daemon.code._servers  # its server, too
+    assert FULL not in daemon.code.repos and asked(cache)[-1] == ["delete_project", {"project": PROJECT}]
+    assert not (cache / f"{PROJECT}.db").exists()
     reasons = [event["reason"] for event in daemon.board.events(limit=40) if event["kind"] == "code"][::-1]
     assert reasons[0] == f"bob added {FULL} to the code base, from {url}" and f"bob switched {FULL} to dev" in reasons
     assert f"{ME} added other/SeeSawML to the code base, from https://gitlab.cern.ch/other/SeeSawML" in reasons
     assert reasons[-1] == f"bob removed {FULL} from the code base"
+    daemon.code.close()  # as the daemon stops: codebase-memory-mcp's daemon, with Lens
+    assert calls(cache)[-1] == ["daemon", "stop"]
 
 
-def test_the_agents_tools_list_search_explain_and_read_the_code_base_through_the_daemon():
-    asked = []
+def test_the_daemon_runs_the_codebase_memory_mcp_of_its_config_beside_its_board_with_lens(swarm, tmp_path):  # noqa: F811
+    daemon, config, _ = swarm
+    code = tmp_path / "code"
+    code.mkdir()
+    settings = dataclasses.replace(config.swarm, code_dir=str(code), cbm=str(fake_cbm(tmp_path)), cbm_port=9751)
+    again = Swarm(dataclasses.replace(config, swarm=settings), daemon.config_file)
+    assert again.code is not None and again.code.memory is not None and again.lens is not None
+    memory = again.code.memory
+    assert (memory.cache, memory.root, memory.port, again.lens.port) == (again.directory / "cbm", code, 9751, 9751)
+    assert calls(again.directory / "cbm")[1] == ["daemon", "start", "--port=9751"]
+    again.code.close()
+    bare = Swarm(dataclasses.replace(config, swarm=dataclasses.replace(settings, cbm="")), daemon.config_file)
+    assert bare.code is not None and bare.code.memory is None and bare.lens is None  # no index, no Lens
+
+
+def test_a_code_base_without_codebase_memory_mcp_says_so_and_one_that_does_not_run_says_why(tmp_path):
+    board = SimpleNamespace(swarm_setting=lambda key: "", set_swarm_setting=lambda key, text: None)
+    bare = CodeBase(tmp_path, board, None)  # the board alone
+    bare.repos["a/b"] = Repo("a/b", "u", "r", "main", "bob", 1.0, state="ready", project="a-b")
+    bare._index("a/b")
+    assert bare.repos["a/b"].graph["error"] == "The swarm has no codebase-memory-mcp: set swarm.cbm in its config."
+    with pytest.raises(CodeError, match="a/b has no index yet: The swarm has no codebase-memory-mcp"):
+        bare.tool("search_graph", {"project": "a/b"})
+    broken = CodeBase(tmp_path, board, None, Memory(str(tmp_path / "none"), tmp_path / "cbm", tmp_path, 1))
+    broken.repos["a/b"] = Repo("a/b", "u", "r", "main", "bob", 1.0, state="ready", project="a-b")
+    broken._index("a/b")
+    assert broken.repos["a/b"].graph["state"] == "failed" and "none" in broken.repos["a/b"].graph["error"]
+    broken.close()  # it says why, and the daemon stops all the same
+
+
+def test_lens_passes_codebase_memory_s_pages_on_for_a_signed_in_user_and_refuses_what_the_code_base_does(
+    master,  # noqa: F811  the fixture
+):
+    daemon = master.daemon
+    seen: list[dict] = []
+
+    class FakeLens(BaseHTTPRequestHandler):
+        def _answer(self) -> None:
+            length = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(length).decode() if length else ""
+            headers = {key: self.headers.get(key) for key in ("Host", "Origin", "Referer", "Cookie")}
+            seen.append({"method": self.command, "path": self.path, **headers, "body": body})
+            if self.path == "/stream":  # an answer of no known length, which ends as its connection does
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain")
+                self.end_headers()
+                self.wfile.write(b"part one, ")
+                self.wfile.flush()
+                self.wfile.write(b"part two")
+                return
+            data = json.dumps(seen[-1]).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        do_GET = do_POST = _answer
+
+        def log_message(self, format: str, *args: object) -> None:  # noqa: A002  the base class's signature
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), FakeLens)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_address[1]
+    daemon.lens = Lens(port)
+    host = f"lens.localhost:{urlsplit(master.url).port}"
+
+    def lens(method: str, path: str, cookie: str = "", **sent: object) -> httpx.Response:
+        headers = {"Host": host, **({"Cookie": cookie} if cookie else {}), **sent.pop("headers", {})}  # type: ignore[dict-item]
+        return httpx.request(method, f"{master.url}{path}", headers=headers, timeout=30, **sent)  # type: ignore[arg-type]
+
+    assert lens("GET", "/").status_code == 403 and seen == []  # nobody signed in
+    assert lens("GET", "/?token=not-a-token").status_code == 403
+    signed = lens("GET", f"/?project=ijs-f9-ljubljana-SeeSawML&workspace=architecture&token={master.bob}")
+    assert (
+        signed.status_code == 303
+        and signed.headers["location"] == "/?project=ijs-f9-ljubljana-SeeSawML&workspace=architecture"
+    )
+    session = signed.headers["set-cookie"].split(";")[0]
+    assert session.startswith("f9_lens=") and "HttpOnly; SameSite=Strict; Max-Age=43200" in signed.headers["set-cookie"]
+    page = lens("GET", "/?project=x&workspace=architecture", session, headers={"Referer": f"http://{host}/"})
+    assert page.status_code == 200 and page.json() == {
+        "method": "GET", "path": "/?project=x&workspace=architecture", "Host": f"127.0.0.1:{port}", "Origin": None,
+        "Referer": None, "Cookie": None, "body": "",
+    }  # as from its own page, with nothing of the browser's  # fmt: skip
+    search = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "search_graph", "arguments": {}}}
+    rpc = lens("POST", "/rpc", session, json=search, headers={"Origin": f"http://{host}"})
+    assert rpc.json()["Origin"] == f"http://127.0.0.1:{port}" and json.loads(rpc.json()["body"]) == search
+    assert lens("GET", "/api/config", session).status_code == 200  # read, and the decision record written
+    assert lens("POST", "/api/adr", session, json={"project": "x", "content": "Ours"}).status_code == 200
+    for method, path, body in (
+        ("POST", "/api/index", {"root_path": "/home", "project_name": "x"}),
+        ("POST", "/api/config", {"revision": 1, "changes": {}}),
+        ("GET", "/api/browse?path=/", None),
+        ("POST", "/rpc", {**search, "params": {"name": "index_repository", "arguments": {}}}),
+        ("POST", "/rpc", [search, {**search, "params": {"name": "delete_project", "arguments": {}}}]),
+    ):  # what the Code base page does instead
+        before = len(seen)
+        refused = lens(method, path, session, **({"json": body} if body is not None else {}))
+        assert refused.status_code == 403 and len(seen) == before, path
+    assert lens("POST", "/rpc", session, content=b"not json").status_code == 403
+    streamed = lens("GET", "/stream", session)
+    assert streamed.status_code == 200 and streamed.text == "part one, part two"
+    daemon.lens._sessions[session.split("=", 1)[1]] = ("bob", time.time() - 1)  # a session that ended
+    assert lens("GET", "/", session).status_code == 403
+    session = lens("GET", f"/?token={master.bob}").headers["set-cookie"].split(";")[0]
+    assert lens("GET", "/", session.replace("f9_lens=", "other=")).status_code == 403  # a session of its cookie alone
+    server.shutdown()
+    server.server_close()
+    down = lens("GET", "/", session)
+    assert down.status_code == 503 and down.json()["error"].startswith("Lens does not answer: ")
+    daemon.lens = None
+    assert lens("GET", "/", session).status_code == 404  # a swarm without codebase-memory-mcp has no Lens
+
+
+def test_the_agents_tools_list_read_and_ask_codebase_memory_mcp_through_the_daemon(tmp_path):
+    asked_of = []
     repos = [{"name": "SeeSawML", "branch": "main", "commit": "a" * 40, "subject": "First", "url": "https://x/SeeSawML",
               "folder": "/ceph/code/SeeSawML", "state": "ready", "graph": {"state": "ready", "nodes": 3}},
              {"name": "tool", "branch": "", "commit": "", "subject": "", "url": "git@x:tool.git", "folder": "/ceph/code/tool",
               "state": "failed", "graph": {}}]  # fmt: skip
 
     def got(path, **params):
-        asked.append((path, params))
-        return {"repos": repos} if path == "/api/code" else "x" * 50 if path.endswith("/read") else f"{path} {params}"
+        asked_of.append(("GET", path, params))
+        return {"repos": repos} if path == "/api/code" else "x" * 50
+
+    def posted(path, data, timeout=30.0):
+        asked_of.append(("POST", path, data))
+        return "y" * 50
 
     tools = SourceTools()
-    tools.client = SimpleNamespace(get=got)
+    tools.client = SimpleNamespace(get=got, post=posted)
     tools.config = SimpleNamespace(max_output_chars=20)
-    assert tools._code_search() == (
+    assert tools._code_list_projects() == (
         "SeeSawML (main at aaaaaaaa: First; 3 nodes) from https://x/SeeSawML, in /ceph/code/SeeSawML\n"
-        "tool (default branch; graph not drawn, failed) from git@x:tool.git, in /ceph/code/tool"
+        "tool (default branch; index not made, failed) from git@x:tool.git, in /ceph/code/tool"
     )
-    assert tools._code_search("atlas/athena", "fit") == "/api/code/search {'repo': 'atlas/athena', 'q': 'fit'}"
-    assert tools._code_search("SeeSawML") == "/api/code/search {'repo': 'SeeSawML', 'q': ''}"  # its overview
-    assert tools._code_path("SeeSawML", "Fit", "run") == (
-        "/api/code/path {'repo': 'SeeSawML', 'source': 'Fit', 'target': 'run'}"
-    )
-    assert tools._code_community("SeeSawML", "3") == "/api/code/community {'repo': 'SeeSawML', 'community': '3'}"
-    explained = tools._code_explain(" atlas/athena ", "Fit")  # as given: the daemon takes the name as it is typed
-    assert explained == "/api/code/explain {'repo': ' atlas/athena ', 'symbol': 'Fit'}"
     assert "chars omitted" in tools._code_read("SeeSawML", "src", 7)  # cut to max_output_chars
-    assert asked[-1] == ("/api/code/read", {"repo": "SeeSawML", "file": "src", "offset": 7})
-    tools.client = SimpleNamespace(get=lambda path, **params: {"repos": []})
-    assert tools._code_search() == "The code base has no repository yet: a user adds one on its page of the website."
+    assert asked_of[-1] == ("GET", "/api/code/read", {"repo": "SeeSawML", "file": "src", "offset": 7})
+    for name, tool in TOOLS.items():  # each of codebase-memory-mcp's, through the daemon, cut too
+        assert "chars omitted" in getattr(tools, f"_{name}")(project=" atlas/athena ", limit=3)
+        assert asked_of[-1] == (
+            "POST",
+            "/api/code/tool",
+            {"tool": tool, "arguments": {"project": " atlas/athena ", "limit": 3}},
+        )
+    tools.client = SimpleNamespace(get=lambda path, **params: {"repos": []}, post=posted)
+    assert (
+        tools._code_list_projects()
+        == "The code base has no repository yet: a user adds one on its page of the website."
+    )
     assert repo_line(repos[0]).startswith("SeeSawML (main at aaaaaaaa")
-    named = {"code_search", "code_explain", "code_path", "code_community", "code_read"}
-    assert named <= set(SPECS) & set(SOURCE_SPECS)  # agents, subagents, MCP
+    shared = ResourceTools(tmp_path, "none", None, SimpleNamespace(get=got, post=posted))
+    assert shared.call("code_trace_path", json.dumps({"project": "x", "function_name": "fit"})) == "y" * 50
+    assert set(CODE_TOOLS) == {"code_list_projects", "code_read", *TOOLS} and set(CODE_TOOLS) <= set(SPECS) & set(
+        SOURCE_SPECS
+    )
+    specs = tool_specs()
+    for name, tool in TOOLS.items():  # as codebase-memory-mcp describes them, of a repository of the code base
+        description, properties, required = specs[name]
+        assert description.endswith(f"codebase-memory-mcp's {tool}, on a repository of the swarm's code base.")
+        assert required == SCHEMAS[tool]["inputSchema"].get("required", [])
+        for key in ("project", "base_project", "target_project"):
+            if key in SCHEMAS[tool]["inputSchema"]["properties"]:
+                assert properties[key] == {"type": "string", "description": PROJECT}
+    assert "config_path" not in specs["code_detect_changes"][1] and "since" in specs["code_detect_changes"][1]
+    adr = specs["code_manage_adr"]
+    assert adr[1]["mode"]["enum"] == ["outline", "get", "sections"] and not {"content", "section_updates"} & set(adr[1])
+    assert "The users write it, in Lens." in adr[0] and "update" not in adr[0]
     agent = {"name": "worker-1", "level": "member", "score": 0.0, "factor": 1.0}
     spec = CrewAgent("worker-1", "worker", "m", None, "work", "read", 10, 1000, 30.0, "")
     told = preamble(agent, spec, [], "", code=True)
-    assert "The swarm has a code base" in told and "They are shared copies: never change them." in told
+    assert "The swarm has a code base" in told and "code_list_projects" in told and "never change them." in told
     assert "The swarm has a code base" not in preamble(agent, spec, [], "")
+
+
+def test_the_tools_schemas_are_those_of_the_codebase_memory_mcp_of_the_config(tmp_path):
+    binary = yaml.safe_load((Path(__file__).parents[1] / "config.yaml").read_text())["swarm"]["cbm"]
+    if not Path(binary).is_file():
+        pytest.skip(f"no codebase-memory-mcp at {binary} here")
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "CBM_CACHE_DIR": str(tmp_path / "cache"), "LANG": "C.UTF-8"}
+    hello = {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}}
+    sent = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": hello},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+    ]
+    done = subprocess.run(
+        [binary], input="".join(json.dumps(message) + "\n" for message in sent), env=env, capture_output=True,
+        text=True, timeout=120,
+    )  # fmt: skip
+    if "uses a different cache directory" in done.stdout + done.stderr:
+        pytest.skip("your own codebase-memory-mcp daemon runs here, of another cache")
+    answers = [json.loads(line) for line in done.stdout.splitlines() if line.strip()]
+    listed = next(found["result"]["tools"] for found in answers if found.get("id") == 2)
+    ours = {tool["name"]: tool for tool in listed if tool["name"] in TOOLS.values()}
+    assert ours == SCHEMAS, "f9_swarm/swarm/cbm_tools.json is not of this version: write its tools/list there"
 
 
 def test_the_runner_says_whether_it_clones_and_does_the_code_bases_jobs(tmp_path, config_file):
@@ -589,36 +726,27 @@ def test_the_admin_reads_the_code_base_too_and_its_manual_says_so_when_the_swarm
     from f9_swarm.swarm import wake
     from f9_swarm.swarm.admin import CODE_BASE, SPECS, AdminTools, manual_of
 
-    asked = []
+    asked_of = []
 
     def got(path, **params):
-        asked.append((path, params))
+        asked_of.append((path, params))
         return {"repos": []} if path == "/api/code" else f"{path} {params}"
 
-    tools = AdminTools(SimpleNamespace(get=got))
-    assert {"code_search", "code_explain", "code_path", "code_community", "code_read"} <= set(SPECS)  # by SPECS
-    assert {schema["function"]["name"] for schema in tools.schemas()} >= {"code_search", "code_explain", "code_read"}
+    def posted(path, data, timeout=30.0):
+        return f"{path} {data}"
+
+    tools = AdminTools(SimpleNamespace(get=got, post=posted))
+    assert set(CODE_TOOLS) <= set(SPECS) and set(CODE_TOOLS) <= {
+        schema["function"]["name"] for schema in tools.schemas()
+    }
     assert (
-        tools.call("code_search", "{}")
+        tools.call("code_list_projects", "{}")
         == "The code base has no repository yet: a user adds one on its page of the website."
     )
-    assert (
-        tools.call("code_search", json.dumps({"repo": "SeeSawML", "query": "fit"}))
-        == "/api/code/search {'repo': 'SeeSawML', 'q': 'fit'}"
+    assert tools.call("code_search_graph", json.dumps({"project": "SeeSawML", "query": "fit"})) == (
+        "/api/code/tool {'tool': 'search_graph', 'arguments': {'project': 'SeeSawML', 'query': 'fit'}}"
     )
-    assert (
-        tools.call("code_search", json.dumps({"repo": "SeeSawML"})) == "/api/code/search {'repo': 'SeeSawML', 'q': ''}"
-    )
-    assert tools.call("code_path", json.dumps({"repo": "SeeSawML", "source": "A", "target": "B"})) == (
-        "/api/code/path {'repo': 'SeeSawML', 'source': 'A', 'target': 'B'}"
-    )
-    assert tools.call("code_community", json.dumps({"repo": "atlas/athena", "community": "torch"})) == (
-        "/api/code/community {'repo': 'atlas/athena', 'community': 'torch'}"
-    )
-    assert tools.call("code_explain", json.dumps({"repo": "SeeSawML", "symbol": "Fit"})) == (
-        "/api/code/explain {'repo': 'SeeSawML', 'symbol': 'Fit'}"
-    )
-    assert tools.call("code_read", json.dumps({"repo": "SeeSawML", "path": "src/fit.py"})) == (
+    assert tools.call("code_read", json.dumps({"project": "SeeSawML", "path": "src/fit.py"})) == (
         "/api/code/read {'repo': 'SeeSawML', 'file': 'src/fit.py', 'offset': 0}"
     )
     with_code = load_config(config_file(swarm={"code_dir": str(tmp_path / "code")}))

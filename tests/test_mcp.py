@@ -6,7 +6,7 @@ from f9_swarm.agents.tools import ToolsConfig
 from f9_swarm.swarm import branches, mcp
 from f9_swarm.swarm.admin import SPECS, AdminTools
 from f9_swarm.swarm.mcp import BoardServer
-from f9_swarm.swarm.tools import SwarmTools
+from f9_swarm.swarm.tools import CODE_TOOLS, SwarmTools
 
 
 class FakeHub:
@@ -82,11 +82,7 @@ def test_the_board_tools_are_served_over_mcp(tmp_path):
         "vote",
         "knowledge_search",
         "knowledge_read",
-        "code_search",
-        "code_explain",
-        "code_path",
-        "code_community",
-        "code_read",
+        *CODE_TOOLS,
         "split_task",
         "report",
     }

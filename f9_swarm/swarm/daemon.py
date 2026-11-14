@@ -36,7 +36,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import FrameType
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import yaml
 
@@ -61,11 +61,12 @@ from f9_swarm.swarm.board import (
     topics_of,
 )
 from f9_swarm.swarm.client import HubError
-from f9_swarm.swarm.codebase import BUDGET, CodeBase, CodeError, Missing
+from f9_swarm.swarm.codebase import CodeBase, CodeError, Memory, Missing
 from f9_swarm.swarm.crew import TAKEN_SKILLS, capacity_of
 from f9_swarm.swarm.executor import task_key
 from f9_swarm.swarm.hub import LOGO, Hub, NotFound, check_crew, crew_options, route
 from f9_swarm.swarm.knowledge import FETCH_SECONDS, FIND, Knowledge, KnowledgeError, Page
+from f9_swarm.swarm.lens import COOKIE, HOP, HOST, HOURS, Lens
 from f9_swarm.swarm.library import CONFIG, EDITABLE, NOTE_CHARS, TEXT_CHARS, Library, description_of
 from f9_swarm.swarm.lifecycle import ADMIN_MODES, check_time, files_of, time_left
 from f9_swarm.swarm.link import AS_HEADER, FORUM_HEADER, prepare_shared
@@ -178,9 +179,12 @@ class Swarm:
             if folder
             else None
         )
-        # The code base: the repositories the users add, their folders for everyone to read, their graphs beside them.
-        code = config.swarm.code_dir
-        self.code = CodeBase(Path(code), self.board, self.pool, config.swarm.graphify) if code else None
+        # The code base: the repositories the users add, their folders for everyone to read, their indexes beside the
+        # board, and their Lens for the users.
+        code, cbm = config.swarm.code_dir, config.swarm.cbm
+        memory = Memory(cbm, self.directory / "cbm", Path(code), config.swarm.cbm_port) if code and cbm else None
+        self.code = CodeBase(Path(code), self.board, self.pool, memory) if code else None
+        self.lens = Lens(config.swarm.cbm_port) if memory is not None else None
         # The role library: every subforum's specialists and the roles their Admins made, beside the board.
         self.library = Library(self.directory / "library.db")
         self.seed_library()
@@ -1157,8 +1161,6 @@ class Swarm:
         """
         self.pool.upkeep()
         self.pool.keep_off(self.hosts)  # a server that runs on a reserved pc all the same stops
-        if self.code is not None:
-            self.code.reap()  # the graphs searched no more for a while leave the memory
         self.subagents.step()
         try:
             self.optimizer.step()
@@ -1489,18 +1491,11 @@ class Swarm:
             # The repository a call is of, by its name, such as atlas/athena, which has slashes: a parameter, never a
             # part of the path.
             action = "/".join(parts)
-            if method == "GET":
-                name = query.get("repo", "")
-                if action == "search":
-                    return code.search(name, query.get("q", ""), int(query.get("budget") or BUDGET))
-                if action == "explain":
-                    return code.explain(name, query.get("symbol", ""))
-                if action == "path":
-                    return code.path(name, query.get("source", ""), query.get("target", ""))
-                if action == "community":
-                    return code.community(name, query.get("community", ""), int(query.get("budget") or BUDGET))
-                if action == "read":
-                    return code.read(name, query.get("file", ""), int(query.get("offset") or 0))
+            if method == "GET" and action == "read":
+                return code.read(query.get("repo", ""), query.get("file", ""), int(query.get("offset") or 0))
+            if method == "POST" and action == "tool":  # a tool of codebase-memory-mcp, which everyone reads with
+                arguments = data.get("arguments")
+                return code.tool(str(data.get("tool") or ""), arguments if isinstance(arguments, dict) else {})
             if method == "POST":
                 name = str(data.get("repo") or "")
                 if action == "update":
@@ -1569,7 +1564,7 @@ class Swarm:
             (self.directory / "daemon.json").unlink(missing_ok=True)
             (self.directory / "login.sock").unlink(missing_ok=True)
             if self.code is not None:
-                self.code.close()  # graphify's servers of the graphs searched lately
+                self.code.close()  # codebase-memory-mcp's daemon, with Lens
             self.library.close()
             self.board.close()
             logger.info("The swarm's daemon stopped")
@@ -1661,6 +1656,9 @@ class DaemonHandler(BaseHTTPRequestHandler):
         query = {key: values[0] for key, values in parse_qs(url.query).items()}
         swarm = self.server.swarm
         try:
+            if self.headers.get("Host", "").startswith(HOST):  # a page of Lens, or a call of one
+                self._lens(method, url.path, query)
+                return
             data = self._body() if method == "POST" else {}
             parts = [part for part in url.path.split("/") if part]
             token = self._token(query)
@@ -1718,18 +1716,7 @@ class DaemonHandler(BaseHTTPRequestHandler):
             if parts[:2] == ["api", "knowledge"]:
                 self._json(200, swarm.knowledge_api(token, method, parts[2:], query, data))
                 return
-            if parts == ["api", "code", "graph.html"] and method == "GET":
-                swarm.code_caller(token)  # a user's, or an agent's
-                if swarm.code is None:
-                    raise NotFound("The swarm has no code base: set swarm.code_dir in its config.")
-                try:
-                    self._send(200, swarm.code.graph_html(query.get("repo", "")), "text/html")
-                except Missing as e:
-                    raise NotFound(str(e)) from None
-                except CodeError as e:
-                    raise BoardError(str(e)) from None
-                return
-            if parts[:2] == ["api", "code"]:  # the code base: its repositories, their graphs and files
+            if parts[:2] == ["api", "code"]:  # the code base: its repositories, their files and their indexes
                 self._json(200, swarm.code_api(token, method, parts[2:], query, data))
                 return
             if parts == ["api", "pledge"]:
@@ -1977,6 +1964,56 @@ class DaemonHandler(BaseHTTPRequestHandler):
             self.wfile.flush()
         finally:
             swarm.relays.close(relay, usage)
+
+    def _lens(self, method: str, path: str, query: dict[str, str]) -> None:
+        """Pass a request of Lens's pages on to codebase-memory-mcp, and its answer back as it comes, for a user signed
+        in to Lens: the Code base page's link signs them in with their token, which leaves the address at once.
+        """
+        swarm = self.server.swarm
+        if swarm.lens is None:
+            raise NotFound("The swarm has no Lens: set swarm.code_dir and swarm.cbm in its config.")
+        lens = swarm.lens
+        if query.get("token"):
+            session = lens.open(swarm.user(query["token"]))
+            kept = urlencode({key: value for key, value in query.items() if key != "token"})
+            self.send_response(303)
+            self.send_header("Location", f"{path}?{kept}" if kept else path)
+            cookie = f"{COOKIE}={session}; Path=/; HttpOnly; SameSite=Strict; Max-Age={int(HOURS * 3600)}"
+            self.send_header("Set-Cookie", cookie)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if lens.user(self.headers.get("Cookie", "")) is None:
+            raise Forbidden("Open Lens from the Code base page of the swarm's website.")
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > BODY_LIMIT:
+            raise BoardError("The request is too large.")
+        body = self.rfile.read(length) if length else b""
+        refused = lens.refusal(method, self.path, body)
+        if refused is not None:
+            raise Forbidden(refused)
+        try:
+            answer = lens.forward(method, self.path, self.headers, body)
+        except OSError as e:
+            raise HubError(f"Lens does not answer: {e}") from None
+        self.send_response(answer.status)
+        for key, value in answer.getheaders():
+            if key.lower() not in HOP:
+                self.send_header(key, value)
+        chunked = answer.getheader("Content-Length") is None and answer.status not in (204, 304)
+        if chunked:  # an answer of no known length, sent on as it comes
+            self.send_header("Transfer-Encoding", "chunked")
+        self.end_headers()
+        try:
+            while chunk := answer.read1(65536):
+                self.wfile.write(f"{len(chunk):x}\r\n".encode() + chunk + b"\r\n" if chunked else chunk)
+                self.wfile.flush()
+            if chunked:
+                self.wfile.write(b"0\r\n\r\n")
+        except OSError:  # the browser left, or codebase-memory-mcp did: the answer ends where it is
+            self.close_connection = True
+        finally:
+            answer.close()
 
     def _json(self, status: int, data: Any) -> None:
         self._send(status, json.dumps(data).encode(), "application/json")

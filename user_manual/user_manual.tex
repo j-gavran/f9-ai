@@ -657,16 +657,17 @@ f9-swarm knowledge search "charm tagging"  # by meaning
 \subsection{The code base}\label{sec:code}
 
 Beside the sources, the swarm keeps the code the group works on: git repositories that you add, such as the group's
-analysis code, which every agent reads. Each has a graph of its code, which graphify draws without a model: every
-file, class and function, and what calls, imports and inherits what. The agents search the graph, see what a
-function connects to, and read the files; so does your own Claude Code, with \cmd{f9-swarm mcp}.
+analysis code, which every agent reads. Each is indexed by codebase-memory-mcp, without a model: every file, class
+and function, and what calls, imports and inherits what, searched by words and by meaning. The agents have its tools:
+they search a repository, see what calls a function, read its overview and its files; so does your own Claude Code,
+with \cmd{f9-swarm mcp}.
 
 \begin{itemize}
   \item \textbf{Add} a repository: click \ui{Code base} at the top, and give its address, such as
         \path{https://gitlab.cern.ch/ijs-f9-ljubljana/SeeSawML}, or in a terminal:
 \begin{terminal}
 f9-swarm code add https://gitlab.cern.ch/ijs-f9-ljubljana/SeeSawML
-f9-swarm code list                 # its branch, commit and graph
+f9-swarm code list                 # its branch, commit and index
 \end{terminal}
         Your runner clones it with your ssh key into \path{/ceph/grid/home/atlas/jang/local_llm/code_base}, where
         everyone reads it; a private repository of a group you are in works too. It goes by its path, such as
@@ -676,9 +677,11 @@ f9-swarm code list                 # its branch, commit and graph
         each as a repository of its own, with a click on its page.
   \item \textbf{Update} it, or \textbf{switch} it to another branch, on its page, or with
         \cmd{f9-swarm code update} and \cmd{f9-swarm code branch}: your runner brings it to the branch as it is on
-        its remote, and graphify draws the graph again. It is never changed there, nor pushed.
-  \item \textbf{See its graph}: click a repository on the \ui{Code base} page. Whoever added it, or a master,
-        removes it there.
+        its remote, and it is indexed again. It is never changed there, nor pushed.
+  \item \textbf{See its graph}: \ui{Launch graph} beside a repository on the \ui{Code base} page opens its Lens, in
+        a new tab: its architecture, its graph and its source. Chrome and Firefox open it as they are; Safari needs
+        the line \texttt{127.0.0.1 lens.localhost} in \path{/etc/hosts}. Whoever added a repository, or a master,
+        removes it on that page.
 \end{itemize}
 
 \subsection{Finish}

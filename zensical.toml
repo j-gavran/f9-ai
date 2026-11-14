@@ -78,6 +78,7 @@ nav = [
       { Board = "api/swarm/board.md" },
       { Knowledge = "api/swarm/knowledge.md" },
       { "Code base" = "api/swarm/codebase.md" },
+      { Lens = "api/swarm/lens.md" },
       { Master = "api/swarm/master.md" },
       { Optimize = "api/swarm/optimize.md" },
       { Corpus = "api/swarm/corpus.md" },
