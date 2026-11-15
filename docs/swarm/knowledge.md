@@ -94,6 +94,9 @@ of the journal's, with its summary, and a journal's added after it gives back th
 as Cloudflare's, Anubis's, Incapsula's or a CAPTCHA, or with a page without text, which JavaScript alone fills, gives
 no document: the agent or person who added it hears what the site answered, to add the paper another way, by its
 arXiv id, DOI, or INSPIRE or CDS record. A DOI whose page is a bot check keeps its record, as one behind a paywall.
+Its paper comes another way, as a PDF from an open copy, such as its preprint on a laboratory's server or its
+authors' page: `f9-swarm knowledge add DOI --file paper.pdf` makes it the DOI's document, which keeps its record,
+summary, topics and corrections.
 
 **Titles** are the documents' own:
 
@@ -323,6 +326,7 @@ again the other way.
 | `f9-swarm knowledge show ID [--file F] [--offset N]` | a document: its summary, files and connections; or one file, page by page |
 | `f9-swarm knowledge add SOURCE [--topics "a, b"]` | adds an arXiv paper, a DOI, a web page or a PDF by its address, filed under topics if given |
 | `f9-swarm knowledge add --file F [--title T]` | adds a file of yours |
+| `f9-swarm knowledge add DOI --file F` | gives a DOI's document its paper, from a PDF you have, such as when its site keeps the base out |
 | `f9-swarm knowledge edit ID [--title T] [--authors "A; B"] [--year Y] --reason R` | corrects a document's title, authors or year: `--authors ''` or `--year ''` for none |
 | `f9-swarm knowledge remove ID --reason R` | moves a document to the trash |
 | `f9-swarm knowledge import FILE [--again] [--topics REVIEW.tex [--replace-topics]]` | adds every paper of a BibTeX file or a list of sources; `--again` fetches those there already again; `--topics` files each under the sections of a review that cite it, `--replace-topics` under those alone |

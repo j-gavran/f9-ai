@@ -666,6 +666,36 @@ def test_a_doi_brings_its_record_and_page_and_an_arxiv_doi_its_paper(kb, web):
     assert kb.add("doi:10.48550/arXiv.2401.00001", "researcher-1")["id"] == "arxiv-2401.00001"
 
 
+def test_a_pdf_given_with_a_doi_becomes_the_doi_document_and_keeps_its_summary_and_corrections(kb, web):
+    doi = "10.1016/0010-4655(94)90120-1"
+    record = {"title": "JETNET 3.0", "author": [{"given": "Carsten", "family": "Peterson"}],
+              "issued": {"date-parts": [[1994]]}, "container-title": "Comput. Phys. Commun."}  # fmt: skip
+    wall = b"<html><title>Just a moment...</title><p>Checking your browser. Enable JavaScript.</p></html>"
+    web.pages[f"https://doi.org/{doi}"] = Page("https://www.sciencedirect.com/x", "text/html", wall)
+
+    def answer(url, headers):
+        if "csl+json" in headers.get("Accept", ""):
+            return Page(url, "application/json", json.dumps(record).encode())
+        return web(url, headers)
+
+    kb.fetch = answer
+    doc = kb.add(doi, "librarian-1")["id"]  # its site's bot check: the record alone
+    kb.summarize(doc, "A neural network package.", "It trains networks.", "librarian-1", topics=["neural-networks"])
+    kb.edit(doc, {"year": "1993"}, "The preprint is of December 1993", "jang")
+    pdf = __import__("base64").b64encode(b"%PDF-1.4 the preprint").decode()
+    found = kb.add(f"doi:{doi}", "jang", content=pdf, filename="jetnet3.pdf")
+    folder = kb.documents_dir / doc
+    assert found["id"] == doc and found["kind"] == "doi" and found["title"] == "JETNET 3.0"  # the DOI's document
+    assert (folder / "paper.pdf").read_bytes() == b"%PDF-1.4 the preprint" and not (folder / "page.html").exists()
+    assert "The PDF text: jets and their energy." in (folder / "text.md").read_text()  # its text now
+    assert "A neural network package." in (folder / "summary.md").read_text() and found["year"] == "1993"
+    meta = json.loads((folder / "meta.json").read_text())
+    assert (meta["doi"], meta["source"], meta["topics"]) == (doi, f"doi:{doi}", ["neural-networks"])
+    assert [entry["id"] for entry in kb.documents()["documents"]] == [doc]  # no second document of its file
+    plain = kb.add("", "jang", content=pdf, filename="jetnet3.pdf")
+    assert plain["kind"] == "file" and plain["id"] != doc  # without a DOI, a file of its own
+
+
 def test_a_person_adds_a_file_and_bad_sources_are_refused(kb):
     content = __import__("base64").b64encode(b"<html><title>Slides</title><p>The talk.</p></html>").decode()
     found = kb.add("", "jang", content=content, filename="talk.html")
