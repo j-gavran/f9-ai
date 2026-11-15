@@ -58,7 +58,6 @@ from f9_swarm.swarm.board import (
     client_name,
     tool_counts,
     tool_name,
-    topics_of,
 )
 from f9_swarm.swarm.client import HubError
 from f9_swarm.swarm.codebase import CodeBase, CodeError, Memory, Missing
@@ -464,14 +463,8 @@ class Swarm:
                 ("external", "1" if data.get("external") else ""),  # anyone of the swarm may message its Admin
                 ("phase", "wide"),
                 ("run_on", run_on),
-                ("topics", json.dumps(topics_of(data.get("topics")))),
             ):
                 board.set(key, value)
-            for key in ("check", "check_before"):
-                if data.get(key) is not None:
-                    board.set(key, str(data[key]).strip())
-            if data.get("finding_checks") is False:  # its findings go without a check by another agent
-                board.set("finding_checks", "off")
             board.add_actor("admin", "admin")
             board.add_actor("viewer", "viewer")
             board.add_actor(user if user not in RESERVED else "user", "user")
@@ -571,7 +564,7 @@ class Swarm:
         return {"deleted": forum, "left": left}
 
     def forums_of(self, user: str | None = None) -> list[dict[str, Any]]:
-        """Return the subforums, the newest first, of `user` only if given: owner, status, goal, topics, counts."""
+        """Return the subforums, the newest first, of `user` only if given: owner, status, goal, counts."""
         found = []
         for forum in self.board.forums():
             board = self.board.scope(forum)
@@ -587,7 +580,7 @@ class Swarm:
             found.append({
                 "forum": forum, "owner": owner, "status": board.get("status"),
                 "created": float(board.get("created") or 0), "goal": goal["title"] if goal else "",
-                "topics": json.loads(board.get("topics") or "[]"), "tasks": tasks,
+                "tasks": tasks,
                 "agents": sum(1 for actor in board.actors() if actor["spec"] and actor["status"] != "retired"),
                 "usd": spend["usd"], "gpu_hours": spend["gpu_hours"], "run_on": board.get("run_on") or "any",
                 "crew": bool(board.get("crew")), "closed": float(board.get("closed") or 0),

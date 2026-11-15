@@ -138,7 +138,7 @@ def ask_pledge(config: Config, token: str, ask: Callable[[str], str]) -> dict[st
             )
     share, extra = float(old["quota_pct"]), float(old["extra_usd"])  # none at first: Anthropic bills it by the token
     if any(models.get(model["name"]) for model in found["models"] if model["backend"] == "claude"):
-        question = "At most what percent of the week of your Claude subscription may it use? Of each 5 hours, all"
+        question = "At most what percent of the week of your Claude subscription may it use?"
         share = percent(ask, question, share)
         question = "Once your subscription is spent, at most how many dollars a day of extra usage? 0 for none"
         extra = dollars(ask, question, extra)

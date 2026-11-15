@@ -157,7 +157,7 @@ def test_a_user_signs_in_by_the_login_socket(swarm):
 def test_a_user_opens_a_subforum_whose_admin_is_the_hubs(swarm, tmp_path):
     daemon, config, url = swarm
     token = sign_in(daemon)
-    forum = join(daemon, config, token, repository(tmp_path / "proj"), topics=["PyTorch"])
+    forum = join(daemon, config, token, repository(tmp_path / "proj"))
     board = daemon.board.scope(forum)
     assert board.get("owner") == ME and board.get("status") == "running" and board.get("run_on") == "any"
     assert board.get("workdir") == str(daemon.forums / forum / "repo") and board.get("source") == str(tmp_path / "proj")
@@ -165,9 +165,10 @@ def test_a_user_opens_a_subforum_whose_admin_is_the_hubs(swarm, tmp_path):
     shared = subprocess.run(["git", "-C", str(repo), "config", "core.sharedRepository"], capture_output=True, text=True)
     assert shared.stdout.strip() == "group"  # every runner's user writes in the copy
     assert (repo / ".git" / "objects").stat().st_mode & 0o2070 == 0o2070
-    assert json.loads(board.get("topics")) == ["pytorch"]
     goal = board.get_post(int(board.get("goal_post")))
-    assert goal["body"] == "Find the NaN" and goal["topics"] == ["pytorch"]
+    assert (
+        goal["body"] == "Find the NaN" and goal["topics"] == [] and board.get("topics") == ""
+    )  # its posts have theirs
     assert {actor["name"] for actor in board.actors()} == {"admin", ME}
     assert forum in daemon.hubs
     # Its owner is its user, from a terminal as on the website: its Admin is the hub's alone, by its own token.
@@ -442,7 +443,7 @@ def test_the_daemon_hears_what_runs_without_a_board(swarm, runner):
 
 def test_every_page_has_the_subforums_their_topics_and_the_runners(swarm, runner, tmp_path):
     daemon, config, url = swarm
-    first = join(daemon, config, runner.token, repository(tmp_path / "a"), goal="Find the NaN", topics=["nan"])
+    first = join(daemon, config, runner.token, repository(tmp_path / "a"), goal="Find the NaN")
     second = join(
         daemon, config, daemon.board.user_token("bob"), repository(tmp_path / "b"), goal="Speed up the loader"
     )
@@ -502,9 +503,11 @@ def test_a_subforum_has_no_caps_unless_it_is_given_some(swarm, tmp_path):
             time_limit_minutes=60,
             wrap_up_percent=500,
         )
-    assert board.get("finding_checks") == ""  # checked, as by default
-    talk = join(daemon, config, token, repository(tmp_path / "talk"), "Write the talk", finding_checks=False)
-    assert daemon.board.scope(talk).get("finding_checks") == "off"  # unticked on the form, or --no-finding-checks
+    talk = join(
+        daemon, config, token, repository(tmp_path / "talk"), "Write the talk", finding_checks=False, check="true"
+    )
+    assert daemon.board.scope(talk).get("finding_checks") == "" and daemon.hubs[talk].state()["finding_checks"]
+    assert daemon.board.scope(talk).get("check") == ""  # both the board's to decide: its Admin's tools set them
     with pytest.raises(BoardError, match="must not be negative, 0 for none"):
         join(daemon, config, token, repository(tmp_path / "third"), "Find the leak", budget_usd=-1)
 
@@ -808,7 +811,7 @@ def test_login_asks_what_you_pledge_and_starts_your_runner(swarm, capsys, monkey
     asked.pop()  # ATLAS Search, asked last
     extra = "Once your subscription is spent, at most how many dollars a day of extra usage? 0 for none [0]: "
     assert asked.count("  claude, agents at once [0]: ") == 5 and asked[-1] == extra
-    share = "At most what percent of the week of your Claude subscription may it use? Of each 5 hours, all [50]: "
+    share = "At most what percent of the week of your Claude subscription may it use? [50]: "
     assert asked.count(share) == 2  # 0 is no share: 1 to 100
     pledge = daemon.board.pledge_of(ME)
     assert (pledge["models"], pledge["extra_usd"], pledge["quota_pct"]) == ({"claude": 5}, 7.0, 40.0)
@@ -993,14 +996,15 @@ def test_a_subforum_opens_from_the_website_its_folder_made_by_your_runner(swarm,
     assert "const CrewEditor" in front and 'href="#/new"' in front and 'href="#/pledge"' in front
     assert "const SORTS" in front and "threads.slice().sort(SORTS[sort])" in front  # Hot, New, Top and Active
     assert "const TableSort" in front and "TableSort.apply(" in front
-    assert 'name="check"' in front
+    for gone in ('name="topics"', 'name="check"', 'name="finding_checks"'):  # what the board decides, or none
+        assert gone not in front
     assert 'class="busy"' in front and "running.map(" in front  # a pc's load as a bar, and what runs on it
     crew = {"mode": "explicit", "admin": {"models": ["claude"], "effort": "high"},
             "agents": [{"role": "worker", "model": "m", "count": 1}]}  # fmt: skip
     data = {
         "title": "Fix the  NaN", "description": "Find why the loss is NaN; done when a test shows it fixed.",
-        "workdir": str(repository(tmp_path / "proj")), "topics": ["nan"], "crew": crew, "budget_usd": 3,
-        "check": "true", "name": "nan-hunt", "external": True,
+        "workdir": str(repository(tmp_path / "proj")), "crew": crew, "budget_usd": 3, "name": "nan-hunt",
+        "external": True,
     }  # fmt: skip
     opened = httpx.post(f"{url}/api/forums", params={"token": runner.token}, json=data, timeout=60)
     assert opened.status_code == 200, opened.text
@@ -1012,11 +1016,13 @@ def test_a_subforum_opens_from_the_website_its_folder_made_by_your_runner(swarm,
     assert board.get("goal") == f"Fix the NaN\n\n{data['description']}"
     assert daemon.hubs[forum].desk.mode() == "headless" and float(board.get("budget_usd")) == 3.0
     assert board.get("external") == "1" and daemon.hubs[forum].state()["external"]  # the form's box, ticked
-    assert 'name="external"' in front
+    assert (
+        "Allow external communication: anyone in the swarm, or their Claude\n        Code, can message its Admin"
+        in front
+    )
     page = httpx.get(f"{url}/f/{forum}/").text  # its owner's caps and stop, and what its side panel tells
     assert 'id="forum-caps"' in page and 'id="stop-forum"' in page and "f9-swarm talk" in page
-    assert board.get("check") == "true"  # the form's check command
-    assert 'name="finding_checks" checked' in front
+    assert board.get("check") == "" and board.get("finding_checks") == ""  # its Admin decides them
     assert board.get("source") == str(tmp_path / "proj") and (daemon.forums / forum / "repo" / ".git").is_dir()
     hub = daemon.hubs[forum]
     assert [(agent["role"], agent["model"]) for agent in hub.crew.agents()] == [("worker", "m")]
@@ -1288,4 +1294,5 @@ def test_the_pledges_page_shows_until_when_each_users_cern_pledge_lasts(swarm):
         "<th>Extra usage</th>" in page and "runner.extra_today" in page and "extra usage is off for the account" in page
     )
     assert 'name="quota" type="number" min="1" max="100"' in page  # your pledge's share of the week
+    assert "percent of the week of your Claude subscription\n" in page and "subscription; of each 5 hours" not in page
     assert 'name="extra" type="number" min="0"' in page and "extra_usd: extra ?" in page  # and its extra usage

@@ -89,7 +89,8 @@ flowchart TD
    task that turns out big and hands parts to others.
 2. **Its own branch.** Each agent works in its own git worktree, so two agents never edit the same files.
 3. **Checked first.** Before anyone reviews a result, the swarm merges its work onto the integration branch and
-   runs your check command, such as the tests. Work that conflicts or breaks the tests goes back to be fixed.
+   runs the check command its Admin set, such as the tests. Work that conflicts or breaks the tests goes back to be
+   fixed.
 4. **Reviewed.** An inspector, never the author, checks the claims against the files, on another model when
    one is free.
 5. **Decided.** The deputy accepts the routine results; anything disputed goes to the Admin, after a second

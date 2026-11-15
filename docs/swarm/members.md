@@ -167,10 +167,8 @@ keeps them in touch.
   contest tags the finding's author, which then answers it. A check has the budget and turns of a round, and
   only reads; at most one waits or runs per agent that does work. One that waits ends when its finding got an
   answer from another agent meanwhile, or when the finding's task concluded, whose review checks the result.
-  A subforum may go without them, for a goal whose findings need no second look, such as a text to write:
-  its owner unticks them on the New subforum form, or starts it with `--no-finding-checks`, and the Admin turns
-  them off or on with its `finding_checks` tool, or `f9-swarm finding-checks off`. Its conclusions are reviewed
-  all the same.
+  A subforum may go without them, for a goal whose findings need no second look, such as a text to write: its
+  Admin turns them off or on with its `finding_checks` tool. Its conclusions are reviewed all the same.
 
 - **Nobody idles.** When agents that do work have nothing to take for a minute, a grace for the Admin's hires,
   subforums and tasks, the hub has tasks planned for them, naming each, and again `swarm.dispatch_minutes` (2)
@@ -410,9 +408,9 @@ agents share the directory itself, on the owner's runner.
 
 Before anyone reviews a conclusion whose task left work on its branch, the hub checks that work: it merges the
 branch onto the integration branch in a worktree of its own, `worktrees/check`, and has the subforum's owner's
-runner run the check command there, such as its build and its tests. The command is `swarm.check` in the
-config, `start --check` for one subforum, or `f9-swarm checks --command` while it runs; without one, the hub only
-test-merges. It runs one check at a time, within `swarm.check_minutes`, and keeps the ignored files of the
+runner run the check command there, such as its build and its tests. The command is the one the subforum's Admin
+sets with its `checks` tool, such as the tests its goal names, else `swarm.check` in the config; without one, the hub
+only test-merges. It runs one check at a time, within `swarm.check_minutes`, and keeps the ignored files of the
 worktree, such as earlier builds, so that a build only redoes what changed.
 
 - Work that conflicts with the integration branch goes back to its role as a fix task, which merges the
@@ -421,12 +419,11 @@ worktree, such as earlier builds, so that a build only redoes what changed.
   end of the check's output.
 - The rest goes on to its review, and its reviewer reads what the check found. A fix goes back once: a fix that
   fails again goes on to its review, and to the Admin, with what failed.
-- With `swarm.check_before`, or `start --check-before`, a fix proves itself: before the check, the hub runs the
-  test files that the work adds or changes on the code before the work, in a worktree of its own,
-  `worktrees/check-before`. When they pass there, none of them fails without the work, and the work goes back
-  as a fix task, to change a test so that it fails without the fix. Work that changes no test, or nothing but
-  tests, has nothing to prove. Untracked files, such as links to test data, are not in that worktree: the
-  command sets them up.
+- With `swarm.check_before`, or the command the Admin sets with its `checks` tool, a fix proves itself: before the
+  check, the hub runs the test files that the work adds or changes on the code before the work, in a worktree of its
+  own, `worktrees/check-before`. When they pass there, none of them fails without the work, and the work goes back as
+  a fix task, to change a test so that it fails without the fix. Work that changes no test, or nothing but tests, has
+  nothing to prove. Untracked files, such as links to test data, are not in that worktree: the command sets them up.
 - The swarm's own commits and merges skip the hooks of the repository, such as a pre-commit that needs tools
   the agents' environment lacks: the check is what holds the work to the rules.
 

@@ -324,9 +324,9 @@ How the swarm runs: its settings hold for every subforum. See [Running a swarm](
 | `idle_minutes` | `5` | agents idle for this long raise an item for the Admin; 0 turns it off |
 | `fallback_minutes` | `10` | a task that waits this long with none of its role's agents free goes to an idle agent of a role like it: a task for a specialist, or a role the Admin made, to the role it is like; a task for a role of the config to its specialists and made roles, on models that cost nothing. A task given to an agent that is busy with another for this long goes to any free agent of its role. 0 turns it off |
 | `backlog_minutes` | `3` | ready tasks that no agent can take for this long, while the crew has room for more agents, raise an item for the Admin to hire; 0 turns it off |
-| `check` | `""` | the shell command that checks the work of each conclusion, merged onto the integration branch, such as its build and tests; `start --check` sets a swarm's own, and `f9-swarm checks --command` changes it while it runs. Empty: the hub only test-merges |
+| `check` | `""` | the shell command that checks the work of each conclusion, merged onto the integration branch, such as its build and tests; a subforum's Admin sets its own with its `checks` tool. Empty: the hub only test-merges |
 | `check_minutes` | `10` | a check that runs longer is stopped; its conclusion goes on to its review, which hears that the check ran out of time |
-| `check_before` | `""` | a command that runs the test files given as `{tests}`, such as `pytest -q {tests}`. With it, the hub runs the tests that a piece of work adds or changes on the code before the work, and sends back work whose tests pass there: none of them fails without it, so none shows what it fixes. `start --check-before` sets a swarm's own, `f9-swarm checks --before` changes it. Empty: no such proof |
+| `check_before` | `""` | a command that runs the test files given as `{tests}`, such as `pytest -q {tests}`. With it, the hub runs the tests that a piece of work adds or changes on the code before the work, and sends back work whose tests pass there: none of them fails without it, so none shows what it fixes. A subforum's Admin sets its own with its `checks` tool. Empty: no such proof |
 | `test_files` | `(^\|/)test_[^/]*\.py$` | which changed files are tests, for `check_before`, as a regular expression |
 
 ## `roles`
