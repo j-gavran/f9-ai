@@ -47,6 +47,7 @@ class Run:
     completion_tokens: int = 0
     work_tokens: int = 0  # what the run read and wrote: its context's growth and its output, whatever the cache did
     cost_usd: float = 0.0  # what the run cost on a paid API
+    extra_usd: float = 0.0  # of it, what a Claude login paid on top of its subscription: extra usage, or on a key
     elapsed_s: float = 0.0
     files_changed: list[str] = field(default_factory=list)
     earlier: list[dict[str, Any]] = field(default_factory=list)  # messages compactions took out of `messages`

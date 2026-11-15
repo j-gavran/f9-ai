@@ -1342,11 +1342,11 @@ class AdminDesk:
         code = self.executor.poll(WAKE)
         if code is None:
             return
-        runner = self.executor.where(WAKE)  # whose runner ran it, whose pledge paid unless it was the owner's own
+        runner = self.executor.where(WAKE)  # whose runner ran it, on whose accounts: the owner's for its own
         self.executor.forget(WAKE)
         if self._wake is None:
             return
-        stamp, started, own = self._wake
+        stamp, started, _ = self._wake
         self._wake = None
         try:
             result: dict[str, Any] = json.loads(result_file(self.directory, stamp).read_text())
@@ -1362,7 +1362,7 @@ class AdminDesk:
                 "admin", model, "admin", input_tokens=int(result.get("input_tokens") or 0),
                 cached_tokens=int(result.get("cached_tokens") or 0), output_tokens=int(result.get("output_tokens") or 0),
                 usd=float(result.get("usd") or 0.0), seconds=float(result.get("seconds") or 0.0), role="admin",
-                runner="" if own else runner, requests=int(result.get("turns") or 0),
+                runner=runner, requests=int(result.get("turns") or 0), extra_usd=float(result.get("extra_usd") or 0.0),
             )  # fmt: skip
             self.board.record_tools("admin", tool_counts(result.get("tools")), "board")
         if result.get("status") == "done":

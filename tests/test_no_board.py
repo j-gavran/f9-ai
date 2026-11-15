@@ -42,7 +42,7 @@ from f9_swarm.swarm.hub import NotFound
 from f9_swarm.swarm.mcp import BoardServer, Session
 from f9_swarm.swarm.pool import ROUTE_WAIT, Pool
 from f9_swarm.swarm.powers import Forbidden
-from f9_swarm.swarm.quota import LIMIT_EXIT
+from f9_swarm.swarm.quota import EXTRA_VARIABLE, LIMIT_EXIT
 from f9_swarm.swarm.relays import Relays
 from f9_swarm.swarm.resources import AGENTS_GUIDE, ATLAS_GUIDE, AssistantTools, ResourceTools, user_client
 from f9_swarm.swarm.subagents import KEEP_SECONDS, Subagents
@@ -609,6 +609,7 @@ def test_the_daemon_places_your_subagents_on_the_whole_pledge(pool):
     )  # fmt: skip
     assert job["env"]["F9_SWARM_SUBAGENT_TASK"] == "Read the charm papers."  # in its environment, not its args
     assert "F9_SWARM_SUBAGENT_CAP" not in job["env"]  # no cap of dollars
+    assert job["env"][EXTRA_VARIABLE] == "0"  # bob pledges no extra usage: it stops if his subscription is spent
     capped = agents.start(ME, {"task": "Distil the board.", "model": "claude", "mode": "none", "cap_usd": 7.5})
     assert pool.bobs.jobs[-1]["env"]["F9_SWARM_SUBAGENT_CAP"] == "7.5"  # its Claude session stops itself there
     agents.stop(ME, capped["id"])  # it holds no slot of bob's pledge for the rest
@@ -627,12 +628,19 @@ def test_the_daemon_places_your_subagents_on_the_whole_pledge(pool):
     assert agents.agents[waiting["id"]].status == "running" and agents.listing(ME)[-1]["status"] == "waiting"
     token = agents.agents[research["id"]].token
     told = {"prompt_tokens": 100, "cached_tokens": 50, "completion_tokens": 10, "usd": 0.5, "turns": 2,
-            "tools": {"mcp__f9-swarm__knowledge_search": 2, "Read": 1}}  # fmt: skip
+            "tools": {"mcp__f9-swarm__knowledge_search": 2, "Read": 1}, "extra_usd": 0.1}  # fmt: skip
     assert agents.progress(token, told) == {"stop": None}
     assert agents.progress(token, told) == {"stop": None}  # the same again: nothing more
     with pytest.raises(Forbidden):
         agents.progress("not-a-token", told)
-    final = {**told, "prompt_tokens": 300, "usd": 0.75, "turns": 3, "tools": {**told["tools"], "Read": 4}}
+    final = {
+        **told,
+        "prompt_tokens": 300,
+        "usd": 0.75,
+        "turns": 3,
+        "tools": {**told["tools"], "Read": 4},
+        "extra_usd": 0.3,
+    }
     assert agents.report(token, {"id": "r1", "status": "done", "final": "Three papers.", **final}) == {"taken": True}
     used = pool.board._all(
         "SELECT forum, actor, model, tier, input_tokens, usd, requests, role, runner, client FROM usage"
@@ -643,6 +651,9 @@ def test_the_daemon_places_your_subagents_on_the_whole_pledge(pool):
         {"forum": f"~{ME}", "actor": research["id"], "model": "claude", "tier": "claude", "input_tokens": 200,
          "usd": 0.25, "requests": 1, "role": "subagent", "runner": "bob", "client": "VS Code"},
     ]  # fmt: skip  # as your own use, on bob's pledge, which pays it
+    assert pool.board.extra_by("bob", 0) == pytest.approx(
+        0.3
+    )  # of it, what bob's login paid on top of its subscription
     calls = pool.board._all("SELECT tool, SUM(calls) AS n, via FROM tools GROUP BY tool, via ORDER BY tool")
     assert calls == [
         {"tool": "knowledge_search", "n": 2, "via": "agent"},
@@ -1181,11 +1192,14 @@ def test_a_claude_subagent_on_another_users_runner_is_sandboxed(config_file, tmp
     assert sandbox["enabled"] and not sandbox["allowUnsandboxedCommands"]
     assert str(copy) in sandbox["filesystem"]["allowWrite"]  # its copy, and no folder of that user's
     monkeypatch.setenv("F9_SWARM_SUBAGENT_CAP", "12.5")  # a pass of a distillation, say: its own cap of dollars
+    monkeypatch.setenv(EXTRA_VARIABLE, "0.75")  # what the pool gave it to pay on top of the Claude subscription
     assert subagent_module.main(["a3", "claude", "write", str(copy), "-", "."]) == 0
     assert caps == [0.0, 0.0, 12.5]  # claude.run_usd, 0: no cap of its own; then its own cap
+    assert seen[0].extra_usd is None and seen[-1].extra_usd == 0.75
 
     class Limited(Session):  # the runner's Claude login met its usage limit
         def execute(self, run: Any, store: Any) -> str:
+            run.cost_usd, run.extra_usd = 0.5, 0.25
             raise UsageLimit("The Claude login met its usage limit.", "seven_day", 1800000000.0)
 
     reports: list[dict[str, Any]] = []
@@ -1198,6 +1212,7 @@ def test_a_claude_subagent_on_another_users_runner_is_sandboxed(config_file, tmp
         reports[-1]["status"] == "error" and "UsageLimit: The Claude login met its usage limit." in reports[-1]["final"]
     )
     assert quota_module.told(tmp_path)["window"] == "seven_day"  # its user hears of it, and the daemon holds the login
+    assert reports[-1]["extra_usd"] == 0.25  # what it paid on top of the subscription, for the daemon's books
 
 
 def test_the_chat_says_the_window_it_gives_claude_code(config, tmp_path, monkeypatch, capsys):

@@ -1,19 +1,27 @@
-"""What the Claude login of a user has left of its quota, as Anthropic counts it, and what that leaves the swarm.
+"""What the Claude login of a user has left of its subscription, as Anthropic counts it, and what that leaves the swarm.
 
-A pledge of a Claude account gives the swarm a share of its quota, half unless its user says otherwise: the daemon's
-pool starts no agent on the login while that share or more is used of the 5-hour window, of the week, or of the weekly
-share of the agent's model, such as Fable's. Agents that run go on, and may pass it a little. Anthropic counts one
-quota per account, so the user's own use counts too: what the swarm leaves is theirs.
+A Claude subscription has limits in two windows: the 5 hours since its first request, and the week, with a weekly
+share of its own for a model such as Fable. A pledge of a Claude account gives the swarm all of each 5 hours, and a
+share of the week, half unless its user says otherwise: the daemon's pool starts no agent on the login while that share
+or more is used of the week, or of the weekly share of the agent's model. Agents that run go on, and may pass it a
+little. Anthropic counts one subscription per account, so the user's own use counts too: what the swarm leaves of the
+week is theirs.
 
-The runner of a user who pledges Claude reads the quota every QUOTA_SECONDS, with the access token of their Claude
-Code login where Claude Code keeps it, which it never renews; it tells the daemon the percentages used and when their
-windows reset, never the token. Anthropic answers a client about 30 times an hour, the user's own tools such as
-`/usage` among them, and keeps one that asked more waiting for an hour: so the runner asks rarely, and waits an hour
-once refused.
+Once the subscription is spent, a limit met until it resets, Claude Code goes on on extra usage, which Anthropic bills
+by the token while the account has it on; on a key of Anthropic's API, every token is paid. Of that, the swarm spends
+at most the dollars a day its user pledges, none unless they say: the pool gives each agent on the login a part of
+what is left of the day's, EXTRA_SHARE of them at most, in EXTRA_VARIABLE of its environment, and the agent's session
+stops itself once it spent it, as at a limit; it may pass it by the request it is in.
 
-An agent whose session meets the limit ends with LIMIT_EXIT and leaves the limit in LIMIT_FILE of its TMPDIR: its
-runner tells the daemon, which starts no agent on the login until the limit resets, and the task goes back to open, as
-none of its runs failed.
+The runner of a user who pledges Claude reads the subscription every QUOTA_SECONDS, with the access token of their
+Claude Code login where Claude Code keeps it, which it never renews; it tells the daemon the percentages used, when
+their windows reset and what the account spent of extra usage, never the token. Anthropic answers a client about 30
+times an hour, the user's own tools such as `/usage` among them, and keeps one that asked more waiting for an hour: so
+the runner asks rarely, and waits an hour once refused.
+
+An agent whose session meets a limit it may not go past ends with LIMIT_EXIT and leaves the limit in LIMIT_FILE of its
+TMPDIR: its runner tells the daemon, which knows the subscription spent until the limit resets, and the task goes back
+to open, as none of its runs failed.
 """
 
 import json
@@ -35,10 +43,14 @@ CLIENT = "quota-reader/1.0"  # the User-Agent of the readings
 QUOTA_SECONDS = 600.0  # how often a runner reads its user's quota
 SOON_SECONDS = 180.0  # the least time between two readings, as when an agent met the limit
 REFUSED_SECONDS = 3600.0  # how long a runner waits once Anthropic refused to answer: it counts the requests of an hour
-HOLD_SECONDS = 1800.0  # how long a login takes no agent after one met its limit, when nothing says until when
-LIMIT_EXIT = 75  # the exit code of an agent's process that met the usage limit of its Claude login
+HOLD_SECONDS = 1800.0  # how long a login's subscription counts as spent after an agent met its limit, when nothing says
+LIMIT_EXIT = 75  # the exit code of an agent's process that met a limit of its Claude login it may not go past
 LIMIT_FILE = "usage-limit.json"  # in the TMPDIR of that process: the limit it met, for its runner
-WINDOWS = ("five_hour", "seven_day")  # the windows that count for every model; a model's weekly share, for its own
+EXTRA_VARIABLE = "F9_SWARM_EXTRA_USD"  # the dollars an agent may pay on top of its login's subscription, as given
+EXTRA_SHARE = 0.25  # of a login's dollars a day of extra usage, the most one agent gets: so that several share them
+CENT = 0.01  # less than this left of the dollars of extra usage is none
+FIVE_HOURS = "five_hour"  # the window of the 5 hours, all of which the swarm may use
+WINDOWS = (FIVE_HOURS, "seven_day")  # the windows that count for every model; a model's weekly share, for its own
 SHARES = {"seven_day_opus": "opus", "seven_day_sonnet": "sonnet"}  # Anthropic's windows of a model's weekly share
 NAMES = {
     "five_hour": "5-hour", "seven_day": "weekly", "seven_day_overage_included": "weekly", "overage": "extra usage",
@@ -64,10 +76,13 @@ def credentials() -> Path:
     return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / ".credentials.json"
 
 
+def keyed() -> bool:
+    """Return whether Claude Code runs on a key of Anthropic's API here, which pays every token: no subscription."""
+    return bool(os.environ.get("ANTHROPIC_API_KEY"))
+
+
 def access_token(now: float) -> tuple[str | None, str]:
     """Return the access token of the Claude login here, or None and why there is none to read its quota with."""
-    if os.environ.get("ANTHROPIC_API_KEY"):
-        return None, "Claude Code runs on a key of Anthropic's API here, which has no quota of a login"
     if os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"):
         return os.environ["CLAUDE_CODE_OAUTH_TOKEN"], ""
     try:
@@ -113,9 +128,28 @@ def moment(text: Any) -> float:
         return 0.0
 
 
+def extra_of(data: dict[str, Any]) -> dict[str, Any] | None:
+    """Return what Anthropic's answer `data` says of the account's extra usage: whether it is on, which it is not while
+    it cannot pay, and of the month, its cap and what it spent, in dollars, None when not said; None when the answer
+    says nothing of it. Anthropic counts them in cents.
+    """
+    extra = data.get("extra_usage")
+    if not isinstance(extra, dict):
+        return None
+
+    def dollars(cents: Any) -> float | None:
+        return float(cents) / 100 if isinstance(cents, int | float) and not isinstance(cents, bool) else None
+
+    currency = extra.get("currency")
+    return {
+        "enabled": extra.get("is_enabled") is True, "limit": dollars(extra.get("monthly_limit")),
+        "used": dollars(extra.get("used_credits")), "currency": currency if isinstance(currency, str) else "",
+    }  # fmt: skip
+
+
 def parse(data: dict[str, Any], now: float) -> dict[str, Any]:
     """Return the reading of Anthropic's answer `data`, read at `now`, as the daemon keeps it: of each window that
-    counts, the percent of it used and when it resets.
+    counts, the percent of it used and when it resets; and the account's extra usage.
     """
     windows: dict[str, dict[str, float]] = {}
 
@@ -135,7 +169,7 @@ def parse(data: dict[str, Any], now: float) -> dict[str, Any]:
             name = str(model.get("display_name") or "").strip().lower() if isinstance(model, dict) else ""
             if name:
                 keep(name, limit.get("percent"), limit.get("resets_at"))
-    return {"read": now, "windows": windows, "error": ""}
+    return {"read": now, "windows": windows, "extra": extra_of(data), "error": ""}
 
 
 def clock(when: float, now: float) -> str:
@@ -143,27 +177,84 @@ def clock(when: float, now: float) -> str:
     return time.strftime("%H:%M" if when - now < 20 * 3600 else "%a %H:%M", time.localtime(when))
 
 
-def blocked(
-    reading: dict[str, Any] | None, limit: dict[str, Any] | None, share: float, family: str, now: float
-) -> str | None:
-    """Return why a login takes no agent on a model of `family` now, None when it does: a usage limit that an agent
-    of it met, `limit`, until it resets; or a window of `reading` with `share` percent of it used or more, until it
-    resets: the 5-hour window, the week, or the weekly share of the model.
+def counted(reading: dict[str, Any] | None, family: str, now: float) -> list[tuple[str, float, float]]:
+    """Return the windows of `reading` that count for a model of `family` now, as (name, percent used, reset): the 5
+    hours, the week, and the weekly share of the model; a window that reset counts no more.
     """
-    if limit is not None and now < float(limit["until"]) and str(limit.get("share") or "") in family:
-        window = name_of(str(limit.get("window") or ""))
-        return f"it met its {f'{window} ' if window else ''}usage limit, until {clock(float(limit['until']), now)}"
+    found = []
     for name, window in ((reading or {}).get("windows") or {}).items():
         used, resets = float(window["pct"]), float(window.get("resets") or 0)
-        if (name in WINDOWS or name in family) and (not resets or resets > now) and used >= share:
+        if (name in WINDOWS or name in family) and (not resets or resets > now):
+            found.append((name, used, resets))
+    return found
+
+
+def active(limit: dict[str, Any] | None, family: str, now: float) -> bool:
+    """Return whether `limit`, which an agent on a login met, holds for a model of `family` now: until it resets, of
+    the 5 hours or the week for every model, of a model's weekly share for that model.
+    """
+    return limit is not None and now < float(limit["until"]) and str(limit.get("share") or "") in family
+
+
+def spent(reading: dict[str, Any] | None, limit: dict[str, Any] | None, family: str, now: float) -> str | None:
+    """Return why the subscription of a login is spent for a model of `family` now, None while it has some left: a
+    limit that an agent on it met, `limit`, until it resets; a window of `reading` all used, until it resets: the 5
+    hours, the week, or the weekly share of the model; or a key of Anthropic's API, which has none.
+    """
+    if (reading or {}).get("key"):
+        return "it runs on a key of Anthropic's API, which pays every token"
+    if limit is not None and active(limit, family, now):
+        window = name_of(str(limit.get("window") or ""))
+        return f"it met its {f'{window} ' if window else ''}limit, until {clock(float(limit['until']), now)}"
+    for name, used, resets in counted(reading, family, now):
+        if used >= 100:
+            return f"its {name_of(name)} limit is used up{f', until {clock(resets, now)}' if resets else ''}"
+    return None
+
+
+def cannot_pay(reading: dict[str, Any] | None, limit: dict[str, Any] | None, family: str, now: float) -> str:
+    """Return why extra usage cannot pay for a model of `family` on a login whose subscription is spent, "" when it
+    may: Anthropic refused it to an agent at the limit it met, `limit`; or `reading` says it is off for the account, or
+    spent for the month.
+    """
+    if limit is not None and active(limit, family, now) and limit.get("extra") is not True:
+        return "Anthropic refused it extra usage"
+    extra = (reading or {}).get("extra")
+    if not isinstance(extra, dict) or (reading or {}).get("key"):
+        return ""
+    if not extra.get("enabled"):
+        return "extra usage is off for its account"
+    if extra.get("limit") is not None and extra.get("used") is not None and extra["used"] >= extra["limit"]:
+        return f"its account spent the ${extra['limit']:g} of extra usage of its month"
+    return ""
+
+
+def blocked(
+    reading: dict[str, Any] | None, limit: dict[str, Any] | None, share: float, family: str, now: float,
+    extra: float = 0.0, no_extra: str = "",
+) -> str | None:  # fmt: skip
+    """Return why a login takes no agent on a model of `family` now, None when it does: its subscription is spent, see
+    `spent`, and the agent may pay nothing on top of it, its `extra` dollars none, for `no_extra`, or the account's
+    extra usage refused, see `cannot_pay`; or `share` percent or more is used of the week, or of the weekly share of the
+    model, until it resets. Of the 5 hours, the swarm may use all.
+    """
+    out = spent(reading, limit, family, now)
+    if out is not None:
+        why = cannot_pay(reading, limit, family, now)
+        if extra >= CENT and not why:
+            return None  # on extra usage, or on a key
+        return f"{out}, and {why or no_extra or 'its user pledges no extra usage'}"
+    for name, used, resets in counted(reading, family, now):
+        if name != FIVE_HOURS and used >= share:
             until = f", until {clock(resets, now)}" if resets else ""
             return f"its {name_of(name)} use is at {used:g}%, and the swarm stops at {share:g}%{until}"
     return None
 
 
 def hold(told: dict[str, Any] | None, now: float) -> dict[str, Any]:
-    """Return how long a login takes no agent after one of its agents met the usage limit `told`, which may say
-    nothing: until the limit resets, or HOLD_SECONDS when it does not say when.
+    """Return until when a login's subscription counts as spent after one of its agents met the limit `told`, which
+    may say nothing: until the limit resets, or HOLD_SECONDS when it does not say when; and whether the agent stopped
+    itself at what it could pay of extra usage, which goes on for others, `extra`, or Anthropic refused it more.
     """
     told = told or {}
     window = str(told.get("window") or "")
@@ -171,7 +262,24 @@ def hold(told: dict[str, Any] | None, now: float) -> dict[str, Any]:
     until = now + HOLD_SECONDS
     if isinstance(resets, int | float) and not isinstance(resets, bool) and float(resets) > now:
         until = float(resets)
-    return {"window": window, "share": SHARES.get(window, ""), "until": until, "since": now}
+    return {
+        "window": window,
+        "share": SHARES.get(window, ""),
+        "until": until,
+        "since": now,
+        "extra": told.get("extra") is True,
+    }
+
+
+def allowance() -> float | None:
+    """Return the dollars this process may pay on top of its Claude login's subscription, as its pool gave them in
+    EXTRA_VARIABLE; None outside the swarm, such as a session of its user's own, which has no cap of its own.
+    """
+    try:
+        given = float(os.environ[EXTRA_VARIABLE])
+    except (KeyError, ValueError):
+        return None
+    return max(0.0, given) if given == given else 0.0
 
 
 def tell(limit: UsageLimit) -> bool:
@@ -181,7 +289,7 @@ def tell(limit: UsageLimit) -> bool:
         return False
     try:
         (Path(folder) / LIMIT_FILE).write_text(
-            json.dumps({"window": limit.window, "resets": limit.resets, "text": str(limit)[:500]})
+            json.dumps({"window": limit.window, "resets": limit.resets, "extra": limit.extra, "text": str(limit)[:500]})
         )
     except OSError:
         return False
@@ -214,6 +322,10 @@ class QuotaReader:
 
     def read(self, now: float) -> None:
         """Read the quota now, and keep it; or keep what it knew before, with why it could not read it."""
+        if keyed():  # every token is paid: nothing to read
+            self.reading = {"read": now, "windows": {}, "extra": None, "key": True, "error": ""}
+            self.next_at = now + QUOTA_SECONDS
+            return
         token, why = access_token(now)
         try:
             if token is None:

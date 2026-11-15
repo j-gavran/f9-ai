@@ -151,7 +151,7 @@ def test_a_run_at_the_usage_limit_of_its_claude_login_fails_none_on_the_pool(swa
     swarm.crew.check()
     found = swarm.board.get_task(task)
     assert (found["status"], found["failures"]) == ("open", 1)
-    assert "goes back to open: its Claude login met its usage limit." in swarm.board.events()[0]["reason"]
+    assert "goes back to open: its Claude login met a limit." in swarm.board.events()[0]["reason"]
 
 
 def test_a_process_that_ended_is_dealt_with_once_and_forgotten(swarm):

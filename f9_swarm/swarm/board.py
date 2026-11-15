@@ -61,9 +61,12 @@ ADDED = (
     ("posts", "version", "TEXT NOT NULL DEFAULT ''"),
     ("posts", "evidence", "TEXT NOT NULL DEFAULT '{}'"),
     ("pledges", "quota_pct", "REAL NOT NULL DEFAULT 50"),
+    ("pledges", "extra_usd", "REAL NOT NULL DEFAULT 0"),
+    ("usage", "extra_usd", "REAL NOT NULL DEFAULT 0"),
 )
-# The columns taken out since, which a board made before goes without when it opens: table, column.
-DROPPED = (("tasks", "merge"),)  # what its owner said became of a task's accepted work
+# The columns taken out since, which a board made before goes without when it opens: table, column. What its owner
+# said became of a task's accepted work; a pledge's cap of dollars a day, which counted what subscriptions paid too.
+DROPPED = (("tasks", "merge"), ("pledges", "daily_usd"))
 # The tables and the settings of the whole board taken out since, which a board made before goes without: the audits,
 # re-checks of accepted results by a master's agents; the board's own checks, reviews and decisions are the truth.
 DROPPED_TABLES = ("audits",)
@@ -148,14 +151,14 @@ CREATE TABLE IF NOT EXISTS users (
     name TEXT PRIMARY KEY, token TEXT UNIQUE NOT NULL, created REAL NOT NULL, blocked TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS pledges (
-    name TEXT PRIMARY KEY, models TEXT NOT NULL DEFAULT '{}', daily_usd REAL NOT NULL DEFAULT 0, updated REAL NOT NULL,
-    quota_pct REAL NOT NULL DEFAULT 50
+    name TEXT PRIMARY KEY, models TEXT NOT NULL DEFAULT '{}', updated REAL NOT NULL, quota_pct REAL NOT NULL DEFAULT 50,
+    extra_usd REAL NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS usage (
     id INTEGER PRIMARY KEY, forum TEXT NOT NULL DEFAULT '', runner TEXT NOT NULL DEFAULT '', time REAL NOT NULL, actor TEXT NOT NULL, role TEXT NOT NULL DEFAULT '',
     task INTEGER, model TEXT NOT NULL, tier TEXT NOT NULL, input_tokens INTEGER NOT NULL DEFAULT 0,
     cached_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0,
-    usd REAL NOT NULL DEFAULT 0, seconds REAL NOT NULL DEFAULT 0
+    usd REAL NOT NULL DEFAULT 0, seconds REAL NOT NULL DEFAULT 0, extra_usd REAL NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS usage_time ON usage(time);
 CREATE TABLE IF NOT EXISTS gpu (
@@ -379,7 +382,7 @@ def mentioned(text: str) -> set[str]:
 def _pledge(row: dict[str, Any]) -> dict[str, Any]:
     """Return a pledge as its row of the board has it."""
     return {
-        "models": json.loads(row["models"]), "daily_usd": float(row["daily_usd"]), "quota_pct": float(row["quota_pct"]),
+        "models": json.loads(row["models"]), "extra_usd": float(row["extra_usd"]), "quota_pct": float(row["quota_pct"]),
         "updated": row["updated"],
     }  # fmt: skip
 
@@ -1740,16 +1743,20 @@ class Board:
         runner: str = "",
         client: str = "",
         requests: int = 0,
+        extra_usd: float = 0.0,
     ) -> None:
-        """Record what one call or session used, on the pledge of user `runner` whose runner ran it, if any: its
-        `requests` to the model, and the `client` that made them for a session without a board, such as VS Code.
+        """Record what one call or session used, on the accounts of user `runner` whose runner ran it, if any: its
+        `requests` to the model, and the `client` that made them for a session without a board, such as VS Code. Of
+        its `usd`, `extra_usd` were paid on top of a Claude login's subscription: extra usage once it was spent, or a
+        key of Anthropic's API.
         """
         with self._write(progress=True) as db:
             db.execute(
                 "INSERT INTO usage (forum, runner, time, actor, role, task, model, tier, input_tokens, cached_tokens,"
-                " output_tokens, usd, seconds, client, requests) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " output_tokens, usd, seconds, client, requests, extra_usd)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (self.forum, runner, time.time(), actor, role, task, model, tier, input_tokens, cached_tokens,
-                 output_tokens, usd, seconds, client, requests),
+                 output_tokens, usd, seconds, client, requests, extra_usd),
             )  # fmt: skip
 
     def record_tools(self, actor: str, counts: dict[str, int], via: str, client: str = "") -> None:
@@ -2007,9 +2014,11 @@ class Board:
         found["all_tools"] = self._all("SELECT tool, via, SUM(calls) AS n FROM tools GROUP BY tool, via")
         return found
 
-    def spent_by(self, runner: str, since: float) -> float:
-        """Return the dollars that the pledge of user `runner` paid since `since`, in every subforum."""
-        row = self._one("SELECT SUM(usd) AS usd FROM usage WHERE runner = ? AND time >= ?", runner, since)
+    def extra_by(self, runner: str, since: float) -> float:
+        """Return the dollars that the Claude login of user `runner` paid on top of its subscription since `since`, on
+        the work of every subforum and every session without a board that their runner ran.
+        """
+        row = self._one("SELECT SUM(extra_usd) AS usd FROM usage WHERE runner = ? AND time >= ?", runner, since)
         return float((row or {}).get("usd") or 0.0)
 
     # The corpus that the prompt optimization learns from.
@@ -2123,29 +2132,30 @@ class Board:
         return self._all("SELECT name, created, blocked FROM users ORDER BY created")
 
     def pledge_of(self, user: str) -> dict[str, Any]:
-        """Return what `user` gives the swarm: agents at once by model, dollars a day, 0 for no cap, and the share of
-        their Claude quota the swarm may use, in percent.
+        """Return what `user` gives the swarm: agents at once by model; the dollars a day of extra usage their Claude
+        login may spend once its subscription is spent, 0 for none; and the share of the week of that subscription the
+        swarm may use, in percent.
         """
-        row = self._one("SELECT models, daily_usd, quota_pct, updated FROM pledges WHERE name = ?", user)
+        row = self._one("SELECT models, extra_usd, quota_pct, updated FROM pledges WHERE name = ?", user)
         if row is None:
-            return {"models": {}, "daily_usd": 0.0, "quota_pct": SHARE, "updated": None}
+            return {"models": {}, "extra_usd": 0.0, "quota_pct": SHARE, "updated": None}
         return _pledge(row)
 
-    def set_pledge(self, user: str, models: dict[str, int], daily_usd: float, quota_pct: float = SHARE) -> None:
-        """Keep what `user` gives the swarm: agents at once by model, dollars a day and the share of their Claude
-        quota.
+    def set_pledge(self, user: str, models: dict[str, int], extra_usd: float, quota_pct: float = SHARE) -> None:
+        """Keep what `user` gives the swarm: agents at once by model, the dollars a day of extra usage, and the share
+        of the week of their Claude subscription.
         """
         with self._write() as db:
             db.execute(
-                "INSERT INTO pledges (name, models, daily_usd, quota_pct, updated) VALUES (?, ?, ?, ?, ?)"
-                " ON CONFLICT(name) DO UPDATE SET models = excluded.models, daily_usd = excluded.daily_usd,"
+                "INSERT INTO pledges (name, models, extra_usd, quota_pct, updated) VALUES (?, ?, ?, ?, ?)"
+                " ON CONFLICT(name) DO UPDATE SET models = excluded.models, extra_usd = excluded.extra_usd,"
                 " quota_pct = excluded.quota_pct, updated = excluded.updated",
-                (user, json.dumps(models), daily_usd, quota_pct, time.time()),
+                (user, json.dumps(models), extra_usd, quota_pct, time.time()),
             )
 
     def pledges(self) -> dict[str, dict[str, Any]]:
         """Return what each user gives the swarm, by user."""
-        rows = self._all("SELECT name, models, daily_usd, quota_pct, updated FROM pledges ORDER BY name")
+        rows = self._all("SELECT name, models, extra_usd, quota_pct, updated FROM pledges ORDER BY name")
         return {str(row["name"]): _pledge(row) for row in rows}
 
     def user_of(self, token: str) -> str | None:

@@ -1106,33 +1106,44 @@ function viewPledges() {
     if (why) return `<span class="error" title="${esc(why)}">no answer from CERN, until ${time}</span>`;
     return `<span class="${left < 3600 ? "soon" : ""}">until ${time}, in ${Math.floor(left / 3600)} h ${Math.floor((left % 3600) / 60)} min</span>`;
   };
-  // What each user's Claude login has left of its quota, as their runner last read it, and the share the swarm may use.
+  const claudeOf = (pledge) => Object.keys(pledge.models).some((model) => ((front.supply || {})[model] || {}).backend === "claude");
+  // What each user's Claude login has left of its subscription, as their runner last read it, and the share of the
+  // week the swarm may use: all of each 5 hours.
   const quota = (pledge, runner) => {
-    const claude = Object.keys(pledge.models).some((model) => ((front.supply || {})[model] || {}).backend === "claude");
-    if (!claude) return '<span class="meta">-</span>';
-    const share = `the swarm stops at ${pledge.quota_pct}%`;
+    if (!claudeOf(pledge)) return '<span class="meta">-</span>';
+    const share = `the swarm stops at ${pledge.quota_pct}% of the week`;
     if (!runner || !runner.quota) return `<span class="meta">${share}; not read yet</span>`;
     const windows = runner.quota.windows || {};
-    const left = [["five_hour", "5 hours"], ["seven_day", "week"]].filter(([key]) => windows[key]).map(([key, label]) =>
-      `<div>${label}: <b>${Math.max(0, Math.round(100 - windows[key].pct))}% left</b>${windows[key].resets ? `, resets ${untilText(windows[key].resets)}` : ""}</div>`).join("");
+    const left = runner.quota.key ? "<div>on a key of Anthropic's API: every token is paid</div>"
+      : [["five_hour", "5 hours"], ["seven_day", "week"]].filter(([key]) => windows[key]).map(([key, label]) =>
+        `<div>${label}: <b>${Math.max(0, Math.round(100 - windows[key].pct))}% left</b>${windows[key].resets ? `, resets ${untilText(windows[key].resets)}` : ""}</div>`).join("");
     const why = runner.quota_why ? `<div class="error">No agent on it now: ${esc(runner.quota_why)}</div>` : "";
     const error = runner.quota.error ? `<div class="meta">Read ${runner.quota.read ? ago(runner.quota.read) : "never"}: ${esc(runner.quota.error)}</div>` : "";
     return `${left || '<span class="meta">no window read</span>'}<div class="meta">${share}</div>${why}${error}`;
   };
+  // What each user's Claude login may pay of extra usage once its subscription is spent, and what it paid today.
+  const extra = (pledge, runner) => {
+    if (!claudeOf(pledge)) return '<span class="meta">-</span>';
+    if (!pledge.extra_usd) return "none";
+    const today = runner ? `<div class="meta">$${Number(runner.extra_today || 0).toFixed(2)} spent today</div>` : "";
+    const account = extraText(runner && runner.quota);
+    return `up to $${pledge.extra_usd} a day${today}${account ? `<div class="meta">${esc(account)}</div>` : ""}`;
+  };
   const users = new Set([...Object.keys(front.pledges || {}), ...front.runners.map((runner) => runner.user)]);
   const rows = [...users].sort().map((user) => {
-    const pledge = (front.pledges || {})[user] || {models: {}, daily_usd: 0, quota_pct: 50};
+    const pledge = (front.pledges || {})[user] || {models: {}, extra_usd: 0, quota_pct: 50};
     const runner = front.runners.find((found) => found.user === user);
     const given = Object.entries(pledge.models).map(([model, count]) => `${esc(model)} &times;${count}`).join(", ") || "the GPU pcs alone";
     const where = runner ? `${esc(runner.host)}, ${runner.running} running, since ${ago(runner.since)}` : '<span class="meta">not running</span>';
-    return `<tr><td>${esc(user)}</td><td>${given}</td><td>${pledge.daily_usd ? `$${pledge.daily_usd} a day` : "no cap"}</td><td>${quota(pledge, runner)}</td><td>${where}</td><td>${cern(pledge, runner)}</td></tr>`;
+    return `<tr><td>${esc(user)}</td><td>${given}</td><td>${quota(pledge, runner)}</td><td>${extra(pledge, runner)}</td><td>${where}</td><td>${cern(pledge, runner)}</td></tr>`;
   }).join("");
   return `<div class="card"><h3>What the swarm runs on</h3>
     <table><tr><th>Model</th><th>Where</th><th>Agents at once</th><th>Pledged by</th><th>Now</th></tr>${models}</table></div>
     <div class="card"><h3>Pledges and runners</h3>
-    <table><tr><th>User</th><th>Pledge</th><th>Day</th><th>Claude quota</th><th>Runner</th><th>CERN VPN</th></tr>${rows || '<tr><td colspan="6" class="meta">Nobody pledges yet.</td></tr>'}</table>
+    <table><tr><th>User</th><th>Pledge</th><th>Claude subscription</th><th>Extra usage</th><th>Runner</th><th>CERN VPN</th></tr>${rows || '<tr><td colspan="6" class="meta">Nobody pledges yet.</td></tr>'}</table>
     <div class="meta" style="margin-top:6px">A runner gives its user's pledge while it runs: <span class="mono">f9-swarm login</span> starts yours. <a href="#/pledge">Your pledge</a>.
-      Of a Claude account, the swarm uses a share of its quota: it starts no agent on it once that much of the 5 hours or of the week is used, its user's own use counted, and those that run finish.
+      Of a Claude subscription, the swarm uses all of each 5 hours and a share of the week: it starts no agent on it once that much of the week is used, its user's own use counted, and those that run finish.
+      Once the subscription is spent, until it resets, it goes on on extra usage, which Anthropic bills by the token, up to the dollars a day its user pledges: none unless they say.
       The CERN models of a pledge last as long as its user's eduVPN session to CERN, 12 hours from their sign-in, which <span class="mono">f9-swarm cern vpn login</span> renews.</div></div>
     <div class="card"><h3>What the swarm's masters allocate</h3>${allocationLines(front.allocations).map((line) => `<div class="side-link"><span>${line}</span></div>`).join("")
       || '<div class="meta">Nothing: the users share each model equally, and then the subforums of each user.</div>'}</div>`;
@@ -1157,7 +1168,18 @@ function allocationLines(rules) {
   ];
 }
 
-// Your pledge: agents at once on each model of your Claude account and of your CERN models, and the cap of a day.
+// What a Claude account's extra usage is, as its user's runner last read it: on or off, and what it spent of its
+// month; "" when not read.
+function extraText(reading) {
+  const extra = reading && reading.extra;
+  if (!extra) return "";
+  if (!extra.enabled) return "extra usage is off for the account";
+  const month = extra.used === null ? "" : `: $${extra.used.toFixed(2)}${extra.limit === null ? "" : ` of $${extra.limit}`} this month`;
+  return `extra usage is on for the account${month}`;
+}
+
+// Your pledge: agents at once on each model of your Claude account and of your CERN models; of Claude, the share of
+// the week of its subscription and the extra usage of a day.
 async function viewPledge() {
   const mine = await api("/api/pledge");
   const ready = mine.runner ? mine.runner.ready || {} : {};
@@ -1180,9 +1202,12 @@ async function viewPledge() {
   const windows = reading ? reading.windows || {} : {};
   const used = [["five_hour", "the 5 hours"], ["seven_day", "the week"]].filter(([key]) => windows[key]).map(([key, label]) =>
     `${windows[key].pct}% of ${label}${windows[key].resets ? ` (resets ${untilText(windows[key].resets)})` : ""}`).join(", ");
-  const share = mine.models.some((model) => model.backend === "claude") ? `<label class="inline">At most <input name="quota" type="number" min="1" max="100" step="1" value="${mine.pledge.quota_pct}" style="width:70px"> percent of your Claude quota, of the week and of each 5 hours
+  const share = mine.models.some((model) => model.backend === "claude") ? `<label class="inline">At most <input name="quota" type="number" min="1" max="100" step="1" value="${mine.pledge.quota_pct}" style="width:70px"> percent of the week of your Claude subscription; of each 5 hours, all
         <span class="hint">${used ? `used now: ${used}` : "your runner reads what you used while you pledge Claude"}${reading && reading.error ? ` &middot; ${esc(reading.error)}` : ""}</span></label>
-      <div class="hint">Anthropic counts one quota for your account: your own use counts too, and what the swarm leaves is yours. Agents that run when it is reached finish.</div>` : "";
+      <div class="hint">Anthropic counts one subscription for your account: your own use counts too, and what the swarm leaves of the week is yours. Agents that run when it is reached finish.</div>
+      <label class="inline">Once your subscription is spent, at most <input name="extra" type="number" min="0" step="0.5" value="${mine.pledge.extra_usd}" style="width:90px"> dollars a day of extra usage, 0 for none
+        <span class="hint">spent today: $${Number(mine.extra_today || 0).toFixed(2)}</span></label>
+      <div class="hint">Extra usage goes on after a limit of your subscription is met, until it resets, when it is on for your account: Anthropic bills it by the token. Each agent may spend a quarter of the day's dollars at most, and stops itself there.${extraText(reading) ? ` Now: ${esc(extraText(reading))}.` : ""}</div>` : "";
   mounts.push(() => {
     const form = document.getElementById("pledge");
     form.addEventListener("input", () => { editing = true; });
@@ -1195,7 +1220,8 @@ async function viewPledge() {
       const note = form.querySelector(".note");
       const share = form.elements.namedItem("quota");
       try {
-        await api("/api/pledge", {models, daily_usd: Number(form.elements.namedItem("daily").value) || 0, quota_pct: share ? Number(share.value) : mine.pledge.quota_pct});
+        const extra = form.elements.namedItem("extra");
+        await api("/api/pledge", {models, extra_usd: extra ? Number(extra.value) || 0 : mine.pledge.extra_usd, quota_pct: share ? Number(share.value) : mine.pledge.quota_pct});
         editing = false;
         note.textContent = "Saved: it counts at once.";
       } catch (error) {
@@ -1204,14 +1230,12 @@ async function viewPledge() {
     });
   });
   return `<div class="card goal"><div class="label">Your pledge, ${esc(mine.user)}</div><h2>What your accounts give the swarm</h2>
-    <div class="meta">Agents on these models work on every user's subforums, as many at once as you say, and what they cost counts against your cap.
+    <div class="meta">Agents on these models work on every user's subforums, as many at once as you say: of your Claude subscription, the share of the week you give, and once it is spent, the extra usage you allow.
       F9 pledges the GPU pcs: they need no pledge of yours.</div></div>
     <form class="card form" id="pledge">
       ${group("claude", "Claude", `On your Claude account: Claude Code, signed in on the machine of your runner. At least ${mine.min_claude} agents at once in all, or none.`)}
       ${group("cern", "CERN AI Gateway", 'On your CERN key and eduVPN tunnel, which <span class="mono">f9-swarm cern</span> sets up.')}
       ${share}
-      <label class="inline">At most <input name="daily" type="number" min="0" step="0.5" value="${mine.pledge.daily_usd}" style="width:90px"> dollars a day, 0 for no cap
-        <span class="hint">spent today: $${Number(mine.spent_today || 0).toFixed(2)}</span></label>
       <div><button type="submit" class="primary">Save the pledge</button> <span class="hint note"></span></div>
       <div class="hint">${runner}</div>
     </form>`;

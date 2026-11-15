@@ -21,7 +21,7 @@ from f9_swarm.swarm.board import BoardError
 from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.hub import Hub
 from f9_swarm.swarm.powers import Actor
-from f9_swarm.swarm.quota import LIMIT_EXIT, told
+from f9_swarm.swarm.quota import EXTRA_VARIABLE, LIMIT_EXIT, told
 from f9_swarm.swarm.roles import DeskModels, desk_text
 
 MODELS = {**BASE["models"], "big": {"backend": "claude", "family": "c", "id": "claude-big", "effort": "high"}}
@@ -419,6 +419,26 @@ def test_a_wake_at_the_usage_limit_of_its_login_tells_its_runner(hub, monkeypatc
     assert hub.desk.due(hub.desk.waiting())  # the blocker waits for the next wake, on a pledge if need be
 
 
+def test_a_wake_pays_extra_usage_up_to_what_its_pool_gave_and_its_owners_login_counts_it(hub, monkeypatch, tmp_path):
+    monkeypatch.setenv("FAKE_CLAUDE_END", "overage")  # its second turn on extra usage: the 5 hours are spent
+    monkeypatch.setenv("TMPDIR", str(tmp_path))  # the scratch its runner gives it
+    monkeypatch.setattr(hub.crew.executor, "where", lambda key: "ann")  # its owner's runner, on their login
+    monkeypatch.setenv(EXTRA_VARIABLE, "0")  # the pool gave it nothing to pay on top of the subscription
+    hub.post(WORKER, {"type": "blocker", "title": "No data", "body": "@admin"})
+    hub.desk.tick()
+    hub.desk.join(10)
+    assert json.loads(hub.board.get("last_wake"))["status"] == "error" and told(tmp_path)["extra"] is True
+    assert hub.desk.due(hub.desk.waiting())  # the blocker waits for the next wake
+    monkeypatch.setenv(EXTRA_VARIABLE, "1")
+    hub.desk.tick()
+    hub.desk.join(10)
+    assert json.loads(hub.board.get("last_wake"))["status"] == "done"
+    rows = hub.board._all("SELECT runner, extra_usd FROM usage WHERE actor = 'admin' ORDER BY id")
+    assert [row["runner"] for row in rows] == ["ann", "ann"]  # its own wakes, on its owner's accounts
+    assert rows[0]["extra_usd"] == 0 and rows[1]["extra_usd"] == pytest.approx((110 * 1.0 + 20 * 5.0) / 1e6)
+    assert hub.board.extra_by("ann", 0) == pytest.approx(rows[1]["extra_usd"])  # what counts in their day
+
+
 def test_a_wake_that_met_the_usage_limit_ends_so_for_its_runner(tmp_path, monkeypatch):
     (tmp_path / "logs").mkdir()
     for limited, code in ((True, LIMIT_EXIT), (False, 0)):
@@ -526,7 +546,8 @@ def test_a_wake_goes_to_a_pledge_of_its_model_when_the_owners_runner_cannot_run_
     hub.desk.tick()
     assert started == [(WAKE, "claude")] and hub.desk._wake is not None and hub.desk._wake[2] is False
     hub.desk.join(10)
-    assert hub.board.spent_by("bob", 0) > 0  # his pledge paid the wake, and counts it in his day
+    rows = hub.board._all("SELECT runner, usd FROM usage WHERE actor = 'admin'")
+    assert [row["runner"] for row in rows] == ["bob"] and rows[0]["usd"] > 0  # his pledge paid the wake
 
 
 def test_an_admin_on_a_local_or_cern_model_wakes_in_the_agents_loop_with_its_tools(hub, monkeypatch):

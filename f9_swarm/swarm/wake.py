@@ -28,7 +28,7 @@ from f9_swarm.swarm.board import ADMIN_SERVER
 from f9_swarm.swarm.client import api_client, api_env
 from f9_swarm.swarm.lifecycle import files_of
 from f9_swarm.swarm.member import connect, taken
-from f9_swarm.swarm.quota import LIMIT_EXIT, tell
+from f9_swarm.swarm.quota import LIMIT_EXIT, allowance, tell
 
 
 def instructions(config: Config) -> str:
@@ -61,7 +61,8 @@ def wake(directory: Path, stamp: str) -> dict[str, Any]:
         run.status = "error"
         run.error = str(e)
     return {
-        "run": run.id, "model": model.name, "status": run.status, "usd": run.cost_usd, "turns": run.turns,
+        "run": run.id, "model": model.name, "status": run.status, "usd": run.cost_usd, "extra_usd": run.extra_usd,
+        "turns": run.turns,
         "final": run.final or run.error, "error": run.error, "input_tokens": run.prompt_tokens,
         "cached_tokens": run.cached_tokens, "output_tokens": run.completion_tokens, "seconds": run.elapsed_s,
         "tools": run.tool_counts(), "limited": limited,
@@ -91,7 +92,8 @@ def session(
     config_file = directory / "logs" / "mcp-admin.json"
     config_file.unlink(missing_ok=True)
     write_private(config_file, json.dumps({"mcpServers": {ADMIN_SERVER: server}}))
-    options = SessionOptions(instructions(config), config_file, [f"mcp__{ADMIN_SERVER}__{name}" for name in SPECS])
+    tools = [f"mcp__{ADMIN_SERVER}__{name}" for name in SPECS]
+    options = SessionOptions(instructions(config), config_file, tools, extra_usd=allowance())
     claude = dataclasses.replace(config.claude, run_usd=float(order["budget"]))
     ClaudeSession(claude, model, order["effort"], options).execute(run, store)
 

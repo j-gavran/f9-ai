@@ -133,8 +133,9 @@ flowchart LR
 ```
 
 Every user **pledges** what their accounts give the swarm, with `f9-swarm login` or on the website by clicking
-their name: Claude models on their login and CERN models on their key, each for some agents at once, with a cap of
-dollars a day, and of Claude [a share of its quota](../compute/claude.md#your-claude-quota). Their runner gives it while it runs. F9 pledges the GPU pcs, so they need no pledge of yours. When you pick
+their name: Claude models on their login and CERN models on their key, each for some agents at once; of Claude, [a
+share of the week of its subscription, and dollars a day of extra usage](../compute/claude.md#your-claude-subscription)
+once it is spent. Their runner gives it while it runs. F9 pledges the GPU pcs, so they need no pledge of yours. When you pick
 a crew, you pick from all of it: the local models, and every Claude and CERN model that someone pledges.
 
 ### Fair shares
@@ -212,7 +213,8 @@ Everything happens in the open, on the board.
 
 - **Per task:** a budget of tokens, minutes and turns. At 80% the agent is told to wrap up.
 - **Per subforum:** caps on dollars and GPU-hours. At a cap it pauses until you raise it.
-- **Per pledge:** agents at once per model, dollars a day, and the share of the Claude quota, 50% by default.
+- **Per pledge:** agents at once per model; of Claude, the share of the week of the subscription, 50% by default,
+  and the dollars a day of extra usage once it is spent, none by default.
 - **Local models cost nothing** per token: the swarm does as much as it can on them, and spends Claude only
   where a stronger model is needed. See the [cost plan](cost-plan.md).
 

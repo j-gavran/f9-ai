@@ -15,6 +15,7 @@ from f9_swarm.config import load_config
 from f9_swarm.swarm import member
 from f9_swarm.swarm.branches import branch_of, commit, merge, tree_of, worktree
 from f9_swarm.swarm.powers import Actor
+from f9_swarm.swarm.quota import EXTRA_VARIABLE
 from f9_swarm.swarm.tools import SwarmTools
 
 
@@ -286,6 +287,7 @@ def test_an_agent_on_claude_may_call_every_tool_its_mcp_server_offers(
             return "Done."
 
     monkeypatch.setattr(member, "ClaudeSession", Session)
+    monkeypatch.setenv(EXTRA_VARIABLE, "0.5")  # what the pool gave it to pay on top of the Claude subscription
     config = load_config(config_file())
     (tmp_path / "logs").mkdir()
     task = {"id": 3, "kind": kind, "role_kinds": role_kinds}  # as the hub gives it
@@ -295,6 +297,7 @@ def test_an_agent_on_claude_may_call_every_tool_its_mcp_server_offers(
     assert sessions[0].mcp_tools == [f"mcp__swarm__{schema['function']['name']}" for schema in offered]
     assert f"mcp__swarm__{staff}" in sessions[0].mcp_tools
     assert sessions[0].write_dirs == []  # no scratch here: it writes in its working directory alone
+    assert sessions[0].extra_usd == 0.5  # and it stops itself there
 
 
 def test_a_task_cancelled_while_its_server_loads_frees_its_agent_at_once(team, monkeypatch):

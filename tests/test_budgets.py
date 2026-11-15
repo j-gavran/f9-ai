@@ -222,8 +222,8 @@ def test_a_claude_session_at_its_logins_usage_limit_reports_nothing_and_tells_it
     def session(
         config, model, effort, directory, client, task, run, store, beat, prompt, branch=None, scratch=None, atlas=None
     ):
-        run.cost_usd = 0.2
-        raise UsageLimit("The Claude login met its usage limit.", "five_hour", 1800000000.0)
+        run.cost_usd, run.extra_usd = 0.2, 0.05  # of it, extra usage once the subscription was spent
+        raise UsageLimit("The session may pay no more.", "five_hour", 1800000000.0, extra=True)
 
     monkeypatch.setattr(member, "claude_session", session)
     monkeypatch.setenv("TMPDIR", str(tmp_path))  # the scratch its runner gives it
@@ -231,7 +231,8 @@ def test_a_claude_session_at_its_logins_usage_limit_reports_nothing_and_tells_it
     assert member.work(crew.config, crew.directory, client, task, "claude") == LIMIT_EXIT
     assert not crew.board.get_task(task)["result"]  # no report: its task goes back to open, as its process ends
     assert crew.board.spend()["usd"] == pytest.approx(0.2)  # metered all the same
-    said = {"window": "five_hour", "resets": 1800000000.0, "text": "The Claude login met its usage limit."}
+    assert crew.board.extra_by("", 0) == pytest.approx(0.05)  # what its login paid on top of the subscription
+    said = {"window": "five_hour", "resets": 1800000000.0, "extra": True, "text": "The session may pay no more."}
     assert told(tmp_path) == said  # for its runner, which tells the daemon
 
 
