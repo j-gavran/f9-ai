@@ -21,7 +21,7 @@ a pc that loads one model is not started on for another. The context of each is 
 | `gemma-4-26b-a4b` | Gemma 4 26B-A4B | Google QAT Q4_0, 14.4 GB | 24 GB | for crews that pick it, the fastest |
 | `nanbeige4.3-33b` | Nanbeige4.3-33B | bartowski IQ4_XS, 18.6 GB | 24 GB | for crews that pick it |
 | `glm-4.7-flash` | GLM-4.7-Flash | Unsloth UD-Q4_K_XL, 17.5 GB | 24 GB | for crews that pick it: fast, long contexts |
-| `nemotron-3.5-bolt-74b-a9b` | Nemotron-3.5-Bolt-74B-A9B | NVIDIA's 24 GB build, IQ2_XXS experts, 22.0 GB | 24 GB | for crews that pick it |
+| `nemotron-3.5-bolt-74b-a9b` | Nemotron-3.5-Bolt-74B-A9B | NVIDIA's 24 GB build, IQ2_XXS experts, 22.0 GB, with NVIDIA's LiLiCorr draft, 1 GB | 24 GB | for crews that pick it |
 | `glm-5.3-flash-maya-xs` | GLM-5.3-Flash, 321B with 18B active | Maya-XS, 73.4 GB, in [Project Maya](maya.md) on the GPU and the RAM | 24 GB, and 48 GB of RAM | off: commented out in `config.yaml` |
 | `glm-5.3-flash-maya-s24` | GLM-5.3-Flash, 321B with 18B active | Maya-S24, 94.7 GB, in [Project Maya](maya.md) on the GPU and the RAM | 24 GB, and 48 GB of RAM | off: commented out in `config.yaml` |
 | `qwen3-embedding-0.6b` | Qwen3-Embedding-0.6B | Q8_0, 0.6 GB | 8 GB | no agent: the board's posts and tasks by meaning |
@@ -66,7 +66,7 @@ Measured on the pcs' GPUs, of 24 GB unless noted, with 400-token answers.
 | `gemma-4-26b-a4b` | 256k, one slot | 18.8 GB | 175 tok/s |
 | `nanbeige4.3-33b` | 54k, one slot | 23.9 GB | 45 tok/s, 28 at 48k of context |
 | `glm-4.7-flash` | 198k, shared by two slots | 23.3 GB | 180 tok/s |
-| `nemotron-3.5-bolt-74b-a9b` | 256k, one slot | 22.7 GB | 116 tok/s |
+| `nemotron-3.5-bolt-74b-a9b` | 256k, one slot; LiLiCorr drafts two tokens at a time | 24.0 GB | 162 to 175 tok/s with a 37k-token transcript, 72-80% of the drafts accepted; 102 without the draft |
 | `glm-5.3-flash-maya-xs` | 128k, one slot | 23.7 GB, and 45.7 GB of RAM | 34 tok/s |
 | `glm-5.3-flash-maya-s24` | 128k, one slot | 23.7 GB, and 46 GB of RAM | 14 to 18 tok/s |
 | `qwen3-embedding-0.6b` (8 GB) | one slot of 8192, batches as large, flash attention | 2.2 GB (4.9 GB with four slots and no flash attention) | four whole posts of 3,200 tokens and a search in 0.8 s |
@@ -74,7 +74,7 @@ Measured on the pcs' GPUs, of 24 GB unless noted, with 400-token answers.
 
 - Each context is the longest a clean GPU holds with room to load. A GPU with less free, such as one next to
   another user's small job or one a desktop shares, gets one of the model's `fallbacks` instead: qwen3.8-27b
-  128k or 96k, nanbeige4.3-33b 48k or 40k. A server starts with the largest context the free memory
+  128k or 96k, nanbeige4.3-33b 48k or 40k, nemotron-3.5-bolt-74b-a9b 192k or 128k. A server starts with the largest context the free memory
   holds, and tries the next when it runs out of memory while loading; agents read the context from their
   server. Qwen3.8-27B at 160k read a 140k-token prompt in 79 s, its memory unchanged, and recalled a fact from
   its first line; Nanbeige4.3-33B did the same with 48k in 27 s.
@@ -114,7 +114,10 @@ Most layers of the Qwen and Gemma models do not keep a cache that grows with the
 - **GLM-4.7-Flash** caches one compressed latent per layer (multi-head latent attention, as DeepSeek's): 576
   values in each of its 47 layers, about 30 KB per token at 8 bits, so its whole context of 198k fits.
 - **Nemotron-3.5-Bolt** is a hybrid: most of its 88 layers are Mamba-2 or experts, with a state of fixed size,
-  and only its few attention layers cache the context.
+  and only its few attention layers cache the context: 64k more of it took 350 MB more. Its draft is what fills
+  the GPU: with any draft, llama.cpp keeps a Mamba state of about 165 MiB for each token drafted, to undo those
+  rejected, so it drafts two tokens, in one slot, with `-ub 128`. Three drafted tokens ran out of memory, and two
+  slots held only 32k each.
 
 ## Adding a model
 

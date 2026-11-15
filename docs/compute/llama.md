@@ -35,9 +35,16 @@ cmake -S $src -B . -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_CUDA_COMPILER=/opt/cuda/bin/nvcc -DGGML_CUDA=ON -DGGML_CUDA_NCCL=OFF \
   -DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_BMI2=ON -DGGML_AVX512=OFF \
   -DCMAKE_CUDA_ARCHITECTURES="$archs" -DBUILD_SHARED_LIBS=OFF \
-  -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF
+  -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF \
+  -DGGML_CUDA_FA_QUANTS="q4_0-q4_0;q8_0-q8_0;f16-f16;bf16-bf16;q8_0-q4_0"
 ninja -j 30 llama-server
 ```
+
+`GGML_CUDA_FA_QUANTS` names the pairs of key and value cache types whose FlashAttention kernels for generating
+are compiled: llama.cpp's four, and q8_0-q4_0, the caches of qwen3.8-27b-dynamic-v31. Without its kernel, a
+server converts its whole cache to f16 at every token it generates, and says so once in its log: `no
+FlashAttention vector kernel compiled for K/V types q8_0-q4_0, converting K and V to f16 instead (slow)`. A model
+with other cache types needs its pair added here.
 
 It takes about 3.5 minutes on 32 threads. The binary is static, apart from the CUDA runtime that every pc has in
 `/opt/cuda`. Check that it holds every architecture:

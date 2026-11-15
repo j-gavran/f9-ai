@@ -165,17 +165,26 @@ models:
     file: /ceph/grid/home/atlas/jang/local_llm/nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB-GGUF/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB.gguf
     port: 8086
     hosts: [pc13, pc14, pc16, pc18, pc04, pc17, pc12]
-    vram_mib: 23300            # measured 22.7 GB with 256k of context, 116 tok/s
+    vram_mib: 24300            # measured 24.0 GB with 256k of context and its draft
     fallbacks:
-      - {context: 131072, vram_mib: 22500}
-      - {context: 65536, vram_mib: 22100}
+      - {context: 196608, vram_mib: 23950}   # measured 23.7 GB
+      - {context: 131072, vram_mib: 23600}   # measured 23.3 GB
     # NVIDIA's 24 GB build of Nemotron 3.5 Bolt: a Mamba-2 and attention hybrid with a mixture of experts, 9B of its
     # 74B parameters active, its experts at about 2 bits (IQ2_XXS, recovered by distillation), 22.0 GB in all. Its
     # few attention layers cache the context, its Mamba layers a fixed state. The sampling is NVIDIA's; the chat
     # template keeps its thinking across turns (truncate_history_thinking: false).
+    # NVIDIA's LiLiCorr draft for this build (a DFlash block drafter of 1.1B parameters, 1 GB, NVFP4, which
+    # llama.cpp runs on the 4090 with its own kernels) proposes two tokens at a time, 72-80% of them accepted: an
+    # agent with a 37k-token transcript gets 162-175 tok/s, against 102 without the draft and 137 for two slots
+    # without it together. Its whole 256k fits, in one slot. With a draft, llama.cpp keeps a Mamba state of about
+    # 165 MiB for each token it drafts, to undo the rejected ones, beside the draft's 1 GB: three drafted tokens
+    # ran out of memory on the first prompt, and two slots fit only 32k each. Hence -ub 128, which reads prompts at
+    # 2,200 tok/s. --fit off: llama.cpp's own fitting cannot size a DFlash draft, and aborts.
     args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
-           --jinja, -ngl, "99", -c, "262144", --parallel, "1", --cache-ram, "16384", -ub, "512",
+           --jinja, -ngl, "99", -c, "262144", --parallel, "1", --cache-ram, "16384", -ub, "128", --fit, "off",
            --cache-type-k, q8_0, --cache-type-v, q8_0, --flash-attn, "on",
+           --spec-type, draft-dflash, -ngld, "99", --spec-draft-n-max, "2", --spec-draft-n-ubatch, "128",
+           -md, /ceph/grid/home/atlas/jang/local_llm/nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB-LiLiCorr-GGUF/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB-LiLiCorr.gguf,
            --temp, "1.0", --top-p, "0.95"]
     template_kwargs: {enable_thinking: true, truncate_history_thinking: false}
     effort: null             # thinking on; its chat template's medium_effort is not used
