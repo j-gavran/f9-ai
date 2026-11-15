@@ -51,7 +51,7 @@ def test_every_agents_tool_shows_in_a_line_under_who_has_it_and_whole_on_asking(
         f"\n    {'code_trace_path':<32} {tokens:>5}  Trace callers/callees, data flow, or cross-service paths.\n" in out
     )
     admin_part = out[out.index("\nThe Admin's:") :]
-    assert "As above: code_list_projects, code_read, code_search_graph," in admin_part  # named, not written again
+    assert "As above: rewire, code_list_projects, code_read, code_search_graph," in admin_part  # named, not again
     assert "\n    report (work) " in out and "As above: report (rollup)." in out  # as work's
     assert len(max(out.splitlines(), key=len)) <= tool_list.WIDTH  # lines a terminal shows whole
     assert cli.main(["list-all-tools", "--config", path, "code_trace_path"]) == 0

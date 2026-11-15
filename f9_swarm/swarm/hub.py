@@ -30,6 +30,7 @@ from f9_swarm.agents.claude import ClaudeModel
 from f9_swarm.agents.runs import RunStore
 from f9_swarm.agents.transcript import RUN_ID, run_events
 from f9_swarm.atlas.search import AtlasTools, McpError
+from f9_swarm.board_graph.planning import plan_nodes
 from f9_swarm.compute.embed import embed, embedding_model
 from f9_swarm.compute.hosts import Host, HostState, HostUnavailable, LocalModel, host_report, model_power
 from f9_swarm.config import Config, check_effort, config_path, load_config, parse_crew
@@ -829,6 +830,68 @@ class Hub:
         if vector is not None and model is not None and made:  # by its key, which numbers the tasks of every subforum
             self.board.store_vectors("task", [(made["key"], self.board.forum, vector)], model.name)
         return task_id
+
+    def plan(self, actor: Actor, data: dict[str, Any]) -> dict[str, Any]:
+        """Create the tasks of a plan for `actor`, a planner or the Admin: nodes that wait for each other by name, and
+        chains of steps for each of several items, see `plan_nodes`. Each node is created as with `add_task`, the
+        near-duplicate hold and the checks of its area included; one held back or refused leaves the rest. Return the
+        tasks created and the nodes not, by name.
+        """
+        self.powers.check(actor, "create_task")
+        if actor.rank == "member":
+            raise Forbidden("A member splits its own task with split_task: plans are for the planners and the Admin.")
+        nodes = plan_nodes(data)
+        for node in nodes:
+            if not TASK_NAME.fullmatch(node["name"]) or task_number(node["name"]) is not None:
+                raise BoardError(f"Name a node with a short word, such as outline or check-3, not {node['name']}.")
+        created, held = [], []
+        for node in nodes:
+            try:
+                created.append(
+                    {"name": node["name"], "task": self.add_task(actor, {**node, "parent": data.get("parent")})}
+                )
+            except BoardError as e:
+                held.append({"name": node["name"], "why": str(e)})
+        return {"created": created, "held": held}
+
+    def rewire(self, actor: Actor, task_id: int, data: dict[str, Any]) -> list[int]:
+        """Change what task `task_id` waits for, for `actor`, a planner or the Admin: add the tasks of `data["add"]`, by
+        number or by name, and drop those of `data["remove"]`, with `data["reason"]`; return what it waits for now.
+        Only a task that has not started, and never so that it waits for itself.
+        """
+        self.powers.check(actor, "create_task")
+        if actor.rank == "member":
+            raise Forbidden("Rewiring is for the planners and the Admin.")
+        task = self.board.get_task(task_id)
+        if task is None:
+            raise BoardError(f"There is no task {task_ref(task_id)}.")
+        if task["status"] != "open":
+            raise BoardError(
+                f"Task {task_ref(task_id)} is {task['status']}: only a task that has not started is rewired."
+            )
+        reason = str(data.get("reason", "")).strip()
+        if not reason:
+            raise BoardError("Say why you rewire it.")
+        added = self.after_of(actor, {"after": data.get("add") or [], "parent": data.get("parent")})
+        removed = set()
+        for value in data.get("remove") or []:
+            number = task_number(value)
+            if number is None:
+                raise BoardError(f"{value} is no task: name it as t12.")
+            removed.add(number)
+        after = sorted((set(task["after"]) - removed) | set(added))
+        todo, seen = list(added), set()
+        while todo:  # what the new inputs wait for, by any path: never the task itself
+            number = todo.pop()
+            if number == task_id:
+                raise BoardError(f"Task {task_ref(task_id)} would then wait for itself: not rewired.")
+            if number not in seen:
+                seen.add(number)
+                todo.extend((self.board.get_task(number) or {}).get("after") or [])
+        self.board.set_after(task_id, after)
+        now = ", ".join(task_ref(number) for number in after) or "nothing"
+        self.board.log("rewire", actor.name, task_ref(task_id), f"{reason} It waits for {now}.")
+        return after
 
     def after_of(self, actor: Actor, data: dict[str, Any]) -> list[int]:
         """Return the tasks a new task of `actor` waits for, from `data["after"]`: tasks by number, as t12, and by
@@ -1911,6 +1974,7 @@ class Hub:
         self.retire_gone()
         self.staff()
         self.crew.check_subforums()
+        self.crew.check_blocked()
         self.crew.check_questions()
         self.crew.check_replies()
         self.crew.check()
@@ -2210,6 +2274,10 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
             return {"id": hub.message(actor, data)}
         if parts == ["tasks"]:
             return {"id": hub.add_task(actor, data)}
+        if parts == ["plan"]:  # tasks that wait for each other, laid out in one call
+            return hub.plan(actor, data)
+        if len(parts) == 3 and parts[0] == "tasks" and parts[2] == "after":  # what a task waits for, rewired
+            return {"after": hub.rewire(actor, _int(parts[1], "task"), data)}
         if parts == ["decide"]:
             return {"decisions": hub.decide(actor, data)}
         if parts == ["heartbeat"]:
