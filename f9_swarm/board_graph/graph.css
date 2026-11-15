@@ -1,0 +1,46 @@
+/* The Graph tab: the work in bands by area, the finished work left of the now line. A dot is a piece of work, in the
+   colour of its state; hollow while it has not started; a ring of what followed it, each arc in the colour of its own state. */
+.g-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 4px 0 6px; font-size: 12px; }
+.task-graph { display: block; width: 100%; height: min(820px, 80vh); border: 1px solid var(--line); border-radius: 10px;
+  background: var(--card); cursor: grab; touch-action: none; user-select: none; }
+.task-graph:active { cursor: grabbing; }
+.g-legend span { gap: 4px; }
+.g-swatch { flex: none; overflow: visible; }
+.g-rule { stroke: var(--line); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.g-now { stroke: var(--muted); stroke-width: 1.2; stroke-dasharray: 6 5; vector-effect: non-scaling-stroke; }
+.g-area { font-weight: 700; fill: var(--text); }
+.g-counts { font-weight: 400; fill: var(--muted); }
+.g-dot { stroke: var(--card); stroke-width: 1.5; }
+.g-starting .g-dot, .g-working .g-dot { fill: var(--accent); }
+.g-in-review .g-dot { fill: var(--orange); }
+.g-done .g-dot { fill: var(--ok); }
+.g-failed .g-dot { fill: var(--bad); }
+.g-cancelled .g-dot { fill: var(--line); }
+.g-ready .g-dot { fill: var(--card); stroke: var(--text); }
+.g-waiting .g-dot { fill: var(--card); stroke: var(--muted); stroke-opacity: .55; }
+.g-blocked .g-dot { fill: var(--card); stroke: var(--bad); stroke-dasharray: 2.2 1.6; }
+.g-ghost .g-dot { fill: none; stroke: var(--muted); stroke-dasharray: 2 2; }
+.g-mark { stroke: var(--card); stroke-width: 1.4; stroke-linecap: round; }
+.g-cancelled .g-mark { stroke: var(--muted); }
+.g-finished { opacity: .6; }
+.g-arc { fill: none; stroke-width: 2.2; stroke-linecap: round; }
+.g-a-open { stroke: var(--muted); stroke-opacity: .5; }
+.g-a-assigned, .g-a-working { stroke: var(--accent); }
+.g-a-review { stroke: var(--orange); }
+.g-a-done { stroke: var(--ok); }
+.g-a-failed { stroke: var(--bad); }
+.g-a-cancelled { stroke: var(--line); }
+.g-badge circle { fill: var(--text); stroke: var(--card); stroke-width: 1; }
+.g-badge text { fill: var(--card); font-weight: 800; text-anchor: middle; pointer-events: none; }
+.g-more { font-size: 6px; font-weight: 700; fill: var(--text); }
+.g-label { display: none; font-size: 7px; fill: var(--muted); pointer-events: none; }
+.g-near .g-label { display: inline; }
+.g-edge { fill: none; stroke: var(--text); stroke-opacity: .25; stroke-width: 1; }
+.g-edge.g-holds { stroke-opacity: .7; stroke-width: 1.6; }
+.g-edge.g-lost { stroke: var(--bad); }
+.g-edge.g-split { stroke-dasharray: 1.5 2.5; }
+.g-bracket { fill: none; stroke: var(--text); stroke-opacity: .45; stroke-width: 1.2; }
+#g-arrow path { fill: var(--text); fill-opacity: .6; }
+.task-graph.g-focus .g-node:not(.g-hl), .task-graph.g-focus .g-edge:not(.g-hl), .task-graph.g-focus .g-bracket:not(.g-hl) { opacity: .12; }
+.g-node.g-hl .g-dot { stroke-width: 2.2; }
+.g-edge.g-hl { stroke: var(--accent); stroke-opacity: 1; stroke-width: 1.8; }
