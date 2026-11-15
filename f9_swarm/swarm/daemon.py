@@ -1248,15 +1248,19 @@ class Swarm:
 
     def keep_knowledge(self) -> None:
         """Bring the knowledge base up to date at the start: index what changed in its folder while the daemon was
-        down, write the heads anew when their rule changed, find again the documents close in meaning to each when the
+        down, index anew the documents whose embedded text changes when its rule changed, find again the documents
+        close in meaning to each when the
         rule of that changed, and name the users who added the documents from before the users were kept.
         """
         if self.knowledge is None:
             return
         self.knowledge.sync()
-        heads = self.knowledge.refresh_heads()
+        heads = self.knowledge.refresh_embedded()
         if heads:
-            logger.info(f"The knowledge base wrote the heads of {heads} document(s) anew: they embed again")
+            logger.info(
+                f"The knowledge base indexed {heads} document(s) anew without their authors in what it embeds: their "
+                "heads embed again, and their other passages keep their vectors"
+            )
         looked = self.knowledge.renear()
         if looked:
             logger.info(f"The knowledge base found again the documents close in meaning to {looked} document(s)")

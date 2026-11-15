@@ -165,10 +165,16 @@ where it starts in `text.md`: the part of a long paper that a question needs, wi
 The documents connect, as in a graph: what one cites (the arXiv ids and DOIs of its TeX, its bibliography and its
 text), what its summary names (an `[[id]]` links to a document), what is close in meaning, and the topics they
 share. What is close in meaning is found by each document's head, a passage that stands for the whole of it: its
-title, its first ten authors (a collaboration's thousands would fill it), its abstract and its summary, up to 4000
-characters, all of it for 99 documents of 100. Each document connects to the five whose heads are nearest, at a
-cosine similarity of 0.5 or more. When the rule of heads changes, the daemon writes every head anew at its start,
-and only the heads embed again.
+title, always, then its abstract and its summary, those it has, up to 4000 characters, all of it for 99 documents of
+100; with neither an abstract nor a summary, the beginning of its text after the title, until the librarian
+summarizes it. Each document connects to the five whose heads are nearest, at a cosine similarity of 0.5 or more.
+
+Nothing that is embedded names the authors: names mean little to the embedding model, and would draw the documents of
+the same people together, whatever they are about. The authors of a document, every one of them, are a passage of the
+index of their own, which a search finds by its words alone, such as a name; the line of authors at the head of
+`text.md` stays for its readers and is left out of its passages. When a document is indexed anew, such as when its
+summary changes, each passage that reads the same as before keeps its vector, and only the others embed again. When
+the rule of what is embedded changes, the daemon indexes anew at its start the documents it changes, once.
 
 ## Topics
 
