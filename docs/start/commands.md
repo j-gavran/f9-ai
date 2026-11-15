@@ -40,12 +40,14 @@ The modes:
 | Mode | Tools |
 |---|---|
 | `none` | none, the agent answers from the task alone |
-| `read` | `read_file`, `list_dir`, `glob`, `grep`, `outline`, `find_module` and read-only `git` |
+| `read` | `read_file`, `list_dir`, `glob`, `grep`, `outline`, `find_module`, read-only `git`, and `run` |
 | `write` | also `write_file` and `edit_file`, inside the working directory only |
-| `full` | also `bash`, in the working directory |
+| `full` | also `bash`, in the working directory, instead of `run` |
 
-On a Claude model the same modes give the Claude Code tools `Read`, `Glob` and `Grep`, then `Edit` and
-`Write`, then `Bash`.
+`run` runs a command to check or compute something, such as a count, a script on the files or a URL's answer, in a
+sandbox: the system and the work read-only, the home and AFS hidden, nothing written but the task's scratch, and the
+network open. On a Claude model the same modes give the Claude Code tools `Read`, `Glob` and `Grep`, then `Edit` and
+`Write`, then `Bash`; in the read and write modes, the swarm's MCP server gives the session `run`, the same.
 
 Exit codes: `0` done, `1` error, `2` turn limit or full context reached (a report is still printed),
 `130` interrupted.

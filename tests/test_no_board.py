@@ -26,6 +26,7 @@ from test_daemon import ME, repository, runner, sign_in, swarm, wait_for  # noqa
 
 from f9_swarm.agents.claude import UsageLimit
 from f9_swarm.agents.runs import Run
+from f9_swarm.agents.sandbox import RUN_VARIABLE
 from f9_swarm.agents.tools import ToolsConfig
 from f9_swarm.cern.gateway import CernModel
 from f9_swarm.cli import chat as chat_module
@@ -1186,6 +1187,9 @@ def test_a_claude_subagent_on_another_users_runner_is_sandboxed(config_file, tmp
     copy, _ = copies.make_copy(tmp_path / "subagents", ME, proj)
     assert subagent_module.main(["a1", "claude", "write", str(copy), "-", "."]) == 0
     assert seen[-1].settings is None  # on its own user's runner: as theirs, unconfined
+    server = json.loads(Path(seen[-1].mcp_config).read_text())["mcpServers"]["f9-swarm"]
+    assert "mcp__f9-swarm__run" in seen[-1].mcp_tools  # without bash: its commands check in run's sandbox
+    assert server["env"][RUN_VARIABLE] == str(copy / "repo") and server["env"]["TMPDIR"] == str(tmp_path)
     monkeypatch.setenv("F9_SWARM_SANDBOX", str(copy))  # the runner of another user sets it: its copy alone
     assert subagent_module.main(["a2", "claude", "write", str(copy), "-", "."]) == 0
     sandbox = json.loads(Path(seen[-1].settings).read_text())["sandbox"]

@@ -895,8 +895,9 @@ The runner carries out the tool calls on the files and gives the results back, a
 answer is a \emph{turn}.
 
 \begin{itemize}
-  \item \textbf{Tools.} Reading tools (read a file, list a folder, search the code, read-only git); in write mode
-        also writing and editing files; in full mode also running commands. Board tools let it post, search the
+  \item \textbf{Tools.} Reading tools (read a file, list a folder, search the code, read-only git), and commands
+        in a sandbox that changes nothing, to count, recompute or fetch a page; in write mode also writing and editing
+        files; in full mode also running commands that change the work. Board tools let it post, search the
         board, message other agents, and hand in its report.
   \item \textbf{When its memory fills up,} the model writes handoff notes (what it did, what it still needs, what is
         left), and goes on from the notes instead of the whole history.

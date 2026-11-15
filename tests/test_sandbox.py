@@ -46,6 +46,35 @@ def test_a_sandboxed_command_sees_its_work_and_not_the_home(tmp_path, monkeypatc
     assert not (tmp_path / "outside").exists() and not (home / "planted").exists()  # written in its own tmpfs
 
 
+@pytest.mark.skipif(shutil.which("bwrap") is None, reason="needs bubblewrap")
+def test_run_checks_the_work_in_a_sandbox_that_changes_nothing_but_its_scratch(tmp_path, monkeypatch):
+    monkeypatch.delenv(SANDBOX_VARIABLE, raising=False)  # of its owner's own subforum: confined all the same
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "secret").write_text("the key")
+    monkeypatch.setenv("HOME", str(home))
+    work = home / "proj"  # a working directory in the home, which run hides: the work shows all the same
+    work.mkdir()
+    (work / "inventory.json").write_text('[{"id": 1}, {"id": 2}, {"id": 3}]')
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setenv("TMPDIR", str(scratch))
+    tools = Tools(work, "read", ToolsConfig())
+    count = 'python3 -c \'import json; print(len(json.load(open("inventory.json"))), "entries")\''
+    assert "3 entries" in tools.call("run", json.dumps({"command": count}))  # what an inspector recounts
+    command = (
+        f"cat {home}/secret || echo hidden; echo changed > inventory.json; echo kept > $TMPDIR/sum; "
+        f"echo out > {tmp_path}/outside; pwd"
+    )
+    out = tools.call("run", json.dumps({"command": command}))
+    assert "the key" not in out and "hidden" in out and "Read-only file system" in out and str(work) in out
+    assert (work / "inventory.json").read_text().startswith('[{"id": 1}') and (scratch / "sum").read_text() == "kept\n"
+    assert not (tmp_path / "outside").exists()
+    assert "Command blocked by the harness (git push)" in tools.call("run", json.dumps({"command": "git push"}))
+    monkeypatch.setattr(shutil, "which", lambda name: None)  # no bubblewrap here: nothing runs unconfined
+    assert "run needs bubblewrap" in tools.call("run", json.dumps({"command": "true"}))
+
+
 def test_without_the_variable_a_command_runs_unconfined(tmp_path, monkeypatch):
     monkeypatch.delenv(SANDBOX_VARIABLE, raising=False)
     (tmp_path / "home").mkdir()
@@ -75,6 +104,8 @@ def test_the_sandbox_hides_what_is_the_users_own_and_binds_what_it_writes(tmp_pa
     assert argv[:3] == ["bwrap", "--ro-bind", "/"] and argv[-4:] == ["--", "bash", "-c", "true"]
     assert argv[argv.index("--bind") : argv.index("--bind") + 3] == ["--bind", str(work), str(work)]
     assert "/does/not/exist" not in argv
+    seen = bubblewrap(["true"], [str(tmp_path)], [str(work)])  # read-only inside what it writes: bound last
+    assert seen[-7:-4] == ["--ro-bind", str(work), str(work)] and seen.index("--bind") < len(seen) - 7
 
 
 def test_a_claude_session_is_confined_the_same_way(tmp_path, monkeypatch):

@@ -20,7 +20,8 @@ from f9_swarm.agents.agent import Agent, Directive, system_prompt
 from f9_swarm.agents.claude import ClaudeModel, ClaudeSession, SessionOptions, UsageLimit
 from f9_swarm.agents.model import ChatModel, ModelClient
 from f9_swarm.agents.runs import Run, RunStore
-from f9_swarm.agents.sandbox import sandbox_dirs, write_settings
+from f9_swarm.agents.sandbox import run_env, sandbox_dirs, write_settings
+from f9_swarm.agents.tools import MODE_TOOLS
 from f9_swarm.atlas.search import SERVER, AtlasTools, McpError, claude_server
 from f9_swarm.cern.gateway import CernClient, CernModel, GatewayError
 from f9_swarm.compute.hosts import Aborted, LocalModel, Server, choose_server
@@ -455,10 +456,14 @@ def claude_session(
     The session may write in `scratch`, the scratch directory of the task, too.
     """
     kept = [run.workdir, branch] if branch is not None else []
+    env = {"F9_SWARM_TOKEN": client.token, **api_env()}
+    checks = "run" in MODE_TOOLS[run.mode]  # without bash: its commands check in run's sandbox, which the server gives
+    if checks:
+        env.update(run_env(run.workdir, scratch))
     server = {
         "command": sys.executable,
         "args": ["-m", "f9_swarm.swarm.mcp", str(directory), str(task["id"]), *kept],
-        "env": {"F9_SWARM_TOKEN": client.token, **api_env()},
+        "env": env,
     }
     # In a file only its owner reads: on the command line, the token would show in everyone's `ps`.
     config_file = directory / "logs" / f"mcp-t{task['id']}.json"
@@ -481,7 +486,7 @@ def claude_session(
     if writable is not None:
         writable = [*writable, *([str(scratch)] if scratch is not None else [])]
         settings = write_settings(directory / "logs" / f"settings-t{task['id']}.json", Path(run.workdir), writable)
-    allowed = [f"mcp__swarm__{name}" for name in names]
+    allowed = [f"mcp__swarm__{name}" for name in [*names, *(["run"] if checks else [])]]
     if atlas is not None:
         allowed += [f"mcp__{SERVER}__{name}" for name in config.atlas.tools]  # never the server's others
     options = SessionOptions(

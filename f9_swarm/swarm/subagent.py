@@ -29,7 +29,8 @@ from f9_swarm.agents.agent import Agent, Directive, system_prompt
 from f9_swarm.agents.claude import ClaudeModel, ClaudeSession, SessionOptions, UsageLimit
 from f9_swarm.agents.model import ChatModel
 from f9_swarm.agents.runs import Run, RunStore
-from f9_swarm.agents.sandbox import sandbox_dirs, write_settings
+from f9_swarm.agents.sandbox import run_env, sandbox_dirs, write_settings
+from f9_swarm.agents.tools import MODE_TOOLS
 from f9_swarm.atlas.search import SERVER, claude_server
 from f9_swarm.cern.gateway import CernClient, CernModel
 from f9_swarm.compute.hosts import LocalModel
@@ -45,15 +46,15 @@ from f9_swarm.swarm.subagents import CAP_VARIABLE, TASK_VARIABLE
 PROGRESS_SECONDS = 30.0  # the daemon hears what a subagent used at most this often, and at its end
 
 
-def sources_config(config: Config, folder: Path) -> Path:
-    """Write the MCP config of a Claude subagent, its owner's alone: the shared sources with its token, and ATLAS
-    Search with the runner's user's token when they added it; return its file.
+def sources_config(config: Config, folder: Path, checks: Path | None = None) -> Path:
+    """Write the MCP config of a Claude subagent in `folder`, its scratch, its owner's alone: the shared sources with
+    its token, and run from `checks`, its working directory, in read and write mode; and ATLAS Search with the runner's
+    user's token when they added it; return its file.
     """
-    server = {
-        "command": sys.executable,
-        "args": ["-m", "f9_swarm.swarm.mcp", "sources"],
-        "env": {name: os.environ[name] for name in ("F9_SWARM_TOKEN", API_VARIABLE)},
-    }
+    env = {name: os.environ[name] for name in ("F9_SWARM_TOKEN", API_VARIABLE)}
+    if checks is not None:
+        env.update(run_env(checks, folder))
+    server = {"command": sys.executable, "args": ["-m", "f9_swarm.swarm.mcp", "sources"], "env": env}
     servers = {"f9-swarm": server}
     token = config.atlas.token(config.cern.private())
     if token is not None:
@@ -109,7 +110,8 @@ def work(
     if isinstance(model, ClaudeModel):
         run.host, run.model = "claude", model.name
         store.save(run)
-        allowed = [f"mcp__f9-swarm__{name}" for name in SOURCE_SPECS]
+        checks = folder if "run" in MODE_TOOLS[mode] else None  # without bash: its commands check in run's sandbox
+        allowed = [f"mcp__f9-swarm__{name}" for name in [*SOURCE_SPECS, *(["run"] if checks else [])]]
         if config.atlas.token(config.cern.private()) is not None:
             allowed += [f"mcp__{SERVER}__{name}" for name in config.atlas.tools]
         writable = sandbox_dirs()  # on another user's runner: confined, as a task of another user's subforum
@@ -117,7 +119,7 @@ def work(
         if writable is not None:
             settings = write_settings(scratch / "settings.json", folder, [*writable, str(scratch)])
         options = SessionOptions(
-            mcp_config=sources_config(config, scratch),
+            mcp_config=sources_config(config, scratch, checks),
             mcp_tools=allowed,
             write_dirs=[str(scratch)],
             settings=settings,

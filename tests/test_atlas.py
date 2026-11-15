@@ -9,6 +9,7 @@ from test_crew import ROLES, STAFF, add_task, make_swarm
 from test_team_loop import Scripted
 from test_teamwork import Direct
 
+from f9_swarm.agents.runs import Run
 from f9_swarm.agents.tools import ToolsConfig
 from f9_swarm.atlas.search import AtlasConfig, AtlasTools, McpClient, McpError
 from f9_swarm.cli import daemon as daemon_cli
@@ -96,7 +97,19 @@ def test_a_claude_agent_gets_the_server_in_its_private_mcp_config(config, tmp_pa
     task = {"id": 3, "kind": "work", "role_kinds": ["work"]}
     client = SimpleNamespace(token="not-a-token", get=lambda path: {})  # noqa: S106  the session never starts
     claude = config.model("claude")
-    member.claude_session(config, claude, None, tmp_path, client, task, None, None, None, "Work.", atlas=TOKEN)
+    member.claude_session(
+        config,
+        claude,
+        None,
+        tmp_path,
+        client,
+        task,
+        Run.new("Work.", "full", tmp_path, "Work."),
+        None,
+        None,
+        "Work.",
+        atlas=TOKEN,
+    )
     mode, written = configs[0]
     assert mode == 0o600  # it holds the token
     assert not (tmp_path / "logs" / "mcp-t3.json").exists()  # nor does it outlive the session
@@ -106,7 +119,9 @@ def test_a_claude_agent_gets_the_server_in_its_private_mcp_config(config, tmp_pa
     assert [name for name in allowed if name.startswith("mcp__atlas__")] == [
         "mcp__atlas__aos_describe", "mcp__atlas__aos_search", "mcp__atlas__aos_inspect", "mcp__atlas__aos_aggregate",
     ]  # fmt: skip
-    member.claude_session(config, claude, None, tmp_path, client, task, None, None, None, "Work.")
+    member.claude_session(
+        config, claude, None, tmp_path, client, task, Run.new("Work.", "full", tmp_path, "Work."), None, None, "Work."
+    )
     assert "atlas" not in configs[1][1]["mcpServers"] and not any("atlas" in n for n in sessions[1].mcp_tools)
 
 

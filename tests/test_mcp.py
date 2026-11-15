@@ -1,7 +1,11 @@
 import io
 import json
+import shutil
 import subprocess
 
+import pytest
+
+from f9_swarm.agents.sandbox import RUN_VARIABLE
 from f9_swarm.agents.tools import ToolsConfig
 from f9_swarm.swarm import branches, mcp
 from f9_swarm.swarm.admin import SPECS, AdminTools
@@ -167,3 +171,28 @@ def test_the_work_of_a_claude_worker_is_committed_before_its_report(tmp_path):
     shown = subprocess.run([*git, "show", f"{branch}:calc.py"], capture_output=True, text=True).stdout
     assert shown == "x = 2\n"  # on its branch, for its review and the Admin's acceptance
     assert mcp.tools_of(directory, ["4"], hub).before_report is None  # a task without a worktree keeps nothing
+
+
+@pytest.mark.skipif(shutil.which("bwrap") is None, reason="needs bubblewrap")
+def test_a_claude_session_in_read_or_write_mode_gets_run_from_its_server(tmp_path, monkeypatch):
+    hub = FakeHub()
+    tools = SwarmTools(tmp_path, "none", ToolsConfig(), hub, {"id": 1, "kind": "review"})
+    monkeypatch.delenv(RUN_VARIABLE, raising=False)
+    assert mcp.checking(tools) is tools  # in full mode its Bash runs the commands: no run
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "entries.txt").write_text("a\nb\nc\n")
+    monkeypatch.setenv(RUN_VARIABLE, str(work))  # the session's working directory, as its config gives it
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    served = mcp.checking(tools)
+    names = [schema["function"]["name"] for schema in served.schemas()]
+    assert names[-1] == "run" and "report" in names and "run" in served.upfront  # it sees it at once
+    lines = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "run", "arguments": {"command": "wc -l < entries.txt; echo x > entries.txt"}}},
+    ]  # fmt: skip
+    out = io.StringIO()
+    BoardServer(served).serve(io.StringIO("".join(json.dumps(line) + "\n" for line in lines)), out)
+    text = [json.loads(line) for line in out.getvalue().splitlines()][-1]["result"]["content"][0]["text"]
+    assert "3" in text and "Read-only file system" in text and (work / "entries.txt").read_text() == "a\nb\nc\n"
+    assert hub.posted == []  # the board heard nothing of it

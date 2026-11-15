@@ -8,6 +8,8 @@ from test_crew import ROLES, add_task, end_processes, make_swarm
 from test_teamwork import Direct
 
 from f9_swarm.agents.model import Reply, ToolCall
+from f9_swarm.agents.runs import Run
+from f9_swarm.agents.sandbox import RUN_VARIABLE
 from f9_swarm.agents.tools import ToolsConfig
 from f9_swarm.cli.swarm import show_diff
 from f9_swarm.compute import hosts
@@ -278,10 +280,12 @@ def test_an_agent_on_claude_may_call_every_tool_its_mcp_server_offers(
     config_file, tmp_path, monkeypatch, kind, role_kinds, staff
 ):
     sessions = []
+    servers = []
 
     class Session:
         def __init__(self, claude, model, effort, options, before_turn=None):
             sessions.append(options)
+            servers.append(json.loads(options.mcp_config.read_text())["mcpServers"]["swarm"]["env"])
 
         def execute(self, run, store):
             return "Done."
@@ -292,12 +296,16 @@ def test_an_agent_on_claude_may_call_every_tool_its_mcp_server_offers(
     (tmp_path / "logs").mkdir()
     task = {"id": 3, "kind": kind, "role_kinds": role_kinds}  # as the hub gives it
     client = SimpleNamespace(token="not-a-token", get=lambda path: {})  # noqa: S106  the session never starts
-    member.claude_session(config, config.model("claude"), None, tmp_path, client, task, None, None, None, "Work.")
+    run = Run.new("Work.", "full", tmp_path, "Work.")
+    member.claude_session(config, config.model("claude"), None, tmp_path, client, task, run, None, None, "Work.")
     offered = SwarmTools(tmp_path, "none", ToolsConfig(), client, task).schemas()  # what its MCP server serves
     assert sessions[0].mcp_tools == [f"mcp__swarm__{schema['function']['name']}" for schema in offered]
-    assert f"mcp__swarm__{staff}" in sessions[0].mcp_tools
+    assert f"mcp__swarm__{staff}" in sessions[0].mcp_tools and RUN_VARIABLE not in servers[0]  # its Bash runs them
     assert sessions[0].write_dirs == []  # no scratch here: it writes in its working directory alone
     assert sessions[0].extra_usd == 0.5  # and it stops itself there
+    read = Run.new("Check it.", "read", tmp_path, "Check it.")  # a review, say: its server gives it run
+    member.claude_session(config, config.model("claude"), None, tmp_path, client, task, read, None, None, "Check it.")
+    assert sessions[1].mcp_tools[-1] == "mcp__swarm__run" and servers[1][RUN_VARIABLE] == str(tmp_path)
 
 
 def test_a_task_cancelled_while_its_server_loads_frees_its_agent_at_once(team, monkeypatch):
