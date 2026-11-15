@@ -216,8 +216,7 @@ details.task .task-body { padding: 8px 12px 10px 33px; }
 .task-graph { display: block; width: 100%; height: min(820px, 80vh); border: 1px solid var(--line); border-radius: 10px;
   background: var(--card); cursor: grab; touch-action: none; user-select: none; }
 .task-graph:active { cursor: grabbing; }
-.g-field { fill: var(--faint); stroke: var(--line); }
-.g-field.g-idle { fill: none; stroke-dasharray: 4 4; }
+.g-island { fill: var(--faint); stroke: var(--line); stroke-width: 1.2; }
 .g-area { font-size: 17px; font-weight: 700; fill: var(--text); pointer-events: none; }
 .g-counts { font-weight: 400; fill: var(--muted); }
 .g-edge { stroke: var(--muted); stroke-opacity: .3; stroke-width: 1; }

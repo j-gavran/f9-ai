@@ -512,7 +512,9 @@ def test_the_graph_draws_agents_and_work_as_nodes_with_what_they_do_now_and_what
     svg = found["svg"]
     assert "Fix &lt;b&gt;x&lt;/b&gt;" in svg and "<b>x" not in svg and "A round" not in svg
     assert 'marker-end="url(#g-arrow)"' in svg and "data-graph-fit" in svg and 'href="#/graph/all"' in svg
-    assert ">idle agents<" in svg and ">loss<" in svg
+    assert (
+        ">idle agents<" in svg and ">loss<" in svg and svg.count('class="g-island"') == 3
+    )  # islands, none for the idle
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")

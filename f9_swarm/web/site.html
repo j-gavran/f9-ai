@@ -294,6 +294,7 @@ const GRAPH_RADIUS = {agent: 14, work: 9, stage: 5};
 const GRAPH_LENGTH = {stage: 14, assign: 30, after: 55, split: 45};  // px: the length each kind of edge pulls toward
 const GRAPH_GAP = 36;  // px between two fields
 const GRAPH_MARGIN = 26;  // px of a field around its nodes, and above them for its name
+const GRAPH_ISLAND = 22;  // px of an area's island around the middles of its nodes
 const graphPlaces = new Map();  // a node's key to its last place on its field
 let graphBox = null;  // the part of the graph in view, as panned and zoomed: null to fit it
 
@@ -481,6 +482,57 @@ function packFields(fields, header) {
   return [-10, -10, width + 20, height + 20];
 }
 
+// The outline of an area's island: its nodes' convex hull grown by `pad` all round, with round corners (the hull's
+// Minkowski sum with a disc); one node gives a disc, two a capsule.
+function islandPath(points, pad) {
+  const hullPoints = hull(points);
+  const f = (value) => Math.round(value * 10) / 10;
+  if (hullPoints.length === 1) {
+    const [x, y] = hullPoints[0];
+    return `M${f(x - pad)},${f(y)} a${pad},${pad} 0 1,0 ${2 * pad},0 a${pad},${pad} 0 1,0 ${-2 * pad},0 Z`;
+  }
+  if (hullPoints.length === 2) {
+    const [[x1, y1], [x2, y2]] = hullPoints;
+    const d = Math.hypot(x2 - x1, y2 - y1) || 1, nx = (-(y2 - y1) / d) * pad, ny = ((x2 - x1) / d) * pad;
+    return `M${f(x1 + nx)},${f(y1 + ny)} L${f(x2 + nx)},${f(y2 + ny)} A${pad},${pad} 0 0,0 ${f(x2 - nx)},${f(y2 - ny)} L${f(x1 - nx)},${f(y1 - ny)} A${pad},${pad} 0 0,0 ${f(x1 + nx)},${f(y1 + ny)} Z`;
+  }
+  // Each edge moved out by pad, along its outer normal, and an arc of radius pad round each corner between them.
+  const n = hullPoints.length;
+  const area = hullPoints.reduce((sum, [x, y], i) => sum + x * hullPoints[(i + 1) % n][1] - hullPoints[(i + 1) % n][0] * y, 0);
+  const turn = area > 0 ? 1 : -1;  // the way round, on the page's y-down axes
+  const normal = (i) => {
+    const [x1, y1] = hullPoints[i], [x2, y2] = hullPoints[(i + 1) % n];
+    const d = Math.hypot(x2 - x1, y2 - y1) || 1;
+    return [(turn * (y2 - y1)) / d, (-turn * (x2 - x1)) / d];
+  };
+  const parts = [];
+  for (let i = 0; i < n; i += 1) {
+    const [x, y] = hullPoints[i], [ax, ay] = normal((i + n - 1) % n), [bx, by] = normal(i);
+    const start = [x + ax * pad, y + ay * pad], end = [x + bx * pad, y + by * pad];
+    parts.push(`${i ? "L" : "M"}${f(start[0])},${f(start[1])} A${pad},${pad} 0 0,${turn > 0 ? 1 : 0} ${f(end[0])},${f(end[1])}`);
+  }
+  return `${parts.join(" ")} Z`;
+}
+
+// The convex hull of `points`, in order round it (Andrew's monotone chain); one or two points stand for themselves.
+function hull(points) {
+  const sorted = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1])
+    .filter((point, index, all) => !index || point[0] !== all[index - 1][0] || point[1] !== all[index - 1][1]);
+  if (sorted.length < 3) return sorted;
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lower = [], upper = [];
+  for (const point of sorted) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], point) <= 0) lower.pop();
+    lower.push(point);
+  }
+  for (const point of [...sorted].reverse()) {
+    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], point) <= 0) upper.pop();
+    upper.push(point);
+  }
+  const found = [...lower.slice(0, -1), ...upper.slice(0, -1)];
+  return found.length >= 3 ? found : sorted.slice(0, 2);  // all on one line: its two ends
+}
+
 function renderTaskGraph(graph) {
   const byKey = new Map(graph.nodes.map((node) => [node.key, node]));
   const neighbours = new Map(graph.nodes.map((node) => [node.key, new Set()]));
@@ -489,8 +541,9 @@ function renderTaskGraph(graph) {
   const named = graph.named;
   const fields = graph.fields.map((field) => {
     const lead = field.area && field.area.lead ? `, led by ${field.area.lead}` : "";
-    return `<rect class="g-field${field.idle ? " g-idle" : ""}" x="${Math.round(field.left)}" y="${Math.round(field.top)}" width="${Math.round(field.width)}" height="${Math.round(field.height)}" rx="14"><title>${esc(field.name)}${esc(lead)}${field.plans ? `, planned ${field.plans} times` : ""}</title></rect>
-      <text class="g-area" x="${Math.round(field.left + 12)}" y="${Math.round(field.top + 6 + named)}" style="font-size:${named}px">${esc(field.name)}<tspan class="g-counts">${esc(field.about)}</tspan></text>`;
+    const label = `<text class="g-area" x="${Math.round(field.left + field.width / 2)}" y="${Math.round(field.top + named)}" text-anchor="middle" style="font-size:${named}px">${esc(field.name)}${field.about ? `<tspan class="g-counts">${esc(field.about)}</tspan>` : ""}</text>`;
+    if (field.idle) return label;  // the idle agents: a name above them, and no island
+    return `<path class="g-island" d="${islandPath(field.nodes.map((node) => [node.x, node.y]), GRAPH_ISLAND)}"><title>${esc(field.name)}${esc(lead)}${field.plans ? `, planned ${field.plans} times` : ""}</title></path>${label}`;
   }).join("");
   const edges = graph.edges.map((edge) => {
     const a = byKey.get(edge.a), b = byKey.get(edge.b);
