@@ -206,12 +206,7 @@ def ask_indico(config: Config, ask: Callable[[str], str], secret: Callable[[str]
     if had:
         question = f"Keep your Indico API token, in {path}, for your agents and the knowledge base?"
     else:
-        question = (
-            "Add your Indico API token, to read the protected events of Indico that you can see, such as your group's "
-            "meetings? The agents of your subforums then read them when they run on the runner of a user who added "
-            "one too, and the knowledge base takes the protected pages and slides you add; what the agents read goes "
-            "into their posts, which every user of the swarm reads."
-        )
+        question = "Add your Indico API token, for the protected Indico events you can see?"
     if not yes(ask, question, had):
         if not had:
             return "Indico is not added; `f9-swarm login` asks again."
@@ -232,9 +227,9 @@ def ask_indico(config: Config, ask: Callable[[str], str], secret: Callable[[str]
         return f"Indico is not added: {e}"
     vpn.write_private(config.cern, settings.token_file, f"{token}\n")
     return (
-        f"Indico is added, with your API token in {path}: Indico knows it as {name}. Your agents read its protected "
-        "events with indico_event and indico_read, and the knowledge base takes the protected pages you add. Your "
-        "runner tells the swarm within two minutes."
+        f"Indico is added, with your API token in {path}: Indico knows it as {name}. Your agents read the protected "
+        "events you can see, and the knowledge base takes the protected pages you add. Your runner tells the swarm "
+        "within two minutes."
     )
 
 

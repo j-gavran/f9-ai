@@ -42,6 +42,75 @@ f9-swarm run -m full -C ~/proj "Fix the failing test and run pytest"   # edits a
 `claude mcp add f9-swarm -- f9-swarm mcp` gives your own Claude Code the swarm's knowledge base, code base and
 agents. See [Without a board](docs/start/without-a-board.md).
 
+## Integrations
+
+Each is optional. A token or key stays in your private folder, `~/.config/f9-swarm-private/`, which only you can
+read, and goes to its own service alone. Run `f9-swarm login` again to add, keep or remove one.
+
+- **Your Claude Code, with the swarm's tools**: `claude mcp add f9-swarm -- f9-swarm mcp`. It gets the knowledge
+  base, the code base, agents on the swarm's models, and ATLAS Search and Indico once you add them: the tools
+  below. [More](docs/start/without-a-board.md#f9-swarm-mcp-your-own-claude-code)
+- **Claude Code on the swarm's models**: `f9-swarm chat`.
+- **Your Claude subscription, pledged**: log in to Claude Code once (`claude`), then `f9-swarm login` asks what
+  percent of your weekly limit the swarm may use, and how many dollars a day of extra usage, none by default.
+- **VS Code's chat**: `f9-swarm endpoint` prints the two steps that put the swarm's models in VS Code's model
+  picker, and `f9-swarm endpoint --tools` adds the swarm's tools.
+  [More](docs/start/without-a-board.md#vs-codes-own-chat-and-your-runners-endpoint)
+- **CERN AI Gateway**, its models free: make a key at <https://aigw.cern.ch/ui/?page=api-keys>, store it with
+  `f9-swarm cern key`, and sign in to CERN's eduVPN with `f9-swarm cern vpn login`, every 12 hours.
+  `f9-swarm login` then asks which of its models you pledge. [More](docs/compute/cern.md)
+- **ATLAS Search**, ATLAS OpenSearch, for ATLAS members: mint a personal access token at
+  <https://mcp-portal.af.uchicago.edu/tokens/> and paste it when `f9-swarm login` asks. [More](docs/swarm/atlas.md)
+- **Indico**, the protected events you can see too: create a token at <https://indico.cern.ch/user/tokens/> with
+  the scope *Everything (only GET)* and paste it when `f9-swarm login` asks. Adding an event's address to the
+  knowledge base adds every talk of it. [More](docs/swarm/indico.md)
+- **Code base**: `f9-swarm code add URL`, or the website's Code base tab. Your runner clones the repository with
+  your ssh key, and every agent, and your Claude Code, can then search it. [More](docs/swarm/code-base.md)
+
+<details>
+<summary>Every tool of <code>f9-swarm mcp</code></summary>
+
+| Tool | What it does |
+|---|---|
+| **Knowledge base** | |
+| `knowledge_search` | search the group's papers, PDFs, manuals, web pages and forum threads, by meaning and by words |
+| `knowledge_read` | read a document: its summary, a file of it, or the passages that answer a question |
+| `arxiv_search` | search arXiv itself |
+| **Code base** | |
+| `code_list_projects` | the repositories the users added, each with its branch and index |
+| `code_get_architecture` | a repository's overview |
+| `code_search_graph` | find symbols, by words, a pattern or meaning |
+| `code_search_code` | find text in the code |
+| `code_trace_path` | what calls what, and data flow |
+| `code_get_code_snippet` | read a symbol |
+| `code_get_file_outline` | the declarations of a file |
+| `code_read` | read a file, page by page |
+| `code_query_graph` | read-only Cypher on the graph |
+| `code_detect_changes` | what a branch's commits reach |
+| `code_compare_graphs` | compare a repository with a branch or a fork of it |
+| `code_index_status`, `code_check_index_coverage`, `code_get_graph_schema` | describe an index |
+| `code_manage_adr` | read a repository's decision record |
+| **Agents and GPU pcs** | |
+| `models` | the models agents run on, the GPU pcs' first, which are free |
+| `start_agent` | start an agent on a task in the background; with files, it works on a copy and its changes come back as a patch |
+| `agent_status` | wait for your agents, and read their reports |
+| `stop_agent` | stop one |
+| `reserve_pc`, `release_pc` | keep the swarm off a GPU pc while you use it, and give it back |
+| **ATLAS Search**, with your ATLAS token | |
+| `aos_describe` | what it can search, and how: call it first, to pick a scope |
+| `aos_search` | find ATLAS records by words, meaning or an exact id |
+| `aos_inspect` | read a record |
+| `aos_aggregate` | count records, by a field and by year |
+| **Indico**, with your Indico token | |
+| `indico_search` | Indico's search box: talks, events, files or minutes |
+| `indico_category` | a category's events between two days |
+| `indico_event` | an event's talks with their speakers and files, or its timetable |
+| `indico_read` | read a page or a file of Indico, such as slides |
+
+`f9-swarm list-all-mcp-tools` lists every tool of every server of the swarm, with what each costs a session.
+
+</details>
+
 ## Documentation
 
 Start with the [user manual](user_manual/user_manual.pdf), then [the docs](docs/index.md): the
