@@ -1016,10 +1016,9 @@ def test_a_subforum_opens_from_the_website_its_folder_made_by_your_runner(swarm,
     assert board.get("goal") == f"Fix the NaN\n\n{data['description']}"
     assert daemon.hubs[forum].desk.mode() == "headless" and float(board.get("budget_usd")) == 3.0
     assert board.get("external") == "1" and daemon.hubs[forum].state()["external"]  # the form's box, ticked
-    assert (
-        "Allow external communication: anyone in the swarm, or their Claude\n        Code, can message its Admin"
-        in front
-    )
+    assert 'name="external"> Allow external communication</label>' in front  # what it does, on hover
+    assert "can message its Admin with f9-swarm talk NAME" in front and '"prompts"${' in front
+    assert ' disabled" : ""}> Use optimized prompts</label>' in front  # it says why it is off, on hover
     page = httpx.get(f"{url}/f/{forum}/").text  # its owner's caps and stop, and what its side panel tells
     assert 'id="forum-caps"' in page and 'id="stop-forum"' in page and "f9-swarm talk" in page
     assert board.get("check") == "" and board.get("finding_checks") == ""  # its Admin decides them
