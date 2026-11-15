@@ -480,11 +480,12 @@ swarm:
                              # code alone; its tools read the indexes, for every agent and user
   cbm_port: 9749             # its Lens, on 127.0.0.1 of the daemon's pc: the website passes it on at lens.localhost
   max_hours: 24              # a subforum closes after this long; open another to go on
-  budget_usd: 0              # the default cap of a subforum's Claude spend, 0 for none; `start --budget-usd` sets one
-  budget_gpu_hours: 0        # the default cap of a subforum's GPU time, 0 for none; `start --gpu-hours` sets one
+  budget_usd: 0              # the default cap of a subforum's Claude spend, 0 for none; the New subforum form, or its
+                             # owner's Change its caps, sets one
+  budget_gpu_hours: 0        # the default cap of a subforum's GPU time, 0 for none; the same
   notify_at: 0.8             # the Admin is told at this share of a cap, and the swarm pauses at the cap
   time_limit_minutes: 0      # the default time limit of a subforum from its start, 0 for none; the New subforum
-                             # form and `start --hours` set one
+                             # form sets one
   wrap_up_percent: 80        # the share of its time limit from which the Admin of a subforum wraps up
   title_chars: 300           # posts are short: a title
   body_chars: 10000          # and a body, citing other posts rather than repeating them; a thread's summary too
@@ -497,8 +498,9 @@ swarm:
   max_runs: 4                # runs of a task at most: a run stopped at its turns or budget, or blocked once told to
                              # wrap up, goes on in the next from its branch, with no item for the Admin; the last fails
   admin_wait_minutes: 10     # an item waits this long, so that one wake handles several; blockers, challenged
-                             # conclusions, a paused swarm, the work done and the final report wake the Admin at once
-  admin_wakes_per_hour: 12   # at most, the rest wait
+                             # conclusions, a paused swarm, idle agents, tasks no agent takes, the work done and the
+                             # final report wake the Admin at once
+  admin_wakes_per_hour: 60   # at most, the rest wait
   stall_hours: 2             # without a conclusion accepted for this long, the Admin decides: stop or continue
   narrow_workers: 1          # work tasks at once in the narrow phase, while the reviews catch up: it ends by itself
                              # once at most one conclusion per reviewer waits
@@ -516,19 +518,19 @@ swarm:
   dispatch_minutes: 2        # idle agents with nothing to take get tasks planned for them at once, then after this
                              # long once the board has news, such as a finding or a decision, and without news less
                              # often while the plans leave them idle
-  idle_minutes: 5            # agents idle for this long raise an item for the Admin; 0 turns it off
+  idle_minutes: 5            # agents idle for this long raise an item that wakes the Admin; 0 turns it off
   fallback_minutes: 2        # a task that waits this long with none of its role's agents free goes to an idle agent
                              # of a role like it: a specialist's, or a made role's, to the role it is like; a role's
                              # to its specialists and made roles on models that cost nothing; and a task given to an
                              # agent that is busy for this long goes to any free agent of its role; 0 turns it off
   backlog_minutes: 3         # ready tasks that no agent can take for this long, while the crew file has room for
-                             # more agents, raise an item for the Admin to hire; 0 turns it off
+                             # more agents, raise an item that wakes the Admin to hire; 0 turns it off
   check: ""                  # the shell command that checks the work of each conclusion, merged onto the
-                             # integration branch: its build and tests. `start --check` sets a swarm's own
+                             # integration branch: its build and tests. A subforum's Admin sets its own
   check_minutes: 10          # a check that runs longer fails
   check_before: ""           # a command that runs the test files {tests}, such as `pytest -q {tests}`: the hub
                              # runs those a piece of work changes on the code before it, and sends back work whose
-                             # tests pass there. `start --check-before` sets a swarm's own
+                             # tests pass there. A subforum's Admin sets its own
   test_files: '(^|/)test_[^/]*\.py$'   # the changed files that are tests, for check_before
 
 # The roles the Admin hires agents for. A role says what its agents do; the crew file says which models they may

@@ -73,6 +73,9 @@ DROPPED_TABLES = ("audits",)
 DROPPED_SETTINGS = ("audits", "audit_run")
 SHARE = 50.0  # the share of its Claude quota a pledge gives the swarm unless its user says, in percent: the schema's
 PROMPTS = "config"  # the version of the prompts a subforum runs with when none is chosen: those of the config
+# The stakes of an item that wakes the Admin at once: a blocker for it, a challenged conclusion, the report, a message
+# from outside the website; and agents with nothing to do, or tasks that no agent takes, which waste the crew's time.
+URGENT = 3
 TOOL_VIAS = (
     "board",
     "agent",

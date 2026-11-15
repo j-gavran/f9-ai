@@ -14,7 +14,7 @@ from typing import Any
 from f9_swarm.agents.tools import ToolError
 from f9_swarm.config import Config, Model
 from f9_swarm.log import logger
-from f9_swarm.swarm.board import Board, BoardError, counted, plural, task_number, task_ref, tool_counts
+from f9_swarm.swarm.board import URGENT, Board, BoardError, counted, plural, task_number, task_ref, tool_counts
 from f9_swarm.swarm.branches import accepted_tree, git, integration_tree
 from f9_swarm.swarm.checks import checks_lines, facts, integration_line
 from f9_swarm.swarm.client import HubClient, HubError
@@ -25,7 +25,6 @@ from f9_swarm.swarm.roles import DeskModels
 from f9_swarm.swarm.tools import CODE_GUIDE, CODE_TOOLS, CodeTools
 from f9_swarm.swarm.tools import SPECS as AGENT_SPECS
 
-URGENT = 3  # items of these stakes wake the Admin at once, such as blockers for it, challenged conclusions, the report
 ROLE_PROMPT_CHARS = 300  # of the prompt of a role of the library, as the Admin reads it
 HIGH_STAKES = ("contested", "report")  # items for the Admin's last model: a challenged conclusion, the final report
 TOP_FILES = 40  # entries at the top of the repository that the first briefing names

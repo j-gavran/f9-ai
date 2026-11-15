@@ -19,6 +19,7 @@ from f9_swarm.config import load_config
 from f9_swarm.swarm import daemon as daemon_module
 from f9_swarm.swarm import knowledge as knowledge_module
 from f9_swarm.swarm import member
+from f9_swarm.swarm import pool as pool_module
 from f9_swarm.swarm import runner as runner_module
 from f9_swarm.swarm.knowledge import Knowledge, Page
 from f9_swarm.swarm.link import DaemonLink
@@ -687,3 +688,16 @@ def test_an_agents_add_waits_as_long_as_an_add_takes():
     )
     assert tools.call("knowledge_add", '{"source": "2401.00001"}').startswith("Kept arxiv-2401.00001")
     assert posted == [("/api/knowledge/documents", 600.0)]  # a TeX source, Docling and images take minutes
+
+
+def test_a_file_of_up_to_150_mb_goes_into_the_knowledge_base_and_other_requests_stay_small(base):
+    daemon, _, url = base
+    token = sign_in(daemon)
+    big = "Charm first.\n" * 450_000  # 5.8 MB: past a request's limit of 4 MB, as its base64
+    data = {"source": "", "title": "A long plan", "content": typed(big), "filename": "plan.md"}
+    status, found = call(url, token, "POST", "/api/knowledge/documents", data)
+    assert status == 200 and found["title"] == "A long plan"  # the one route that takes a file
+    status, error = call(url, token, "POST", "/api/pledge", {"models": {}, "padding": typed(big)})
+    assert status == 400 and error["error"] == "The request is too large."
+    assert knowledge_module.MAX_BYTES == 150_000_000 and daemon_module.FILE_LIMIT > 4 * 150_000_000 // 3
+    assert pool_module.FILE_BYTES == knowledge_module.MAX_BYTES  # a file a runner fetches, such as a PDF of CDS
