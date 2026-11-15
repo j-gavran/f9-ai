@@ -178,14 +178,14 @@ the rule of what is embedded changes, the daemon indexes anew at its start the d
 
 ## Topics
 
-A document is filed under up to eight topics: lowercase words joined by dashes, such as `anomaly-detection` or
-`h-to-bb`, at most 64 characters, cut after a whole word. A document keeps the topics it has and gets more from:
+A document is filed under up to ten topics, as many as fit it: lowercase words joined by dashes, such as
+`anomaly-detection` or `h-to-bb`, at most 64 characters, cut after a whole word. A document keeps the topics it has
+and gets more from:
 
-- **A summary**, of the librarian: three to five topics on what the document is about, such as its method, its
-  physics and its data, those of the base where one fits, else new ones. A summary with fewer than three topics is
-  refused.
+- **A summary**, of the librarian: the topics of what the document is about, such as its method, its physics and its
+  data, those of the base where one fits, else new ones, up to ten in all.
 - **The librarian**, which fixes them with `knowledge_tag`: it drops a vague or wrong topic, and merges two that
-  mean the same into the one the base uses more. A replace that would leave fewer than three topics is refused.
+  mean the same into the one the base uses more.
 - **An import from a review**: `f9-swarm knowledge import papers.bib --topics review.tex` files each paper under
   the label of the item that cites it, such as `\item \textbf{Jet images}~\cite{...}`, or else under the closest
   heading around the citation (not Introduction, Conclusions and the like). The papers of the

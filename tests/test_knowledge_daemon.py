@@ -126,9 +126,9 @@ def test_agents_read_it_and_keep_it_only_with_a_skill_that_gives_them_the_tools(
     assert status == 403 and error["error"] == "worker-1 has no skill that gives knowledge_add."
     status, found = call(url, keeper, "POST", "/api/knowledge/documents", {"source": "2401.00001"})
     assert status == 200 and (found["added_by"], found["added_in"], found["user"]) == (researcher, forum, ME)
-    summary = {"summary": "Charm is measured.", "conclusions": "- 1.2 times the SM.", "topics": ["charm"]}
-    status, error = call(url, keeper, "POST", f"/api/knowledge/documents/{found['id']}/summary", summary)
-    assert status == 400 and "at least 3 topics" in error["error"]
+    summary = {"summary": "Charm is measured.", "conclusions": "- 1.2 times the SM.", "topics": []}
+    status, kept = call(url, keeper, "POST", f"/api/knowledge/documents/{found['id']}/summary", summary)
+    assert status == 200 and kept["topics"] == []  # no topic is no fault: as many as fit it
     summary["topics"] = ["charm", "lhc", "yukawa"]
     status, kept = call(url, keeper, "POST", f"/api/knowledge/documents/{found['id']}/summary", summary)
     assert status == 200 and kept["topics"] == ["charm", "lhc", "yukawa"]
@@ -488,11 +488,10 @@ def test_the_researcher_and_the_librarian_keep_the_knowledge_base_with_its_topic
     posted = []
     keeper = SimpleNamespace(post=lambda path, data: posted.append((path, data)) or {"topics": ["charm", "lhc", "top"]})
     tagging = SwarmTools(None, "none", ToolsConfig(), keeper, {"kind": "work", "skill_tools": ["knowledge_tag"]})
-    too_few = '{"document": "arxiv-2401.00001", "topics": ["top"], "replace": true}'
-    assert tagging.call("knowledge_tag", too_few) == (
-        "Error: With replace, give at least 3 topics: those it keeps and the new ones."
-    )
-    assert posted == []  # a replace that would leave a document almost without topics never reaches the base
+    one = '{"document": "arxiv-2401.00001", "topics": ["top"], "replace": true}'
+    assert tagging.call("knowledge_tag", one) == "arxiv-2401.00001 has topics charm, lhc, top."  # as the base said
+    assert posted[-1] == ("/api/knowledge/documents/arxiv-2401.00001/topics", {"topics": ["top"], "replace": True})
+    posted.clear()  # a replace may leave as few topics as fit it
     three = '{"document": "arxiv-2401.00001", "topics": ["charm", "lhc", "top"], "replace": true}'
     assert tagging.call("knowledge_tag", three) == "arxiv-2401.00001 has topics charm, lhc, top."
     assert posted == [

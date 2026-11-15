@@ -91,8 +91,7 @@ HEAD_CHARS = 4000  # of the head of a document, which stands for it: the whole o
 # What the index embeds, which the base indexes anew by when it changes: see head_of, without_names and embedded_text.
 EMBED_RULE = f"head: title, abstract, summary, {HEAD_CHARS}; names by words alone"
 RECORDS = 100  # arXiv records asked for at once, ahead of a list of papers
-TOPICS = 8  # of a document, at most: a review files a paper under one to seven of its sections
-MIN_TOPICS = 3  # that a summary files its document under, at least
+TOPICS = 10  # of a document, at most, and as few as fit it, none at the least
 TOPIC_CHARS = 64  # of a topic, cut after a whole word
 WALL_CHARS = 3000  # of text, at most, of a page that checks whether a person asks: a document's page has more
 EMPTY_CHARS = 100  # of text, at least, of a page of a document: one with less is filled by JavaScript, or empty
@@ -1636,15 +1635,10 @@ class Knowledge:
         self, doc: str, summary: str, conclusions: str, who: str, forum: str = "", topics: list[str] | None = None
     ) -> dict[str, Any]:
         """Keep the summary and the conclusions that `who` wrote of document `doc`, and file it under `topics` too,
-        at least MIN_TOPICS, besides those it has.
+        besides those it has: TOPICS in all at most.
         """
         if not summary.strip() or not conclusions.strip():
             raise KnowledgeError("Give both a summary and the conclusions.")
-        if len(clean_topics(topics or [])) < MIN_TOPICS:
-            raise KnowledgeError(
-                f"Give at least {MIN_TOPICS} topics, each a few words on what the document is about: those of "
-                "knowledge_topics where one fits, else new ones."
-            )
         with self._lock:
             folder = self._folder_of(doc)
             meta = self._meta(doc) or {}

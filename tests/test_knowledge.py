@@ -422,10 +422,14 @@ def test_a_document_is_filed_under_more_topics_and_its_passages_stay_embedded(kb
     lines = len((kb.folder / "log.jsonl").read_text().splitlines())
     assert kb.tag(paper, ["Graphs"], "jang") == ["graphs", "jet-images"]  # nothing new: nothing changes
     assert len((kb.folder / "log.jsonl").read_text().splitlines()) == lines
-    with pytest.raises(KnowledgeError, match="at least 3 topics"):  # a summary files its document under three
-        kb.summarize(paper, "Graphs for jets.", "- They work.", "researcher-1", topics=["GNN", "gnn", "graphs"])
+    kb.summarize(paper, "Graphs for jets.", "- They work.", "researcher-1")  # a summary may add no topic
+    assert kb.get(paper)["topics"] == ["graphs", "jet-images"]
     kb.summarize(paper, "Graphs for jets.", "- They work.", "researcher-1", topics=["GNN", "Graphs", "jet tagging"])
     assert kb.get(paper)["topics"] == ["graphs", "jet-images", "gnn", "jet-tagging"]  # added to those there
+    many = [f"topic {number}" for number in range(1, 13)]
+    found = kb.summarize(paper, "Graphs for jets.", "- They work.", "researcher-1", topics=many)["topics"]
+    assert len(found) == knowledge_module.TOPICS == 10 and found[:4] == ["graphs", "jet-images", "gnn", "jet-tagging"]
+    kb.tag(paper, ["graphs", "jet-images", "gnn", "jet-tagging"], "jang", replace=True)  # back to those four
     assert kb.add("2401.00001v2", "researcher-1", topics=["Tracking"])["topics"] == [
         "graphs",
         "jet-images",
@@ -480,7 +484,7 @@ def test_topics_are_short_lowercase_words_cut_after_a_whole_word():
     ]  # cut after a whole word, and not after a little one such as "and"
     word = "pneumonoultramicroscopicsilicovolcanoconiosis" * 2
     assert clean([f"{word} science"]) == [word[:64]]
-    assert clean([f"topic {index}" for index in range(12)]) == [f"topic-{index}" for index in range(8)]
+    assert clean([f"topic {index}" for index in range(12)]) == [f"topic-{index}" for index in range(10)]  # 10 at most
     assert clean("not a list") == []
 
 
