@@ -924,14 +924,18 @@ class Knowledge:
         """Add the document of `source` for `who` of subforum `forum`, or fetch it again when it is there, and return
         what it holds. A source is an arXiv id or link, a DOI, or a web address: of a page, such as a forum thread,
         or of a PDF; or `content`, a file in base64 named `filename`, such as a PDF a person has, under `title` if
-        given. The document is filed under `topics` too, besides those it has. The base keeps external sources
+        given; with a DOI as its source, the file is the paper of that DOI, whose document it becomes, such as one
+        that its site keeps behind a bot check. The document is filed under `topics` too, besides those it has. The base keeps external sources
         only: what the swarm writes itself stays on the board. The address of an event of Indico adds every talk of
         it, in the background, and what it adds is returned: see add_event.
         """
         source = " ".join(source.split())
-        if BARE_ADDRESS.match(source) and arxiv_id(source) is None:
-            source = f"https://{source}"
-        if content:
+        if BARE_ADDRESS.match(source) and arxiv_id(source) is None and doi_of(source) is None:
+            source = f"https://{source}"  # a site without its scheme; a bare DOI, such as 10.1016/x, stays a DOI
+        doi = doi_of(source)
+        if content and doi is not None and not ARXIV_DOI.match(doi):
+            found = self._doi_file(doi, filename or "paper.pdf", base64.b64decode(content, validate=False), title)
+        elif content:
             found = self._file(filename or source or "file", base64.b64decode(content, validate=False), title)
         elif (paper := arxiv_id(source)) is not None:
             found = self._arxiv(*paper)
@@ -1123,6 +1127,16 @@ class Knowledge:
                 f"Nothing was found for DOI {doi}{f': its site answered with {wall}' if wall else ''}."
             )
         return meta, files
+
+    def _doi_file(self, doi: str, filename: str, data: bytes, title: str) -> tuple[dict[str, Any], dict[str, bytes]]:
+        """Return the meta of DOI `doi`, its id and record, with the files of `data`, its paper as a person has it,
+        named `filename`: of a paper whose site keeps the base out, by a bot check, a login or a paywall.
+        """
+        meta, files = self._file(filename, data, title)
+        record = {**self._record(doi), "source": f"doi:{doi}", "url": f"https://doi.org/{doi}"}
+        if meta.get("title") and not record.get("title"):
+            record["title"] = meta["title"]
+        return record, files
 
     def _url(self, url: str, user: str = "") -> tuple[dict[str, Any], dict[str, bytes]]:
         """Return the meta and the files of the page or PDF at `url`: never a page that a site gives a program instead

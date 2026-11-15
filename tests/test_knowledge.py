@@ -666,6 +666,36 @@ def test_a_doi_brings_its_record_and_page_and_an_arxiv_doi_its_paper(kb, web):
     assert kb.add("doi:10.48550/arXiv.2401.00001", "researcher-1")["id"] == "arxiv-2401.00001"
 
 
+def test_a_pdf_given_with_a_doi_becomes_the_doi_document_and_keeps_its_summary_and_corrections(kb, web):
+    doi = "10.1016/0010-4655(94)90120-1"
+    record = {"title": "JETNET 3.0", "author": [{"given": "Carsten", "family": "Peterson"}],
+              "issued": {"date-parts": [[1994]]}, "container-title": "Comput. Phys. Commun."}  # fmt: skip
+    wall = b"<html><title>Just a moment...</title><p>Checking your browser. Enable JavaScript.</p></html>"
+    web.pages[f"https://doi.org/{doi}"] = Page("https://www.sciencedirect.com/x", "text/html", wall)
+
+    def answer(url, headers):
+        if "csl+json" in headers.get("Accept", ""):
+            return Page(url, "application/json", json.dumps(record).encode())
+        return web(url, headers)
+
+    kb.fetch = answer
+    doc = kb.add(doi, "librarian-1")["id"]  # its site's bot check: the record alone
+    kb.summarize(doc, "A neural network package.", "It trains networks.", "librarian-1", topics=["neural-networks"])
+    kb.edit(doc, {"year": "1993"}, "The preprint is of December 1993", "jang")
+    pdf = __import__("base64").b64encode(b"%PDF-1.4 the preprint").decode()
+    found = kb.add(f"doi:{doi}", "jang", content=pdf, filename="jetnet3.pdf")
+    folder = kb.documents_dir / doc
+    assert found["id"] == doc and found["kind"] == "doi" and found["title"] == "JETNET 3.0"  # the DOI's document
+    assert (folder / "paper.pdf").read_bytes() == b"%PDF-1.4 the preprint" and not (folder / "page.html").exists()
+    assert "The PDF text: jets and their energy." in (folder / "text.md").read_text()  # its text now
+    assert "A neural network package." in (folder / "summary.md").read_text() and found["year"] == "1993"
+    meta = json.loads((folder / "meta.json").read_text())
+    assert (meta["doi"], meta["source"], meta["topics"]) == (doi, f"doi:{doi}", ["neural-networks"])
+    assert [entry["id"] for entry in kb.documents()["documents"]] == [doc]  # no second document of its file
+    plain = kb.add("", "jang", content=pdf, filename="jetnet3.pdf")
+    assert plain["kind"] == "file" and plain["id"] != doc  # without a DOI, a file of its own
+
+
 def test_a_person_adds_a_file_and_bad_sources_are_refused(kb):
     content = __import__("base64").b64encode(b"<html><title>Slides</title><p>The talk.</p></html>").decode()
     found = kb.add("", "jang", content=content, filename="talk.html")
@@ -1354,3 +1384,16 @@ def test_the_images_of_a_page_come_within_their_time_and_the_page_without_the_re
     found = kb.add(url, "worker-1")
     assert found["title"] == "Plots" and found["images"] == []  # kept, without its images
     assert not any(address.endswith(".png") for address in web.asked)
+
+
+def test_a_document_that_cites_hundreds_of_others_reads_with_its_connections_counted_not_listed():
+    from f9_swarm.swarm.tools import LINKS_SHOWN, connections_text
+
+    links = [{"id": f"arxiv-{n}", "title": f"Cited paper {n}", "kind": "cites"} for n in range(572)]
+    links += [{"id": f"arxiv-c{n}", "title": f"Citing paper {n}", "kind": "cited by"} for n in range(97)]
+    links += [{"id": f"arxiv-s{n}", "title": f"Close paper {n}", "kind": "similar", "score": n / 10} for n in range(8)]
+    text = connections_text(links)
+    assert text.startswith("Connects to 677 document(s). similar (8): arxiv-s7 (0.70) Close paper 7; arxiv-s6 (0.60)")
+    assert "cited by (97): arxiv-c0 Citing paper 0;" in text and f"; and {97 - LINKS_SHOWN} more" in text
+    assert text.index("similar (8)") < text.index("cited by (97)") < text.index("cites (572)")
+    assert f"and {572 - LINKS_SHOWN} more" in text and len(text) < 5000  # 88k characters when every one was named

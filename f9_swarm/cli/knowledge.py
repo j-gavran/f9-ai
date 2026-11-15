@@ -46,7 +46,8 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     add.add_argument(
         "--file",
         type=Path,
-        help="a file of yours: a PDF, a web page, TeX, text, or one Docling reads, such as a DOCX or an image",
+        help="a file of yours: a PDF, a web page, TeX, text, or one Docling reads, such as a DOCX or an image; with "
+        "a DOI, the paper of that DOI, such as one its site keeps behind a bot check",
     )
     add.add_argument("--title", default="", help="the title of the file")
     add.add_argument("--topics", default="", help="topics to file it under, separated by commas")
