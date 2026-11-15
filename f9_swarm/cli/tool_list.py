@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import Any
 
 from f9_swarm.agents.tools import MODE_TOOLS, TOOL_SPECS, ToolsConfig
-from f9_swarm.atlas.search import SERVER as ATLAS_SERVER
 from f9_swarm.config import Config, config_path
 from f9_swarm.swarm.admin import SPECS as ADMIN_SPECS
 from f9_swarm.swarm.admin import AdminTools
@@ -101,9 +100,9 @@ def groups_of(atlas: Tools, indico: Tools) -> list[Group]:
     )
     groups.append(("f9-swarm mcp's own: your Claude Code and VS Code, besides those", definitions(ASSISTANT_SPECS), ""))
     if atlas:
-        groups.append(("ATLAS Search: every agent of a user who added their ATLAS token", atlas, ""))
+        groups.append(("ATLAS Search: the agents and subagents of a user who added their ATLAS token", atlas, ""))
     if indico:
-        groups.append(("Indico: an agent whose user and subforum's owner added an Indico API token", indico, ""))
+        groups.append(("Indico: the agents and subagents of a user who added their Indico API token", indico, ""))
     return groups
 
 
@@ -221,7 +220,7 @@ def main(args: argparse.Namespace, config: Config) -> int:
     """Print what each kind of agent carries with each request, then every tool in a line, or whole on asking."""
     reads = atlas_tools(config)
     atlas = {name: tool_schema(name, text, schema) for name, (text, schema) in (reads.specs if reads else {}).items()}
-    sees = indico_tools(config.indico, config.cern.private(), gate=False)  # with your Indico API token alone
+    sees = indico_tools(config.indico, config.cern.private())  # with your Indico API token alone
     indico = {name: tool_schema(name, text, schema) for name, (text, schema) in (sees.specs if sees else {}).items()}
     groups = groups_of(atlas, indico)
     if args.names or args.full:
@@ -263,7 +262,7 @@ def mcp_main(args: argparse.Namespace, config: Config) -> int:
     what Claude reads of the server when a session starts; or tools whole on asking.
     """
     reads = atlas_tools(config)
-    sees = indico_tools(config.indico, config.cern.private(), gate=False)  # with your Indico API token alone
+    sees = indico_tools(config.indico, config.cern.private())  # with your Indico API token alone
     nobody = HubClient(0, "")  # the servers' tools are listed here, never called
     folder = Path.cwd()
     yours_tools = AssistantTools(config, config_path(args.config), nobody, reads, folder)
@@ -292,22 +291,18 @@ def mcp_main(args: argparse.Namespace, config: Config) -> int:
         (f"Server {ADMIN_SERVER} of the Admin of a subforum on Claude", listed(admin_tools), admin_tools.instructions())
     )
     rows.append(("the Admin of a subforum on Claude", groups[-1]))
-    if reads is not None:  # its own server, which a Claude session reaches itself
-        atlas = {
-            name: {"name": name, "description": text, "inputSchema": schema}
-            for name, (text, schema) in reads.specs.items()
-        }
-        groups.append((f"Server {ATLAS_SERVER} of ATLAS Search, for a user who added their token", atlas, ""))
-        rows.append(("ATLAS Search's own server, besides, for a user who added their token", groups[-1]))
-    if sees is not None:  # on the board's server of a Claude agent, and a subagent's, whose user added a token
-        indico = {
-            name: {"name": name, "description": text, "inputSchema": schema}
-            for name, (text, schema) in sees.specs.items()
-        }
-        groups.append(
-            ("Indico's, on the servers of agents and subagents, for a user who added their API token", indico, "")
-        )
-        rows.append(("Indico's, besides, for a user who added their API token", groups[-1]))
+    # On the board's server of a Claude agent, and a subagent's, whose subforum's owner or user added a token: their
+    # calls go to that user's runner, with their token.
+    for title, service in (("ATLAS Search", reads), ("Indico", sees)):
+        if service is not None:
+            served = {
+                name: {"name": name, "description": text, "inputSchema": schema}
+                for name, (text, schema) in service.specs.items()
+            }
+            groups.append(
+                (f"{title}'s, on the servers of agents and subagents, for a user who added their token", served, "")
+            )
+            rows.append((f"{title}'s, besides, for a user who added their token", groups[-1]))
     if args.names or args.full:
         return whole(groups, args.names)
     intro = (

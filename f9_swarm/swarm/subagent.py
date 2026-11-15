@@ -9,8 +9,8 @@ It runs the agent as `f9-swarm run` does, whole, on the runner's resources, as a
 the GPU pcs, a CERN one on the runner's key, Claude on the runner's login. On another user's runner it is sandboxed,
 as a task of another user's subforum is. Its tools are those of its mode in its folder, in the copy of its user's
 folder that COPY names, at SUBDIR from its top; and the shared sources with its own token: the knowledge base and
-arXiv, and ATLAS Search when the runner's user added it. Its report goes to the daemon, where its user reads it, with
-the patch of what it changed in the copy.
+arXiv, and ATLAS Search and Indico when its user added a token, through its user's runner. Its report goes to the
+daemon, where its user reads it, with the patch of what it changed in the copy.
 """
 
 import dataclasses
@@ -31,19 +31,16 @@ from f9_swarm.agents.model import ChatModel
 from f9_swarm.agents.runs import Run, RunStore
 from f9_swarm.agents.sandbox import run_env, sandbox_dirs, write_settings
 from f9_swarm.agents.tools import MODE_TOOLS
-from f9_swarm.atlas.search import SERVER, claude_server
 from f9_swarm.cern.gateway import CernClient, CernModel
 from f9_swarm.compute.hosts import LocalModel
 from f9_swarm.config import Config, config_path, load_config
-from f9_swarm.indico import INDICO_VARIABLE
 from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm.client import API_VARIABLE, HubClient, HubError
 from f9_swarm.swarm.copies import REPO, CopyError, write_changes
-from f9_swarm.swarm.indico import SPECS as INDICO_SPECS
-from f9_swarm.swarm.indico import indico_tools
 from f9_swarm.swarm.member import local_client
 from f9_swarm.swarm.quota import LIMIT_EXIT, allowance, tell
-from f9_swarm.swarm.resources import SOURCE_SPECS, ResourceTools, atlas_tools
+from f9_swarm.swarm.resources import SOURCE_SPECS, ResourceTools
+from f9_swarm.swarm.services import relayed
 from f9_swarm.swarm.subagents import CAP_VARIABLE, TASK_VARIABLE
 
 PROGRESS_SECONDS = 30.0  # the daemon hears what a subagent used at most this often, and at its end
@@ -51,19 +48,14 @@ PROGRESS_SECONDS = 30.0  # the daemon hears what a subagent used at most this of
 
 def sources_config(config: Config, folder: Path, checks: Path | None = None) -> Path:
     """Write the MCP config of a Claude subagent in `folder`, its scratch, its owner's alone: the shared sources with
-    its token, and run from `checks`, its working directory, in read and write mode; and ATLAS Search with the runner's
-    user's token when they added it; return its file.
+    its token, ATLAS Search and Indico as its user sees them when they added a token, and run from `checks`, its
+    working directory, in read and write mode; return its file.
     """
     env = {name: os.environ[name] for name in ("F9_SWARM_TOKEN", API_VARIABLE)}
     if checks is not None:
         env.update(run_env(checks, folder))
-    if indico_tools(config.indico, config.cern.private()) is not None:  # the server reads Indico as its user
-        env[INDICO_VARIABLE] = "1"
     server = {"command": sys.executable, "args": ["-m", "f9_swarm.swarm.mcp", "sources"], "env": env}
     servers = {"f9-swarm": server}
-    token = config.atlas.token(config.cern.private())
-    if token is not None:
-        servers[SERVER] = claude_server(config.atlas, token)
     path = folder / "subagent-mcp.json"
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(descriptor, "w") as file:
@@ -116,11 +108,8 @@ def work(
         run.host, run.model = "claude", model.name
         store.save(run)
         checks = folder if "run" in MODE_TOOLS[mode] else None  # without bash: its commands check in run's sandbox
-        allowed = [f"mcp__f9-swarm__{name}" for name in [*SOURCE_SPECS, *(["run"] if checks else [])]]
-        if indico_tools(config.indico, config.cern.private()) is not None:
-            allowed += [f"mcp__f9-swarm__{name}" for name in INDICO_SPECS]
-        if config.atlas.token(config.cern.private()) is not None:
-            allowed += [f"mcp__{SERVER}__{name}" for name in config.atlas.tools]
+        services = [name for found in relayed(client) if found is not None for name in found.specs]  # its user's
+        allowed = [f"mcp__f9-swarm__{name}" for name in [*SOURCE_SPECS, *(["run"] if checks else []), *services]]
         writable = sandbox_dirs()  # on another user's runner: confined, as a task of another user's subforum
         settings = None
         if writable is not None:
@@ -154,8 +143,9 @@ def work(
         chat = local_client(config, model, effort or model.effort, run, store, out)
     else:
         raise ValueError(f"{model_name} is no chat model.")
-    tools = ResourceTools(folder, mode, config.tools, client, atlas_tools(config))
-    tools.indico = indico_tools(config.indico, config.cern.private())
+    reads, indico = relayed(client)  # as its user sees them, on their runner, with their token
+    tools = ResourceTools(folder, mode, config.tools, client, reads)
+    tools.indico = indico
     return run, Agent(run, chat, tools, store, config.agent, before_turn=progress(client)).execute(), None
 
 

@@ -27,6 +27,7 @@ from f9_swarm.swarm.copies import CopyError, make_copy, patched_files, repo_root
 from f9_swarm.swarm.indico import GUIDE as INDICO_GUIDE
 from f9_swarm.swarm.link import DaemonLink, token_path
 from f9_swarm.swarm.reservations import AHEAD_DAYS, COMPLAINT_MINUTES, Reservation, reserved_lines, span_text
+from f9_swarm.swarm.services import Service
 from f9_swarm.swarm.tools import CODE_GUIDE, CODE_TOOLS, KNOWLEDGE_GUIDE, SKILL_SPECS, SPECS, SourceTools
 
 # The shared sources, described for an agent that has no board.
@@ -108,7 +109,7 @@ class ResourceTools(SourceTools, Tools):
         mode: str,
         config: ToolsConfig | None,
         client: HubClient | None,
-        atlas: AtlasTools | None = None,
+        atlas: Service | None = None,
         allow_outside: bool = False,
     ) -> None:
         super().__init__(workdir, mode, config, allow_outside)
@@ -259,7 +260,7 @@ class AssistantTools(ResourceTools):
         config: Config,
         config_file: Path,
         client: HubClient | None,
-        atlas: AtlasTools | None = None,
+        atlas: Service | None = None,
         workdir: Path | None = None,
     ) -> None:
         super().__init__(workdir or Path.cwd(), "none", config.tools, client, atlas)

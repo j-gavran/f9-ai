@@ -3,6 +3,7 @@ import struct
 import threading
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, ClassVar
 
 import httpx
 import pytest
@@ -21,11 +22,14 @@ from f9_swarm.swarm import knowledge as knowledge_module
 from f9_swarm.swarm import member
 from f9_swarm.swarm import pool as pool_module
 from f9_swarm.swarm import runner as runner_module
+from f9_swarm.swarm.client import HubClient
+from f9_swarm.swarm.indico import SPECS as INDICO_SPECS
 from f9_swarm.swarm.knowledge import Knowledge, Page
 from f9_swarm.swarm.link import DaemonLink
 from f9_swarm.swarm.powers import Actor
 from f9_swarm.swarm.roles import Skill
 from f9_swarm.swarm.runner import Runner
+from f9_swarm.swarm.services import Relayed
 from f9_swarm.swarm.tools import SKILL_SPECS, SwarmTools, board_tools
 
 RESEARCH = Skill(
@@ -733,6 +737,89 @@ def test_a_protected_page_of_indico_comes_through_the_runner_of_its_user_with_th
         assert asked == [(slides, "indp_the-runners-users")]  # with their own token, which the daemon never reads
         with pytest.raises(knowledge_module.KnowledgeError, match="bob has no runner with an Indico API token"):
             daemon.through_indico(slides, "bob")  # nobody's token serves someone else
+    finally:
+        running.stop()
+        thread.join(timeout=10)
+
+
+def test_an_agents_calls_of_atlas_search_and_indico_go_to_its_owners_runner_with_their_tokens(
+    base, tmp_path, monkeypatch
+):
+    daemon, config, url = base
+    made: list[tuple[str, str, dict[str, Any], str]] = []
+
+    class Indico:  # Indico, as the runner calls it, with the token it reads
+        def __init__(self, settings: Any, token: str) -> None:
+            self.token = token
+
+        def call(self, name: str, arguments: dict[str, Any]) -> str:
+            made.append(("indico", name, arguments, self.token))
+            return f"Event {arguments.get('event')}"
+
+    class Atlas:  # a session with ATLAS Search, as the runner opens it with the token it reads
+        specs: ClassVar = {"aos_search": ("Finds ATLAS records.", {"type": "object", "properties": {}})}
+
+        def __init__(self, token: str) -> None:
+            self.token = token
+
+        @classmethod
+        def connect(cls, settings: Any, token: str) -> "Atlas":
+            return cls(token)
+
+        def call(self, name: str, arguments: dict[str, Any]) -> str:
+            made.append(("atlas", name, arguments, self.token))
+            return "8 records"
+
+    monkeypatch.setattr(runner_module, "IndicoTools", Indico)
+    monkeypatch.setattr(runner_module, "AtlasTools", Atlas)
+    monkeypatch.setattr(runner_module, "readiness", lambda config: {"indico": None, pool_module.ATLAS: None})
+    private = Path(config.cern.private())
+    private.mkdir(parents=True, exist_ok=True)
+    (private / config.indico.token_file).write_text("indp_the-owners\n")
+    config.atlas.token_path(private).write_text("pat_the-owners\n")
+    token = sign_in(daemon)
+    forum = join(daemon, config, token, repository(tmp_path / "proj"))
+    hub = daemon.hubs[forum]
+    hub.crew.hire("admin", "worker", "claude")
+    worker = hub.board.token("worker-1")
+    assert call(url, worker, "GET", "/api/relay/indico") == (200, {"tools": {}})  # no runner of its owner runs
+    running = Runner(config, DaemonLink(config.daemon, [], config.state_dir, base=url), token)
+    thread = threading.Thread(target=running.run, daemon=True)
+    thread.start()
+    through = daemon.pool.through_tool
+    listed: list[str] = []
+
+    def through_tool(user: str, service: str, name: str, arguments: dict[str, Any], timeout: float) -> Any:
+        listed.extend([service] if not name else [])
+        return through(user, service, name, arguments, timeout)
+
+    monkeypatch.setattr(daemon.pool, "through_tool", through_tool)
+    try:
+        wait_for(lambda: daemon.pool.runners)
+        status, found = call(url, worker, "GET", "/api/relay/indico")
+        assert status == 200 and list(found["tools"]) == list(INDICO_SPECS)
+        reads = Relayed.of(HubClient(0, worker, base=url), "atlas")  # as the agent sees it, wherever it runs
+        assert reads is not None and list(reads.specs) == ["aos_search"]  # as its owner's runner listed them
+        assert reads.call("aos_search", {"query": "ttH"}) == "8 records"
+        assert Relayed.of(HubClient(0, worker, base=url), "atlas") is not None and listed == ["atlas"]  # listed once
+        asked = {"name": "indico_event", "arguments": {"event": "1752432"}}
+        assert call(url, worker, "POST", "/api/relay/indico", asked) == (200, {"text": "Event 1752432"})
+        assert made == [
+            ("atlas", "aos_search", {"query": "ttH"}, "pat_the-owners"),
+            ("indico", "indico_event", {"event": "1752432"}, "indp_the-owners"),
+        ]  # on its owner's runner, with its owner's tokens, which the daemon never reads
+        bob = daemon.board.user_token("bob")
+        assert call(url, bob, "GET", "/api/relay/atlas") == (200, {"tools": {}})  # bob added none: nobody's serves him
+        status, error = call(url, bob, "POST", "/api/relay/atlas", {"name": "aos_search", "arguments": {}})
+        assert status == 400 and error["error"] == (
+            "bob has no runner with ATLAS Search now: their own runner calls it, with their token."
+        )
+        subagent = SimpleNamespace(user="bob")
+        monkeypatch.setattr(daemon.subagents, "of_token", lambda token: subagent if token == "sub-1" else None)  # noqa: S105  a test's
+        assert daemon.work_of("sub-1") == "bob" and daemon.work_of(worker) == ME  # a subagent of bob's is his work
+        assert call(url, worker, "GET", "/api/relay/rucio")[0] == 404
+        status, error = call(url, worker, "POST", "/api/relay/indico", {"arguments": {}})
+        assert status == 400 and error["error"] == "Name the tool of Indico to call."
     finally:
         running.stop()
         thread.join(timeout=10)

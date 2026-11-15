@@ -22,11 +22,9 @@ from f9_swarm.agents.model import ChatModel, ModelClient
 from f9_swarm.agents.runs import Run, RunStore
 from f9_swarm.agents.sandbox import run_env, sandbox_dirs, write_settings
 from f9_swarm.agents.tools import MODE_TOOLS
-from f9_swarm.atlas.search import SERVER, AtlasTools, McpError, claude_server
 from f9_swarm.cern.gateway import CernClient, CernModel, GatewayError
 from f9_swarm.compute.hosts import Aborted, LocalModel, Server, choose_server
 from f9_swarm.config import Config, load_config
-from f9_swarm.indico import INDICO_VARIABLE
 from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm.allocations import hosts_for, taken_out
 from f9_swarm.swarm.board import LONG, task_ref
@@ -44,11 +42,10 @@ from f9_swarm.swarm.branches import (
 )
 from f9_swarm.swarm.branches import checkout as checkout_branch
 from f9_swarm.swarm.client import HubClient, HubError, api_client, api_env
-from f9_swarm.swarm.indico import SPECS as INDICO_SPECS
-from f9_swarm.swarm.indico import indico_tools
 from f9_swarm.swarm.lifecycle import files_of, scratch_of
 from f9_swarm.swarm.quota import LIMIT_EXIT, allowance, tell
 from f9_swarm.swarm.roles import CrewAgent, Skill, spec_of
+from f9_swarm.swarm.services import relayed
 from f9_swarm.swarm.tools import TITLES, SwarmTools, board_tools, render
 
 ROUND_TURNS = 8  # the most turns of a round on the board, or of the answers to messages: they do little
@@ -420,13 +417,6 @@ def local_client(
     return ModelClient(place(None), agent.max_tokens, effort, agent.request_timeout, place)
 
 
-def atlas_token(config: Config, state: dict[str, Any]) -> str | None:
-    """Return the token with which the agent reads ATLAS Search: that of the user it runs as, when both that user and
-    the owner of its swarm, as `state` says, added it; None otherwise.
-    """
-    return config.atlas.token(config.cern.private()) if state.get("atlas") else None
-
-
 def taken(client: HubClient) -> dict[str, list[str]]:
     """Return the pcs out of models now, each with those models: as the swarm's masters took them out, or a user
     reserved them; none when the hub does not answer.
@@ -450,10 +440,11 @@ def claude_session(
     prompt: str,
     branch: str | None = None,
     scratch: Path | None = None,
-    atlas: str | None = None,
+    services: list[str] | None = None,
 ) -> str:
     """Do the task as a headless Claude Code session, with the board's tools from the MCP server of the swarm, and
-    those of ATLAS Search from its server with the token `atlas`, if given.
+    `services` besides, the tools of ATLAS Search and Indico that the server relays, as the owner of its subforum sees
+    them.
 
     The server commits the work on `branch`, the task's in its working directory, before each post and the report.
     The session may write in `scratch`, the scratch directory of the task, too.
@@ -463,9 +454,6 @@ def claude_session(
     checks = "run" in MODE_TOOLS[run.mode]  # without bash: its commands check in run's sandbox, which the server gives
     if checks:
         env.update(run_env(run.workdir, scratch))
-    indico = indico_tools(config.indico, config.cern.private()) is not None  # the server reads Indico as its user
-    if indico:
-        env[INDICO_VARIABLE] = "1"
     server = {
         "command": sys.executable,
         "args": ["-m", "f9_swarm.swarm.mcp", str(directory), str(task["id"]), *kept],
@@ -475,8 +463,6 @@ def claude_session(
     config_file = directory / "logs" / f"mcp-t{task['id']}.json"
     config_file.unlink(missing_ok=True)  # an earlier attempt's, of the user whose runner ran it
     servers: dict[str, Any] = {"swarm": server}
-    if atlas is not None:
-        servers[SERVER] = claude_server(config.atlas, atlas)
     descriptor = os.open(config_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)  # its owner's alone, at once
     with os.fdopen(descriptor, "w") as file:
         file.write(json.dumps({"mcpServers": servers}))
@@ -492,10 +478,7 @@ def claude_session(
     if writable is not None:
         writable = [*writable, *([str(scratch)] if scratch is not None else [])]
         settings = write_settings(directory / "logs" / f"settings-t{task['id']}.json", Path(run.workdir), writable)
-    allowed = [f"mcp__swarm__{name}" for name in [*names, *(["run"] if checks else [])]]
-    allowed += [f"mcp__swarm__{name}" for name in (INDICO_SPECS if indico else {})]
-    if atlas is not None:
-        allowed += [f"mcp__{SERVER}__{name}" for name in config.atlas.tools]  # never the server's others
+    allowed = [f"mcp__swarm__{name}" for name in [*names, *(["run"] if checks else []), *(services or [])]]
     options = SessionOptions(
         instructions=prompt,
         mcp_config=config_file,
@@ -507,7 +490,7 @@ def claude_session(
     try:
         return ClaudeSession(config.claude, model, effort, options, before_turn=beat).execute(run, store)
     finally:
-        config_file.unlink(missing_ok=True)  # it holds the tokens, which outlive no session
+        config_file.unlink(missing_ok=True)  # it holds the token of the task, which outlives no session
 
 
 def max_turns(task: dict[str, Any], spec: CrewAgent) -> int:
@@ -536,17 +519,10 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
     scratch = Path(os.environ.get("TMPDIR") or scratch_of(directory, task_id))
     budget = task.get("budget")  # what the hub enforces; a hub before it said so leaves the role's
     model = config.model(model_name)
-    atlas = atlas_token(config, client.get("/api/state"))
-    reads: AtlasTools | None = None
-    if atlas is not None and not isinstance(model, ClaudeModel):
-        try:
-            reads = AtlasTools.connect(config.atlas, atlas)
-        except McpError as e:  # the task goes on without it
-            logger.warning(f"ATLAS Search cannot be used now: {e}")
-    if isinstance(model, ClaudeModel):
-        names = list(config.atlas.tools) if atlas is not None else []  # its session reaches the server itself
-    else:
-        names = list(reads.specs) if reads is not None else []  # none when the server could not be reached
+    # ATLAS Search and Indico as the owner of its subforum sees them, on their runner with their token, if they added
+    # one: whatever runner runs this task.
+    reads, indico = relayed(client)
+    names = list(reads.specs) if reads is not None else []
     knows = bool(config.swarm.knowledge_dir)
     code = bool(config.swarm.code_dir)
     instructions = preamble(agent, spec, skills, digest, scratch, budget, names, knowledge=knows, code=code)
@@ -560,7 +536,7 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
     committed = changes.for_report
     tools = SwarmTools(
         workdir, spec.mode, config.tools, client, task, before_report=committed, before_post=changes.for_post,
-        atlas=reads, indico=indico_tools(config.indico, config.cern.private()),
+        atlas=reads, indico=indico,
     )  # fmt: skip
     settings = dataclasses.replace(config.agent, max_turns=max_turns(task, spec), mode=spec.mode)
     beat = heartbeat(client, task, model_name)
@@ -574,8 +550,9 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
             config, claude=dataclasses.replace(config.claude, run_usd=run_cap(config, model, tokens, left))
         )
         try:
+            services = [*(reads.specs if reads else {}), *(indico.specs if indico else {})]
             final = claude_session(
-                claude, model, effort, directory, client, task, run, store, beat, prompt, branch, scratch, atlas
+                claude, model, effort, directory, client, task, run, store, beat, prompt, branch, scratch, services
             )  # fmt: skip
         except UsageLimit as e:  # its login's subscription is spent: the task goes back to open, its work on its branch
             logger.warning(f"The Claude session met the usage limit of its login: {e}")

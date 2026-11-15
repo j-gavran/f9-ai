@@ -27,7 +27,7 @@ class Direct:
     def get(self, path, **query):
         return route(self.hub, self.actor, "GET", path, query, {})
 
-    def post(self, path, data):
+    def post(self, path, data, timeout=None):  # in this process: no time to wait for
         return route(self.hub, self.actor, "POST", path, {}, data)
 
 

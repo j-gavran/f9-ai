@@ -164,11 +164,7 @@ def ask_atlas(config: Config, ask: Callable[[str], str], secret: Callable[[str],
     if had:
         question = f"Keep ATLAS Search for your agents, with your token in {path}?"
     else:
-        question = (
-            "Add ATLAS Search, the ATLAS OpenSearch knowledge base, for ATLAS members alone? The agents of your "
-            "subforums then read it when they run on the runner of a user who added it too, and what they read goes "
-            "into their posts, which every user of the swarm reads."
-        )
+        question = "Add ATLAS Search, the ATLAS OpenSearch knowledge base, for ATLAS members alone?"
     if not yes(ask, question, had):
         if not had:
             return "ATLAS Search is not added; `f9-swarm login` asks again."
@@ -190,8 +186,8 @@ def ask_atlas(config: Config, ask: Callable[[str], str], secret: Callable[[str],
     missing = [name for name in settings.tools if name not in found.specs]
     lacks = f"; the server lacks {', '.join(missing)}" if missing else ""
     return (
-        f"ATLAS Search is added, with your token in {path}: your agents get {', '.join(found.specs)}{lacks}. Your "
-        "runner tells the swarm within two minutes."
+        f"ATLAS Search is added, with your token in {path}: your agents get {', '.join(found.specs)} on your runner, "
+        f"with your token alone{lacks}. Your runner tells the swarm within two minutes."
     )
 
 
@@ -228,8 +224,8 @@ def ask_indico(config: Config, ask: Callable[[str], str], secret: Callable[[str]
     vpn.write_private(config.cern, settings.token_file, f"{token}\n")
     return (
         f"Indico is added, with your API token in {path}: Indico knows it as {name}. Your agents read the protected "
-        "events you can see, and the knowledge base takes the protected pages you add. Your runner tells the swarm "
-        "within two minutes."
+        "events you can see, on your runner, with your token alone, and the knowledge base takes the protected pages "
+        "you add. Your runner tells the swarm within two minutes."
     )
 
 

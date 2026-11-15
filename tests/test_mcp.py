@@ -161,6 +161,8 @@ def test_the_work_of_a_claude_worker_is_committed_before_its_report(tmp_path):
 
     class Hub(FakeHub):
         def get(self, path, **params):
+            if path.startswith("/api/relay/"):
+                return {"tools": {}}  # its owner added no token
             return {"/api/tasks/4": task, "/api/state": {"workdir": str(repo)}, "/api/me": {"name": "sonnet-1"}}[path]
 
     hub = Hub()

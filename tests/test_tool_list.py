@@ -66,7 +66,7 @@ def test_every_agents_tool_shows_in_a_line_under_who_has_it_and_whole_on_asking(
     monkeypatch.setattr(tool_list, "atlas_tools", lambda config: FAKE_ATLAS)  # a user who added their ATLAS token
     assert cli.main(["list-all-tools", "--config", path]) == 0
     out = capsys.readouterr().out
-    assert "\nATLAS Search: every agent of a user who added their ATLAS token: 1 tools" in out
+    assert "\nATLAS Search: the agents and subagents of a user who added their ATLAS token: 1 tools" in out
     assert "\n    aos_search " in out and "Search ATLAS.\n" in out and "ATLAS Search's tools are not listed" not in out
 
 
@@ -108,7 +108,7 @@ def test_every_mcp_tool_shows_under_its_server_with_what_claude_reads_when_a_ses
     assert cli.main(["list-all-mcp-tools", "--config", str(path)]) == 0
     out = capsys.readouterr().out
     assert (
-        "\nServer atlas of ATLAS Search, for a user who added their token: 1 tools" in out
+        "\nATLAS Search's, on the servers of agents and subagents, for a user who added their token: 1 tools" in out
         and "ATLAS Search's tools are not listed" not in out
     )
     assert "aos_describe first, to pick a scope" in out  # the instructions of f9-swarm mcp tell of it

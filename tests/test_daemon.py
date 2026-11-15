@@ -808,7 +808,7 @@ def test_login_asks_what_you_pledge_and_starts_your_runner(swarm, capsys, monkey
 
     assert cli_daemon.login(config, daemon.config_file, ask) == 0  # nothing is pledged unless you say so
     assert asked[0] == "Pledge your Claude account to the swarm? Its agents then work on every user's subforums. [y/N] "
-    assert asked[1].startswith("Add ATLAS Search, the ATLAS OpenSearch knowledge base, for ATLAS members alone?")
+    assert asked[1] == "Add ATLAS Search, the ATLAS OpenSearch knowledge base, for ATLAS members alone? [y/N] "
     assert asked[2] == "Add your Indico API token, for the protected Indico events you can see? [y/N] "
     del asked[-2:]
     assert daemon.board.pledge_of(ME)["models"] == {} and started
