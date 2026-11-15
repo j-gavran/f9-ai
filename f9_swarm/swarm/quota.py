@@ -2,10 +2,10 @@
 
 A Claude subscription has limits in two windows: the 5 hours since its first request, and the week, with a weekly
 share of its own for a model such as Fable. A pledge of a Claude account gives the swarm all of each 5 hours, and a
-share of the week, half unless its user says otherwise: the daemon's pool starts no agent on the login while that share
-or more is used of the week, or of the weekly share of the agent's model. Agents that run go on, and may pass it a
-little. Anthropic counts one subscription per account, so the user's own use counts too: what the swarm leaves of the
-week is theirs.
+share of the week, half unless its user says otherwise: the daemon's pool starts no agent on the login once the swarm
+itself used that share of the week, or of the weekly share of the agent's model, whatever its user used. Agents that
+run go on, and may pass it a little. Anthropic says what the whole account used, not who used it: the daemon counts
+the swarm's part itself, see `attribute`. The user's own use stops the swarm only once the week is all used.
 
 Once the subscription is spent, a limit met until it resets, Claude Code goes on on extra usage, which Anthropic bills
 by the token while the account has it on; on a key of Anthropic's API, every token is paid. Of that, the swarm spends
@@ -172,6 +172,26 @@ def parse(data: dict[str, Any], now: float) -> dict[str, Any]:
     return {"read": now, "windows": windows, "extra": extra_of(data), "error": ""}
 
 
+def attribute(kept: dict[str, Any], reading: dict[str, Any], ran: bool) -> dict[str, Any]:
+    """Return what the swarm used of each weekly window of a login, `kept` as it was with the percent of the account
+    it last saw, after `reading`: the rise of each window since, the swarm's when an agent of the swarm ran on the login
+    since the last reading, `ran`, and its user's own otherwise. A rise in which both used counts as the swarm's: it
+    stops the swarm a little early, never late. A window that reset counts again from nothing.
+    """
+    found = {}
+    for name, window in (reading.get("windows") or {}).items():
+        if name == FIVE_HOURS:
+            continue  # all of each 5 hours are the swarm's
+        used, resets = float(window["pct"]), float(window.get("resets") or 0)
+        before = kept.get(name) or {}
+        same = bool(before) and abs(float(before.get("resets") or 0) - resets) < 3600  # of the same week
+        seen = float(before.get("seen") or 0) if same else 0.0
+        swarm = float(before.get("swarm") or 0) if same else 0.0
+        rise = max(0.0, used - seen)
+        found[name] = {"seen": used, "swarm": round(swarm + (rise if ran else 0.0), 3), "resets": resets}
+    return found
+
+
 def clock(when: float, now: float) -> str:
     """Return `when` as the website and the logs say it: its time of day, with its weekday when it is not soon."""
     return time.strftime("%H:%M" if when - now < 20 * 3600 else "%a %H:%M", time.localtime(when))
@@ -231,12 +251,13 @@ def cannot_pay(reading: dict[str, Any] | None, limit: dict[str, Any] | None, fam
 
 def blocked(
     reading: dict[str, Any] | None, limit: dict[str, Any] | None, share: float, family: str, now: float,
-    extra: float = 0.0, no_extra: str = "",
+    extra: float = 0.0, no_extra: str = "", swarm: dict[str, Any] | None = None,
 ) -> str | None:  # fmt: skip
     """Return why a login takes no agent on a model of `family` now, None when it does: its subscription is spent, see
     `spent`, and the agent may pay nothing on top of it, its `extra` dollars none, for `no_extra`, or the account's
-    extra usage refused, see `cannot_pay`; or `share` percent or more is used of the week, or of the weekly share of the
-    model, until it resets. Of the 5 hours, the swarm may use all.
+    extra usage refused, see `cannot_pay`; or the swarm itself used `share` percent or more of the week, or of the
+    weekly share of the model, as `swarm` counts it (see `attribute`), until it resets. Of the 5 hours, the swarm may
+    use all.
     """
     out = spent(reading, limit, family, now)
     if out is not None:
@@ -244,10 +265,11 @@ def blocked(
         if extra >= CENT and not why:
             return None  # on extra usage, or on a key
         return f"{out}, and {why or no_extra or 'its user pledges no extra usage'}"
-    for name, used, resets in counted(reading, family, now):
-        if name != FIVE_HOURS and used >= share:
+    for name, _, resets in counted(reading, family, now):
+        mine = float(((swarm or {}).get(name) or {}).get("swarm") or 0)
+        if name != FIVE_HOURS and mine >= share:
             until = f", until {clock(resets, now)}" if resets else ""
-            return f"its {name_of(name)} use is at {used:g}%, and the swarm stops at {share:g}%{until}"
+            return f"the swarm's {name_of(name)} use is at {mine:g}%, and it stops at {share:g}%{until}"
     return None
 
 

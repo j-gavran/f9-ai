@@ -23,6 +23,7 @@ from f9_swarm.swarm.quota import (
     QuotaError,
     QuotaReader,
     allowance,
+    attribute,
     blocked,
     hold,
     parse,
@@ -78,21 +79,43 @@ def test_a_reading_has_the_windows_of_anthropics_answer_and_the_accounts_extra_u
     assert parse({"extra_usage": None}, NOW)["extra"] is None  # a plan without it
 
 
-def test_a_login_takes_no_agent_once_the_share_of_the_week_pledged_is_used():
-    reading = {"read": NOW, "windows": {"five_hour": at(99), "seven_day": at(49, NOW + 86400)}}
-    assert blocked(reading, None, 50, "claude-opus", NOW) is None  # all of the 5 hours are the swarm's
-    reading["windows"]["seven_day"] = at(50, NOW + 86400)
-    why = blocked(reading, None, 50, "claude-opus", NOW)
-    assert why is not None and why.startswith("its weekly use is at 50%, and the swarm stops at 50%, until ")
-    assert blocked(reading, None, 60, "claude-opus", NOW) is None  # a larger share
-    assert blocked(reading, None, 50, "claude-opus", NOW + 86400) is None  # the week reset
+def test_a_login_takes_no_agent_once_the_swarm_used_the_share_of_the_week_pledged():
+    reading = {"read": NOW, "windows": {"five_hour": at(99), "seven_day": at(95, NOW + 86400)}}
+
+    def swarm(**used):
+        return {name: {"swarm": float(pct)} for name, pct in used.items()}
+
+    assert blocked(reading, None, 50, "claude-opus", NOW, swarm=swarm(seven_day=10)) is None  # its user used 85%
+    assert blocked(reading, None, 50, "claude-opus", NOW) is None  # nothing counted of the swarm yet
+    why = blocked(reading, None, 50, "claude-opus", NOW, swarm=swarm(seven_day=50))
+    assert why is not None and why.startswith("the swarm's weekly use is at 50%, and it stops at 50%, until ")
+    assert blocked(reading, None, 60, "claude-opus", NOW, swarm=swarm(seven_day=50)) is None  # a larger share
+    assert blocked(reading, None, 50, "claude-opus", NOW + 86400, swarm=swarm(seven_day=50)) is None  # a new week
     reading["windows"] = {"seven_day": at(80, 0.0)}  # a window whose reset Anthropic did not say counts while read
-    assert "weekly use is at 80%" in str(blocked(reading, None, 50, "claude-opus", NOW))
+    assert "weekly use is at 80%" in str(blocked(reading, None, 50, "claude-opus", NOW, swarm=swarm(seven_day=80)))
     reading["windows"] = {"five_hour": at(10), "fable": at(70, NOW + 86400 * 3)}  # Fable's weekly share
-    assert "Fable weekly use is at 70%" in str(blocked(reading, None, 50, "claude-fable", NOW))
-    assert blocked(reading, None, 50, "claude-opus", NOW) is None  # another model's share
-    assert blocked(reading, None, 100, "claude-fable", NOW) is None  # the owner's own use: until it is all spent
+    fable = swarm(fable=70)
+    assert "the swarm's Fable weekly use is at 70%" in str(blocked(reading, None, 50, "claude-fable", NOW, swarm=fable))
+    assert blocked(reading, None, 50, "claude-opus", NOW, swarm=fable) is None  # another model's share
+    assert blocked(reading, None, 100, "claude-fable", NOW, swarm=fable) is None  # the owner's own: until all spent
     assert blocked(None, None, 1, "claude-opus", NOW) is None  # nothing read: the limits still hold
+
+
+def test_the_swarm_counts_what_it_used_of_a_week_and_never_its_users_own_use():
+    week = NOW + 86400
+
+    def reading(five, seven, resets=week):
+        return {"read": NOW, "windows": {"five_hour": at(five), "seven_day": at(seven, resets)}}
+
+    first = attribute({}, reading(5, 90), ran=False)  # the first reading: where the account is
+    assert first == {"seven_day": {"seen": 90.0, "swarm": 0.0, "resets": week}}  # no window of the 5 hours
+    own = attribute(first, reading(9, 93), ran=False)  # its user's own use: no agent of the swarm ran
+    assert own["seven_day"]["swarm"] == 0.0 and own["seven_day"]["seen"] == 93.0
+    ran = attribute(own, reading(20, 96.5), ran=True)  # an agent of the swarm ran: the rise is the swarm's
+    assert ran["seven_day"]["swarm"] == 3.5
+    assert attribute(ran, reading(20, 96.0), ran=True)["seven_day"]["swarm"] == 3.5  # a fall is no use
+    anew = attribute(ran, reading(1, 2, resets=week + 7 * 86400), ran=True)  # a new week: counted from nothing
+    assert anew["seven_day"] == {"seen": 2.0, "swarm": 2.0, "resets": week + 7 * 86400}
 
 
 def test_a_spent_subscription_goes_on_on_extra_usage_while_an_agent_may_pay():
@@ -248,32 +271,56 @@ def pool_of(tmp_path, share=50.0, extra=0.0):
     return pool, pool.hello("ann", "pc18", {}, None)
 
 
-def test_a_claude_pledge_takes_no_agent_past_its_share_of_the_week(tmp_path):
+def test_a_claude_pledge_takes_no_agent_once_the_swarm_used_its_share_of_the_week(tmp_path):
     pool, runner = pool_of(tmp_path)
     assert runner.quota_pct == 50.0 and pool.poll(runner.token, {}, 0)["quota"]  # its runner reads the quota
     assert pool.admits("a", "ann", "opus", None)
-    now = time.time()
-    reading = {"read": now, "windows": {"five_hour": at(99, now + 3600), "seven_day": at(60, now + 86400)}}
-    pool.poll(runner.token, {"quota": reading}, 0)
+    week = time.time() + 86400
+    times = iter(range(-1000, 0, 100))  # each reading after the one before, all before now
+
+    def read(seven, **shares):
+        windows = {
+            "five_hour": at(10, week),
+            "seven_day": at(seven, week),
+            **{n: at(p, week) for n, p in shares.items()},
+        }
+        reading = {"read": time.time() + next(times), "windows": windows}
+        pool.poll(runner.token, {"quota": reading}, 0)
+        return reading
+
+    read(90)  # its user used 90% of the week themselves: the first reading says where the account is
+    read(95)  # and 5% more, while no agent of the swarm ran
+    assert pool.admits("a", "ann", "opus", None) and pool.listing()[0]["swarm_use"] == {"seven_day": 0.0}
+    pool.start("a", "ann", "t1", "m", [], {}, tmp_path / "log", "opus", False)  # an agent of the swarm on the login
+    read(99)
+    assert pool.listing()[0]["swarm_use"] == {"seven_day": 4.0} and pool.admits("a", "ann", "opus", None)
+    pool.signal("a", "t1", "kill")
+    pool.poll(runner.token, {"exits": {"a/t1": 0}}, 0)
+    pool, runner = pool_of(tmp_path)  # another week, and another restart of the daemon: the count goes on
+    assert runner.swarm["windows"]["seven_day"]["swarm"] == 4.0
+    week += 7 * 86400
+    read(5)  # a new week: counted from nothing, but where the account was is known
+    pool.start("a", "ann", "t2", "m", [], {}, tmp_path / "log", "opus", False)
+    reading = read(55)
     assert not pool.admits("a", "ann", "opus", None) and pool.admits("a", "ann", "glm", None)  # CERN goes on
     listed = pool.listing()[0]
     assert listed["quota"] == reading and listed["quota_pct"] == 50.0 and listed["extra_usd"] == 0.0
-    assert listed["quota_why"].startswith("its weekly use is at 60%, and the swarm stops at 50%")
+    assert listed["quota_why"].startswith("the swarm's weekly use is at 50%, and it stops at 50%")
     supply = pool.supply()["opus"]
     assert (supply["online"], supply["free"]) == (0, 0)
-    assert supply["why"].startswith("the Claude login of ann: its weekly use is at 60%")
+    assert supply["why"].startswith("the Claude login of ann: the swarm's weekly use is at 50%")
     # The Admin's wake, on its owner's login: while any of the week is left, whatever the share.
     assert pool.start("a", "ann", "wake", "m", [], {}, tmp_path / "log", "opus", True, own=True) == "ann"
-    with pytest.raises(RuntimeError, match="the Claude login of ann: its weekly use is at 60%"):
+    with pytest.raises(RuntimeError, match="the Claude login of ann: the swarm's weekly use is at 50%"):
         pool.start("a", "ann", "t1", "m", [], {}, tmp_path / "log", "opus", False)
     pool.set_pledge("ann", {"opus": 5, "fable": 1, "glm": 2}, 0, 70)  # a larger share: at once
     assert runner.quota_pct == 70.0 and pool.admits("a", "ann", "opus", None)
     assert pool.board.pledge_of("ann")["quota_pct"] == 70.0
-    reading["windows"] = {"five_hour": at(10, now + 3600), "fable": at(90, now + 86400)}  # Fable's share is spent
-    pool.poll(runner.token, {"quota": reading}, 0)
+    read(55, fable=10)
+    read(56, fable=90)  # the swarm's agents ran on Fable: its weekly share is spent
     assert not pool.admits("a", "ann", "fable", None) and pool.admits("a", "ann", "opus", None)
-    reading["windows"] = {"seven_day": at(100, now + 86400)}  # all of the week
-    pool.poll(runner.token, {"quota": reading}, 0)
+    reading = read(100)  # all of the week
+
     with pytest.raises(RuntimeError, match=r"No runner can take .*weekly limit is used up, .*pledges no extra usage"):
         pool.start("a", "ann", "wake2", "m", [], {}, tmp_path / "log", "opus", True, own=True)
     pool.set_pledge("ann", {"glm": 2}, 0, 70)  # Claude no more: its runner reads the quota no more

@@ -30,7 +30,7 @@ from f9_swarm.swarm.board import SHARE, YOURS, Board, BoardError
 from f9_swarm.swarm.codebase import CODE
 from f9_swarm.swarm.executor import Executor
 from f9_swarm.swarm.knowledge import MAX_BYTES
-from f9_swarm.swarm.quota import CENT, EXTRA_SHARE, EXTRA_VARIABLE, LIMIT_EXIT, blocked, clock, hold
+from f9_swarm.swarm.quota import CENT, EXTRA_SHARE, EXTRA_VARIABLE, LIMIT_EXIT, attribute, blocked, clock, hold
 from f9_swarm.swarm.reservations import Reservation
 from f9_swarm.swarm.roles import slots
 
@@ -44,6 +44,7 @@ INDICO = "indico"  # the readiness of Indico as its user, for a runner: their In
 # The services whose tools an agent calls with the token of the user whose work it does, on that user's runner: by
 # the name the agents' calls give, the readiness that says a runner has the token, and the service's name.
 SERVICES = {"atlas": (ATLAS, "ATLAS Search"), "indico": (INDICO, "Indico")}
+SWARM_USE = "claude_swarm_use"  # on a user's own board: what the swarm used of their Claude week, see quota.attribute
 DOCLING = "docling"  # the readiness of Docling, for a runner: of a version that reads PDFs, with Docling installed
 TUNNEL = "cern-tunnel"  # the readiness of the way to CERN, for a runner: its tunnel runs, or it is at CERN
 PART_BYTES = 2_000_000  # of a file a runner sends back in parts, such as a PDF of CDS: each fits a request's limit
@@ -180,6 +181,8 @@ class Runner:
     quota_pct: float = SHARE  # the share of the week of its user's Claude subscription the swarm may use, in percent
     quota: dict[str, Any] | None = None  # what its user's Claude login used of its quota, as the runner last read it
     limit: dict[str, Any] | None = None  # a limit an agent on the login met: its subscription spent until it resets
+    swarm: dict[str, Any] = field(default_factory=dict)  # what the swarm used of the week of the login, see SWARM_USE
+    claude_seen: float = 0.0  # when an agent of the swarm last ran on the login, as the pool saw it
 
 
 class Pool:
@@ -336,6 +339,11 @@ class Pool:
             user, host, models, float(pledge["extra_usd"]), ready, cern_ends, restarts=restarts,
             quota_pct=float(pledge["quota_pct"]),
         )  # fmt: skip
+        try:  # what the swarm used of their week, over a restart of the daemon
+            kept = json.loads(self.board.scope(f"{YOURS}{user}").get(SWARM_USE) or "{}")
+        except ValueError:
+            kept = {}
+        runner.swarm = kept if isinstance(kept, dict) else {}
         with self._changed:
             for old in list(self.runners.values()):
                 if old.user == user:
@@ -418,14 +426,21 @@ class Pool:
             for key, code in (report.get("exits") or {}).items():
                 process = self.processes.get(key)
                 if process is not None and process.runner == token and process.code is None:
+                    if self._claude(process.model):
+                        runner.claude_seen = time.time()  # it ran on the login until now
                     if int(code) == LIMIT_EXIT and self._claude(process.model):
                         self._hold(runner, limits.get(key))  # before its subforum hears the code, and starts another
                     if process.extra:
                         self._spent.pop(runner.user, None)  # it told what it paid before it ended: read it anew
                     self._count(process)
                     process.code = int(code)
+            if any(p.runner == token and p.code is None and self._claude(p.model) for p in self.processes.values()):
+                runner.claude_seen = time.time()  # an agent of the swarm runs on the login
             if isinstance(report.get("quota"), dict):
-                runner.quota = dict(report["quota"])
+                reading = dict(report["quota"])
+                if reading.get("read") != (runner.quota or {}).get("read"):
+                    self._attribute(runner, reading)
+                runner.quota = reading
             running = set(report.get("running") or [])
             for key, process in self.processes.items():
                 # A process it started, and neither runs nor reported over, died with an earlier run of the runner.
@@ -536,14 +551,18 @@ class Pool:
                 running = [p.key for p in self.processes.values() if p.runner == runner.token and p.code is None]
                 claude = self._gives_claude(runner)
                 why = None
+                swarm = runner.swarm.get("windows") or {}
                 if claude:
-                    why = blocked(runner.quota, runner.limit, runner.quota_pct, "", time.time(), *self._extra(runner))
+                    why = blocked(
+                        runner.quota, runner.limit, runner.quota_pct, "", time.time(), *self._extra(runner), swarm=swarm
+                    )
                 found.append({
                     "user": runner.user, "host": runner.host, "pledge": runner.pledge, "extra_usd": runner.extra_usd,
                     "ready": runner.ready, "cern_ends": runner.cern_ends, "running": len(running),
                     "since": runner.started, "draining": runner.draining, "restarts": runner.restarts,
                     "restarting": runner.restart, "quota_pct": runner.quota_pct,
                     "quota": runner.quota if claude else None, "quota_why": why,
+                    "swarm_use": {name: window["swarm"] for name, window in swarm.items()} if claude else {},
                     "extra_today": self.extra_today(runner.user) if claude else 0.0,
                 })  # fmt: skip
             return found
@@ -720,6 +739,19 @@ class Pool:
             return 0.0, f"the swarm spent the {cap}"
         return 0.0, f"the rest of the {cap} is with agents that run"
 
+    def _attribute(self, runner: Runner, reading: dict[str, Any]) -> None:
+        """Count what the swarm used of the week of the Claude login of `runner` since its last reading, as `reading`,
+        a new one, says the account used, under the lock (see quota.attribute); kept on its user's board. The first
+        reading only says where the account is.
+        """
+        if not reading.get("windows") or reading.get("key"):
+            return
+        since = float(runner.swarm.get("read") or 0)
+        ran = since > 0 and runner.claude_seen >= since
+        windows = attribute(runner.swarm.get("windows") or {}, reading, ran)
+        runner.swarm = {"read": float(reading.get("read") or time.time()), "windows": windows}
+        self.board.scope(f"{YOURS}{runner.user}").set(SWARM_USE, json.dumps(runner.swarm))
+
     def _barred(self, runner: Runner, model: str, own: bool = False) -> str | None:
         """Return why the Claude login of `runner` takes no agent on `model` now, None when it does or when `model` is
         no Claude model: the share of the week its user pledges or more is used, or all of it for a process `own` of
@@ -729,7 +761,8 @@ class Pool:
             return None
         family = str(getattr(self.models[model], "family", ""))
         share = 100.0 if own else runner.quota_pct
-        return blocked(runner.quota, runner.limit, share, family, time.time(), *self._extra(runner))
+        swarm = runner.swarm.get("windows")
+        return blocked(runner.quota, runner.limit, share, family, time.time(), *self._extra(runner), swarm=swarm)
 
     def _ready(self, runner: Runner, model: str) -> bool:
         """Return whether `runner` can run a process on `model` at all, under the lock: a local model while it reaches

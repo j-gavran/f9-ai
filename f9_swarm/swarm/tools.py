@@ -12,7 +12,7 @@ from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.codebase import PROJECT, TOOLS, tool_specs
 from f9_swarm.swarm.indico import GUIDE as INDICO_GUIDE
 from f9_swarm.swarm.indico import IndicoError
-from f9_swarm.swarm.knowledge import MIN_TOPICS, added_by, clean_topics, import_said
+from f9_swarm.swarm.knowledge import TOPICS, added_by, import_said
 from f9_swarm.swarm.services import Service
 
 POST_TYPES = [kind for kind in MEMBER_TYPES if kind != "conclusion"]  # a conclusion is a task's report
@@ -462,8 +462,8 @@ SKILL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         ["source"],
     ),
     "knowledge_summarize": (
-        "Keep the summary and the conclusions you wrote of a document of the knowledge base, with three to five "
-        "topics, which it gets besides those it has: the topics of the base where one fits, as knowledge_topics "
+        "Keep the summary and the conclusions you wrote of a document of the knowledge base, with topics, which it "
+        f"gets besides those it has, {TOPICS} in all at most: the topics of the base where one fits, as knowledge_topics "
         "lists them, else new ones of a few words, such as the method, the physics and the data it is about. The "
         "summary has two sections: ## Introduction, the question or problem it takes on, how, and why it matters, "
         "starting with the subject itself, never its title, authors or speakers, event, date or links, which the "
@@ -483,15 +483,16 @@ SKILL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
             "topics": {
                 "type": "array",
                 "items": {"type": "string"},
-                "minItems": 3,
-                "description": "Three to five topics, such as anomaly-detection or charm-tagging",
+                "maxItems": TOPICS,
+                "description": f"As many as fit it, {TOPICS} at most, such as anomaly-detection or charm-tagging",
             },
         },
-        ["document", "summary", "conclusions", "topics"],
+        ["document", "summary", "conclusions"],
     ),
     "knowledge_tag": (
         "File a document of the knowledge base under topics besides those it has, or with replace under those alone: "
-        "to drop a vague or wrong topic, or to merge two topics that mean the same into the one the base uses more.",
+        "to drop a vague or wrong topic, or to merge two topics that mean the same into the one the base uses more. "
+        f"A document has {TOPICS} topics at most.",
         {
             "document": {"type": "string", "description": "The document's id"},
             "topics": {"type": "array", "items": {"type": "string"}, "description": "Topics, such as charm-tagging"},
@@ -897,14 +898,14 @@ class SwarmTools(SourceTools, Tools):
         files = ", ".join(entry["path"] for entry in found.get("files", []))
         return f"Kept {found['id']}: {found.get('title', '')}, with {files}. Read it with knowledge_read."
 
-    def _knowledge_summarize(self, document: str, summary: str, conclusions: str, topics: list[str]) -> str:
+    def _knowledge_summarize(
+        self, document: str, summary: str, conclusions: str, topics: list[str] | None = None
+    ) -> str:
         data = {"summary": summary, "conclusions": conclusions, "topics": topics or []}
         found = self.client.post(f"/api/knowledge/documents/{document}/summary", data)
         return f"Kept the summary of {found['id']}, with topics {', '.join(found.get('topics') or []) or 'none'}."
 
     def _knowledge_tag(self, document: str, topics: list[str], replace: bool = False) -> str:
-        if replace and len(clean_topics(topics)) < MIN_TOPICS:
-            raise ToolError(f"With replace, give at least {MIN_TOPICS} topics: those it keeps and the new ones.")
         data = {"topics": topics, "replace": bool(replace)}
         found = self.client.post(f"/api/knowledge/documents/{document}/topics", data)
         return f"{document} has topics {', '.join(found['topics']) or 'none'}."

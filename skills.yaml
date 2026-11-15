@@ -311,8 +311,9 @@ curate-knowledge:
     website shows it as math.
     Rewrite a summary that is wrong, vague, or not in this template, or whose introduction tells who presented it,
     where or when.
-    A document has three to five topics on what it is about, such as its method, its physics and its data: those of
-    knowledge_topics where one fits, else new ones of a few words, never a vague one such as software or estimation.
+    A document has up to 10 topics on what it is about, as many as fit it, such as its method, its physics and its
+    data: those of knowledge_topics where one fits, else new ones of a few words, never a vague one such as software or
+    estimation.
     knowledge_tag fixes them: with replace, give the topics it keeps and the new ones, to drop a vague or wrong
     topic, or to merge two topics that mean the same into the one the base uses more.
     knowledge_edit corrects a title, authors or a year that the source gave wrong, such as a file's name for a title,

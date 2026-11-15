@@ -1114,7 +1114,8 @@ function viewPledges() {
   // week the swarm may use: all of each 5 hours.
   const quota = (pledge, runner) => {
     if (!claudeOf(pledge)) return '<span class="meta">-</span>';
-    const share = `the swarm stops at ${pledge.quota_pct}% of the week`;
+    const used = runner && runner.swarm_use && runner.swarm_use.seven_day !== undefined ? `the swarm used ${Math.round(runner.swarm_use.seven_day)}% of the week, and ` : "the swarm ";
+    const share = `${used}stops at ${pledge.quota_pct}% of the week`;
     if (!runner || !runner.quota) return `<span class="meta">${share}; not read yet</span>`;
     const windows = runner.quota.windows || {};
     const left = runner.quota.key ? "<div>on a key of Anthropic's API: every token is paid</div>"
@@ -1145,7 +1146,7 @@ function viewPledges() {
     <div class="card"><h3>Pledges and runners</h3>
     <table><tr><th>User</th><th>Pledge</th><th>Claude subscription</th><th>Extra usage</th><th>Runner</th><th>CERN VPN</th></tr>${rows || '<tr><td colspan="6" class="meta">Nobody pledges yet.</td></tr>'}</table>
     <div class="meta" style="margin-top:6px">A runner gives its user's pledge while it runs: <span class="mono">f9-swarm login</span> starts yours. <a href="#/pledge">Your pledge</a>.
-      Of a Claude subscription, the swarm uses all of each 5 hours and a share of the week: it starts no agent on it once that much of the week is used, its user's own use counted, and those that run finish.
+      Of a Claude subscription, the swarm uses all of each 5 hours and a share of the week: it starts no agent on it once it used that much of the week itself, whatever its user used, or once the week is all used; those that run finish.
       Once the subscription is spent, until it resets, it goes on on extra usage, which Anthropic bills by the token, up to the dollars a day its user pledges: none unless they say.
       The CERN models of a pledge last as long as its user's eduVPN session to CERN, 12 hours from their sign-in, which <span class="mono">f9-swarm cern vpn login</span> renews.</div></div>
     <div class="card"><h3>What the swarm's masters allocate</h3>${allocationLines(front.allocations).map((line) => `<div class="side-link"><span>${line}</span></div>`).join("")
@@ -1207,7 +1208,7 @@ async function viewPledge() {
     `${windows[key].pct}% of ${label}${windows[key].resets ? ` (resets ${untilText(windows[key].resets)})` : ""}`).join(", ");
   const share = mine.models.some((model) => model.backend === "claude") ? `<label class="inline">At most <input name="quota" type="number" min="1" max="100" step="1" value="${mine.pledge.quota_pct}" style="width:70px"> percent of the week of your Claude subscription
         <span class="hint">${used ? `used now: ${used}` : "your runner reads what you used while you pledge Claude"}${reading && reading.error ? ` &middot; ${esc(reading.error)}` : ""}</span></label>
-      <div class="hint">Anthropic counts one subscription for your account: your own use counts too, and what the swarm leaves of the week is yours. Agents that run when it is reached finish.</div>
+      <div class="hint">The share counts what the swarm itself used of your week, whatever you use yourself: it stops sooner only when your week is all used. Agents that run when it is reached finish.${mine.runner && mine.runner.swarm_use && mine.runner.swarm_use.seven_day !== undefined ? ` The swarm used ${Math.round(mine.runner.swarm_use.seven_day)}% of this week.` : ""}</div>
       <label class="inline">Once your subscription is spent, at most <input name="extra" type="number" min="0" step="0.5" value="${mine.pledge.extra_usd}" style="width:90px"> dollars a day of extra usage, 0 for none
         <span class="hint">spent today: $${Number(mine.extra_today || 0).toFixed(2)}</span></label>
       <div class="hint">Extra usage goes on after a limit of your subscription is met, until it resets, when it is on for your account: Anthropic bills it by the token. Each agent may spend a quarter of the day's dollars at most, and stops itself there.${extraText(reading) ? ` Now: ${esc(extraText(reading))}.` : ""}</div>` : "";
