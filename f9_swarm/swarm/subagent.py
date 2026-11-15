@@ -38,7 +38,7 @@ from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm.client import API_VARIABLE, HubClient, HubError
 from f9_swarm.swarm.copies import REPO, CopyError, write_changes
 from f9_swarm.swarm.member import local_client
-from f9_swarm.swarm.quota import LIMIT_EXIT, tell
+from f9_swarm.swarm.quota import LIMIT_EXIT, allowance, tell
 from f9_swarm.swarm.resources import SOURCE_SPECS, ResourceTools, atlas_tools
 from f9_swarm.swarm.subagents import CAP_VARIABLE, TASK_VARIABLE
 
@@ -69,8 +69,8 @@ def used(run: Run) -> dict[str, Any]:
     """Return what `run` used so far, as the daemon records it: tokens, dollars, requests and tool calls."""
     return {
         "prompt_tokens": run.prompt_tokens, "cached_tokens": run.cached_tokens,
-        "completion_tokens": run.completion_tokens, "usd": run.cost_usd, "turns": run.turns,
-        "tools": run.tool_counts(),
+        "completion_tokens": run.completion_tokens, "usd": run.cost_usd, "extra_usd": run.extra_usd,
+        "turns": run.turns, "tools": run.tool_counts(),
     }  # fmt: skip
 
 
@@ -96,8 +96,10 @@ def progress(client: HubClient) -> Callable[[Run], Directive]:
 
 def work(
     config: Config, client: HubClient, model_name: str, mode: str, folder: Path, effort: str | None, task: str
-) -> tuple[Run, str]:
-    """Run the agent, and return its run and its report."""
+) -> tuple[Run, str, UsageLimit | None]:
+    """Run the agent, and return its run and its report, and the limit of its Claude login it met, if any: then its
+    report says so, and its run has what it used up to there.
+    """
     store = RunStore(config.state_dir / "runs")
     run = Run.new(task, mode, folder, system_prompt(folder, mode))
     run.client = socket.gethostname()
@@ -115,12 +117,19 @@ def work(
         if writable is not None:
             settings = write_settings(scratch / "settings.json", folder, [*writable, str(scratch)])
         options = SessionOptions(
-            mcp_config=sources_config(config, scratch), mcp_tools=allowed, write_dirs=[str(scratch)], settings=settings
+            mcp_config=sources_config(config, scratch),
+            mcp_tools=allowed,
+            write_dirs=[str(scratch)],
+            settings=settings,
+            extra_usd=allowance(),
         )
         cap = float(os.environ.get(CAP_VARIABLE) or 0)  # its own cap of dollars, such as a pass of a distillation's
         claude = dataclasses.replace(config.claude, run_usd=cap) if cap > 0 else config.claude
         session = ClaudeSession(claude, model, effort or model.effort, options, before_turn=progress(client))
-        return run, session.execute(run, store)
+        try:
+            return run, session.execute(run, store), None
+        except UsageLimit as e:  # its user hears of it; its runner tells the daemon, which keeps the login off a while
+            return run, f"{type(e).__name__}: {e}", e
     chat: ChatModel
     if isinstance(model, CernModel):
         run.host, run.model = "cern", model.name
@@ -137,7 +146,7 @@ def work(
     else:
         raise ValueError(f"{model_name} is no chat model.")
     tools = ResourceTools(folder, mode, config.tools, client, atlas_tools(config))
-    return run, Agent(run, chat, tools, store, config.agent, before_turn=progress(client)).execute()
+    return run, Agent(run, chat, tools, store, config.agent, before_turn=progress(client)).execute(), None
 
 
 def main(argv: list[str]) -> int:
@@ -151,13 +160,12 @@ def main(argv: list[str]) -> int:
     run: Run | None = None
     limit: UsageLimit | None = None
     try:
-        run, final = work(
+        run, final, limit = work(
             config, client, model_name, mode, folder, None if effort == "-" else effort, os.environ[TASK_VARIABLE]
         )
-        status = run.status
-    except UsageLimit as e:  # its user hears of it; its runner tells the daemon, which keeps the login off a while
-        logger.error(f"Subagent {agent} met the usage limit of the Claude login: {e}")
-        status, final, limit = "error", f"{type(e).__name__}: {e}", e
+        status = run.status if limit is None else "error"
+        if limit is not None:
+            logger.error(f"Subagent {agent} met a limit of the Claude login: {limit}")
     except Exception as e:  # noqa: BLE001  its user hears of whatever failed
         logger.error(f"Subagent {agent} failed: {e}")
         status, final = "error", f"{type(e).__name__}: {e}"

@@ -1,5 +1,5 @@
-"""The share of their Claude quota that users pledge: what their runner reads of it, and what the daemon's pool starts
-on their login once that much is used, or once an agent on it met a usage limit.
+"""What users pledge of their Claude subscription: a share of its week, all of its 5 hours, and the dollars a day of
+extra usage once it is spent; what their runner reads of it, and what the daemon's pool starts on their login.
 """
 
 import json
@@ -14,6 +14,7 @@ from f9_swarm.swarm import quota
 from f9_swarm.swarm.board import Board
 from f9_swarm.swarm.pool import Pool
 from f9_swarm.swarm.quota import (
+    EXTRA_VARIABLE,
     HOLD_SECONDS,
     LIMIT_EXIT,
     QUOTA_SECONDS,
@@ -21,6 +22,7 @@ from f9_swarm.swarm.quota import (
     SOON_SECONDS,
     QuotaError,
     QuotaReader,
+    allowance,
     blocked,
     hold,
     parse,
@@ -53,7 +55,7 @@ def at(pct, resets=NOW + 3600):
     return {"pct": float(pct), "resets": resets}
 
 
-def test_a_reading_has_the_windows_of_anthropics_answer():
+def test_a_reading_has_the_windows_of_anthropics_answer_and_the_accounts_extra_usage():
     reading = parse(ANSWER, NOW)
     assert reading == {
         "read": NOW,
@@ -61,42 +63,91 @@ def test_a_reading_has_the_windows_of_anthropics_answer():
             "five_hour": at(2, NOW + 3600), "seven_day": at(4, quota.moment(LATER)), "sonnet": at(30, quota.moment(LATER)),
             "fable": at(0, quota.moment(LATER)),
         },
+        "extra": {"enabled": False, "limit": None, "used": None, "currency": ""},
         "error": "",
     }  # fmt: skip
     assert quota.moment("2027-01-15T09:00:00Z") == NOW + 3600 and quota.moment("soon") == 0.0
     assert parse({"limits": "none", "five_hour": "full"}, NOW)["windows"] == {}  # what it cannot read, it leaves out
+    on = {"is_enabled": True, "monthly_limit": 5000, "used_credits": 1234.0, "utilization": 24.68, "currency": "USD"}
+    assert parse({"extra_usage": on}, NOW)["extra"] == {
+        "enabled": True,
+        "limit": 50.0,
+        "used": 12.34,
+        "currency": "USD",
+    }
+    assert parse({"extra_usage": None}, NOW)["extra"] is None  # a plan without it
 
 
-def test_a_login_takes_no_agent_once_the_share_pledged_is_used():
-    reading = {"read": NOW, "windows": {"five_hour": at(49), "seven_day": at(10)}}
-    assert blocked(reading, None, 50, "claude-opus", NOW) is None
-    reading["windows"]["five_hour"] = at(50)
+def test_a_login_takes_no_agent_once_the_share_of_the_week_pledged_is_used():
+    reading = {"read": NOW, "windows": {"five_hour": at(99), "seven_day": at(49, NOW + 86400)}}
+    assert blocked(reading, None, 50, "claude-opus", NOW) is None  # all of the 5 hours are the swarm's
+    reading["windows"]["seven_day"] = at(50, NOW + 86400)
     why = blocked(reading, None, 50, "claude-opus", NOW)
-    assert why is not None and why.startswith("its 5-hour use is at 50%, and the swarm stops at 50%, until ")
+    assert why is not None and why.startswith("its weekly use is at 50%, and the swarm stops at 50%, until ")
     assert blocked(reading, None, 60, "claude-opus", NOW) is None  # a larger share
-    assert blocked(reading, None, 50, "claude-opus", NOW + 3600) is None  # the window reset
+    assert blocked(reading, None, 50, "claude-opus", NOW + 86400) is None  # the week reset
     reading["windows"] = {"seven_day": at(80, 0.0)}  # a window whose reset Anthropic did not say counts while read
     assert "weekly use is at 80%" in str(blocked(reading, None, 50, "claude-opus", NOW))
     reading["windows"] = {"five_hour": at(10), "fable": at(70, NOW + 86400 * 3)}  # Fable's weekly share
     assert "Fable weekly use is at 70%" in str(blocked(reading, None, 50, "claude-fable", NOW))
     assert blocked(reading, None, 50, "claude-opus", NOW) is None  # another model's share
     assert blocked(reading, None, 100, "claude-fable", NOW) is None  # the owner's own use: until it is all spent
-    assert blocked(None, None, 1, "claude-opus", NOW) is None  # nothing read: the dollars and the limits still hold
+    assert blocked(None, None, 1, "claude-opus", NOW) is None  # nothing read: the limits still hold
 
 
-def test_a_login_whose_agent_met_a_usage_limit_takes_none_until_it_resets():
-    limit = hold({"window": "five_hour", "resets": NOW + 7200, "text": "hit"}, NOW)
-    assert limit == {"window": "five_hour", "share": "", "until": NOW + 7200, "since": NOW}
-    why = blocked(None, limit, 50, "claude-sonnet", NOW)
-    assert why is not None and why.startswith("it met its 5-hour usage limit, until ")
+def test_a_spent_subscription_goes_on_on_extra_usage_while_an_agent_may_pay():
+    extra = {"enabled": True, "limit": 50.0, "used": 10.0, "currency": "USD"}
+    reading = {"read": NOW, "windows": {"five_hour": at(100), "seven_day": at(20, NOW + 86400)}, "extra": extra}
+    why = blocked(reading, None, 50, "claude-opus", NOW)
+    assert why is not None and why.startswith("its 5-hour limit is used up, until ")
+    assert why.endswith(", and its user pledges no extra usage")
+    assert blocked(reading, None, 50, "claude-opus", NOW, 0.5) is None  # an agent may pay half a dollar of it
+    assert blocked(reading, None, 50, "claude-opus", NOW, 0.005) is not None  # less than a cent is none
+    spent = "the swarm spent the $5 of extra usage a day its user pledges"
+    assert str(blocked(reading, None, 50, "claude-opus", NOW, 0.0, spent)).endswith(f", and {spent}")
+    assert blocked(reading, None, 50, "claude-opus", NOW + 3600) is None  # the 5 hours reset: the subscription again
+    reading["windows"]["seven_day"] = at(100, NOW + 86400)  # the week spent, past any share: extra usage all the same
+    assert blocked(reading, None, 50, "claude-opus", NOW + 3600, 0.5) is None
+    reading["extra"] = {**extra, "enabled": False}
+    assert str(blocked(reading, None, 50, "claude-opus", NOW, 0.5)).endswith(", and extra usage is off for its account")
+    reading["extra"] = {**extra, "used": 50.0}
+    assert "its account spent the $50 of extra usage of its month" in str(blocked(reading, None, 50, "x", NOW, 0.5))
+    reading["extra"] = None  # not said: Claude Code tries it, and tells when Anthropic refuses
+    assert blocked(reading, None, 50, "claude-opus", NOW, 0.5) is None
+    keyed = {"read": NOW, "windows": {}, "extra": None, "key": True, "error": ""}  # every token paid
+    why = blocked(keyed, None, 50, "claude-opus", NOW)
+    assert why == "it runs on a key of Anthropic's API, which pays every token, and its user pledges no extra usage"
+    assert blocked(keyed, None, 50, "claude-opus", NOW, 1.0) is None
+
+
+def test_a_login_whose_agent_met_a_limit_has_its_subscription_spent_until_it_resets():
+    limit = hold({"window": "five_hour", "resets": NOW + 7200, "text": "hit"}, NOW)  # Anthropic refused it more
+    assert limit == {"window": "five_hour", "share": "", "until": NOW + 7200, "since": NOW, "extra": False}
+    why = blocked(None, limit, 50, "claude-sonnet", NOW, 1.0)
+    assert why is not None and why.startswith("it met its 5-hour limit, until ")
+    assert why.endswith(", and Anthropic refused it extra usage")  # whatever it may pay
     assert blocked(None, limit, 100, "claude-sonnet", NOW + 7199) is not None  # the owner's own too
     assert blocked(None, limit, 50, "claude-sonnet", NOW + 7200) is None
+    paid = hold({"window": "five_hour", "resets": NOW + 7200, "extra": True}, NOW)  # it stopped at what it could pay
+    assert paid["extra"] and blocked(None, paid, 50, "claude-sonnet", NOW, 1.0) is None  # others go on, so
+    assert str(blocked(None, paid, 50, "claude-sonnet", NOW)).endswith(", and its user pledges no extra usage")
     opus = hold({"window": "seven_day_opus", "resets": NOW + 86400}, NOW)  # Opus's weekly share alone
-    assert "Opus weekly usage limit" in str(blocked(None, opus, 50, "claude-opus", NOW))
-    assert blocked(None, opus, 50, "claude-sonnet", NOW) is None
+    assert "Opus weekly limit" in str(blocked(None, opus, 50, "claude-opus", NOW, 1.0))
+    assert (
+        blocked(None, opus, 50, "claude-sonnet", NOW) is None
+        and blocked(None, opus, 50, "claude-sonnet", NOW, 1.0) is None
+    )
     for said in (None, {}, {"resets": NOW - 5}, {"resets": True}):  # it does not say when: half an hour
         assert hold(said, NOW)["until"] == NOW + HOLD_SECONDS
-    assert blocked(None, hold(None, NOW), 50, "claude-opus", NOW).startswith("it met its usage limit, until ")
+    assert blocked(None, hold(None, NOW), 50, "claude-opus", NOW).startswith("it met its limit, until ")
+
+
+def test_a_process_may_pay_what_its_pool_gave_it(monkeypatch):
+    monkeypatch.delenv(EXTRA_VARIABLE, raising=False)
+    assert allowance() is None  # outside the swarm: no cap of its own
+    for given, found in (("0.5", 0.5), ("0", 0.0), ("-1", 0.0), ("nan", 0.0), ("lots", None)):
+        monkeypatch.setenv(EXTRA_VARIABLE, given)
+        assert allowance() == found
 
 
 def test_the_runner_reads_the_quota_with_its_logins_token_and_tells_the_numbers_alone(tmp_path, monkeypatch):
@@ -138,8 +189,9 @@ def test_the_runner_reads_the_quota_with_its_logins_token_and_tells_the_numbers_
     reader.read(NOW)
     assert asked[-1] == "a long-lived token"
     monkeypatch.setenv("ANTHROPIC_API_KEY", "a key")
-    reader.read(NOW)
-    assert asked[-1] == "a long-lived token" and "no quota of a login" in reader.reading["error"]
+    reader.read(NOW)  # every token paid: nothing to ask
+    assert asked[-1] == "a long-lived token" and len(asked) == 2
+    assert reader.reading == {"read": NOW, "windows": {}, "extra": None, "key": True, "error": ""}
 
 
 def test_a_reading_asks_anthropic_as_claude_codes_usage_does(monkeypatch):
@@ -176,12 +228,14 @@ def test_an_agent_at_the_limit_leaves_it_for_its_runner(tmp_path, monkeypatch):
     assert not tell(limit) and told(tmp_path) is None  # no runner's scratch to leave it in
     monkeypatch.setenv("TMPDIR", str(tmp_path))
     assert tell(limit)
-    assert told(tmp_path) == {"window": "five_hour", "resets": NOW, "text": "The Claude login met its usage limit."}
+    said = {"window": "five_hour", "resets": NOW, "extra": False, "text": "The Claude login met its usage limit."}
+    assert told(tmp_path) == said
+    assert tell(UsageLimit("It may pay no more.", "five_hour", NOW, extra=True)) and told(tmp_path)["extra"] is True
 
 
-def pool_of(tmp_path, share=50.0):
-    """Return a pool of Claude and CERN models, whose user pledges them with `share` of their Claude quota, and their
-    runner.
+def pool_of(tmp_path, share=50.0, extra=0.0):
+    """Return a pool of Claude and CERN models, whose user pledges them with `share` of the week of their Claude
+    subscription and `extra` dollars a day of extra usage, and their runner.
     """
     board = Board(tmp_path / "board.db")
     models = {
@@ -190,27 +244,27 @@ def pool_of(tmp_path, share=50.0):
         "glm": CernModel(name="glm", family="glm", id="glm-x", context=32768),
     }
     pool = Pool(models, board)
-    board.set_pledge("ann", {"opus": 5, "fable": 1, "glm": 2}, 0.0, share)
+    board.set_pledge("ann", {"opus": 5, "fable": 1, "glm": 2}, extra, share)
     return pool, pool.hello("ann", "pc18", {}, None)
 
 
-def test_a_claude_pledge_takes_no_agent_past_its_share_of_the_quota(tmp_path):
+def test_a_claude_pledge_takes_no_agent_past_its_share_of_the_week(tmp_path):
     pool, runner = pool_of(tmp_path)
     assert runner.quota_pct == 50.0 and pool.poll(runner.token, {}, 0)["quota"]  # its runner reads the quota
     assert pool.admits("a", "ann", "opus", None)
     now = time.time()
-    reading = {"read": now, "windows": {"five_hour": at(60, now + 3600), "seven_day": at(20, now + 86400)}}
+    reading = {"read": now, "windows": {"five_hour": at(99, now + 3600), "seven_day": at(60, now + 86400)}}
     pool.poll(runner.token, {"quota": reading}, 0)
     assert not pool.admits("a", "ann", "opus", None) and pool.admits("a", "ann", "glm", None)  # CERN goes on
     listed = pool.listing()[0]
-    assert listed["quota"] == reading and listed["quota_pct"] == 50.0
-    assert listed["quota_why"].startswith("its 5-hour use is at 60%, and the swarm stops at 50%")
+    assert listed["quota"] == reading and listed["quota_pct"] == 50.0 and listed["extra_usd"] == 0.0
+    assert listed["quota_why"].startswith("its weekly use is at 60%, and the swarm stops at 50%")
     supply = pool.supply()["opus"]
     assert (supply["online"], supply["free"]) == (0, 0)
-    assert supply["why"].startswith("the Claude login of ann: its 5-hour use is at 60%")
-    # The Admin's wake, on its owner's login: while any quota is left, whatever the share.
+    assert supply["why"].startswith("the Claude login of ann: its weekly use is at 60%")
+    # The Admin's wake, on its owner's login: while any of the week is left, whatever the share.
     assert pool.start("a", "ann", "wake", "m", [], {}, tmp_path / "log", "opus", True, own=True) == "ann"
-    with pytest.raises(RuntimeError, match="the Claude login of ann: its 5-hour use is at 60%"):
+    with pytest.raises(RuntimeError, match="the Claude login of ann: its weekly use is at 60%"):
         pool.start("a", "ann", "t1", "m", [], {}, tmp_path / "log", "opus", False)
     pool.set_pledge("ann", {"opus": 5, "fable": 1, "glm": 2}, 0, 70)  # a larger share: at once
     assert runner.quota_pct == 70.0 and pool.admits("a", "ann", "opus", None)
@@ -220,7 +274,7 @@ def test_a_claude_pledge_takes_no_agent_past_its_share_of_the_quota(tmp_path):
     assert not pool.admits("a", "ann", "fable", None) and pool.admits("a", "ann", "opus", None)
     reading["windows"] = {"seven_day": at(100, now + 86400)}  # all of the week
     pool.poll(runner.token, {"quota": reading}, 0)
-    with pytest.raises(RuntimeError, match=r"No runner can take a process on opus .*weekly use is at 100%"):
+    with pytest.raises(RuntimeError, match=r"No runner can take .*weekly limit is used up, .*pledges no extra usage"):
         pool.start("a", "ann", "wake2", "m", [], {}, tmp_path / "log", "opus", True, own=True)
     pool.set_pledge("ann", {"glm": 2}, 0, 70)  # Claude no more: its runner reads the quota no more
     assert not pool.poll(runner.token, {}, 0)["quota"] and pool.listing()[0]["quota"] is None
@@ -240,7 +294,8 @@ def test_an_agent_at_the_usage_limit_keeps_its_login_off_until_the_limit_resets(
     assert pool.processes["a/t1"].code == LIMIT_EXIT and runner.limit["until"] == resets
     assert not pool.admits("a", "ann", "opus", None) and not pool.admits("a", "ann", "fable", None)
     assert pool.admits("a", "ann", "glm", None)
-    assert pool.listing()[0]["quota_why"].startswith("it met its 5-hour usage limit, until ")
+    why = pool.listing()[0]["quota_why"]
+    assert why.startswith("it met its 5-hour limit, until ") and why.endswith(", and Anthropic refused it extra usage")
     runner.limit["until"] = time.time() - 1  # it reset
     assert pool.admits("a", "ann", "opus", None)
     pool.start("a", "ann", "t3", "m", [], {}, tmp_path / "log", "opus", False)
@@ -250,6 +305,43 @@ def test_an_agent_at_the_usage_limit_keeps_its_login_off_until_the_limit_resets(
     early = runner.limit["until"]
     pool._hold(runner, {"window": "five_hour", "resets": time.time() + 60})  # an earlier end never shortens a hold
     assert runner.limit["until"] == early
+
+
+def test_a_pledge_pays_extra_usage_up_to_its_dollars_of_the_day_a_part_to_each_agent(tmp_path):
+    pool, runner = pool_of(tmp_path)
+    now = time.time()
+    spent = {"read": now, "windows": {"five_hour": at(100, now + 3600), "seven_day": at(20, now + 86400)}}
+    pool.poll(runner.token, {"quota": spent}, 0)
+    assert not pool.admits("a", "ann", "opus", None)  # the 5 hours spent, and no extra usage pledged
+    assert pool.listing()[0]["quota_why"].endswith(", and its user pledges no extra usage")
+    pool.set_pledge("ann", {"opus": 5, "fable": 1, "glm": 2}, 4.0, 50)
+    assert runner.extra_usd == 4.0 and pool.admits("a", "ann", "opus", None)  # on extra usage now
+    log = tmp_path / "log"
+    for key in ("t1", "t2", "t3", "t4"):
+        pool.start("a", "ann", key, "m", [], {}, log, "opus", False)
+        assert runner.jobs[-1]["env"][EXTRA_VARIABLE] == "1"  # a quarter of the day's dollars, at most
+    assert pool.processes["a/t1"].extra == 1.0 and not pool.admits("a", "ann", "opus", None)
+    why = pool.listing()[0]["quota_why"]
+    assert why.endswith("the rest of the $4 of extra usage a day its user pledges is with agents that run")
+    pool.start("a", "ann", "c1", "m", [], {}, log, "glm", False)  # a CERN model pays nothing of it
+    assert EXTRA_VARIABLE not in runner.jobs[-1]["env"] and pool.processes["a/c1"].extra == 0.0
+    pool.board.scope("a").record_usage("w", "opus", "claude", usd=0.5, runner="ann", extra_usd=0.4)  # t1 paid $0.40
+    pool.poll(runner.token, {"exits": {"a/t1": 0}}, 0)  # and ended: what it paid counts at once
+    assert pool.listing()[0]["extra_today"] == 0.4 and pool.admits("a", "ann", "opus", None)
+    pool.start("a", "ann", "t5", "m", [], {}, log, "opus", False)
+    assert runner.jobs[-1]["env"][EXTRA_VARIABLE] == "0.6"  # what is left: $4, less $0.40 paid and $3 given
+    pool.board.scope("a").record_usage("w", "opus", "claude", usd=5.0, runner="ann", extra_usd=3.6)  # the others
+    pool.poll(runner.token, {"exits": {f"a/{key}": 0 for key in ("t2", "t3", "t4", "t5")}}, 0)
+    assert not pool.admits("a", "ann", "opus", None)
+    assert pool.listing()[0]["quota_why"].endswith(", and the swarm spent the $4 of extra usage a day its user pledges")
+    spent["windows"]["five_hour"] = at(40, now + 3600)  # the 5 hours reset: the subscription again
+    pool.poll(runner.token, {"quota": spent}, 0)
+    assert pool.admits("a", "ann", "opus", None)
+    pool.start("a", "ann", "t6", "m", [], {}, log, "opus", False)
+    assert runner.jobs[-1]["env"][EXTRA_VARIABLE] == "0"  # it stops itself if the subscription is spent again
+    pool.board.scope("a").record_usage("w", "opus", "claude", usd=1.0, runner="bob", extra_usd=1.0)
+    pool.forget_spend()
+    assert pool.extra_today("ann") == 4.0  # another login's extra usage is not ann's
 
 
 class Ended:

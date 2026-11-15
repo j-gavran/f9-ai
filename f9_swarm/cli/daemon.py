@@ -102,10 +102,10 @@ def login(
 
 
 def ask_pledge(config: Config, token: str, ask: Callable[[str], str]) -> dict[str, Any]:
-    """Ask what you pledge the swarm: agents at once on each model of your Claude account and of your CERN models,
-    the share of your Claude quota they may use, and the dollars a day they may spend; send it to the daemon, and
-    return your pledge. Nothing is pledged unless you say so: each answer is no, and each count 0, until you pledged
-    it before.
+    """Ask what you pledge the swarm: agents at once on each model of your Claude account and of your CERN models;
+    the share of the week of your Claude subscription they may use, and the dollars a day of extra usage they may
+    spend once it is spent; send it to the daemon, and return your pledge. Nothing is pledged unless you say so: each
+    answer is no, and each count 0, until you pledged it before.
     """
     link = DaemonLink.of(config)
     found = link.call("GET", "/api/pledge", token, retry=CHECK_SECONDS)
@@ -136,14 +136,13 @@ def ask_pledge(config: Config, token: str, ask: Callable[[str], str]) -> dict[st
             _print(
                 f"A pledge of your Claude account is at least {least} agents at once in all, not {given}: give more."
             )
-    share = float(old["quota_pct"])
+    share, extra = float(old["quota_pct"]), float(old["extra_usd"])  # none at first: Anthropic bills it by the token
     if any(models.get(model["name"]) for model in found["models"] if model["backend"] == "claude"):
-        question = "At most what percent of your Claude quota, of the week and of each 5 hours, may it use?"
+        question = "At most what percent of the week of your Claude subscription may it use? Of each 5 hours, all"
         share = percent(ask, question, share)
-    daily = float(old["daily_usd"])  # none at first: the accounts are subscriptions
-    if any(models.values()):
-        daily = dollars(ask, "At most how many dollars a day may it spend? 0 for no cap", daily)
-    answer = link.call("POST", "/api/pledge", token, {"models": models, "daily_usd": daily, "quota_pct": share})
+        question = "Once your subscription is spent, at most how many dollars a day of extra usage? 0 for none"
+        extra = dollars(ask, question, extra)
+    answer = link.call("POST", "/api/pledge", token, {"models": models, "extra_usd": extra, "quota_pct": share})
     return dict(answer["pledge"])
 
 
@@ -222,7 +221,7 @@ def dollars(ask: Callable[[str], str], question: str, default: float) -> float:
             value = -1.0
         if 0 <= value < float("inf"):
             return value
-        _print("Give 0, for no cap, or more dollars.")
+        _print("Give 0, for none, or more dollars.")
 
 
 def percent(ask: Callable[[str], str], question: str, default: float) -> float:
@@ -241,15 +240,18 @@ def percent(ask: Callable[[str], str], question: str, default: float) -> float:
 
 
 def pledge_text(pledge: dict[str, Any], config: Config) -> str:
-    """Return what `pledge` gives the swarm, in a line: of a Claude model, the share of the quota too."""
+    """Return what `pledge` gives the swarm, in a line: of a Claude model, the share of the week of the subscription
+    and the extra usage too.
+    """
     given = ", ".join(f"{name} x{count}" for name, count in pledge["models"].items())
     if not given:
         return "nothing but the GPU pcs, which are everyone's"
-    claude = any(isinstance(config.models.get(name), ClaudeModel) for name in pledge["models"])
-    share = f", up to {pledge['quota_pct']:g}% of your Claude quota" if claude else ""
-    return (
-        f"{given}{share}, {f'at most ${pledge["daily_usd"]:g} a day' if pledge['daily_usd'] else 'with no cap a day'}"
+    if not any(isinstance(config.models.get(name), ClaudeModel) for name in pledge["models"]):
+        return given
+    extra = (
+        f"${pledge['extra_usd']:g} a day of extra usage once it is spent" if pledge["extra_usd"] else "no extra usage"
     )
+    return f"{given}, up to {pledge['quota_pct']:g}% of the week of your Claude subscription and {extra}"
 
 
 def daemon_pid(settings: DaemonConfig) -> int | None:

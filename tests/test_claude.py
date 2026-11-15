@@ -18,6 +18,10 @@ from f9_swarm.agents.runs import Run, RunStore
 
 FAKE_CLAUDE = Path(__file__).with_name("fake_claude.py")
 MODEL = ClaudeModel(name="haiku", family="claude", id="claude-test")
+OPUS = ClaudeModel(
+    name="opus", family="claude-opus", id="claude-test", input_usd=5.0, output_usd=25.0, cache_read_usd=0.5
+)
+SECOND = (110 * 5.0 + 800 * 0.5 + 20 * 25.0) / 1e6  # what the second turn of the fake costs on it
 
 
 @pytest.fixture
@@ -115,7 +119,7 @@ def test_a_session_at_its_logins_usage_limit_says_which_and_until_when(claude, t
     monkeypatch.setenv("FAKE_CLAUDE_END", "limit")  # Claude Code tells the limit met, then ends with what it says
     with pytest.raises(UsageLimit, match="You've hit your limit") as met:
         ClaudeSession(config, MODEL).execute(new_run(tmp_path), store)
-    assert (met.value.window, met.value.resets) == ("five_hour", 1800000000.0)
+    assert (met.value.window, met.value.resets, met.value.extra) == ("five_hour", 1800000000.0, False)  # refused
     monkeypatch.setenv("FAKE_CLAUDE_END", "limit-text")  # an older Claude Code, which says it in words alone
     with pytest.raises(UsageLimit) as met:
         ClaudeSession(config, MODEL).execute(new_run(tmp_path), store)
@@ -130,6 +134,48 @@ def test_a_session_at_its_logins_usage_limit_says_which_and_until_when(claude, t
     with pytest.raises(RuntimeError) as other:
         ClaudeSession(config, MODEL).execute(new_run(tmp_path), store)
     assert not isinstance(other.value, UsageLimit)
+
+
+def test_a_session_on_extra_usage_pays_what_its_options_allow_and_stops_there(claude, tmp_path, monkeypatch):
+    config, _ = claude
+    store = RunStore(tmp_path / "runs")
+    monkeypatch.setenv("FAKE_CLAUDE_END", "overage")  # its first turn on the subscription; then the 5 hours are spent
+    run = new_run(tmp_path)  # of its user's own, outside the swarm: no cap of its own
+    assert ClaudeSession(config, OPUS).execute(run, store) == "main is in cli.py."
+    assert run.extra_usd == pytest.approx(SECOND) and run.cost_usd == 0.0042  # its second turn alone, paid so
+    run = new_run(tmp_path)
+    assert ClaudeSession(config, OPUS, options=SessionOptions(extra_usd=1.0)).execute(run, store) != ""
+    assert run.extra_usd == pytest.approx(SECOND) and store.load(run.id).extra_usd == pytest.approx(SECOND)
+    run = new_run(tmp_path)
+    with pytest.raises(UsageLimit, match=r"may pay \$0 of extra usage") as met:
+        ClaudeSession(config, OPUS, options=SessionOptions(extra_usd=0.0)).execute(run, store)
+    assert (met.value.window, met.value.resets, met.value.extra) == ("five_hour", 1800000000.0, True)
+    assert run.extra_usd == 0.0 and run.turns == 1  # it stopped as Claude Code said that the requests are paid
+    run = new_run(tmp_path)
+    with pytest.raises(UsageLimit) as met:
+        ClaudeSession(config, OPUS, options=SessionOptions(extra_usd=SECOND / 2)).execute(run, store)
+    assert met.value.extra and run.extra_usd == pytest.approx(SECOND)  # past it by the request it was in, at most
+    monkeypatch.setenv("FAKE_CLAUDE_END", "overage-reset")  # the 5 hours reset after its second turn
+    run = new_run(tmp_path)
+    assert ClaudeSession(config, OPUS, options=SessionOptions(extra_usd=1.0)).execute(run, store) != ""
+    assert run.turns == 3 and run.extra_usd == pytest.approx(SECOND)  # its third turn on the subscription again
+    monkeypatch.setenv("FAKE_CLAUDE_END", "rejected-done")  # a limit met, with no extra usage: nothing paid
+    run = new_run(tmp_path)
+    assert ClaudeSession(config, OPUS, options=SessionOptions(extra_usd=0.0)).execute(run, store) != ""
+    assert run.extra_usd == 0.0
+
+
+def test_a_session_on_a_key_of_anthropics_api_pays_every_token(claude, tmp_path, monkeypatch):
+    config, _ = claude
+    store = RunStore(tmp_path / "runs")
+    monkeypatch.setenv("FAKE_CLAUDE_END", "key")  # as its first event says
+    run = new_run(tmp_path)
+    assert ClaudeSession(config, OPUS, options=SessionOptions(extra_usd=1.0)).execute(run, store) != ""
+    assert run.extra_usd == run.cost_usd == 0.0042  # all of it, as Claude Code counts it
+    run = new_run(tmp_path)
+    with pytest.raises(UsageLimit, match="key of Anthropic's API") as met:
+        ClaudeSession(config, OPUS, options=SessionOptions(extra_usd=0.0)).execute(run, store)
+    assert (met.value.window, met.value.resets, met.value.extra, run.turns) == ("", 0.0, True, 0)  # before a request
 
 
 def test_the_board_comes_as_mcp_tools(tmp_path):

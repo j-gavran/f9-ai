@@ -62,7 +62,8 @@ class Subagent:
     runner: str = ""  # whose runner runs it, whose pledge gives its model
     result: dict[str, Any] = field(default_factory=dict)  # as `f9-swarm run --json` has it
     client: str = ""  # what started it: Claude Code, VS Code, f9-swarm run
-    used: tuple[int, int, int, float, int] = (0, 0, 0, 0.0, 0)  # tokens in, cached and out, dollars, requests: as told
+    # Tokens in, cached and out, dollars, requests, and the dollars paid on top of a Claude subscription: as told.
+    used: tuple[int, int, int, float, int, float] = (0, 0, 0, 0.0, 0, 0.0)
     tools: dict[str, int] = field(default_factory=dict)  # its tool calls, as it last told them
     cap_usd: float = 0.0  # it stops at its next turn once it spent this, such as a pass of a distillation; 0: no cap
 
@@ -272,6 +273,7 @@ class Subagents:
         counts = (
             int(data.get("prompt_tokens") or 0), int(data.get("cached_tokens") or 0),
             int(data.get("completion_tokens") or 0), float(data.get("usd") or 0.0), int(data.get("turns") or 0),
+            float(data.get("extra_usd") or 0.0),
         )  # fmt: skip
         last = agent.used
         if counts == last or any(now < before for now, before in zip(counts, last, strict=True)):
@@ -280,6 +282,7 @@ class Subagents:
             agent.id, agent.model, tier_of(self.config, agent.model), input_tokens=counts[0] - last[0],
             cached_tokens=counts[1] - last[1], output_tokens=counts[2] - last[2], usd=counts[3] - last[3],
             role="subagent", runner=agent.runner, client=agent.client, requests=counts[4] - last[4],
+            extra_usd=counts[5] - last[5],
         )  # fmt: skip
         agent.used = counts
 

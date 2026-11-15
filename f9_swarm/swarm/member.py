@@ -43,7 +43,7 @@ from f9_swarm.swarm.branches import (
 from f9_swarm.swarm.branches import checkout as checkout_branch
 from f9_swarm.swarm.client import HubClient, HubError, api_client, api_env
 from f9_swarm.swarm.lifecycle import files_of, scratch_of
-from f9_swarm.swarm.quota import LIMIT_EXIT, tell
+from f9_swarm.swarm.quota import LIMIT_EXIT, allowance, tell
 from f9_swarm.swarm.roles import CrewAgent, Skill, spec_of
 from f9_swarm.swarm.tools import TITLES, SwarmTools, board_tools, render
 
@@ -346,8 +346,8 @@ def heartbeat(client: HubClient, task: dict[str, Any], model: str) -> Any:
             {
                 "task": task["id"], "attempt": task["attempts"], "model": model, "run": run.id, "turns": run.turns,
                 "prompt_tokens": run.prompt_tokens, "cached_tokens": run.cached_tokens,
-                "completion_tokens": run.completion_tokens, "usd": run.cost_usd, "calls": calls[-5:],
-                "work_tokens": run.work_tokens, "tools": run.tool_counts(),
+                "completion_tokens": run.completion_tokens, "usd": run.cost_usd, "extra_usd": run.extra_usd,
+                "calls": calls[-5:], "work_tokens": run.work_tokens, "tools": run.tool_counts(),
             },
         )  # fmt: skip
         return Directive(messages=answer["messages"], stop=answer["stop"], cancelled=answer["cancelled"])
@@ -490,6 +490,7 @@ def claude_session(
         mcp_tools=allowed,
         write_dirs=[str(scratch)] if scratch is not None and scratch.is_dir() else [],
         settings=settings,
+        extra_usd=allowance(),
     )
     try:
         return ClaudeSession(config.claude, model, effort, options, before_turn=beat).execute(run, store)
@@ -564,7 +565,7 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
             final = claude_session(
                 claude, model, effort, directory, client, task, run, store, beat, prompt, branch, scratch, atlas
             )  # fmt: skip
-        except UsageLimit as e:  # no quota left on its login now: the task goes back to open, its work on its branch
+        except UsageLimit as e:  # its login's subscription is spent: the task goes back to open, its work on its branch
             logger.warning(f"The Claude session met the usage limit of its login: {e}")
             run.status, final, met = "error", f"Stopped: {e}", e
         except RuntimeError as e:  # its cost is metered and its work kept below, and the task goes on or fails

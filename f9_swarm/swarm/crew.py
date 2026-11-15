@@ -211,7 +211,7 @@ class Crew:
         self.hosts_report: list[dict[str, Any]] = []  # the hub's last probe, for the free slots
         self.executor = executor or LocalExecutor()  # where the processes of the tasks run
         # Per attempt at a task: its tokens and dollars at its last heartbeat.
-        self._last: dict[tuple[int, int], tuple[int, int, int, float, int]] = {}
+        self._last: dict[tuple[int, int], tuple[int, int, int, float, int, float]] = {}
         self._tools: dict[tuple[int, int], dict[str, int]] = {}  # each attempt's tool calls, as it last told
         self._round_checked = 0.0  # when the hub last counted the new posts for a round of its own
         (directory / "logs").mkdir(exist_ok=True)
@@ -2170,9 +2170,10 @@ class Crew:
                 continue
             self.executor.forget(key)
             if task is not None and task["status"] == "working" and code == LIMIT_EXIT:
-                # Its Claude login met its usage limit, no fault of the task's: on the pool the login takes no agent
-                # until the limit resets, and the task waits for another; else each run would meet it, and count.
-                self._release(task, "its Claude login met its usage limit", failed=not self.executor.shared)
+                # Its Claude login met a limit, no fault of the task's: its subscription spent, and Anthropic refused
+                # more or the session paid what it might on top. On the pool the login takes agents only on extra
+                # usage until the limit resets, and the task waits for one; else each run would meet it, and count.
+                self._release(task, "its Claude login met a limit", failed=not self.executor.shared)
             elif task is not None and task["status"] == "working":
                 self._release(task, f"its process ended with code {code} before it reported")
             elif task is not None and task["status"] == "cancelled" and task["assignee"]:
@@ -2364,8 +2365,9 @@ class Crew:
             int(data.get("completion_tokens") or 0),
             float(data.get("usd") or 0.0),
             int(data.get("turns") or 0),
+            float(data.get("extra_usd") or 0.0),
         )
-        last = self._last.get(key, (0, 0, 0, 0.0, 0))
+        last = self._last.get(key, (0, 0, 0, 0.0, 0, 0.0))
         if counts == last:
             return
         model = self.config.models.get(model_name)
@@ -2374,6 +2376,7 @@ class Crew:
             actor.name, model_name, tier, input_tokens=counts[0] - last[0], cached_tokens=counts[1] - last[1],
             output_tokens=counts[2] - last[2], usd=counts[3] - last[3], role=self.spec_of(actor.name).role,
             task=task["id"], runner=self.executor.where(task_key(task["id"])), requests=max(counts[4] - last[4], 0),
+            extra_usd=max(counts[5] - last[5], 0.0),
         )  # fmt: skip
         self._last[key] = counts
 

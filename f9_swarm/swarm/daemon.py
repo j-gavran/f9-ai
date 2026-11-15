@@ -1054,7 +1054,7 @@ class Swarm:
 
     def pledge(self, user: str) -> dict[str, Any]:
         """Return the pledge of `user`, for the website and `f9-swarm login`: what they give the swarm, the models
-        they may pledge, their runner, and what their pledge paid today.
+        they may pledge, their runner, and what their Claude login paid of extra usage today.
         """
         models = []
         for model in self.config.models.values():
@@ -1064,19 +1064,20 @@ class Swarm:
         runner = next((found for found in self.pool.listing() if found["user"] == user), None)
         return {
             "user": user, "pledge": self.board.pledge_of(user), "models": models, "runner": runner,
-            "spent_today": self.pool.spent_today(user), "max_agents": MAX_PLEDGE, "min_claude": MIN_CLAUDE,
+            "extra_today": self.pool.extra_today(user), "max_agents": MAX_PLEDGE, "min_claude": MIN_CLAUDE,
         }  # fmt: skip
 
     def set_pledge(self, user: str, data: dict[str, Any]) -> dict[str, Any]:
-        """Keep what `user` pledges the swarm, and return their pledge as `pledge` does: the share of their Claude
-        quota they had, unless they give another.
+        """Keep what `user` pledges the swarm, and return their pledge as `pledge` does: the share of the week of their
+        Claude subscription and the dollars a day of extra usage they had, unless they give others.
         """
-        share = data.get("quota_pct", self.board.pledge_of(user)["quota_pct"])
-        pledge = self.pool.set_pledge(user, data.get("models") or {}, data.get("daily_usd"), share)
+        old = self.board.pledge_of(user)
+        share, extra = data.get("quota_pct", old["quota_pct"]), data.get("extra_usd", old["extra_usd"])
+        pledge = self.pool.set_pledge(user, data.get("models") or {}, extra, share)
         self._front = None  # the front page shows every pledge
         given = ", ".join(f"{name} x{count}" for name, count in pledge["models"].items()) or "nothing but the GPU pcs"
-        cap = f"at most ${pledge['daily_usd']:g} a day" if pledge["daily_usd"] else "no cap a day"
-        logger.info(f"{user} pledges {given}, {cap}, up to {pledge['quota_pct']:g}% of their Claude quota")
+        paid = f"up to ${pledge['extra_usd']:g} a day of extra usage" if pledge["extra_usd"] else "no extra usage"
+        logger.info(f"{user} pledges {given}, up to {pledge['quota_pct']:g}% of their Claude week and {paid}")
         return self.pledge(user)
 
     # The rounds.
@@ -1890,7 +1891,7 @@ class DaemonHandler(BaseHTTPRequestHandler):
             logger.info(f"The runner of {user} on {runner.host} gives {given}")
             return {
                 "runner": runner.token, "poll": swarm.settings.poll_seconds, "forums": str(swarm.forums),
-                "pledge": runner.pledge, "daily_usd": runner.daily_usd,
+                "pledge": runner.pledge, "extra_usd": runner.extra_usd,
             }  # fmt: skip
         if parts == ["poll"]:
             wait = min(float(data.get("wait") or 0), swarm.settings.poll_seconds)

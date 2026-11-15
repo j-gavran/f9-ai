@@ -40,18 +40,24 @@ READ_GIT = [
 EFFORTS = ("low", "medium", "high", "xhigh", "max")  # what `claude --effort` takes
 # What Claude Code says of a usage limit its login met, in the result or the error of a session that ends at it.
 LIMIT_WORDS = re.compile(r"hit your limit|usage limit|limit reached", re.IGNORECASE)
+# Where the credential of a session comes from, as Claude Code's first event says, when it is a key of Anthropic's
+# API, which pays every token: not the subscription of a login.
+PAID_KEYS = ("ANTHROPIC_API_KEY", "apiKeyHelper", "/login managed key")
+KEY = "key"  # what a session pays for, on such a key: every token
 
 
 class UsageLimit(RuntimeError):
-    """A session met a usage limit of its Claude login, as Anthropic counts it: of the 5-hour window, of the week, or
-    of a model's weekly share. `window` names it as Claude Code does, such as five_hour, and `resets` is when it
-    resets, in seconds since the epoch; empty when the session did not say.
+    """A session met a limit of its Claude login, as Anthropic counts it: of the 5 hours, of the week, or of a model's
+    weekly share. `window` names it as Claude Code does, such as five_hour, and `resets` is when it resets, in seconds
+    since the epoch; empty when the session did not say. `extra` when Anthropic would have gone on, on extra usage,
+    and the session stopped itself, at what it may pay on top of the subscription; else Anthropic refused it.
     """
 
-    def __init__(self, text: str, window: str = "", resets: float = 0.0) -> None:
+    def __init__(self, text: str, window: str = "", resets: float = 0.0, extra: bool = False) -> None:
         super().__init__(text)
         self.window = window
         self.resets = resets
+        self.extra = extra
 
 
 @dataclass
@@ -112,6 +118,9 @@ class SessionOptions:
     mcp_tools: list[str] = field(default_factory=list)  # the MCP tools it may call, such as mcp__swarm__post
     write_dirs: list[str] = field(default_factory=list)  # where it may write besides its working directory: its scratch
     settings: Path | None = None  # a settings file of Claude Code, such as the sandbox of another user's task
+    # The dollars it may pay on top of its login's subscription: of extra usage once the subscription is spent, or on a
+    # key of Anthropic's API, where every token is paid; it stops itself there. None for no cap: its user's own.
+    extra_usd: float | None = None
 
 
 def price(model: ClaudeModel, usage: dict[str, Any]) -> float:
@@ -210,18 +219,23 @@ class ClaudeSession:
         self.effort = effort
         self.options = options or SessionOptions()
         self._base = (0, 0, 0, 0.0)  # the run's tokens and dollars before this session
+        self._base_extra = 0.0  # what the run paid on top of the subscription before this session
         self._usage: dict[str, dict[str, Any]] = {}  # the usage of each response of the session, by message id
         self.before_turn = before_turn  # asked at every new turn; it can stop the session, not talk to it
-        self._limit: tuple[str, float] | None = (
-            None  # the usage limit its login met, as Claude Code said: window, reset
-        )
+        self._limit: tuple[str, float] | None = None  # the limit Anthropic refused it past, as Claude Code said
+        # While what it uses is paid on top of the subscription: the limit spent, window and reset, or KEY.
+        self._paid: tuple[str, float] | None = None
+        self._paid_ids: set[str] = set()  # the responses paid on top of the subscription
 
     def execute(self, run: Run, store: RunStore) -> str:
         """Run the session for the last user message of `run` and return its final report."""
         start = time.monotonic()
         self._base = (run.prompt_tokens, run.cached_tokens, run.completion_tokens, run.cost_usd)
+        self._base_extra = run.extra_usd
         self._usage = {}
         self._limit = None
+        self._paid = None
+        self._paid_ids = set()
         command = session_command(self.config, self.model, run.mode, self.effort, self.options, run.workdir)
         task = str(run.messages[-1]["content"])
         logger.debug(f"Starting {self.model.name}: {' '.join(command[:4])} ...")
@@ -237,6 +251,7 @@ class ClaudeSession:
         )
         result: dict[str, Any] | None = None
         stopped: str | None = None
+        paid_up = False  # it may pay no more on top of the subscription
         try:
             if process.stdout is None:
                 raise RuntimeError("Claude Code has no output stream.")
@@ -249,22 +264,33 @@ class ClaudeSession:
                     continue
                 if event.get("type") == "rate_limit_event":
                     self._limited(event)
-                    continue
-                turns = run.turns
-                self._record(run, event)
-                store.save(run)
-                if self.before_turn is not None and run.turns > turns:
-                    stopped = self.before_turn(run).stop
-                    if stopped is not None:
-                        logger.info(f"Stopping: {stopped}")
-                        os.killpg(process.pid, signal.SIGTERM)
-                        break
+                elif event.get("type") == "system" and event.get("subtype") == "init":
+                    if event.get("apiKeySource") in PAID_KEYS:
+                        self._paid = (KEY, 0.0)
+                else:
+                    turns = run.turns
+                    self._record(run, event)
+                    store.save(run)
+                    if self.before_turn is not None and run.turns > turns:
+                        stopped = self.before_turn(run).stop
+                        if stopped is not None:
+                            logger.info(f"Stopping: {stopped}")
+                            os.killpg(process.pid, signal.SIGTERM)
+                            break
+                if self._paid_up(run):
+                    paid_up = True
+                    logger.info(f"Stopping: it may pay no more on top of its subscription, ${self.options.extra_usd:g}")
+                    os.killpg(process.pid, signal.SIGTERM)
+                    break
             process.wait()
         except BaseException:
             os.killpg(process.pid, signal.SIGTERM)
             process.wait()
             raise
         run.elapsed_s = round(run.elapsed_s + time.monotonic() - start, 1)
+        if paid_up:
+            store.save(run)
+            raise self._extra_spent()
         if stopped is not None:
             # A stopped session ends without its result: the last text it wrote is its report.
             run.status = "stopped"
@@ -293,14 +319,39 @@ class ClaudeSession:
         return run.final or ""
 
     def _limited(self, event: dict[str, Any]) -> None:
-        """Keep the usage limit that `event` says the login met: Claude Code tells the state of its login's limits
-        whenever it changes, as rejected once a request met one.
+        """Keep what `event` says of the login's limits: Claude Code tells their state whenever it changes, as
+        rejected once a request met one; and with extra usage on, as using it, while Anthropic bills the requests by
+        the token, until the limit resets.
         """
         info = event.get("rate_limit_info")
-        if isinstance(info, dict) and info.get("status") == "rejected":
-            resets = info.get("resetsAt")
-            when = float(resets) if isinstance(resets, int | float) and not isinstance(resets, bool) else 0.0
-            self._limit = (str(info.get("rateLimitType") or ""), when)
+        if not isinstance(info, dict) or (self._paid is not None and self._paid[0] == KEY):
+            return
+        resets = info.get("resetsAt")
+        when = float(resets) if isinstance(resets, int | float) and not isinstance(resets, bool) else 0.0
+        window = str(info.get("rateLimitType") or "")
+        if info.get("isUsingOverage") is True:
+            self._paid = (window, when)
+            return
+        self._paid = None  # on the subscription, which reset
+        if info.get("status") == "rejected":
+            self._limit = (window, when)
+
+    def _paid_up(self, run: Run) -> bool:
+        """Return whether the session may pay no more on top of its login's subscription: it pays now, and paid what
+        its options allow, or more.
+        """
+        allowed = self.options.extra_usd
+        return allowed is not None and self._paid is not None and run.extra_usd - self._base_extra >= allowed
+
+    def _extra_spent(self) -> UsageLimit:
+        """Return the error of a session that stopped itself at what it may pay on top of its login's subscription."""
+        window, resets = self._paid or ("", 0.0)
+        allowed = f"${self.options.extra_usd:g}"
+        if window == KEY:
+            text = f"Claude Code runs on a key of Anthropic's API, which pays every token: it may pay {allowed}."
+            return UsageLimit(text, "", 0.0, extra=True)
+        text = f"The subscription of the Claude login is spent, and the session may pay {allowed} of extra usage."
+        return UsageLimit(text, window, resets, extra=True)
 
     def _usage_limit(self, text: str) -> UsageLimit:
         """Return the error of a session that ended at a usage limit of its login, `text` saying how it ended."""
@@ -320,8 +371,12 @@ class ClaudeSession:
         message = event.get("message") or {}
         if event.get("type") == "assistant" and message.get("id") and message.get("usage"):
             # Metered as it goes, so that a session stopped before its result still counts.
+            if self._paid is not None and message["id"] not in self._usage:
+                self._paid_ids.add(message["id"])  # a response after Claude Code said that the requests are paid
             self._usage[message["id"]] = message["usage"]
             self._meter(run, list(self._usage.values()), None)
+            paid = sum(price(self.model, self._usage[found]) for found in self._paid_ids)
+            run.extra_usd = round(self._base_extra + paid, 6)
         if event.get("type") == "assistant":
             text = []
             calls = []
@@ -376,6 +431,8 @@ class ClaudeSession:
     def _finish(self, run: Run, result: dict[str, Any]) -> None:
         # The result's totals stand for the session; its own dollars, where Claude Code reports them.
         self._meter(run, [result.get("usage") or {}], float(result.get("total_cost_usd") or 0.0))
+        if self._paid is not None and self._paid[0] == KEY:
+            run.extra_usd = round(self._base_extra + run.cost_usd - self._base[3], 6)  # every token of it
         final = str(result.get("result") or "")
         if result.get("is_error") or result.get("subtype") != "success":
             run.status = "error"

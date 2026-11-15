@@ -1,8 +1,9 @@
 """The pool of the swarm's daemon: the runners of the users, what each pledged, and the work handed to them.
 
 Every user pledges what their account brings, with `f9-swarm login` or on the website: Claude on their login and the
-CERN models on their key and tunnel, each for a number of agents at once, with a cap of dollars a day, and of Claude a
-share of its quota, see `quota`; their runner gives it while it runs. F9 pledges the GPU pcs: any runner reaches them, and a local model is free while its
+CERN models on their key and tunnel, each for a number of agents at once; of Claude, a share of the week of its
+subscription, and the dollars a day of extra usage it may spend once the subscription is spent, see `quota`. Their
+runner gives it while it runs. F9 pledges the GPU pcs: any runner reaches them, and a local model is free while its
 servers have a free slot. The pool hands the processes of every subforum to the runners, as fairly as it can between
 the users: a subforum takes a slot of a model that another user waits for only while its owner holds fewer of that
 model, in all their subforums, than the other user does; between the subforums of one user, the same by subforum.
@@ -28,13 +29,13 @@ from f9_swarm.swarm.allocations import ALL, SETTING, Allocations, taken_out, who
 from f9_swarm.swarm.board import SHARE, YOURS, Board, BoardError
 from f9_swarm.swarm.codebase import CODE
 from f9_swarm.swarm.executor import Executor
-from f9_swarm.swarm.quota import LIMIT_EXIT, blocked, hold
+from f9_swarm.swarm.quota import CENT, EXTRA_SHARE, EXTRA_VARIABLE, LIMIT_EXIT, blocked, clock, hold
 from f9_swarm.swarm.reservations import Reservation
 from f9_swarm.swarm.roles import slots
 
 SILENT_SECONDS = 90.0  # a runner that has not polled for this long is gone, and the processes it ran with it
 DEMAND_SECONDS = 30.0  # a subforum refused a model this recently waits for it
-SPEND_SECONDS = 30.0  # how long the dollars a pledge paid today are reused
+SPEND_SECONDS = 30.0  # how long the dollars of extra usage a Claude login spent today are reused
 GONE = -1  # the exit code of a process whose runner left
 LOCAL = "local"  # the readiness of the GPU pcs, for a runner: Kerberos to reach them
 ATLAS = "atlas-search"  # the readiness of ATLAS Search, for a runner: its user's token
@@ -73,11 +74,12 @@ def state_from_json(data: dict[str, Any]) -> HostState:
 
 
 def check_pledge(
-    models: dict[str, Any], pledge: Any, daily_usd: Any, quota_pct: Any = SHARE
+    models: dict[str, Any], pledge: Any, extra_usd: Any, quota_pct: Any = SHARE
 ) -> tuple[dict[str, int], float, float]:
-    """Return `pledge`, agents at once by model, `daily_usd` and `quota_pct`, checked: Claude and CERN models of the
-    swarm, 0 to MAX_PLEDGE agents each; 0 dollars a day, for no cap, or more; and 1 to 100 percent of the quota of the
-    Claude login, the share the swarm may use of it. The GPU pcs need no pledge.
+    """Return `pledge`, agents at once by model, `extra_usd` and `quota_pct`, checked: Claude and CERN models of the
+    swarm, 0 to MAX_PLEDGE agents each; the dollars a day of extra usage the swarm may spend once the Claude login's
+    subscription is spent, 0 for none, or more; and 1 to 100 percent of the week of that subscription, the share the
+    swarm may use of it. The GPU pcs need no pledge.
     """
     if not isinstance(pledge, dict):
         raise ValueError("A pledge maps each model to the agents it runs at once.")
@@ -104,18 +106,18 @@ def check_pledge(
             f"A pledge of your Claude account is at least {MIN_CLAUDE} agents at once in all, not {claude}."
         )
     try:
-        daily = float(daily_usd or 0)
+        extra = float(extra_usd or 0)
     except (TypeError, ValueError):
-        raise ValueError(f"The cap of a day is a number of dollars, not {daily_usd!r}.") from None
-    if not daily >= 0 or daily == float("inf"):
-        raise ValueError(f"The cap of a day is 0 dollars, for none, or more, not {daily_usd}.")
+        raise ValueError(f"The extra usage of a day is a number of dollars, not {extra_usd!r}.") from None
+    if isinstance(extra_usd, bool) or not extra >= 0 or extra == float("inf"):
+        raise ValueError(f"The extra usage of a day is 0 dollars, for none, or more, not {extra_usd}.")
     try:
         share = float(SHARE if quota_pct is None else quota_pct)
     except (TypeError, ValueError):
-        raise ValueError(f"The share of your Claude quota is a percent, not {quota_pct!r}.") from None
+        raise ValueError(f"The share of your Claude week is a percent, not {quota_pct!r}.") from None
     if isinstance(quota_pct, bool) or not 1 <= share <= 100:
-        raise ValueError(f"The share of your Claude quota is 1 to 100 percent, not {quota_pct}.")
-    return found, daily, share
+        raise ValueError(f"The share of your Claude week is 1 to 100 percent, not {quota_pct}.")
+    return found, extra, share
 
 
 @dataclass
@@ -134,6 +136,7 @@ class Process:
     started: float = field(default_factory=time.time)  # when the pool handed it to its runner
     lease: bool = False  # a slot leased to a request of its user's own session, which their runner makes itself
     metered: float = 0.0  # until when its GPU time is counted, of a slot of a local model outside the boards
+    extra: float = 0.0  # the dollars it may pay on top of its Claude login's subscription, given as it started
 
 
 @dataclass
@@ -157,7 +160,7 @@ class Runner:
     user: str
     host: str
     pledge: dict[str, int]  # agents at once, by model
-    daily_usd: float  # 0 for no cap
+    extra_usd: float  # dollars a day of extra usage its user's Claude login may pay once its subscription is spent
     ready: dict[str, str | None]  # by model, or LOCAL: why it cannot be used now, None when it can
     cern_ends: float | None  # when the eduVPN session to CERN of its user ends, None before their first sign-in
     token: str = field(default_factory=lambda: secrets.token_urlsafe(24))
@@ -169,9 +172,9 @@ class Runner:
     draining: bool = False  # a master drains it: it takes no new process, and those it runs finish
     restarts: bool = False  # of a version that restarts itself when a master asks
     restart: bool = False  # a master asked it to restart, once it runs nothing: it takes no new work meanwhile
-    quota_pct: float = SHARE  # the share of its user's Claude quota the swarm may use, in percent
+    quota_pct: float = SHARE  # the share of the week of its user's Claude subscription the swarm may use, in percent
     quota: dict[str, Any] | None = None  # what its user's Claude login used of its quota, as the runner last read it
-    limit: dict[str, Any] | None = None  # a usage limit that an agent on the login met: none on it until it resets
+    limit: dict[str, Any] | None = None  # a limit an agent on the login met: its subscription spent until it resets
 
 
 class Pool:
@@ -190,7 +193,7 @@ class Pool:
         self.probe: tuple[float, list[dict[str, Any]], list[str]] = (0.0, [], [])  # when, states, host names
         # The latest probe of each runner's user: a runner of an older config knows fewer servers than another.
         self.probes: dict[str, tuple[float, list[dict[str, Any]], list[str]]] = {}
-        self._spent: dict[str, tuple[float, float]] = {}  # user: (when, dollars today)
+        self._spent: dict[str, tuple[float, float]] = {}  # user: (when, dollars of extra usage today)
         self._unmetered: dict[tuple[str, str], float] = {}  # GPU-seconds outside the boards, by (forum, model)
         self.allocations = Allocations.load(board.swarm_setting(SETTING))  # what the masters allocate
         self.reserved = reservations.load(board.swarm_setting(reservations.SETTING))  # the pcs the users reserve
@@ -325,7 +328,7 @@ class Pool:
         pledge = self.board.pledge_of(user)
         models = {name: int(count) for name, count in pledge["models"].items() if name in self.models}
         runner = Runner(
-            user, host, models, float(pledge["daily_usd"]), ready, cern_ends, restarts=restarts,
+            user, host, models, float(pledge["extra_usd"]), ready, cern_ends, restarts=restarts,
             quota_pct=float(pledge["quota_pct"]),
         )  # fmt: skip
         with self._changed:
@@ -341,16 +344,17 @@ class Pool:
         with self._lock:
             return self.runners.get(token)
 
-    def set_pledge(self, user: str, pledge: Any, daily_usd: Any, quota_pct: Any = SHARE) -> dict[str, Any]:
-        """Keep what `user` pledges, agents at once by model, dollars a day and the share of their Claude quota, and
-        return it: their runner gives it from now on. Processes beyond a smaller pledge run to their end.
+    def set_pledge(self, user: str, pledge: Any, extra_usd: Any, quota_pct: Any = SHARE) -> dict[str, Any]:
+        """Keep what `user` pledges, agents at once by model, the dollars a day of extra usage and the share of the
+        week of their Claude subscription, and return it: their runner gives it from now on. Processes beyond a smaller
+        pledge run to their end, with what they may pay.
         """
-        models, daily, share = check_pledge(self.models, pledge, daily_usd, quota_pct)
-        self.board.set_pledge(user, models, daily, share)
+        models, extra, share = check_pledge(self.models, pledge, extra_usd, quota_pct)
+        self.board.set_pledge(user, models, extra, share)
         with self._changed:
             for runner in self.runners.values():
                 if runner.user == user:
-                    runner.pledge, runner.daily_usd, runner.quota_pct = dict(models), daily, share
+                    runner.pledge, runner.extra_usd, runner.quota_pct = dict(models), extra, share
             self._changed.notify_all()
         return self.board.pledge_of(user)
 
@@ -411,6 +415,8 @@ class Pool:
                 if process is not None and process.runner == token and process.code is None:
                     if int(code) == LIMIT_EXIT and self._claude(process.model):
                         self._hold(runner, limits.get(key))  # before its subforum hears the code, and starts another
+                    if process.extra:
+                        self._spent.pop(runner.user, None)  # it told what it paid before it ended: read it anew
                     self._count(process)
                     process.code = int(code)
             if isinstance(report.get("quota"), dict):
@@ -458,14 +464,19 @@ class Pool:
             return {**answer, "out": self._out()}  # the pcs its servers leave out now
 
     def _hold(self, runner: Runner, told: Any) -> None:
-        """Take no agent on the Claude login of `runner` until the usage limit that one of its agents met, `told`,
-        resets, under the lock; or for a while, when it does not say when.
+        """Know the subscription of the Claude login of `runner` spent until the limit that one of its agents met,
+        `told`, resets, under the lock, or for a while, when it does not say when: the login takes agents only on extra
+        usage meanwhile, if its user pledges some and the account has it.
         """
         limit = hold(told if isinstance(told, dict) else None, time.time())
         if runner.limit is None or float(runner.limit["until"]) < limit["until"]:
             runner.limit = limit
-        why = blocked(None, runner.limit, 100.0, runner.limit["share"], time.time())
-        logger.info(f"The Claude login of {runner.user} takes no agent: {why}")
+        now = time.time()
+        why = blocked(None, runner.limit, 100.0, runner.limit["share"], now, *self._extra(runner))
+        until = clock(float(runner.limit["until"]), now)
+        logger.info(
+            f"The Claude login of {runner.user}: {why or f'its subscription is spent until {until}, on extra usage'}"
+        )
 
     def _idle(self, runner: Runner) -> bool:
         """Return whether `runner` runs nothing for the swarm now, under the lock: no process, lease or job."""
@@ -519,13 +530,16 @@ class Pool:
             for runner in self.runners.values():
                 running = [p.key for p in self.processes.values() if p.runner == runner.token and p.code is None]
                 claude = self._gives_claude(runner)
+                why = None
+                if claude:
+                    why = blocked(runner.quota, runner.limit, runner.quota_pct, "", time.time(), *self._extra(runner))
                 found.append({
-                    "user": runner.user, "host": runner.host, "pledge": runner.pledge, "daily_usd": runner.daily_usd,
+                    "user": runner.user, "host": runner.host, "pledge": runner.pledge, "extra_usd": runner.extra_usd,
                     "ready": runner.ready, "cern_ends": runner.cern_ends, "running": len(running),
                     "since": runner.started, "draining": runner.draining, "restarts": runner.restarts,
                     "restarting": runner.restart, "quota_pct": runner.quota_pct,
-                    "quota": runner.quota if claude else None,
-                    "quota_why": blocked(runner.quota, runner.limit, runner.quota_pct, "", time.time()) if claude else None,
+                    "quota": runner.quota if claude else None, "quota_why": why,
+                    "extra_today": self.extra_today(runner.user) if claude else 0.0,
                 })  # fmt: skip
             return found
 
@@ -639,24 +653,26 @@ class Pool:
     # What a subforum may start, and where.
 
     def forget_spend(self) -> None:
-        """Forget the dollars each pledge paid today, as reused: the books were cleared."""
+        """Forget the dollars of extra usage each Claude login spent today, as reused: the books were cleared."""
         with self._lock:
             self._spent.clear()
 
-    def spent_today(self, user: str) -> float:
-        """Return the dollars the pledge of `user` paid since midnight, reused for SPEND_SECONDS."""
+    def extra_today(self, user: str) -> float:
+        """Return the dollars of extra usage that the Claude login of `user` spent on the swarm's work since midnight,
+        reused for SPEND_SECONDS.
+        """
         now = time.time()
         when, dollars = self._spent.get(user, (0.0, 0.0))
         if now - when > SPEND_SECONDS:
             midnight = dt.datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
-            dollars = self.board.spent_by(user, midnight)
+            dollars = self.board.extra_by(user, midnight)
             self._spent[user] = (now, dollars)
         return dollars
 
     def _takes(self, runner: Runner, model: str) -> int:
         """Return how many more processes on `model` `runner` takes now, under the lock: for a local model any, while
         it reaches the GPU pcs, since their servers' slots limit it; else what is left of its pledge for the model,
-        while the model is ready there and the day's dollars last.
+        while the model is ready there and, of a Claude model, its login may take one.
         """
         if runner.draining or runner.restart or model not in self.models:
             return 0
@@ -664,10 +680,8 @@ class Pool:
             return 0 if runner.ready.get(LOCAL) else UNLIMITED
         if runner.pledge.get(model, 0) <= 0 or runner.ready.get(model) is not None:
             return 0
-        if runner.daily_usd > 0 and self.spent_today(runner.user) >= runner.daily_usd:
-            return 0
         if self._barred(runner, model) is not None:
-            return 0  # its Claude login used the share of its quota its user pledges, or met a usage limit
+            return 0  # its Claude login used the share of the week its user pledges, or its subscription is spent
         busy = sum(
             1
             for p in self.processes.values()
@@ -683,15 +697,34 @@ class Pool:
         """Return whether the user of `runner` pledges a Claude model."""
         return any(count > 0 and self._claude(name) for name, count in runner.pledge.items())
 
-    def _barred(self, runner: Runner, model: str, share: float | None = None) -> str | None:
+    def _extra(self, runner: Runner) -> tuple[float, str]:
+        """Return the dollars a new process on the Claude login of `runner` may pay on top of its subscription, under
+        the lock, and why none when none: what is left of the dollars a day of extra usage its user pledges, after
+        what the login spent on the swarm today and what the processes that run on it may still pay; EXTRA_SHARE of
+        the day's at most.
+        """
+        if runner.extra_usd <= 0:
+            return 0.0, "its user pledges no extra usage"
+        today = self.extra_today(runner.user)
+        given = sum(p.extra for p in self.processes.values() if p.runner == runner.token and p.code is None)
+        left = runner.extra_usd - today - given
+        if left >= CENT:
+            return round(min(left, runner.extra_usd * EXTRA_SHARE), 4), ""
+        cap = f"${runner.extra_usd:g} of extra usage a day its user pledges"
+        if today + CENT > runner.extra_usd:
+            return 0.0, f"the swarm spent the {cap}"
+        return 0.0, f"the rest of the {cap} is with agents that run"
+
+    def _barred(self, runner: Runner, model: str, own: bool = False) -> str | None:
         """Return why the Claude login of `runner` takes no agent on `model` now, None when it does or when `model` is
-        no Claude model: `share` percent of its quota or more is used, the share its user pledges unless given; or an
-        agent on it met a usage limit, which has not reset.
+        no Claude model: the share of the week its user pledges or more is used, or all of it for a process `own` of
+        theirs, such as their Admin's wake; or its subscription is spent, and a new process may pay nothing on top.
         """
         if not self._claude(model):
             return None
         family = str(getattr(self.models[model], "family", ""))
-        return blocked(runner.quota, runner.limit, runner.quota_pct if share is None else share, family, time.time())
+        share = 100.0 if own else runner.quota_pct
+        return blocked(runner.quota, runner.limit, share, family, time.time(), *self._extra(runner))
 
     def _ready(self, runner: Runner, model: str) -> bool:
         """Return whether `runner` can run a process on `model` at all, under the lock: a local model while it reaches
@@ -953,8 +986,8 @@ class Pool:
             for runner in self.runners.values():
                 if ((owner_only or own) and runner.user != owner) or runner.draining:
                     continue
-                # Its own, such as the Admin's wake: on the owner's login while it has quota at all, whatever its pledge.
-                barred = self._barred(runner, model, 100.0 if own else None)
+                # Its own, such as the Admin's wake: on its owner's login while any of the week is left.
+                barred = self._barred(runner, model, own)
                 if barred is not None and (own or runner.pledge.get(model, 0) > 0):
                     spent.append(f"the Claude login of {runner.user}: {barred}")
                 if own:
@@ -969,7 +1002,13 @@ class Pool:
                 why = f": {'; '.join(spent)}" if spent else ""
                 raise RuntimeError(f"No runner can take a process on {model or 'its model'} for {forum} now{why}.")
             runner = min(candidates, key=lambda item: item[:4])[4]
-            self.processes[name] = Process(forum, key, model, runner.token, runner.user, own=own, owner=owner)
+            extra = 0.0
+            if self._claude(model):
+                extra = self._extra(runner)[0]
+                env = {**env, EXTRA_VARIABLE: f"{extra:g}"}  # what its session may pay on top of the subscription
+            self.processes[name] = Process(
+                forum, key, model, runner.token, runner.user, own=own, owner=owner, extra=extra
+            )
             runner.jobs.append({
                 "kind": "start", "key": name, "forum": forum, "owner": owner, "module": module, "args": args,
                 "env": env, "log": str(log), "model": model, "sandbox": sandbox,
