@@ -48,8 +48,24 @@ from f9_swarm.swarm.relays import Relays
 from f9_swarm.swarm.resources import AGENTS_GUIDE, ATLAS_GUIDE, AssistantTools, ResourceTools, user_client
 from f9_swarm.swarm.subagents import KEEP_SECONDS, Subagents
 from f9_swarm.swarm.tools import CODE_GUIDE, KNOWLEDGE_GUIDE
+from f9_swarm.swarm.translate import called_tools
 
 GLM = {"backend": "cern", "family": "glm", "id": "glm-x", "context": 8192, "max_tokens": 4096}
+# A turn of Claude Code that brings back the results of the tools it ran, as Anthropic's API has them.
+RESULTS = [
+    {"role": "user", "content": "Fix a.py"},
+    {"role": "assistant", "content": [
+        {"type": "text", "text": "Reading it."},
+        {"type": "tool_use", "id": "t1", "name": "Read", "input": {}},
+        {"type": "tool_use", "id": "t2", "name": "Read", "input": {}},
+        {"type": "tool_use", "id": "t3", "name": "mcp__f9-swarm__knowledge_search", "input": {}},
+        {"type": "tool_use", "id": "t4", "name": "mcp__github__get_issue", "input": {}},
+    ]},
+    {"role": "user", "content": [
+        *({"type": "tool_result", "tool_use_id": f"t{n}", "content": "x"} for n in range(1, 5)),
+        {"type": "text", "text": "<system-reminder>Keep going.</system-reminder>"},
+    ]},
+]  # fmt: skip
 
 
 class Upstream(ThreadingHTTPServer):
@@ -578,6 +594,20 @@ def test_the_daemon_relays_an_answer_and_puts_what_it_used_on_the_pledge(pool):
     assert pool.board.costs()["by_user"][0]["user"] == ME  # on your pledge
     [row] = pool.board._all("SELECT client, requests, role FROM usage")
     assert row == {"client": "VS Code", "requests": 1, "role": "session"}  # one request of carol's VS Code
+    assert pool.board._all("SELECT tool FROM tools") == []  # it brought no tool's result back
+    for answered in ({"input_tokens": 3, "output_tokens": 1}, {}):  # answered, then one that its runner never answered
+        lease = found.route(carol.token, "glm")["lease"]
+        data = {
+            "lease": lease,
+            "path": "/v1/messages",
+            "body": {"model": "glm", "messages": RESULTS},
+            "client": "VS Code",
+        }
+        relays.close(relays.open(carol.token, data), answered)
+    assert pool.board._all("SELECT forum, tool, calls, via, client FROM tools") == [
+        {"forum": "~carol", "tool": "read_file", "calls": 2, "via": "session", "client": "VS Code"},
+        {"forum": "~carol", "tool": "get_issue", "calls": 1, "via": "session", "client": "VS Code"},
+    ]  # fmt: skip  # the tools whose results the answered request brought back, once
 
 
 def test_the_daemon_places_your_subagents_on_the_whole_pledge(pool):
@@ -756,27 +786,30 @@ def test_the_endpoint_waits_for_its_lease_and_gives_it_back(config, upstream, mo
             asked.append(f"relay {lease} {model} {path} for {client}")
             yield 200, "text/event-stream", iter([b"event: message_start\n\n", b"event: message_stop\n\n"])
 
-        def used(self, model: str, client: str, usage: dict[str, int], seconds: float) -> None:
-            told.append((model, client, usage))
+        def used(self, model: str, client: str, usage: dict[str, int], seconds: float, tools: dict[str, int]) -> None:
+            told.append((model, client, usage, tools))
 
         def out(self) -> dict[str, Any]:
             return {}  # no pc is out of a model
 
-    told: list[tuple[str, str, dict[str, int]]] = []
+    told: list[tuple[str, str, dict[str, int], dict[str, int]]] = []
     endpoint = Endpoint(config, "secret", 0, Runner())
     threading.Thread(target=endpoint.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{endpoint.server_address[1]}"
     try:
         key = {"x-api-key": "secret", "User-Agent": "claude-cli/2.1.322 (external, cli)"}
-        answer = httpx.post(f"{url}/v1/messages", json={"model": "m", "messages": []}, headers=key)
+        answer = httpx.post(f"{url}/v1/messages", json={"model": "m", "messages": RESULTS}, headers=key)
         assert answer.status_code == 200 and asked == ["lease m", "lease m", "release l1"]  # its turn, then back
         wait_for(lambda: told)
-        assert told == [("m", "Claude Code", {"input_tokens": 1000, "output_tokens": 100})]  # for the swarm's books
+        assert told == [
+            ("m", "Claude Code", {"input_tokens": 1000, "output_tokens": 100}, {"Read": 2, "mcp__github__get_issue": 1})
+        ]  # for the swarm's books: what it used, and the tools whose results it brought; the swarm's MCP server's aside
         asked.clear()
-        httpx.post(f"{url}/v1/messages", json={"model": "glm", "max_tokens": 5, "messages": []}, headers=key)
+        httpx.post(f"{url}/v1/messages", json={"model": "glm", "max_tokens": 5, "messages": RESULTS}, headers=key)
         assert asked == ["route glm"] and upstream.seen[-1][1]["auth"] == "Bearer cern-key"  # on your own CERN key
         wait_for(lambda: len(told) == 2)
         assert told[1][:2] == ("glm", "Claude Code") and told[1][2]["output_tokens"] > 0  # told too
+        assert told[1][3] == {"Read": 2, "mcp__github__get_issue": 1}
         httpx.post(f"{url}/v1/messages/count_tokens", json={"model": "glm", "messages": []}, headers=key)
         assert asked == ["route glm"]  # an estimate, made here: no pledge needed
         relayed = httpx.post(f"{url}/v1/messages", json={"model": "glm", "messages": []}, headers=key)
@@ -789,6 +822,29 @@ def test_the_endpoint_waits_for_its_lease_and_gives_it_back(config, upstream, mo
         ]  # its turn came
     finally:
         endpoint.shutdown()
+
+
+def test_a_request_brings_back_the_results_of_the_tools_its_client_ran():
+    assert called_tools({"messages": RESULTS}) == {"Read": 2, "mcp__github__get_issue": 1}  # the swarm's tell of theirs
+    run = [
+        {"role": "system", "content": "You are an agent."},
+        {"role": "user", "content": "Fix a.py"},
+        {"role": "assistant", "content": None, "tool_calls": [
+            {"id": "c1", "type": "function", "function": {"name": "read_file", "arguments": "{}"}},
+            {"id": "c2", "type": "function", "function": {"name": "knowledge_search", "arguments": "{}"}},
+            {"id": "c3", "type": "function", "function": {"name": "mcp_f9-swarm_knowledge_read", "arguments": "{}"}},
+        ]},
+        *({"role": "tool", "tool_call_id": f"c{n}", "content": "x"} for n in range(1, 4)),
+    ]  # fmt: skip  # f9-swarm run's, in OpenAI's API, its tools by their own names; and VS Code's of the swarm's server
+    assert called_tools({"messages": run}) == {"read_file": 1, "knowledge_search": 1}
+    assert called_tools({"messages": run[:4]}) == {"read_file": 1}  # the results it brought alone
+    partly = [*RESULTS[:2], {"role": "user", "content": [RESULTS[2]["content"][0]]}]
+    assert called_tools({"messages": partly}) == {"Read": 1}
+    assert called_tools({"messages": run[:-3]}) == {}  # the answer last: no result yet
+    assert called_tools({"messages": [*run, {"role": "assistant", "content": "Done."}]}) == {}
+    assert called_tools({"messages": [{"role": "user", "content": "Hi"}]}) == {}  # a session's first
+    assert called_tools({"messages": [{"role": "tool", "tool_call_id": "c1", "content": "x"}]}) == {}  # of no answer
+    assert called_tools({"messages": "nonsense"}) == {} and called_tools({}) == {}
 
 
 def test_the_endpoint_finds_what_an_answer_used_as_it_passes():

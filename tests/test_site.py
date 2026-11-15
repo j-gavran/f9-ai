@@ -1149,7 +1149,7 @@ def test_home_draws_each_measure_on_a_card_of_its_own_and_the_work_outside_the_b
     for part in (
         "Tokens outside the boards, by where they ran",
         "Subagents started",
-        "Tool calls of the users' MCP clients",
+        "Tool calls outside the boards, by who called them",
     ):
         assert part in outside
     assert '<div class="card home part-head"><div class="label">Outside the boards</div>' in outside

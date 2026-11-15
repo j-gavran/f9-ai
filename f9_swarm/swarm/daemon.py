@@ -96,7 +96,7 @@ SOURCES = (
     "subagent",
     "session",
 )  # where work came from: a subforum's agents, a user's subagents, their sessions
-VIA_SOURCE = {"board": "board", "agent": "subagent", "mcp": "session"}  # a tool's caller, as a source
+VIA_SOURCE = {"board": "board", "agent": "subagent", "mcp": "session", "session": "session"}  # a tool's caller
 TIERS = ("local", "cern", "claude")  # where a model runs: the GPU pcs, the CERN AI Gateway, Claude
 BODY_LIMIT = 4_000_000  # bytes of a request
 FILE_LIMIT = MAX_BYTES * 4 // 3 + BODY_LIMIT  # of a request that adds a file to the knowledge base, in base64
@@ -1111,7 +1111,8 @@ class Swarm:
 
     def used(self, token: str, data: dict[str, Any]) -> dict[str, Any]:
         """Record what a request of the session of the user of runner `token` used of a local or CERN model, made on
-        their own runner, such as one of VS Code to their endpoint: as their own use without a board.
+        their own runner, such as one of VS Code to their endpoint, with the tool calls whose results it brought back:
+        as their own use without a board.
         """
         runner = self.pool.runner(token)
         if runner is None:
@@ -1127,12 +1128,15 @@ class Swarm:
             return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
 
         seconds = data.get("seconds")
-        self.board.scope(f"{YOURS}{runner.user}").record_usage(
+        client = client_name(str(data.get("client") or ""))[:CLIENT_CHARS]
+        board = self.board.scope(f"{YOURS}{runner.user}")
+        board.record_usage(
             runner.user, model, self.tier(model), input_tokens=count("input_tokens") + count("cache_creation_input_tokens"),
             cached_tokens=count("cache_read_input_tokens"), output_tokens=count("output_tokens"),
             seconds=float(seconds) if isinstance(seconds, int | float) and seconds > 0 else 0.0, role="session",
-            runner=runner.user, client=client_name(str(data.get("client") or "")), requests=1,
+            runner=runner.user, client=client, requests=1,
         )  # fmt: skip
+        board.record_tools(runner.user, tool_counts(data.get("tools")), "session", client)
         return {"taken": True}
 
     def mcp(self, user: str, data: dict[str, Any]) -> dict[str, Any]:

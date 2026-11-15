@@ -80,7 +80,9 @@ TOOL_VIAS = (
     "board",
     "agent",
     "mcp",
-)  # who called a tool: an agent of a subforum, a user's subagent, a user's MCP client
+    "session",
+)  # who called a tool: an agent of a subforum, a user's subagent, a user's MCP client, or a user's own session on the
+# swarm's models, such as a chat, VS Code, Claude Code or f9-swarm run, as their runner's endpoint saw its results
 MAX_TOOLS = 200  # tools of one process that its report counts at most
 CLIENT_CHARS = 40  # the name of a client, such as VS Code, at most
 # Claude Code's own tools, by the name of the swarm agent's tool that does the same.
