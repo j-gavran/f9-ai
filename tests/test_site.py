@@ -454,7 +454,7 @@ def test_the_board_typesets_the_math_of_posts_in_a_line_and_on_lines_of_its_own(
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
-def test_the_flow_shows_each_piece_of_work_with_its_review_cycle_and_its_waits_in_tracks_of_their_own(tmp_path):
+def test_the_graph_draws_agents_and_work_as_nodes_with_what_they_do_now_and_what_waits_for_what(tmp_path):
     agents = [
         {"name": "worker-1", "rank": "member", "role": "worker", "status": "active"},
         {"name": "inspector-1", "rank": "staff", "role": "inspector", "status": "active"},
@@ -471,7 +471,7 @@ def test_the_flow_shows_each_piece_of_work_with_its_review_cycle_and_its_waits_i
         {**task, "id": 12, "title": "Decide #100", "kind": "decide", "status": "done", "post": 100, "subforum": ""},
         {**task, "id": 13, "title": "Fix #100", "kind": "revise", "status": "working", "assignee": "worker-1",
          "parent": 10, "post": 100},
-        {**task, "id": 20, "title": "Fix <b>x</b>", "status": "open", "after": [10]},
+        {**task, "id": 20, "title": "Fix <b>x</b>", "status": "open", "after": [10], "assignee": "inspector-1"},
         {**task, "id": 21, "title": "Split off", "status": "working", "parent": 10},
         {**task, "id": 30, "title": "A plan all wait for", "status": "working", "assignee": "worker-1", "subforum": ""},
         {**task, "id": 31, "title": "Waits across areas", "status": "open", "after": [30]},
@@ -482,27 +482,37 @@ def test_the_flow_shows_each_piece_of_work_with_its_review_cycle_and_its_waits_i
     found = run_page(
         tmp_path,
         f"(() => {{ const a = {json.dumps(agents)}, t = {json.dumps(tasks)}, s = {json.dumps(areas)}; "
-        "const layout = flowLayout(a, t, false, s); const every = flowLayout(a, t, true, s); "
-        "return {lanes: layout.lanes.map((lane) => ({name: lane.name, rows: lane.rows.map((item) => item.task.id), "
-        "stages: lane.rows.map((item) => item.stages.map((stage) => stage.kind)), named: lane.rows.map((item) => item.named), "
-        "trunks: lane.trunks.map((trunk) => [trunk.from, trunk.to, trunk.start, trunk.end, trunk.track]), plans: lane.plans, "
-        "hidden: lane.hidden, counts: lane.counts})), crew: layout.crew, hiddenAll: every.lanes.map((lane) => lane.hidden), "
-        "html: renderFlow(layout)}; })()",
+        "const graph = taskGraph(a, t, false, s); const places = graph.nodes.map((node) => [node.key, node.x, node.y]); "
+        "graphPlaces.clear(); const again = taskGraph(a, t, false, s).nodes.map((node) => [node.key, node.x, node.y]); "
+        "let overlaps = 0; for (const p of graph.nodes) for (const q of graph.nodes) "
+        "if (p.key < q.key && Math.hypot(p.x - q.x, p.y - q.y) < p.r + q.r - 0.5) overlaps += 1; "
+        "return {nodes: graph.nodes.map((node) => [node.key, node.kind, node.area]), edges: graph.edges, "
+        "fields: graph.fields.map((field) => [field.name, field.idle, field.nodes.length]), hidden: graph.hidden, "
+        "same: JSON.stringify(places) === JSON.stringify(again), overlaps, all: taskGraph(a, t, true, s).hidden, "
+        "svg: renderTaskGraph(graph)}; })()",
     )
-    lanes = {lane["name"]: lane for lane in found["lanes"]}
-    assert [lane["name"] for lane in found["lanes"]] == ["", "loss", "data"]  # work across areas first, then by area
-    loss = lanes["loss"]
-    assert loss["rows"] == [10, 20, 21, 31]  # each after the work it waits for; reviews, rounds and plans are no rows
-    assert loss["stages"][0] == ["review", "decide", "revise"]  # what followed the work, by its post or as its fix
-    assert loss["trunks"] == [[10, [20, 21], 0, 2, 0]]  # one line from #10 down to both: waiting and split off
-    assert loss["named"] == [[], [], [], [30]]  # a wait across areas is named on its row, not drawn
-    assert loss["plans"] == 1 and loss["counts"] == {"in review": 1, "open": 2, "working": 1}  # #10 is being fixed
-    assert lanes["data"]["hidden"] == 1 and found["hiddenAll"][2] == 0  # the latest finished six, or all of them
-    assert [(agent["name"], agent["busy"]) for agent in found["crew"]] == [("inspector-1", False), ("worker-1", True)]
-    html = found["html"]
-    assert 'data-from="10" data-to="20 21"' in html and 'href="#/graph/all"' in html and "after #30" in html
-    assert "Fix &lt;b&gt;x&lt;/b&gt;" in html and "<b>x" not in html and "A round" not in html
-    assert "led by planner-1" in html and "planned 1 time" in html and "&middot; closed" in html
+    kinds = {key: kind for key, kind, _ in found["nodes"]}
+    assert {key for key, kind in kinds.items() if kind == "agent"} == {"a:worker-1", "a:inspector-1"}  # the crew
+    assert [key for key, kind in kinds.items() if kind == "stage"] == ["t:11", "t:12", "t:13"]  # #10's review cycle
+    assert "t:1" not in kinds and "t:40" not in kinds  # plans and rounds are no nodes
+    assert sum(kind == "work" for kind in kinds.values()) == 5 + 4 and found["hidden"] == 3 and found["all"] == 0
+    edges = {(edge["a"], edge["b"], edge["kind"]) for edge in found["edges"]}
+    assert {("t:10", "t:11", "stage"), ("t:10", "t:12", "stage"), ("t:10", "t:13", "stage")} <= edges
+    assert {(a, b) for a, b, kind in edges if kind == "assign"} == {("a:worker-1", "t:13"), ("a:worker-1", "t:30")}
+    assert ("t:10", "t:20", "after") in edges and ("t:10", "t:21", "split") in edges  # with arrows
+    assert ("t:30", "t:31", "after") in edges  # across areas, too
+    fields = [
+        ["across areas", False, 2],
+        ["loss", False, 7],
+        ["data", False, 4],
+        ["idle agents", True, 1],
+    ]  # worker-1 with #30, idle inspector-1
+    assert found["fields"] == fields
+    assert found["overlaps"] == 0 and found["same"]  # no node on another, and the same graph drawn the same way
+    svg = found["svg"]
+    assert "Fix &lt;b&gt;x&lt;/b&gt;" in svg and "<b>x" not in svg and "A round" not in svg
+    assert 'marker-end="url(#g-arrow)"' in svg and "data-graph-fit" in svg and 'href="#/graph/all"' in svg
+    assert ">idle agents<" in svg and ">loss<" in svg
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")

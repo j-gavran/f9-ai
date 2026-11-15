@@ -214,25 +214,19 @@ function openReply(id) {
   form.querySelector("input").focus();
 }
 
-// The flow of the swarm's work: a lane for each area, and in it a row for each piece of work, with its agent and
-// the tasks that followed it in order: its reviews, second opinions, decision and fixes. On the left, a line runs
-// from a piece of work down to each one that waits for it or was split off it, every line in a track of its own,
-// so that no two run on top of each other; the earlier work sits above. The agents are a strip of avatars on top.
+// The work of the swarm. A piece of work is a task of work with the tasks that followed it in order: its reviews,
+// second opinions, decision and fixes. A review, opinion, decision or answer follows the task that wrote the post it
+// is about; a fix follows the task it fixes.
 const FLOW_HIDDEN = ["discuss", "reply", "check", "brief", "summary"];  // rounds, answers to messages, the scribe's
-const FLOW_PLANS = ["lead", "dispatch"];  // a planner's tasks, which make the work: counted in their lane
+const FLOW_PLANS = ["lead", "dispatch"];  // a planner's tasks, which make the work: counted, not drawn
 const FLOW_STAGES = {review: "R", opinion: "O", decide: "D", revise: "F", answer: "A"};  // what follows a piece of work
 const FLOW_STAGE_NAMES = {review: "review", opinion: "second opinion", decide: "decision", revise: "fix", answer: "answer"};
-const FLOW_DONE = 6;  // finished pieces of work a lane shows, the latest, unless all are asked for
-const FLOW_ROW = 28;  // px: the height of a row
-const FLOW_TRACK = 9;  // px between two tracks of the lines on the left
-const FLOW_TRACKS = 12;  // tracks at most: further waits are named on their rows instead
 const FLOW_CLOSED = ["done", "failed", "cancelled"];
 const FLOW_STATE = {open: "open", assigned: "starting", working: "working", review: "in review", done: "done", failed: "failed", cancelled: "cancelled"};
 const STAFF_RANKS = ["admin", "user", "viewer"];
 
-// The pieces of work of `tasks`: each with the tasks that followed it, its area, and the pieces it waits for or was
-// split off. A review, opinion, decision or answer follows the task that wrote the post it is about; a fix follows
-// the task it fixes.
+// The pieces of work of `tasks`, by the id of their task: each with the tasks that followed it, its area, and the
+// pieces it waits for (after) or was split off (split); and how often each area was planned.
 function flowItems(tasks) {
   const shown = tasks.filter((task) => !FLOW_HIDDEN.includes(task.kind));
   const byId = new Map(shown.map((task) => [task.id, task]));
@@ -258,19 +252,22 @@ function flowItems(tasks) {
       continue;
     }
     const root = rootOf(task);
-    if (!items.has(root.id)) items.set(root.id, {task: root, stages: [], area: root.subforum || "", deps: new Set()});
+    if (!items.has(root.id)) items.set(root.id, {task: root, stages: [], area: root.subforum || "", after: new Set(), split: new Set()});
     if (root.id !== task.id) items.get(root.id).stages.push(task);
   }
+  const pieceOf = (id) => (byId.has(id) ? rootOf(byId.get(id)) : null);
   for (const item of items.values()) {
     item.stages.sort((a, b) => a.id - b.id);
-    const split = byId.get(item.task.parent);
-    const earlier = [...(item.task.after || []), ...(split && !FLOW_PLANS.includes(split.kind) ? [split.id] : [])];
-    for (const id of earlier) {
-      const before = byId.has(id) ? rootOf(byId.get(id)) : null;
-      if (before && before.id !== item.task.id && items.has(before.id)) item.deps.add(before.id);
+    for (const id of item.task.after || []) {
+      const before = pieceOf(id);
+      if (before && before.id !== item.task.id && items.has(before.id)) item.after.add(before.id);
+    }
+    const parent = byId.get(item.task.parent);
+    if (parent && !FLOW_PLANS.includes(parent.kind)) {
+      const before = rootOf(parent);
+      if (before.id !== item.task.id && items.has(before.id)) item.split.add(before.id);
     }
     const all = [item.task, ...item.stages];
-    item.agents = [...new Set(all.map((task) => task.assignee).filter(Boolean))];
     item.finished = all.every((task) => FLOW_CLOSED.includes(task.status));
     item.updated = Math.max(...all.map((task) => task.updated || 0));
   }
@@ -285,112 +282,280 @@ function flowState(item) {
   return item.task.status === "review" || after ? "in review" : item.task.status;
 }
 
-// The lanes of the flow, each with its rows in order, earlier work first, unfinished before finished where the waits
-// allow, and the tracks of the lines between its rows. With `all`, every finished piece of work; else the latest.
-function flowLayout(agentList, tasks, all = false, areas = {}) {
+// The graph of the work: the agents and the pieces of work as nodes, each piece with what followed it as small
+// nodes beside it. An edge joins an agent to the task it works on now (an agent does one at a time); a piece
+// of work to what followed it; and, with an arrow, a piece of work to the one that waits for it (dashed) or was
+// split off it (dotted). Each area is laid out on its own field, with the agents whose work is mostly there, and
+// the fields lie side by side: only an agent's work in another area crosses between them. The places come from a
+// force layout, where nodes push each other apart and edges pull theirs together; they are kept between
+// refreshes, so the picture moves little as the work goes on, and the same graph is drawn the same way.
+const GRAPH_DONE = 4;  // finished pieces of work an area shows, the latest, unless all are asked for
+const GRAPH_RADIUS = {agent: 14, work: 9, stage: 5};
+const GRAPH_LENGTH = {stage: 14, assign: 30, after: 55, split: 45};  // px: the length each kind of edge pulls toward
+const GRAPH_GAP = 36;  // px between two fields
+const GRAPH_MARGIN = 26;  // px of a field around its nodes, and above them for its name
+const graphPlaces = new Map();  // a node's key to its last place on its field
+let graphBox = null;  // the part of the graph in view, as panned and zoomed: null to fit it
+
+function taskGraph(agentList, tasks, all = false, areas = {}) {
   const {items, plans} = flowItems(tasks);
-  const names = [...new Set([...items.values()].map((item) => item.area))];
-  const order = Object.keys(areas);
-  names.sort((a, b) => (a === "" ? -1 : b === "" ? 1 : 0) || ((order.indexOf(a) + 1 || 1e9) - (order.indexOf(b) + 1 || 1e9)) || a.localeCompare(b));
-  const lanes = names.map((name) => {
-    const mine = [...items.values()].filter((item) => item.area === name);
-    const latest = new Set(mine.filter((item) => item.finished).sort((a, b) => b.updated - a.updated).slice(0, FLOW_DONE).map((item) => item.task.id));
-    const rows = flowOrder(mine.filter((item) => all || !item.finished || latest.has(item.task.id)));
-    const at = new Map(rows.map((item, index) => [item.task.id, index]));
-    // A trunk for each piece of work that others wait for, from its row down to the last of them.
-    const trunks = rows.map((item) => ({from: item.task.id,
-      to: rows.filter((other) => other.deps.has(item.task.id)).map((other) => other.task.id)}))
-      .filter((trunk) => trunk.to.length)
-      .map((trunk) => {
-        const spanned = [trunk.from, ...trunk.to].map((id) => at.get(id));  // the work above all those waiting, but for a cycle
-        return {...trunk, start: Math.min(...spanned), end: Math.max(...spanned)};
-      });
-    const used = [];  // the trunks on each track
-    for (const trunk of [...trunks].sort((a, b) => (a.end - a.start) - (b.end - b.start) || a.start - b.start)) {
-      let track = 0;  // the innermost track free over its whole span: short lines inside, fewer crossings
-      while ((used[track] || []).some((other) => trunk.start <= other.end && other.start <= trunk.end)) track += 1;
-      trunk.track = track;
-      (used[track] = used[track] || []).push(trunk);
-    }
-    const drawn = trunks.filter((trunk) => trunk.track < FLOW_TRACKS);
-    const lined = new Set(drawn.flatMap((trunk) => trunk.to.map((id) => `${trunk.from}>${id}`)));
-    const tracks = drawn.length ? Math.max(...drawn.map((trunk) => trunk.track)) + 1 : 0;
-    const counts = {};
-    for (const item of mine) counts[flowState(item)] = (counts[flowState(item)] || 0) + 1;
-    return {
-      name, rows: rows.map((item) => ({...item,
-        named: [...item.deps].filter((id) => !lined.has(`${id}>${item.task.id}`)),  // waits no line shows
-        links: [...item.deps, ...rows.filter((other) => other.deps.has(item.task.id)).map((other) => other.task.id)],
-      })),
-      trunks: drawn, gutter: tracks ? 14 + tracks * FLOW_TRACK : 0, plans: plans[name] || 0,
-      hidden: mine.length - rows.length, counts, area: areas[name] || null,
-    };
-  });
-  const busy = new Set(tasks.filter((task) => ["assigned", "working"].includes(task.status) && !FLOW_HIDDEN.includes(task.kind)).map((task) => task.assignee));
-  const crew = agentList.filter((agent) => !STAFF_RANKS.includes(agent.rank) && agent.status !== "retired")
-    .sort((a, b) => String(a.role || "").localeCompare(String(b.role || "")) || a.name.localeCompare(b.name))
-    .map((agent) => ({name: agent.name, role: agent.role || "", busy: busy.has(agent.name)}));
-  return {lanes, crew, all};
-}
-
-// `items` in an order where each comes after those it waits for: of the ready ones, unfinished first, then the
-// oldest; a cycle, which should not happen, is broken by taking the oldest left.
-function flowOrder(items) {
-  const left = new Map(items.map((item) => [item.task.id, item]));
-  const order = [];
-  while (left.size) {
-    const ready = [...left.values()].filter((item) => ![...item.deps].some((id) => left.has(id)));
-    const pick = (ready.length ? ready : [...left.values()])
-      .sort((a, b) => Number(a.finished) - Number(b.finished) || a.task.id - b.task.id)[0];
-    order.push(pick);
-    left.delete(pick.task.id);
+  const byArea = new Map();
+  for (const item of items.values()) {
+    if (!byArea.has(item.area)) byArea.set(item.area, []);
+    byArea.get(item.area).push(item);
   }
-  return order;
+  const order = Object.keys(areas);
+  const names = [...byArea.keys()].sort((a, b) => (a === "" ? -1 : b === "" ? 1 : 0)
+    || ((order.indexOf(a) + 1 || 1e9) - (order.indexOf(b) + 1 || 1e9)) || a.localeCompare(b));
+  const shown = [];
+  let hidden = 0;
+  for (const name of names) {
+    const list = byArea.get(name);
+    const latest = new Set(list.filter((item) => item.finished).sort((a, b) => b.updated - a.updated).slice(0, GRAPH_DONE).map((item) => item.task.id));
+    const kept = list.filter((item) => all || !item.finished || latest.has(item.task.id));
+    hidden += list.length - kept.length;
+    shown.push(...kept.sort((a, b) => a.task.id - b.task.id));
+  }
+  const live = (task) => ["assigned", "working"].includes(task.status);
+  const busy = new Set(tasks.filter((task) => live(task) && !FLOW_HIDDEN.includes(task.kind)).map((task) => task.assignee));
+  const crew = agentList.filter((agent) => !STAFF_RANKS.includes(agent.rank) && agent.status !== "retired")
+    .sort((a, b) => String(a.role || "").localeCompare(String(b.role || "")) || a.name.localeCompare(b.name));
+  const known = new Set(crew.map((agent) => agent.name));
+  const nodes = [], edges = [];
+  const where = {};  // an agent's tasks under way, by area
+  const does = (task, key, area) => {
+    if (!task.assignee || !known.has(task.assignee) || !live(task)) return;  // what it does now: the rest is in the tooltips
+    edges.push({a: `a:${task.assignee}`, b: key, kind: "assign", live: true});
+    where[task.assignee] = where[task.assignee] || {};
+    where[task.assignee][area] = (where[task.assignee][area] || 0) + 1;
+  };
+  const ids = new Set(shown.map((item) => item.task.id));
+  for (const item of shown) {
+    const key = `t:${item.task.id}`;
+    nodes.push({key, kind: "work", task: item.task, area: item.area, state: flowState(item), finished: item.finished});
+    does(item.task, key, item.area);
+    for (const stage of item.stages) {
+      nodes.push({key: `t:${stage.id}`, kind: "stage", task: stage, area: item.area, of: key});
+      edges.push({a: key, b: `t:${stage.id}`, kind: "stage"});
+      does(stage, `t:${stage.id}`, item.area);
+    }
+    for (const id of item.after) if (ids.has(id)) edges.push({a: `t:${id}`, b: key, kind: "after"});
+    for (const id of item.split) if (ids.has(id)) edges.push({a: `t:${id}`, b: key, kind: "split"});
+  }
+  const IDLE = "\u0000idle";  // the field of the agents with nothing to do
+  for (const agent of crew) {
+    const mine = Object.entries(where[agent.name] || {}).sort((a, b) => b[1] - a[1] || names.indexOf(a[0]) - names.indexOf(b[0]));
+    nodes.push({key: `a:${agent.name}`, kind: "agent", name: agent.name, role: agent.role || "", busy: busy.has(agent.name), area: mine.length ? mine[0][0] : IDLE});
+  }
+  const fields = [...names, IDLE].filter((name) => nodes.some((node) => node.area === name)).map((name) => {
+    const own = nodes.filter((node) => node.area === name);
+    const keys = new Set(own.map((node) => node.key));
+    if (name === IDLE) gridPlaces(own);
+    else graphForce(own, edges.filter((edge) => keys.has(edge.a) && keys.has(edge.b)));
+    const counts = {};
+    for (const item of byArea.get(name) || []) counts[flowState(item)] = (counts[flowState(item)] || 0) + 1;
+    const said = ["open", "assigned", "working", "in review", "finished"].filter((key) => counts[key])
+      .map((key) => `${counts[key]} ${key === "assigned" ? "starting" : key}`).join(", ");
+    return {name: name === IDLE ? "idle agents" : name || "across areas", idle: name === IDLE, nodes: own,
+      about: name === IDLE ? "" : ` · ${said || "nothing yet"}`, area: areas[name] || null, plans: plans[name] || 0};
+  });
+  let box = packFields(fields, 16);
+  const named = Math.max(16, Math.round(Math.max(box[2], box[3]) / 60));  // a field's name, legible when it all fits
+  if (named > 16) box = packFields(fields, named + 6);  // with room above each field for it
+  return {nodes, edges, fields, box, hidden, all, named};
 }
 
-function renderFlow(layout) {
-  const short = (text, size) => (text.length > size ? text.slice(0, size - 1) + "…" : text);
+// The idle agents in rows, on a field of their own.
+function gridPlaces(nodes) {
+  const across = Math.max(1, Math.ceil(Math.sqrt(nodes.length * 2)));
+  nodes.forEach((node, index) => {
+    node.r = GRAPH_RADIUS[node.kind];
+    [node.x, node.y] = [(index % across) * 34, Math.floor(index / across) * 34];
+  });
+}
+
+// Places for the `nodes` of one field, around 0, 0: each starts where it was, else around the piece of work it
+// follows or the middle, at a place its key sets; then a few hundred rounds of the forces, a few dozen when most
+// nodes kept their place.
+function graphForce(nodes, edges) {
+  const n = nodes.length;
+  const seeded = (key, salt) => {
+    let h = 2166136261;
+    for (const char of `${key}|${salt}`) h = Math.imul(h ^ char.charCodeAt(0), 16777619);
+    return (h >>> 0) / 4294967296;
+  };
+  const at = new Map(nodes.map((node, index) => [node.key, index]));
+  let kept = 0;
+  for (const node of nodes) {
+    node.r = GRAPH_RADIUS[node.kind];
+    const old = graphPlaces.get(node.key);
+    if (old) {
+      [node.x, node.y] = [old.x, old.y];
+      kept += 1;
+      continue;
+    }
+    const home = (node.of && graphPlaces.get(node.of)) || {x: 0, y: 0};
+    const angle = seeded(node.key, "angle") * 2 * Math.PI, far = (node.of ? 12 : 20 + 6 * Math.sqrt(n)) * (0.5 + seeded(node.key, "far"));
+    [node.x, node.y] = [home.x + Math.cos(angle) * far, home.y + Math.sin(angle) * far];
+  }
+  const fresh = kept < 0.8 * n;
+  const rounds = fresh ? 320 : 60;
+  const x = Float64Array.from(nodes, (node) => node.x), y = Float64Array.from(nodes, (node) => node.y);
+  const r = Float64Array.from(nodes, (node) => node.r);
+  const vx = new Float64Array(n), vy = new Float64Array(n);
+  const degree = new Float64Array(n);
+  const links = edges.map((edge) => [at.get(edge.a), at.get(edge.b), GRAPH_LENGTH[edge.kind]]);
+  for (const [a, b] of links) { degree[a] += 1; degree[b] += 1; }
+  for (let round = 0; round < rounds; round += 1) {
+    const alpha = (fresh ? 1 : 0.25) * (1 - round / rounds) + 0.02;
+    const fx = new Float64Array(n), fy = new Float64Array(n);
+    for (let i = 0; i < n; i += 1) {  // every pair pushes apart, less with distance, up to 300 px
+      for (let j = i + 1; j < n; j += 1) {
+        let dx = x[j] - x[i], dy = y[j] - y[i];
+        let d2 = dx * dx + dy * dy;
+        if (d2 > 90000) continue;
+        if (d2 < 0.01) { dx = seeded(nodes[i].key, j) - 0.5; dy = 0.5; d2 = dx * dx + dy * dy; }
+        const push = (35 * (r[i] + r[j])) / d2;
+        fx[i] -= dx * push; fy[i] -= dy * push;
+        fx[j] += dx * push; fy[j] += dy * push;
+      }
+    }
+    for (const [a, b, length] of links) {  // an edge pulls toward its length, the node of fewer edges more
+      const dx = x[b] - x[a], dy = y[b] - y[a];
+      const d = Math.sqrt(dx * dx + dy * dy) || 0.01;
+      const pull = 0.08 * (d - length);
+      const share = degree[b] / (degree[a] + degree[b]);
+      fx[a] += (dx / d) * pull * share; fy[a] += (dy / d) * pull * share;
+      fx[b] -= (dx / d) * pull * (1 - share); fy[b] -= (dy / d) * pull * (1 - share);
+    }
+    for (let i = 0; i < n; i += 1) {  // the middle holds the field together
+      fx[i] -= x[i] * 0.03; fy[i] -= y[i] * 0.03;
+      vx[i] = (vx[i] + fx[i] * alpha) * 0.6;
+      vy[i] = (vy[i] + fy[i] * alpha) * 0.6;
+      const speed = Math.hypot(vx[i], vy[i]);
+      if (speed > 30) { vx[i] *= 30 / speed; vy[i] *= 30 / speed; }
+      x[i] += vx[i]; y[i] += vy[i];
+    }
+    for (let i = 0; i < n; i += 1) {  // no two nodes overlap
+      for (let j = i + 1; j < n; j += 1) {
+        const dx = x[j] - x[i], dy = y[j] - y[i];
+        const least = r[i] + r[j] + 4;
+        const d2 = dx * dx + dy * dy;
+        if (d2 >= least * least) continue;
+        const d = Math.sqrt(d2) || 0.01, move = (least - d) / 2;
+        x[i] -= (dx / d) * move; y[i] -= (dy / d) * move;
+        x[j] += (dx / d) * move; y[j] += (dy / d) * move;
+      }
+    }
+  }
+  nodes.forEach((node, index) => {
+    [node.x, node.y] = [Math.round(x[index] * 10) / 10, Math.round(y[index] * 10) / 10];
+    graphPlaces.set(node.key, {x: node.x, y: node.y});
+  });
+}
+
+// The fields side by side, in rows about as wide as the box they are drawn in, in their order: across areas first, then
+// the areas, the idle agents last. Each node moves with its field, and each field gets its box. Return the box of
+// them all. `header` is the room above a field's nodes for its name.
+function packFields(fields, header) {
+  for (const field of fields) {
+    const xs = field.nodes.map((node) => node.x), ys = field.nodes.map((node) => node.y);
+    field.left = Math.min(...xs) - GRAPH_MARGIN; field.top = Math.min(...ys) - GRAPH_MARGIN - header;
+    const label = (field.name.length + field.about.length) * (header - 6) * 0.56 + 24;  // its name and counts, about
+    field.width = Math.max(Math.max(...xs) - Math.min(...xs) + 2 * GRAPH_MARGIN, label);
+    field.height = Math.max(...ys) - Math.min(...ys) + 2 * GRAPH_MARGIN + header;
+  }
+  const area = fields.reduce((sum, field) => sum + field.width * field.height, 0);
+  const across = Math.max(...fields.map((field) => field.width), Math.sqrt(area) * 1.3);  // the box is 1.2 to 1.6 times as wide as tall
+  let x = 0, y = 0, row = 0;
+  for (const field of fields) {
+    if (x > 0 && x + field.width > across) { x = 0; y += row + GRAPH_GAP; row = 0; }
+    const dx = x - field.left, dy = y - field.top;
+    for (const node of field.nodes) [node.x, node.y] = [Math.round((node.x + dx) * 10) / 10, Math.round((node.y + dy) * 10) / 10];
+    [field.left, field.top] = [x, y];
+    x += field.width + GRAPH_GAP;
+    row = Math.max(row, field.height);
+  }
+  const width = Math.max(200, ...fields.map((field) => field.left + field.width));
+  const height = Math.max(120, ...fields.map((field) => field.top + field.height));
+  return [-10, -10, width + 20, height + 20];
+}
+
+function renderTaskGraph(graph) {
+  const byKey = new Map(graph.nodes.map((node) => [node.key, node]));
+  const neighbours = new Map(graph.nodes.map((node) => [node.key, new Set()]));
+  for (const edge of graph.edges) { neighbours.get(edge.a)?.add(edge.b); neighbours.get(edge.b)?.add(edge.a); }
   const href = (task) => (task.result || task.post ? `#/p/${task.result || task.post}` : "#/tasks/all");
-  const roles = {};
-  for (const agent of layout.crew) (roles[agent.role] = roles[agent.role] || []).push(agent);
-  const crew = Object.entries(roles).map(([role, agents]) => `<span class="flow-role">${esc(role)}</span>` + agents.map((agent) =>
-    `<a class="flow-agent${agent.busy ? " flow-busy" : ""}" data-agent="${esc(agent.name)}" href="#/u/${encodeURIComponent(agent.name)}" title="${esc(agent.name)}, ${agent.busy ? "at work" : "idle"}">${avatar(agent.name)}</a>`).join("")).join("");
-  const lanes = layout.lanes.map((lane) => {
-    const height = lane.rows.length * FLOW_ROW;
-    const y = (index) => index * FLOW_ROW + FLOW_ROW / 2;
-    const at = new Map(lane.rows.map((item, index) => [item.task.id, index]));
-    const node = lane.gutter - 6;
-    const lines = lane.trunks.map((trunk) => {
-      // Its track: a line down, and one across to each row it joins, with a dot where it joins: a line that crosses
-      // another without a dot only passes by.
-      const x = lane.gutter - 14 - trunk.track * FLOW_TRACK;
-      const rows = [trunk.from, ...trunk.to].map((id) => y(at.get(id)));
-      const joints = rows.map((row) => `<circle cx="${x}" cy="${row}" r="2.2"/>`).join("");
-      return `<g class="flow-trunk" data-from="${trunk.from}" data-to="${trunk.to.join(" ")}"><path d="M${x},${y(trunk.start)} V${y(trunk.end)} ${rows.map((row) => `M${x},${row} H${node}`).join(" ")}"/>${joints}</g>`;
-    }).join("");
-    const dots = [...new Set(lane.trunks.flatMap((trunk) => [trunk.from, ...trunk.to]))]
-      .map((id) => `<circle class="flow-dot" cx="${node}" cy="${y(at.get(id))}" r="3"/>`).join("");
-    const svg = lane.gutter ? `<svg class="flow-lines" width="${lane.gutter}" height="${height}" viewBox="0 0 ${lane.gutter} ${height}" aria-hidden="true">${lines}${dots}</svg>` : "";
-    const rows = lane.rows.map((item) => {
-      const task = item.task;
-      const stages = item.stages.map((stage) => `<a class="flow-stage fs-${esc(stage.status)}" href="${href(stage)}" title="#${stage.id} ${esc(FLOW_STAGE_NAMES[stage.kind] || stage.kind)}${stage.assignee ? ` by ${esc(stage.assignee)}` : ""}: ${esc(FLOW_STATE[stage.status] || stage.status)}">${FLOW_STAGES[stage.kind] || "?"}</a>`).join("");
-      const who = task.assignee ? avatar(task.assignee) : '<span class="avatar flow-nobody" title="nobody yet"></span>';
-      const waits = item.named.length ? `<span class="flow-after" title="waits for, or was split off">after ${item.named.map((id) => `#${id}`).join(", ")}</span>` : "";
-      const kind = task.kind === "work" ? "" : `<span class="flow-kind">${esc(task.kind)}</span>`;
-      return `<div class="flow-row fs-${esc(task.status)}${item.finished ? " flow-finished" : ""}" data-item="${task.id}" data-links="${item.links.join(" ")}" data-agents="${esc(item.agents.join(" "))}">
-        <a class="flow-work" href="${href(task)}" title="#${task.id} ${esc(task.title)} (${esc(task.kind)}, ${esc(FLOW_STATE[task.status] || task.status)}${task.assignee ? `, ${esc(task.assignee)}` : ""})">${who}<span class="flow-id">#${task.id}</span><span class="flow-title">${esc(short(task.title, 90))}</span></a>${kind}
-        <span class="flow-stages">${stages}</span><span class="flow-state">${esc(FLOW_STATE[task.status] || task.status)}</span>${waits}</div>`;
-    }).join("");
-    const counts = ["open", "assigned", "working", "in review", "finished"].filter((key) => lane.counts[key])
-      .map((key) => `${lane.counts[key]} ${key === "assigned" ? "starting" : key}`).join(" &middot; ");
-    const lead = lane.area && lane.area.lead ? ` &middot; led by ${esc(lane.area.lead)}` : "";
-    const state = lane.area && lane.area.state && lane.area.state !== "open" ? ` &middot; ${esc(lane.area.state)}` : "";
-    const planned = lane.plans ? ` &middot; planned ${lane.plans} time${lane.plans === 1 ? "" : "s"}` : "";
-    const more = lane.hidden ? `<a class="flow-more" href="#/graph/all">${lane.hidden} older finished piece${lane.hidden === 1 ? "" : "s"} of work</a>` : "";
-    return `<section class="flow-lane"><div class="flow-head"><b>${lane.name ? esc(lane.name) : "Across areas"}</b>${lead}${state} &middot; ${counts || "nothing yet"}${planned}</div>
-      <div class="flow-body" style="--gutter:${lane.gutter}px">${svg}${rows}</div>${more}</section>`;
+  const named = graph.named;
+  const fields = graph.fields.map((field) => {
+    const lead = field.area && field.area.lead ? `, led by ${field.area.lead}` : "";
+    return `<rect class="g-field${field.idle ? " g-idle" : ""}" x="${Math.round(field.left)}" y="${Math.round(field.top)}" width="${Math.round(field.width)}" height="${Math.round(field.height)}" rx="14"><title>${esc(field.name)}${esc(lead)}${field.plans ? `, planned ${field.plans} times` : ""}</title></rect>
+      <text class="g-area" x="${Math.round(field.left + 12)}" y="${Math.round(field.top + 6 + named)}" style="font-size:${named}px">${esc(field.name)}<tspan class="g-counts">${esc(field.about)}</tspan></text>`;
   }).join("");
-  return `<div class="flow"><div class="flow-crew">${crew}</div>${lanes || '<div class="meta">No work yet.</div>'}</div>`;
+  const edges = graph.edges.map((edge) => {
+    const a = byKey.get(edge.a), b = byKey.get(edge.b);
+    const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1;
+    const end = b.r + (edge.kind === "after" || edge.kind === "split" ? 3 : 0);  // an arrow stops at its node
+    const x1 = a.x + (dx / d) * a.r, y1 = a.y + (dy / d) * a.r, x2 = b.x - (dx / d) * end, y2 = b.y - (dy / d) * end;
+    const arrow = edge.kind === "after" || edge.kind === "split" ? ' marker-end="url(#g-arrow)"' : "";
+    return `<line class="g-edge g-${edge.kind}${edge.live ? " g-live" : ""}" data-a="${esc(edge.a)}" data-b="${esc(edge.b)}" x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}"${arrow}/>`;
+  }).join("");
+  const nodes = graph.nodes.map((node) => {
+    const nbrs = [...neighbours.get(node.key)].join(" ");
+    if (node.kind === "agent") {
+      return `<a class="g-node g-agent${node.busy ? " g-busy" : ""}" href="#/u/${encodeURIComponent(node.name)}" data-key="${esc(node.key)}" data-nbrs="${esc(nbrs)}">
+        <title>${esc(node.name)} (${esc(node.role)}), ${node.busy ? "at work" : "idle"}</title>
+        <circle cx="${node.x}" cy="${node.y}" r="${node.r}" style="--hue:${hue(node.name)}"/>
+        <text x="${node.x}" y="${node.y + 3.5}" text-anchor="middle">${esc(initials(node.name))}</text></a>`;
+    }
+    const task = node.task;
+    const status = FLOW_STATE[task.status] || task.status;
+    if (node.kind === "stage") {
+      return `<a class="g-node g-stage gs-${esc(task.status)}" href="${href(task)}" data-key="${esc(node.key)}" data-nbrs="${esc(nbrs)}">
+        <title>#${task.id} ${esc(FLOW_STAGE_NAMES[task.kind] || task.kind)}${task.assignee ? ` by ${esc(task.assignee)}` : ""}: ${esc(status)}</title>
+        <circle cx="${node.x}" cy="${node.y}" r="${node.r}"/></a>`;
+    }
+    const label = node.finished ? "" : `<text class="g-id" x="${node.x + node.r + 3}" y="${node.y + 3}">#${task.id}</text>`;
+    return `<a class="g-node g-work gs-${esc(task.status)}${node.finished ? " g-finished" : ""}" href="${href(task)}" data-key="${esc(node.key)}" data-nbrs="${esc(nbrs)}">
+      <title>#${task.id} ${esc(task.title)} (${esc(task.kind)}, ${esc(node.state === "finished" ? status : node.state)}${task.assignee ? `, ${esc(task.assignee)}` : ""})</title>
+      <circle cx="${node.x}" cy="${node.y}" r="${node.r}"/>${label}</a>`;
+  }).join("");
+  const box = (graphBox || graph.box).map((value) => Math.round(value)).join(" ");
+  const defs = '<defs><marker id="g-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 z"/></marker></defs>';
+  const more = graph.hidden ? `<a href="#/graph/all">${graph.hidden} older finished piece${graph.hidden === 1 ? "" : "s"} of work</a>` : "";
+  return `<div class="g-tools"><button type="button" class="quiet" data-graph-fit>Fit</button><span class="meta">scroll to zoom, drag to move</span>${more}</div>
+    <svg class="task-graph" id="task-graph" viewBox="${box}" data-fit="${graph.box.map((value) => Math.round(value)).join(" ")}" role="img" aria-label="The agents and their work">${defs}${fields}${edges}${nodes}</svg>`;
+}
+
+// Zooming with the wheel around the pointer, moving by dragging: the part in view stays through refreshes.
+function mountGraph() {
+  const svg = document.getElementById("task-graph");
+  if (!svg) return;
+  const box = () => svg.getAttribute("viewBox").split(" ").map(Number);
+  const set = (value) => { graphBox = value; svg.setAttribute("viewBox", value.map((part) => Math.round(part * 10) / 10).join(" ")); };
+  svg.addEventListener("wheel", (event) => {
+    event.preventDefault();
+    const [x, y, w, h] = box(), rect = svg.getBoundingClientRect();
+    const scale = event.deltaY > 0 ? 1.15 : 1 / 1.15;
+    const px = x + ((event.clientX - rect.left) / rect.width) * w, py = y + ((event.clientY - rect.top) / rect.height) * h;
+    set([px - (px - x) * scale, py - (py - y) * scale, w * scale, h * scale]);
+  }, {passive: false});
+  let drag = null;
+  svg.addEventListener("pointerdown", (event) => {
+    if (event.target.closest(".g-node")) return;
+    drag = {x: event.clientX, y: event.clientY, box: box()};
+    svg.setPointerCapture(event.pointerId);
+  });
+  svg.addEventListener("pointermove", (event) => {
+    if (!drag) return;
+    const rect = svg.getBoundingClientRect(), [x, y, w, h] = drag.box;
+    set([x - ((event.clientX - drag.x) / rect.width) * w, y - ((event.clientY - drag.y) / rect.height) * h, w, h]);
+  });
+  svg.addEventListener("pointerup", () => { drag = null; });
+  document.querySelector("[data-graph-fit]")?.addEventListener("click", () => {
+    graphBox = null;
+    svg.setAttribute("viewBox", svg.dataset.fit);
+  });
 }
 
 // Direct messages. Each correspondent has an avatar: the first letter of its name and its number, in a colour of
@@ -890,12 +1055,15 @@ function budgets() {
 }
 
 async function viewGraph(all) {
-  const layout = flowLayout(Object.values(agents), await api("/api/tasks"), all, state.subforums || {});
+  const graph = taskGraph(Object.values(agents), await api("/api/tasks"), all, state.subforums || {});
+  mounts.push(mountGraph);
   return `<div class="card"><h3>The swarm at work</h3><div class="legend">
-    <span>a row: a piece of work and its agent, then its <b>R</b>eviews, second <b>O</b>pinions, <b>D</b>ecision and <b>F</b>ixes</span>
-    <span>a line on the left: work that waits for, or was split off, the work above it</span>
-    <span>point at an agent or a row to see what goes with it; click for its thread or profile</span>
-    ${all ? '<a href="#/graph">only the latest finished work</a>' : ""}</div>${renderFlow(layout)}</div>`;
+    <span><i class="dot" style="background:hsl(215,55%,45%)"></i>an agent, ringed while at work</span>
+    <span><i class="dot" style="background:var(--accent)"></i>working</span><span><i class="dot" style="background:var(--orange)"></i>in review</span>
+    <span><i class="dot" style="border:1px dashed var(--muted)"></i>open</span><span><i class="dot" style="background:var(--ok)"></i>done</span>
+    <span>small dots: its reviews, decision and fixes</span><span>a line: who does what, bold while at work</span>
+    <span>dashed arrow: waits for; dotted: split off</span><span>point at a node for what it connects to; click it for its thread or profile</span>
+    ${all ? '<a href="#/graph">only the latest finished work</a>' : ""}</div>${renderTaskGraph(graph)}</div>`;
 }
 
 // The subforums: one per sub-goal of a broad goal, each with its lead, like a subreddit; a page of them at a time.
@@ -1101,25 +1269,19 @@ document.addEventListener("toggle", (event) => {
   if (keep) event.target.open ? openKept.add(keep) : openKept.delete(keep);
 }, true);
 
-// In the flow of the work, an agent shows the work it took part in, and a row the work it waits for or that waits
-// for it; the rest fades.
+// In the graph of the work, a node shows what it connects to: the rest fades.
 document.addEventListener("mouseover", (event) => {
-  for (const element of document.querySelectorAll(".flow .flow-hl")) element.classList.remove("flow-hl");
-  for (const element of document.querySelectorAll(".flow.flow-focus")) element.classList.remove("flow-focus");
-  const flow = event.target.closest && event.target.closest(".flow");
-  if (!flow) return;
-  const agent = event.target.closest(".flow-agent");
-  const row = event.target.closest(".flow-row");
-  if (agent) {
-    for (const element of flow.querySelectorAll(`.flow-row[data-agents~="${CSS.escape(agent.dataset.agent)}"]`)) element.classList.add("flow-hl");
-    flow.classList.add("flow-focus");
-  } else if (row && row.dataset.links) {
-    row.classList.add("flow-hl");
-    for (const id of row.dataset.links.split(" ")) flow.querySelector(`.flow-row[data-item="${id}"]`)?.classList.add("flow-hl");
-    const id = row.dataset.item;
-    for (const element of flow.querySelectorAll(`.flow-trunk[data-from="${id}"], .flow-trunk[data-to~="${id}"]`)) element.classList.add("flow-hl");
-    flow.classList.add("flow-focus");
-  }
+  const svg = document.getElementById("task-graph");
+  if (!svg) return;
+  for (const element of svg.querySelectorAll(".g-hl")) element.classList.remove("g-hl");
+  svg.classList.remove("g-focus");
+  const node = event.target.closest && event.target.closest(".g-node");
+  if (!node || !svg.contains(node)) return;
+  const key = node.dataset.key;
+  node.classList.add("g-hl");
+  for (const other of (node.dataset.nbrs || "").split(" ").filter(Boolean)) svg.querySelector(`.g-node[data-key="${CSS.escape(other)}"]`)?.classList.add("g-hl");
+  for (const edge of svg.querySelectorAll(`.g-edge[data-a="${CSS.escape(key)}"], .g-edge[data-b="${CSS.escape(key)}"]`)) edge.classList.add("g-hl");
+  svg.classList.add("g-focus");
 });
 
 document.addEventListener("click", (event) => {
