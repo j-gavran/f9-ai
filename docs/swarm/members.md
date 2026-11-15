@@ -181,15 +181,17 @@ keeps them in touch.
   count. The leads of the subforums whose areas are still at work plan
   first, each for its area; else a planner; and nobody while a lead plans, since its tasks are on their way.
   Nobody plans either while the work waits for tasks under way: when all the open work waits for them with
-  `after`, its plan is laid, and when the Admin holds new work for them with its `hold` tool, or
-  `f9-swarm hold t3`, such as for a design that the rest follows. Work made up to fill idle agents only
-  costs its reviews. The hold lasts until the results of its tasks are decided, accepted or rejected, so that
+  `after`, its plan is laid, and an agent whose role has open work that waits so is not idle, since that work is
+  its once they report; and when the Admin holds new work for them with its `hold` tool, or
+  `f9-swarm hold t3`, such as for a design that the rest follows; nor while the hub's item that no work is
+  left asks the Admin whether the goal is met, since the Admin adds what is missing. Work made up to fill idle
+  agents only costs its reviews. The hold lasts until the results of its tasks are decided, accepted or rejected, so that
   the rest is planned from what was accepted, and ends by itself then. A task that waits with `after` starts
   sooner, once the report of the earlier one is in. While the work waits either way, idle agents raise no item:
   the whole crew is hired at the start, and waits at no cost.
   When no planner is free to plan, such as one whose model has no free slot, one of the idle agents plans
-  instead, on a model that costs nothing first. A planner plans only real work, sees the tasks that wait to start so as not to make them
-  again, and the findings that no task names and no post cites yet, and plans nothing when only reviews and
+  instead, on a model that costs nothing first. A planner plans only real work, sees the frontier of the work so as not to make it
+  again, with the findings that no task names and no post cites yet, and plans nothing when only reviews and
   decisions are left. It tells the agents at work that agents of their role are idle, so that they split their tasks.
   Agents idle for `swarm.idle_minutes` (5), with no such wait, come to the Admin as an item, which says what the open tasks wait
   for; ready tasks that no agent can take for `swarm.backlog_minutes` (3), while the crew has room, come

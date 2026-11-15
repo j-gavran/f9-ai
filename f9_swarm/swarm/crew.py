@@ -1683,16 +1683,24 @@ class Crew:
         """Keep the agents that do work busy. Those with nothing to take get tasks planned for them after
         PLAN_GRACE, so that the Admin's hires, subforums and tasks come first; again `dispatch_minutes` after the
         last plan once the board has news that may call for work, such as a finding or a decision; and without
-        news, less and less often while the plans leave them idle. The leads of the open subforums plan them first,
-        each for its area, else a planner; never while a lead plans, whose tasks are on their way. Nor while the
-        work waits for tasks under way: those of the Admin's hold, until their results are decided, or those
+        news, less and less often while the plans leave them idle. An agent whose role has open work that waits for
+        tasks under way is not idle: that work is its, once they report. The leads of the open subforums plan them
+        first, each for its area, else a planner; never while a lead plans, whose tasks are on their way. Nor while
+        the work waits for tasks under way: those of the Admin's hold, until their results are decided, or those
         that all the open work waits for, whose plan is laid: work made up to fill idle agents only costs its
-        reviews. Agents idle for `idle_minutes` raise an item for the Admin, unless the work waits so: the
+        reviews. Nor while the hub's item that no work is left asks the Admin whether the goal is met: it adds the
+        work that is missing. Agents idle for `idle_minutes` raise an item for the Admin, unless the work waits so: the
         whole crew is hired at the start, and waits for its work; nor while the hub's item that no work is left
         waits for it, which asks more. The narrow phase runs few tasks on purpose. From the wrap-up share of the
         time limit nothing is planned, and no item raised: no new part of the work starts, and the Admin wraps up.
         """
-        idle = self.unoccupied()
+        coming = self.coming()  # their work is laid out, and waits for results on their way: they get it then
+        idle = []
+        for actor in self.unoccupied():
+            if coming.get(str(actor["role"]), 0) > 0:
+                coming[str(actor["role"])] -= 1
+            else:
+                idle.append(actor)
         now = time.time()
         if not idle or self.board.get("phase") == "narrow":
             self.board.set("idle_since", "")
@@ -1723,10 +1731,12 @@ class Crew:
         if self.news_mark() > int(self.board.get("plan_mark") or 0):
             wait = self.settings.dispatch_minutes * 60  # the board moved since the last plan: plan again soon
         wrapping = self.wrapping()
+        asked = any(item["kind"] == "done" for item in self.board.inbox("admin"))  # the Admin judges the goal met
         due = (
             now - since >= PLAN_GRACE
             and not waits
             and not wrapping
+            and not asked
             and not self.in_flight("dispatch")
             and not self.in_flight("lead")
             and now - float(self.board.get("last_dispatch", "0")) >= wait
@@ -1778,6 +1788,17 @@ class Crew:
                     stakes=URGENT,  # the Admin wakes at once: every minute of an idle crew is lost
                 )  # fmt: skip
                 self.board.set("idle_since", str(now))  # the next item after as long again
+
+    def coming(self) -> dict[str, int]:
+        """Return how many open tasks of each role wait for tasks under way, and for no task that failed: the agents of
+        the role get them as the results come, so no plan is made for as many of them meanwhile.
+        """
+        found: dict[str, int] = {}
+        for task in self.board.tasks("open"):
+            states = {input_state(self.board.get_task(earlier)) for earlier in task["after"]}
+            if "waiting" in states and "blocked" not in states:
+                found[str(task["role"])] = found.get(str(task["role"]), 0) + 1
+        return found
 
     def backlog(self) -> dict[str, int]:
         """Return how many ready open tasks of each role no agent can take now: none of the role is idle, or the

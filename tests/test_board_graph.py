@@ -240,7 +240,8 @@ def test_the_admin_lists_each_tasks_role_area_and_inputs_and_its_briefing_has_th
     assert lines[-1] == f"task t{first + 1} p2 work open - [fitter] after t{first}: Fit the loss"
     assert "# The work, by area: graph_frontier gives all of it, graph_node a piece" in briefing(hub.crew)
     assert "- across areas: 1 ready, 1 waiting." in briefing(hub.crew)
-    assert tools.call("graph_node", json.dumps({"task": f"t{first}"})).startswith(f"Piece of work t{first} [worker]")
+    node = tools.call("graph_node", json.dumps({"task": f"t{first}"}))
+    assert node.startswith(f"Piece of work t{first} [worker] Load the data (work), across areas: ready.")
     assert tools.call("graph_node", "{}") == "Error: Name a task of the piece, as t12, or a post of it."
 
 

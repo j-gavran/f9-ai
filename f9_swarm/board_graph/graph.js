@@ -13,6 +13,7 @@ const GRAPH_FAN = 12;  // a piece followed by more pieces than this has them on 
 const GRAPH_GAP = 36;  // px between two parts, and from the now line
 const GRAPH_SHELF = 22;  // px between two shelves of parts
 const GRAPH_ASPECT = 1.8;  // how much wider than tall the graph is laid out
+const GRAPH_VIEW = 720;  // px a view is wide at least, so that a small graph is not blown up to fill the card
 const GRAPH_DOT = 5.5;
 const GRAPH_RING = 8.5;  // the ring of a piece's reviews, opinions, decision, fixes and answers
 const GRAPH_BADGE = 4.5;  // an agent on the piece it works on
@@ -245,17 +246,22 @@ function graphLayout(data) {
   const leftmost = Math.max(...bands.map((band) => Math.max(band.left, band.finished ? (String(band.finished).length + 11) * named * 0.56 : 0)), named * 4);
   const rightmost = Math.max(...bands.map((band) => Math.max(band.right, said(band) * named * 0.56 + GRAPH_GAP)), named * 18,
     ...dock.map((row) => (row.label.length + 2 + row.agents.length * 1.2) * named));
-  const box = [-leftmost - 12, -12, leftmost + rightmost + 24, Math.max(y, 120) + 12];
-  const live = bands.some((band) => band.going.length) ? [-GRAPH_GAP, -12, rightmost + GRAPH_GAP + 12, Math.max(y, 120) + 12] : box;
+  const height = Math.max(y, 120) + 12;
+  const span = leftmost + rightmost + 24;  // all of it, around its middle when it is narrower than a view
+  const box = [-leftmost - 12 - Math.max(0, GRAPH_VIEW - span) / 2, -12, Math.max(span, GRAPH_VIEW), height];
+  const finished = Math.max(0, ...bands.map((band) => (band.finished ? (String(band.finished).length + 9) * named * 0.56 : 0)));
+  const from = -finished - GRAPH_GAP / 2 - 6;  // the work going on, with the counts of the finished work left of the line
+  const live = bands.some((band) => band.going.length) ? [from, -12, Math.max(rightmost + GRAPH_GAP + 12 - from, GRAPH_VIEW), height] : box;
   return {bands, nodes, links, brackets, dock, named, box, live, bottom: y};
 }
 
-// An arc of the ring round a dot at `x`, `y`: part `index` of `count`, with a gap between two parts.
+// An arc of the ring round a dot at `x`, `y`: part `index` of `count`, with a gap between two parts; the whole ring,
+// as two halves, for one part alone: an arc whose ends meet draws nothing, or a dot.
 function graphArc(x, y, index, count) {
-  const gap = count > 1 ? 0.5 : 0;
-  const start = -Math.PI / 2 + (index * 2 * Math.PI) / count + gap / 2;
-  const end = -Math.PI / 2 + ((index + 1) * 2 * Math.PI) / count - gap / 2 - (count === 1 ? 0.001 : 0);
   const point = (angle) => `${(x + GRAPH_RING * Math.cos(angle)).toFixed(1)},${(y + GRAPH_RING * Math.sin(angle)).toFixed(1)}`;
+  if (count === 1) return `M${point(-Math.PI / 2)} A${GRAPH_RING},${GRAPH_RING} 0 1,1 ${point(Math.PI / 2)} A${GRAPH_RING},${GRAPH_RING} 0 1,1 ${point(-Math.PI / 2)}`;
+  const start = -Math.PI / 2 + (index * 2 * Math.PI) / count + 0.25;
+  const end = -Math.PI / 2 + ((index + 1) * 2 * Math.PI) / count - 0.25;
   return `M${point(start)} A${GRAPH_RING},${GRAPH_RING} 0 ${end - start > Math.PI ? 1 : 0},1 ${point(end)}`;
 }
 
@@ -317,7 +323,7 @@ function renderGraph(data, layout) {
     const at = `cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${GRAPH_DOT}"`;
     const label = (text) => `<text class="g-label" x="${x.toFixed(1)}" y="${(y + GRAPH_RING + 8).toFixed(1)}" text-anchor="middle">${text}</text>`;
     if (node.ghost) {
-      return `<a class="g-node g-ghost" href="${href}" data-key="${esc(node.key)}"><title>${graphTitle(piece)}\nin ${esc(areaName(piece.area))}: work here waits for it</title>`
+      return `<a class="g-node g-ghost" href="${href}" data-key="${esc(node.key)}"><title>${graphTitle(piece)}\n${piece.area ? `in ${esc(piece.area)}` : "across areas"}: work here waits for it</title>`
         + `<circle class="g-dot" ${at}/>${label(`#${piece.id} ↗`)}</a>`;
     }
     const d = GRAPH_DOT * 0.55;
@@ -340,8 +346,9 @@ function renderGraph(data, layout) {
   }).join("");
   graphChains = graphChainsOf(layout);
   const box = graphBox || layout.live;
+  const [, , wide, tall] = layout.live;  // the shape of the view it opens on, which the svg takes, within its limits
   const defs = '<defs><marker id="g-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 z"/></marker></defs>';
-  return `<svg class="task-graph" id="task-graph" viewBox="${box.map((value) => Math.round(value)).join(" ")}" data-fit="${layout.box.map((value) => Math.round(value)).join(" ")}" data-live="${layout.live.map((value) => Math.round(value)).join(" ")}" role="img" aria-label="The work of the subforum">${defs}${bands}${now}${edges}${brackets}${nodes}<g class="g-dock">${dock}</g></svg>`;
+  return `<svg class="task-graph" id="task-graph" style="aspect-ratio:${Math.round(wide)}/${Math.round(tall)}" viewBox="${box.map((value) => Math.round(value)).join(" ")}" data-fit="${layout.box.map((value) => Math.round(value)).join(" ")}" data-live="${layout.live.map((value) => Math.round(value)).join(" ")}" role="img" aria-label="The work of the subforum">${defs}${bands}${now}${edges}${brackets}${nodes}<g class="g-dock">${dock}</g></svg>`;
 }
 
 // The links up and down from each node of `layout`, and the nodes that stand for the same piece, a ghost and the piece.
