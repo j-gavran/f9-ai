@@ -14,7 +14,7 @@ from typing import Any
 from f9_swarm.agents.agent import WRAP_UP
 from f9_swarm.agents.claude import EFFORTS, ClaudeModel
 from f9_swarm.agents.tools import MODE_TOOLS
-from f9_swarm.board_graph.graph import WorkGraph, work_graph
+from f9_swarm.board_graph.graph import WorkGraph, input_state, work_graph
 from f9_swarm.board_graph.reading import SHOWN, frontier_text, node_text, result_text
 from f9_swarm.cern.gateway import CernModel, ready
 from f9_swarm.compute.hosts import LOCAL_EFFORTS, LocalModel
@@ -1252,10 +1252,11 @@ class Crew:
         if forum is None or lead is None:
             return None
         detail = (
-            f"{why}\nYour sub-goal: {forum['goal']}\nBreak it into tasks for your team with create_task: small, each "
-            "with one goal and a check that says when it is done, for the role that fits it: a specialist of the "
-            "crew for work in its field, else worker. Create them as soon as you "
-            "know them, before you read more: tasks you did not create are lost when your budget runs out."
+            f"{why}\nYour sub-goal: {forum['goal']}\nBreak it into tasks for your team: small, each with one goal and "
+            "a check that says when it is done, for the role that fits it: a specialist of the crew for work in its "
+            "field, else worker. Lay out tasks that wait for each other in one call with plan, a single one with "
+            "create_task. Create them as soon as you know them, before you read more: tasks you did not create are "
+            "lost when your budget runs out."
         )
         return self.board.add_task(
             "hub", f"Plan subforum {name}", detail, role=str(lead["role"]), priority=1, assignee=forum["lead"],
@@ -1882,11 +1883,6 @@ class Crew:
         )
         self.board.raise_item("admin", "hire", subject[: self.settings.title_chars * 3], stakes=URGENT)  # at once
 
-    def over(self, task_id: int) -> bool:
-        """Return whether task `task_id` is over, or gone: nothing waits for it any more."""
-        found = self.board.get_task(task_id)
-        return found is None or found["status"] not in ("open", "assigned", "working")
-
     def settled(self, task_id: int) -> bool:
         """Return whether task `task_id` is over and its result decided, accepted or not, or it is gone: a task
         whose conclusion waits for its review or its decision is not.
@@ -1910,14 +1906,16 @@ class Crew:
 
     def plan_waits(self) -> list[int]:
         """Return the tasks that all the open work waits for, when it does: its plan is laid, and idle agents wait
-        for those tasks too. None when some open work waits for nothing, or none is open.
+        for those tasks too. None when some open work waits for nothing, or none is open, or some is blocked by a
+        task that failed or was cancelled, which no result ends: that work needs a plan.
         """
         waits: set[int] = set()
         for task in self.board.tasks("open"):
             if task["kind"] not in ("work", "revise"):
                 continue
-            pending = [earlier for earlier in task["after"] if not self.over(earlier)]
-            if not pending:
+            states = {earlier: input_state(self.board.get_task(earlier)) for earlier in task["after"]}
+            pending = [earlier for earlier, state in states.items() if state == "waiting"]
+            if not pending or "blocked" in states.values():
                 return []
             waits.update(pending)
         return sorted(waits)
@@ -2144,8 +2142,48 @@ class Crew:
         return any(self.executor.running(task_key(holder)) for holder in holders)
 
     def ready(self, task: dict[str, Any]) -> bool:
-        """Return whether the tasks `task` waits for are over: their results are in, or they failed."""
-        return all(self.over(earlier) for earlier in task["after"])
+        """Return whether every task `task` waits for reported, so that its result is there to build on, decided or
+        not, or is gone. One that failed or was cancelled blocks it: `check_blocked` has the work planned again.
+        """
+        return all(input_state(self.board.get_task(earlier)) == "met" for earlier in task["after"])
+
+    def check_blocked(self) -> None:
+        """Have the work that waits for a failed or cancelled task planned again, once for each such task: by the lead
+        of its area, else by a planner, else by the Admin. That work cannot start, as the result it builds on is not
+        there; the planner makes the task again and moves what waits onto it with rewire, or rewires it to other work.
+        Not while the subforum wraps up, when no new part of the work starts: the Admin's briefing shows it blocked.
+        """
+        if self.wrapping():
+            return
+        tasks = self.graph().tasks  # built again only after a write: this runs at every round of the hub
+        handled = set(json.loads(self.board.get("blocked_planned") or "[]"))
+        blocking: dict[int, list[dict[str, Any]]] = {}  # a failed or cancelled task, and the open tasks waiting for it
+        for task in tasks.values():
+            if task["status"] != "open":
+                continue
+            for earlier in task["after"]:
+                found = tasks.get(earlier)
+                if earlier not in handled and found is not None and input_state(found) == "blocked":
+                    blocking.setdefault(earlier, []).append(task)
+        for earlier, waiting in sorted(blocking.items()):
+            handled.add(earlier)
+            lost = tasks[earlier]
+            names = "; ".join(f"{task_ref(task['id'])} {task['title']}" for task in waiting)
+            why = (
+                f"Task {task_ref(earlier)} ({lost['title']}) {lost['status']}: its result is not "
+                f"there to build on, so the tasks that wait for it cannot start: {names}. Plan around it: create the "
+                "task again, smaller or for another role, and move what waits for it onto the new task with rewire; "
+                f"or rewire them to other work. graph_node {task_ref(earlier)} shows what happened and what waits for it."
+            )
+            areas = {str(task["subforum"]) for task in waiting}
+            area = areas.pop() if len(areas) == 1 else ""
+            if area and self.plan_subforum(area, why) is not None:
+                continue
+            if self.dispatch(f"Plan around {task_ref(earlier)}, which {lost['status']}", why) is not None:
+                continue
+            self.board.raise_item("admin", "blocked", why[: self.settings.title_chars * 4])
+        if blocking:
+            self.board.set("blocked_planned", json.dumps(sorted(handled)))
 
     def excluded(self, task: dict[str, Any]) -> set[str]:
         """Return the agents that may not take `task`: the one that asked the question an answer is for, the one
@@ -2467,6 +2505,18 @@ class Crew:
         lines = []
         for message in messages:
             lines.append(message_line(message))
+        # The tasks it builds on that failed or were cancelled since it started: it hears of each once.
+        told = set(json.loads(self.board.get(f"inputs_told:{task['id']}") or "[]"))
+        for earlier in task["after"]:
+            found = self.board.get_task(earlier)
+            if earlier in told or found is None or input_state(found) != "blocked":
+                continue
+            told.add(earlier)
+            self.board.set(f"inputs_told:{task['id']}", json.dumps(sorted(told)))
+            lines.append(
+                f"[hub] Task {task_ref(earlier)}, which your task builds on, {found['status']} since you started: its "
+                "result is not there to build on. Check what you took from it, and say in your report what that changes."
+            )
         mine = set()
         for own in self.board.posts_by(name, limit=200):
             mine.add(own["id"])

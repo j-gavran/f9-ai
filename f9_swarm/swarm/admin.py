@@ -23,7 +23,9 @@ from f9_swarm.swarm.closures import summary
 from f9_swarm.swarm.crew import Crew
 from f9_swarm.swarm.lifecycle import caps_text, spend_text, time_left, time_text
 from f9_swarm.swarm.roles import DeskModels
-from f9_swarm.swarm.tools import CODE_GUIDE, CODE_TOOLS, CodeTools
+from f9_swarm.swarm.tools import CODE_GUIDE, CODE_TOOLS, CodeTools, plan_text
+from f9_swarm.swarm.tools import PLAN as AGENT_PLAN
+from f9_swarm.swarm.tools import REWIRE as AGENT_REWIRE
 from f9_swarm.swarm.tools import SPECS as AGENT_SPECS
 
 ROLE_PROMPT_CHARS = 300  # of the prompt of a role of the library, as the Admin reads it
@@ -168,7 +170,7 @@ the agents whose work they review, where you can. Pick the effort: low for routi
 agents the skills their work needs, with skills.
 5. Start everything that can start now.
 - First add the few tasks whose results several areas need, such as a plan that the rest follows: with add_task, in \
-no subforum, each small, each with a name.
+no subforum, each small, each with a name; with plan when they wait for each other.
 - Then open every area with open_subforum. Its sub-goal says what the area delivers, what done means for it, and \
 which of your named tasks its work waits for. Ask for small tasks: one file, one question or one check each. A \
 planner leads the area and plans it at once.
@@ -199,6 +201,9 @@ first.
 goal that no task covers yet. Never make up work to keep agents busy, nor to fill the time.
 - failed, tools: a task failed, after the hub started it again, or needs a tool that no agent has. If the goal still \
 needs it, add it again, smaller or for a role that knows more, or hire an agent that has the tool.
+- blocked: work waits for a task that failed or was cancelled, and no planner was free to plan around it. Add the \
+task again and move what waits for it onto the new one with rewire, or rewire it to other work, or cancel what the \
+goal no longer needs.
 - subforum: an area has no work and nothing to sum up: close it with close_subforum when its part of the goal is \
 done, else add the tasks it lacks, in its subforum. Or its lead is gone: hire a planner, and the hub gives it the \
 area.
@@ -263,6 +268,8 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         {"area": {"type": "string", "description": "One area, by its subforum, or across; every area without it"}},
         [],
     ),
+    "plan": (AGENT_PLAN[0].replace("names of the Admin's tasks", "names you gave tasks"), AGENT_PLAN[1], AGENT_PLAN[2]),
+    "rewire": AGENT_REWIRE,
     "graph_node": (
         "Read a piece of work, by any of its tasks or posts: its tasks in order, its result and its branch, what it "
         "waits for with their results, what waits for it, its splits, the posts it cites and that cite it, and its "
@@ -685,6 +692,27 @@ class AdminTools(CodeTools):
                 f"{task['assignee'] or '-'}{role}{area}{after}: {task['title']}"
             )
         return "\n".join(lines) or "No tasks."
+
+    def _plan(
+        self,
+        nodes: list[dict[str, Any]] | None = None,
+        chain: list[dict[str, Any]] | None = None,
+        items: list[str] | None = None,
+    ) -> str:
+        return plan_text(
+            self.client.post("/api/plan", {"nodes": nodes or [], "chain": chain or [], "items": items or []})
+        )
+
+    def _rewire(
+        self, task: int | str, reason: str, add: list[int | str] | None = None, remove: list[int | str] | None = None
+    ) -> str:
+        number = task_number(task)
+        if number is None:
+            raise ToolError(f"{task} is no task: name it as t12.")
+        after = self.client.post(
+            f"/api/tasks/{number}/after", {"add": add or [], "remove": remove or [], "reason": reason}
+        )
+        return f"Task {task_ref(number)} waits for {', '.join(task_ref(earlier) for earlier in after['after']) or 'nothing'} now."
 
     def _graph_frontier(self, area: str | None = None) -> str:
         return str(self.client.get("/api/graph/frontier", **({"area": area} if area is not None else {}))["text"])

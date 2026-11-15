@@ -7,7 +7,7 @@ from typing import Any
 
 from f9_swarm.agents.tools import ToolError, Tools, ToolsConfig, truncate
 from f9_swarm.atlas.search import McpError
-from f9_swarm.swarm.board import MEMBER_TYPES, VOTED_TYPES, ref_of, task_ref
+from f9_swarm.swarm.board import MEMBER_TYPES, VOTED_TYPES, ref_of, task_number, task_ref
 from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.codebase import PROJECT, TOOLS, tool_specs
 from f9_swarm.swarm.indico import GUIDE as INDICO_GUIDE
@@ -576,6 +576,65 @@ GRAPH_FRONTIER: tuple[str, dict[str, Any], list[str]] = (
     },
     [],
 )
+NODE = {
+    "type": "object",
+    "properties": {
+        "name": {
+            "type": "string",
+            "description": "A short name, such as outline or fetch, that after of the others uses",
+        },
+        "title": {"type": "string", "description": "At most 100 characters"},
+        "detail": {"type": "string", "description": "What done means and how to check it"},
+        "role": {"type": "string"},
+        "priority": {"type": "integer"},
+        "after": {
+            "type": "array",
+            "items": {"type": ["integer", "string"]},
+            "description": "What it waits for: names of the plan's nodes, step-* for every item of a step, or tasks, as t12",
+        },
+        "subforum": {"type": "string", "description": "The subforum of its area, when not yours"},
+        "tools": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "Tools it needs that not every agent has",
+        },
+    },
+    "required": ["name", "title", "detail", "role"],
+}
+PLAN: tuple[str, dict[str, Any], list[str]] = (
+    "Lay out several tasks in one call, as nodes of the work graph that wait for each other: a plan of the work. Each "
+    "node is a task, with a name that after of the others uses; after also takes tasks that exist, as t12, and the "
+    "names of the Admin's tasks. A chain is steps done for each of items, such as fetch, summarize and check for each "
+    "of 12 papers: write {item} in a step's title and detail, and its after names the steps before it, which are those "
+    "of the same item; a node waits for every item of a step with step-*, such as check-*. Up to 60 tasks in all. It "
+    "returns each name with its task, and the nodes held back because they read like a task of the subforum, or refused.",
+    {
+        "nodes": {"type": "array", "items": NODE, "description": "Tasks, each with its name and what it waits for"},
+        "chain": {"type": "array", "items": NODE, "description": "The steps done for each item, in order"},
+        "items": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "What each step of the chain is done for",
+        },
+    },
+    [],
+)
+REWIRE: tuple[str, dict[str, Any], list[str]] = (
+    "Change what a task that has not started waits for: add the tasks it must wait for, by number or by the name you "
+    "gave them, and remove those it no longer needs, such as a failed task that a new one redoes. It refuses a task "
+    "that started, and a change that makes a task wait for itself.",
+    {
+        "task": {"type": ["integer", "string"], "description": "The task, as t12"},
+        "add": {"type": "array", "items": {"type": ["integer", "string"]}, "description": "Tasks it waits for besides"},
+        "remove": {
+            "type": "array",
+            "items": {"type": ["integer", "string"]},
+            "description": "Tasks it no longer waits for",
+        },
+        "reason": {"type": "string", "description": "Why, such as: t30 failed and t35 redoes it"},
+    },
+    ["task", "reason"],
+)
 # The leaderboard informs the user, the deputy and the Admin; the agents of the work do not see it.
 LEADERBOARD: tuple[str, dict[str, Any], list[str]] = (
     "Read the swarm's leaderboard: every agent's rank, score, votes on its posts, the citations of them and its "
@@ -586,8 +645,13 @@ LEADERBOARD: tuple[str, dict[str, Any], list[str]] = (
 )
 SEE_REPUTATION = {"moderate", "decide"}  # the kinds of task of the roles that read the leaderboard: the deputy
 SPECS["graph_node"] = GRAPH_NODE  # every agent's: what a piece of work builds on and what builds on it
-STAFF["dispatch"]["graph_frontier"] = GRAPH_FRONTIER
-STAFF["lead"] = {"create_task": STAFF["dispatch"]["create_task"], "graph_frontier": GRAPH_FRONTIER}
+STAFF["dispatch"].update({"plan": PLAN, "rewire": REWIRE, "graph_frontier": GRAPH_FRONTIER})
+STAFF["lead"] = {
+    "create_task": STAFF["dispatch"]["create_task"],
+    "plan": PLAN,
+    "rewire": REWIRE,
+    "graph_frontier": GRAPH_FRONTIER,
+}
 # The deputy calls the rounds on the board, as the Admin does: in its decisions, its moderation and its answers.
 ROUND: tuple[str, dict[str, Any], list[str]] = (
     "Call the next round on the board: each idle agent that works or reviews votes on the posts of others that are "
@@ -707,6 +771,14 @@ def repo_line(found: dict[str, Any]) -> str:
     state = "" if found["state"] == "ready" else f", {found['state']}"
     commit = f" at {found['commit'][:8]}: {found['subject']}" if found.get("commit") else ""
     return f"{found['name']} ({found['branch'] or 'default branch'}{commit}; {index}{state}) from {found['url']}, in {found['folder']}"
+
+
+def plan_text(found: dict[str, Any]) -> str:
+    """Return what a planner hears of its plan: each node created with its task, and those held back or refused."""
+    lines = [f"- {node['name']}: {task_ref(node['task'])}" for node in found["created"]]
+    lines += [f"- {node['name']}: not created. {node['why']}" for node in found["held"]]
+    made = len(found["created"])
+    return f"Created {made} task{'' if made == 1 else 's'} of {made + len(found['held'])}:\n" + "\n".join(lines)
 
 
 def created(task_id: int, name: str = "") -> str:
@@ -878,7 +950,7 @@ class SwarmTools(SourceTools, Tools):
         """Return whether tool `name` may run when the final report is due: the report, the tasks a planner
         creates or a worker splits off, which are what it delivers, and the answers to messages, which come first.
         """
-        return name in ("report", "create_task", "split_task", "message")
+        return name in ("report", "create_task", "plan", "rewire", "split_task", "message")
 
     def schemas(self) -> list[dict[str, Any]]:
         """Return the OpenAI tool definitions of the file tools, the board tools and the report."""
@@ -1146,6 +1218,34 @@ class SwarmTools(SourceTools, Tools):
             "subforum": forum, "after": after or [], "closes": closes or [], "tools": tools or [], "name": name,
         }  # fmt: skip
         return created(self.client.post("/api/tasks", data)["id"], name)
+
+    def _plan(
+        self,
+        nodes: list[dict[str, Any]] | None = None,
+        chain: list[dict[str, Any]] | None = None,
+        items: list[str] | None = None,
+    ) -> str:
+        forum = self.task.get("subforum", "")  # a lead's stay in its subforum
+        data = {
+            "nodes": nodes or [],
+            "chain": chain or [],
+            "items": items or [],
+            "parent": self.task["id"],
+            "subforum": forum,
+        }
+        return plan_text(self.client.post("/api/plan", data))
+
+    def _rewire(
+        self, task: int | str, reason: str, add: list[int | str] | None = None, remove: list[int | str] | None = None
+    ) -> str:
+        number = task_number(task)
+        if number is None:
+            raise ToolError(f"{task} is no task: name it as t12.")
+        data = {"add": add or [], "remove": remove or [], "reason": reason, "parent": self.task["id"]}
+        after = self.client.post(f"/api/tasks/{number}/after", data)["after"]
+        return (
+            f"Task {task_ref(number)} waits for {', '.join(task_ref(earlier) for earlier in after) or 'nothing'} now."
+        )
 
     def _reject_post(self, post: int, reason: str) -> str:
         self.client.post(f"/api/posts/{int(post)}/reject", {"reason": reason})

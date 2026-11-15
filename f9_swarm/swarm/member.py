@@ -22,6 +22,7 @@ from f9_swarm.agents.model import ChatModel, ModelClient
 from f9_swarm.agents.runs import Run, RunStore
 from f9_swarm.agents.sandbox import run_env, sandbox_dirs, write_settings
 from f9_swarm.agents.tools import MODE_TOOLS
+from f9_swarm.board_graph.graph import input_state
 from f9_swarm.cern.gateway import CernClient, CernModel, GatewayError
 from f9_swarm.compute.hosts import Aborted, LocalModel, Server, choose_server
 from f9_swarm.config import Config, load_config
@@ -269,7 +270,10 @@ def build_on(client: HubClient, checkout: Path, directory: Path, task: dict[str,
     merged_in = []
     conflicts = []
     for earlier in task["after"]:
-        other = branch_of(checkout, directory, client.get(f"/api/tasks/{earlier}"))
+        found = client.get(f"/api/tasks/{earlier}")
+        if input_state(found) != "met":
+            continue  # it failed or was cancelled since: its work is nothing to build on
+        other = branch_of(checkout, directory, found)
         if other is None:
             continue
         if merge(path, other, f"Build on task {task_ref(earlier)}", author=agent) is None:

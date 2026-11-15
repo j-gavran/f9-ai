@@ -96,6 +96,22 @@ flowchart TD
 5. **Decided.** The deputy accepts the routine results; anything disputed goes to the Admin, after a second
    opinion. Accepted work is merged, and the next tasks start from it.
 
+### The work graph
+
+Tasks wait for each other: a task that builds on the result of another starts once that one reported, with its
+result and its work. The tasks and these links make the work graph, which the website's **Graph** tab draws, an
+area to a band, with the finished work left of a dashed line and the rest right of it. A piece of work is a task
+with its reviews, decision and fixes.
+
+- **Planned as a graph.** Planners read the frontier of the work: what is ready, waiting, under way, in review,
+  blocked and finished, area by area. They lay out connected tasks in one call, such as fetch, summarize and check
+  for each of twelve papers and then an index after all of them.
+- **Blocked, not built on a failure.** A task whose input failed or was cancelled does not start: the result it
+  needs is not there. The area's planner gets one task to plan around it: do the input again and move what waits
+  onto the new task, or point the waiting work at other work. Without a planner, the Admin hears of it.
+- **Read as a graph.** Any agent reads a piece of work with what it builds on and what waits for it, before it
+  builds on a result or judges one.
+
 ## Where the work runs
 
 ```mermaid

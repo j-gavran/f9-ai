@@ -150,14 +150,22 @@ def test_a_task_waits_for_the_tasks_it_builds_on_and_starts_with_their_results(t
     finish(team, fix, title="Clamped p in the focal loss")
     assert merge not in team.crew.schedule()  # the check still works
     finish(team, check, "failed", title="The scheduler is constant")
+    assert team.crew.plan_waits() == []  # blocked work needs a plan, not a wait
+    team.crew.check_blocked()  # as the hub's tick does, before it schedules
+    team.crew.check_blocked()  # once for each failed task
+    assert merge not in team.crew.schedule()  # blocked: the result of the check is not there to build on
+    [replan] = [task for task in team.board.tasks() if task["kind"] == "dispatch"]
+    assert replan["title"] == f"Plan around t{check}, which failed"
+    assert f"t{merge} Merge the fixes and run the tests" in replan["detail"] and "rewire" in replan["detail"]
+    with pytest.raises(BoardError, match=f"Task t{merge} would then wait for itself"):
+        team.rewire(Actor("dispatcher-1", "staff"), merge, {"add": [f"t{merge}"], "reason": "A loop"})
+    team.rewire(Actor("dispatcher-1", "staff"), merge, {"remove": [f"t{check}"], "reason": "The check is not needed"})
+    assert team.board.get_task(merge)["after"] == [fix]
     assert merge in team.crew.schedule()
     digest = team.crew.digest(Actor(team.board.get_task(merge)["assignee"], "member"), merge)
     assert "Your task builds on the results of these tasks, each whole up to 1500 characters" in digest
     assert f"- task t{fix} review: #" in digest and "[conclusion] Clamped p in the focal loss (by worker-1)" in digest
-    assert (
-        f"- task t{check} failed: #" in digest
-        and f"Could not finish task t{check}: The scheduler is constant" in digest
-    )
+    assert f"- task t{check} failed" not in digest
     assert team.board.teamwork()["building_on_others"] == 0  # not until it reports
     finish(team, merge, title="Merged the fix")
     assert team.board.teamwork()["building_on_others"] == 1

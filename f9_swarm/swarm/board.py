@@ -1517,6 +1517,17 @@ class Board:
                 (*fields.values(), time.time(), task_id, self.forum),
             )
 
+    def set_after(self, task_id: int, after: list[int]) -> None:
+        """Set the tasks that task `task_id` waits for: each must exist."""
+        for earlier in after:
+            if self.get_task(earlier) is None:
+                raise BoardError(f"There is no task {task_ref(earlier)} to wait for.")
+        with self._write() as db:
+            db.execute(
+                "UPDATE tasks SET after = ?, updated = ? WHERE id = ? AND forum = ?",
+                (json.dumps(sorted(set(after))), time.time(), task_id, self.forum),
+            )
+
     def tasks(self, status: str | None = None) -> list[dict[str, Any]]:
         """Return the tasks, by priority then age, of one status if `status`."""
         if status is None:

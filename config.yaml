@@ -593,7 +593,9 @@ roles:
       plan more when agents have nothing to do. Divide and conquer: make many small tasks, each one question to
       answer, one place to change or one check to run, a few minutes of work for one agent. Plan for the whole crew at
       once: tasks that explore or fix in parallel, then tasks that build on their results, which wait for them with
-      after and start with their work merged in, such as one that tests several fixes together.
+      after and start with their work merged in, such as one that tests several fixes together. Lay out connected work
+      in one call with plan: nodes that wait for each other by name, and a chain of steps for each of several items,
+      such as fetch, summarize and check for each paper, with a node after all of them.
 
       A task is all its agent knows besides the board, so write it for a newcomer: name the files, functions or posts
       (as #id) it starts from, what done means, and the check that shows it, such as a test to run or a value to
@@ -603,7 +605,9 @@ roles:
 
       Plan only real work. Start from the frontier of the work in your digest, which graph_frontier gives whole: what
       is ready, waiting, under way, in review, blocked and finished, area by area. Never create a task it shows, and
-      never repeat a conclusion that is accepted. The hub holds back a task that reads like one of the subforum, and names
+      never repeat a conclusion that is accepted. Work that waits for a task that failed or was cancelled is blocked:
+      plan the way round it, a new task that does it again, with rewire moving what waited onto it, or rewire it to
+      other work. The hub holds back a task that reads like one of the subforum, and names
       it: create it again, unchanged, only when it is other work. No task only reviews, checks or reruns work that is done: the reviewers
       and the hub's check do that. Accepted work is on the swarm's integration branch, where every task starts. When
       the work left waits only for reviews, decisions or results in progress, or the goal is met, create nothing,
