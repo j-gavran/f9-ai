@@ -17,6 +17,7 @@ from f9_swarm.swarm.admin import SPECS as ADMIN_SPECS
 from f9_swarm.swarm.admin import AdminTools
 from f9_swarm.swarm.board import ADMIN_SERVER
 from f9_swarm.swarm.client import HubClient
+from f9_swarm.swarm.indico import SPECS as INDICO_SPECS
 from f9_swarm.swarm.mcp import BoardServer, ToolSet
 from f9_swarm.swarm.resources import (
     ASSISTANT_SPECS,
@@ -70,6 +71,9 @@ def files_of(mode: str) -> Tools:
     return definitions({name: TOOL_SPECS[name] for name in MODE_TOOLS[mode]})
 
 
+INDICO: Tools = {name: tool_schema(name, text, schema) for name, (text, schema) in INDICO_SPECS.items()}
+
+
 def groups_of(atlas: Tools) -> list[Group]:
     """Return the tools of the agents in groups, by who has them, with ATLAS Search's `atlas`."""
     modes: list[str] = []
@@ -99,6 +103,7 @@ def groups_of(atlas: Tools) -> list[Group]:
     groups.append(("f9-swarm mcp's own: your Claude Code and VS Code, besides those", definitions(ASSISTANT_SPECS), ""))
     if atlas:
         groups.append(("ATLAS Search: every agent of a user who added their ATLAS token", atlas, ""))
+    groups.append(("Indico: an agent whose user and subforum's owner added an Indico API token, and yours", INDICO, ""))
     return groups
 
 
@@ -114,6 +119,7 @@ def carried(atlas: Tools) -> list[tuple[str, Tools]]:
     found.append(("f9-swarm mcp", definitions({**SOURCE_SPECS, **ASSISTANT_SPECS})))
     if atlas:
         found.append(("ATLAS Search, besides, for a user who added their token", atlas))
+    found.append(("Indico, besides, for a user who added their API token", INDICO))
     return found
 
 
@@ -284,6 +290,14 @@ def mcp_main(args: argparse.Namespace, config: Config) -> int:
         }
         groups.append((f"Server {ATLAS_SERVER} of ATLAS Search, for a user who added their token", atlas, ""))
         rows.append(("ATLAS Search's own server, besides, for a user who added their token", groups[-1]))
+    indico = {
+        name: {"name": name, "description": text, "inputSchema": schema}
+        for name, (text, schema) in INDICO_SPECS.items()
+    }
+    groups.append(
+        ("Indico's, on each of those servers but the Admin's, for a user who added their API token", indico, "")
+    )
+    rows.append(("Indico, besides, for a user who added their API token", groups[-1]))
     if args.names or args.full:
         return whole(groups, args.names)
     intro = (

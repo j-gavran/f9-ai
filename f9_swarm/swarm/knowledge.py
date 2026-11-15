@@ -34,6 +34,7 @@ from urllib.parse import quote, urljoin, urlsplit
 import httpx
 
 from f9_swarm.compute import docling
+from f9_swarm.indico import SSO_HOSTS
 from f9_swarm.swarm import layout
 
 ARXIV_API = "https://export.arxiv.org/api/query"
@@ -828,6 +829,7 @@ class Knowledge:
         owner_of: Callable[[str], str] | None = None,
         uses_docling: bool = False,
         through_cern: Callable[[str], Page] | None = None,
+        through_indico: Callable[[str, str], Page] | None = None,
     ) -> None:
         self.folder = _folder(folder)
         self.documents_dir = _folder(folder / "documents")
@@ -835,6 +837,8 @@ class Knowledge:
         self.fetch = fetcher or (lambda url, headers: fetch(url, headers))
         # A file of CDS, fetched through a runner's tunnel to CERN, whose network CDS lets in without its bot check.
         self.through_cern = through_cern
+        # A page or a file that Indico protects, fetched on the runner of the user who adds it, with their token.
+        self.through_indico = through_indico
         self._lock = threading.RLock()
         self._arxiv_lock = threading.Lock()
         self._arxiv_next = 0.0
@@ -900,7 +904,7 @@ class Knowledge:
         elif (record := CDS_LINK.match(source)) is not None:
             found = self._cds(record.group(1))
         elif source.startswith(("http://", "https://")):
-            found = self._url(source)
+            found = self._url(source, (self.owner_of(forum) if forum and self.owner_of else "") or who)
         else:
             raise KnowledgeError(
                 "Name a source: an arXiv id or link, a DOI, or the address of a web page or of a PDF. The base keeps "
@@ -1006,11 +1010,16 @@ class Knowledge:
             )
         return meta, files
 
-    def _url(self, url: str) -> tuple[dict[str, Any], dict[str, bytes]]:
+    def _url(self, url: str, user: str = "") -> tuple[dict[str, Any], dict[str, bytes]]:
         """Return the meta and the files of the page or PDF at `url`: never a page that a site gives a program instead
-        of the document, such as a bot check.
+        of the document, such as a bot check, or CERN's sign-in. What Indico protects comes through the runner of
+        `user`, who adds it, with their Indico API token.
         """
         page = self.fetch(url, {})
+        if (urlsplit(page.url).hostname or "").lower() in SSO_HOSTS:  # a protected page: never CERN's sign-in
+            if self.through_indico is None:
+                raise KnowledgeError(f"{url} asks for a CERN login, and the knowledge base keeps nothing of it.")
+            page = self.through_indico(url, user)
         files = page_files(page, self.uses_docling)
         if not files:
             raise KnowledgeError(f"{url} is {page.type or 'of no media type'}, which the knowledge base cannot read.")

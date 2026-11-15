@@ -701,3 +701,38 @@ def test_a_file_of_up_to_150_mb_goes_into_the_knowledge_base_and_other_requests_
     assert status == 400 and error["error"] == "The request is too large."
     assert knowledge_module.MAX_BYTES == 150_000_000 and daemon_module.FILE_LIMIT > 4 * 150_000_000 // 3
     assert pool_module.FILE_BYTES == knowledge_module.MAX_BYTES  # a file a runner fetches, such as a PDF of CDS
+
+
+def test_a_protected_page_of_indico_comes_through_the_runner_of_its_user_with_their_token(base, monkeypatch):
+    daemon, config, url = base
+    asked = []
+    slides = "https://indico.cern.ch/event/1752432/contributions/7/attachments/8/9/slides.pdf"
+
+    def get(settings, token, address):
+        asked.append((address, token))
+        return Page(address, "application/pdf", b"%PDF-1.5 " + b"y" * 20)
+
+    monkeypatch.setattr(runner_module, "indico_get", get)
+    monkeypatch.setattr(runner_module, "readiness", lambda config: {"indico": None})
+    monkeypatch.setattr(runner_module, "PART_BYTES", 8)  # the file comes in parts
+    private = Path(config.cern.private())
+    private.mkdir(parents=True, exist_ok=True)
+    (private / config.indico.token_file).write_text("indp_the-runners-users\n")
+    with pytest.raises(knowledge_module.KnowledgeError, match=f"{ME} has no runner with an Indico API token now"):
+        daemon.through_indico(slides, ME)
+    with pytest.raises(knowledge_module.KnowledgeError, match="takes Indico's pages alone"):
+        daemon.through_indico("https://twiki.cern.ch/twiki/bin/view/Atlas/Protected", ME)
+    token = sign_in(daemon)
+    running = Runner(config, DaemonLink(config.daemon, [], config.state_dir, base=url), token)
+    thread = threading.Thread(target=running.run, daemon=True)
+    thread.start()
+    try:
+        wait_for(lambda: daemon.pool.runners)
+        found = daemon.through_indico(slides, ME)
+        assert (found.url, found.type, found.body) == (slides, "application/pdf", b"%PDF-1.5 " + b"y" * 20)
+        assert asked == [(slides, "indp_the-runners-users")]  # with their own token, which the daemon never reads
+        with pytest.raises(knowledge_module.KnowledgeError, match="bob has no runner with an Indico API token"):
+            daemon.through_indico(slides, "bob")  # nobody's token serves someone else
+    finally:
+        running.stop()
+        thread.join(timeout=10)

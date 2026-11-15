@@ -26,6 +26,7 @@ from f9_swarm.atlas.search import SERVER, AtlasTools, McpError, claude_server
 from f9_swarm.cern.gateway import CernClient, CernModel, GatewayError
 from f9_swarm.compute.hosts import Aborted, LocalModel, Server, choose_server
 from f9_swarm.config import Config, load_config
+from f9_swarm.indico import INDICO_VARIABLE
 from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm.allocations import hosts_for, taken_out
 from f9_swarm.swarm.board import LONG, task_ref
@@ -43,6 +44,8 @@ from f9_swarm.swarm.branches import (
 )
 from f9_swarm.swarm.branches import checkout as checkout_branch
 from f9_swarm.swarm.client import HubClient, HubError, api_client, api_env
+from f9_swarm.swarm.indico import SPECS as INDICO_SPECS
+from f9_swarm.swarm.indico import indico_tools
 from f9_swarm.swarm.lifecycle import files_of, scratch_of
 from f9_swarm.swarm.quota import LIMIT_EXIT, allowance, tell
 from f9_swarm.swarm.roles import CrewAgent, Skill, spec_of
@@ -460,6 +463,9 @@ def claude_session(
     checks = "run" in MODE_TOOLS[run.mode]  # without bash: its commands check in run's sandbox, which the server gives
     if checks:
         env.update(run_env(run.workdir, scratch))
+    indico = indico_tools(config.indico, config.cern.private()) is not None  # the server reads Indico as its user
+    if indico:
+        env[INDICO_VARIABLE] = "1"
     server = {
         "command": sys.executable,
         "args": ["-m", "f9_swarm.swarm.mcp", str(directory), str(task["id"]), *kept],
@@ -487,6 +493,7 @@ def claude_session(
         writable = [*writable, *([str(scratch)] if scratch is not None else [])]
         settings = write_settings(directory / "logs" / f"settings-t{task['id']}.json", Path(run.workdir), writable)
     allowed = [f"mcp__swarm__{name}" for name in [*names, *(["run"] if checks else [])]]
+    allowed += [f"mcp__swarm__{name}" for name in (INDICO_SPECS if indico else {})]
     if atlas is not None:
         allowed += [f"mcp__{SERVER}__{name}" for name in config.atlas.tools]  # never the server's others
     options = SessionOptions(
@@ -553,7 +560,7 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
     committed = changes.for_report
     tools = SwarmTools(
         workdir, spec.mode, config.tools, client, task, before_report=committed, before_post=changes.for_post,
-        atlas=reads,
+        atlas=reads, indico=indico_tools(config.indico, config.cern.private()),
     )  # fmt: skip
     settings = dataclasses.replace(config.agent, max_turns=max_turns(task, spec), mode=spec.mode)
     beat = heartbeat(client, task, model_name)

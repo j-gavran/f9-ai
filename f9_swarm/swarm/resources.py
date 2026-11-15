@@ -24,6 +24,7 @@ from f9_swarm.config import Config
 from f9_swarm.log import logger
 from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.copies import CopyError, make_copy, patched_files, repo_root
+from f9_swarm.swarm.indico import GUIDE as INDICO_GUIDE
 from f9_swarm.swarm.link import DaemonLink, token_path
 from f9_swarm.swarm.reservations import AHEAD_DAYS, COMPLAINT_MINUTES, Reservation, reserved_lines, span_text
 from f9_swarm.swarm.tools import CODE_GUIDE, CODE_TOOLS, KNOWLEDGE_GUIDE, SKILL_SPECS, SPECS, SourceTools
@@ -117,7 +118,7 @@ class ResourceTools(SourceTools, Tools):
     def instructions(self) -> str:
         """Return what a client of these tools hears of them at the start of its session."""
         parts = [self.intro, KNOWLEDGE_GUIDE, CODE_GUIDE, *([ATLAS_GUIDE] if self.atlas is not None else [])]
-        return "\n\n".join(parts)
+        return "\n\n".join([*parts, *([INDICO_GUIDE] if self.indico is not None else [])])
 
     def sources(self) -> dict[str, tuple[str, dict[str, Any], list[str]]]:
         """Return the specs of the shared sources it has: none when you are not logged in."""
@@ -130,14 +131,20 @@ class ResourceTools(SourceTools, Tools):
             schemas.append(
                 tool_schema(name, description, {"type": "object", "properties": properties, "required": required})
             )
-        for name, (description, schema) in (self.atlas.specs if self.atlas is not None else {}).items():
+        extra = {**(self.atlas.specs if self.atlas is not None else {})}
+        extra.update(self.indico.specs if self.indico is not None else {})
+        for name, (description, schema) in extra.items():
             schemas.append(tool_schema(name, description, schema))
         return schemas
 
     def call(self, name: str, arguments: str) -> str:
-        """Run tool `name`: of ATLAS Search on its server, of the shared sources at the daemon, or a file tool."""
+        """Run tool `name`: of ATLAS Search on its server, of Indico, of the shared sources at the daemon, or a file
+        tool.
+        """
         if self.atlas is not None and name in self.atlas.specs:
             return self._atlas(name, arguments)
+        if self.indico is not None and name in self.indico.specs:
+            return self._indico(name, arguments)
         if name not in self.sources():
             return super().call(name, arguments)
         try:

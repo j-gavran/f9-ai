@@ -42,7 +42,8 @@ f9-swarm run --model claude-haiku-5.5 -m full -C /path/to/repo --json "task"   #
 ## The swarm's tools in this session
 
 `f9-swarm mcp` gives a Claude Code session the swarm's tools: the group's knowledge base and arXiv, ATLAS Search
-when the user added it, and agents on the swarm's models that you start in the background, side by side, and
+when the user added it, Indico's events, protected ones too, with `indico_event` and `indico_read` when they added
+their Indico API token, and agents on the swarm's models that you start in the background, side by side, and
 wait for: they come from the whole pledge of the swarm, in the user's fair share, as a board's agents do. An agent
 with files works on its own copy of the folder; what it changed comes back as a patch, which you review and apply
 with `git apply` when it is right. If you have no `mcp__f9-swarm__` tools, ask the user to add them with
@@ -69,8 +70,9 @@ From this session you may:
   owner. Run it in the background when the answer may take a while.
 
 The first time, the user runs `f9-swarm login` in their own terminal (it needs no password: their Kerberos ticket
-does): it signs them in, asks what they pledge and whether their agents read ATLAS Search, ATLAS's knowledge base
-for ATLAS members, with a token they mint, and starts their runner. `f9-swarm board` prints their link to the
+does): it signs them in, asks what they pledge, whether their agents read ATLAS Search, ATLAS's knowledge base
+for ATLAS members, with a token they mint, and for their Indico API token, from https://indico.cern.ch/user/tokens/,
+and starts their runner. `f9-swarm board` prints their link to the
 website, which signs them in: give it to them, never to anyone else.
 
 ## When something fails
