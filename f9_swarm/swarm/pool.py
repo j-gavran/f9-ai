@@ -22,6 +22,7 @@ from typing import Any
 
 from f9_swarm.cern.gateway import CernModel
 from f9_swarm.compute.hosts import GpuInfo, GpuProcess, Host, HostState, LocalModel, ServerState, SlotState
+from f9_swarm.indico import INDICO_VARIABLE
 from f9_swarm.log import logger
 from f9_swarm.swarm import reservations
 from f9_swarm.swarm.admin import WAKE
@@ -40,6 +41,7 @@ SPEND_SECONDS = 30.0  # how long the dollars of extra usage a Claude login spent
 GONE = -1  # the exit code of a process whose runner left
 LOCAL = "local"  # the readiness of the GPU pcs, for a runner: Kerberos to reach them
 ATLAS = "atlas-search"  # the readiness of ATLAS Search, for a runner: its user's token
+INDICO = "indico"  # the readiness of Indico as its user, for a runner: their Indico API token
 DOCLING = "docling"  # the readiness of Docling, for a runner: of a version that reads PDFs, with Docling installed
 TUNNEL = "cern-tunnel"  # the readiness of the way to CERN, for a runner: its tunnel runs, or it is at CERN
 PART_BYTES = 2_000_000  # of a file a runner sends back in parts, such as a PDF of CDS: each fits a request's limit
@@ -928,6 +930,26 @@ class Pool:
         """Return whether `user` added ATLAS Search, under the lock."""
         return any(runner.user == user and has_atlas(runner) for runner in self.runners.values())
 
+    def _indico_user(self, user: str) -> bool:
+        """Return whether `user` added their Indico API token, under the lock: as their runner says."""
+        return any(runner.user == user and has_indico(runner) for runner in self.runners.values())
+
+    def through_indico(self, url: str, user: str, timeout: float) -> tuple[str, str, bytes]:
+        """Return how the runner of `user` fetched `url`, a page or a file that Indico protects, with their Indico API
+        token: "done", what came (its address, media type and charset, as JSON) and its bytes; or "fail" and why. Of
+        their runner alone: nobody's token serves someone else.
+        """
+        with self._lock:
+            runner = self._newest(
+                [found for found in self.runners.values() if found.user == user and has_indico(found)]
+            )
+        if runner is None:
+            why = f"{user or 'Its user'} has no runner with an Indico API token now: `f9-swarm login` adds one."
+            return "fail", f"Indico protects {url}, and {why}", b""
+        found = self._ask("", runner, {"kind": "indico_fetch", "url": url}, timeout)
+        status, _, output = found.result or ("timeout", None, "The runner gave no result in time.")
+        return status, output, b"".join(found.parts)
+
     def sharers(self, model: str, forum: str) -> int:
         """Return how many subforums share `model` now: those that run a process on it, or waited for it lately, and
         `forum` besides.
@@ -1007,6 +1029,8 @@ class Pool:
             if self._claude(model):
                 extra = self._extra(runner)[0]
                 env = {**env, EXTRA_VARIABLE: f"{extra:g}"}  # what its session may pay on top of the subscription
+            if self._indico_user(owner):  # it reads Indico with its runner's user's token, if they added one too
+                env = {**env, INDICO_VARIABLE: "1"}
             self.processes[name] = Process(
                 forum, key, model, runner.token, runner.user, own=own, owner=owner, extra=extra
             )
@@ -1249,6 +1273,11 @@ class Pool:
 def has_atlas(runner: Runner) -> bool:
     """Return whether `runner` has its user's token of ATLAS Search."""
     return ATLAS in runner.ready and runner.ready[ATLAS] is None
+
+
+def has_indico(runner: Runner) -> bool:
+    """Return whether `runner` has its user's Indico API token."""
+    return INDICO in runner.ready and runner.ready[INDICO] is None
 
 
 class PoolExecutor(Executor):

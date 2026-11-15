@@ -26,6 +26,7 @@ from f9_swarm.compute.docling import (
 )
 from f9_swarm.compute.hosts import HostUnavailable
 from f9_swarm.config import DEFAULT_PATH, load_config
+from f9_swarm.indico import IndicoConfig
 from f9_swarm.swarm import runner as runner_module
 from f9_swarm.swarm.board import Board
 from f9_swarm.swarm.knowledge import MAIN_CHARS, _Reader
@@ -262,7 +263,14 @@ def test_the_pool_has_a_runner_that_reaches_the_gpu_pcs_read_a_pdf_and_takes_its
 
 def test_a_runner_says_it_reads_pdfs_when_docling_is_installed(monkeypatch, tmp_path):
     cern = SimpleNamespace(private=lambda: tmp_path, proxy="")  # at CERN: no tunnel
-    config = SimpleNamespace(models={}, cern=cern, claude=None, atlas=AtlasConfig(), swarm=SimpleNamespace(code_dir=""))
+    config = SimpleNamespace(
+        models={},
+        cern=cern,
+        claude=None,
+        atlas=AtlasConfig(),
+        indico=IndicoConfig(),
+        swarm=SimpleNamespace(code_dir=""),
+    )
     assert runner_module.readiness(config)[DOCLING] is None
     monkeypatch.setattr(runner_module.importlib.util, "find_spec", lambda name: None)
     assert runner_module.readiness(config)[DOCLING] == "Docling is not installed: `uv sync` adds it"

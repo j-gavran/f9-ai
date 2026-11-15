@@ -10,6 +10,8 @@ from f9_swarm.atlas.search import AtlasTools, McpError
 from f9_swarm.swarm.board import MEMBER_TYPES, VOTED_TYPES, ref_of, task_ref
 from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.codebase import PROJECT, TOOLS, tool_specs
+from f9_swarm.swarm.indico import GUIDE as INDICO_GUIDE
+from f9_swarm.swarm.indico import IndicoError, IndicoTools
 from f9_swarm.swarm.knowledge import MIN_TOPICS, added_by, clean_topics
 
 POST_TYPES = [kind for kind in MEMBER_TYPES if kind != "conclusion"]  # a conclusion is a task's report
@@ -677,7 +679,21 @@ class SourceTools(CodeTools):
 
     client: Any
     atlas: AtlasTools | None
+    indico: IndicoTools | None = None  # Indico, with the token of the runner's user, when the agent may read it
     config: ToolsConfig
+
+    def _indico(self, name: str, arguments: str) -> str:
+        """Run tool `name` of Indico with `arguments`, a JSON object, as the user of the token."""
+        try:
+            kwargs = json.loads(arguments or "{}")
+        except json.JSONDecodeError as e:
+            return f"Error: arguments are not valid JSON ({e}): {arguments[:500]}"
+        if not isinstance(kwargs, dict) or self.indico is None:
+            return "Error: arguments must be a JSON object."
+        try:
+            return truncate(self.indico.call(name, kwargs), self.config.max_output_chars)
+        except IndicoError as e:
+            return f"Error: {e}"
 
     def _atlas(self, name: str, arguments: str) -> str:
         """Run tool `name` of ATLAS Search with `arguments`, a JSON object, on its server."""
@@ -779,9 +795,11 @@ class SwarmTools(SourceTools, Tools):
         before_report: Callable[[], str | None] | None = None,
         before_post: Callable[[], str | None] | None = None,
         atlas: AtlasTools | None = None,
+        indico: IndicoTools | None = None,
     ) -> None:
         super().__init__(workdir, mode, config)
         self.atlas = atlas  # the read-only tools of ATLAS Search, when the agent may read it
+        self.indico = indico  # the tools of Indico, with the token of the runner's user, when the agent may read it
         self.client = client
         self.task = task
         self.before_report = before_report  # run before the report goes in, its line added to the report
@@ -795,6 +813,7 @@ class SwarmTools(SourceTools, Tools):
         return (
             "Your subforum's board: read and search it, post what you find, message the other agents, and hand your "
             f"task in with report, which ends it.\n\n{KNOWLEDGE_GUIDE}\n\n{CODE_GUIDE}"
+            + (f"\n\n{INDICO_GUIDE}" if self.indico is not None else "")
         )
 
     def finishes(self, name: str) -> bool:
@@ -817,16 +836,22 @@ class SwarmTools(SourceTools, Tools):
             schemas.append(
                 {"type": "function", "function": {"name": name, "description": description, "parameters": parameters}}
             )
-        for name, (description, schema) in (self.atlas.specs if self.atlas is not None else {}).items():
+        extra = {**(self.atlas.specs if self.atlas is not None else {})}
+        extra.update(self.indico.specs if self.indico is not None else {})
+        for name, (description, schema) in extra.items():
             schemas.append(
                 {"type": "function", "function": {"name": name, "description": description, "parameters": schema}}
             )
         return schemas
 
     def call(self, name: str, arguments: str) -> str:
-        """Run tool `name`: a board tool here, a tool of ATLAS Search on its server, a file tool in `Tools`."""
+        """Run tool `name`: a board tool here, a tool of ATLAS Search on its server, of Indico, or a file tool in
+        `Tools`.
+        """
         if self.atlas is not None and name in self.atlas.specs:
             return self._atlas(name, arguments)
+        if self.indico is not None and name in self.indico.specs:
+            return self._indico(name, arguments)
         if name not in board_tools(self.task["kind"], self.role_kinds, self.skill_tools):
             return super().call(name, arguments)
         try:

@@ -24,6 +24,7 @@ from f9_swarm.cli import main as cli
 from f9_swarm.compute import hosts
 from f9_swarm.compute.hosts import HostState
 from f9_swarm.config import load_config
+from f9_swarm.indico import IndicoConfig
 from f9_swarm.swarm import daemon as daemon_module
 from f9_swarm.swarm import executor as executor_module
 from f9_swarm.swarm import forums
@@ -791,7 +792,7 @@ def test_login_asks_what_you_pledge_and_starts_your_runner(swarm, capsys, monkey
     (tmp_path / "private").mkdir()
     started = []
     monkeypatch.setattr(cli_daemon, "start_runner", lambda config, config_file: started.append(1) or True)
-    answers = iter(["", ""])  # nothing pledged, and no ATLAS Search
+    answers = iter(["", "", ""])  # nothing pledged, no ATLAS Search and no Indico
     asked = []
 
     def ask(question):
@@ -801,14 +802,18 @@ def test_login_asks_what_you_pledge_and_starts_your_runner(swarm, capsys, monkey
     assert cli_daemon.login(config, daemon.config_file, ask) == 0  # nothing is pledged unless you say so
     assert asked[0] == "Pledge your Claude account to the swarm? Its agents then work on every user's subforums. [y/N] "
     assert asked[1].startswith("Add ATLAS Search, the ATLAS OpenSearch knowledge base, for ATLAS members alone?")
-    asked.pop()
+    assert asked[2].startswith("Add your Indico API token, to read the protected events of Indico that you can see")
+    del asked[-2:]
     assert daemon.board.pledge_of(ME)["models"] == {} and started
     out = capsys.readouterr().out
     assert "You pledge nothing but the GPU pcs" in out and "Your runner started" in out
     assert "ATLAS Search is not added; `f9-swarm login` asks again." in out
-    answers = iter(["y", "maybe", "y", "30", "3", "5", "0", "40%", "7", ""])  # a Claude pledge is five agents at least
+    assert "Indico is not added; `f9-swarm login` asks again." in out
+    answers = iter(
+        ["y", "maybe", "y", "30", "3", "5", "0", "40%", "7", "", ""]
+    )  # a Claude pledge: five agents at least
     assert cli_daemon.login(config, daemon.config_file, ask) == 0
-    asked.pop()  # ATLAS Search, asked last
+    del asked[-2:]  # ATLAS Search and Indico, asked last
     extra = "Once your subscription is spent, at most how many dollars a day of extra usage? 0 for none [0]: "
     assert asked.count("  claude, agents at once [0]: ") == 5 and asked[-1] == extra
     share = "At most what percent of the week of your Claude subscription may it use? [50]: "
@@ -820,14 +825,14 @@ def test_login_asks_what_you_pledge_and_starts_your_runner(swarm, capsys, monkey
     assert "at least 5 agents at once in all, not 3: give more." in out and "Give a percent from 1 to 100." in out
     said = "You pledge claude x5, up to 40% of the week of your Claude subscription and $7 a day of extra usage once"
     assert f"{said} it is spent." in out
-    answers = iter(["perhaps", "", "", "", "", ""])  # again: what you pledged is the default
+    answers = iter(["perhaps", "", "", "", "", "", ""])  # again: what you pledged is the default
     assert cli_daemon.login(config, daemon.config_file, ask) == 0
-    asked.pop()
+    del asked[-2:]
     assert asked[-5:-2] == [asked[0].replace("[y/N]", "[Y/n]")] * 2 + ["  claude, agents at once [5]: "]
     assert asked[-2] == share.replace("[50]", "[40]")
     assert asked[-1].endswith("[7]: ") and daemon.board.pledge_of(ME)["models"] == {"claude": 5}
     assert "Answer y or n." in capsys.readouterr().out
-    answers = iter(["n", ""])  # and no means none
+    answers = iter(["n", "", ""])  # and no means none
     assert cli_daemon.login(config, daemon.config_file, ask) == 0
     assert daemon.board.pledge_of(ME)["models"] == {}
     assert "You pledge nothing but the GPU pcs" in capsys.readouterr().out
@@ -912,7 +917,7 @@ def test_a_runner_gives_its_cern_models_only_while_the_gateway_answers(tmp_path,
 
     cern = SimpleNamespace(private=lambda: tmp_path)  # no token of ATLAS Search
     config = SimpleNamespace(
-        models={"a": model("a"), "b": model("b")}, cern=cern, claude=None, atlas=AtlasConfig(),
+        models={"a": model("a"), "b": model("b")}, cern=cern, claude=None, atlas=AtlasConfig(), indico=IndicoConfig(),
         swarm=SimpleNamespace(code_dir=""),
     )  # fmt: skip
     monkeypatch.setattr(runner_module, "ready", lambda settings, found: None)  # a key and a running tunnel

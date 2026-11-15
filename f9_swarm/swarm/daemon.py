@@ -176,6 +176,7 @@ class Swarm:
                 owner_of=self.owner_of,
                 uses_docling=config.docling.enabled,
                 through_cern=self.through_cern,
+                through_indico=self.through_indico,
             )
             if folder
             else None
@@ -1439,6 +1440,21 @@ class Swarm:
         status, output, body = self.pool.through_cern(url, FETCH_SECONDS)
         if status != "done":
             raise KnowledgeError(f"{url} could not be fetched through CERN: {output}")
+        found = json.loads(output)
+        return Page(str(found["url"]), str(found["type"]), body, str(found.get("charset") or "utf-8"))
+
+    def through_indico(self, url: str, user: str) -> Page:
+        """Return `url`, a page or a file that Indico protects, as the runner of `user` fetched it with their Indico API
+        token, for the knowledge base: the daemon reads nobody's token. Of what CERN protects, Indico's alone.
+        """
+        if not self.config.indico.owns(url):
+            raise KnowledgeError(
+                f"{url} asks for a CERN login, and the knowledge base keeps nothing of it: of what CERN protects, it "
+                "takes Indico's pages alone, with the Indico API token of who adds them."
+            )
+        status, output, body = self.pool.through_indico(url, user, FETCH_SECONDS)
+        if status != "done":
+            raise KnowledgeError(output if output.startswith("Indico protects") else f"Indico protects {url}: {output}")
         found = json.loads(output)
         return Page(str(found["url"]), str(found["type"]), body, str(found.get("charset") or "utf-8"))
 

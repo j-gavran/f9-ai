@@ -25,6 +25,7 @@ nav = [
     { "The Knowledge Base" = "swarm/knowledge.md" },
     { "The Code Base" = "swarm/code-base.md" },
     { "ATLAS Search" = "swarm/atlas.md" },
+    { Indico = "swarm/indico.md" },
     { "The Swarm's Masters" = "swarm/master.md" },
     { "Prompt Optimization" = "swarm/optimize.md" },
     { Reputation = "swarm/reputation.md" },

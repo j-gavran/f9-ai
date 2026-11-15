@@ -17,6 +17,7 @@ from f9_swarm.swarm.admin import SPECS as ADMIN_SPECS
 from f9_swarm.swarm.admin import AdminTools
 from f9_swarm.swarm.board import ADMIN_SERVER
 from f9_swarm.swarm.client import HubClient
+from f9_swarm.swarm.indico import indico_tools
 from f9_swarm.swarm.mcp import BoardServer, ToolSet
 from f9_swarm.swarm.resources import (
     ASSISTANT_SPECS,
@@ -70,8 +71,10 @@ def files_of(mode: str) -> Tools:
     return definitions({name: TOOL_SPECS[name] for name in MODE_TOOLS[mode]})
 
 
-def groups_of(atlas: Tools) -> list[Group]:
-    """Return the tools of the agents in groups, by who has them, with ATLAS Search's `atlas`."""
+def groups_of(atlas: Tools, indico: Tools) -> list[Group]:
+    """Return the tools of the agents in groups, by who has them, with ATLAS Search's `atlas` and Indico's
+    `indico`.
+    """
     modes: list[str] = []
     before: set[str] = set()
     for mode, names in MODE_TOOLS.items():  # each mode has those of the one before, and more
@@ -99,11 +102,15 @@ def groups_of(atlas: Tools) -> list[Group]:
     groups.append(("f9-swarm mcp's own: your Claude Code and VS Code, besides those", definitions(ASSISTANT_SPECS), ""))
     if atlas:
         groups.append(("ATLAS Search: every agent of a user who added their ATLAS token", atlas, ""))
+    if indico:
+        groups.append(("Indico: an agent whose user and subforum's owner added an Indico API token", indico, ""))
     return groups
 
 
-def carried(atlas: Tools) -> list[tuple[str, Tools]]:
-    """Return what each kind of agent carries with each request, with ATLAS Search's `atlas`: who, and its tools."""
+def carried(atlas: Tools, indico: Tools) -> list[tuple[str, Tools]]:
+    """Return what each kind of agent carries with each request, with ATLAS Search's `atlas` and Indico's `indico`:
+    who, and its tools.
+    """
     found = [(f"file tools of mode {mode}", files_of(mode)) for mode in MODE_TOOLS]
     for kind in REPORTS:
         found.append(
@@ -114,6 +121,8 @@ def carried(atlas: Tools) -> list[tuple[str, Tools]]:
     found.append(("f9-swarm mcp", definitions({**SOURCE_SPECS, **ASSISTANT_SPECS})))
     if atlas:
         found.append(("ATLAS Search, besides, for a user who added their token", atlas))
+    if indico:
+        found.append(("Indico, besides, for a user who added their API token", indico))
     return found
 
 
@@ -212,7 +221,9 @@ def main(args: argparse.Namespace, config: Config) -> int:
     """Print what each kind of agent carries with each request, then every tool in a line, or whole on asking."""
     reads = atlas_tools(config)
     atlas = {name: tool_schema(name, text, schema) for name, (text, schema) in (reads.specs if reads else {}).items()}
-    groups = groups_of(atlas)
+    sees = indico_tools(config.indico, config.cern.private(), gate=False)  # with your Indico API token alone
+    indico = {name: tool_schema(name, text, schema) for name, (text, schema) in (sees.specs if sees else {}).items()}
+    groups = groups_of(atlas, indico)
     if args.names or args.full:
         return whole(groups, args.names)
     intro = (
@@ -221,13 +232,15 @@ def main(args: argparse.Namespace, config: Config) -> int:
     )
     sys.stdout.write(f"The tools of F9 Swarm's agents\n\n{textwrap.fill(intro, WIDTH)}\n\n")
     rows: list[tuple[str, int, int, int | None]] = [
-        (who, len(found), size(found), None) for who, found in carried(atlas)
+        (who, len(found), size(found), None) for who, found in carried(atlas, indico)
     ]
     table("What each agent carries", rows)
     if not atlas:
         sys.stdout.write(
             "  ATLAS Search's tools are not listed: you added no ATLAS token, or ATLAS Search does not answer.\n"
         )
+    if not indico:
+        sys.stdout.write("  Indico's tools are not listed: you added no Indico API token at f9-swarm login.\n")
     catalog(groups)
     return 0
 
@@ -250,9 +263,11 @@ def mcp_main(args: argparse.Namespace, config: Config) -> int:
     what Claude reads of the server when a session starts; or tools whole on asking.
     """
     reads = atlas_tools(config)
+    sees = indico_tools(config.indico, config.cern.private(), gate=False)  # with your Indico API token alone
     nobody = HubClient(0, "")  # the servers' tools are listed here, never called
     folder = Path.cwd()
     yours_tools = AssistantTools(config, config_path(args.config), nobody, reads, folder)
+    yours_tools.indico = sees  # f9-swarm mcp lists them when you added a token, as it does
     sources_tools = ResourceTools(folder, "none", ToolsConfig(), nobody)
     admin_tools = AdminTools(nobody)
     groups: list[Group] = [
@@ -284,6 +299,15 @@ def mcp_main(args: argparse.Namespace, config: Config) -> int:
         }
         groups.append((f"Server {ATLAS_SERVER} of ATLAS Search, for a user who added their token", atlas, ""))
         rows.append(("ATLAS Search's own server, besides, for a user who added their token", groups[-1]))
+    if sees is not None:  # on the board's server of a Claude agent, and a subagent's, whose user added a token
+        indico = {
+            name: {"name": name, "description": text, "inputSchema": schema}
+            for name, (text, schema) in sees.specs.items()
+        }
+        groups.append(
+            ("Indico's, on the servers of agents and subagents, for a user who added their API token", indico, "")
+        )
+        rows.append(("Indico's, besides, for a user who added their API token", groups[-1]))
     if args.names or args.full:
         return whole(groups, args.names)
     intro = (
@@ -301,5 +325,7 @@ def mcp_main(args: argparse.Namespace, config: Config) -> int:
         sys.stdout.write(
             "  ATLAS Search's tools are not listed: you added no ATLAS token, or ATLAS Search does not answer.\n"
         )
+    if sees is None:
+        sys.stdout.write("  Indico's tools are not listed: you added no Indico API token at f9-swarm login.\n")
     catalog(groups, upfront=True)
     return 0

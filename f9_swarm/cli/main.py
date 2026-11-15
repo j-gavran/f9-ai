@@ -38,6 +38,7 @@ from f9_swarm.swarm.board import client_name
 from f9_swarm.swarm.client import HubError
 from f9_swarm.swarm.copies import CopyError
 from f9_swarm.swarm.endpoint import EndpointClient, endpoint_of
+from f9_swarm.swarm.indico import indico_tools
 from f9_swarm.swarm.mcp import BoardServer, Session
 from f9_swarm.swarm.resources import AssistantTools, ResourceTools, atlas_tools, user_client
 from f9_swarm.swarm.runner import claude_login
@@ -309,6 +310,7 @@ def execute(
     tools = ResourceTools(
         Path(run.workdir), run.mode, tools_config, user_client(config), atlas_tools(config), args.allow_outside
     )
+    tools.indico = indico_tools(config.indico, config.cern.private(), gate=False)  # yours, with your own token
     logger.info(f"run {run.id}  host={run.host}  model={run.model}  mode={run.mode}  workdir={run.workdir}")
     return Agent(run, client, tools, store, settings).execute()
 
@@ -493,6 +495,7 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         workdir = Path(args.workdir).expanduser().resolve() if args.workdir else None
         tools = AssistantTools(config, path.resolve(), client, atlas_tools(config), workdir)
+        tools.indico = indico_tools(config.indico, config.cern.private(), gate=False)  # your own Indico API token
         server = BoardServer(tools)
         tools.roots = server.roots  # VS Code's workspace folders, for the agents' default folder
         tools.asker = lambda: client_name(server.client_name)  # what starts the agents, for the front page

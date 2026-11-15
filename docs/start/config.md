@@ -245,6 +245,18 @@ Analysis Facility, for the agents of the users who add it at `f9-swarm login`.
 | `tools` | `[aos_describe, aos_search, aos_inspect, aos_aggregate]` | the server's tools the agents get, read-only; never its others, such as job submission |
 | `timeout` | `60` | seconds a request may take |
 
+## `indico`
+
+[Indico](../swarm/indico.md), CERN's, as each user sees it, protected events too, for the agents and the knowledge
+base of the users who add an Indico API token at `f9-swarm login`.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `url` | `https://indico.cern.ch` | the Indico the tokens are of: the only site a token is sent to |
+| `tokens` | `https://indico.cern.ch/user/tokens/` | where you make an API token, of the scope Everything (only GET), which `login` asks for |
+| `token_file` | `indico.token` | the name of the token's file in `cern.private_dir`, readable by you alone |
+| `timeout` | `60` | seconds a request may take |
+
 ## `docling`
 
 [Docling](../swarm/knowledge.md#markdown-with-docling) for the knowledge base's documents without a TeX source: it

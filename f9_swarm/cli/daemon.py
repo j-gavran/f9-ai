@@ -18,6 +18,7 @@ from f9_swarm.atlas.search import AtlasTools, McpError
 from f9_swarm.cern import vpn
 from f9_swarm.config import Config
 from f9_swarm.swarm.client import HubError
+from f9_swarm.swarm.indico import IndicoError, whoami
 from f9_swarm.swarm.link import CHECK_SECONDS, DaemonConfig, DaemonLink, sign_in, token_path, user_token
 from f9_swarm.swarm.runner import readiness, state_file
 
@@ -82,7 +83,9 @@ def login(
         ask = input
     if ask is None:
         _print(f"To pledge your Claude account and CERN models: {WEBSITE}.")
-        _print("To have your agents read ATLAS Search: run `f9-swarm login` in a terminal.")
+        _print(
+            "To have your agents read ATLAS Search or Indico's protected events: run `f9-swarm login` in a terminal."
+        )
     else:
         try:
             pledge = ask_pledge(config, token, ask)
@@ -96,6 +99,11 @@ def login(
         except (EOFError, KeyboardInterrupt):
             _print("")
             _print("ATLAS Search as it was: `f9-swarm login` asks again.")
+        try:
+            _print(ask_indico(config, ask, secret))
+        except (EOFError, KeyboardInterrupt):
+            _print("")
+            _print("Indico as it was: `f9-swarm login` asks again.")
     started = start_runner(config, config_file)
     _print("Your runner started: it gives the swarm your pledge and runs its work." if started else "Your runner runs.")
     return 0
@@ -183,6 +191,49 @@ def ask_atlas(config: Config, ask: Callable[[str], str], secret: Callable[[str],
     lacks = f"; the server lacks {', '.join(missing)}" if missing else ""
     return (
         f"ATLAS Search is added, with your token in {path}: your agents get {', '.join(found.specs)}{lacks}. Your "
+        "runner tells the swarm within two minutes."
+    )
+
+
+def ask_indico(config: Config, ask: Callable[[str], str], secret: Callable[[str], str]) -> str:
+    """Ask whether your agents and the knowledge base read Indico as you, its protected events too; keep, add or
+    remove your Indico API token, which `secret` asks for, unseen, once Indico takes it; and return what holds now, in
+    a line.
+    """
+    settings = config.indico
+    path = settings.token_path(config.cern.private())
+    had = settings.token(config.cern.private()) is not None
+    if had:
+        question = f"Keep your Indico API token, in {path}, for your agents and the knowledge base?"
+    else:
+        question = (
+            "Add your Indico API token, to read the protected events of Indico that you can see, such as your group's "
+            "meetings? The agents of your subforums then read them when they run on the runner of a user who added "
+            "one too, and the knowledge base takes the protected pages and slides you add; what the agents read goes "
+            "into their posts, which every user of the swarm reads."
+        )
+    if not yes(ask, question, had):
+        if not had:
+            return "Indico is not added; `f9-swarm login` asks again."
+        path.unlink()
+        return "Indico is removed: your API token is gone, and your agents read only Indico's public events."
+    if had:
+        return "Your agents and the knowledge base read Indico as you."
+    _print(
+        f"Get an Indico API token at {settings.tokens}, signed in with your CERN account: create one with the scope "
+        "Everything (only GET), which reads and changes nothing, and paste it here."
+    )
+    token = secret("Your Indico API token (not shown): ").strip()
+    if not token:
+        return "No token: Indico is not added."
+    try:
+        name = whoami(settings, token)
+    except IndicoError as e:
+        return f"Indico is not added: {e}"
+    vpn.write_private(config.cern, settings.token_file, f"{token}\n")
+    return (
+        f"Indico is added, with your API token in {path}: Indico knows it as {name}. Your agents read its protected "
+        "events with indico_event and indico_read, and the knowledge base takes the protected pages you add. Your "
         "runner tells the swarm within two minutes."
     )
 

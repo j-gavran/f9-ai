@@ -26,6 +26,7 @@ from f9_swarm.agents.tools import Tools, ToolsConfig
 from f9_swarm.log import logger
 from f9_swarm.swarm.admin import AdminTools
 from f9_swarm.swarm.client import API_VARIABLE, HubClient, HubError, api_client
+from f9_swarm.swarm.indico import indico_from_env
 from f9_swarm.swarm.member import Changes
 from f9_swarm.swarm.resources import ResourceTools
 from f9_swarm.swarm.tools import SwarmTools
@@ -257,7 +258,9 @@ def main(argv: list[str]) -> int:
     """
     if argv[:1] == ["sources"]:
         client = HubClient(0, os.environ["F9_SWARM_TOKEN"], base=os.environ[API_VARIABLE])
-        BoardServer(checking(ResourceTools(Path.cwd(), "none", ToolsConfig(), client))).serve(sys.stdin, sys.stdout)
+        sources = ResourceTools(Path.cwd(), "none", ToolsConfig(), client)
+        sources.indico = indico_from_env()
+        BoardServer(checking(sources)).serve(sys.stdin, sys.stdout)
         return 0
     directory = Path(argv[0])
     client = api_client(directory, os.environ["F9_SWARM_TOKEN"])
@@ -273,7 +276,7 @@ def tools_of(directory: Path, which: list[str], client: Any) -> SwarmTools | Adm
         return AdminTools(client)
     task = client.get(f"/api/tasks/{int(which[0])}")
     checkout = Path(client.get("/api/state")["workdir"])
-    tools = SwarmTools(checkout, "none", ToolsConfig(), client, task)
+    tools = SwarmTools(checkout, "none", ToolsConfig(), client, task, indico=indico_from_env())
     if len(which) == 3:
         changes = Changes(checkout, directory, task, client.get("/api/me")["name"], Path(which[1]), which[2])
         tools.before_report = changes.for_report

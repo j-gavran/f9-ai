@@ -15,6 +15,7 @@ from f9_swarm.atlas.search import AtlasConfig
 from f9_swarm.cern.gateway import CernConfig, CernModel
 from f9_swarm.compute.docling import DoclingConfig
 from f9_swarm.compute.hosts import LOCAL_EFFORTS, Host, HostConfig, LocalModel, ServerConfig
+from f9_swarm.indico import IndicoConfig
 from f9_swarm.swarm.lifecycle import SWARM_FILES, SwarmConfig
 from f9_swarm.swarm.link import DaemonConfig
 from f9_swarm.swarm.powers import PowersConfig
@@ -24,7 +25,7 @@ from f9_swarm.swarm.roles import CrewFile, CrewModel, DeskModels, Role, Skill, S
 DEFAULT_PATH = Path(__file__).resolve().parents[1] / "config.yaml"
 TOP_LEVEL_KEYS = {
     "server", "ssh", "models", "hosts", "agent", "tools", "claude", "cern", "swarm", "powers", "reputation",
-    "roles", "crew", "specialists", "skills", "state_dir", "daemon", "atlas", "docling", "optimize",
+    "roles", "crew", "specialists", "skills", "state_dir", "daemon", "atlas", "indico", "docling", "optimize",
 }  # fmt: skip
 CREW_KEYS = {"admin", "models"}
 DEFAULT_STATE_DIR = "~/.local/state/f9-swarm"  # per user, the config may be shared
@@ -110,6 +111,7 @@ class Config:
     state_dir: Path
     daemon: DaemonConfig = dataclasses.field(default_factory=DaemonConfig)  # the swarm's daemon, if any
     atlas: AtlasConfig = dataclasses.field(default_factory=AtlasConfig)  # ATLAS Search, for its users' agents
+    indico: IndicoConfig = dataclasses.field(default_factory=IndicoConfig)  # Indico, protected events too, the same
     docling: DoclingConfig = dataclasses.field(default_factory=DoclingConfig)  # PDFs read by a model, for the base
     optimize: OptimizeConfig = dataclasses.field(default_factory=OptimizeConfig)  # the prompt optimization's defaults
     prompts: PromptsFile = dataclasses.field(default_factory=PromptsFile)  # a subforum's version of the prompts
@@ -473,6 +475,7 @@ def load_config(path: Path, files: dict[str, Path] | None = None) -> Config:
         state_dir=state_dir,
         daemon=_build(DaemonConfig, _mapping(data.get("daemon"), "daemon"), "daemon"),
         atlas=_build(AtlasConfig, _mapping(data.get("atlas"), "atlas"), "atlas"),
+        indico=_build(IndicoConfig, _mapping(data.get("indico"), "indico"), "indico"),
         docling=docling,
         optimize=optimize,
         prompts=prompts,

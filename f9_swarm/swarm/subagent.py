@@ -35,9 +35,12 @@ from f9_swarm.atlas.search import SERVER, claude_server
 from f9_swarm.cern.gateway import CernClient, CernModel
 from f9_swarm.compute.hosts import LocalModel
 from f9_swarm.config import Config, config_path, load_config
+from f9_swarm.indico import INDICO_VARIABLE
 from f9_swarm.log import logger, setup_logging
 from f9_swarm.swarm.client import API_VARIABLE, HubClient, HubError
 from f9_swarm.swarm.copies import REPO, CopyError, write_changes
+from f9_swarm.swarm.indico import SPECS as INDICO_SPECS
+from f9_swarm.swarm.indico import indico_tools
 from f9_swarm.swarm.member import local_client
 from f9_swarm.swarm.quota import LIMIT_EXIT, allowance, tell
 from f9_swarm.swarm.resources import SOURCE_SPECS, ResourceTools, atlas_tools
@@ -54,6 +57,8 @@ def sources_config(config: Config, folder: Path, checks: Path | None = None) -> 
     env = {name: os.environ[name] for name in ("F9_SWARM_TOKEN", API_VARIABLE)}
     if checks is not None:
         env.update(run_env(checks, folder))
+    if indico_tools(config.indico, config.cern.private()) is not None:  # the server reads Indico as its user
+        env[INDICO_VARIABLE] = "1"
     server = {"command": sys.executable, "args": ["-m", "f9_swarm.swarm.mcp", "sources"], "env": env}
     servers = {"f9-swarm": server}
     token = config.atlas.token(config.cern.private())
@@ -112,6 +117,8 @@ def work(
         store.save(run)
         checks = folder if "run" in MODE_TOOLS[mode] else None  # without bash: its commands check in run's sandbox
         allowed = [f"mcp__f9-swarm__{name}" for name in [*SOURCE_SPECS, *(["run"] if checks else [])]]
+        if indico_tools(config.indico, config.cern.private()) is not None:
+            allowed += [f"mcp__f9-swarm__{name}" for name in INDICO_SPECS]
         if config.atlas.token(config.cern.private()) is not None:
             allowed += [f"mcp__{SERVER}__{name}" for name in config.atlas.tools]
         writable = sandbox_dirs()  # on another user's runner: confined, as a task of another user's subforum
@@ -148,6 +155,7 @@ def work(
     else:
         raise ValueError(f"{model_name} is no chat model.")
     tools = ResourceTools(folder, mode, config.tools, client, atlas_tools(config))
+    tools.indico = indico_tools(config.indico, config.cern.private())
     return run, Agent(run, chat, tools, store, config.agent, before_turn=progress(client)).execute(), None
 
 

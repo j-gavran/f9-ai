@@ -53,9 +53,11 @@ from f9_swarm.swarm.client import API_VARIABLE, HubError
 from f9_swarm.swarm.codebase import CODE, run_job
 from f9_swarm.swarm.endpoint import Endpoint, answer, open_endpoint
 from f9_swarm.swarm.executor import LocalExecutor
-from f9_swarm.swarm.knowledge import CDS_HOSTS, KnowledgeError, fetch
+from f9_swarm.swarm.indico import IndicoError
+from f9_swarm.swarm.indico import get as indico_get
+from f9_swarm.swarm.knowledge import CDS_HOSTS, KnowledgeError, Page, fetch
 from f9_swarm.swarm.link import FORUM_HEADER, DaemonLink, prepare_shared, user_token
-from f9_swarm.swarm.pool import ATLAS, DOCLING, LOCAL, PART_BYTES, TUNNEL, state_to_json
+from f9_swarm.swarm.pool import ATLAS, DOCLING, INDICO, LOCAL, PART_BYTES, TUNNEL, state_to_json
 from f9_swarm.swarm.quota import LIMIT_EXIT, QuotaReader, told
 from f9_swarm.swarm.translate import usage_of
 
@@ -88,9 +90,9 @@ def claude_login(command: str) -> str | None:
 
 
 def readiness(config: Config) -> dict[str, str | None]:
-    """Return why each Claude and CERN model, the GPU pcs (LOCAL), ATLAS Search (ATLAS), Docling (DOCLING) and the way
-    to CERN (TUNNEL) cannot be used from here now; None when they can. The daemon counts what you pledge of those that
-    are ready.
+    """Return why each Claude and CERN model, the GPU pcs (LOCAL), ATLAS Search (ATLAS), Indico as you (INDICO),
+    Docling (DOCLING) and the way to CERN (TUNNEL) cannot be used from here now; None when they can. The daemon counts
+    what you pledge of those that are ready.
     """
     found: dict[str, str | None] = {}
     answer: list[str | None] = []  # whether the gateway answers, asked once for every CERN model
@@ -108,6 +110,8 @@ def readiness(config: Config) -> dict[str, str | None]:
     found[LOCAL] = None if kerberos else "no Kerberos ticket to reach the GPU pcs: run kinit"
     has = config.atlas.token(config.cern.private()) is not None
     found[ATLAS] = None if has else "no token of ATLAS Search: `f9-swarm login` adds it"
+    has = config.indico.token(config.cern.private()) is not None
+    found[INDICO] = None if has else "no Indico API token: `f9-swarm login` adds it"
     found[DOCLING] = None if importlib.util.find_spec("docling") else "Docling is not installed: `uv sync` adds it"
     code = (
         "no git here"
@@ -439,6 +443,36 @@ class Runner:
             threading.Thread(target=self.relayed, args=(job,), daemon=True, name=f"relay-{job['key']}").start()
         elif kind == "cern_fetch":
             threading.Thread(target=self.cern_fetch, args=(job,), daemon=True, name=f"cern-{job['id']}").start()
+        elif kind == "indico_fetch":
+            threading.Thread(target=self.indico_fetch, args=(job,), daemon=True, name=f"indico-{job['id']}").start()
+
+    def indico_fetch(self, job: dict[str, Any]) -> None:
+        """Fetch a page or a file of Indico that Indico protects, for the knowledge base, with this user's Indico API
+        token, which goes to Indico alone, at every redirect; and send it back at once, in parts.
+        """
+        settings = self.config.indico
+        token = settings.token(self.config.cern.private())
+        try:
+            if token is None:
+                raise IndicoError(f"{self.user} has no Indico API token here: `f9-swarm login` adds it.")
+            result: list[Any] = ["done", 0, self.send_page(job, indico_get(settings, token, str(job["url"])))]
+        except (IndicoError, HubError) as e:
+            result = ["fail", None, str(e)]
+        logger.info(f"Fetched {job['url']} from Indico with {self.user}'s token: {result[0]}")
+        try:
+            self.link.call("POST", "/runner/result", self.runner, {"id": job["id"], "result": result})
+        except HubError:
+            with self._lock:
+                self.results[str(job["id"])] = result  # the next poll brings it
+
+    def send_page(self, job: dict[str, Any], page: Page) -> str:
+        """Send `page` to the daemon for `job`, in parts, and return what came: its address, media type and charset, as
+        JSON, for the job's result.
+        """
+        for start in range(0, len(page.body), PART_BYTES):
+            data = base64.b64encode(page.body[start : start + PART_BYTES]).decode()
+            self.link.call("POST", "/runner/part", self.runner, {"id": job["id"], "data": data})
+        return json.dumps({"url": page.url, "type": page.type, "charset": page.charset})
 
     def cern_fetch(self, job: dict[str, Any]) -> None:
         """Fetch a file of CDS for the knowledge base through this machine's way to CERN, as CDS lets CERN's network in
@@ -447,10 +481,7 @@ class Runner:
         """
         try:
             page = fetch(str(job["url"]), {"Accept": "application/pdf"}, proxy_url(self.config.cern), CDS_HOSTS)
-            for start in range(0, len(page.body), PART_BYTES):
-                data = base64.b64encode(page.body[start : start + PART_BYTES]).decode()
-                self.link.call("POST", "/runner/part", self.runner, {"id": job["id"], "data": data})
-            result: list[Any] = ["done", 0, json.dumps({"url": page.url, "type": page.type, "charset": page.charset})]
+            result: list[Any] = ["done", 0, self.send_page(job, page)]
         except (KnowledgeError, GatewayError, HubError) as e:
             result = ["fail", None, str(e)]
         logger.info(f"Fetched {job['url']} through the tunnel to CERN: {result[0]}")
