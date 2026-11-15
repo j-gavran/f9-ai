@@ -19,16 +19,19 @@ redirect: never to another site.
 
 ## What the agents get
 
-Two read-only tools:
+Four read-only tools:
 
 | Tool | What it does |
 |---|---|
-| `indico_event` | an event, by its address or number: its title, dates, place and chairs, and its contributions in order, each with its time, speakers, session and files, with their addresses. 50 contributions at a time |
+| `indico_search` | Indico's search box: contributions (the default), events, files or minutes by words, each hit with its date, speakers, event and address, 10 a page; narrowed by the days of its start, a person, or the newest first |
+| `indico_category` | a category's events between two days, by its address or number, such as a group's meetings this week: `today`, `+14d`, `-7d` or a day `YYYY-MM-DD`, from today to `+14d` by default. 50 events at a time |
+| `indico_event` | an event, by its address or number: its title, dates, place and chairs, and its contributions in order, each with its time, speakers, session and files, with their addresses; or with `timetable`, its timetable day by day: its sessions with their rooms, their talks and the breaks. 50 at a time |
 | `indico_read` | a page or a file of Indico, by its address: an event's or a contribution's page as text, a PDF such as slides or a poster as its text. 20,000 characters at a time; another file, such as a PowerPoint, goes to the knowledge base, which reads it |
 
 Agents on every model get them: on a local or CERN model, f9-swarm calls Indico for the agent; on Claude, the
 board's MCP server of its session serves them. Your own Claude Code gets them from `f9-swarm mcp`, and `f9-swarm run`
-has them too, with your token.
+has them too, with your token. Without a token, none of them is there, as with ATLAS Search: `f9-swarm mcp` lists
+none, and neither do `f9-swarm list-all-tools` and `list-all-mcp-tools`.
 
 ## Who reads it
 

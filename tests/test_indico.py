@@ -20,13 +20,17 @@ from test_knowledge import (  # noqa: F401  the fixtures
 from f9_swarm.agents.runs import Run
 from f9_swarm.agents.tools import ToolsConfig
 from f9_swarm.cli import daemon as cli_daemon
+from f9_swarm.cli import main as cli
+from f9_swarm.cli import tool_list
 from f9_swarm.config import load_config
 from f9_swarm.indico import INDICO_VARIABLE, IndicoConfig
 from f9_swarm.swarm import indico as indico_module
 from f9_swarm.swarm import member
 from f9_swarm.swarm.board import Board
+from f9_swarm.swarm.client import HubClient
 from f9_swarm.swarm.indico import GUIDE, IndicoError, IndicoTools, indico_tools, whoami
 from f9_swarm.swarm.knowledge import KnowledgeError, Page
+from f9_swarm.swarm.mcp import BoardServer
 from f9_swarm.swarm.pool import INDICO, Pool
 from f9_swarm.swarm.resources import ResourceTools
 from f9_swarm.swarm.tools import SwarmTools
@@ -237,7 +241,7 @@ def test_the_agents_tools_carry_indicos_when_they_may_read_it(tmp_path, monkeypa
     task = {"id": 1, "kind": "work"}
     agent = SwarmTools(tmp_path, "read", ToolsConfig(), None, task, indico=IndicoTools(SETTINGS, TOKEN))
     names = [schema["function"]["name"] for schema in agent.schemas()]
-    assert {"indico_event", "indico_read"} <= set(names) and GUIDE in agent.instructions()
+    assert set(indico_module.SPECS) <= set(names) and GUIDE in agent.instructions()
     assert agent.call("indico_event", '{"event": "1752432"}').startswith("Event 1752432: A protected meeting")
     assert agent.call("indico_read", '{"url": "https://example.org/x"}').startswith(
         "Error: https://example.org/x is no"
@@ -247,7 +251,7 @@ def test_the_agents_tools_carry_indicos_when_they_may_read_it(tmp_path, monkeypa
     assert GUIDE not in without.instructions()
     sources = ResourceTools(Path(tmp_path), "none", ToolsConfig(), None)
     sources.indico = IndicoTools(SETTINGS, TOKEN)  # your own Claude Code's, with your own token
-    assert {"indico_event", "indico_read"} <= {schema["function"]["name"] for schema in sources.schemas()}
+    assert set(indico_module.SPECS) <= {schema["function"]["name"] for schema in sources.schemas()}
     assert GUIDE in sources.instructions() and "Event 1752432" in sources.call("indico_event", '{"event": "1752432"}')
 
 
@@ -278,7 +282,7 @@ def test_a_claude_agent_gets_indicos_tools_from_its_boards_server_when_it_may(co
     monkeypatch.setenv(INDICO_VARIABLE, "1")  # its pool says its owner added a token
     member.claude_session(config, config.model("claude"), None, tmp_path, client, task, run, None, None, "Work.")
     assert servers[1][INDICO_VARIABLE] == "1"
-    assert {"mcp__swarm__indico_event", "mcp__swarm__indico_read"} <= set(sessions[1].mcp_tools)
+    assert {f"mcp__swarm__{name}" for name in indico_module.SPECS} <= set(sessions[1].mcp_tools)  # all of them
     monkeypatch.setenv("F9_SWARM_CONFIG", str(path))  # the server, as Claude Code starts it: with its user's token
     served = indico_module.indico_from_env()
     assert served is not None and served.token == TOKEN
@@ -300,3 +304,181 @@ def test_a_runner_without_a_token_sends_nothing_to_indico(config_file, tmp_path,
     running.indico_fetch({"id": "j1", "url": SLIDES})
     why = f"{running.user} has no Indico API token here: `f9-swarm login` adds it."
     assert sent == [("/runner/result", {"id": "j1", "result": ["fail", None, why]})]
+
+
+SEARCH = "https://indico.cern.ch/search/api/search?"
+HITS = {
+    "total": 23, "pages": 3,
+    "results": [
+        {
+            "type": "contribution", "title": "Jet tagging with transformers", "url": "/event/1752432/contributions/7/",
+            "start_dt": "2026-11-20T14:00:00+00:00", "persons": [{"name": "Bob Roe", "affiliation": "IJS"}],
+            "event_path": [{"type": "event", "title": "A protected meeting", "url": "/event/1752432/"}],
+            "description": "<p>We tag <b>jets</b>.</p>",
+        },
+        {
+            "type": "event", "title": "ML forum", "url": "/event/9/", "start_dt": "2026-10-01T08:00:00+00:00",
+            "persons": [], "event_path": [{"type": "event", "title": "ML forum"}], "description": "",
+        },
+    ],
+}  # fmt: skip
+
+
+def test_indico_search_finds_talks_files_and_minutes_by_words_with_their_filters(monkeypatch):
+    asked = "q=jet+tagging&type=contribution&page=2&start_range=%5B2026-01-01+TO+%2A%5D&person_name=Bob+Roe"
+    indico = Indico({
+        f"{SEARCH}{asked}&sort=mostrecent": answer(HITS),
+        f"{SEARCH}q=minutes+of+nothing&type=event_note&page=1": answer({"total": 0, "pages": 0, "results": []}),
+    })  # fmt: skip
+    monkeypatch.setattr(indico_module, "fetch", indico)
+    tools = IndicoTools(SETTINGS, TOKEN)
+    arguments = {"query": " jet tagging ", "since": "2026-01-01", "person": "Bob Roe", "newest": True, "page": 2}
+    assert tools.call("indico_search", arguments).splitlines() == [
+        "23 contribution hit(s) for 'jet tagging', page 2 of 3:",
+        "- [2026-11-20] Jet tagging with transformers -- Bob Roe (IJS) (in A protected meeting)",
+        "  https://indico.cern.ch/event/1752432/contributions/7/",
+        "  We tag jets.",
+        "- [2026-10-01] ML forum",
+        "  https://indico.cern.ch/event/9/",
+        "[page 3 has the next]",
+    ]
+    assert indico.asked[0][1:] == (f"Bearer {TOKEN}", ("indico.cern.ch",))  # as the user, to Indico alone
+    found = tools.call("indico_search", {"query": "minutes of nothing", "kind": "minutes"})
+    assert found == "Indico finds no minutes for 'minutes of nothing'."
+    for wrong, why in (
+        ({"query": "jets", "since": "last week"}, "Give a day as YYYY-MM-DD, not last week"),
+        ({"query": "jets", "kind": "category"}, "Search for event, contribution, file, minutes, not category"),
+        ({"query": " "}, "Give the words to search for"),
+    ):
+        with pytest.raises(IndicoError, match=why):
+            tools.call("indico_search", wrong)
+    assert len(indico.asked) == 2  # nothing asked of Indico for those
+
+
+def test_indico_category_lists_a_categorys_events_between_two_days(monkeypatch):
+    events = [
+        {
+            "title": f"Weekly meeting {day}", "url": f"https://indico.cern.ch/event/{day}/",
+            "startDate": {"date": f"2026-11-{day:02d}", "time": "14:00:00", "tz": "Europe/Zurich"},
+            "location": "CERN", "room": "40/S2-B01" if day == 16 else "",
+        }
+        for day in range(16, 30)
+    ]  # fmt: skip
+    indico = Indico({
+        "https://indico.cern.ch/export/categ/6725.json?from=-7d&to=%2B14d&order=start&pretty=no": answer(
+            {"count": len(events), "results": events}
+        ),
+        "https://indico.cern.ch/export/categ/1.json?from=today&to=%2B14d&order=start&pretty=no": answer(
+            {"count": 0, "results": []}
+        ),
+    })  # fmt: skip
+    monkeypatch.setattr(indico_module, "fetch", indico)
+    monkeypatch.setattr(indico_module, "LISTED", 10)
+    tools = IndicoTools(SETTINGS, TOKEN)
+    text = tools.call("indico_category", {"category": "https://indico.cern.ch/category/6725/", "since": "-7d"})
+    assert text.splitlines()[:3] == [
+        "Category 6725, from -7d to +14d: 14 event(s)",
+        "- [2026-11-16 14:00] Weekly meeting 16 (CERN, 40/S2-B01)",
+        "  https://indico.cern.ch/event/16/",
+    ]
+    assert text.endswith("[4 more: offset 10 lists them]") and "Weekly meeting 26" not in text  # 10 at a time
+    rest = tools.call("indico_category", {"category": "6725", "since": "-7d", "offset": 10})
+    assert rest.splitlines()[0].endswith(", from 10") and "Weekly meeting 29 (CERN)" in rest
+    assert tools.call("indico_category", {"category": "1"}) == (
+        "Category 1 has no event that your user sees from today to +14d."
+    )
+    with pytest.raises(IndicoError, match="Give a day as today, \\+14d, -7d or YYYY-MM-DD, not next week"):
+        tools.call("indico_category", {"category": "1", "until": "next week"})
+    with pytest.raises(IndicoError, match="names no category of Indico"):
+        tools.call("indico_category", {"category": "the ATLAS meetings"})
+
+
+def test_indico_event_gives_its_timetable_day_by_day(monkeypatch):
+    def at(day: str, time: str) -> dict[str, str]:
+        return {"date": day, "time": f"{time}:00", "tz": "Europe/Zurich"}
+
+    days = {
+        "20261121": {
+            "c9": {"entryType": "Contribution", "title": "Summary", "startDate": at("2026-11-21", "09:00"),
+                   "endDate": at("2026-11-21", "09:30"), "presenters": [{"firstName": "Ann", "familyName": "Doe"}]},
+        },
+        "20261120": {
+            "b1": {"entryType": "Break", "title": "Coffee", "startDate": at("2026-11-20", "15:00"),
+                   "endDate": at("2026-11-20", "15:30")},
+            "s1": {
+                "entryType": "Session", "title": "Physics", "slotTitle": "", "room": "40/S2-B01",
+                "startDate": at("2026-11-20", "14:00"), "endDate": at("2026-11-20", "15:00"),
+                "conveners": [{"firstName": "Ann", "familyName": "Doe"}],
+                "entries": {
+                    "c2": {"entryType": "Contribution", "title": "Jet tagging", "startDate": at("2026-11-20", "14:20"),
+                           "endDate": at("2026-11-20", "14:40"), "presenters": [{"firstName": "Bob", "familyName": "Roe"}],
+                           "room": "40/S2-B01"},
+                    "c1": {"entryType": "Contribution", "title": "News", "startDate": at("2026-11-20", "14:00"),
+                           "endDate": at("2026-11-20", "14:20"), "presenters": []},
+                },
+            },
+        },
+    }  # fmt: skip
+    url = "https://indico.cern.ch/export/timetable/1752432.json?pretty=no"
+    indico = Indico({url: answer({"count": 1, "results": {"1752432": days}})})
+    monkeypatch.setattr(indico_module, "fetch", indico)
+    tools = IndicoTools(SETTINGS, TOKEN)
+    text = tools.call("indico_event", {"event": "https://indico.cern.ch/event/1752432/", "timetable": True})
+    assert text.splitlines() == [
+        "Timetable of event 1752432:",
+        "2026-11-20",
+        "  14:00-15:00 Session: Physics -- Ann Doe [40/S2-B01]",
+        "    14:00 News",
+        "    14:20 Jet tagging -- Bob Roe",
+        "  15:00-15:30 Break: Coffee",
+        "2026-11-21",
+        "  09:00 Summary -- Ann Doe",
+    ]
+    assert indico.asked == [(url, f"Bearer {TOKEN}", ("indico.cern.ch",))]
+    later = tools.call("indico_event", {"event": "1752432", "timetable": True, "offset": 6})
+    assert later.splitlines() == [
+        "Timetable of event 1752432, from entry 6:",
+        "2026-11-21",
+        "  09:00 Summary -- Ann Doe",
+    ]
+    indico.pages[url.replace("1752432", "9")] = answer({"count": 0, "results": {}})
+    with pytest.raises(IndicoError, match="Indico shows your token no timetable of event 9"):
+        tools.call("indico_event", {"event": "9", "timetable": True})
+
+
+def test_claude_code_sees_indicos_tools_only_when_you_added_a_token(config_file, tmp_path, monkeypatch, capsys):
+    path = str(config_file(cern={"private_dir": str(tmp_path / "private"), "proxy": ""}))
+    (tmp_path / "private").mkdir()
+    served: list[tuple[set[str], str]] = []
+
+    class Served(BoardServer):
+        def serve(self, reader: Any, writer: Any) -> None:  # what Claude Code lists of `f9-swarm mcp`
+            served.append(({entry["name"] for entry in self.tool_list()}, self.tools.instructions()))
+
+    monkeypatch.setattr(cli, "user_client", lambda config: HubClient(0, ""))  # logged in
+    monkeypatch.setattr(cli, "atlas_tools", lambda config: None)
+    monkeypatch.setattr(tool_list, "atlas_tools", lambda config: None)
+    monkeypatch.setattr(cli, "BoardServer", Served)
+    monkeypatch.setenv(INDICO_VARIABLE, "1")  # it decides nothing for your own session: your token does
+    assert cli.main(["mcp", "--config", path]) == 0
+    names, instructions = served[-1]
+    assert "knowledge_search" in names and not any(name.startswith("indico_") for name in names)
+    assert GUIDE not in instructions
+    for command in ("list-all-tools", "list-all-mcp-tools"):  # nor do the listings, as with ATLAS Search
+        assert cli.main([command, "--config", path]) == 0
+        out = capsys.readouterr().out
+        assert [line for line in out.splitlines() if "Indico" in line or "indico_" in line] == [
+            "  Indico's tools are not listed: you added no Indico API token at f9-swarm login."
+        ]
+    (tmp_path / "private" / "indico.token").write_text(TOKEN)  # login added yours
+    assert cli.main(["mcp", "--config", path]) == 0
+    names, instructions = served[-1]
+    assert set(indico_module.SPECS) <= names and GUIDE in instructions
+    for command in ("list-all-tools", "list-all-mcp-tools"):
+        assert cli.main([command, "--config", path]) == 0
+        out = capsys.readouterr().out
+        assert "Indico's tools are not listed" not in out
+        for name in indico_module.SPECS:
+            assert f"\n    {name} " in out, (command, name)
+    yours = out[out.index("\nf9-swarm mcp, server") : out.index("\nServer ", out.index("\nf9-swarm mcp, server"))]
+    assert all(f"\n    {name} " in yours for name in indico_module.SPECS) and GUIDE.split(":")[0] in yours
