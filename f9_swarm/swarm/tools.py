@@ -6,13 +6,14 @@ from pathlib import Path
 from typing import Any
 
 from f9_swarm.agents.tools import ToolError, Tools, ToolsConfig, truncate
-from f9_swarm.atlas.search import AtlasTools, McpError
+from f9_swarm.atlas.search import McpError
 from f9_swarm.swarm.board import MEMBER_TYPES, VOTED_TYPES, ref_of, task_ref
 from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.codebase import PROJECT, TOOLS, tool_specs
 from f9_swarm.swarm.indico import GUIDE as INDICO_GUIDE
-from f9_swarm.swarm.indico import IndicoError, IndicoTools
+from f9_swarm.swarm.indico import IndicoError
 from f9_swarm.swarm.knowledge import MIN_TOPICS, added_by, clean_topics, import_said
+from f9_swarm.swarm.services import Service
 
 POST_TYPES = [kind for kind in MEMBER_TYPES if kind != "conclusion"]  # a conclusion is a task's report
 MESSAGES = 30  # the latest messages the messages tool shows
@@ -680,8 +681,8 @@ class SourceTools(CodeTools):
     """
 
     client: Any
-    atlas: AtlasTools | None
-    indico: IndicoTools | None = None  # Indico, with the token of the runner's user, when the agent may read it
+    atlas: Service | None
+    indico: Service | None = None  # Indico, as the user whose work it is sees it, when they added a token
     config: ToolsConfig
 
     def _indico(self, name: str, arguments: str) -> str:
@@ -796,12 +797,12 @@ class SwarmTools(SourceTools, Tools):
         task: dict[str, Any],
         before_report: Callable[[], str | None] | None = None,
         before_post: Callable[[], str | None] | None = None,
-        atlas: AtlasTools | None = None,
-        indico: IndicoTools | None = None,
+        atlas: Service | None = None,
+        indico: Service | None = None,
     ) -> None:
         super().__init__(workdir, mode, config)
-        self.atlas = atlas  # the read-only tools of ATLAS Search, when the agent may read it
-        self.indico = indico  # the tools of Indico, with the token of the runner's user, when the agent may read it
+        self.atlas = atlas  # the read-only tools of ATLAS Search, when the owner of its subforum added a token
+        self.indico = indico  # the tools of Indico, when the owner of its subforum added a token
         self.client = client
         self.task = task
         self.before_report = before_report  # run before the report goes in, its line added to the report

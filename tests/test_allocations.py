@@ -268,7 +268,7 @@ def test_the_pool_counts_the_subforums_that_share_a_model(pool):
     assert pool.sharers("m", "x") == 1
 
 
-def test_the_agents_of_an_owner_who_added_atlas_search_run_first_where_it_was_added_too(pool):
+def test_the_agents_of_an_owner_who_added_atlas_search_run_where_there_is_room_and_read_it_on_her_runner(pool):
     pool.board.set_pledge("bob", {"claude": 8}, 0.0)
     pool.board.set_pledge("dave", {"claude": 1}, 0.0)
     pool.hello("bob", "pc2", {}, None)  # the most room, and no token
@@ -279,8 +279,8 @@ def test_the_agents_of_an_owner_who_added_atlas_search_run_first_where_it_was_ad
     pool.hello("frank", "pc5", {ATLAS: "no token of ATLAS Search"}, None)
     assert not pool.atlas_user("frank")  # its runner says why not
     assert PoolExecutor(pool, "w", "carol", pool.board).atlas() is True
-    assert pool.start("w", "carol", "t1", "f9_swarm.swarm.member", [], {}, pool.board.path, "claude", False) == "dave"
-    assert pool.start("v", "erin", "t2", "f9_swarm.swarm.member", [], {}, pool.board.path, "claude", False) == "bob"
+    assert pool.start("w", "carol", "t1", "f9_swarm.swarm.member", [], {}, pool.board.path, "claude", False) == "bob"
+    assert pool.serves("carol", "atlas") and not pool.serves("bob", "atlas")  # carol's runner reads it, for her agents
 
 
 def test_whatever_starts_a_server_leaves_out_the_pcs_out_of_its_model_now(pool, config_file):

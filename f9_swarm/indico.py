@@ -2,10 +2,10 @@
 
 Each user who adds Indico at `f9-swarm login` keeps a personal token of theirs in their private folder, of the scope
 "Everything (only GET)": it reads what they may read, and changes nothing. Their processes send it to Indico alone,
-at every redirect. An agent reads Indico with it when the owner of its subforum added a token too, and the runner that
-runs it belongs to a user who did, whose token it uses: nobody's token serves someone who did not. The daemon, which
-cannot read anyone's private folder, has the runner of the user who adds a protected page to the knowledge base fetch
-it, with their token. The address of an event adds every talk of it, each with its title, speakers and year.
+at every redirect, and it serves their work alone: their own sessions, and the agents of their subforums and their
+subagents, wherever these run, whose calls go through the daemon to that user's runner, which makes them with the
+token. So the knowledge base takes a protected page through the runner of whom it is added for. The address of an
+event adds every talk of it, each with its title, speakers and year.
 """
 
 import re
@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-INDICO_VARIABLE = "F9_SWARM_INDICO"  # set in the environment of a process whose subforum's owner added Indico
 SSO_HOSTS = ("auth.cern.ch", "login.cern.ch")  # where Indico sends who it does not know: a page it protects
 # The path of an event's own page: its overview, its timetable or its list of contributions; not a talk's or a file's.
 EVENT_PAGE = re.compile(r"/(?:event|e)/(\d+)(?:/(?:overview|contributions|program|timetable(?:/[^?#]*)?))?/?")

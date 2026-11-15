@@ -1,9 +1,9 @@
 """ATLAS Search for the agents: the ATLAS OpenSearch knowledge base of ATLAS's documents, papers, meetings, code and
 tickets, for ATLAS members alone, through the MCP server of the UChicago Analysis Facility.
 
-Each user who adds it at `f9-swarm login` keeps a personal access token in their private folder. An agent gets its
-read-only tools when the owner of its subforum added it, and the runner that runs it belongs to a user who added it
-too, whose token it uses: nobody's token serves someone who did not.
+Each user who adds it at `f9-swarm login` keeps a personal access token in their private folder, and it serves their
+work alone: their own sessions, and the agents of their subforums and their subagents, wherever these run, whose
+calls go through the daemon to that user's runner, which makes them with the token.
 """
 
 import json
@@ -104,7 +104,8 @@ class McpClient:
     def request(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         """Send request `method` with `params`, and return its result."""
         self.last += 1
-        answer = self._post({"jsonrpc": "2.0", "id": self.last, "method": method, "params": params}, self.last)
+        ident = self.last  # its own, while other threads send theirs
+        answer = self._post({"jsonrpc": "2.0", "id": ident, "method": method, "params": params}, ident)
         if answer is None:
             raise McpError(f"{self.url} gave no answer to {method}.")
         if "error" in answer:
@@ -184,10 +185,3 @@ class AtlasTools:
         if name not in self.specs:
             raise McpError(f"{name} is no tool of ATLAS Search here.")
         return self.client.call(name, arguments)
-
-
-def claude_server(settings: AtlasConfig, token: str) -> dict[str, Any]:
-    """Return the entry of ATLAS Search in the MCP config of a Claude session, with the token in a header: the file
-    is its owner's alone, as a command line would show it to everyone.
-    """
-    return {"type": "http", "url": settings.url, "headers": {"Authorization": f"Bearer {token}"}}

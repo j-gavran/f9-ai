@@ -4,14 +4,13 @@ or its timetable, and any page or file of Indico, as the user of the token sees 
 """
 
 import json
-import os
 import re
 import tempfile
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode, urljoin
 
-from f9_swarm.indico import INDICO_VARIABLE, SSO_HOSTS, IndicoConfig
+from f9_swarm.indico import SSO_HOSTS, IndicoConfig
 from f9_swarm.swarm.knowledge import KnowledgeError, Page, fetch, page_text, pdf_text
 
 READ_CHARS = 20_000  # of a text indico_read gives at once: the rest by offset
@@ -99,31 +98,12 @@ class IndicoError(RuntimeError):
     """Indico did not give what a tool asked for, with why."""
 
 
-def allowed() -> bool:
-    """Return whether this process may read Indico: the owner of its subforum added a token, as its pool says."""
-    return os.environ.get(INDICO_VARIABLE) == "1"
-
-
-def indico_tools(settings: IndicoConfig, private: Path, gate: bool = True) -> "IndicoTools | None":
-    """Return the Indico tools with the token of the user this runs as, in their private folder `private`: None when
-    they added none, or with `gate` when this process may not read Indico.
+def indico_tools(settings: IndicoConfig, private: Path) -> "IndicoTools | None":
+    """Return the Indico tools with the token of the user this runs as, in their private folder `private`, for their
+    own session or their runner: None when they added none.
     """
-    if gate and not allowed():
-        return None
     token = settings.token(private)
     return IndicoTools(settings, token) if token is not None else None
-
-
-def indico_from_env() -> "IndicoTools | None":
-    """Return the Indico tools of an MCP server of a Claude session, when its process may read Indico, as its
-    environment says: with the token of the user it runs as, as the config of the swarm names their private folder.
-    """
-    if not allowed():
-        return None
-    from f9_swarm.config import config_path, load_config
-
-    config = load_config(config_path(None))
-    return indico_tools(config.indico, config.cern.private())
 
 
 def get(settings: IndicoConfig, token: str, url: str, accept: str = "") -> Page:

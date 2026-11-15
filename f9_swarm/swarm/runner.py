@@ -41,6 +41,7 @@ import httpx
 
 from f9_swarm.agents.claude import ClaudeModel
 from f9_swarm.agents.sandbox import HIDE_VARIABLE, SANDBOX_VARIABLE
+from f9_swarm.atlas.search import AtlasTools, McpError
 from f9_swarm.cern import vpn
 from f9_swarm.cern.gateway import CernModel, GatewayError, proxy_url, ready
 from f9_swarm.compute.docling import markdown
@@ -53,7 +54,7 @@ from f9_swarm.swarm.client import API_VARIABLE, HubError
 from f9_swarm.swarm.codebase import CODE, run_job
 from f9_swarm.swarm.endpoint import Endpoint, answer, open_endpoint
 from f9_swarm.swarm.executor import LocalExecutor
-from f9_swarm.swarm.indico import IndicoError
+from f9_swarm.swarm.indico import IndicoError, IndicoTools
 from f9_swarm.swarm.indico import get as indico_get
 from f9_swarm.swarm.knowledge import CDS_HOSTS, KnowledgeError, Page, fetch
 from f9_swarm.swarm.link import FORUM_HEADER, DaemonLink, prepare_shared, user_token
@@ -211,6 +212,10 @@ class Runner:
         self.read_quota = False  # whether the daemon asks for it: while you pledge Claude
         self.limits: dict[str, dict[str, Any]] = {}  # the usage limits the processes that ended met, by key, to tell
         self._lock = threading.Lock()
+        self._atlas: AtlasTools | None = (
+            None  # a session with ATLAS Search, with this user's token, kept for the next call
+        )
+        self._atlas_lock = threading.Lock()
         self._stopping = threading.Event()
         self._probing = False
         self._ready_at = 0.0
@@ -445,6 +450,68 @@ class Runner:
             threading.Thread(target=self.cern_fetch, args=(job,), daemon=True, name=f"cern-{job['id']}").start()
         elif kind == "indico_fetch":
             threading.Thread(target=self.indico_fetch, args=(job,), daemon=True, name=f"indico-{job['id']}").start()
+        elif kind == "tool":
+            threading.Thread(target=self.tool, args=(job,), daemon=True, name=f"tool-{job['id']}").start()
+
+    def tool(self, job: dict[str, Any]) -> None:
+        """Call a tool of ATLAS Search or Indico for an agent or a subagent of this user's work, wherever it runs, with
+        this user's own token, as the daemon asks, and send back what it answered; with no name, the tools of ATLAS
+        Search. The token stays here: it serves this user's work alone.
+        """
+        found = job.get("arguments")
+        arguments: dict[str, Any] = found if isinstance(found, dict) else {}
+        try:
+            result: list[Any] = [
+                "done",
+                0,
+                self.call_service(str(job.get("service")), str(job.get("name") or ""), arguments),
+            ]
+        except (IndicoError, McpError, ValueError) as e:
+            result = ["fail", None, str(e)]
+        try:
+            self.link.call("POST", "/runner/result", self.runner, {"id": job["id"], "result": result})
+        except HubError:
+            with self._lock:
+                self.results[str(job["id"])] = result  # the next poll brings it
+
+    def call_service(self, service: str, name: str, arguments: dict[str, Any]) -> str:
+        """Return what tool `name` of `service`, atlas or indico, answers with `arguments`, with this user's token; with
+        no `name`, the tools of ATLAS Search, as JSON.
+        """
+        if service == "indico":
+            token = self.config.indico.token(self.config.cern.private())
+            if token is None:
+                raise IndicoError(f"{self.user} has no Indico API token here: `f9-swarm login` adds it.")
+            return IndicoTools(self.config.indico, token).call(name, arguments)
+        if service != "atlas":
+            raise ValueError(f"No service {service}: atlas or indico.")
+        tools, fresh = self.atlas_session()
+        try:
+            return (
+                json.dumps({tool: list(spec) for tool, spec in tools.specs.items()})
+                if not name
+                else tools.call(name, arguments)
+            )
+        except McpError:
+            if fresh:
+                raise
+            tools, _ = self.atlas_session(again=True)  # the session kept may have ended: once more, on a new one
+            return (
+                json.dumps({tool: list(spec) for tool, spec in tools.specs.items()})
+                if not name
+                else tools.call(name, arguments)
+            )
+
+    def atlas_session(self, again: bool = False) -> tuple[AtlasTools, bool]:
+        """Return the session with ATLAS Search, with this user's token, opened now or before, and whether it is new."""
+        with self._atlas_lock:
+            if self._atlas is not None and not again:
+                return self._atlas, False
+            token = self.config.atlas.token(self.config.cern.private())
+            if token is None:
+                raise McpError(f"{self.user} has no ATLAS Search token here: `f9-swarm login` adds it.")
+            self._atlas = AtlasTools.connect(self.config.atlas, token)
+            return self._atlas, True
 
     def indico_fetch(self, job: dict[str, Any]) -> None:
         """Fetch a page or a file of Indico that Indico protects, for the knowledge base, with this user's Indico API

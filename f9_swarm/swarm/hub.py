@@ -29,6 +29,7 @@ import httpx
 from f9_swarm.agents.claude import ClaudeModel
 from f9_swarm.agents.runs import RunStore
 from f9_swarm.agents.transcript import RUN_ID, run_events
+from f9_swarm.atlas.search import AtlasTools, McpError
 from f9_swarm.compute.embed import embed, embedding_model
 from f9_swarm.compute.hosts import Host, HostState, HostUnavailable, LocalModel, host_report, model_power
 from f9_swarm.config import Config, check_effort, config_path, load_config, parse_crew
@@ -63,6 +64,7 @@ from f9_swarm.swarm.checks import Checker, before_of, check_text, command_of, cu
 from f9_swarm.swarm.closures import labels_of, register, status, table
 from f9_swarm.swarm.crew import PLANNING_KINDS, TASK_TOOLS, Crew, efforts_of
 from f9_swarm.swarm.executor import Executor
+from f9_swarm.swarm.indico import IndicoError, indico_tools
 from f9_swarm.swarm.library import Library
 from f9_swarm.swarm.lifecycle import check_time, discard, files_of, time_left, time_text
 from f9_swarm.swarm.powers import Actor, Forbidden, PowersConfig
@@ -315,6 +317,7 @@ class Hub:
         library: Library | None = None,
     ) -> None:
         self.config = config
+        self._atlas: AtlasTools | None = None  # a session with ATLAS Search, on a swarm of your own, with your token
         self.settings = config.swarm
         self.directory = directory
         settings = self.settings
@@ -358,6 +361,29 @@ class Hub:
 
     # The state of the swarm, for the website and `f9-swarm status`.
 
+    def own_service(self, service: str) -> Any:
+        """Return the tools of `service`, atlas or indico, with the token of the user this hub runs as, on a swarm of
+        your own: None when they added none, and on the daemon's hubs, whose agents' calls the daemon passes to the
+        runner of the subforum's owner itself.
+        """
+        if service not in ("atlas", "indico"):
+            raise NotFound(f"No service {service}: atlas or indico.")
+        if self.crew.executor.atlas() is not None:  # the daemon's hub: the daemon answers, never here
+            return None
+        if service == "indico":
+            return indico_tools(self.config.indico, self.config.cern.private())
+        token = self.config.atlas.token(self.config.cern.private())
+        if token is None:  # none, or removed since: no session of it stays
+            self._atlas = None
+            return None
+        if self._atlas is None:
+            try:
+                self._atlas = AtlasTools.connect(self.config.atlas, token)
+            except McpError as e:  # its agents go on without it
+                logger.warning(f"ATLAS Search does not answer: {e}")
+                return None
+        return self._atlas
+
     def state(self) -> dict[str, Any]:
         """Return the goal, status, budgets, spend and counts of the swarm."""
         board = self.board
@@ -396,7 +422,7 @@ class Hub:
             "voted_types": list(VOTED_TYPES),
             "integration": board.get("integration") or "",
             "check": command_of(board, self.config),
-            "atlas": self.crew.owner_atlas(),  # whether its agents may read ATLAS Search, on a runner of a user who adds it
+            "atlas": self.crew.owner_atlas(),  # whether its agents may read ATLAS Search, through the owner's runner
         }
 
     # Writes, each checked against the caller's powers.
@@ -1968,6 +1994,19 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
     """Answer one API call."""
     board = hub.board
     parts = path.strip("/").split("/")[1:]  # after "api"
+    if parts[:1] == ["relay"] and len(parts) == 2:  # ATLAS Search or Indico, on a swarm of your own, as you
+        service = hub.own_service(parts[1])
+        if method == "GET":
+            return {
+                "tools": {name: list(spec) for name, spec in (service.specs if service is not None else {}).items()}
+            }
+        if service is None:
+            raise BoardError(f"No {parts[1]} here: its user added no token.")
+        found = data.get("arguments")
+        try:
+            return {"text": service.call(str(data.get("name") or ""), found if isinstance(found, dict) else {})}
+        except (McpError, IndicoError) as e:
+            raise BoardError(str(e)) from None
     if method == "GET":
         if parts == ["state"]:
             return hub.state()

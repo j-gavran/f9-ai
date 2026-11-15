@@ -24,6 +24,7 @@ class FakeMcp(ThreadingHTTPServer):
         self.token = token
         self.events = events
         self.seen: list[dict[str, Any]] = []  # each message with the headers it came with
+        self.session_gone = False  # it forgot its sessions, as after a restart: the next request of one is refused
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
     @property
@@ -42,6 +43,10 @@ class Handler(BaseHTTPRequestHandler):
         self.server.seen.append({"message": message, "headers": dict(self.headers)})
         if self.headers.get("Authorization") != f"Bearer {self.server.token}":
             self._send(401, {"error": "invalid token"})
+            return
+        if self.server.session_gone and message.get("method") != "initialize" and self.headers.get("Mcp-Session-Id"):
+            self.server.session_gone = False
+            self._send(404, {"error": "unknown session"})
             return
         if "id" not in message:  # a notification
             self.send_response(202)

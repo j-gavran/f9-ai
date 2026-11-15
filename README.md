@@ -45,7 +45,9 @@ agents. See [Without a board](docs/start/without-a-board.md).
 ## Integrations
 
 Each is optional. A token or key stays in your private folder, `~/.config/f9-swarm-private/`, which only you can
-read, and goes to its own service alone. Run `f9-swarm login` again to add, keep or remove one.
+read, goes to its own service alone, and serves your work alone: your own sessions, and the agents of your
+subforums and your subagents, wherever they run, through your runner. Run `f9-swarm login` again to add, keep or
+remove one.
 
 - **Your Claude Code, with the swarm's tools**: `claude mcp add f9-swarm -- f9-swarm mcp`. It gets the knowledge
   base, the code base, agents on the swarm's models, and ATLAS Search and Indico once you add them: the tools

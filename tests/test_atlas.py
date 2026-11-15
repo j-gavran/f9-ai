@@ -2,6 +2,7 @@ import json
 import os
 import stat
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from fake_mcp import FakeMcp
@@ -14,10 +15,17 @@ from f9_swarm.agents.tools import ToolsConfig
 from f9_swarm.atlas.search import AtlasConfig, AtlasTools, McpClient, McpError
 from f9_swarm.cli import daemon as daemon_cli
 from f9_swarm.config import load_config
+from f9_swarm.swarm import mcp as mcp_module
 from f9_swarm.swarm import member, runner
+from f9_swarm.swarm import subagent as subagent_module
 from f9_swarm.swarm.admin import briefing
+from f9_swarm.swarm.board import BoardError
+from f9_swarm.swarm.client import HubError
+from f9_swarm.swarm.hub import route
+from f9_swarm.swarm.indico import IndicoError
 from f9_swarm.swarm.pool import ATLAS
 from f9_swarm.swarm.powers import Actor
+from f9_swarm.swarm.services import Relayed, relayed
 from f9_swarm.swarm.tools import SwarmTools
 
 TOKEN = "pat-of-tests"  # noqa: S105  the fake server's, no real one
@@ -78,7 +86,7 @@ def test_an_agent_gets_the_read_only_tools_of_atlas_search_alone(server, tmp_pat
     assert tools.call("aos_search", "not json").startswith("Error: arguments are not valid JSON")
 
 
-def test_a_claude_agent_gets_the_server_in_its_private_mcp_config(config, tmp_path, monkeypatch):
+def test_a_claude_agent_gets_atlas_search_from_its_boards_server_and_no_token(config, tmp_path, monkeypatch):
     sessions = []
 
     configs = []
@@ -108,29 +116,127 @@ def test_a_claude_agent_gets_the_server_in_its_private_mcp_config(config, tmp_pa
         None,
         None,
         "Work.",
-        atlas=TOKEN,
+        services=["aos_describe", "aos_search", "indico_event"],
     )
     mode, written = configs[0]
-    assert mode == 0o600  # it holds the token
+    assert mode == 0o600  # it holds the task's token
     assert not (tmp_path / "logs" / "mcp-t3.json").exists()  # nor does it outlive the session
-    server = written["mcpServers"]["atlas"]
-    assert server == {"type": "http", "url": config.atlas.url, "headers": {"Authorization": f"Bearer {TOKEN}"}}
+    assert list(written["mcpServers"]) == ["swarm"]  # the board's server alone: no server of ATLAS Search, no token
     allowed = sessions[0].mcp_tools
-    assert [name for name in allowed if name.startswith("mcp__atlas__")] == [
-        "mcp__atlas__aos_describe", "mcp__atlas__aos_search", "mcp__atlas__aos_inspect", "mcp__atlas__aos_aggregate",
-    ]  # fmt: skip
+    assert {"mcp__swarm__aos_describe", "mcp__swarm__aos_search", "mcp__swarm__indico_event"} <= set(allowed)
+    assert not any(name.startswith("mcp__atlas__") for name in allowed)
     member.claude_session(
         config, claude, None, tmp_path, client, task, Run.new("Work.", "full", tmp_path, "Work."), None, None, "Work."
     )
-    assert "atlas" not in configs[1][1]["mcpServers"] and not any("atlas" in n for n in sessions[1].mcp_tools)
+    assert not any("aos_" in name or "indico_" in name for name in sessions[1].mcp_tools)
 
 
-def test_an_agent_reads_atlas_search_only_when_its_owner_and_its_runner_s_user_added_it(config):
-    assert member.atlas_token(config, {"atlas": True}) is None  # its runner's user has no token
+def test_relayed_tools_are_those_the_daemon_gives_and_their_errors_the_services(tmp_path):
+    posted: list[tuple[str, dict[str, Any]]] = []
+    spec = ["Search ATLAS.", {"type": "object", "properties": {}}]
+
+    def get(path: str, **params: Any) -> Any:
+        if path == "/api/relay/indico":
+            raise HubError("The daemon restarts.")
+        return {"tools": {"aos_search": spec, "broken": "not a spec"} if path == "/api/relay/atlas" else {}}
+
+    def post(path: str, data: dict[str, Any], timeout: float = 0) -> Any:
+        posted.append((path, data))
+        if data["name"] == "aos_search" and data["arguments"].get("query") == "fail":
+            raise HubError("ann has no runner with ATLAS Search now: their own runner calls it, with their token.")
+        return {"text": "8 records"}
+
+    client = SimpleNamespace(get=get, post=post)
+    reads, indico = relayed(client)
+    assert indico is None  # the daemon did not answer: the agent goes on without it
+    assert reads is not None and reads.specs == {"aos_search": ("Search ATLAS.", {"type": "object", "properties": {}})}
+    assert reads.call("aos_search", {"query": "ttH"}) == "8 records"
+    assert posted == [("/api/relay/atlas", {"name": "aos_search", "arguments": {"query": "ttH"}})]
+    with pytest.raises(McpError, match="ann has no runner with ATLAS Search now"):
+        reads.call("aos_search", {"query": "fail"})
+    with pytest.raises(McpError, match="rucio_submit is no tool of atlas here"):
+        reads.call("rucio_submit", {})
+    assert len(posted) == 2  # nothing asked for a tool it was not given
+    assert Relayed.of(SimpleNamespace(get=lambda path: {"tools": {}}), "atlas") is None  # its owner added no token
+    tools = SwarmTools(tmp_path, "read", ToolsConfig(), client, {"id": 1, "kind": "work"}, atlas=reads)
+    assert tools.call("aos_search", '{"query": "fail"}').startswith("Error: ann has no runner with ATLAS Search")
+
+
+def test_a_runner_calls_atlas_search_for_its_users_work_in_one_session_with_their_token(config, server):
+    running = runner.Runner(config, None, "")
+    with pytest.raises(McpError, match=f"{running.user} has no ATLAS Search token here"):
+        running.call_service("atlas", "aos_search", {"query": "ttH"})
     config.atlas.token_path(config.cern.private()).write_text(f"{TOKEN}\n")
-    assert member.atlas_token(config, {"atlas": True}) == TOKEN
-    assert member.atlas_token(config, {"atlas": False}) is None  # its owner did not add it
-    assert member.atlas_token(config, {}) is None  # a hub before it
+    listed = json.loads(running.call_service("atlas", "", {}))
+    assert list(listed) == ["aos_describe", "aos_search"] and listed["aos_search"][1]["required"] == ["query"]
+    assert running.call_service("atlas", "aos_search", {"query": "ttH"}) == "8 records for ttH: ANA-SUSY-2019-09"
+    opened = [seen for seen in server.seen if seen["message"].get("method") == "initialize"]
+    assert len(opened) == 1  # one session for its calls
+    server.session_gone = True  # the server forgot the session, as after a restart: once more, on a new one
+    assert running.call_service("atlas", "aos_search", {"query": "ttH"}) == "8 records for ttH: ANA-SUSY-2019-09"
+    assert len([seen for seen in server.seen if seen["message"].get("method") == "initialize"]) == 2
+    with pytest.raises(ValueError, match="No service rucio"):
+        running.call_service("rucio", "submit", {})
+    with pytest.raises(IndicoError, match=f"{running.user} has no Indico API token here"):
+        running.call_service("indico", "indico_event", {"event": "1"})  # nothing goes to Indico without one
+    another = runner.Runner(config, None, "")
+    with pytest.raises(McpError, match="No such scope"):
+        another.call_service("atlas", "aos_describe", {"scope": "nowhere"})  # its session is new: no second one
+    assert len([seen for seen in server.seen if seen["message"].get("method") == "initialize"]) == 3
+
+
+def test_the_daemons_hubs_never_call_a_service_with_the_daemons_token(config_file, tmp_path, monkeypatch, server):
+    hub = make_swarm(config_file, tmp_path, monkeypatch, ROLES, {"worker": ("m", 1)})
+    try:
+        owned(hub, tmp_path, server)  # the user the hub runs as has a token
+        assert list(route(hub, Actor("worker-1", "member"), "GET", "/api/relay/atlas", {}, {})["tools"]) == [
+            "aos_describe", "aos_search",
+        ]  # fmt: skip  # on a swarm of your own: with your token, as before
+        monkeypatch.setattr(hub.crew.executor, "atlas", lambda: True)  # the daemon's hub: the daemon answers itself
+        assert hub.own_service("atlas") is None and hub.own_service("indico") is None
+        assert route(hub, Actor("worker-1", "member"), "GET", "/api/relay/atlas", {}, {}) == {"tools": {}}
+        with pytest.raises(BoardError, match="No atlas here: its user added no token"):
+            route(hub, Actor("worker-1", "member"), "POST", "/api/relay/atlas", {}, {"name": "aos_search"})
+    finally:
+        hub.board.close()
+
+
+def test_a_subagent_gets_atlas_search_as_its_user_sees_it_and_never_a_token(config, tmp_path, monkeypatch):
+    spec = ["Finds ATLAS records.", {"type": "object", "properties": {}}]
+    client = SimpleNamespace(get=lambda path: {"tools": {"aos_search": spec} if path == "/api/relay/atlas" else {}})
+    sources = mcp_module.sources_of(client)  # the server of its Claude session, with its own token
+    names = {schema["function"]["name"] for schema in sources.schemas()}
+    assert "aos_search" in names and "knowledge_search" in names and not any(n.startswith("indico_") for n in names)
+    seen = []
+
+    class Session:
+        def __init__(self, claude, model, effort, options, before_turn=None):
+            seen.append((options.mcp_tools, json.loads(options.mcp_config.read_text())))
+
+        def execute(self, run, store):
+            return "Done."
+
+    monkeypatch.setattr(subagent_module, "ClaudeSession", Session)
+    monkeypatch.setenv("F9_SWARM_TOKEN", "the-subagents")
+    monkeypatch.setenv("F9_SWARM_API", "http://127.0.0.1:1")
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    subagent_module.work(config, client, "claude", "none", tmp_path, None, "Find the ttH analyses.")
+    [(allowed, written)] = seen
+    assert "mcp__f9-swarm__aos_search" in allowed and not any(name.startswith("mcp__atlas__") for name in allowed)
+    assert list(written["mcpServers"]) == ["f9-swarm"]  # its own server alone: no token of anyone's
+    carried = []
+
+    class Loop:  # the agent's loop on a local model, with the tools it gets
+        def __init__(self, run, chat, tools, store, settings, before_turn=None):
+            carried.extend(schema["function"]["name"] for schema in tools.schemas())
+
+        def execute(self):
+            return "Done."
+
+    monkeypatch.setattr(subagent_module, "local_client", lambda *args, **kwargs: None)
+    monkeypatch.setattr(subagent_module, "Agent", Loop)
+    subagent_module.work(config, client, "m", "read", tmp_path, None, "Find the ttH analyses.")
+    assert "aos_search" in carried and "read_file" in carried  # its mode's, and ATLAS Search as its user sees it
 
 
 def test_a_runner_says_whether_its_user_added_atlas_search(config, monkeypatch):
@@ -163,7 +269,7 @@ def test_login_adds_keeps_or_removes_the_token_of_atlas_search(config, server):
     assert said.startswith(
         f"ATLAS Search is added, with your token in {path}: your agents get aos_describe, aos_search"
     )
-    assert "the server lacks aos_inspect, aos_aggregate" in said
+    assert "aos_search on your runner, with your token alone; the server lacks aos_inspect, aos_aggregate." in said
     assert path.read_text() == f"{TOKEN}\n" and stat.S_IMODE(os.stat(path).st_mode) == 0o600
     ask = answers("")
     assert (
@@ -253,11 +359,9 @@ def test_an_agent_hears_of_atlas_search_only_when_it_has_its_tools(config_file, 
             reviewer = hub.board.get_task(review)["assignee"]
             assert member.work(hub.config, hub.directory, Direct(hub, Actor(reviewer, "member")), review, "claude") == 0
         (with_token, given), (without, none) = sessions
-        assert (
-            given == TOKEN
-            and "11. You can read ATLAS Search with aos_describe, aos_search, aos_inspect, " in with_token
-        )
-        assert none is None and "ATLAS" not in without  # its owner did not add it: no rule, no server
+        assert given == ["aos_describe", "aos_search"]  # from the board's server, as its owner's runner lists them
+        assert "11. You can read ATLAS Search with aos_describe, aos_search: " in with_token
+        assert none == [] and "ATLAS" not in without  # its owner did not add it: no rule, no tools
         owned(hub, tmp_path, server)
         hub.config.atlas.url = "http://127.0.0.1:9/mcp/"  # unreachable now
         task = add_task(hub, "Find the ttH note")

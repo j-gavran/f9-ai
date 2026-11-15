@@ -64,6 +64,7 @@ from f9_swarm.swarm.codebase import CodeBase, CodeError, Memory, Missing
 from f9_swarm.swarm.crew import TAKEN_SKILLS, capacity_of
 from f9_swarm.swarm.executor import task_key
 from f9_swarm.swarm.hub import LOGO, Hub, NotFound, check_crew, crew_options, route
+from f9_swarm.swarm.indico import SPECS as INDICO_SPECS
 from f9_swarm.swarm.knowledge import FETCH_SECONDS, FIND, MAX_BYTES, Knowledge, KnowledgeError, Page
 from f9_swarm.swarm.lens import COOKIE, HOP, HOST, HOURS, Lens
 from f9_swarm.swarm.library import CONFIG, EDITABLE, NOTE_CHARS, TEXT_CHARS, Library, description_of
@@ -71,7 +72,7 @@ from f9_swarm.swarm.lifecycle import check_time, files_of, time_left
 from f9_swarm.swarm.link import FORUM_HEADER, prepare_shared
 from f9_swarm.swarm.master import Master
 from f9_swarm.swarm.optimize import Optimizer
-from f9_swarm.swarm.pool import MAX_PLEDGE, MIN_CLAUDE, YOURS, Pool, PoolExecutor
+from f9_swarm.swarm.pool import MAX_PLEDGE, MIN_CLAUDE, SERVICES, YOURS, Pool, PoolExecutor
 from f9_swarm.swarm.powers import Actor, Forbidden
 from f9_swarm.swarm.relays import FIRST_SECONDS, IDLE_SECONDS, Relays
 from f9_swarm.swarm.roles import NAME, RESERVED, Skill
@@ -90,6 +91,7 @@ SAMPLE_SECONDS = 60.0  # how busy the pcs and the models are is sampled this oft
 PROBE_FRESH = 300.0  # a probe of the pcs by the runners is sampled while at most this old
 SESSION_SECONDS = 300.0  # an MCP session that told nothing for this long is over
 SESSION_ID = re.compile(r"[0-9a-f]{16}")  # the id an MCP session gives itself
+SPECS_SECONDS = 3600.0  # the tools of ATLAS Search, as a runner listed them, are asked for again after this long
 ITEM_ROWS = 12  # of each breakdown of a range of history: the users, models, subforums and tools that did the most
 SOURCES = (
     "board",
@@ -165,6 +167,10 @@ class Swarm:
         self._front: tuple[float, int, dict[str, Any]] | None = None
         self._histories: dict[tuple[float, float, int, bool], tuple[float, dict[str, Any]]] = {}  # ranges, when made
         self._sampled = 0.0  # when the pcs and the models were last sampled
+        self._atlas_specs: tuple[float, dict[str, Any]] = (
+            0.0,
+            {},
+        )  # the tools of ATLAS Search, when a runner listed them
         self._turn = 0  # the subforum whose hub goes first in the next round, in turn
         self._backed_up = 0.0
         # The knowledge base: its folder for everyone to read, its index on the daemon's disk, beside the board.
@@ -203,6 +209,62 @@ class Swarm:
     def owner_of(self, forum: str) -> str:
         """Return the user who owns subforum `forum`, "" for one the board no longer has."""
         return self.board.scope(forum).get("owner")
+
+    def work_of(self, token: str) -> str:
+        """Return the user whose work the caller of `token` does: the owner of the subforum of an agent or its Admin,
+        the user of a subagent, or a user themselves.
+        """
+        found = self.board.find_actor(token)
+        if found is not None:
+            owner = self.owner_of(found[0])
+            if not owner:
+                raise Forbidden(f"Subforum {found[0]} has no owner.")
+            return owner
+        agent = self.subagents.of_token(token)
+        return agent.user if agent is not None else self.user(token)
+
+    def relay_api(self, token: str, method: str, service: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Answer an agent's or a subagent's call to `service`, ATLAS Search or Indico, as the user whose work it does
+        sees it: GET its tools, none when that user added no token; POST a call of one, made on that user's runner, with
+        their token, wherever the caller runs. A token serves its user's work alone.
+        """
+        if service not in SERVICES:
+            raise NotFound(f"No service {service}: {', '.join(SERVICES)}.")
+        user = self.work_of(token)
+        if method == "GET":
+            return {"tools": self.relay_tools(user, service)}
+        name = str(data.get("name") or "")
+        if not name:
+            raise BoardError(f"Name the tool of {SERVICES[service][1]} to call.")
+        found = data.get("arguments")
+        arguments = found if isinstance(found, dict) else {}
+        timeout = max(self.config.atlas.timeout, self.config.indico.timeout)
+        status, output = self.pool.through_tool(user, service, name, arguments, timeout)
+        if status != "done":
+            raise BoardError(output)
+        return {"text": output}
+
+    def relay_tools(self, user: str, service: str) -> dict[str, Any]:
+        """Return the tools of `service` that the agents of `user`'s work get, by name: its description and the schema
+        of its arguments; none while no runner of theirs has their token.
+        """
+        if not self.pool.serves(user, service):
+            return {}
+        if service == "indico":
+            return {name: [text, schema] for name, (text, schema) in INDICO_SPECS.items()}
+        when, tools = self._atlas_specs
+        if tools and time.time() - when < SPECS_SECONDS:
+            return tools
+        status, output = self.pool.through_tool(user, service, "", {}, self.config.atlas.timeout)
+        try:
+            listed = json.loads(output) if status == "done" else None
+        except ValueError:
+            listed = None
+        if not isinstance(listed, dict):
+            logger.warning(f"The runner of {user} did not list the tools of ATLAS Search: {output}")
+            return tools  # the last that a runner listed, if any
+        self._atlas_specs = (time.time(), listed)
+        return listed
 
     # The subforums.
 
@@ -1745,6 +1807,9 @@ class DaemonHandler(BaseHTTPRequestHandler):
                 return
             if parts[:2] == ["api", "knowledge"]:
                 self._json(200, swarm.knowledge_api(token, method, parts[2:], query, data))
+                return
+            if parts[:2] == ["api", "relay"] and len(parts) == 3:  # ATLAS Search or Indico, as the user of the work
+                self._json(200, swarm.relay_api(token, method, parts[2], data))
                 return
             if parts[:2] == ["api", "code"]:  # the code base: its repositories, their files and their indexes
                 self._json(200, swarm.code_api(token, method, parts[2:], query, data))

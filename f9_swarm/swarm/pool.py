@@ -22,7 +22,6 @@ from typing import Any
 
 from f9_swarm.cern.gateway import CernModel
 from f9_swarm.compute.hosts import GpuInfo, GpuProcess, Host, HostState, LocalModel, ServerState, SlotState
-from f9_swarm.indico import INDICO_VARIABLE
 from f9_swarm.log import logger
 from f9_swarm.swarm import reservations
 from f9_swarm.swarm.admin import WAKE
@@ -42,6 +41,9 @@ GONE = -1  # the exit code of a process whose runner left
 LOCAL = "local"  # the readiness of the GPU pcs, for a runner: Kerberos to reach them
 ATLAS = "atlas-search"  # the readiness of ATLAS Search, for a runner: its user's token
 INDICO = "indico"  # the readiness of Indico as its user, for a runner: their Indico API token
+# The services whose tools an agent calls with the token of the user whose work it does, on that user's runner: by
+# the name the agents' calls give, the readiness that says a runner has the token, and the service's name.
+SERVICES = {"atlas": (ATLAS, "ATLAS Search"), "indico": (INDICO, "Indico")}
 DOCLING = "docling"  # the readiness of Docling, for a runner: of a version that reads PDFs, with Docling installed
 TUNNEL = "cern-tunnel"  # the readiness of the way to CERN, for a runner: its tunnel runs, or it is at CERN
 PART_BYTES = 2_000_000  # of a file a runner sends back in parts, such as a PDF of CDS: each fits a request's limit
@@ -930,9 +932,33 @@ class Pool:
         """Return whether `user` added ATLAS Search, under the lock."""
         return any(runner.user == user and has_atlas(runner) for runner in self.runners.values())
 
-    def _indico_user(self, user: str) -> bool:
-        """Return whether `user` added their Indico API token, under the lock: as their runner says."""
-        return any(runner.user == user and has_indico(runner) for runner in self.runners.values())
+    def serves(self, user: str, service: str) -> bool:
+        """Return whether a runner of `user` calls `service`, one of SERVICES, with their token now."""
+        key = SERVICES[service][0]
+        with self._lock:
+            return any(runner.user == user and runner.ready.get(key, "") is None for runner in self.runners.values())
+
+    def through_tool(
+        self, user: str, service: str, name: str, arguments: dict[str, Any], timeout: float
+    ) -> tuple[str, str]:
+        """Return what tool `name` of `service`, one of SERVICES, answered with `arguments` on the runner of `user`,
+        with their token: "done" and its text, or "fail" and why; with no `name`, the service's tools, as JSON. Of
+        their runner alone, for an agent or a subagent of their work, wherever it runs: a token serves its user alone.
+        """
+        key, title = SERVICES[service]
+        with self._lock:
+            runner = self._newest(
+                [found for found in self.runners.values() if found.user == user and found.ready.get(key, "") is None]
+            )
+        if runner is None:
+            return (
+                "fail",
+                f"{user or 'Its user'} has no runner with {title} now: their own runner calls it, with their token.",
+            )
+        job = {"kind": "tool", "service": service, "name": name, "arguments": arguments}
+        found = self._ask("", runner, job, timeout)
+        status, _, output = found.result or ("timeout", None, "The runner gave no result in time.")
+        return status, str(output)
 
     def through_indico(self, url: str, user: str, timeout: float) -> tuple[str, str, bytes]:
         """Return how the runner of `user` fetched `url`, a page or a file that Indico protects, with their Indico API
@@ -1003,7 +1029,6 @@ class Pool:
             if known is not None and known.code is None:
                 raise RuntimeError(f"Process {name} runs already.")
             found = self.models.get(model)
-            wants = self._atlas_user(owner)
             candidates = []
             spent = []  # why the Claude logins that would take it take nothing now
             for runner in self.runners.values():
@@ -1018,19 +1043,15 @@ class Pool:
                 else:
                     room = self._takes(runner, model) if found is not None else (1 if runner.user == owner else 0)
                 if room > 0:
-                    # The agents of an owner who added ATLAS Search read it on the runners of users who did too.
-                    lacks = not own and wants and not has_atlas(runner)
-                    candidates.append((runner.user != owner, lacks, -room, runner.started, runner))
+                    candidates.append((runner.user != owner, -room, runner.started, runner))
             if not candidates:
                 why = f": {'; '.join(spent)}" if spent else ""
                 raise RuntimeError(f"No runner can take a process on {model or 'its model'} for {forum} now{why}.")
-            runner = min(candidates, key=lambda item: item[:4])[4]
+            runner = min(candidates, key=lambda item: item[:3])[3]
             extra = 0.0
             if self._claude(model):
                 extra = self._extra(runner)[0]
                 env = {**env, EXTRA_VARIABLE: f"{extra:g}"}  # what its session may pay on top of the subscription
-            if self._indico_user(owner):  # it reads Indico with its runner's user's token, if they added one too
-                env = {**env, INDICO_VARIABLE: "1"}
             self.processes[name] = Process(
                 forum, key, model, runner.token, runner.user, own=own, owner=owner, extra=extra
             )

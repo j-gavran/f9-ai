@@ -17,16 +17,15 @@ from test_knowledge import (  # noqa: F401  the fixtures
     web,
 )
 
-from f9_swarm.agents.runs import Run
 from f9_swarm.agents.tools import ToolsConfig
 from f9_swarm.cli import daemon as cli_daemon
 from f9_swarm.cli import main as cli
 from f9_swarm.cli import tool_list
 from f9_swarm.config import load_config
-from f9_swarm.indico import INDICO_VARIABLE, IndicoConfig, event_of, talks_of
+from f9_swarm.indico import IndicoConfig, event_of, talks_of
 from f9_swarm.swarm import indico as indico_module
 from f9_swarm.swarm import knowledge as knowledge_module
-from f9_swarm.swarm import member
+from f9_swarm.swarm import mcp as mcp_module
 from f9_swarm.swarm.board import Board
 from f9_swarm.swarm.client import HubClient
 from f9_swarm.swarm.indico import GUIDE, IndicoError, IndicoTools, indico_tools, whoami
@@ -181,23 +180,35 @@ def test_login_asks_for_your_indico_api_token_and_keeps_it_yours_alone(config_fi
     assert said.startswith("Indico is not added: Indico does not take the token") and not path.exists()
 
 
-def test_a_process_reads_indico_when_its_owner_added_a_token_with_its_runners_users(tmp_path, monkeypatch):
-    monkeypatch.delenv(INDICO_VARIABLE, raising=False)
+def test_indico_is_called_on_the_runner_of_the_user_whose_work_it_is_with_their_token(tmp_path):
     (tmp_path / "indico.token").write_text(TOKEN)
-    assert indico_tools(SETTINGS, tmp_path) is None  # the owner of its subforum added none, as its pool said
-    found = indico_tools(SETTINGS, tmp_path, gate=False)  # your own session, with your own token
+    found = indico_tools(SETTINGS, tmp_path)  # your own session's, or your runner's, with your own token
     assert found is not None and found.token == TOKEN
-    monkeypatch.setenv(INDICO_VARIABLE, "1")
-    found = indico_tools(SETTINGS, tmp_path)
-    assert found is not None and found.token == TOKEN
-    assert indico_tools(SETTINGS, tmp_path / "nobody") is None  # its runner's user added none: nobody else's serves
+    assert indico_tools(SETTINGS, tmp_path / "nobody") is None  # no token: no tools
     board = Board(tmp_path / "board.db")
     pool = Pool({}, board)
     ann = pool.hello("ann", "pc18", {INDICO: None}, None)
-    bob = pool.hello("bob", "pc14", {INDICO: "no Indico API token: `f9-swarm login` adds it"}, None)
+    pool.hello("bob", "pc14", {INDICO: "no Indico API token: `f9-swarm login` adds it"}, None)
+    assert pool.serves("ann", "indico") and not pool.serves("bob", "indico") and not pool.serves("carol", "indico")
     pool.start("a", "ann", "t1", "m", [], {}, tmp_path / "log", "", True)
-    pool.start("b", "bob", "t2", "m", [], {}, tmp_path / "log", "", True)
-    assert ann.jobs[-1]["env"] == {INDICO_VARIABLE: "1"} and bob.jobs[-1]["env"] == {}  # its owner added a token
+    assert ann.jobs[-1]["env"] == {}  # no token, nor a word of one, goes with a process
+    assert pool.through_tool("bob", "indico", "indico_event", {"event": "1"}, 1.0) == (
+        "fail", "bob has no runner with Indico now: their own runner calls it, with their token.",
+    )  # fmt: skip  # nobody else's runner, nor its token, serves bob's work
+    called: list[tuple[str, str]] = []
+    asking = threading.Thread(
+        target=lambda: called.append(pool.through_tool("ann", "indico", "indico_event", {"event": "1752432"}, 5.0))
+    )
+    asking.start()
+    for _ in range(500):
+        if ann.jobs and ann.jobs[-1]["kind"] == "tool":
+            break
+        time.sleep(0.01)
+    job = ann.jobs[-1]
+    assert (job["service"], job["name"], job["arguments"]) == ("indico", "indico_event", {"event": "1752432"})
+    pool.result(ann.token, job["id"], ["done", 0, "Event 1752432: A protected meeting"])
+    asking.join(10)
+    assert called == [("done", "Event 1752432: A protected meeting")]  # from ann's runner, with ann's token
     status, why, _ = pool.through_indico(SLIDES, "bob", 1.0)
     assert status == "fail" and why == (
         f"Indico protects {SLIDES}, and bob has no runner with an Indico API token now: `f9-swarm login` adds one."
@@ -256,37 +267,25 @@ def test_the_agents_tools_carry_indicos_when_they_may_read_it(tmp_path, monkeypa
     assert GUIDE in sources.instructions() and "Event 1752432" in sources.call("indico_event", '{"event": "1752432"}')
 
 
-def test_a_claude_agent_gets_indicos_tools_from_its_boards_server_when_it_may(config_file, tmp_path, monkeypatch):
-    path = config_file(cern={"private_dir": str(tmp_path / "private"), "proxy": ""})
-    config = load_config(path)
-    (tmp_path / "private").mkdir()
-    (tmp_path / "private" / "indico.token").write_text(TOKEN)
-    sessions: list[Any] = []
-    servers: list[dict[str, str]] = []
+def test_a_claude_agent_gets_indicos_tools_from_its_boards_server_as_its_owner_sees_them(tmp_path):
+    posted: list[tuple[str, dict[str, Any]]] = []
+    tools = {name: [text, schema] for name, (text, schema) in indico_module.SPECS.items()}
+    task = {"id": 3, "kind": "work", "title": "Read the meeting"}
+    answers = {"/api/tasks/3": task, "/api/state": {"workdir": str(tmp_path)}, "/api/relay/indico": {"tools": tools}}
 
-    class Session:
-        def __init__(self, claude: Any, model: Any, effort: Any, options: Any, before_turn: Any = None) -> None:
-            sessions.append(options)
-            servers.append(json.loads(options.mcp_config.read_text())["mcpServers"]["swarm"]["env"])
+    def get(path: str, **params: Any) -> Any:
+        return answers.get(path, {"tools": {}})
 
-        def execute(self, run: Any, store: Any) -> str:
-            return "Done."
+    def post(path: str, data: dict[str, Any], timeout: float = 0) -> Any:
+        posted.append((path, data))
+        return {"text": "Event 1752432: A protected meeting"}
 
-    monkeypatch.setattr(member, "ClaudeSession", Session)
-    (tmp_path / "logs").mkdir()
-    task = {"id": 3, "kind": "work"}
-    client = SimpleNamespace(token="not-a-token", get=lambda path: {})  # noqa: S106  the session never starts
-    monkeypatch.delenv(INDICO_VARIABLE, raising=False)
-    run = Run.new("Work.", "full", tmp_path, "Work.")
-    member.claude_session(config, config.model("claude"), None, tmp_path, client, task, run, None, None, "Work.")
-    assert INDICO_VARIABLE not in servers[0] and "mcp__swarm__indico_read" not in sessions[0].mcp_tools  # owner: none
-    monkeypatch.setenv(INDICO_VARIABLE, "1")  # its pool says its owner added a token
-    member.claude_session(config, config.model("claude"), None, tmp_path, client, task, run, None, None, "Work.")
-    assert servers[1][INDICO_VARIABLE] == "1"
-    assert {f"mcp__swarm__{name}" for name in indico_module.SPECS} <= set(sessions[1].mcp_tools)  # all of them
-    monkeypatch.setenv("F9_SWARM_CONFIG", str(path))  # the server, as Claude Code starts it: with its user's token
-    served = indico_module.indico_from_env()
-    assert served is not None and served.token == TOKEN
+    client = SimpleNamespace(token="not-a-token", get=get, post=post)  # noqa: S106  the agent's, with the daemon
+    served = mcp_module.tools_of(tmp_path, ["3"], client)  # the board's server of its Claude session
+    names = {schema["function"]["name"] for schema in served.schemas()}
+    assert set(indico_module.SPECS) <= names and not any(name.startswith("aos_") for name in names)
+    assert served.call("indico_event", '{"event": "1752432"}') == "Event 1752432: A protected meeting"
+    assert posted == [("/api/relay/indico", {"name": "indico_event", "arguments": {"event": "1752432"}})]
 
 
 def test_a_runner_without_a_token_sends_nothing_to_indico(config_file, tmp_path, monkeypatch):
@@ -460,7 +459,6 @@ def test_claude_code_sees_indicos_tools_only_when_you_added_a_token(config_file,
     monkeypatch.setattr(cli, "atlas_tools", lambda config: None)
     monkeypatch.setattr(tool_list, "atlas_tools", lambda config: None)
     monkeypatch.setattr(cli, "BoardServer", Served)
-    monkeypatch.setenv(INDICO_VARIABLE, "1")  # it decides nothing for your own session: your token does
     assert cli.main(["mcp", "--config", path]) == 0
     names, instructions = served[-1]
     assert "knowledge_search" in names and not any(name.startswith("indico_") for name in names)
