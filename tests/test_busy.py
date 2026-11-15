@@ -54,6 +54,38 @@ def test_no_plan_while_open_tasks_wait_for_the_idle_agents(staffed):
     assert plans(staffed) == [] and staffed.crew.unoccupied() == []
 
 
+def test_no_plan_for_idle_agents_whose_work_waits_for_results_on_their_way(config_file, tmp_path, monkeypatch):
+    roles = {**ROLES, **STAFF, "tester": {"mode": "read"}}
+    hub = make_swarm(
+        config_file,
+        tmp_path,
+        monkeypatch,
+        roles,
+        {"worker": ("claude", 1), "tester": ("claude", 1), "dispatcher": ("small", 1)},
+    )
+    try:
+        first = add_task(hub, "Write module a")
+        add_task(hub, "Write module b")  # ready, with no free worker: other work waits for nothing
+        hub.add_task(ADMIN, {"title": "Test module a", "role": "tester", "after": [first]})
+        assert hub.crew.schedule() == [first]
+        hub.crew.keep_busy()
+        assert plans(hub) == []  # the tester's work is laid out, and comes when module a reports
+        hub.crew.cancel(first, "admin", "Wrong approach")  # now it waits for nothing that will come
+        hub.crew.keep_busy()
+        assert [plan["detail"].split(":")[1].split(".")[0].strip() for plan in plans(hub)] == ["tester-1 (tester)"]
+    finally:
+        hub.board.close()
+
+
+def test_no_plan_for_idle_agents_while_the_admin_judges_whether_the_goal_is_met(staffed):
+    item = staffed.board.raise_item("admin", "done", "No work is left: every task of the work is over.")
+    staffed.crew.keep_busy()
+    assert plans(staffed) == []  # the Admin adds what is missing, or wraps up
+    staffed.board.resolve(item, "More is needed: added it.")
+    staffed.crew.keep_busy()
+    assert len(plans(staffed)) == 1
+
+
 def test_planning_backs_off_while_its_plans_leave_agents_idle(staffed):
     staffed.crew.schedule()
     [first] = plans(staffed)

@@ -201,7 +201,8 @@ def node_text(graph: WorkGraph, board: Board, task: int | None = None, post: int
     root = piece.task
     area = graph.areas.get(root["subforum"]) or {}
     lead = f" (lead {area['lead']})" if area.get("lead") else ""
-    lines = [f"Piece of work {task_line(root)} ({root['kind']}), in {area_name(root['subforum'])}{lead}: {piece.phase}"
+    where = f"in {root['subforum']}" if root["subforum"] else "across areas"
+    lines = [f"Piece of work {task_line(root)} ({root['kind']}), {where}{lead}: {piece.phase}"
              + (f", {piece.state}" if piece.state != piece.phase else "") + "."]  # fmt: skip
     lines.append("Its tasks, in order:")
     for other in [root, *piece.stages]:

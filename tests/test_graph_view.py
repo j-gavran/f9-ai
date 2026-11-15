@@ -170,15 +170,32 @@ def test_the_graph_view_draws_states_rings_agents_and_escapes_the_titles(tmp_pat
     for state in ("working", "in-review", "waiting", "blocked", "done", "failed", "cancelled", "starting", "ghost"):
         assert f'class="g-node g-{state}' in svg
     assert svg.count('class="g-arc') == 2  # #5's review and fix, round its dot
+    ring = run_graph(tmp_path, "graphArc(10, 20, 0, 1)")  # one stage: the whole ring, never an arc whose ends meet
+    assert ring == "M10.0,11.5 A8.5,8.5 0 1,1 10.0,28.5 A8.5,8.5 0 1,1 10.0,11.5"
     assert svg.count('class="g-badge"') == 4  # two on their work, two in the dock
     assert "Fix &lt;b&gt;x&lt;/b&gt;" in svg and "<b>x" not in svg
-    assert ">#1 ↗</text>" in svg  # the ghost of #1
+    assert ">#1 ↗</text>" in svg and "across areas: work here waits for it</title>" in svg  # the ghost of #1
     assert "loss<tspan" in svg and "5 finished" in svg and 'old<tspan class="g-counts"> · nothing going on' in svg
     assert 'marker-end="url(#g-arrow)"' in svg and 'class="g-now"' in svg and 'class="g-bracket"' in svg
     assert 'data-fit="' in svg and 'data-live="' in svg and 'href="#/u/planner-1"' in svg
+    live = svg.split('data-live="')[1].split('"')[0].split()
+    assert f'style="aspect-ratio:{live[2]}/{live[3]}"' in svg  # as tall as the view it opens on needs, no empty band
 
 
 def test_every_page_has_the_graph_tab_script_and_styles():
     html = page("site.html", refresh="5", base="")
     assert "async function viewGraph()" in html and ".g-now {" in html
     assert 'if (parts[0] === "graph") return viewGraph();' in html  # #/graph/all of before too
+
+
+@NODE
+def test_a_small_graph_is_not_blown_up_and_its_view_keeps_the_counts_of_the_finished_work(tmp_path):
+    data = {"areas": AREAS[:2], "pieces": [finished(1, 10.0), piece(2)], "agents": []}
+    code = f"""(() => {{
+      const layout = graphLayout({json.dumps(data)});
+      return {{live: layout.live, box: layout.box, named: layout.named}};
+    }})()"""
+    found = run_graph(tmp_path, code)
+    assert found["live"][2] >= 720 and found["box"][2] >= 720  # a view as wide as a card, at least
+    label = len("1 finished") * found["named"] * 0.56  # right-aligned just left of the now line
+    assert found["live"][0] <= -18 - label

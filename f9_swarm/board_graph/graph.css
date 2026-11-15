@@ -1,8 +1,9 @@
 /* The Graph tab: the work in bands by area, the finished work left of the now line. A dot is a piece of work, in the
    colour of its state; hollow while it has not started; a ring of what followed it, each arc in the colour of its own state. */
 .g-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 4px 0 6px; font-size: 12px; }
-.task-graph { display: block; width: 100%; height: min(820px, 80vh); border: 1px solid var(--line); border-radius: 10px;
-  background: var(--card); cursor: grab; touch-action: none; user-select: none; }
+.task-graph { display: block; width: 100%; height: auto; min-height: 240px; max-height: min(820px, 80vh);
+  border: 1px solid var(--line); border-radius: 10px; background: var(--card); cursor: grab; touch-action: none;
+  user-select: none; }
 .task-graph:active { cursor: grabbing; }
 .g-legend span { gap: 4px; }
 .g-swatch { flex: none; overflow: visible; }
