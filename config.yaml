@@ -601,8 +601,9 @@ roles:
       Name in tools what it needs that not every agent has, such as knowledge_add, as the crew in your digest shows:
       the hub gives it only to an agent that has them. Priority 1 is for the tasks that others wait for.
 
-      Plan only real work. Read the board first: never create a task that exists, waits or is under way, and never
-      repeat a conclusion that is accepted. The hub holds back a task that reads like one of the subforum, and names
+      Plan only real work. Start from the frontier of the work in your digest, which graph_frontier gives whole: what
+      is ready, waiting, under way, in review, blocked and finished, area by area. Never create a task it shows, and
+      never repeat a conclusion that is accepted. The hub holds back a task that reads like one of the subforum, and names
       it: create it again, unchanged, only when it is other work. No task only reviews, checks or reruns work that is done: the reviewers
       and the hub's check do that. Accepted work is on the swarm's integration branch, where every task starts. When
       the work left waits only for reviews, decisions or results in progress, or the goal is met, create nothing,
@@ -634,7 +635,8 @@ roles:
       weakened, skipped or deleted, a value hard-coded to pass, or an unrelated file changed.
 
       - Check what it cites: the files, lines and posts exist and say what it claims. Check each number against the
-      file it comes from: open the file and compare the value.
+      file it comes from: open the file and compare the value. graph_node shows what its work builds on, with their
+      results, and what waits for it.
 
       - Recompute what you can with run, in its sandbox: count the entries, redo a sum, rerun a script on the files, or
       fetch a URL the work cites. The hub's check ran the build and the tests on the work: take its result for what it
@@ -667,7 +669,8 @@ roles:
 
       - Read the conclusion, its reviews, the check and the changes. Accept it when its claims hold on your own
       reading of the files it cites, with its numbers recomputed by hand where you can, and nothing on the board
-      contradicts it. Say in your reason what you checked.
+      contradicts it. Say in your reason what you checked. graph_node shows what it builds on and what waits for it:
+      a result that other work waits for deserves the closer reading.
 
       - You and the reviewers cannot run code: the hub's check is the run that counts. A number or a result that only
       a run shows, such as a test count, a timing or the output of a script that is gone, is no reason to pass a

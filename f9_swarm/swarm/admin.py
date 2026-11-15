@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from f9_swarm.agents.tools import ToolError
+from f9_swarm.board_graph.reading import briefing_lines
 from f9_swarm.config import Config, Model
 from f9_swarm.log import logger
 from f9_swarm.swarm.board import URGENT, Board, BoardError, counted, plural, task_number, task_ref, tool_counts
@@ -180,7 +181,10 @@ format, and what done means. Do not repeat the goal: the agents read it.
 
 Later wakes
 The briefing lists what waits for you, the most important first. Handle each item, then close it with close_item. \
-Accepting or rejecting a conclusion closes its items by itself. Leave open only what waits for more work.
+Accepting or rejecting a conclusion closes its items by itself. Leave open only what waits for more work. Its work \
+part shows each area's work from the work graph: what is ready with no agent, what is blocked, and how much is in each \
+state. graph_frontier gives all of it, and graph_node one piece of work with what it builds on and what waits for it: \
+read it before you decide on a result that other work waits for.
 - user: a comment of your user. Read it first, and do what it asks.
 - conclusion, marked ready: a reviewer endorsed it, and its work merges and passes the check. Accept it with accept, \
 unless something on the board contradicts it. You need not check it again. The deputy accepts most of these for you.
@@ -251,7 +255,24 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "inbox": ("List everything that waits for your decision, most important first.", {}, []),
     "read_post": ("Read a post with its whole thread.", {"post": {"type": "integer"}}, ["post"]),
     "search": ("Search the board for posts by their words.", {"query": {"type": "string"}}, ["query"]),
-    "tasks": ("List the tasks with their state, role and agent.", {}, []),
+    "tasks": ("List the tasks with their state, agent, role, area and what each waits for.", {}, []),
+    "graph_frontier": (
+        "Read the frontier of the work, area by area: how much is ready, waiting, under way, in review, blocked and "
+        "finished; the work ready with no agent yet; the work blocked by a failed or cancelled task it waits for; what "
+        "waits for what; who works on what; the latest finished work and the loose ends.",
+        {"area": {"type": "string", "description": "One area, by its subforum, or across; every area without it"}},
+        [],
+    ),
+    "graph_node": (
+        "Read a piece of work, by any of its tasks or posts: its tasks in order, its result and its branch, what it "
+        "waits for with their results, what waits for it, its splits, the posts it cites and that cite it, and its "
+        "area's roll-up. Read it before you decide on a result that others build on.",
+        {
+            "task": {"type": ["integer", "string"], "description": "A task of the piece, as t12"},
+            "post": {"type": "integer", "description": "A post of the piece, such as its result"},
+        },
+        [],
+    ),
     "accept": (
         "Accept conclusions as established. The reason is posted on the board. closes, when given, are the review "
         "comments they close, instead of those of their tasks.",
@@ -656,10 +677,23 @@ class AdminTools(CodeTools):
     def _tasks(self) -> str:
         lines = []
         for task in self.client.get("/api/tasks"):
+            role = f" [{task['role']}]" if task["role"] else ""
+            area = f" in {task['subforum']}" if task["subforum"] else ""
+            after = f" after {', '.join(task_ref(number) for number in task['after'])}" if task["after"] else ""
             lines.append(
-                f"task {task_ref(task['id'])} p{task['priority']} {task['kind']} {task['status']} {task['assignee'] or '-'}: {task['title']}"
+                f"task {task_ref(task['id'])} p{task['priority']} {task['kind']} {task['status']} "
+                f"{task['assignee'] or '-'}{role}{area}{after}: {task['title']}"
             )
         return "\n".join(lines) or "No tasks."
+
+    def _graph_frontier(self, area: str | None = None) -> str:
+        return str(self.client.get("/api/graph/frontier", **({"area": area} if area is not None else {}))["text"])
+
+    def _graph_node(self, task: int | str | None = None, post: int | None = None) -> str:
+        if task is None and post is None:
+            raise ToolError("Name a task of the piece, as t12, or a post of it.")
+        query = {"task": str(task)} if task is not None else {"post": int(post or 0)}
+        return str(self.client.get("/api/graph/node", **query)["text"])
 
     def _decide(self, posts: list[int], reason: str, verdict: str, closes: list[str] | None = None) -> str:
         data: dict[str, Any] = {"posts": posts, "verdict": verdict, "reason": reason}
@@ -1096,6 +1130,9 @@ def briefing(crew: Crew) -> str:
     note = board.get("brief_note")
     covered = set(json.loads(board.get("brief_covers") or "[]")) if note else set()
     lines = ["# Goal", board.get("goal"), "", "# State", *state_lines(crew)]
+    work = briefing_lines(crew.graph())
+    if work:
+        lines += ["", "# The work, by area: graph_frontier gives all of it, graph_node a piece", *work]
     groups = waiting_groups(board)
     count = sum(len(items) for _, items in groups)
     lines.append(f"\n# Waiting for your decision: {counted(count, 'item')}, most important first")

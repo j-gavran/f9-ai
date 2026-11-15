@@ -1246,6 +1246,17 @@ class Board:
             "SELECT * FROM posts WHERE forum = ? AND task = ? ORDER BY id DESC LIMIT ?", self.forum, task_id, limit
         )
 
+    def citing(self, post_ids: list[int]) -> list[dict[str, Any]]:
+        """Return the posts of any subforum that cite posts `post_ids` of this one, newest first."""
+        if not post_ids:
+            return []
+        marks = ",".join("?" * len(post_ids))
+        query = (
+            "SELECT DISTINCT c.* FROM posts c, json_each(c.refs) j JOIN posts t ON t.key = j.value"  # noqa: S608  marks
+            f" WHERE t.forum = ? AND t.id IN ({marks}) ORDER BY c.key DESC"
+        )
+        return self._posts(query, self.forum, *post_ids)
+
     def latest_posts(
         self,
         kind: str | None = None,

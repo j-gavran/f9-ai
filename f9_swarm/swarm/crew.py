@@ -14,6 +14,8 @@ from typing import Any
 from f9_swarm.agents.agent import WRAP_UP
 from f9_swarm.agents.claude import EFFORTS, ClaudeModel
 from f9_swarm.agents.tools import MODE_TOOLS
+from f9_swarm.board_graph.graph import WorkGraph, work_graph
+from f9_swarm.board_graph.reading import SHOWN, frontier_text, node_text, result_text
 from f9_swarm.cern.gateway import CernModel, ready
 from f9_swarm.compute.hosts import LOCAL_EFFORTS, LocalModel
 from f9_swarm.config import Config, check_effort
@@ -48,6 +50,8 @@ SUMMARY_EVERY = 3  # new posts in a thread before the scribe summarizes it again
 ABOUT_CHARS = 160  # of what a role does, in the list of the crew in a digest
 SUMMARY_MIN = 6  # posts a thread has before it gets a summary: a shorter one is quicker to read than to summarize
 DIGEST_CHARS = 8000  # about 2000 tokens
+DIGEST_SHOWN = 6  # pieces of each kind of the frontier a planner's digest names, besides how many there are
+INPUT_CHARS = 1500  # of each result a task builds on, in its digest
 WORD = re.compile(r"[A-Za-z0-9_]{4,}")
 NEWS_RELATED = 3  # posts and tasks of others on its topic that a working agent hears of per turn
 NEWS_NEAR = 100  # the posts, and the tasks, closest in meaning to an agent's task, among which its news are
@@ -102,7 +106,6 @@ PLANNING_KINDS = ("dispatch", "lead")  # tasks that are done by creating tasks
 DONE_KINDS = ("work", "revise", "answer", "lead", "dispatch", "rollup", "review", "opinion", "decide")
 LEFT_STATES = ("open", "assigned", "working", "review")
 PLANNED_KINDS = ("work", "revise", "dispatch", "lead")  # the tasks a planner must not create again
-PLANNED_STATES = {"open": "waits", "assigned": "waits", "working": "under way", "review": "in review"}
 # Why an endorsed conclusion waits, rather than go to the Admin: its work was checked against an older integration
 # branch, or is being checked; the hub checks it again, and gives it to the deputy once it passes.
 CHECK_BEHIND = "its check is older than the latest merges into the integration branch, and runs again"
@@ -113,7 +116,6 @@ WORK_KINDS = ("work", "revise", "answer", "discuss", "reply", "check")
 PLAN_AFTER = 4  # turns of a planning task without a task created, before the hub tells its agent to plan
 PLAN_EVERY = 3  # turns between those reminders
 LOOSE_SCAN = 300  # the latest posts in which a planner looks for findings no task takes up
-LOOSE_FINDINGS = 10  # of those, in its digest
 ANSWER_EVERY = 5  # turns between the reminders of the messages that wait for an agent's answer
 TASK_TOOLS = (*MODE_TOOLS["full"], *SKILL_TOOLS)  # the tools a task may need, which not every agent has
 MODE_WORDS = {"none": "no files", "read": "reads files", "write": "edits files", "full": "edits files, runs commands"}
@@ -218,6 +220,7 @@ class Crew:
         self._last: dict[tuple[int, int], tuple[int, int, int, float, int, float]] = {}
         self._tools: dict[tuple[int, int], dict[str, int]] = {}  # each attempt's tool calls, as it last told
         self._round_checked = 0.0  # when the hub last counted the new posts for a round of its own
+        self._graph: tuple[int, WorkGraph] | None = None  # the work graph, and the board's version it is of
         (directory / "logs").mkdir(exist_ok=True)
         taken = {name: self.skill_of(name, skill) for name, skill in self.taken_skills().items()}
         if taken:  # the skills of the library that this subforum took; a new dict, which no other config shares
@@ -1154,6 +1157,35 @@ class Crew:
         """Return the subforums of the swarm by name: their sub-goal, lead and state."""
         found: dict[str, Any] = json.loads(self.board.get("subforums") or "{}")
         return found
+
+    # The work as a graph, which the website draws and the planners, the deputy and the Admin read.
+
+    def graph(self) -> WorkGraph:
+        """Return the work graph of the subforum, built again only after a write to the board."""
+        version = self.board.version
+        if self._graph is None or self._graph[0] != version:
+            self._graph = (version, work_graph(self.board, self.subforums()))
+        return self._graph[1]
+
+    def frontier(self, area: str | None = None, shown: int = SHOWN) -> str:
+        """Return the frontier of the work of area `area`, across for the work across areas, or of every area: the
+        work ready, blocked, waiting, under way and in review, the latest finished and the loose ends.
+        """
+        graph = self.graph()
+        names = graph.area_names()
+        if "" not in names and self.loose_findings(""):  # findings across areas, before any work there
+            names = ["", *names]
+        if area is not None:
+            name = "" if area.strip().lower() in ("", "across", "across areas") else area.strip()
+            if name and name not in self.subforums() and name not in names:
+                raise BoardError(f"There is no area {area}: name one of {', '.join(n or 'across' for n in names)}.")
+            names = [name]
+        loose = {name: self.loose_findings(name) for name in names}
+        return frontier_text(graph, names, loose, time.time(), shown)
+
+    def node(self, task: int | None = None, post: int | None = None) -> str:
+        """Return the piece of work of task `task` or post `post`, with everything it connects to."""
+        return node_text(self.graph(), self.board, task, post)
 
     def idle_leads(self) -> list[str]:
         """Return the open subforums whose lead may plan more for idle agents now: the lead is active and has no
@@ -3052,6 +3084,34 @@ class Crew:
             kept.append(post)
         return kept[:8]
 
+    def planning_sections(self, task: dict[str, Any]) -> list[str]:
+        """Return what planning task `task` plans from: the frontier of the work, its lead's area alone, which it must
+        never create again; for the Admin's planner the open areas; and whether its agents may read ATLAS Search.
+        """
+        area = task["subforum"] if task["kind"] == "lead" else None
+        sections = [
+            "The frontier of the work, from the work graph: never create again what it shows ready, waiting, under way "
+            "or finished; plan what is missing, what the loose ends call for, and the way round what is blocked. "
+            f"graph_frontier gives it all, and graph_node a piece of work in full.\n{self.frontier(area, DIGEST_SHOWN)}"
+        ]
+        forums = [
+            f"- {name} (lead {forum['lead']}): {' '.join(forum['goal'].split())[:ABOUT_CHARS]}"
+            for name, forum in self.subforums().items()
+            if forum["state"] == "open"
+        ]
+        if forums and task["kind"] == "dispatch":
+            sections.append(
+                "The open subforums, one per area of the goal: put each task in the one of its area with "
+                "subforum, so that its lead rolls its conclusion up with the others of the area.\n" + "\n".join(forums)
+            )
+        if self.owner_atlas():
+            sections.append(
+                "The agents of this subforum may read ATLAS Search, ATLAS's internal notes, meetings, papers, code "
+                "and tickets, with the aos_ tools, on the runners of users who added it: say so in a task where "
+                "ATLAS's own documents would help."
+            )
+        return sections
+
     def digest(self, actor: Actor, task_id: Any) -> str:
         """Return what `actor` needs to know to start its task, in about 2000 tokens: goal, guidance, related posts."""
         task = self.own_task(actor, task_id)
@@ -3063,6 +3123,8 @@ class Crew:
         if goal:
             sections.append(f"Goal of the swarm: {goal}")
         sections.append(f"Where the swarm stands, kept by the hub:\n{self.ledger()}")
+        if task["kind"] in PLANNING_KINDS:  # first, so that the cut of a long digest spares what a planner plans from
+            sections += self.planning_sections(task)
         agent = board.actor(actor.name)
         if task["role"] and agent is not None and task["role"] != agent["role"]:
             meant = task["role"]
@@ -3100,14 +3162,14 @@ class Crew:
                 built_on.append(f"- task {task_ref(found['id'])} {found['status']}, no result: {found['title']}")
                 continue
             verdict = f", {result['verdict']}" if result["verdict"] else ""
-            excerpt = " ".join(result["body"].split())[:300]
             built_on.append(
                 f"- task {task_ref(found['id'])} {found['status']}: #{result['id']} [{result['type']}{verdict}] {result['title']} "
-                f"(by {result['author']}): {excerpt}"
+                f"(by {result['author']}):\n{result_text(result['body'], INPUT_CHARS)}"
             )
         if built_on:
             sections.append(
-                "Your task builds on the results of these tasks; read them with board_read:\n" + "\n".join(built_on)
+                f"Your task builds on the results of these tasks, each whole up to {INPUT_CHARS} characters; read the "
+                "rest with board_read, and what else they connect to with graph_node:\n" + "\n".join(built_on)
             )
         earlier = []  # the posts of the attempts before this one: the agent goes on from where they stopped
         for post in board.posts_of_task(task["id"], limit=8):
@@ -3161,48 +3223,5 @@ class Crew:
                 "The crew, by role; read a profile with the profiles tool, and tag an agent with @name or message "
                 "it when it should know or can help:\n" + "\n".join(crew)
             )
-        if task["kind"] in PLANNING_KINDS:
-            # A planner creates tasks: it must see those that are not over, or it makes them again.
-            queued = []
-            for other in board.tasks():
-                if other["id"] == task["id"] or other["kind"] not in PLANNED_KINDS:
-                    continue
-                state = PLANNED_STATES.get(other["status"])
-                if state is None:
-                    continue
-                after = (
-                    f", after {', '.join(task_ref(earlier) for earlier in other['after'])}" if other["after"] else ""
-                )
-                queued.append(
-                    f"- task {task_ref(other['id'])} {other['title']} ({other['role'] or 'any role'}, {state}{after})"
-                )
-            if queued:
-                sections.append(
-                    "Tasks that wait to start, are under way or are in review: never create them again.\n"
-                    + "\n".join(queued[:16])
-                )
-            forums = [
-                f"- {name} (lead {forum['lead']}): {' '.join(forum['goal'].split())[:ABOUT_CHARS]}"
-                for name, forum in self.subforums().items()
-                if forum["state"] == "open"
-            ]
-            if forums and task["kind"] == "dispatch":
-                sections.append(
-                    "The open subforums, one per area of the goal: put each task in the one of its area with "
-                    "subforum, so that its lead rolls its conclusion up with the others of the area.\n"
-                    + "\n".join(forums)
-                )
-            if self.owner_atlas():
-                sections.append(
-                    "The agents of this subforum may read ATLAS Search, ATLAS's internal notes, meetings, papers, code "
-                    "and tickets, with the aos_ tools, on the runners of users who added it: say so in a task where "
-                    "ATLAS's own documents would help."
-                )
-            loose = self.loose_findings(task["subforum"] if task["kind"] == "lead" else None)
-            if loose:
-                sections.append(
-                    "Findings that no task names and no post cites yet: plan the work those that need some call for, "
-                    "such as the fix of a bug they show.\n" + "\n".join(loose[:LOOSE_FINDINGS])
-                )
         text = "\n\n".join(sections)
         return text if len(text) <= DIGEST_CHARS else text[: DIGEST_CHARS - 20] + "\n[digest cut short]"

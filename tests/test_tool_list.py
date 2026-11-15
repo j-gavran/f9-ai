@@ -93,7 +93,7 @@ def test_every_mcp_tool_shows_under_its_server_with_what_claude_reads_when_a_ses
         assert f"\n  * {name} " in out, name  # marked: they load at once
     assert "\n    code_trace_path " in out and "\n  * report " in out  # the board's server for a Claude agent
     assert (
-        "As above: the same 25 tools as for Server swarm of a Claude agent of a subforum, on a task of review." in out
+        "As above: the same 26 tools as for Server swarm of a Claude agent of a subforum, on a task of review." in out
     )
     assert "mcp__SERVER__NAME" in out and "mcp__swarm__report" in FINISHING  # as member.py names the board's server
     assert cli.main(["list-all-mcp-tools", "--config", str(path), "mcp__swarm__report"]) == 0  # by Claude Code's name

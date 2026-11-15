@@ -551,6 +551,31 @@ SKILL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         ["document", "reason"],
     ),
 }
+GRAPH_NODE: tuple[str, dict[str, Any], list[str]] = (
+    "Read a piece of work in the work graph, by any of its tasks or posts: a task of work with its reviews, second "
+    "opinions, decision, fixes and the answers to its questions. It says what each of its tasks did, its result and "
+    "the branch of its work, what it waits for with their results, what waits for it, what was split off it, the posts "
+    "it cites and that cite it, and its area's roll-up. Read it before you build on a result, judge it, or plan around it.",
+    {
+        "task": {"type": ["integer", "string"], "description": "A task of the piece, as t12"},
+        "post": {"type": "integer", "description": "A post of the piece, such as its result"},
+    },
+    [],
+)
+GRAPH_FRONTIER: tuple[str, dict[str, Any], list[str]] = (
+    "Read the frontier of the work, from the work graph, area by area: how much work is ready, waiting, under way, in "
+    "review, blocked and finished; the work ready to start with no agent yet; the work blocked because a task it waits "
+    "for failed or was cancelled; what each waiting piece waits for; who works on what, and since when; the latest "
+    "finished work; and the loose ends, findings no task took up and failed work nothing builds on. Plan from it: never "
+    "create again what it shows.",
+    {
+        "area": {
+            "type": "string",
+            "description": "One area, by its subforum, or across for the work of none; every area without it",
+        }
+    },
+    [],
+)
 # The leaderboard informs the user, the deputy and the Admin; the agents of the work do not see it.
 LEADERBOARD: tuple[str, dict[str, Any], list[str]] = (
     "Read the swarm's leaderboard: every agent's rank, score, votes on its posts, the citations of them and its "
@@ -560,7 +585,9 @@ LEADERBOARD: tuple[str, dict[str, Any], list[str]] = (
     [],
 )
 SEE_REPUTATION = {"moderate", "decide"}  # the kinds of task of the roles that read the leaderboard: the deputy
-STAFF["lead"] = {"create_task": STAFF["dispatch"]["create_task"]}
+SPECS["graph_node"] = GRAPH_NODE  # every agent's: what a piece of work builds on and what builds on it
+STAFF["dispatch"]["graph_frontier"] = GRAPH_FRONTIER
+STAFF["lead"] = {"create_task": STAFF["dispatch"]["create_task"], "graph_frontier": GRAPH_FRONTIER}
 # The deputy calls the rounds on the board, as the Admin does: in its decisions, its moderation and its answers.
 ROUND: tuple[str, dict[str, Any], list[str]] = (
     "Call the next round on the board: each idle agent that works or reviews votes on the posts of others that are "
@@ -571,6 +598,7 @@ ROUND: tuple[str, dict[str, Any], list[str]] = (
 )
 STAFF["moderate"]["round"] = ROUND
 STAFF.setdefault("decide", {})["round"] = ROUND
+STAFF["decide"]["graph_frontier"] = GRAPH_FRONTIER  # the deputy sees what waits for a conclusion it decides
 REPORTS["rollup"] = REPORTS["work"]  # a lead's rolled-up conclusion, reviewed like any other
 
 
@@ -975,6 +1003,16 @@ class SwarmTools(SourceTools, Tools):
 
     def _knowledge_remove(self, document: str, reason: str) -> str:
         return str(self.client.post(f"/api/knowledge/documents/{document}/remove", {"reason": reason}))
+
+    def _graph_node(self, task: int | str | None = None, post: int | None = None) -> str:
+        if task is None and post is None:
+            raise ToolError("Name a task of the piece, as t12, or a post of it.")
+        query = {"task": str(task)} if task is not None else {"post": int(post or 0)}
+        return truncate(str(self.client.get("/api/graph/node", **query)["text"]), self.config.max_output_chars)
+
+    def _graph_frontier(self, area: str | None = None) -> str:
+        query = {"area": area} if area is not None else {}
+        return truncate(str(self.client.get("/api/graph/frontier", **query)["text"]), self.config.max_output_chars)
 
     def _board_topics(self, everywhere: bool = False) -> str:
         found = self.client.get("/api/topics", **({"everywhere": 1} if everywhere else {}))
