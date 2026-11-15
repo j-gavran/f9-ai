@@ -212,17 +212,49 @@ details.task .task-body { padding: 8px 12px 10px 33px; }
 .msg.hl .bubble { box-shadow: 0 0 0 2px var(--accent); }
 .side-link { display: flex; justify-content: space-between; align-items: center; padding: 4px 0; border-bottom: 1px dashed var(--line); }
 .side-link:last-child { border-bottom: 0; }
-.graph-wrap { overflow-x: auto; }
-.graph { display: block; }
-.graph text { font-size: 11px; fill: var(--text); }
-.graph .col { font-size: 11px; font-weight: 700; fill: var(--muted); letter-spacing: .05em; }
-.graph .edge { fill: none; stroke: var(--muted); stroke-opacity: .45; stroke-width: 1.2; }
-.graph .edge.live { stroke: var(--accent); stroke-opacity: 1; stroke-width: 2; }
-.graph .edge.dep { stroke: var(--muted); stroke-dasharray: 4 3; }
-.graph a:hover rect, .graph a:hover circle { stroke: var(--accent); stroke-width: 2; }
-.graph rect.g-working, .graph rect.g-assigned { stroke: var(--accent); } .graph rect.g-review { stroke: var(--orange); }
-.graph rect.g-open { stroke: var(--muted); } .graph rect.g-done { stroke: var(--ok); } .graph rect.g-failed { stroke: var(--bad); }
-.graph rect.g-cancelled { stroke: var(--line); }
+.flow-crew { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 6px 0 4px; }
+.flow-role { font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; margin: 0 2px 0 12px; }
+.flow-role:first-child { margin-left: 0; }
+.flow-agent .avatar { width: 24px; height: 24px; font-size: 10px; opacity: .45; }
+.flow-agent.flow-busy .avatar { opacity: 1; box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--accent); }
+.flow-agent:hover .avatar { opacity: 1; }
+.flow-lane { margin-top: 16px; overflow-x: auto; }
+.flow-head { font-size: 13px; color: var(--muted); padding: 4px 0; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+.flow-head b { color: var(--text); font-size: 14px; }
+.flow-body { position: relative; min-width: 520px; }
+.flow-lines { position: absolute; left: 0; top: 0; }
+.flow-trunk path { fill: none; stroke: var(--muted); stroke-opacity: .55; stroke-width: 1.5; }
+.flow-trunk circle, .flow-dot { fill: var(--muted); }
+.flow-trunk.flow-hl path { stroke: var(--accent); stroke-opacity: 1; stroke-width: 2.5; }
+.flow-trunk.flow-hl circle { fill: var(--accent); }
+.flow-row { display: flex; align-items: center; gap: 8px; height: 28px; margin-left: var(--gutter); padding: 0 6px; border-radius: 6px;
+  border-left: 3px solid var(--line); white-space: nowrap; }
+.flow-row:hover, .flow-row.flow-hl { background: var(--accent-soft); }
+.flow-row.flow-finished { opacity: .7; }
+.flow.flow-focus .flow-row:not(.flow-hl) { opacity: .3; }
+.flow-row.fs-working, .flow-row.fs-assigned { border-left-color: var(--accent); } .flow-row.fs-review { border-left-color: var(--orange); }
+.flow-row.fs-open { border-left-color: var(--muted); } .flow-row.fs-done { border-left-color: var(--ok); }
+.flow-row.fs-failed { border-left-color: var(--bad); }
+.flow-work { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 0 1 560px; color: var(--text); }
+.flow-work:hover { text-decoration: none; }
+.flow-work .avatar { width: 20px; height: 20px; font-size: 9px; }
+.avatar.flow-nobody { background: var(--faint); border: 1px dashed var(--line); }
+.flow-id { color: var(--muted); font-size: 12px; }
+.flow-title { overflow: hidden; text-overflow: ellipsis; }
+.flow-kind { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 0 6px; }
+.flow-stages { display: inline-flex; gap: 3px; }
+.flow-stage { width: 18px; height: 18px; border-radius: 4px; font-size: 10px; font-weight: 700; display: inline-flex; align-items: center;
+  justify-content: center; border: 1px solid var(--line); color: var(--muted); background: var(--card); }
+.flow-stage:hover { text-decoration: none; border-color: var(--accent); }
+.flow-stage.fs-done { background: var(--ok); border-color: var(--ok); color: var(--card); }
+.flow-stage.fs-working, .flow-stage.fs-assigned { background: var(--accent); border-color: var(--accent); color: var(--card); }
+.flow-stage.fs-review { background: var(--orange); border-color: var(--orange); color: var(--card); }
+.flow-stage.fs-failed { background: var(--bad); border-color: var(--bad); color: var(--card); }
+.flow-stage.fs-cancelled { opacity: .45; text-decoration: line-through; }
+.flow-stage.fs-open { border-style: dashed; }
+.flow-state { font-size: 12px; color: var(--muted); margin-left: auto; }
+.flow-after { font-size: 11px; color: var(--muted); }
+.flow-more { display: inline-block; font-size: 12px; margin-top: 4px; }
 .legend { display: flex; gap: 14px; flex-wrap: wrap; color: var(--muted); font-size: 12px; margin: 4px 0 8px; }
 /* Forms: the crew editor, your pledge and a new subforum. */
 .form { display: grid; gap: 10px; }

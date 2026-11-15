@@ -454,31 +454,55 @@ def test_the_board_typesets_the_math_of_posts_in_a_line_and_on_lines_of_its_own(
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
-def test_the_graph_shows_the_agents_and_their_work(tmp_path):
+def test_the_flow_shows_each_piece_of_work_with_its_review_cycle_and_its_waits_in_tracks_of_their_own(tmp_path):
     agents = [
         {"name": "worker-1", "rank": "member", "role": "worker", "status": "active"},
+        {"name": "inspector-1", "rank": "staff", "role": "inspector", "status": "active"},
         {"name": "worker-2", "rank": "member", "role": "worker", "status": "retired"},
         {"name": "admin", "rank": "admin"},
     ]
-    task = {"after": [], "parent": None, "result": None, "post": None, "priority": 2, "kind": "work"}
+    task = {"after": [], "parent": None, "result": None, "post": None, "priority": 2, "kind": "work", "subforum": "loss",
+            "assignee": None, "updated": 1}  # fmt: skip
     tasks = [
-        {**task, "id": 1, "title": "Fix <b>x</b>", "status": "working", "assignee": "worker-1", "result": 9},
-        {**task, "id": 2, "title": "Check x", "status": "open", "assignee": None, "after": [1]},
-        {**task, "id": 3, "title": "A round", "status": "working", "assignee": "worker-1", "kind": "discuss"},
-    ]
+        {**task, "id": 1, "title": "Plan subforum loss", "kind": "lead", "status": "done"},
+        {**task, "id": 10, "title": "Find the NaN", "status": "done", "assignee": "worker-1", "result": 100, "parent": 1},
+        {**task, "id": 11, "title": "Review #100", "kind": "review", "status": "done", "assignee": "inspector-1",
+         "post": 100, "subforum": ""},
+        {**task, "id": 12, "title": "Decide #100", "kind": "decide", "status": "done", "post": 100, "subforum": ""},
+        {**task, "id": 13, "title": "Fix #100", "kind": "revise", "status": "working", "assignee": "worker-1",
+         "parent": 10, "post": 100},
+        {**task, "id": 20, "title": "Fix <b>x</b>", "status": "open", "after": [10]},
+        {**task, "id": 21, "title": "Split off", "status": "working", "parent": 10},
+        {**task, "id": 30, "title": "A plan all wait for", "status": "working", "assignee": "worker-1", "subforum": ""},
+        {**task, "id": 31, "title": "Waits across areas", "status": "open", "after": [30]},
+        {**task, "id": 40, "title": "A round", "kind": "discuss", "status": "working", "assignee": "inspector-1"},
+        *[{**task, "id": 50 + n, "title": f"Old {n}", "status": "done", "subforum": "data", "updated": n} for n in range(7)],
+    ]  # fmt: skip
+    areas = {"loss": {"lead": "planner-1", "state": "open"}, "data": {"state": "closed"}}
     found = run_page(
         tmp_path,
-        f"(() => {{ const layout = graphLayout({json.dumps(agents)}, {json.dumps(tasks)}); "
-        "return {columns: layout.columns.map((c) => c.title), nodes: layout.nodes.map((n) => [n.key, n.href]), "
-        "edges: layout.edges, svg: renderGraph(layout)}; })()",
+        f"(() => {{ const a = {json.dumps(agents)}, t = {json.dumps(tasks)}, s = {json.dumps(areas)}; "
+        "const layout = flowLayout(a, t, false, s); const every = flowLayout(a, t, true, s); "
+        "return {lanes: layout.lanes.map((lane) => ({name: lane.name, rows: lane.rows.map((item) => item.task.id), "
+        "stages: lane.rows.map((item) => item.stages.map((stage) => stage.kind)), named: lane.rows.map((item) => item.named), "
+        "trunks: lane.trunks.map((trunk) => [trunk.from, trunk.to, trunk.start, trunk.end, trunk.track]), plans: lane.plans, "
+        "hidden: lane.hidden, counts: lane.counts})), crew: layout.crew, hiddenAll: every.lanes.map((lane) => lane.hidden), "
+        "html: renderFlow(layout)}; })()",
     )
-    assert found["columns"] == ["Agents", "Working", "Open"]  # no empty columns
-    assert found["nodes"] == [["a:worker-1", "#/u/worker-1"], ["t:1", "#/p/9"], ["t:2", "#/tasks/all"]]  # no rounds
-    assert found["edges"] == [
-        {"from": "a:worker-1", "to": "t:1", "kind": "live"},
-        {"from": "t:1", "to": "t:2", "kind": "dep"},
-    ]
-    assert "&lt;b&gt;x&lt;/b&gt;" in found["svg"] and "<b>x" not in found["svg"]
+    lanes = {lane["name"]: lane for lane in found["lanes"]}
+    assert [lane["name"] for lane in found["lanes"]] == ["", "loss", "data"]  # work across areas first, then by area
+    loss = lanes["loss"]
+    assert loss["rows"] == [10, 20, 21, 31]  # each after the work it waits for; reviews, rounds and plans are no rows
+    assert loss["stages"][0] == ["review", "decide", "revise"]  # what followed the work, by its post or as its fix
+    assert loss["trunks"] == [[10, [20, 21], 0, 2, 0]]  # one line from #10 down to both: waiting and split off
+    assert loss["named"] == [[], [], [], [30]]  # a wait across areas is named on its row, not drawn
+    assert loss["plans"] == 1 and loss["counts"] == {"in review": 1, "open": 2, "working": 1}  # #10 is being fixed
+    assert lanes["data"]["hidden"] == 1 and found["hiddenAll"][2] == 0  # the latest finished six, or all of them
+    assert [(agent["name"], agent["busy"]) for agent in found["crew"]] == [("inspector-1", False), ("worker-1", True)]
+    html = found["html"]
+    assert 'data-from="10" data-to="20 21"' in html and 'href="#/graph/all"' in html and "after #30" in html
+    assert "Fix &lt;b&gt;x&lt;/b&gt;" in html and "<b>x" not in html and "A round" not in html
+    assert "led by planner-1" in html and "planned 1 time" in html and "&middot; closed" in html
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
