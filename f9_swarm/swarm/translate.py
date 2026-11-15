@@ -6,10 +6,13 @@ OpenAI's. Thinking is left out both ways: a model's reasoning stays with it.
 """
 
 import json
+import re
 import secrets
 from collections.abc import Iterable, Iterator
 from typing import Any
 
+# `f9-swarm mcp` in a client, as its tools' names begin, its punctuation aside: mcp__f9-swarm__knowledge_search.
+SWARM_SERVER = ("mcpf9swarm", "f9swarm")
 STOP_REASONS = {"stop": "end_turn", "length": "max_tokens", "tool_calls": "tool_use", "function_call": "tool_use"}
 
 
@@ -94,6 +97,40 @@ def blocks(content: Any) -> list[dict[str, Any]]:
     if isinstance(content, str):
         return [{"type": "text", "text": content}] if content else []
     return [block for block in content or [] if isinstance(block, dict)]
+
+
+def called_tools(request: dict[str, Any]) -> dict[str, int]:
+    """Return the tool calls whose results `request`, of Anthropic's API or OpenAI's, brings back to the model: how
+    many of each tool the client ran of the model's last answer. A request with no results, such as the first of a
+    session, has none. The calls of the swarm's own MCP server are left out: that server tells of them itself.
+    """
+    messages = [message for message in request.get("messages") or [] if isinstance(message, dict)]
+    results: set[str] = set()
+    index = len(messages) - 1
+    while index >= 0 and messages[index].get("role") == "tool":  # OpenAI's: a message for each result
+        results.add(str(messages[index].get("tool_call_id") or ""))
+        index -= 1
+    if not results and index >= 0 and messages[index].get("role") == "user":  # Anthropic's: blocks of the last
+        content = blocks(messages[index].get("content"))
+        results = {str(block.get("tool_use_id") or "") for block in content if block.get("type") == "tool_result"}
+        index -= 1
+    if not results or index < 0:
+        return {}
+    answer = messages[index]  # whose calls they are: the model's answer, just before them
+    names = [
+        str(block.get("name") or "")
+        for block in blocks(answer.get("content"))
+        if block.get("type") == "tool_use" and str(block.get("id") or "") in results
+    ]
+    for call in answer.get("tool_calls") or []:
+        function = call.get("function") if isinstance(call, dict) else None
+        if isinstance(function, dict) and str(call.get("id") or "") in results:
+            names.append(str(function.get("name") or ""))
+    counts: dict[str, int] = {}
+    for name in names:
+        if name and not re.sub(r"[^a-z0-9]", "", name.lower()).startswith(SWARM_SERVER):
+            counts[name] = counts.get(name, 0) + 1
+    return counts
 
 
 def plain(block: dict[str, Any]) -> dict[str, Any]:

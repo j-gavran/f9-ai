@@ -16,8 +16,9 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from f9_swarm.config import Config
-from f9_swarm.swarm.board import CLIENT_CHARS, Board, BoardError
+from f9_swarm.swarm.board import CLIENT_CHARS, Board, BoardError, tool_counts
 from f9_swarm.swarm.pool import YOURS, Pool
+from f9_swarm.swarm.translate import called_tools
 
 FIRST_SECONDS = 120.0  # the pledger's runner takes the request at its next poll, and answers within this
 IDLE_SECONDS = 900.0  # a relayed answer that sends nothing for this long is over: its runner is gone
@@ -34,6 +35,7 @@ class Relay:
     runner: str  # the token of the pledger's runner
     pledger: str  # its user, whose pledge pays
     client: str = ""  # what asked, such as VS Code or Claude Code
+    tools: dict[str, int] = field(default_factory=dict)  # the tool calls whose results the request brought back
     batches: "queue.Queue[dict[str, Any]]" = field(default_factory=queue.Queue)
     started: float = field(default_factory=time.time)
 
@@ -65,6 +67,7 @@ class Relays:
         relay = Relay(
             secrets.token_hex(8), asker.user, lease, process.model, pledger.token, pledger.user,
             client=str(data.get("client") or "")[:CLIENT_CHARS],
+            tools=tool_counts(called_tools(dict(data.get("body") or {}))),
         )  # fmt: skip
         with self._lock:
             self.items[relay.id] = relay
@@ -88,16 +91,18 @@ class Relays:
 
     def close(self, relay: Relay, usage: dict[str, int]) -> None:
         """End `relay`: its lease of the pledge ends, and what it used goes on that pledge, as its user's own use: free,
-        as the gateway is, in tokens.
+        as the gateway is, in tokens; with the tool calls whose results it brought back, once it was answered.
         """
         with self._lock:
             self.items.pop(relay.id, None)
         self.pool.end_lease(relay.user, relay.lease)
         if not usage:
             return
-        self.board.scope(f"{YOURS}{relay.user}").record_usage(
+        board = self.board.scope(f"{YOURS}{relay.user}")
+        board.record_usage(
             relay.user, relay.model, "cern",
             input_tokens=usage.get("input_tokens", 0) + usage.get("cache_creation_input_tokens", 0),
             cached_tokens=usage.get("cache_read_input_tokens", 0), output_tokens=usage.get("output_tokens", 0),
             seconds=time.time() - relay.started, role="session", runner=relay.pledger, client=relay.client, requests=1,
         )  # fmt: skip
+        board.record_tools(relay.user, relay.tools, "session", relay.client)

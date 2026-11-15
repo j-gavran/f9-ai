@@ -267,11 +267,11 @@ class Runner:
         with self.link.stream("/runner/relay", self.runner, data) as found:
             yield found.status_code, found.headers.get("Content-Type", "application/json"), found.iter_bytes()
 
-    def used(self, model: str, client: str, usage: dict[str, int], seconds: float) -> None:
-        """Tell the daemon what a request of your endpoint, of `client`, used of `model` on this runner, for the
-        swarm's books: as your own use without a board.
+    def used(self, model: str, client: str, usage: dict[str, int], seconds: float, tools: dict[str, int]) -> None:
+        """Tell the daemon what a request of your endpoint, of `client`, used of `model` on this runner, and the tool
+        calls whose results it brought back, `tools`, for the swarm's books: as your own use without a board.
         """
-        data = {"model": model, "client": client, "usage": usage, "seconds": seconds}
+        data = {"model": model, "client": client, "usage": usage, "seconds": seconds, "tools": tools}
         self.link.call("POST", "/runner/used", self.runner, data)
 
     def relayed(self, job: dict[str, Any]) -> None:

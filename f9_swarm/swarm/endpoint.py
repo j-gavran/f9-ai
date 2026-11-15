@@ -40,7 +40,15 @@ from f9_swarm.swarm.allocations import hosts_for, taken_out, why_out
 from f9_swarm.swarm.board import client_name
 from f9_swarm.swarm.client import HubError
 from f9_swarm.swarm.roles import slots
-from f9_swarm.swarm.translate import count_tokens, from_openai, normalized, stream_events, to_openai, usage_of
+from f9_swarm.swarm.translate import (
+    called_tools,
+    count_tokens,
+    from_openai,
+    normalized,
+    stream_events,
+    to_openai,
+    usage_of,
+)
 
 ENDPOINT_FILE = "endpoint.json"  # the port and key of your endpoint, in your private folder
 TRIES = 20  # ports tried from the configured one, when another user's runner on the machine has it
@@ -365,7 +373,7 @@ class Leases(Protocol):
         self, lease: str, model: str, path: str, request: dict[str, Any], client: str
     ) -> AbstractContextManager[tuple[int, str, Iterator[bytes]]]: ...
 
-    def used(self, model: str, client: str, usage: dict[str, int], seconds: float) -> None: ...
+    def used(self, model: str, client: str, usage: dict[str, int], seconds: float, tools: dict[str, int]) -> None: ...
 
     def out(self) -> dict[str, Any]: ...
 
@@ -437,9 +445,9 @@ class Endpoint(ThreadingHTTPServer):
         assert self.leases is not None  # noqa: S101  route gave a lease: there are leases
         return self.leases.relay(lease, model, path, request, client)
 
-    def used(self, model: Model, client: str, usage: dict[str, int], seconds: float) -> None:
-        """Tell the daemon, by your runner, what a request of `client` used of `model`, made here in `seconds`: in a
-        thread of its own, which the answer does not wait for.
+    def used(self, model: Model, client: str, usage: dict[str, int], seconds: float, tools: dict[str, int]) -> None:
+        """Tell the daemon, by your runner, what a request of `client` used of `model`, made here in `seconds`, and the
+        tool calls whose results it brought back, `tools`: in a thread of its own, which the answer does not wait for.
         """
         if self.leases is None or not usage:
             return
@@ -447,7 +455,7 @@ class Endpoint(ThreadingHTTPServer):
 
         def tell() -> None:
             try:
-                leases.used(model.name, client, usage, seconds)
+                leases.used(model.name, client, usage, seconds, tools)
             except HubError as e:  # such as the daemon's restart: these tokens go unrecorded
                 logger.info(f"The daemon did not hear what a request to {model.name} used: {e}")
 
@@ -611,7 +619,7 @@ class EndpointHandler(BaseHTTPRequestHandler):
         finally:
             self.server.give_back(lease)
         if status == 200 and path != COUNT:
-            self.server.used(model, self.client(), meter.usage(), time.monotonic() - started)
+            self.server.used(model, self.client(), meter.usage(), time.monotonic() - started, called_tools(request))
 
     def pooled(self, model: Model, path: str, request: dict[str, Any]) -> None:
         """Answer `request` to a CERN model from the whole pool: on your own key when your runner has one, else on that
@@ -624,7 +632,8 @@ class EndpointHandler(BaseHTTPRequestHandler):
             with answer(self.server.config, model, path, request) as (status, kind, chunks):
                 self.write(status, kind, meter.watch(chunks, kind))
             if status == 200 and path != COUNT:
-                self.server.used(model, self.client(), meter.usage(), time.monotonic() - started)
+                elapsed = time.monotonic() - started
+                self.server.used(model, self.client(), meter.usage(), elapsed, called_tools(request))
             return
         with self.server.relay(route, model.name, path, request, self.client()) as (status, kind, chunks):
             self.write(status, kind, chunks)

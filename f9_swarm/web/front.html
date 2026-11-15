@@ -193,15 +193,18 @@ const TASK_PARTS = [
   ["waiting", "waiting", ["open"]], ["failed", "failed", ["failed"]],
 ];
 const WHAT = {task: "a task", admin: "the Admin", agent: "an agent without a board", session: "a chat's request"};
-const VIAS = [["board", "agents of subforums"], ["agent", "subagents"], ["mcp", "MCP clients"]];
+const VIAS = [["board", "agents of subforums"], ["agent", "subagents"], ["mcp", "MCP clients"], ["session", "chats, VS Code, Claude Code and runs"]];
 const FOCUSED_STEPS = 120;  // a chart of more steps than this leaves them out of the keyboard's way: they show on hover
 // The series of a chart by where its models run, in the order they stack: [key, name, class].
 const TIER_SERIES = [["local", "GPU pcs", "tier-local"], ["cern", "CERN", "tier-cern"], ["claude", "Claude", "tier-claude"], ["other", "other", "tier-other"]];
 // Where work came from: the agents of the subforums, a user's subagents, and a user's own sessions; of tool calls, the
-// last are their MCP clients. In the order of the daemon's cells.
+// last are their sessions on the swarm's models, as their runner's endpoint saw them, and their MCP clients. In the
+// order of the daemon's cells.
 const SOURCE_SERIES = [["board", "agents of subforums", "src-board"], ["subagent", "subagents", "src-subagent"], ["session", "chats, VS Code, Claude Code and runs", "src-session"]];
-const TOOL_SOURCES = [["board", "agents of subforums", "src-board"], ["subagent", "subagents", "src-subagent"], ["session", "MCP clients", "src-session"]];
-const VIA_SOURCES = {board: "board", agent: "subagent", mcp: "session"};
+const TOOL_SOURCES = [["board", "agents of subforums", "src-board"], ["subagent", "subagents", "src-subagent"], ["session", "chats, VS Code, Claude Code, runs and MCP clients", "src-session"]];
+const VIA_SOURCES = {board: "board", agent: "subagent", mcp: "session", session: "session"};
+// The tool calls of a bucket that came from `source`, one of TOOL_SOURCES, of whichever of its callers.
+const callsFrom = (bucket, source) => Object.entries(bucket.tools).filter(([via]) => VIA_SOURCES[via] === source).reduce((total, [, n]) => total + n, 0);
 const DAY = 86400;
 const SPANS = [[3600, "1 hour"], [6 * 3600, "6 hours"], [DAY, "24 hours"], [7 * DAY, "7 days"], [30 * DAY, "30 days"], [90 * DAY, "90 days"]];
 const STEP_NAMES = [[60, "minute"], [300, "5 minutes"], [900, "15 minutes"], [3600, "hour"], [3 * 3600, "3 hours"], [6 * 3600, "6 hours"], [DAY, "day"]];
@@ -525,10 +528,9 @@ function homeHistory(history) {
         more: (bucket) => [["", "subagents done", compact(bucket.done_own || 0)], ["", "subagents failed", compact(bucket.failed_own || 0)]]})),
     chartSection("Conclusions accepted", compact(sum((bucket) => bucket.accepted)), "", "No conclusion accepted in this range.",
       columnChart(history, {label: "Conclusions accepted", series: [["accepted", "conclusions accepted", "s-count"]], value: (bucket) => bucket.accepted, whole: true})),
-    chartSection("Tool calls, by who called them", compact(sum(viaSum)), "the agents of the subforums, the subagents and the users' MCP clients",
+    chartSection("Tool calls, by who called them", compact(sum(viaSum)), "the agents of the subforums, the subagents, and the users' own sessions and MCP clients",
       "No tool call in this range.",
-      columnChart(history, {label: "Tool calls", series: TOOL_SOURCES, whole: true, keyed: true,
-        value: (bucket, key) => Object.entries(bucket.tools).filter(([via]) => VIA_SOURCES[via] === key).reduce((total, [, n]) => total + n, 0)})),
+      columnChart(history, {label: "Tool calls", series: TOOL_SOURCES, whole: true, keyed: true, value: callsFrom})),
     chartSection("How busy each GPU pc was", "", "", "No samples in this range: the daemon samples the GPU pcs every minute.",
       heatChart(history.pcs.map((row) => ({name: row.host, color: "tier-local", cells: row.cells})), history, pcCell, "Each GPU pc's work in each step", "busy", "pc")),
     modelsChart(history),
@@ -869,10 +871,11 @@ function homeOutsideHistory(history) {
       "No subagent started in this range.",
       columnChart(history, {label: "Subagents started", series: [["subagents", "subagents started", "s-count"]], value: (bucket) => bucket.subagents, whole: true,
         more: (bucket) => [["", "done", compact(bucket.done_own || 0)], ["", "failed", compact(bucket.failed_own || 0)]]})),
-    chartSection("Tool calls of the users' MCP clients", compact(sum((bucket) => bucket.tools.mcp || 0)), `${plural(sum((bucket) => bucket.opened || 0), "MCP session")} opened`,
-      "No MCP tool call in this range.",
-      columnChart(history, {label: "MCP tool calls", series: [["mcp", "MCP tool calls", "s-count"]], value: (bucket) => bucket.tools.mcp || 0, whole: true,
-        more: (bucket) => [["", "sessions opened", compact(bucket.opened || 0)]]})),
+    chartSection("Tool calls outside the boards, by who called them", compact(sum((bucket) => callsFrom(bucket, "subagent") + callsFrom(bucket, "session"))),
+      `${compact(sum((bucket) => callsFrom(bucket, "subagent")))} by subagents · ${compact(sum((bucket) => bucket.tools.session || 0))} by chats, VS Code, Claude Code and runs · ${compact(sum((bucket) => bucket.tools.mcp || 0))} by MCP clients, in ${plural(sum((bucket) => bucket.opened || 0), "MCP session")}`,
+      "No tool call outside the boards in this range.",
+      columnChart(history, {label: "Tool calls outside the boards", series: TOOL_SOURCES.slice(1), whole: true, keyed: true, value: callsFrom,
+        more: (bucket) => [["", "by MCP clients", compact(bucket.tools.mcp || 0)], ["", "MCP sessions opened", compact(bucket.opened || 0)]]})),
   ];
   return `<div class="card home part-head"><div class="label">Outside the boards</div><h2 class="home-title">Each user's own use</h2>
     <div class="meta">not of a subforum: their chats, VS Code, Claude Code and f9-swarm run, their subagents and their MCP clients &middot; ${esc(rangeName({from: history.start, to: history.end, step: history.step}))}</div></div>

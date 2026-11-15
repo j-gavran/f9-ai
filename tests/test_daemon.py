@@ -320,6 +320,7 @@ def test_the_front_page_draws_the_history_of_any_range(swarm, runner, tmp_path):
     board.record_tools("w2", {"swarm/post": 2, "atlas/aos_search": 2}, "board")  # as the board kept a Claude agent's
     board.record_tools("admin", {"admin/search": 1, "admin/accept": 1}, "board")  # and the Admin's, at first
     own.record_tools(ME, {"knowledge_search": 2}, "mcp", "VS Code")
+    own.record_tools(ME, {"read_file": 2}, "session", "f9-swarm run")  # as your runner's endpoint counted them
     now = time.time()
     daemon.board.keep_subagent({"id": "a1", "user": ME, "model": "claude", "mode": "none", "client": "VS Code",
                                 "runner": ME, "status": "failed", "created": now, "started": now, "ended": now,
@@ -352,7 +353,7 @@ def test_the_front_page_draws_the_history_of_any_range(swarm, runner, tmp_path):
     assert today["own_by"] == {"local": 20, "cern": 0, "claude": 0, "other": 0}  # outside the boards, by where it ran
     assert (today["own_requests"], today["own_clients"], today["opened"]) == (1, {"VS Code": 1}, 1)
     assert set(days) == {"start", "end", "step", "buckets", "load", "pcs", "breakdowns"}  # what the page draws
-    assert today["tools"] == {"board": 11, "agent": 0, "mcp": 2}
+    assert today["tools"] == {"board": 11, "agent": 0, "mcp": 2, "session": 2}
     assert today["slots"] == {"running": 1.0, "capacity": 2.0, "waiting": 1.0}  # of the GPU pcs' models
     found = days["breakdowns"]  # by user, model, subforum and tool: in the range, of all time, by source and by step
     assert [(row["name"], row["total"], row["board"], row["session"], row["all_time"]) for row in found["users"]] == [
@@ -371,9 +372,10 @@ def test_the_front_page_draws_the_history_of_any_range(swarm, runner, tmp_path):
     )
     tools = {row["name"]: row for row in found["tools"]}
     assert {name: row["total"] for name, row in tools.items()} == {
-        "read_file": 3, "post": 3, "aos_search": 3, "knowledge_search": 2, "board_search": 1, "accept": 1,
+        "read_file": 5, "post": 3, "aos_search": 3, "knowledge_search": 2, "board_search": 1, "accept": 1,
     }  # fmt: skip  # one name a tool, of any server
     assert (tools["knowledge_search"]["session"], tools["read_file"]["board"]) == (2, 3)  # an MCP client's, an agent's
+    assert tools["read_file"]["session"] == 2  # and a run's, as a user's own session
     assert {(row["name"], row["tier"]) for row in found["models"]} == {
         ("m", "local"),
         ("claude", "claude"),
@@ -403,7 +405,8 @@ def test_the_front_page_draws_the_history_of_any_range(swarm, runner, tmp_path):
 
 def test_the_daemon_hears_what_runs_without_a_board(swarm, runner):
     daemon, _, url = swarm
-    runner.used("m", "VS Code", {"input_tokens": 10, "cache_read_input_tokens": 5, "output_tokens": 2, "x": "y"}, 1.5)
+    usage = {"input_tokens": 10, "cache_read_input_tokens": 5, "output_tokens": 2, "x": "y"}
+    runner.used("m", "VS Code", usage, 1.5, {"Read": 2, "knowledge_search": 1, "x": "y"})  # its results, as counted
     used = daemon.board._all(
         "SELECT forum, actor, model, tier, input_tokens, cached_tokens, output_tokens, role, client, requests, runner"
         " FROM usage"
@@ -413,7 +416,7 @@ def test_the_daemon_hears_what_runs_without_a_board(swarm, runner):
          "output_tokens": 2, "role": "session", "client": "VS Code", "requests": 1, "runner": ME},
     ]  # fmt: skip  # a request of your endpoint, as your own use without a board
     with pytest.raises(HubError, match="is no model of the endpoints"):
-        runner.used("claude", "VS Code", {"output_tokens": 2}, 1.0)
+        runner.used("claude", "VS Code", {"output_tokens": 2}, 1.0, {"Read": 1})
     session = Session(HubClient(0, runner.token, base=url))
     session.opened("Visual Studio Code")
     session.called("knowledge_search")
@@ -424,7 +427,11 @@ def test_the_daemon_hears_what_runs_without_a_board(swarm, runner):
         {"user": ME, "kind": "mcp", "client": "VS Code", "calls": 2, "ended": True}
     ]  # fmt: skip
     tools = daemon.board._all("SELECT forum, tool, calls, via, client FROM tools")
-    assert tools == [{"forum": f"~{ME}", "tool": "knowledge_search", "calls": 2, "via": "mcp", "client": "VS Code"}]
+    assert tools == [
+        {"forum": f"~{ME}", "tool": "read_file", "calls": 2, "via": "session", "client": "VS Code"},
+        {"forum": f"~{ME}", "tool": "knowledge_search", "calls": 1, "via": "session", "client": "VS Code"},
+        {"forum": f"~{ME}", "tool": "knowledge_search", "calls": 2, "via": "mcp", "client": "VS Code"},
+    ]  # fmt: skip  # the tool calls of VS Code's chat on the swarm's model, as its endpoint saw them, then of its MCP
     bob = HubClient(0, daemon.board.user_token("bob"), base=url)
     bob.post("/api/mcp", {"session": session.id, "event": "beat", "tools": {"knowledge_search": 5}})
     assert daemon.board._all("SELECT user, calls FROM sessions") == [{"user": ME, "calls": 2}]  # yours, not bob's
