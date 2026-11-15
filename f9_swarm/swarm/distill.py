@@ -75,8 +75,8 @@ THE CORPUS
 corpus/ holds the exported board. Read corpus/README.md first: it defines every file and field; do not guess what a
 field means. The prompts the agents run with now, version {version}, are in corpus/prompts/: admin.md, the Admin's
 manual; roles/<role>.md, the prompt of each role ({roles}); specialists/<name>.md, the prompt of each specialist and of
-each role an Admin made; skills/<name>.md, the know-how of each skill (skills/INDEX.md says what each is for and who
-has it).
+each role a user added to the role library; skills/<name>.md, the know-how of each skill (skills/INDEX.md says what
+each is for and who has it).
 
 The board is the source of truth: the hub's check of the work, the inspectors' reviews, the decision, and what came
 after it. A result is clean when the corpus shows all four: its check passed at the first attempt (in a subforum
@@ -191,7 +191,7 @@ unsupported. End with a short summary of what you kept."""
 
 def prompts_of(config: "Config", library: "Library", files: dict[str, str]) -> dict[str, str]:
     """Return the prompts the swarm runs with in a version of `files`, by the path of their file: the Admin's manual,
-    each role's prompt, and each specialist's and each role an Admin made; those of the config where the version
+    each role's prompt, and each specialist's and each role a user added; those of the config where the version
     has none.
     """
     found = {"admin.md": files.get("admin.md") or MANUAL}

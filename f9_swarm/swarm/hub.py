@@ -2187,7 +2187,7 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
         if parts == ["report"]:
             hub.powers.check(actor, "report")
             return hub.crew.report(actor, data, hub.post, hub.settle)
-        if parts == ["skills"]:  # the Admin makes a skill, which the skill library keeps
+        if parts == ["skills"]:  # the Admin makes a skill, which its subforum keeps
             hub.powers.check(actor, "hire")
             made = hub.crew.make_skill(
                 actor.name, str(data.get("name") or ""), str(data.get("description") or ""),

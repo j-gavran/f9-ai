@@ -1,16 +1,16 @@
 """The swarm's library, in a database of its own beside the board: the role library and the skill library, and the
 versions of the prompts.
 
-The role library keeps the specialists of the swarm and of its subforums, and every role an Admin made for a
-subforum; the skill library, the skills of the swarm and of its subforums, and every skill an Admin made. The Admins
-of every subforum find them, by meaning and by words, and hire a role, or give a skill, as it is. A role or a skill
-stays there when its subforum is deleted.
+The role library keeps the specialists of the swarm and of its subforums, and the roles the users add; the skill
+library, the skills of the swarm and of its subforums, and those the users add. Never a role or a skill an Admin made
+up for its subforum, which fits that subforum alone, and which it keeps itself: a role on its agents, a skill on its
+board. The Admins of every subforum find them, by meaning and by words, and hire a role, or give a skill, as it is. A
+role or a skill stays there when its subforum is deleted.
 
-A role or a skill an Admin made, or a user added, changes by revisions: the user who added it, the owner of the
-subforum whose Admin made it, or a master edits it, and each edit is a revision of its own, with who made it, when
-and why; new hires take the latest, and an agent hired before keeps the text it was hired with. They, or a master,
-retire one: no Admin finds it or hires it any more, and its revisions stay. A role or a skill of a specialists or a
-skills file changes in its file.
+A role or a skill a user added changes by revisions: the user who added it, or a master, edits it, and each edit is a
+revision of its own, with who made it, when and why; new hires take the latest, and an agent hired before keeps the
+text it was hired with. They, or a master, retire one: no Admin finds it or hires it any more, and its revisions
+stay. A role or a skill of a specialists or a skills file changes in its file.
 
 The versions of the prompts are what the prompt optimization makes: each distillation of the board, its candidate
 prompts as a master reviews them, and the versions the masters adopted, one of them active.
@@ -107,8 +107,8 @@ EDITABLE = ("admin", "user")  # the sources whose roles and skills change by rev
 DISTILL_STATES = ("exporting", "distilling", "reconciling", "review", "adopted", "rejected", "failed", "stopped")
 FILE_STATES = ("pending", "accepted", "rejected")
 CONFIG = "config"  # the version of the prompts of the config: none adopted, or none active
-SOURCES = ("specialists", "admin", "user")  # of a specialists file, made by an Admin, or added by a user
-SKILL_SOURCES = ("skills", "admin", "user")  # of a skills file, made by an Admin, or added by a user
+SOURCES = ("specialists", "user")  # of a specialists file, or added by a user: never one an Admin made up
+SKILL_SOURCES = ("skills", "user")  # of a skills file, or added by a user: never one an Admin made up
 NOTE_CHARS = 300  # of what a role or a skill a user adds is for
 TEXT_CHARS = 40_000  # of the prompt of a role, or the know-how of a skill, that a user adds
 # What a search asks the embedding model, Qwen3-Embedding, which embeds a question with an instruction of what to find.
@@ -207,7 +207,7 @@ class Library:
         description: str,
         prompt: str,
         models: list[str] | None = None,
-        source: str = "admin",
+        source: str = "specialists",
         forum: str = "",
         user: str = "",
     ) -> bool:
@@ -242,6 +242,24 @@ class Library:
             rows = self._db.execute(f"SELECT * FROM roles {where}ORDER BY hires DESC, name").fetchall()  # noqa: S608  our text
         return [_role(row) for row in rows]
 
+    def forget_made_up(self) -> list[str]:
+        """Remove the roles and the skills that Admins made up for their subforums, which a library kept before, with
+        their revisions and their vectors: each fits its own subforum alone, which keeps it itself. Return their names.
+        """
+        gone: list[str] = []
+        with self._lock:
+            for kind, found in KINDS.items():
+                rows = self._db.execute(f"SELECT id, name FROM {found.table} WHERE source = 'admin'").fetchall()  # noqa: S608  our names
+                vectors = self._has_vectors(kind)
+                for row in rows:
+                    if vectors:
+                        self._db.execute(f"DELETE FROM {found.vectors} WHERE rowid = ?", (row["id"],))  # noqa: S608
+                    self._db.execute(f"DELETE FROM {found.pending} WHERE {found.column} = ?", (row["id"],))  # noqa: S608
+                    self._db.execute("DELETE FROM revisions WHERE kind = ? AND name = ?", (kind, row["name"]))
+                    self._db.execute(f"DELETE FROM {found.table} WHERE id = ?", (row["id"],))  # noqa: S608
+                gone += [str(row["name"]) for row in rows]
+        return gone
+
     def hired(self, name: str, count: int = 1) -> None:
         """Count `count` agents more hired as role `name`."""
         with self._lock:
@@ -256,7 +274,7 @@ class Library:
         instructions: str,
         agents: list[str] | None = None,
         tools: list[str] | None = None,
-        source: str = "admin",
+        source: str = "skills",
         forum: str = "",
         user: str = "",
     ) -> bool:

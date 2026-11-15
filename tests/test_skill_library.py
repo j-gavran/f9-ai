@@ -43,7 +43,9 @@ def test_the_library_keeps_a_skill_once_by_its_name_and_finds_it_by_words_and_by
     library = Library(tmp_path / "library.db")
     assert library.add_skill("root-histos", "Histograms with ROOT.", HISTOS, ["worker"], [], "skills")
     assert not library.add_skill("root-histos", "Another", "Other know-how")  # a name is one skill
-    library.add_skill("pytest", "Run the tests.", "Run pytest -q.", source="admin", forum="talk", user="ann")
+    library.add_skill("pytest", "Run the tests.", "Run pytest -q.", source="user", user="ann")
+    with pytest.raises(ValueError, match="comes from one of skills, user, not 'admin'"):
+        library.add_skill("root-histos-of-mine", "Mine.", "Book them.", source="admin")  # never kept
     library.used("root-histos", 2)
     assert [skill["name"] for skill in library.skills()] == ["root-histos", "pytest"]  # the most given first
     assert library.get_skill("root-histos")["agents"] == ["worker"]
@@ -86,16 +88,14 @@ def two(config_file, tmp_path, monkeypatch):
     library.close()
 
 
-def test_a_skill_an_admin_makes_is_kept_in_the_library_and_given_as_it_is_in_another_subforum(two, monkeypatch):
+def test_a_skill_an_admin_makes_up_stays_with_its_subforum(two, monkeypatch):
     (first, second), library, path = two
     made = route(first, ADMIN, "POST", "/api/skills", {}, {"name": "root-histos", "description": "Histograms with "
                  "ROOT, booked and closed.", "instructions": HISTOS})  # fmt: skip
     assert made == {"text": "Made the skill root-histos: give it with hire's skills."}
-    kept = library.get_skill("root-histos")
-    assert (kept["source"], kept["forum"], kept["user"], kept["instructions"]) == (
-        "admin", first.board.forum, "user-0", HISTOS,
-    )  # fmt: skip
-    assert "root-histos" in first.config.skills
+    assert library.get_skill("root-histos") is None  # it fits its subforum alone: the library never keeps it
+    kept = json.loads(first.board.get(TAKEN_SKILLS))["root-histos"]
+    assert kept["instructions"] == HISTOS and "root-histos" in first.config.skills
     with pytest.raises(BoardError, match="exists already"):
         first.crew.make_skill("admin", "root-histos", "Again", "Other")
     with pytest.raises(BoardError, match="name of letters"):
@@ -105,35 +105,32 @@ def test_a_skill_an_admin_makes_is_kept_in_the_library_and_given_as_it_is_in_ano
     with pytest.raises(Forbidden):
         route(first, Actor("worker-1", "member"), "POST", "/api/skills", {}, {"name": "x", "description": "d",
                                                                                "instructions": "i"})  # fmt: skip
-    # The Admin of another subforum finds it, and gives it as it is.
-    assert "1 skill of the skill library" in second.crew.describe()
-    said = AdminTools(Direct(second, ADMIN)).call("skills", json.dumps({"query": "closure test of histograms"}))
-    assert "- root-histos (made by an Admin; given 0 times)" in said and "Give one by its name" in said
-    with pytest.raises(BoardError, match="skill library, which skills searches"):
-        second.crew.hire("admin", "worker", "m", skills=["no-such-skill"])
-    [hired] = second.crew.hire("admin", "worker", "m", skills=["root-histos"])
-    assert second.board.actor(hired)["skills"] == ["root-histos"] and library.get_skill("root-histos")["uses"] == 1
-    assert json.loads(second.board.get(TAKEN_SKILLS))["root-histos"]["instructions"] == HISTOS
-    fresh = load_config(path, lifecycle.files_of(second.directory))  # as a restart of the daemon loads it
-    again = Hub(fresh, second.directory, path, board=second.board, library=library)
+    # The Admin of another subforum finds nothing of it, and cannot give it.
+    assert "skill library" not in second.crew.describe()
+    with pytest.raises(BoardError, match="There is no skill root-histos"):
+        second.crew.hire("admin", "worker", "m", skills=["root-histos"])
+    [hired] = first.crew.hire("admin", "worker", "m", skills=["root-histos"])  # its own subforum gives it
+    assert first.board.actor(hired)["skills"] == ["root-histos"]
+    fresh = load_config(path, lifecycle.files_of(first.directory))  # as a restart of the daemon loads it
+    again = Hub(fresh, first.directory, path, board=first.board, library=library)
     assert again.config.skills["root-histos"].instructions == HISTOS  # the subforum keeps it, after a restart too
     taught = PromptsFile("v1", {"skills/root-histos.md": "Book them, then close them."})
     assert again.crew.skill_of("root-histos", kept).instructions == HISTOS
     again.config.prompts = taught  # a subforum of a version that optimized it
     assert again.crew.skill_of("root-histos", kept).instructions == "Book them, then close them."
     # Its agent's process, whose skills file lacks it, reads it through the hub.
-    task = second.board.add_task("admin", "Book the histograms", role="worker", assignee=hired)
-    second.board.update_task(task, status="working")
-    fresh = load_config(path, lifecycle.files_of(second.directory))  # as the agent's process loads it
+    task = first.board.add_task("admin", "Book the histograms", role="worker", assignee=hired)
+    first.board.update_task(task, status="working")
+    fresh = load_config(path, lifecycle.files_of(first.directory))  # as the agent's process loads it
     assert "root-histos" not in fresh.skills
     told = []
     monkeypatch.setattr(member, "connect", lambda *args: Script())
     monkeypatch.setattr(member, "preamble", lambda agent, spec, skills, *args, **kwargs: told.extend(skills) or "You.")
-    member.work(fresh, second.directory, Direct(second, Actor(hired, "member")), task, "m")
+    member.work(fresh, first.directory, Direct(first, Actor(hired, "member")), task, "m")
     assert [(skill.name, skill.instructions) for skill in told] == [("root-histos", HISTOS)]
 
 
-def test_the_daemon_keeps_the_skills_of_the_swarm_and_of_its_admins_and_embeds_them(
+def test_the_daemon_keeps_the_skills_of_the_swarm_and_forgets_those_admins_made_up(
     swarm,  # noqa: F811
     runner,  # noqa: F811
     tmp_path,
@@ -143,17 +140,35 @@ def test_the_daemon_keeps_the_skills_of_the_swarm_and_of_its_admins_and_embeds_t
     forum = join(daemon, config, runner.token, repository(tmp_path / "a"))
     board = daemon.board.scope(forum)
     taken = {"root-histos": {"description": "Histograms.", "instructions": HISTOS, "tools": []}}
-    board.set(TAKEN_SKILLS, json.dumps(taken))
-    daemon.seed_library()
-    kept = daemon.library.get_skill("root-histos")
-    assert (kept["source"], kept["forum"], kept["user"]) == ("admin", forum, board.get("owner"))
-    assert daemon.seed_library() == 0  # once
-    assert [skill["name"] for skill in daemon.library_page(ME)["skills"]] == ["root-histos"]
-    if not daemon.library.vectors:
-        return
-    monkeypatch.setattr(daemon.pool, "embed", lambda texts, query=False: [vec(1, 0) for _ in texts])
-    daemon.embed_round("qwen3-embedding-0.6b")
-    assert daemon.library.unembedded(10, "skill") == []
+    board.set(TAKEN_SKILLS, json.dumps(taken))  # its Admin made it: the subforum keeps it
+    library = daemon.library
+    with library._lock:  # as a library of before kept it, with its revision
+        library._db.execute(
+            "INSERT INTO skills (name, description, instructions, source, forum, user, created)"
+            " VALUES ('root-histos', 'Histograms.', ?, 'admin', ?, 'ann', 1.0)",
+            (HISTOS, forum),
+        )
+        made = library._db.execute("SELECT id FROM skills WHERE name = 'root-histos'").fetchone()[0]
+        library._db.execute("INSERT INTO pending_skills (skill) VALUES (?)", (made,))
+        library._db.execute(
+            "INSERT INTO revisions (kind, name, revision, description, text, by, created)"
+            " VALUES ('skill', 'root-histos', 1, 'Histograms.', 'Book them.', 'ann', 1.0)"
+        )
+    library.add_skill("pytest", "Run the tests.", "Run pytest -q.", source="user", user="bob")  # a user's stays
+    if library.vectors:
+        monkeypatch.setattr(daemon.pool, "embed", lambda texts, query=False: [vec(1, 0) for _ in texts])
+        daemon.embed_round("qwen3-embedding-0.6b")
+        assert library.unembedded(10, "skill") == []
+    with library._lock:
+        library._db.execute("INSERT OR IGNORE INTO pending_skills (skill) VALUES (?)", (made,))
+    assert daemon.seed_library() == 0  # nothing new, and the skill its Admin made left
+    assert library.get_skill("root-histos") is None and library.history("skill", "root-histos") == []
+    assert [skill["name"] for skill in daemon.library_page(ME)["skills"]] == ["pytest"]
+    with library._lock:
+        assert library._db.execute("SELECT COUNT(*) FROM pending_skills WHERE skill = ?", (made,)).fetchone()[0] == 0
+        if library.vectors:
+            assert library._db.execute("SELECT COUNT(*) FROM vec_skills WHERE rowid = ?", (made,)).fetchone()[0] == 0
+    assert "root-histos" in daemon.hubs[forum].config.skills or json.loads(board.get(TAKEN_SKILLS))["root-histos"]
 
 
 def test_a_version_of_the_prompts_stands_for_the_know_how_of_the_skills_it_has(config_file, tmp_path):
@@ -226,7 +241,13 @@ def test_the_library_tab_shows_both_libraries_to_everyone_and_the_distillation_o
         not in (page[page.index("async function viewMaster(") : page.index("async function viewMasterCrew(")])
     )  # no longer on the Master page
     header = (web / "header.html").read_text()
-    assert '<a href="#/library" data-view="library">Library</a>' in header and ">Topics</a>" not in header
+    nav = header[header.index('<nav id="nav">') : header.index("</nav>")]
+    assert [part.split(">")[-1] for part in nav.split("</a>")[:-1]] == [
+        "Home", "Subforums", "Knowledge base", "Code base", "Compute", "Costs", "Pledges",
+    ]  # fmt: skip  # no Library tab: the side of the front page lists the library
+    side = page[page.index("function renderSide(") : page.index("async function route(")]
+    assert '<a href="#/library">List all roles and skills</a>' in side and '<a href="#/topics">All topics</a>' in side
+    assert "front.topics.slice(" not in side  # no cloud of every subforum's topics: All topics lists them
     roles = page[page.index("function libraryRoles(") : page.index("function librarySkills(")]
     assert "role.models" not in roles  # the roles list without the models they run on
     assert 'name="skills"' in page and "skills: form.elements.skills.checked" in page
