@@ -454,31 +454,67 @@ def test_the_board_typesets_the_math_of_posts_in_a_line_and_on_lines_of_its_own(
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
-def test_the_graph_shows_the_agents_and_their_work(tmp_path):
+def test_the_graph_draws_agents_and_work_as_nodes_with_what_they_do_now_and_what_waits_for_what(tmp_path):
     agents = [
         {"name": "worker-1", "rank": "member", "role": "worker", "status": "active"},
+        {"name": "inspector-1", "rank": "staff", "role": "inspector", "status": "active"},
         {"name": "worker-2", "rank": "member", "role": "worker", "status": "retired"},
         {"name": "admin", "rank": "admin"},
     ]
-    task = {"after": [], "parent": None, "result": None, "post": None, "priority": 2, "kind": "work"}
+    task = {"after": [], "parent": None, "result": None, "post": None, "priority": 2, "kind": "work", "subforum": "loss",
+            "assignee": None, "updated": 1}  # fmt: skip
     tasks = [
-        {**task, "id": 1, "title": "Fix <b>x</b>", "status": "working", "assignee": "worker-1", "result": 9},
-        {**task, "id": 2, "title": "Check x", "status": "open", "assignee": None, "after": [1]},
-        {**task, "id": 3, "title": "A round", "status": "working", "assignee": "worker-1", "kind": "discuss"},
-    ]
+        {**task, "id": 1, "title": "Plan subforum loss", "kind": "lead", "status": "done"},
+        {**task, "id": 10, "title": "Find the NaN", "status": "done", "assignee": "worker-1", "result": 100, "parent": 1},
+        {**task, "id": 11, "title": "Review #100", "kind": "review", "status": "done", "assignee": "inspector-1",
+         "post": 100, "subforum": ""},
+        {**task, "id": 12, "title": "Decide #100", "kind": "decide", "status": "done", "post": 100, "subforum": ""},
+        {**task, "id": 13, "title": "Fix #100", "kind": "revise", "status": "working", "assignee": "worker-1",
+         "parent": 10, "post": 100},
+        {**task, "id": 20, "title": "Fix <b>x</b>", "status": "open", "after": [10], "assignee": "inspector-1"},
+        {**task, "id": 21, "title": "Split off", "status": "working", "parent": 10},
+        {**task, "id": 30, "title": "A plan all wait for", "status": "working", "assignee": "worker-1", "subforum": ""},
+        {**task, "id": 31, "title": "Waits across areas", "status": "open", "after": [30]},
+        {**task, "id": 40, "title": "A round", "kind": "discuss", "status": "working", "assignee": "inspector-1"},
+        *[{**task, "id": 50 + n, "title": f"Old {n}", "status": "done", "subforum": "data", "updated": n} for n in range(7)],
+    ]  # fmt: skip
+    areas = {"loss": {"lead": "planner-1", "state": "open"}, "data": {"state": "closed"}}
     found = run_page(
         tmp_path,
-        f"(() => {{ const layout = graphLayout({json.dumps(agents)}, {json.dumps(tasks)}); "
-        "return {columns: layout.columns.map((c) => c.title), nodes: layout.nodes.map((n) => [n.key, n.href]), "
-        "edges: layout.edges, svg: renderGraph(layout)}; })()",
+        f"(() => {{ const a = {json.dumps(agents)}, t = {json.dumps(tasks)}, s = {json.dumps(areas)}; "
+        "const graph = taskGraph(a, t, false, s); const places = graph.nodes.map((node) => [node.key, node.x, node.y]); "
+        "graphPlaces.clear(); const again = taskGraph(a, t, false, s).nodes.map((node) => [node.key, node.x, node.y]); "
+        "let overlaps = 0; for (const p of graph.nodes) for (const q of graph.nodes) "
+        "if (p.key < q.key && Math.hypot(p.x - q.x, p.y - q.y) < p.r + q.r - 0.5) overlaps += 1; "
+        "return {nodes: graph.nodes.map((node) => [node.key, node.kind, node.area]), edges: graph.edges, "
+        "fields: graph.fields.map((field) => [field.name, field.idle, field.nodes.length]), hidden: graph.hidden, "
+        "same: JSON.stringify(places) === JSON.stringify(again), overlaps, all: taskGraph(a, t, true, s).hidden, "
+        "svg: renderTaskGraph(graph)}; })()",
     )
-    assert found["columns"] == ["Agents", "Working", "Open"]  # no empty columns
-    assert found["nodes"] == [["a:worker-1", "#/u/worker-1"], ["t:1", "#/p/9"], ["t:2", "#/tasks/all"]]  # no rounds
-    assert found["edges"] == [
-        {"from": "a:worker-1", "to": "t:1", "kind": "live"},
-        {"from": "t:1", "to": "t:2", "kind": "dep"},
-    ]
-    assert "&lt;b&gt;x&lt;/b&gt;" in found["svg"] and "<b>x" not in found["svg"]
+    kinds = {key: kind for key, kind, _ in found["nodes"]}
+    assert {key for key, kind in kinds.items() if kind == "agent"} == {"a:worker-1", "a:inspector-1"}  # the crew
+    assert [key for key, kind in kinds.items() if kind == "stage"] == ["t:11", "t:12", "t:13"]  # #10's review cycle
+    assert "t:1" not in kinds and "t:40" not in kinds  # plans and rounds are no nodes
+    assert sum(kind == "work" for kind in kinds.values()) == 5 + 4 and found["hidden"] == 3 and found["all"] == 0
+    edges = {(edge["a"], edge["b"], edge["kind"]) for edge in found["edges"]}
+    assert {("t:10", "t:11", "stage"), ("t:10", "t:12", "stage"), ("t:10", "t:13", "stage")} <= edges
+    assert {(a, b) for a, b, kind in edges if kind == "assign"} == {("a:worker-1", "t:13"), ("a:worker-1", "t:30")}
+    assert ("t:10", "t:20", "after") in edges and ("t:10", "t:21", "split") in edges  # with arrows
+    assert ("t:30", "t:31", "after") in edges  # across areas, too
+    fields = [
+        ["across areas", False, 2],
+        ["loss", False, 7],
+        ["data", False, 4],
+        ["idle agents", True, 1],
+    ]  # worker-1 with #30, idle inspector-1
+    assert found["fields"] == fields
+    assert found["overlaps"] == 0 and found["same"]  # no node on another, and the same graph drawn the same way
+    svg = found["svg"]
+    assert "Fix &lt;b&gt;x&lt;/b&gt;" in svg and "<b>x" not in svg and "A round" not in svg
+    assert 'marker-end="url(#g-arrow)"' in svg and "data-graph-fit" in svg and 'href="#/graph/all"' in svg
+    assert (
+        ">idle agents<" in svg and ">loss<" in svg and svg.count('class="g-island"') == 3
+    )  # islands, none for the idle
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")

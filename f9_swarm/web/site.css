@@ -212,17 +212,32 @@ details.task .task-body { padding: 8px 12px 10px 33px; }
 .msg.hl .bubble { box-shadow: 0 0 0 2px var(--accent); }
 .side-link { display: flex; justify-content: space-between; align-items: center; padding: 4px 0; border-bottom: 1px dashed var(--line); }
 .side-link:last-child { border-bottom: 0; }
-.graph-wrap { overflow-x: auto; }
-.graph { display: block; }
-.graph text { font-size: 11px; fill: var(--text); }
-.graph .col { font-size: 11px; font-weight: 700; fill: var(--muted); letter-spacing: .05em; }
-.graph .edge { fill: none; stroke: var(--muted); stroke-opacity: .45; stroke-width: 1.2; }
-.graph .edge.live { stroke: var(--accent); stroke-opacity: 1; stroke-width: 2; }
-.graph .edge.dep { stroke: var(--muted); stroke-dasharray: 4 3; }
-.graph a:hover rect, .graph a:hover circle { stroke: var(--accent); stroke-width: 2; }
-.graph rect.g-working, .graph rect.g-assigned { stroke: var(--accent); } .graph rect.g-review { stroke: var(--orange); }
-.graph rect.g-open { stroke: var(--muted); } .graph rect.g-done { stroke: var(--ok); } .graph rect.g-failed { stroke: var(--bad); }
-.graph rect.g-cancelled { stroke: var(--line); }
+.g-tools { display: flex; align-items: center; gap: 12px; margin: 4px 0 6px; font-size: 12px; }
+.task-graph { display: block; width: 100%; height: min(820px, 80vh); border: 1px solid var(--line); border-radius: 10px;
+  background: var(--card); cursor: grab; touch-action: none; user-select: none; }
+.task-graph:active { cursor: grabbing; }
+.g-island { fill: var(--faint); stroke: var(--line); stroke-width: 1.2; }
+.g-area { font-size: 17px; font-weight: 700; fill: var(--text); pointer-events: none; }
+.g-counts { font-weight: 400; fill: var(--muted); }
+.g-edge { stroke: var(--muted); stroke-opacity: .3; stroke-width: 1; }
+.g-edge.g-stage { stroke-opacity: .55; }
+.g-edge.g-live { stroke: var(--accent); stroke-opacity: .9; stroke-width: 2.2; }
+.g-edge.g-after, .g-edge.g-split { stroke: var(--text); stroke-opacity: .55; stroke-width: 1.4; stroke-dasharray: 5 3; }
+.g-edge.g-split { stroke-dasharray: 1.5 3; }
+#g-arrow path { fill: var(--text); fill-opacity: .6; }
+.g-agent circle { fill: hsl(var(--hue), 55%, 45%); stroke: var(--card); stroke-width: 2; }
+.g-agent:not(.g-busy) circle { opacity: .55; }
+.g-agent.g-busy circle { stroke: var(--accent); stroke-width: 3; }
+.g-agent text { font-size: 9px; font-weight: 800; fill: #fff; pointer-events: none; }
+.g-work circle, .g-stage circle { stroke: var(--card); stroke-width: 1.5; }
+.gs-open circle { fill: var(--card); stroke: var(--muted); stroke-dasharray: 2 2; }
+.gs-assigned circle, .gs-working circle { fill: var(--accent); } .gs-review circle { fill: var(--orange); }
+.gs-done circle { fill: var(--ok); } .gs-failed circle { fill: var(--bad); } .gs-cancelled circle { fill: var(--line); }
+.g-finished { opacity: .55; }
+.g-id { font-size: 10px; fill: var(--muted); pointer-events: none; }
+.task-graph.g-focus .g-node:not(.g-hl), .task-graph.g-focus .g-edge:not(.g-hl) { opacity: .1; }
+.g-node.g-hl circle { stroke: var(--text); stroke-width: 2; }
+.g-edge.g-hl { stroke: var(--accent); stroke-opacity: 1; stroke-width: 2; }
 .legend { display: flex; gap: 14px; flex-wrap: wrap; color: var(--muted); font-size: 12px; margin: 4px 0 8px; }
 /* Forms: the crew editor, your pledge and a new subforum. */
 .form { display: grid; gap: 10px; }
