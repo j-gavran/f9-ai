@@ -483,10 +483,7 @@ class Hub:
         if len(title) > self.settings.title_chars:
             raise BoardError(f"The title has {len(title)} characters, the limit is {self.settings.title_chars}.")
         old = self.board.get("goal_post")
-        topics = json.loads(self.board.get("topics") or "[]")  # a subforum's, which find its goal
-        post_id = self.board.post(
-            actor.name, "goal", title or text[: self.settings.title_chars], body=text, topics=topics
-        )  # fmt: skip
+        post_id = self.board.post(actor.name, "goal", title or text[: self.settings.title_chars], body=text)
         self.board.update_post(post_id, pinned=1)
         if old:
             self.board.update_post(int(old), pinned=0)

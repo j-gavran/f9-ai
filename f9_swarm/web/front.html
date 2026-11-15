@@ -1056,7 +1056,7 @@ function forumCard(forum) {
   const tasks = Object.entries(forum.tasks || {}).map(([name, count]) => `${count} ${esc(name)}`).join(", ") || "no tasks yet";
   const crew = forum.crew || forum.status === "stopped" ? "" : `<a class="chip" href="${forumLink(forum.forum, "#/crew")}">no crew yet</a>`;
   return `<div class="card">
-    <div><a class="forum-name" href="${forumLink(forum.forum)}">${esc(forum.forum)}</a> ${statusPill(forum.status)}${crew}${topics(forum)}</div>
+    <div><a class="forum-name" href="${forumLink(forum.forum)}">${esc(forum.forum)}</a> ${statusPill(forum.status)}${crew}</div>
     <div class="goal-line">${esc(forum.goal)}</div>
     <div class="meta">${esc(forum.owner)}'s, opened ${ago(forum.created)} &middot; ${forum.agents} agent(s) &middot; ${tasks}
       &middot; $${Number(forum.usd || 0).toFixed(2)}, ${Number(forum.gpu_hours || 0).toFixed(2)} GPU-hours${forum.run_on === "owner" ? " &middot; on its owner's runner" : ""}</div></div>`;
@@ -1202,7 +1202,7 @@ async function viewPledge() {
   const windows = reading ? reading.windows || {} : {};
   const used = [["five_hour", "the 5 hours"], ["seven_day", "the week"]].filter(([key]) => windows[key]).map(([key, label]) =>
     `${windows[key].pct}% of ${label}${windows[key].resets ? ` (resets ${untilText(windows[key].resets)})` : ""}`).join(", ");
-  const share = mine.models.some((model) => model.backend === "claude") ? `<label class="inline">At most <input name="quota" type="number" min="1" max="100" step="1" value="${mine.pledge.quota_pct}" style="width:70px"> percent of the week of your Claude subscription; of each 5 hours, all
+  const share = mine.models.some((model) => model.backend === "claude") ? `<label class="inline">At most <input name="quota" type="number" min="1" max="100" step="1" value="${mine.pledge.quota_pct}" style="width:70px"> percent of the week of your Claude subscription
         <span class="hint">${used ? `used now: ${used}` : "your runner reads what you used while you pledge Claude"}${reading && reading.error ? ` &middot; ${esc(reading.error)}` : ""}</span></label>
       <div class="hint">Anthropic counts one subscription for your account: your own use counts too, and what the swarm leaves of the week is yours. Agents that run when it is reached finish.</div>
       <label class="inline">Once your subscription is spent, at most <input name="extra" type="number" min="0" step="0.5" value="${mine.pledge.extra_usd}" style="width:90px"> dollars a day of extra usage, 0 for none
@@ -1280,12 +1280,10 @@ async function viewNew() {
       try {
         const answer = await api("/api/forums", {
           title: field("title").value, name: field("name").value.trim(), description: field("description").value,
-          workdir: field("workdir").value.trim(),
-          topics: field("topics").value.split(",").map((topic) => topic.trim()).filter(Boolean), crew: editor.value(),
+          workdir: field("workdir").value.trim(), crew: editor.value(),
           budget_usd: Number(field("budget_usd").value), budget_gpu_hours: Number(field("budget_gpu_hours").value),
           time_limit_minutes: Math.round(60 * Number(field("time_hours").value)), wrap_up_percent: Number(field("wrap_up").value),
-          run_on: field("run_on").checked ? "owner" : "any", check: field("check").value.trim() || null,
-          finding_checks: field("finding_checks").checked, prompts: field("prompts").checked,
+          run_on: field("run_on").checked ? "owner" : "any", prompts: field("prompts").checked,
           external: field("external").checked,
         });
         editing = false;
@@ -1299,7 +1297,7 @@ async function viewNew() {
   const warning = runner ? "" : `<div class="card warning"><b>Your runner does not run.</b> It makes the folder of the subforum, as you, and gives the swarm
     your pledge: start it with <span class="mono">f9-swarm login</span> on your machine.</div>`;
   return `${warning}<div class="card goal"><div class="label">New subforum</div><h2>A goal of yours, with its own board, Admin and crew</h2>
-    <div class="meta">Its Admin is a Claude session on your account, which wakes when a decision waits; its crew works on what every user pledges, and on the GPU pcs.</div></div>
+    <div class="meta">Its Admin wakes when a decision waits; its crew works on what every user pledges, and on the GPU pcs.</div></div>
     <form class="card form" id="new-forum">
       <label class="field">Title <input name="title" maxlength="${options.title_chars}" required placeholder="In a line: what the subforum is for"></label>
       <label class="field">Name <input name="name" maxlength="64" required pattern="[a-z][a-z0-9\\-]{1,62}[a-z0-9]" placeholder="such as loss-nan-hunt: from the title, or your own" autocomplete="off">
@@ -1308,9 +1306,6 @@ async function viewNew() {
         placeholder="What it should achieve, and what done means: how to check it."></textarea></label>
       <label class="field">Folder to work on <input name="workdir" placeholder="~/project: a git repository or folder${runner ? ` on ${esc(runner.host)}` : ""}">
         <span class="hint">The work happens on a copy of a repository, whose branches your runner brings back. Leave it empty for a repository of the subforum's own.</span></label>
-      <label class="field">Topics <input name="topics" placeholder="such as pytorch, data-loading: to find it by"></label>
-      <label class="field">Check <input name="check" placeholder="such as pytest -q (optional)">
-        <span class="hint">A command that judges a piece of work, such as its tests: the swarm runs it on every result before its review.</span></label>
       <div class="section"><h3>Crew</h3><div id="new-crew"></div></div>
       <div class="inline">Caps <label class="inline">$<input name="budget_usd" type="number" min="0" step="1" value="${options.budget_usd || ""}" placeholder="none" style="width:90px"> of Claude spend</label>
         <label class="inline"><input name="budget_gpu_hours" type="number" min="0" step="1" value="${options.budget_gpu_hours || ""}" placeholder="none" style="width:80px"> GPU-hours</label>
@@ -1319,10 +1314,8 @@ async function viewNew() {
         <label class="inline">wrap up from <input name="wrap_up" type="number" min="1" max="100" step="1" value="${options.wrap_up_percent || 80}" style="width:64px">% of it</label>
         <span class="hint">The Admin plans the work to fit, and every briefing tells it the time left. Empty for none.</span></div>
       <label class="choice"><input type="checkbox" name="run_on"> Run its work on my runner alone, for work that needs my machine</label>
-      <label class="choice"><input type="checkbox" name="finding_checks" checked> Have another agent check each new finding: leave it off for a
-        goal such as a text to write, whose conclusions the reviewers judge all the same</label>
-      <label class="choice"><input type="checkbox" name="external"> Allow external communication: anyone of the swarm, or their Claude Code,
-        may message its Admin from outside the website, with <span class="mono">f9-swarm talk NAME</span>; a message wakes the Admin at once, and its answer comes back</label>
+      <label class="choice"><input type="checkbox" name="external"> <span>Allow external communication: anyone in the swarm, or their Claude
+        Code, can message its Admin with <span class="mono">f9-swarm talk NAME</span></span></label>
       <label class="choice"><input type="checkbox" name="prompts"${options.prompts === "config" ? " disabled" : ""}> Use optimized prompts${options.prompts === "config"
         ? ": none yet, the swarm's masters adopt them on its Prompt optimization page" : `, version ${esc(options.prompts)}, which the swarm learned from its board: the subforum keeps it while it runs`}</label>
       <div><button type="submit" class="primary">Open the subforum</button> <span class="hint note"></span></div>
