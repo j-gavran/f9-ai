@@ -123,8 +123,11 @@ def test_a_search_finds_posts_by_meaning_and_by_words(team, monkeypatch):
 def test_a_planners_task_that_reads_like_one_of_the_subforum_is_held_back_once(team, monkeypatch):
     monkeypatch.setattr(team, "embed", lambda texts, query=False: [meaning(text) for text in texts])
     monkeypatch.setattr(hub_module, "embedding_model", lambda models: SimpleNamespace(name="fake"))
+    for number in range(3):  # the board numbers the tasks of every subforum: here a task's key is not its number
+        team.board.scope("other").add_task("admin", f"Theirs {number}")
     known = team.add_task(ADMIN, {"title": "Fix the median for even counts", "role": "worker"})  # the Admin's: no hold
-    team.board.store_vectors("task", [(known, team.board.forum, meaning("Fix the median for even counts"))], "fake")
+    key = team.board.get_task(known)["key"]
+    team.board.store_vectors("task", [(key, team.board.forum, meaning("Fix the median for even counts"))], "fake")
     plan = team.add_task(ADMIN, {"title": "Plan the fixes", "role": "dispatcher"})
     team.crew.schedule()
     planner = Direct(team, Actor(team.board.get_task(plan)["assignee"], "staff"))

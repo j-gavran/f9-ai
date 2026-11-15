@@ -152,7 +152,7 @@ def test_a_task_waits_for_the_tasks_it_builds_on_and_starts_with_their_results(t
     finish(team, check, "failed", title="The scheduler is constant")
     assert merge in team.crew.schedule()
     digest = team.crew.digest(Actor(team.board.get_task(merge)["assignee"], "member"), merge)
-    assert "Your task builds on the results of these tasks; read them with board_read:" in digest
+    assert "Your task builds on the results of these tasks, each whole up to 1500 characters" in digest
     assert f"- task t{fix} review: #" in digest and "[conclusion] Clamped p in the focal loss (by worker-1)" in digest
     assert (
         f"- task t{check} failed: #" in digest

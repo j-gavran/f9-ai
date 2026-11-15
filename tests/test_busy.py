@@ -302,11 +302,12 @@ def test_a_planner_sees_the_tasks_that_wait_to_start(staffed):
     staffed.crew.schedule()
     planner = Actor(staffed.board.get_task(plan["id"])["assignee"], "staff")
     digest = staffed.crew.digest(planner, plan["id"])
-    assert "Tasks that wait to start, are under way or are in review: never create them again." in digest
-    assert f"- task t{later} Check all the fixes (worker, waits, after t{fix})" in digest
-    assert f"- task t{fix} Fix the loss (worker, under way)" in digest  # one at work, which it must not make again
     worker = staffed.board.get_task(fix)["assignee"]
-    assert "Tasks that wait to start" not in staffed.crew.digest(Actor(worker, "member"), fix)  # for planners
+    frontier = "The frontier of the work, from the work graph: never create again what it shows ready, waiting"
+    assert digest.index(frontier) < digest.index("The crew, by role")  # before the rest, which a cut takes first
+    assert f"- t{later} [worker] Check all the fixes: waits for t{fix} working" in digest
+    assert f"- t{fix} [worker] Fix the loss: working, {worker}, for 0 min" in digest  # it must not make it again
+    assert frontier not in staffed.crew.digest(Actor(worker, "member"), fix)  # for planners
     beat = {"task": plan["id"], "turns": 1}
     assert not [line for line in staffed.crew.heartbeat(planner, beat)["messages"] if "Others created" in line]
     fresh = add_task(staffed, "Fix the data loader")  # while it plans
@@ -336,7 +337,7 @@ def test_an_idle_agent_plans_when_no_dispatcher_is_free_and_sees_the_findings_no
         [event] = [event for event in hub.board.events() if event["kind"] == "fallback"]
         assert event["reason"] == f"Task t{plan['id']} found no free planner: worker-2 plans the work instead."
         digest = hub.crew.digest(Actor("worker-2", "member"), plan["id"])
-        assert "Findings that no task names and no post cites yet" in digest
+        assert "Loose ends, findings no task took up and failed work: plan what they call for:" in digest
         assert f"- #{finding} The scaler divides by zero (by worker-1)" in digest
         assert f"- #{question} Which scaler runs? (by worker-1)" not in digest
         assert f"- reviewer-1: task t{review} Review #{conclusion}" in digest  # a task, written as one

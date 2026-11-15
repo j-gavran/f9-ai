@@ -30,7 +30,6 @@ from f9_swarm.agents.claude import ClaudeModel
 from f9_swarm.agents.runs import RunStore
 from f9_swarm.agents.transcript import RUN_ID, run_events
 from f9_swarm.atlas.search import AtlasTools, McpError
-from f9_swarm.board_graph.graph import WorkGraph, work_graph
 from f9_swarm.compute.embed import embed, embedding_model
 from f9_swarm.compute.hosts import Host, HostState, HostUnavailable, LocalModel, host_report, model_power
 from f9_swarm.config import Config, check_effort, config_path, load_config, parse_crew
@@ -341,7 +340,6 @@ class Hub:
         self._config_mtime = self._mtime()
         self.desk = AdminDesk(config, self.board, directory, self.crew)
         self.checker = Checker(config, self.board, directory, self.crew)
-        self._graph: tuple[int, WorkGraph] | None = None  # the work graph, and the board's version it is of
         stored = self.board.get("crew")
         if stored or self.crew.executor.shared:
             # On the swarm, a subforum's crew is the one its owner picked on its website, and none until they do. A
@@ -426,13 +424,6 @@ class Hub:
             "check": command_of(board, self.config),
             "atlas": self.crew.owner_atlas(),  # whether its agents may read ATLAS Search, through the owner's runner
         }
-
-    def graph(self) -> WorkGraph:
-        """Return the work graph of the subforum, built again only after a write to the board."""
-        version = self.board.version
-        if self._graph is None or self._graph[0] != version:
-            self._graph = (version, work_graph(self.board, self.crew.subforums()))
-        return self._graph[1]
 
     # Writes, each checked against the caller's powers.
 
@@ -832,10 +823,11 @@ class Hub:
         )
         if name:
             self.board.set(name_key(actor, data, name), str(task_id))
-        self.crew.need_tools(self.board.get_task(task_id) or {})
+        made = self.board.get_task(task_id) or {}
+        self.crew.need_tools(made)
         model = embedding_model(self.config.models)
-        if vector is not None and model is not None:
-            self.board.store_vectors("task", [(task_id, self.board.forum, vector)], model.name)
+        if vector is not None and model is not None and made:  # by its key, which numbers the tasks of every subforum
+            self.board.store_vectors("task", [(made["key"], self.board.forum, vector)], model.name)
         return task_id
 
     def after_of(self, actor: Actor, data: dict[str, Any]) -> list[int]:
@@ -2096,7 +2088,14 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
         if parts == ["tasks"]:
             return board.tasks(query.get("status"))
         if parts == ["graph"]:  # the work as a graph, which the Graph tab draws
-            return hub.graph().to_json()
+            return hub.crew.graph().to_json()
+        if parts == ["graph", "frontier"]:  # what is ready, blocked, waiting, under way and finished, by area
+            return {"text": hub.crew.frontier(query.get("area"))}
+        if parts == ["graph", "node"]:  # a piece of work with everything it connects to
+            number = task_number(query["task"]) if query.get("task") else None
+            if query.get("task") and number is None:
+                raise BoardError(f"{query['task']} is no task: name one as t12.")
+            return {"text": hub.crew.node(number, _int(query["post"], "post") if query.get("post") else None)}
         if len(parts) == 2 and parts[0] == "tasks":
             task = board.get_task(_int(parts[1], "task"))
             if task is None:

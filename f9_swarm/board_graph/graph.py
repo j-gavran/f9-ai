@@ -138,21 +138,34 @@ class WorkGraph:
                 found[str(task["assignee"])] = task
         return found
 
+    def area_names(self) -> list[str]:
+        """Return the areas that have work or are open, in order: across areas first, then those of the subforum, then
+        any the work names that the subforum no longer has.
+        """
+        names = ["", *self.areas]
+        for piece in self.pieces.values():
+            if piece.task["subforum"] not in names:
+                names.append(piece.task["subforum"])
+        used = {piece.task["subforum"] for piece in self.pieces.values()}
+        found = []
+        for name in names:
+            if name in used or (name and (self.areas.get(name) or {}).get("state") != "closed"):
+                found.append(name)
+        return found
+
+    def of_area(self, name: str) -> list[Piece]:
+        """Return the pieces of work of area `name`, by id."""
+        return [self.pieces[number] for number in sorted(self.pieces) if self.pieces[number].task["subforum"] == name]
+
     def to_json(self) -> dict[str, Any]:
         """Return the graph for the website: its areas in order, across areas first; its pieces of work by id; and its
         agents, each with the piece it works on.
         """
-        names = ["", *self.areas]
-        for piece in self.pieces.values():  # an area the work names, which the subforum no longer has
-            if piece.task["subforum"] not in names:
-                names.append(piece.task["subforum"])
-        used = {piece.task["subforum"] for piece in self.pieces.values()}
         areas = []
-        for name in names:
+        for name in self.area_names():
             area = self.areas.get(name) or {}
-            if name in used or (name and area.get("state") != "closed"):
-                areas.append({"name": name, "lead": area.get("lead"), "state": area.get("state"),
-                              "plans": self.plans.get(name, 0)})  # fmt: skip
+            areas.append({"name": name, "lead": area.get("lead"), "state": area.get("state"),
+                          "plans": self.plans.get(name, 0)})  # fmt: skip
         pieces = []
         for number in sorted(self.pieces):
             piece = self.pieces[number]

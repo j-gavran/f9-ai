@@ -1,7 +1,16 @@
+import json
+import re
 from typing import Any
 
+import pytest
+
 from f9_swarm.board_graph.graph import WorkGraph, input_state, work_graph
+from f9_swarm.board_graph.reading import briefing_lines, changes_of, frontier_text, result_text
+from f9_swarm.swarm.admin import SPECS as ADMIN_SPECS
+from f9_swarm.swarm.admin import AdminTools, briefing
 from f9_swarm.swarm.board import Board
+from f9_swarm.swarm.client import HubError
+from f9_swarm.swarm.tools import STAFF, board_tools
 
 TASK: dict[str, Any] = {"after": [], "parent": None, "result": None, "post": None, "kind": "work", "subforum": "loss", "role": "worker",
         "assignee": None, "status": "open", "updated": 1.0}  # fmt: skip
@@ -114,9 +123,130 @@ def test_the_hub_draws_the_graph_from_the_board_and_builds_it_again_only_after_a
     found = admin.get("/api/graph")
     assert [piece["id"] for piece in found["pieces"]] == [work]
     assert [stage["id"] for stage in found["pieces"][0]["stages"]] == [answer]  # by the task the question was asked in
-    built = hub.graph()
-    assert hub.graph() is built  # nothing written since
+    built = hub.crew.graph()
+    assert hub.crew.graph() is built  # nothing written since
     board.update_task(work, status="working", assignee="worker-1")
-    assert hub.graph() is not built and hub.graph().pieces[work].state == "working"
+    assert hub.crew.graph() is not built and hub.crew.graph().pieces[work].state == "working"
     alone = Board(tmp_path / "alone.db")
     assert work_graph(alone, {}).to_json() == {"areas": [], "pieces": [], "agents": []}
+
+
+def test_the_frontier_names_the_work_of_each_state_area_by_area_with_what_waits_for_what():
+    tasks = [
+        task(1, status="done", priority=2, result=10, updated=3.0),
+        task(2, status="failed", priority=2, updated=4.0),
+        task(3, status="working", assignee="worker-1", started=1000.0, priority=2),
+        task(4, after=[1], priority=3),
+        task(5, after=[1], priority=1),
+        task(6, after=[3], priority=2),
+        task(7, after=[2], priority=2),
+        task(8, status="review", result=11, priority=2),
+        task(9, kind="review", status="working", assignee="inspector-1", post=11, priority=2),
+        task(20, subforum="", priority=2),
+        *[task(30 + n, subforum="data", priority=2) for n in range(5)],
+    ]
+    graph = WorkGraph(
+        tasks, [], {"loss": {"lead": "planner-1", "state": "open"}, "data": {"lead": "planner-2", "state": "open"}}, {}
+    )
+    loose = {"loss": ["- #40 The scaler divides by zero (by worker-2)"]}
+    text = frontier_text(graph, graph.area_names(), loose, now=1600.0, shown=3)
+    assert (
+        text.index("## across areas: 1 ready.") < text.index("## loss (lead planner-1, open)") < text.index("## data")
+    )
+    loss = text.split("## loss")[1].split("## data")[0]
+    assert ": 1 working, 1 in review, 2 ready, 1 waiting, 1 blocked, 2 finished." in loss
+    assert "Ready to start, with no agent yet:\n- t5 [worker] Task 5\n- t4 [worker] Task 4" in loss  # by priority
+    assert "- t7 [worker] Task 7: after t2 failed" in loss and "- t6 [worker] Task 6: waits for t3 working" in loss
+    assert "- t3 [worker] Task 3: working, worker-1, for 10 min" in loss
+    assert "- t8 [worker] Task 8: #11 waits for its review t9 working (inspector-1)" in loss
+    assert "Finished: 2, the latest:\n- t2 [worker] Task 2: failed\n- t1 [worker] Task 1: done, #10" in loss
+    assert "- #40 The scaler divides by zero (by worker-2)" in loss  # a loose end
+    assert "- t2 [worker] Task 2 failed, and nothing builds on it" not in loss  # t7 waits for it
+    assert "- t30 [worker] Task 30\n- t31 [worker] Task 31\n- t32 [worker] Task 32\n- and 2 more" in text  # capped
+    lines = briefing_lines(graph, shown=2)
+    assert "- loss (lead planner-1): 1 working, 1 in review, 2 ready, 1 waiting, 1 blocked, 2 finished." in lines
+    assert "  Ready with no agent yet: t5 [worker] Task 5; t4 [worker] Task 4." in lines
+    assert "  Blocked: t7 [worker] Task 7, after t2 failed." in lines
+    assert "  Ready with no agent yet: t30 [worker] Task 30; t31 [worker] Task 31; and 3 more." in lines
+
+
+def test_a_node_reads_a_piece_with_its_inputs_what_waits_for_it_its_splits_citations_and_roll_up(running):
+    hub, admin, _ = running
+    board = hub.board
+    board.set("subforums", json.dumps({"loss": {"lead": "planner-1", "state": "open", "goal": "the loss"}}))
+    plan = board.add_task("planner-1", "Plan subforum loss", kind="lead", subforum="loss")
+    load = board.add_task("planner-1", "Load the data", role="worker", parent=plan, subforum="loss")
+    loaded = board.post(
+        "worker-1", "conclusion", "The data loads", "In 3 s.\n\nChanges: commit abc on branch t2.", task=load
+    )
+    board.update_task(load, status="done", result=loaded)
+    board.update_post(loaded, verdict="accepted")
+    fit = board.add_task("planner-1", "Fit the loss", role="worker", parent=plan, subforum="loss", after=[load])
+    fitted = board.post("worker-2", "conclusion", "The fit converges", "Chi2 1.1", task=fit, refs=[loaded])
+    board.update_task(fit, status="review", result=fitted, assignee="worker-2")
+    review = board.add_task("hub", f"Review #{fitted}", kind="review", post=fitted)
+    part = board.add_task("worker-2", "Plot the fit", role="worker", parent=fit, subforum="loss")
+    after = board.add_task("planner-1", "Write it up", role="worker", subforum="loss", after=[fit])
+    citing = board.post("worker-3", "finding", "The fit is good", "See it.", task=after, refs=[fitted])
+    board.add_task("planner-1", "Roll up subforum loss", kind="rollup", subforum="loss")
+    text = admin.get("/api/graph/node", task=f"t{review}")["text"]  # by any task of the piece
+    assert text.startswith(
+        f"Piece of work t{fit} [worker] Fit the loss (work), in loss (lead planner-1): under way, in review."
+    )
+    assert (
+        f"- t{fit} work, review, worker-2: #{fitted}" in text
+        and f"- t{review} review, open, no agent: no result" in text
+    )
+    assert f"Its result #{fitted} [conclusion] The fit converges: Chi2 1.1" in text
+    assert (
+        f"- t{load} [worker] Load the data (done): its result #{loaded} [conclusion, accepted] The data loads; Changes: commit abc on branch t2."
+        in text
+    )
+    assert f"Waiting for it: t{after} [worker] Write it up (ready)." in text
+    assert f"Split off it: t{part} [worker] Plot the fit (ready)." in text
+    assert f"It cites: #{loaded} (t{load} [worker] Load the data)." in text
+    assert f"Cited by: #{citing} (t{after} [worker] Write it up)." in text
+    assert f"Planned in t{plan} (lead, by no agent)." in text and "Its area's roll-up: t" in text
+    assert admin.get("/api/graph/node", post=str(fitted))["text"] == text  # by its result
+    planned = admin.get("/api/graph/node", task=str(plan))["text"]
+    assert planned.startswith(f"Task t{plan} is a planning task (lead, open, by no agent): it made t{load}")
+    for query, said in (
+        ({"task": "t99"}, "There is no task t99."),
+        ({"post": "99"}, "There is no post #99."),
+        ({}, "Name a task"),
+    ):
+        with pytest.raises(HubError, match=re.escape(said)):
+            admin.get("/api/graph/node", **query)
+    frontier = admin.get("/api/graph/frontier", area="loss")["text"]
+    assert frontier.startswith("## loss (lead planner-1, open):") and "## across areas" not in frontier
+    assert "## across areas" in admin.get("/api/graph/frontier", area="across")["text"]
+    with pytest.raises(HubError, match="There is no area nowhere"):
+        admin.get("/api/graph/frontier", area="nowhere")
+
+
+def test_planners_and_the_deputy_read_the_frontier_and_every_agent_reads_a_node():
+    for kind in ("work", "review", "answer", "dispatch", "lead", "decide", "summary"):
+        assert "graph_node" in board_tools(kind)
+    assert {kind for kind in STAFF if "graph_frontier" in board_tools(kind)} == {"dispatch", "lead", "decide"}
+    assert {"graph_node", "graph_frontier"} <= set(ADMIN_SPECS)
+
+
+def test_the_admin_lists_each_tasks_role_area_and_inputs_and_its_briefing_has_the_work_by_area(running):
+    hub, admin, _ = running
+    first = hub.board.add_task("admin", "Load the data", role="worker", subforum="")
+    hub.board.add_task("admin", "Fit the loss", role="fitter", after=[first])
+    tools = AdminTools(admin)
+    lines = tools.call("tasks", "{}").splitlines()
+    assert lines[-1] == f"task t{first + 1} p2 work open - [fitter] after t{first}: Fit the loss"
+    assert "# The work, by area: graph_frontier gives all of it, graph_node a piece" in briefing(hub.crew)
+    assert "- across areas: 1 ready, 1 waiting." in briefing(hub.crew)
+    assert tools.call("graph_node", json.dumps({"task": f"t{first}"})).startswith(f"Piece of work t{first} [worker]")
+    assert tools.call("graph_node", "{}") == "Error: Name a task of the piece, as t12, or a post of it."
+
+
+def test_a_task_reads_each_result_it_builds_on_whole_and_where_its_work_is():
+    body = "First line.\n" + "x" * 2000 + "\nChanges: commit abc123 on branch t7, see them with `f9-swarm diff 7`."
+    found = result_text(body, 1500)
+    assert len(found) <= 1500 and found.startswith("First line.") and found.endswith("`f9-swarm diff 7`.")
+    assert result_text("Short.\nChanges: commit a on branch t1.", 1500) == "Short.\nChanges: commit a on branch t1."
+    assert result_text("y" * 2000, 1500).endswith("\n...") and changes_of("no branch") is None

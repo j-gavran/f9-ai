@@ -93,6 +93,7 @@ def test_the_board_tools_are_served_over_mcp(tmp_path):
         "knowledge_search",
         "knowledge_read",
         *CODE_TOOLS,
+        "graph_node",
         "split_task",
         "report",
     }
