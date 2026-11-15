@@ -468,16 +468,18 @@ SKILL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         "summary has two sections: ## Introduction, the question or problem it takes on, how, and why it matters, "
         "starting with the subject itself, never its title, authors or speakers, event, date or links, which the "
         "base shows above it; and ## Main points, the most important things it does, finds or explains. The "
-        "conclusions are its main message. Keep to the main points, not every result and every number. Name other "
-        "documents as [[id]] to connect them, and write math in LaTeX between $ signs, as the paper does.",
+        "conclusions are its main message. It is as long as the document needs: you decide. The base embeds it, with "
+        "the title and the abstract, for search by meaning: name the subject precisely, in the words a reader would "
+        "search for, what it is about first. Name other documents as [[id]] to connect them, and write math in LaTeX "
+        "between $ signs, as the paper does.",
         {
             "document": {"type": "string", "description": "The document's id"},
             "summary": {
                 "type": "string",
-                "description": "## Introduction, two or three sentences on the subject itself, then ## Main points, "
-                "three to six bullets: nothing else, no title, speakers or links",
+                "description": "## Introduction, on the subject itself, then ## Main points, a bullet each: nothing "
+                "else, no title, speakers or links. As long as the document needs",
             },
-            "conclusions": {"type": "string", "description": "The main message, in one to three sentences"},
+            "conclusions": {"type": "string", "description": "The main message"},
             "topics": {
                 "type": "array",
                 "items": {"type": "string"},

@@ -221,15 +221,17 @@ The `librarian` specialist keeps the base in order and up to date. Unless its ta
 the documents without a summary, the most cited first, rewrites the summaries that are wrong or not in the
 template, fixes vague, wrong and duplicate topics, fetches again a source that changed, such as a forum thread that
 grew, and removes duplicates and withdrawn papers. It reads a document before it changes it. A summary follows a
-short template, for a reader who has not read the document:
+template, for a reader who has not read the document:
 
-- **Introduction**: the question or problem it takes on, how, and why it matters, in two or three sentences that
-  start with the subject itself: never its title, authors or speakers, event, date or links, which the page shows
-  above the summary. Its first sentence is the document's line in the lists;
-- **Main points**: the most important things it does, finds or explains, in three to six bullets;
-- **Conclusions**: its main message, in one to three sentences.
+- **Introduction**: the question or problem it takes on, how, and why it matters, starting with the subject itself:
+  never its title, authors or speakers, event, date or links, which the page shows above the summary. Its first
+  sentence is the document's line in the lists;
+- **Main points**: the most important things it does, finds or explains, a bullet each;
+- **Conclusions**: its main message.
 
-It keeps the main results, not every number. Open a subforum for it, such as *Summarize the anomaly-detection papers
+It is as long as the document needs, which the librarian decides. It has to be good: the base embeds it with the
+title and the abstract, for search by meaning, the map and the documents close to each other, so it names the subject
+precisely, in the words a reader would search for. Open a subforum for it, such as *Summarize the anomaly-detection papers
 of the knowledge base that have no summary*, or *Rewrite the summaries of the graphs topic that are not in the
 template*: `knowledge_list` goes through the documents of a topic.
 
