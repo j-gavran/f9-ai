@@ -1608,7 +1608,7 @@ async function viewCosts() {
   const users = costs.by_user.map((row) => `<tr><td>${esc(row.user || "unknown")}</td><td>${usd(row.usd)}</td><td>${row.tokens || 0}</td><td>${row.calls}</td></tr>`).join("");
   const none = '<div class="meta">Nothing spent yet.</div>';
   return `<div class="card goal"><div class="label">Costs</div><h2>What every subforum spent</h2>
-    <div class="stats"><div><strong>${usd(total.usd)}</strong><span>Claude and CERN</span></div><div><strong>${hours(total.gpu_hours)}</strong><span>GPU-hours</span></div>
+    <div class="stats"><div><strong>${usd(total.usd)}</strong><span title="CERN's models are free">Claude</span></div><div><strong>${hours(total.gpu_hours)}</strong><span>GPU-hours</span></div>
       <div><strong>${Number(total.kwh || 0).toFixed(2)}</strong><span>kWh</span></div><div><strong>${Number(total.tokens || 0).toLocaleString()}</strong><span>tokens</span></div></div>
     <div class="meta" style="margin-top:8px">Each subforum's page has its own costs, in detail.</div>
     ${front.master ? `<div class="acts" style="margin-top:8px">${resetCostsLink()} <span class="meta">for the swarm's masters</span></div>` : ""}</div>
@@ -1706,7 +1706,7 @@ async function viewMaster() {
   const none = (what) => `<div class="meta">${what}</div>`;
   return `<div class="card goal"><div class="label">Master</div><h2>The whole swarm, for its masters</h2>
       <div class="meta">Every subforum, process, server, runner and user. Each action asks why: the masters' log keeps it, and the subforum concerned hears of it on its log.</div></div>
-    <div class="card"><h3>Subforums</h3>${forums ? `<table><tr><th>Subforum</th><th>Owner</th><th>State</th><th>Claude and CERN</th><th>GPU-hours</th><th>Agents</th><th>Admin</th><th></th></tr>${forums}</table>` : none("None yet.")}</div>
+    <div class="card"><h3>Subforums</h3>${forums ? `<table><tr><th>Subforum</th><th>Owner</th><th>State</th><th title="CERN's models are free">Claude</th><th>GPU-hours</th><th>Agents</th><th>Admin</th><th></th></tr>${forums}</table>` : none("None yet.")}</div>
     <div class="card"><h3>Processes on the runners</h3>${jobs ? `<table><tr><th>Subforum</th><th>What</th><th>Model</th><th>Runner</th><th>Since</th><th></th></tr>${jobs}</table>` : none("None runs now.")}
       <div class="meta" style="margin-top:6px">A killed process's task goes to another agent; Kill and cancel ends the task too.</div></div>
     <div class="card"><h3>Model servers on the GPU pcs</h3>${servers.length ? `<table><tr><th>Pc</th><th>Model</th><th>Port</th><th>Slots in use</th><th>Started by</th><th></th></tr>${servers.join("")}</table>` : none("None runs now, as the runners last saw the pcs.")}
@@ -2153,7 +2153,7 @@ document.addEventListener("click", async (event) => {
   }
   if (extra.caps) {
     delete data.caps;
-    const dollars = prompt("The cap of its Claude and CERN spend, in dollars: 0 for none, empty to keep it.", "");
+    const dollars = prompt("The cap of its Claude spend, in dollars: 0 for none, empty to keep it.", "");
     if (dollars === null) return;
     const hours = prompt("The cap of its GPU time, in GPU-hours: 0 for none, empty to keep it.", "");
     if (hours === null) return;
@@ -3535,7 +3535,7 @@ function renderSide() {
     : "";
   const spend = front.spend || {};
   document.getElementById("side").innerHTML = `
-    <div class="card"><h3>Spend of the swarm</h3><div class="side-link"><span>Claude and CERN</span><b>$${Number(spend.usd || 0).toFixed(2)}</b></div>
+    <div class="card"><h3>Spend of the swarm</h3><div class="side-link"><span title="CERN's models are free">Claude</span><b>$${Number(spend.usd || 0).toFixed(2)}</b></div>
       <div class="side-link"><span>GPU-hours</span><b>${Number(spend.gpu_hours || 0).toFixed(2)}</b></div>
       <div class="meta" style="margin-top:6px"><a href="#/costs">By subforum, model and pledge</a></div></div>
     <div class="card"><h3>Open subforums</h3>${forums || '<div class="meta">None open.</div>'}<div class="meta" style="margin-top:6px"><a href="#/new">+ New subforum</a></div></div>
