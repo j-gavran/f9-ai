@@ -45,14 +45,20 @@ def hidden() -> list[str]:
     return found
 
 
-def bubblewrap(argv: list[str], writable: list[str]) -> list[str]:
-    """Return `argv` run in bubblewrap: the system read-only, the home and AFS empty, `writable` as they are."""
+def bubblewrap(argv: list[str], writable: list[str], readable: list[str] | None = None) -> list[str]:
+    """Return `argv` run in bubblewrap: the system read-only, the home and AFS empty, `writable` as they are, and
+    `readable` seen read-only, even inside a folder that is hidden or writable, such as a working directory in the
+    home that a command only reads.
+    """
     command = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"]  # noqa: S108  a /tmp of its own
     for path in hidden():
         command += ["--tmpfs", path]
     for path in writable:
         if Path(path).exists():
             command += ["--bind", path, path]
+    for path in readable or []:
+        if Path(path).exists():
+            command += ["--ro-bind", path, path]
     return [*command, "--die-with-parent", "--new-session", "--", *argv]
 
 

@@ -28,8 +28,8 @@ f9-swarm run --model claude-haiku-5.5 -m full -C /path/to/repo --json "task"   #
 
 - **The task.** The model sees only the task text and the files it reads. Name the files, say what done means
   and how to check it, and what must not change. One goal per task.
-- **Modes.** `-m none`, `read` (the default, with read-only git), `write` (edits inside `-C`) or `full` (also
-  bash). Use the least that works. Never pass `--allow-outside` or `--no-guard` unless the user asks.
+- **Modes.** `-m none`, `read` (the default, with read-only git and commands in a sandbox that changes nothing),
+  `write` (edits inside `-C`) or `full` (also bash). Use the least that works. Never pass `--allow-outside` or `--no-guard` unless the user asks.
 - **The result.** `--json` prints `id`, `status`, `files_changed`, `cost_usd` and `final`, the report. Exit
   code 0 is done, 2 the turn limit or a full context, 1 an error. A run takes minutes, plus up to 3 to start a server, so run it
   in the background.

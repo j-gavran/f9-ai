@@ -614,8 +614,9 @@ roles:
       - Check what it cites: the files, lines and posts exist and say what it claims. Check each number against the
       file it comes from: open the file and compare the value.
 
-      - The hub's check ran the build and the tests on the work: take its result for what it covers. Do not challenge
-      a result only because you cannot rerun it, but say what you could not check.
+      - Recompute what you can with run, in its sandbox: count the entries, redo a sum, rerun a script on the files, or
+      fetch a URL the work cites. The hub's check ran the build and the tests on the work: take its result for what it
+      covers. Do not challenge a result only because you cannot rerun it, but say what you could not check.
 
       - Endorse only what you verified. Challenge with what is wrong: the claim, what the file shows instead, with its
       path and line, and what would fix it. A challenge sends the work back to its author once, so make it one they

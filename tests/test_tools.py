@@ -31,6 +31,8 @@ def test_modes_enable_their_tools(workdir):
     assert names == MODE_TOOLS["full"]
     assert "is unknown or disabled" in call(Tools(workdir, "read"), "bash", command="ls")
     assert "is unknown or disabled" in call(Tools(workdir, "read"), "write_file", path="x", content="")
+    # The modes without bash check in a sandbox: run, which changes nothing but its scratch.
+    assert MODE_TOOLS["read"][-1] == MODE_TOOLS["write"][-1] == "run" and "run" not in MODE_TOOLS["full"]
 
 
 def test_bad_arguments_are_reported(workdir):

@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import signal
 import subprocess
 import time
@@ -49,12 +50,16 @@ BASH_GUARD = [
 
 READ_TOOLS = ["read_file", "list_dir", "glob", "grep", "outline", "find_module", "git"]
 WRITE_TOOLS = [*READ_TOOLS, "write_file", "edit_file"]
-MODE_TOOLS = {"none": [], "read": READ_TOOLS, "write": WRITE_TOOLS, "full": [*WRITE_TOOLS, "bash"]}
+# The modes without bash run commands in a sandbox that changes nothing but their scratch: to check, not to change.
+MODE_TOOLS = {
+    "none": [], "read": [*READ_TOOLS, "run"], "write": [*WRITE_TOOLS, "run"], "full": [*WRITE_TOOLS, "bash"],
+}  # fmt: skip
 MODE_DESCRIPTIONS = {
     "none": "no tools, answer from the task text and your own knowledge only.",
-    "read": "read-only, you can inspect files and run read-only git commands, but cannot modify anything.",
-    "write": "you can read files anywhere and create or edit files inside the working directory, "
-    "but you cannot run commands.",
+    "read": "read-only, you can inspect files, run read-only git commands, and run commands in a sandbox that "
+    "changes nothing but its scratch folder, to check or compute something, but you cannot modify anything.",
+    "write": "you can read files anywhere and create or edit files inside the working directory, and run commands "
+    "in a sandbox that changes nothing but its scratch folder, to check or compute something.",
     "full": "you can read files, create or edit files inside the working directory, and run bash commands. "
     "Do nothing destructive or outward-facing: no git commit or push unless the task says so, no deleting "
     "files you did not create, no installing system packages, no long-running servers.",
@@ -137,6 +142,19 @@ TOOL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
             "replace_all": {"type": "boolean", "description": "Replace every occurrence (default false)"},
         },
         ["path", "old_string", "new_string"],
+    ),
+    "run": (
+        "Run a bash command in a sandbox, to check or compute something: it sees the system and the work, though not "
+        "the home or AFS, writes nothing but its scratch folder $TMPDIR, and reaches the network. Use it to count, "
+        "sum or recompute a claim's numbers, run a script or the tests on the files as they are, or fetch a URL, "
+        "such as `python3 -c '...'` or `curl -sI URL`. It cannot change the work: a command that writes elsewhere "
+        "fails. Starts in the working directory, without stdin, stdout and stderr combined; each call is a fresh "
+        "shell.",
+        {
+            "command": {"type": "string"},
+            "timeout": {"type": "integer", "description": "Seconds, default 120, capped by the harness"},
+        },
+        ["command"],
     ),
     "bash": (
         "Run a bash command in the working directory, without stdin, stdout and stderr combined. Use it to run "
@@ -596,6 +614,28 @@ class Tools:
 
     def bash(self, command: str, timeout: int = 120) -> str:
         """Run `command` with bash in the working directory and return its exit code and output."""
+        argv = ["bash", "-c", command]
+        writable = sandbox_dirs()
+        if writable is not None:
+            # A task of another user's subforum: its commands see its work, not the home of the user it runs as.
+            scratch = os.environ.get("TMPDIR")
+            argv = bubblewrap(argv, [str(self.workdir), *writable, *([scratch] if scratch else [])])
+        return self._shell(argv, command, timeout)
+
+    def run(self, command: str, timeout: int = 120) -> str:
+        """Run `command` with bash in a sandbox that writes nothing but the scratch, $TMPDIR, and return its exit code
+        and output: the whole system read-only, the home and AFS hidden, the network as it is.
+        """
+        if shutil.which("bwrap") is None:
+            raise ToolError("run needs bubblewrap (bwrap), which this machine lacks: say what you could not check.")
+        scratch = os.environ.get("TMPDIR")
+        argv = bubblewrap(["bash", "-c", command], [scratch] if scratch else [], [str(self.workdir)])
+        return self._shell(argv, command, timeout)
+
+    def _shell(self, argv: list[str], command: str, timeout: int) -> str:
+        """Run `argv`, which runs bash command `command`, in the working directory for at most `timeout` seconds, and
+        return its exit code and output.
+        """
         timeout = max(1, min(int(timeout), self.config.max_bash_timeout))
         if self.config.guard:
             for pattern, reason in BASH_GUARD:
@@ -610,12 +650,6 @@ class Tools:
             "NO_COLOR": "1",
             "PYTHONDONTWRITEBYTECODE": "1",
         }
-        argv = ["bash", "-c", command]
-        writable = sandbox_dirs()
-        if writable is not None:
-            # A task of another user's subforum: its commands see its work, not the home of the user it runs as.
-            scratch = os.environ.get("TMPDIR")
-            argv = bubblewrap(argv, [str(self.workdir), *writable, *([scratch] if scratch else [])])
         # A new session lets a timeout kill the whole process group, not only bash.
         process = subprocess.Popen(
             argv,
