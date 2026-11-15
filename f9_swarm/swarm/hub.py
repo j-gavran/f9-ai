@@ -30,6 +30,7 @@ from f9_swarm.agents.claude import ClaudeModel
 from f9_swarm.agents.runs import RunStore
 from f9_swarm.agents.transcript import RUN_ID, run_events
 from f9_swarm.atlas.search import AtlasTools, McpError
+from f9_swarm.board_graph.graph import WorkGraph, work_graph
 from f9_swarm.compute.embed import embed, embedding_model
 from f9_swarm.compute.hosts import Host, HostState, HostUnavailable, LocalModel, host_report, model_power
 from f9_swarm.config import Config, check_effort, config_path, load_config, parse_crew
@@ -340,6 +341,7 @@ class Hub:
         self._config_mtime = self._mtime()
         self.desk = AdminDesk(config, self.board, directory, self.crew)
         self.checker = Checker(config, self.board, directory, self.crew)
+        self._graph: tuple[int, WorkGraph] | None = None  # the work graph, and the board's version it is of
         stored = self.board.get("crew")
         if stored or self.crew.executor.shared:
             # On the swarm, a subforum's crew is the one its owner picked on its website, and none until they do. A
@@ -424,6 +426,13 @@ class Hub:
             "check": command_of(board, self.config),
             "atlas": self.crew.owner_atlas(),  # whether its agents may read ATLAS Search, through the owner's runner
         }
+
+    def graph(self) -> WorkGraph:
+        """Return the work graph of the subforum, built again only after a write to the board."""
+        version = self.board.version
+        if self._graph is None or self._graph[0] != version:
+            self._graph = (version, work_graph(self.board, self.crew.subforums()))
+        return self._graph[1]
 
     # Writes, each checked against the caller's powers.
 
@@ -2086,6 +2095,8 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
             return dataclasses.asdict(skill)
         if parts == ["tasks"]:
             return board.tasks(query.get("status"))
+        if parts == ["graph"]:  # the work as a graph, which the Graph tab draws
+            return hub.graph().to_json()
         if len(parts) == 2 and parts[0] == "tasks":
             task = board.get_task(_int(parts[1], "task"))
             if task is None:
