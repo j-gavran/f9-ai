@@ -64,7 +64,7 @@ def test_a_library_kept_before_revisions_gets_them_as_it_opens(tmp_path):
     db.execute(OLD_ROLES)
     db.execute(
         "INSERT INTO roles (name, like, description, prompt, source, user, created) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        ("root-expert", "worker", "Knows ROOT.", "Books histograms.", "admin", "ann", 1.0),
+        ("root-expert", "worker", "Knows ROOT.", "Books histograms.", "user", "ann", 1.0),
     )
     db.commit()
     db.close()

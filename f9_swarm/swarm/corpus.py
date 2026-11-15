@@ -297,7 +297,7 @@ not post 12 of subforum b. Times are seconds since 1970.
   turn with its tool calls, and their outputs cut at {OUTPUT_CHARS} characters. `report.md` there is the final report.
 - `prompts/`: the prompts the swarm runs with now, version `{version}` (`config` for those of the config):
   `admin.md`, the Admin's manual; `roles/<role>.md`, each role's prompt; `specialists/<name>.md`, each specialist's
-  and each role an Admin made, which the role library keeps; `skills/<name>.md`, the know-how of each skill, of the
+  and each role a user added, which the role library keeps; `skills/<name>.md`, the know-how of each skill, of the
   skills files and of the skill library, and `skills/INDEX.md`, what each skill is for and who has it.
 
 ## The labels

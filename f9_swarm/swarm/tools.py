@@ -465,15 +465,17 @@ SKILL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         "Keep the summary and the conclusions you wrote of a document of the knowledge base, with three to five "
         "topics, which it gets besides those it has: the topics of the base where one fits, as knowledge_topics "
         "lists them, else new ones of a few words, such as the method, the physics and the data it is about. The "
-        "summary has two sections, ## Introduction, what the text is about, and ## Main points, the most important "
-        "things it does or explains; the conclusions are its main message. Keep to the main points, not every result "
-        "and every number. Name other documents as [[id]] to connect them, and write math in LaTeX between $ signs, "
-        "as the paper does.",
+        "summary has two sections: ## Introduction, the question or problem it takes on, how, and why it matters, "
+        "starting with the subject itself, never its title, authors or speakers, event, date or links, which the "
+        "base shows above it; and ## Main points, the most important things it does, finds or explains. The "
+        "conclusions are its main message. Keep to the main points, not every result and every number. Name other "
+        "documents as [[id]] to connect them, and write math in LaTeX between $ signs, as the paper does.",
         {
             "document": {"type": "string", "description": "The document's id"},
             "summary": {
                 "type": "string",
-                "description": "## Introduction, in two or three sentences, then ## Main points, three to six bullets",
+                "description": "## Introduction, two or three sentences on the subject itself, then ## Main points, "
+                "three to six bullets: nothing else, no title, speakers or links",
             },
             "conclusions": {"type": "string", "description": "The main message, in one to three sentences"},
             "topics": {

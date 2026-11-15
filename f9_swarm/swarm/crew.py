@@ -24,7 +24,7 @@ from f9_swarm.swarm.checks import facts, hold
 from f9_swarm.swarm.closures import table
 from f9_swarm.swarm.executor import Executor, LocalExecutor, task_key, task_of_key
 from f9_swarm.swarm.library import QUERY as LIBRARY_QUERY
-from f9_swarm.swarm.library import SKILL_QUERY, Library, description_of
+from f9_swarm.swarm.library import SKILL_QUERY, Library
 from f9_swarm.swarm.lifecycle import GONE, discard, scratch_of
 from f9_swarm.swarm.powers import Actor, Forbidden
 from f9_swarm.swarm.quota import LIMIT_EXIT
@@ -491,7 +491,7 @@ class Crew:
             raise BoardError(
                 f"Role {role} was retired from the role library: hire another, or make a role of another name."
             )
-        if kept is not None and kept["like"] in self.config.roles:  # a role an Admin made for another subforum
+        if kept is not None and kept["like"] in self.config.roles:  # a role of the library: a specialist, or a user's
             if like not in ("", kept["like"]) or prompt not in ("", kept["prompt"]):
                 raise BoardError(
                     f"Role {role} is in the role library already: hire it as it is, or make a role of another name."
@@ -568,12 +568,12 @@ class Crew:
         for item in self.board.inbox("admin"):
             if item["kind"] == "crew":
                 self.board.resolve(item["id"], f"hired {', '.join(names)}")
-        if self.library is not None and spec != role:  # a specialist, or a role made like another: every subforum's
-            if kept is None:
-                source = "specialists" if specialist is not None else "admin"
-                about = specialist.description if specialist is not None else description_of(own, role, spec)
-                models = specialist.models if specialist is not None else []
-                self.library.add(role, spec, about, own, models, source, self.board.forum, self.board.get("owner"))
+        if self.library is not None and spec != role:  # a specialist is every subforum's; a role made up, its own
+            if kept is None and specialist is not None:
+                self.library.add(
+                    role, spec, specialist.description, own, specialist.models, "specialists", self.board.forum,
+                    self.board.get("owner"),
+                )  # fmt: skip
             self.library.hired(role, len(names))
         if self.library is not None:
             for given in has:

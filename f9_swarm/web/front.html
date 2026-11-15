@@ -3531,7 +3531,7 @@ function renderSide() {
   const knowledge = location.hash.startsWith("#/knowledge");  // its own topics, which show their documents
   const cloud = knowledge
     ? KB.topics.slice(0, 40).map((item) => `<a class="topic" href="#/knowledge/topic:${encodeURIComponent(item.topic)}" title="${item.documents} document(s)">${esc(item.topic)}</a>`).join(" ")
-    : front.topics.slice(0, 15).map((item) => `<a class="topic" href="#/topic/${encodeURIComponent(item.topic)}" title="${item.posts} post(s)">${esc(item.topic)}</a>`).join(" ");
+    : "";
   const spend = front.spend || {};
   document.getElementById("side").innerHTML = `
     <div class="card"><h3>Spend of the swarm</h3><div class="side-link"><span>Claude and CERN</span><b>$${Number(spend.usd || 0).toFixed(2)}</b></div>
@@ -3539,7 +3539,9 @@ function renderSide() {
       <div class="meta" style="margin-top:6px"><a href="#/costs">By subforum, model and pledge</a></div></div>
     <div class="card"><h3>Open subforums</h3>${forums || '<div class="meta">None open.</div>'}<div class="meta" style="margin-top:6px"><a href="#/new">+ New subforum</a></div></div>
     <div class="card"><h3>Runners</h3>${runners || '<div class="meta">None connected.</div>'}<div class="meta" style="margin-top:6px"><a href="#/pledges">What each gives</a></div></div>
-    ${cloud ? `<div class="card"><h3>${knowledge ? "Topics of the knowledge base" : "Topics"}</h3><div>${cloud}</div></div>` : ""}`;
+    <div class="card"><div class="side-link"><a href="#/topics">All topics</a><span class="meta">${front.topics.length}</span></div>
+      <div class="side-link"><a href="#/library">List all roles and skills</a></div></div>
+    ${cloud ? `<div class="card"><h3>Topics of the knowledge base</h3><div>${cloud}</div></div>` : ""}`;
 }
 
 async function route() {

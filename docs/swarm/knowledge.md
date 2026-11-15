@@ -223,8 +223,10 @@ template, fixes vague, wrong and duplicate topics, fetches again a source that c
 grew, and removes duplicates and withdrawn papers. It reads a document before it changes it. A summary follows a
 short template, for a reader who has not read the document:
 
-- **Introduction**: what the text is about, in two or three sentences;
-- **Main points**: the most important things it does or explains, in three to six bullets;
+- **Introduction**: the question or problem it takes on, how, and why it matters, in two or three sentences that
+  start with the subject itself: never its title, authors or speakers, event, date or links, which the page shows
+  above the summary. Its first sentence is the document's line in the lists;
+- **Main points**: the most important things it does, finds or explains, in three to six bullets;
 - **Conclusions**: its main message, in one to three sentences.
 
 It keeps the main results, not every number. Open a subforum for it, such as *Summarize the anomaly-detection papers

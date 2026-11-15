@@ -32,11 +32,15 @@ def test_the_library_keeps_a_role_once_by_its_name_and_finds_it_by_words(tmp_pat
     )  # fmt: skip
     assert not library.add("tnanalysis-expert", "worker", "Another", "Another prompt")  # a name is one role
     assert library.get("tnanalysis-expert")["models"] == ["qwen3.8-27b"]
-    library.add("ml-engineer", "worker", "", "Trains and debugs the networks. Knows PyTorch.", forum="talk", user="ann")
+    library.add(
+        "ml-engineer", "worker", "", "Trains and debugs the networks. Knows PyTorch.", source="user", user="ann"
+    )
     made = library.get("ml-engineer")
-    assert (made["description"], made["source"], made["forum"], made["user"]) == (
-        "Trains and debugs the networks", "admin", "talk", "ann",
-    )  # fmt: skip  # a role an Admin made is described by its prompt's first sentence
+    assert (made["description"], made["source"], made["user"]) == (
+        "Trains and debugs the networks", "user", "ann",
+    )  # fmt: skip  # a role a user added is described by its prompt's first sentence when they give no description
+    with pytest.raises(ValueError, match="comes from one of specialists, user, not 'admin'"):
+        library.add("aml9-kb-ingester", "worker", "Ingests.", "Ingest the talks.", source="admin")  # never kept
     library.hired("tnanalysis-expert", 3)
     assert [role["name"] for role in library.roles()] == ["tnanalysis-expert", "ml-engineer"]  # the most hired first
     assert [role["name"] for role in library.search("histogramming")] == ["tnanalysis-expert"]
@@ -80,24 +84,24 @@ def two(config_file, tmp_path):
     library.close()
 
 
-def test_a_role_an_admin_makes_is_kept_in_the_library_and_hired_as_it_is_in_another_subforum(two):
+def test_a_role_an_admin_makes_up_stays_with_its_subforum_and_a_users_role_is_every_subforums(two):
     (first, second), library = two
     prompt = "Knows ROOT and its histograms. Writes C++ that the analysis builds."
-    first.crew.hire("admin", "root-expert", "m", like="worker", prompt=prompt)
-    kept = library.get("root-expert")
-    assert (kept["like"], kept["prompt"], kept["source"], kept["user"], kept["hires"]) == (
-        "worker", prompt, "admin", "user-0", 1,
-    )  # fmt: skip
-    assert kept["forum"] == first.board.forum
-    assert "1 role of the role library" in second.crew.describe()  # the Admin learns of it
-    with pytest.raises(BoardError, match="in the role library already"):
-        second.crew.hire("admin", "root-expert", "m", like="worker", prompt="Something else")
-    [hired] = second.crew.hire("admin", "root-expert", "m")
+    [made] = first.crew.hire("admin", "root-expert", "m", like="worker", prompt=prompt)
+    assert library.get("root-expert") is None  # it fits its subforum alone: no other subforum's Admin finds it
+    assert (first.board.actor(made)["spec"], first.board.actor(made)["prompt"]) == ("worker", prompt)  # its own copy
+    assert "role library" not in second.crew.describe()
+    [other] = second.crew.hire("admin", "root-expert", "m", like="worker", prompt="Books histograms with RDataFrame.")
+    assert second.board.actor(other)["prompt"] == "Books histograms with RDataFrame."  # a role of its own, of the name
+    library.add("tnanalysis-expert", "worker", "Knows TNAnalysis.", "You know TNAnalysis.", source="user", user="ann")
+    assert "1 role of the role library" in second.crew.describe()  # a user's role: the Admins learn of it
+    [hired] = second.crew.hire("admin", "tnanalysis-expert", "m")
     agent = second.board.actor(hired)
-    assert (agent["spec"], agent["prompt"]) == ("worker", prompt) and library.get("root-expert")["hires"] == 2
-    assert [role["name"] for role in Direct(second, ADMIN).get("/api/roles", q="histograms")] == ["root-expert"]
-    said = AdminTools(Direct(second, ADMIN)).call("roles", json.dumps({"query": "ROOT C++"}))
-    assert "- root-expert (like worker; made by an Admin; hired 2 times): Knows ROOT" in said  # of a swarm of its own
+    assert (agent["spec"], agent["prompt"]) == ("worker", "You know TNAnalysis.")
+    assert library.get("tnanalysis-expert")["hires"] == 1
+    assert [role["name"] for role in Direct(second, ADMIN).get("/api/roles", q="TNAnalysis")] == ["tnanalysis-expert"]
+    said = AdminTools(Direct(second, ADMIN)).call("roles", json.dumps({"query": "TNAnalysis"}))
+    assert "- tnanalysis-expert (like worker; added by ann; hired 1 times): Knows TNAnalysis" in said
     assert "Hire one by its name, as it is" in said
 
 
@@ -182,21 +186,41 @@ def test_every_task_and_post_tells_the_version_of_the_prompts_its_subforum_runs_
     assert hub.board.get_post(hub.board.post("admin", "guidance", "Profile it"))["version"] == "v2"
 
 
-def test_the_daemon_keeps_the_roles_admins_made_in_the_library_and_embeds_them(swarm, runner, tmp_path, monkeypatch):  # noqa: F811
+def test_the_daemon_forgets_the_roles_admins_made_up_that_a_library_kept_before(swarm, runner, tmp_path, monkeypatch):  # noqa: F811
     daemon, config, _ = swarm
     forum = join(daemon, config, runner.token, repository(tmp_path / "a"))
     board = daemon.board.scope(forum)
     board.add_actor("root-expert-1", "member", role="root-expert", spec="worker", prompt="Knows ROOT.")
-    assert daemon.seed_library() == 1 and daemon.seed_library() == 0  # once
-    kept = daemon.library.get("root-expert")
-    assert (kept["forum"], kept["source"], kept["user"]) == (forum, "admin", board.get("owner"))
-    assert daemon.hubs[forum].crew.library is daemon.library  # its Admin finds it
-    if not daemon.library.vectors:
-        return
-    monkeypatch.setattr(daemon.pool, "embed", lambda texts, query=False: [vec(1, 0) for _ in texts])
-    daemon.embed_round("qwen3-embedding-0.6b")
-    assert daemon.library.unembedded(10) == []
-    assert daemon.library_page(ME)["roles"][0]["name"] == "root-expert"  # on the Library tab, for every user
+    library = daemon.library
+    with library._lock:  # as a library of before kept a role an Admin made up, with its revision
+        library._db.execute(
+            "INSERT INTO roles (name, like, description, prompt, source, forum, user, created)"
+            " VALUES ('aml9-kb-ingester', 'worker', 'Ingests the talks.', 'Ingest the talks.', 'admin', ?, 'ann', 1.0)",
+            (forum,),
+        )
+        made = library._db.execute("SELECT id FROM roles WHERE name = 'aml9-kb-ingester'").fetchone()[0]
+        library._db.execute("INSERT INTO pending (role) VALUES (?)", (made,))
+        library._db.execute(
+            "INSERT INTO revisions (kind, name, revision, description, text, by, created)"
+            " VALUES ('role', 'aml9-kb-ingester', 1, 'Ingests the talks.', 'Ingest the talks.', 'ann', 1.0)"
+        )
+    vectors = library.vectors
+    if vectors:
+        monkeypatch.setattr(daemon.pool, "embed", lambda texts, query=False: [vec(1, 0) for _ in texts])
+        daemon.embed_round("qwen3-embedding-0.6b")
+        with library._lock:
+            assert library._db.execute("SELECT COUNT(*) FROM vec_roles WHERE rowid = ?", (made,)).fetchone()[0] == 1
+    with library._lock:  # and it waits to be embedded anew, as after another embedding model
+        library._db.execute("INSERT OR IGNORE INTO pending (role) VALUES (?)", (made,))
+    assert daemon.seed_library() == 0  # nothing new: the role its Admin made up stays the subforum's
+    assert library.get("aml9-kb-ingester") is None and library.get("root-expert") is None
+    assert library.history("role", "aml9-kb-ingester") == [] and library.search("Ingest") == []
+    with library._lock:
+        assert library._db.execute("SELECT COUNT(*) FROM pending WHERE role = ?", (made,)).fetchone()[0] == 0
+        if vectors:
+            assert library._db.execute("SELECT COUNT(*) FROM vec_roles WHERE rowid = ?", (made,)).fetchone()[0] == 0
+    assert "aml9-kb-ingester" not in {role["name"] for role in daemon.library_page(ME)["roles"]}
+    assert daemon.hubs[forum].crew.library is daemon.library  # its Admin finds the library's others
 
 
 def test_a_role_of_the_library_says_where_it_comes_from():
