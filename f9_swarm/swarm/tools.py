@@ -20,6 +20,8 @@ MESSAGES = 30  # the latest messages the messages tool shows
 LIST_PER = 50  # documents on a page of knowledge_list
 ADD_SECONDS = 600.0  # an add of the knowledge base waits this long: a TeX source, Docling, the images, a file of CDS
 TAGS = 3  # topics that knowledge_search shows of each document
+LINKS_SHOWN = 12  # documents of each kind of connection that knowledge_read names, besides how many there are
+LINK_ORDER = ("similar", "cited by", "named by", "cites", "links")  # the closest kinds first
 REPORTS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "work": (
         "Finish your task. outcome is done (with your conclusion: the claim in the title, the evidence and how "
@@ -614,6 +616,28 @@ CODE_GUIDE = (
 )
 
 
+def connections_text(links: list[dict[str, Any]]) -> str:
+    """Return the documents a document connects to, for knowledge_read: by kind, the closest kinds first, each with
+    how many there are and the first LINKS_SHOWN of them, the most similar first; a paper that cites hundreds of
+    the base's documents would pass every tool's limit otherwise.
+    """
+    by_kind: dict[str, list[dict[str, Any]]] = {}
+    for link in links:
+        by_kind.setdefault(str(link["kind"]), []).append(link)
+    parts = []
+    for kind in sorted(
+        by_kind, key=lambda kind: (LINK_ORDER.index(kind) if kind in LINK_ORDER else len(LINK_ORDER), kind)
+    ):
+        found = sorted(by_kind[kind], key=lambda link: -float(link.get("score") or 0))
+        named = "; ".join(
+            f"{link['id']}{f' ({link["score"]:.2f})' if 'score' in link else ''} {link['title']}"
+            for link in found[:LINKS_SHOWN]
+        )
+        more = f"; and {len(found) - LINKS_SHOWN} more" if len(found) > LINKS_SHOWN else ""
+        parts.append(f"{kind} ({len(found)}): {named}{more}")
+    return f"Connects to {len(links)} document(s). " + ". ".join(parts) + "."
+
+
 class CodeTools:
     """The tools that read the code base through `client`, a client of the daemon: its repositories, their files,
     and the tools of codebase-memory-mcp on their indexes, each as a method of its name.
@@ -761,13 +785,7 @@ class SourceTools(CodeTools):
                 "Claude agent looks at them with Read, in the folder."
             )
         if found.get("links"):
-            lines.append(
-                "Connects to: "
-                + "; ".join(
-                    f"{link['id']} ({link['kind']}{f', {link["score"]:.2f}' if 'score' in link else ''}) {link['title']}"
-                    for link in found["links"]
-                )
-            )
+            lines.append(connections_text(found["links"]))
         return "\n".join(lines)
 
     def _code_read(self, project: str, path: str = "", offset: int = 0) -> str:

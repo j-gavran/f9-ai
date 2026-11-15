@@ -1384,3 +1384,16 @@ def test_the_images_of_a_page_come_within_their_time_and_the_page_without_the_re
     found = kb.add(url, "worker-1")
     assert found["title"] == "Plots" and found["images"] == []  # kept, without its images
     assert not any(address.endswith(".png") for address in web.asked)
+
+
+def test_a_document_that_cites_hundreds_of_others_reads_with_its_connections_counted_not_listed():
+    from f9_swarm.swarm.tools import LINKS_SHOWN, connections_text
+
+    links = [{"id": f"arxiv-{n}", "title": f"Cited paper {n}", "kind": "cites"} for n in range(572)]
+    links += [{"id": f"arxiv-c{n}", "title": f"Citing paper {n}", "kind": "cited by"} for n in range(97)]
+    links += [{"id": f"arxiv-s{n}", "title": f"Close paper {n}", "kind": "similar", "score": n / 10} for n in range(8)]
+    text = connections_text(links)
+    assert text.startswith("Connects to 677 document(s). similar (8): arxiv-s7 (0.70) Close paper 7; arxiv-s6 (0.60)")
+    assert "cited by (97): arxiv-c0 Citing paper 0;" in text and f"; and {97 - LINKS_SHOWN} more" in text
+    assert text.index("similar (8)") < text.index("cited by (97)") < text.index("cites (572)")
+    assert f"and {572 - LINKS_SHOWN} more" in text and len(text) < 5000  # 88k characters when every one was named
