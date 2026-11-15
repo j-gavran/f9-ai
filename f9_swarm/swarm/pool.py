@@ -29,6 +29,7 @@ from f9_swarm.swarm.allocations import ALL, SETTING, Allocations, taken_out, who
 from f9_swarm.swarm.board import SHARE, YOURS, Board, BoardError
 from f9_swarm.swarm.codebase import CODE
 from f9_swarm.swarm.executor import Executor
+from f9_swarm.swarm.knowledge import MAX_BYTES
 from f9_swarm.swarm.quota import CENT, EXTRA_SHARE, EXTRA_VARIABLE, LIMIT_EXIT, blocked, clock, hold
 from f9_swarm.swarm.reservations import Reservation
 from f9_swarm.swarm.roles import slots
@@ -42,7 +43,7 @@ ATLAS = "atlas-search"  # the readiness of ATLAS Search, for a runner: its user'
 DOCLING = "docling"  # the readiness of Docling, for a runner: of a version that reads PDFs, with Docling installed
 TUNNEL = "cern-tunnel"  # the readiness of the way to CERN, for a runner: its tunnel runs, or it is at CERN
 PART_BYTES = 2_000_000  # of a file a runner sends back in parts, such as a PDF of CDS: each fits a request's limit
-FILE_BYTES = 50_000_000  # of such a file, at most: the knowledge base's MAX_BYTES
+FILE_BYTES = MAX_BYTES  # of such a file, at most: the knowledge base's
 UNLIMITED = 1_000_000
 MAX_PLEDGE = 20  # agents at once a user may pledge on one model
 MIN_CLAUDE = 5  # agents at once in all, on the Claude models, of a pledge of a Claude account

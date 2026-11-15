@@ -64,7 +64,7 @@ from f9_swarm.swarm.codebase import CodeBase, CodeError, Memory, Missing
 from f9_swarm.swarm.crew import TAKEN_SKILLS, capacity_of
 from f9_swarm.swarm.executor import task_key
 from f9_swarm.swarm.hub import LOGO, Hub, NotFound, check_crew, crew_options, route
-from f9_swarm.swarm.knowledge import FETCH_SECONDS, FIND, Knowledge, KnowledgeError, Page
+from f9_swarm.swarm.knowledge import FETCH_SECONDS, FIND, MAX_BYTES, Knowledge, KnowledgeError, Page
 from f9_swarm.swarm.lens import COOKIE, HOP, HOST, HOURS, Lens
 from f9_swarm.swarm.library import CONFIG, EDITABLE, NOTE_CHARS, TEXT_CHARS, Library, description_of
 from f9_swarm.swarm.lifecycle import check_time, files_of, time_left
@@ -99,6 +99,8 @@ SOURCES = (
 VIA_SOURCE = {"board": "board", "agent": "subagent", "mcp": "session"}  # a tool's caller, as a source
 TIERS = ("local", "cern", "claude")  # where a model runs: the GPU pcs, the CERN AI Gateway, Claude
 BODY_LIMIT = 4_000_000  # bytes of a request
+FILE_LIMIT = MAX_BYTES * 4 // 3 + BODY_LIMIT  # of a request that adds a file to the knowledge base, in base64
+FILE_ROUTE = ["api", "knowledge", "documents"]  # where such a request goes
 KATEX = WEB / "katex"  # KaTeX, which typesets the knowledge base's math on the website
 STATIC = {".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2"}  # the kinds of file the daemon serves
 GZIP_BYTES = 32_000  # an answer this long goes compressed, to a client that takes gzip: the knowledge base's graph
@@ -1652,9 +1654,9 @@ class DaemonHandler(BaseHTTPRequestHandler):
         header = self.headers.get("Authorization", "")
         return header.removeprefix("Bearer ").strip() if header.startswith("Bearer ") else query.get("token", "")
 
-    def _body(self) -> dict[str, Any]:
+    def _body(self, limit: int = BODY_LIMIT) -> dict[str, Any]:
         length = int(self.headers.get("Content-Length") or 0)
-        if length > BODY_LIMIT:
+        if length > limit:
             raise BoardError("The request is too large.")
         data = json.loads(self.rfile.read(length) or b"{}") if length else {}
         if not isinstance(data, dict):
@@ -1669,8 +1671,8 @@ class DaemonHandler(BaseHTTPRequestHandler):
             if self.headers.get("Host", "").startswith(HOST):  # a page of Lens, or a call of one
                 self._lens(method, url.path, query)
                 return
-            data = self._body() if method == "POST" else {}
             parts = [part for part in url.path.split("/") if part]
+            data = self._body(FILE_LIMIT if parts == FILE_ROUTE else BODY_LIMIT) if method == "POST" else {}
             token = self._token(query)
             if method == "GET" and not parts:
                 self._send(200, page("front.html", refresh=str(swarm.config.swarm.refresh)).encode(), "text/html")

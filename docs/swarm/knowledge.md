@@ -48,7 +48,7 @@ for what its agents or its Admin add, with the agent named beside, such as *jang
 `knowledge_add`, `f9-swarm knowledge add` or the website's form takes:
 
 - **An arXiv paper**, by its id (`2401.01234`, `arXiv:hep-ph/0101001`) or link: its record and its TeX source,
-  or its PDF when it has none, or one larger than 50 MB. arXiv is asked once every 3 seconds at most, as its terms
+  or its PDF when it has none, or one larger than 150 MB. arXiv is asked once every 3 seconds at most, as its terms
   ask.
 - **A DOI**: its record, and the page or PDF it leads to when that is public. An arXiv DOI brings the paper.
 - **An INSPIRE record**, by its link, such as `inspirehep.net/literature/1124337`: through INSPIRE's API, as its

@@ -18,7 +18,7 @@ from f9_swarm.cern.gateway import CernModel, ready
 from f9_swarm.compute.hosts import LOCAL_EFFORTS, LocalModel
 from f9_swarm.config import Config, check_effort
 from f9_swarm.swarm.allocations import taken_out
-from f9_swarm.swarm.board import Board, BoardError, counted, mentioned, plural, task_ref, tool_counts
+from f9_swarm.swarm.board import URGENT, Board, BoardError, counted, mentioned, plural, task_ref, tool_counts
 from f9_swarm.swarm.checks import endorsed as endorsed_post
 from f9_swarm.swarm.checks import facts, hold
 from f9_swarm.swarm.closures import table
@@ -1720,7 +1720,7 @@ class Crew:
                         if self.picked()
                         else "Add tasks, have the big ones split, or retire the agents the work cannot use."
                     ),
-                    stakes=2,
+                    stakes=URGENT,  # the Admin wakes at once: every minute of an idle crew is lost
                 )  # fmt: skip
                 self.board.set("idle_since", str(now))  # the next item after as long again
 
@@ -1826,7 +1826,7 @@ class Crew:
             f"{counted(sum(waiting.values()), 'ready task')} wait with no free agent to take them: {roles}. Room to hire: "
             f"{', '.join(room)}. Hire for the roles that wait, as many as the tasks and the room allow."
         )
-        self.board.raise_item("admin", "hire", subject[: self.settings.title_chars * 3], stakes=2)
+        self.board.raise_item("admin", "hire", subject[: self.settings.title_chars * 3], stakes=URGENT)  # at once
 
     def over(self, task_id: int) -> bool:
         """Return whether task `task_id` is over, or gone: nothing waits for it any more."""

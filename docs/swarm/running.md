@@ -133,7 +133,8 @@ on your runner and your Claude login, which needs no pledge, being your own use 
 runner has no Claude, on a runner whose pledge gives the model; on a CERN or local model, the agents' own loop with
 the Admin's tools, on your runner or another's. When the check passes on the integration branch and no work is left,
 it hears of it at once, to write the final report and close the subforum. A blocker the crew could not help with, or
-that tags `@admin`, a challenged result, a message from outside the website or a pause wakes it at once too; other
+that tags `@admin`, a challenged result, a message from outside the website, a pause, agents with nothing to do or
+tasks that no agent takes wake it at once too; other
 items wait a little (`admin_wait_minutes`), so one wake handles several. Each wake starts from a short briefing and
 the notes the Admin left last time, so a wake costs about the same in the eighth hour as in the first.
 

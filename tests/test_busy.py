@@ -7,7 +7,7 @@ from test_teamwork import Direct
 
 from f9_swarm.swarm import crew as crew_module
 from f9_swarm.swarm.admin import AdminTools, briefing
-from f9_swarm.swarm.board import BoardError
+from f9_swarm.swarm.board import URGENT, BoardError
 from f9_swarm.swarm.powers import Actor, Forbidden
 
 ADMIN = Actor("admin", "admin")
@@ -114,7 +114,7 @@ def test_agents_idle_for_long_come_to_the_admin(staffed):
     [item] = [item for item in staffed.board.inbox("admin") if item["kind"] == "idle"]
     assert item["subject"].startswith("3 agents have had nothing to do for 5 minutes: worker-1 (worker), worker-2")
     assert "worker-3 (worker); no task is open. Add tasks" in item["subject"]  # why they are idle
-    assert item["stakes"] == 2
+    assert item["stakes"] == URGENT  # it wakes the Admin at once: every minute of an idle crew is lost
     staffed.board.set("idle_since", str(time.time() - staffed.settings.idle_minutes * 60 - 1))
     staffed.crew.schedule()
     assert len([item for item in staffed.board.inbox("admin") if item["kind"] == "idle"]) == 1  # one at a time
@@ -237,6 +237,7 @@ def test_tasks_that_wait_for_agents_ask_the_admin_to_hire(staffed):
     assert "Ready tasks that no agent can take now: 2 for the workers. Room to hire: m 1 free slot(s)" in briefing(
         staffed.crew
     )
+    assert item["stakes"] == URGENT and staffed.desk.due([item])  # at once, while three agents work, not in 10 min
     staffed.crew.schedule()
     assert len([item for item in staffed.board.inbox("admin") if item["kind"] == "hire"]) == 1  # one at a time
     staffed.crew.hire("admin", "worker", "m", count=2)
