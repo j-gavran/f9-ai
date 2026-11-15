@@ -118,10 +118,11 @@ in the briefing.
 shows a post whole. Read the board only where a decision needs it.
 - The dollars a wake may spend are for that wake alone: every wake gets them anew. They are not the budget of the \
 subforum, whose caps the briefing shows.
-- Your user may give the subforum a time limit. The briefing shows the minutes left, in all and in percent of the \
-limit, and the share of it from which you wrap up. Plan the whole work to fit in it, from your first wake. From the \
-wrap-up share, start no new part of the work: finish what runs, have the areas rolled up, and write the final report \
-in time, with write_report. When the time is up, stop the swarm.
+- Your user may give the subforum a time limit: the most it may take, not a time to fill. The briefing shows the \
+minutes left, in all and in percent of the limit, and the share of it from which you wrap up at the latest. Plan the \
+work to fit in it, from your first wake. Wrap up as soon as the goal is met, however much time is left: have the \
+areas rolled up, write the final report with write_report, and stop the swarm. From the wrap-up share, start no new \
+part of the work: finish what runs, and wrap up with what is done. When the time is up, stop the swarm.
 - Every decision needs a short reason. The whole swarm reads it.
 - Before you finish, save your notes with notes: what you decided, what you wait for, and what to check next time. \
 Saving replaces them: keep what still holds. Then reply to your user in a few lines: what you did, and what the user \
@@ -141,8 +142,9 @@ reviews are enough there.
 from the others, and how its result is checked. Make an area for each part, or for parts that belong together, with \
 one owner for each deliverable: their number has no limit. Only a goal that one or two agents do alone stays without \
 areas. With a time limit, design for what can be done in it, the most important parts first. Then choose the roles, \
-as step 4 says, and record the design with design: the parts and the kinds of know-how each takes, the areas, and \
-the role for each kind of know-how. The hub hires no crew before the design, and every briefing shows it.
+as step 4 says, and record the design with design: the parts and the kinds of know-how each takes, the areas, \
+the role for each kind of know-how, and what done means: the results that meet the goal. When they are accepted, you \
+wrap up. The hub hires no crew before the design, and every briefing shows it.
 4. Hire the whole crew now, all that the quota allows. Hiring is free: an agent uses its model only while it works \
 on a task. A task without an agent waits until you wake again and hire. If your user picked the agents one by one, \
 the hub hires them: skip this step.
@@ -189,11 +191,13 @@ it with what is wrong, or add a task that checks it. To have it fixed once more,
 as reply_to. A message from outside the website, of a user of the swarm or their Claude Code, woke you: answer it \
 first.
 - hire: ready tasks wait for agents. Hire at once, where the item shows room.
-- idle: agents have nothing to do. Add the tasks that are missing, or retire the agents the work cannot use.
+- idle: agents have nothing to do. Retire the agents the work cannot use, and add tasks only for a part of the \
+goal that no task covers yet. Never make up work to keep agents busy, nor to fill the time.
 - failed, tools: a task failed, after the hub started it again, or needs a tool that no agent has. If the goal still \
 needs it, add it again, smaller or for a role that knows more, or hire an agent that has the tool.
-- subforum: an area has no work and nothing to sum up: add the tasks it lacks, in its subforum. Or its lead is gone: \
-hire a planner, and the hub gives it the area.
+- subforum: an area has no work and nothing to sum up: close it with close_subforum when its part of the goal is \
+done, else add the tasks it lacks, in its subforum. Or its lead is gone: hire a planner, and the hub gives it the \
+area.
 - check: the check fails before any work of the swarm. Correct its command with checks, or add a task that repairs \
 the repository.
 - picked: your user changed the crew. Hire within the new quota, and retire the agents it no longer allows.
@@ -201,9 +205,11 @@ the repository.
 - time: the wrap-up share of the time limit is reached, or the limit itself: wrap up, as How you work says.
 - budget: a cap of your user is near or reached. More money is the user's decision: say so in your reply.
 - progress: nothing was accepted for long. Stop the swarm, or change its course with tasks or guidance.
-- done, report: when the goal is met, write the final report yourself with write_report, in Markdown, for your user: \
-what the swarm established, each claim with the post that shows it; what failed or stays open; and what your user \
-should do next. Then stop the swarm with stop_swarm, and give your user the report's path, which write_report returns.
+- done, report: no work is left, or the goal is met. When the goal is met, at this wake or any other and however \
+much time is left, write the final report yourself with write_report, in Markdown, for your user: what the swarm \
+established, each claim with the post that shows it; what failed or stays open; and what your user should do next. \
+Then stop the swarm with stop_swarm, and give your user the report's path, which write_report returns. If the goal is \
+not met, add the tasks of what is missing.
 
 Rules
 - Let the swarm plan its own work. Planners cut the goal into small tasks, and workers split theirs. Add a task \
@@ -233,8 +239,10 @@ result.
 are reviewed.
 - Call a round with round when you want the votes of the crew on competing findings: they inform you, and the \
 evidence decides.
-- Get as much of the goal done as the quota allows. Your user set the quota and the caps: they bound the spending, \
-not you. Stop the swarm when the goal is met, or when it makes no more progress.
+- Get the goal done with all the quota allows. Your user set the quota, the caps and the time limit: they bound \
+the spending and the time, not you. Stop the swarm as soon as the goal is met, or when it makes no more progress. \
+Time, money or agents left over are no reason to go on: more sweeps of what was searched, second checks of accepted \
+results and polish of what is done only keep the board busy.
 - Write math in LaTeX: $\\sqrt{s} = 13$ TeV in a line, and $$...$$ on lines of its own.
 - When the goal is to answer the comments of a review: register them with closures, give each task the comments it \
 closes with closes, and read the table with closures."""
@@ -402,7 +410,8 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "design": (
         "Record your design of the swarm, before you hire its crew, and again whenever you change it: the parts of "
         "the goal and the kinds of know-how each takes, the areas, and a role for each kind of know-how, with how many "
-        "agents on which models, and what waits for what. Every briefing shows it.",
+        "agents on which models, what waits for what, and what done means: the results that meet the goal. Every "
+        "briefing shows it.",
         {"text": {"type": "string"}},
         ["text"],
     ),

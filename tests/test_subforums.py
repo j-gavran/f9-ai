@@ -1,4 +1,5 @@
 import json
+import time
 
 import pytest
 from test_long_runs import CREW, ROLES, FakeProcess
@@ -305,8 +306,19 @@ def test_a_subforum_whose_lead_plans_nothing_is_planned_again_then_comes_to_the_
     forum.crew.check_subforums()
     [item] = [item for item in forum.board.inbox("admin") if item["kind"] == "subforum"]
     assert "Subforum loss has no work and nothing to roll up" in item["subject"]
+    assert "Close it with close_subforum when its part of the goal is done; else add the tasks" in item["subject"]
     forum.crew.check_subforums()
     assert len([item for item in forum.board.inbox("admin") if item["kind"] == "subforum"]) == 1
+
+
+def test_a_subforum_with_nothing_left_is_not_planned_again_once_the_swarm_wraps_up(forum):
+    forum.set_time("jang", 240, 80)
+    forum.board.set("created", str(time.time() - 200 * 60))  # 200 of its 240 minutes are used
+    finish_planning(forum)  # it created no task
+    for _ in range(2):
+        forum.crew.check_subforums()
+    assert len(lead_tasks(forum)) == 1  # no new part of the work starts: the Admin closes the area as it wraps up
+    assert not [item for item in forum.board.inbox("admin") if item["kind"] == "subforum"]
 
 
 def test_a_rejected_roll_up_opens_the_subforum_for_new_work_only(forum):

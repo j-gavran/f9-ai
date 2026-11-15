@@ -6,6 +6,7 @@ from test_crew import ROLES, STAFF, add_task, finish, make_swarm
 from test_teamwork import Direct
 
 from f9_swarm.swarm import crew as crew_module
+from f9_swarm.swarm import hub as hub_module
 from f9_swarm.swarm.admin import AdminTools, briefing
 from f9_swarm.swarm.board import URGENT, BoardError
 from f9_swarm.swarm.powers import Actor, Forbidden
@@ -113,7 +114,7 @@ def test_agents_idle_for_long_come_to_the_admin(staffed):
     staffed.crew.schedule()
     [item] = [item for item in staffed.board.inbox("admin") if item["kind"] == "idle"]
     assert item["subject"].startswith("3 agents have had nothing to do for 5 minutes: worker-1 (worker), worker-2")
-    assert "worker-3 (worker); no task is open. Add tasks" in item["subject"]  # why they are idle
+    assert "worker-3 (worker); no task is open. Retire the agents the work cannot use" in item["subject"]  # and why
     assert item["stakes"] == URGENT  # it wakes the Admin at once: every minute of an idle crew is lost
     staffed.board.set("idle_since", str(time.time() - staffed.settings.idle_minutes * 60 - 1))
     staffed.crew.schedule()
@@ -450,3 +451,82 @@ def test_the_admins_hold_plans_nothing_for_idle_agents_until_its_tasks_are_over(
     later = add_task(staffed, "Write the slides")
     staffed.set_hold(ADMIN, [later], "Slides first")
     assert staffed.set_hold(ADMIN, [], "The notes need not wait") == [] and staffed.state()["hold"] is None
+
+
+def idle_items(hub, kind="idle"):
+    return [item for item in hub.board.inbox("admin") if item["kind"] == kind]
+
+
+def test_the_admin_hears_once_no_work_is_left_without_a_check_however_much_time_is_left(staffed, monkeypatch):
+    staffed.set_time("jang", 240, 80)
+
+    def accepted(title):
+        task = add_task(staffed, title)
+        staffed.check_done()
+        assert idle_items(staffed, "done") == []  # its work is open
+        staffed.crew.schedule()
+        report = finish(staffed, task, title=title)
+        staffed.check_done()
+        assert idle_items(staffed, "done") == []  # its conclusion is to be reviewed and decided
+        staffed.decide(ADMIN, {"posts": [report["post"]], "verdict": "accepted", "reason": "It holds."})
+        for task in staffed.board.tasks():  # its review ends with the decision
+            if task["status"] in ("open", "assigned", "working"):
+                staffed.board.update_task(task["id"], status="cancelled")
+
+    staffed.check_done()
+    assert idle_items(staffed, "done") == []  # nothing is accepted yet: the start
+    accepted("The base holds 3350 documents")
+    staffed.check_done()
+    assert idle_items(staffed, "done") == []  # the planners plan first, for the agents idle by then
+    monkeypatch.setattr(hub_module, "DONE_GRACE", 0.0)
+    opinion = staffed.board.add_task("hub", "Second opinion on the count", role="worker", kind="opinion")
+    staffed.check_done()
+    assert idle_items(staffed, "done") == []  # a review of a result is still under way
+    staffed.board.update_task(opinion, status="cancelled")
+    staffed.check_done()
+    [item] = idle_items(staffed, "done")
+    assert item["stakes"] == URGENT
+    assert item["subject"].startswith("No work is left: every task of the work is over, and every conclusion decided.")
+    assert "If the goal is met, wrap up now, however much time is left (240 of 240 minutes now)" in item["subject"]
+    staffed.board.set("idle_since", str(time.time() - 3600))
+    staffed.crew.keep_busy()
+    assert idle_items(staffed) == []  # the item that no work is left asks the Admin more
+    staffed.check_done()
+    assert len(idle_items(staffed, "done")) == 1  # once
+    staffed.board.log("accept", "admin", "swarm", "One more holds.")  # accepted while the item waits
+    staffed.check_done()
+    assert len(idle_items(staffed, "done")) == 1  # it says so already
+    staffed.board.resolve(item["id"], "Not met: the topics are left.")
+    staffed.check_done()
+    [again] = idle_items(staffed, "done")  # of the conclusion accepted since
+    staffed.board.resolve(again["id"], "Not met still.")
+    staffed.check_done()
+    assert idle_items(staffed, "done") == []  # once for each conclusion accepted
+    accepted("The base has 900 topics")
+    staffed.check_done()
+    [third] = idle_items(staffed, "done")
+    assert third["id"] not in (item["id"], again["id"])
+
+
+def test_from_the_wrap_up_share_the_hub_plans_nothing_raises_no_idle_item_and_calls_no_round(staffed, monkeypatch):
+    staffed.set_time("jang", 240, 80)
+    staffed.board.set("created", str(time.time() - 200 * 60))  # 200 of its 240 minutes are used: it wraps up
+    staffed.board.set("idle_since", str(time.time() - 3600))  # its three workers are idle for an hour
+    staffed.crew.keep_busy()
+    assert plans(staffed) == [] and idle_items(staffed) == []  # no new part of the work starts
+    monkeypatch.setattr(staffed.crew.settings, "round_posts", 1)
+    staffed.post(Actor("worker-1", "member"), {"type": "finding", "title": "The loss is NaN at epoch 3"})
+    staffed.crew._round_checked = 0.0
+    staffed.crew.auto_round()
+    assert staffed.state()["round"] == 0  # its new posts call no round on the board
+    staffed.board.set("created", str(time.time()))  # in time again, as when a master gives it more
+    staffed.crew.keep_busy()
+    [item] = idle_items(staffed)
+    assert (
+        len(plans(staffed)) == 1 and "Retire the agents the work cannot use, and add tasks only for" in item["subject"]
+    )
+    assert item["subject"].endswith("Never work made up to keep them busy: once the goal is met, wrap up.")
+    assert "When the goal is met, plan nothing, and say so: the Admin wraps up." in plans(staffed)[0]["detail"]
+    staffed.crew._round_checked = 0.0
+    staffed.crew.auto_round()
+    assert staffed.state()["round"] == 1
