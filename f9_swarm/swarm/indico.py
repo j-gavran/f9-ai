@@ -28,7 +28,7 @@ GUIDE = (
     "minutes by words, as Indico's search box; indico_category lists a category's events between two days; "
     "indico_event shows an event's contributions with their speakers and files, or its timetable; indico_read reads a "
     "page or a file of Indico, such as slides, as text. To keep a file in the knowledge base, add its address with "
-    "knowledge_add."
+    "knowledge_add; the address of an event adds every talk of it."
 )
 SPECS: dict[str, tuple[str, dict[str, Any]]] = {
     "indico_search": (

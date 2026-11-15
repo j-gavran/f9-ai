@@ -3507,8 +3507,13 @@ async function kbAdd() {
   said.textContent = "Fetching it...";
   try {
     const doc = await kbApi("/api/knowledge/documents", {}, {source: input.value.trim()});
-    said.textContent = `Kept ${doc.title}.`;
     input.value = "";
+    if (doc.import) {  // an event of Indico: its talks come one by one
+      const found = doc.import;
+      said.textContent = `Adding ${found.adding} file(s) of the ${found.talks} talks of ${found.title} in the background${found.there ? `; ${found.there} there already` : ""}${found.left_out.length ? `; ${found.left_out.length} left out, cancelled or with nothing to read` : ""}.`;
+      return;
+    }
+    said.textContent = `Kept ${doc.title}.`;
     KB.fetched = 0;  // the graph anew, with it
     kbGo(kbHashOf([`near:${doc.id}`]));
   } catch (error) {

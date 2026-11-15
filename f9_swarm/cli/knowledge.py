@@ -11,7 +11,7 @@ from urllib.parse import urlencode
 
 from f9_swarm.config import Config
 from f9_swarm.swarm.client import HubError
-from f9_swarm.swarm.knowledge import RECORDS, SORTS, added_by, arxiv_id, clean_topics
+from f9_swarm.swarm.knowledge import RECORDS, SORTS, added_by, arxiv_id, clean_topics, import_said
 from f9_swarm.swarm.link import DaemonLink, user_token
 
 
@@ -137,7 +137,11 @@ def _act(args: argparse.Namespace, link: DaemonLink, token: str) -> int:
             data["content"] = base64.b64encode(args.file.read_bytes()).decode()
             data["filename"] = args.file.name
         found = link.call("POST", "/api/knowledge/documents", token, data, timeout=300)
-        _print(f"Kept {found['id']}: {found['title']}, in {found['folder']}")
+        _print(
+            import_said(found["import"])
+            if "import" in found
+            else f"Kept {found['id']}: {found['title']}, in {found['folder']}"
+        )
     elif action == "edit":
         changes: dict[str, Any] = {
             key: getattr(args, key) for key in ("title", "year") if getattr(args, key) is not None

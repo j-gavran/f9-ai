@@ -34,7 +34,8 @@ from urllib.parse import quote, urljoin, urlsplit
 import httpx
 
 from f9_swarm.compute import docling
-from f9_swarm.indico import SSO_HOSTS
+from f9_swarm.indico import SSO_HOSTS, IndicoConfig, event_of, talks_of
+from f9_swarm.log import logger
 from f9_swarm.swarm import layout
 
 ARXIV_API = "https://export.arxiv.org/api/query"
@@ -830,6 +831,7 @@ class Knowledge:
         uses_docling: bool = False,
         through_cern: Callable[[str], Page] | None = None,
         through_indico: Callable[[str, str], Page] | None = None,
+        indico: IndicoConfig | None = None,
     ) -> None:
         self.folder = _folder(folder)
         self.documents_dir = _folder(folder / "documents")
@@ -839,6 +841,8 @@ class Knowledge:
         self.through_cern = through_cern
         # A page or a file that Indico protects, fetched on the runner of the user who adds it, with their token.
         self.through_indico = through_indico
+        self.indico = indico  # the Indico whose events' addresses add every talk of them
+        self.imports: dict[str, threading.Thread] = {}  # the events of Indico whose talks are being added, by number
         self._lock = threading.RLock()
         self._arxiv_lock = threading.Lock()
         self._arxiv_next = 0.0
@@ -887,7 +891,8 @@ class Knowledge:
         what it holds. A source is an arXiv id or link, a DOI, or a web address: of a page, such as a forum thread,
         or of a PDF; or `content`, a file in base64 named `filename`, such as a PDF a person has, under `title` if
         given. The document is filed under `topics` too, besides those it has. The base keeps external sources
-        only: what the swarm writes itself stays on the board.
+        only: what the swarm writes itself stays on the board. The address of an event of Indico adds every talk of
+        it, in the background, and what it adds is returned: see add_event.
         """
         source = " ".join(source.split())
         if BARE_ADDRESS.match(source) and arxiv_id(source) is None:
@@ -903,6 +908,8 @@ class Knowledge:
             found = self._inspire(record.group(1))
         elif (record := CDS_LINK.match(source)) is not None:
             found = self._cds(record.group(1))
+        elif self.indico is not None and (event := event_of(self.indico, source)) is not None:
+            return self.add_event(event, who, forum, topics or [])
         elif source.startswith(("http://", "https://")):
             found = self._url(source, (self.owner_of(forum) if forum and self.owner_of else "") or who)
         else:
@@ -912,6 +919,79 @@ class Knowledge:
             )
         meta, files = found
         return self._store(meta, files, who, forum, topics or [])
+
+    def add_event(self, event: str, who: str, forum: str, topics: list[str]) -> dict[str, Any]:
+        """Add every talk of event `event` of Indico, by its number, for `who` of subforum `forum`, under `topics`, in
+        the background: its PDFs, else its other files, else its page when it has an abstract, each with the talk's
+        title, speakers and year; a talk that is there already, or cancelled, is left out. What Indico protects comes
+        through the runner of whom it is added for, with their Indico API token. Return what it adds.
+        """
+        user = (self.owner_of(forum) if forum and self.owner_of else "") or who
+        found = self._event(event, user)
+        items, left = talks_of(found)
+        adding = [item for item in items if not self._has(item["url"])]
+        with self._lock:
+            running = self.imports.get(event)
+            if running is not None and running.is_alive():
+                raise KnowledgeError(f"The talks of event {event} are being added already.")
+            thread = threading.Thread(
+                target=self._add_talks,
+                args=(event, adding, user, who, forum, topics),
+                daemon=True,
+                name=f"indico-{event}",
+            )
+            self.imports[event] = thread
+        thread.start()
+        talks = [talk for talk in found.get("contributions") or [] if isinstance(talk, dict)]
+        return {
+            "import": {
+                "event": event, "title": str(found.get("title") or ""), "url": str(found.get("url") or ""),
+                "talks": len(talks), "adding": len(adding), "there": len(items) - len(adding), "left_out": left,
+            }
+        }  # fmt: skip
+
+    def _event(self, event: str, user: str) -> dict[str, Any]:
+        """Return event `event` of Indico with its contributions, as its export gives it: as anyone sees it, or else as
+        `user` sees it, through their runner with their Indico API token.
+        """
+        assert self.indico is not None  # noqa: S101  an event's address is known by its Indico
+        url = f"{self.indico.url}/export/event/{event}.json?detail=contributions&pretty=no"
+        try:
+            found = event_in(self.fetch(url, {"Accept": "application/json"}))
+        except KnowledgeError:
+            found = None
+        if found is None and self.through_indico is not None:  # a protected one, as its user sees it
+            try:
+                found = event_in(self.through_indico(url, user))
+            except KnowledgeError as e:
+                raise KnowledgeError(f"Indico shows no event {event} to anyone: {e}") from None
+        if found is None:
+            raise KnowledgeError(f"Indico shows no event {event}: it does not exist, or {user} may not see it.")
+        return found
+
+    def _has(self, url: str) -> bool:
+        """Return whether a document of address `url` is in the base."""
+        with self._lock:
+            found = self._db.execute("SELECT 1 FROM documents WHERE source = ? OR url = ? LIMIT 1", (url, url))
+            return found.fetchone() is not None
+
+    def _add_talks(
+        self, event: str, items: list[dict[str, Any]], user: str, who: str, forum: str, topics: list[str]
+    ) -> None:
+        """Add `items`, the talks of event `event`, one after the other, each with its title, speakers and year."""
+        added, failed = 0, []
+        for item in items:
+            try:
+                meta, files = self._url(item["url"], user)
+                meta.update({key: item[key] for key in ("title", "authors", "year") if item[key]})
+                self._store(meta, files, who, forum, topics)
+                added += 1
+            except (KnowledgeError, OSError, sqlite3.Error) as e:
+                failed.append(f"{item['url']}: {e}")
+        logger.info(
+            f"The knowledge base added {added} of {len(items)} talks of Indico event {event} for {who}"
+            + (f"; failed: {'; '.join(failed[:10])}" if failed else "")
+        )
 
     def _arxiv(self, paper: str, version: str) -> tuple[dict[str, Any], dict[str, bytes]]:
         """Return the meta and the files of arXiv paper `paper`: its TeX source, or its PDF when it has none, or one
@@ -2685,3 +2765,29 @@ def topic_name(text: str) -> str:
     while len(kept) > 1 and kept[-1] in STOPWORDS:
         kept.pop()
     return "-".join(kept) if kept else (words[0][:TOPIC_CHARS] if words else "")
+
+
+def event_in(page: Page) -> dict[str, Any] | None:
+    """Return the event that `page`, an answer of Indico's export, holds: None when it holds none, as for an event
+    that its asker may not see.
+    """
+    try:
+        results = json.loads(page.text()).get("results")
+    except (ValueError, AttributeError):
+        return None
+    return results[0] if isinstance(results, list) and results and isinstance(results[0], dict) else None
+
+
+def import_said(found: dict[str, Any]) -> str:
+    """Return what an import of an event of Indico adds, `found` as add_event returns it under import, in words."""
+    left = found.get("left_out") or []
+    said = (
+        f"Adding {found.get('adding', 0)} file(s) of the {found.get('talks', 0)} talks of {found.get('title') or 'event'} "
+        f"{found.get('event', '')} in the background, each with the talk's title, speakers and year: they come into the "
+        "knowledge base one by one."
+    )
+    if found.get("there"):
+        said += f" {found['there']} there already."
+    if left:
+        said += f" Left out: {'; '.join(left[:8])}{f'; and {len(left) - 8} more' if len(left) > 8 else ''}."
+    return said
