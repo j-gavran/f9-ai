@@ -222,8 +222,8 @@ tools and budgets it gets, such as worker, and a prompt that says what it is for
 delivers and what it leaves to others.
 - Skills are know-how an agent gets beside its role, such as how to build a code base or run its tests. Give the \
 agents you hire the skills their work needs, with hire's skills: those of the crew tool, or of the skill library, \
-which keeps the skills of every subforum: search it with skills. When the work keeps needing know-how that no skill \
-has, make one with make_skill, in steps an agent follows: the library keeps it, for every subforum.
+which keeps the skills of the swarm and those users add: search it with skills. When the work keeps needing know-how \
+that no skill has, make one with make_skill, in steps an agent follows: your subforum keeps it.
 - Retire agents the work no longer needs, once their task is over: retiring stops the task. Promote or retire by the \
 work on the board: the scores only inform you. Overturn a penalty that is unfair with overturn.
 - Steer with pinned guidance posts. Message an agent only to correct it or to answer it.
@@ -367,7 +367,7 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     ),
     "make_skill": (
         "Make a skill: know-how that the agents you give it follow, beside their role, such as how to build and test "
-        "a code base. The skill library keeps it, for every subforum; give it with hire's skills.",
+        "a code base. Your subforum keeps it; give it with hire's skills.",
         {
             "name": {"type": "string", "description": "Its name: letters, digits, - and _"},
             "description": {"type": "string", "description": "What it is for, in a line"},

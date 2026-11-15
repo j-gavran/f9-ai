@@ -257,8 +257,9 @@ class Crew:
         return skill
 
     def make_skill(self, by: str, name: str, description: str, instructions: str) -> str:
-        """Make skill `name`, for `description`, with the know-how of `instructions`, as the Admin `by` asks: it joins
-        the skill library, for every subforum, and this subforum takes it. Return a line of what was done.
+        """Make skill `name`, for `description`, with the know-how of `instructions`, as the Admin `by` asks: this
+        subforum keeps it on its board, as it fits this subforum alone; the skill library never does. Return a line
+        of what was done.
         """
         name = name.strip()
         if not NAME.match(name) or name in RESERVED:
@@ -269,17 +270,10 @@ class Crew:
             skill = Skill(name, description, instructions)
         except ValueError as e:
             raise BoardError(str(e)) from e
-        if self.library is not None:
-            owner = self.board.get("owner")
-            self.library.add_skill(
-                name, skill.description, skill.instructions, [], [], "admin", self.board.forum, owner
-            )
-            self.take_skill(name)
-        else:  # a swarm of one's own: the subforum keeps it alone
-            taken = self.taken_skills()
-            taken[name] = {"description": skill.description, "instructions": skill.instructions, "tools": []}
-            self.board.set(TAKEN_SKILLS, json.dumps(taken))
-            self.config.skills = {**self.config.skills, name: skill}
+        taken = self.taken_skills()
+        taken[name] = {"description": skill.description, "instructions": skill.instructions, "tools": []}
+        self.board.set(TAKEN_SKILLS, json.dumps(taken))
+        self.config.skills = {**self.config.skills, name: skill}
         self.board.log("skill", by, name, f"Made the skill {name}: {skill.description}")
         return f"Made the skill {name}: give it with hire's skills."
 

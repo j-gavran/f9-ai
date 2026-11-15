@@ -61,7 +61,7 @@ from f9_swarm.swarm.board import (
 )
 from f9_swarm.swarm.client import HubError
 from f9_swarm.swarm.codebase import CodeBase, CodeError, Memory, Missing
-from f9_swarm.swarm.crew import TAKEN_SKILLS, capacity_of
+from f9_swarm.swarm.crew import capacity_of
 from f9_swarm.swarm.executor import task_key
 from f9_swarm.swarm.hub import LOGO, Hub, NotFound, check_crew, crew_options, route
 from f9_swarm.swarm.indico import SPECS as INDICO_SPECS
@@ -306,13 +306,13 @@ class Swarm:
             return self._views[forum]
 
     def seed_library(self) -> int:
-        """Keep in the library the specialists and the skills of the swarm and of each subforum, and the skills the
-        Admins made that the board still has: each once, by its name; and forget the roles Admins made up, which a
-        library kept before. Return how many are new.
+        """Keep in the library the specialists and the skills of the swarm and of each subforum: each once, by its
+        name; and forget the roles and the skills Admins made up, which a library kept before. Return how many are
+        new.
         """
         gone = self.library.forget_made_up()
         if gone:
-            logger.info(f"The role library keeps no role an Admin made up any more: {', '.join(gone)} left it")
+            logger.info(f"The library keeps no role or skill an Admin made up any more: {', '.join(gone)} left it")
         added = 0
         for specialist in self.config.specialists.values():
             added += self.library.add(
@@ -338,12 +338,6 @@ class Swarm:
                         skill.name, skill.description, skill.instructions, skill.agents, skill.tools, "skills", forum,
                         owner,
                     )  # fmt: skip
-            taken = json.loads(board.get(TAKEN_SKILLS) or "{}")
-            for name, skill in taken.items() if isinstance(taken, dict) else []:  # those its Admin made, or took
-                added += self.library.add_skill(
-                    name, str(skill.get("description") or ""), str(skill.get("instructions") or ""), [],
-                    list(skill.get("tools") or []), "admin", forum, owner,
-                )  # fmt: skip
         return added
 
     # The Library tab of the website: the role and the skill library, which every user reads and adds to.
