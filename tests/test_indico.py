@@ -23,8 +23,9 @@ from f9_swarm.cli import daemon as cli_daemon
 from f9_swarm.cli import main as cli
 from f9_swarm.cli import tool_list
 from f9_swarm.config import load_config
-from f9_swarm.indico import INDICO_VARIABLE, IndicoConfig
+from f9_swarm.indico import INDICO_VARIABLE, IndicoConfig, event_of, talks_of
 from f9_swarm.swarm import indico as indico_module
+from f9_swarm.swarm import knowledge as knowledge_module
 from f9_swarm.swarm import member
 from f9_swarm.swarm.board import Board
 from f9_swarm.swarm.client import HubClient
@@ -482,3 +483,168 @@ def test_claude_code_sees_indicos_tools_only_when_you_added_a_token(config_file,
             assert f"\n    {name} " in out, (command, name)
     yours = out[out.index("\nf9-swarm mcp, server") : out.index("\nServer ", out.index("\nf9-swarm mcp, server"))]
     assert all(f"\n    {name} " in yours for name in indico_module.SPECS) and GUIDE.split(":")[0] in yours
+
+
+IML = "https://indico.cern.ch/event/1691500"
+PDF = "application/pdf"
+PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+
+
+def attached(name: str, kind: str = PDF, folder: str = "1") -> dict[str, Any]:
+    return {
+        "type": "file",
+        "filename": name,
+        "content_type": kind,
+        "download_url": f"{IML}/attachments/{folder}/{name}",
+    }
+
+
+WORKSHOP = {
+    "title": "Inter-experimental ML workshop", "url": f"{IML}/", "startDate": {"date": "2026-11-09", "time": "09:00:00"},
+    "contributions": [
+        {
+            "title": "Jet   tagging", "url": f"{IML}/contributions/1/", "startDate": {"date": "2027-01-02"},
+            "speakers": [{"first_name": "Bob", "last_name": "Roe"}, {"fullName": "Doe, Ann"}],
+            "folders": [{"attachments": [
+                attached("jets.pdf"), attached("jets.pptx", PPTX), {"type": "link", "link_url": "https://arxiv.org/abs/2401.00001"},
+            ]}],
+        },
+        {
+            "title": "Tracking", "url": f"{IML}/contributions/2/", "startDate": None, "speakers": [],
+            "primaryauthors": [{"first_name": "Cy", "last_name": "Poe"}],
+            "folders": [{"attachments": [attached("tracks.pptx", PPTX, "2")]}],
+        },
+        {"title": "An abstract alone", "url": f"{IML}/contributions/3/", "description": "<p>We do things.</p>", "folders": []},
+        {
+            "title": "Nothing to read", "url": f"{IML}/contributions/4/", "description": "",
+            "folders": [{"attachments": [{"type": "link", "link_url": "https://example.org/talk"}]}],  # a link alone
+        },
+        {"title": "Quantized nets (CANCELLED)", "folders": [{"attachments": [attached("q.pdf", folder="5")]}]},
+        {"title": "[Canceled] Diffusion", "folders": [{"attachments": [attached("d.pdf", folder="6")]}]},
+        {
+            "title": "Two notes", "url": f"{IML}/contributions/7/",
+            "folders": [{"attachments": [attached("a.pdf", folder="7"), attached("b.PDF", "", folder="7")]}],
+        },
+        {"title": "The same slides", "folders": [{"attachments": [attached("jets.pdf")]}]},
+    ],
+}  # fmt: skip
+
+
+def test_an_events_talks_come_with_their_titles_speakers_and_years():
+    items, left = talks_of(WORKSHOP)
+    assert items == [
+        {"url": f"{IML}/attachments/1/jets.pdf", "title": "Jet tagging", "authors": ["Bob Roe", "Ann Doe"], "year": "2027"},
+        {"url": f"{IML}/attachments/2/tracks.pptx", "title": "Tracking", "authors": ["Cy Poe"], "year": "2026"},
+        {"url": f"{IML}/contributions/3/", "title": "An abstract alone", "authors": [], "year": "2026"},
+        {"url": f"{IML}/attachments/7/a.pdf", "title": "Two notes (a.pdf)", "authors": [], "year": "2026"},
+        {"url": f"{IML}/attachments/7/b.PDF", "title": "Two notes (b.PDF)", "authors": [], "year": "2026"},
+    ]  # fmt: skip  # its PDFs, else its other files, else its page; a file of two talks, once
+    assert left == [
+        "Nothing to read: no file and no abstract",
+        "Quantized nets (CANCELLED): cancelled",
+        "[Canceled] Diffusion: cancelled",
+    ]
+    for url, number in (
+        (f"{IML}/", "1691500"), (IML, "1691500"), ("https://indico.cern.ch/e/1691500", "1691500"),
+        (f"{IML}/timetable/#20261110", "1691500"), (f"{IML}/overview", "1691500"), (f"{IML}/contributions/", "1691500"),
+        (f"{IML}/contributions/7351110/", None), (f"{IML}/attachments/1/jets.pdf", None),
+        ("https://indico.example.org/event/1691500/", None), ("http://indico.cern.ch/event/1691500/", None),
+    ):  # fmt: skip
+        assert event_of(SETTINGS, url) == number, url
+
+
+def test_the_address_of_an_event_adds_every_talk_in_the_background(kb, web):  # noqa: F811
+    kb.indico = SETTINGS
+    export = "https://indico.cern.ch/export/event/1691500.json?detail=contributions&pretty=no"
+    web.pages[export] = answer({"count": 1, "results": [WORKSHOP]})
+    for item in talks_of(WORKSHOP)[0]:
+        name = item["url"].rsplit("/", 2)[-2]
+        abstract = "We train a network on simulated jets and compare it with the data of the detector. " * 8
+        page = f"<html><title>An abstract alone</title><main><p>{abstract}</p></main></html>".encode()
+        web.pages[item["url"]] = (
+            Page(item["url"], "text/html", page) if name == "3" else Page(item["url"], PDF, b"%PDF-1.5 slides")
+        )
+    there = kb.add(f"{IML}/attachments/7/b.PDF", "bob")  # one is there already
+    found = kb.add(f"{IML}/timetable/#20261110", "kb-ingester-1", forum="weekly")
+    assert found == {
+        "import": {
+            "event": "1691500", "title": "Inter-experimental ML workshop", "url": f"{IML}/", "talks": 8, "adding": 4,
+            "there": 1, "left_out": talks_of(WORKSHOP)[1],
+        }
+    }  # fmt: skip
+    kb.imports["1691500"].join(10)
+    kept = {meta["source"]: meta for meta in (kb.get(row[0]) for row in kb._db.execute("SELECT id FROM documents"))}
+    jets = kept[f"{IML}/attachments/1/jets.pdf"]
+    assert (jets["title"], jets["authors"], jets["year"]) == ("Jet tagging", ["Bob Roe", "Ann Doe"], "2027")
+    assert kept[f"{IML}/contributions/3/"]["title"] == "An abstract alone"
+    assert kept[f"{IML}/attachments/7/b.PDF"]["id"] == there["id"] and len(kept) == 5  # the one there, not again
+    assert web.asked.count(f"{IML}/attachments/7/b.PDF") == 1
+    tracks = kept[f"{IML}/attachments/2/tracks.pptx"]
+    assert (tracks["title"], tracks["authors"], tracks["year"]) == ("Tracking", ["Cy Poe"], "2026")
+    assert "Adding 4 file(s) of the 8 talks of Inter-experimental ML workshop 1691500 in the background" in (
+        knowledge_module.import_said(found["import"])
+    )
+    said = knowledge_module.import_said(found["import"])
+    assert " 1 there already." in said and "Left out: Nothing to read: no file and no abstract; Quantized" in said
+
+
+def test_a_protected_events_talks_come_through_the_runner_of_whom_they_are_added_for(kb, web):  # noqa: F811
+    kb.indico = SETTINGS
+    export = "https://indico.cern.ch/export/event/1752432.json?detail=contributions&pretty=no"
+    web.pages[export] = answer({"count": 0, "results": []})  # as Indico answers anyone of an event it protects
+    sign_in = "https://auth.cern.ch/auth/realms/cern/protocol/openid-connect/auth"
+    event = {**WORKSHOP, "title": "A protected meeting", "contributions": WORKSHOP["contributions"][:1]}
+    slides = f"{IML}/attachments/1/jets.pdf"
+    web.pages[slides] = Page(sign_in, "text/html", b"<html><title>Sign in</title></html>")
+    asked: list[tuple[str, str]] = []
+
+    def through(url: str, user: str) -> Page:
+        asked.append((url, user))
+        return answer({"count": 1, "results": [event]}) if url == export else Page(url, PDF, b"%PDF-1.5 secret")
+
+    with pytest.raises(KnowledgeError, match="Indico shows no event 1752432: it does not exist, or ann may not see"):
+        kb.add("https://indico.cern.ch/event/1752432/", "ann")  # no runner to ask
+    kb.through_indico = through
+    kb.owner_of = lambda forum: {"weekly": "ann"}.get(forum, "")
+    found = kb.add("https://indico.cern.ch/event/1752432/", "kb-ingester-1", forum="weekly")
+    kb.imports["1752432"].join(10)
+    assert found["import"]["title"] == "A protected meeting" and found["import"]["adding"] == 1
+    assert asked == [(export, "ann"), (slides, "ann")]  # as the owner of the subforum sees them, with their token
+
+    def refused(url: str, user: str) -> Page:
+        raise KnowledgeError(f"Indico protects {url}, and bob has no runner with an Indico API token now.")
+
+    kb.through_indico = refused
+    with pytest.raises(KnowledgeError, match=r"Indico shows no event 1752432 to anyone: Indico protects .*, and bob"):
+        kb.add("https://indico.cern.ch/event/1752432/", "bob")
+
+
+def test_an_event_is_added_once_at_a_time_and_the_agents_hear_of_it(kb, web, tmp_path):  # noqa: F811
+    kb.indico = SETTINGS
+    export = "https://indico.cern.ch/export/event/1691500.json?detail=contributions&pretty=no"
+    event = {**WORKSHOP, "contributions": WORKSHOP["contributions"][:1]}
+    web.pages[export] = answer({"count": 1, "results": [event]})
+    slides = f"{IML}/attachments/1/jets.pdf"
+    going, release = threading.Event(), threading.Event()
+    fetch = kb.fetch
+
+    def slow(url: str, headers: dict[str, str]) -> Page:
+        if url == slides:
+            going.set()
+            release.wait(10)
+            return Page(url, PDF, b"%PDF-1.5 slides")
+        return fetch(url, headers)
+
+    kb.fetch = slow
+    kb.add(f"{IML}/", "ann")
+    assert going.wait(10)
+    with pytest.raises(KnowledgeError, match="The talks of event 1691500 are being added already"):
+        kb.add(f"{IML}/", "bob")
+    release.set()
+    kb.imports["1691500"].join(10)
+    said = {"event": "1691500", "title": "IML", "talks": 7, "adding": 3, "there": 0, "left_out": []}
+    client = SimpleNamespace(post=lambda path, data, timeout=0: {"import": said})
+    task = {"id": 1, "kind": "work", "role_kinds": ["work"], "skill_tools": ["knowledge_add"]}
+    agent = SwarmTools(tmp_path, "read", ToolsConfig(), client, task)  # a researcher's, whose skill gives it
+    assert agent.call("knowledge_add", json.dumps({"source": f"{IML}/"})) == knowledge_module.import_said(said)
+    assert knowledge_module.import_said(said).startswith("Adding 3 file(s) of the 7 talks of IML 1691500")

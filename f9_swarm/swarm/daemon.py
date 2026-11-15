@@ -177,6 +177,7 @@ class Swarm:
                 uses_docling=config.docling.enabled,
                 through_cern=self.through_cern,
                 through_indico=self.through_indico,
+                indico=config.indico,
             )
             if folder
             else None

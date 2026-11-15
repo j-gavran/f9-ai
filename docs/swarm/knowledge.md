@@ -64,6 +64,8 @@ for what its agents or its Admin add, with the agent named beside, such as *jang
 - **A web page**, such as a thread of root-forum.cern.ch: its readable text, in Markdown, without scripts, menus and
   forms, and the text of its `<main>` alone when it has one. What a forum shows without JavaScript stays, such as
   the posts of a Discourse thread. Adding it again fetches it again, for a thread that grew.
+- **An event of Indico**, by its address: every talk of it, in the background, each with its title, speakers and
+  year, its slides as PDFs; see [Indico](indico.md#a-whole-event).
 - **A page or a file of Indico that Indico protects**, such as the slides of a protected meeting: fetched by the
   runner of the user who adds it, with their [Indico API token](indico.md), as the daemon reads nobody's token; for
   an agent, the runner of its subforum's owner. Without a token, it stays out, with why: the base never keeps CERN's

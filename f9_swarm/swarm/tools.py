@@ -12,7 +12,7 @@ from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.codebase import PROJECT, TOOLS, tool_specs
 from f9_swarm.swarm.indico import GUIDE as INDICO_GUIDE
 from f9_swarm.swarm.indico import IndicoError, IndicoTools
-from f9_swarm.swarm.knowledge import MIN_TOPICS, added_by, clean_topics
+from f9_swarm.swarm.knowledge import MIN_TOPICS, added_by, clean_topics, import_said
 
 POST_TYPES = [kind for kind in MEMBER_TYPES if kind != "conclusion"]  # a conclusion is a task's report
 MESSAGES = 30  # the latest messages the messages tool shows
@@ -451,7 +451,9 @@ SKILL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "knowledge_add": (
         "Add a source to the knowledge base, which every agent and user reads: an arXiv paper by its id or link, "
         "which comes with its TeX source; a DOI; a record of INSPIRE or CDS by its link, which brings its paper; or "
-        "the address of a web page, such as a forum thread or a manual, or of a PDF. The base keeps external "
+        "the address of a web page, such as a forum thread or a manual, or of a PDF; or the address of an event of "
+        "Indico, which adds every talk of it in the background, with its title, speakers and year. The base keeps "
+        "external "
         "sources only: what you learned goes on the board, in your posts and your report. A source that is there "
         "already is fetched again. A site that answers with a bot check is refused: add the paper another way. The "
         "librarian summarizes it.",
@@ -885,6 +887,8 @@ class SwarmTools(SourceTools, Tools):
 
     def _knowledge_add(self, source: str) -> str:
         found = self.client.post("/api/knowledge/documents", {"source": source}, timeout=ADD_SECONDS)
+        if "import" in found:
+            return import_said(found["import"])
         files = ", ".join(entry["path"] for entry in found.get("files", []))
         return f"Kept {found['id']}: {found.get('title', '')}, with {files}. Read it with knowledge_read."
 
