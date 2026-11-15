@@ -47,7 +47,7 @@ The modes:
 `run` runs a command to check or compute something, such as a count, a script on the files or a URL's answer, in a
 sandbox: the system and the work read-only, the home and AFS hidden, nothing written but the task's scratch, and the
 network open. On a Claude model the same modes give the Claude Code tools `Read`, `Glob` and `Grep`, then `Edit` and
-`Write`, then `Bash`.
+`Write`, then `Bash`; in the read and write modes, the swarm's MCP server gives the session `run`, the same.
 
 Exit codes: `0` done, `1` error, `2` turn limit or full context reached (a report is still printed),
 `130` interrupted.

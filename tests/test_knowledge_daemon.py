@@ -9,6 +9,7 @@ import pytest
 from test_daemon import ME, join, repository, sign_in, swarm, wait_for  # noqa: F401  the fixture
 from test_knowledge import API, FORUM, MAIN, SOURCE, Fake, feed, png_bytes, tar, typed
 
+from f9_swarm.agents.runs import Run
 from f9_swarm.agents.tools import ToolsConfig
 from f9_swarm.cli import daemon as cli_daemon
 from f9_swarm.cli import knowledge as knowledge_cli
@@ -217,7 +218,18 @@ def test_a_claude_agent_reads_the_knowledge_base_and_calls_the_tools_of_its_skil
     (tmp_path / "logs").mkdir()
     task = {"id": 3, "kind": "work", "role_kinds": ["work"], "skill_tools": ["knowledge_add", "knowledge_summarize"]}
     client = SimpleNamespace(token="not-a-token", get=lambda path: {})  # noqa: S106
-    member.claude_session(config, config.model("claude"), None, tmp_path, client, task, None, None, None, "Work.")
+    member.claude_session(
+        config,
+        config.model("claude"),
+        None,
+        tmp_path,
+        client,
+        task,
+        Run.new("Work.", "full", tmp_path, "Work."),
+        None,
+        None,
+        "Work.",
+    )
     assert {"mcp__swarm__knowledge_add", "mcp__swarm__knowledge_summarize", "mcp__swarm__knowledge_search"} <= set(
         sessions[0].mcp_tools
     )

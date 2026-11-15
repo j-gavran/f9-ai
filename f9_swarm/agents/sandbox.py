@@ -16,6 +16,8 @@ from typing import Any
 
 SANDBOX_VARIABLE = "F9_SWARM_SANDBOX"  # the folders a sandboxed task may write in, separated by colons
 HIDE_VARIABLE = "F9_SWARM_HIDE"  # more folders a sandboxed task must not see, separated by colons
+# For the MCP server of a Claude session in read or write mode: the session's working directory, where its run starts.
+RUN_VARIABLE = "F9_SWARM_RUN_DIR"
 HIDDEN = ("/afs",)  # besides the home: where the users' private folders are
 DATA_ROOTS = ("/data0",)  # the local disks of the pcs, with a folder per user
 
@@ -60,6 +62,20 @@ def bubblewrap(argv: list[str], writable: list[str], readable: list[str] | None 
         if Path(path).exists():
             command += ["--ro-bind", path, path]
     return [*command, "--die-with-parent", "--new-session", "--", *argv]
+
+
+def run_env(workdir: Path | str, scratch: Path | str | None) -> dict[str, str]:
+    """Return what the MCP server of a Claude session in read or write mode needs, in its environment, to give the
+    session run as a local agent has it: the session's working directory, its scratch, and the folders it must not
+    see; Claude Code gives a server little of its own environment.
+    """
+    env = {RUN_VARIABLE: str(workdir)}
+    if scratch:
+        env["TMPDIR"] = str(scratch)
+    for name in (HIDE_VARIABLE, "CLAUDE_CONFIG_DIR"):
+        if os.environ.get(name):
+            env[name] = os.environ[name]
+    return env
 
 
 def claude_settings(workdir: Path, writable: list[str]) -> dict[str, Any]:

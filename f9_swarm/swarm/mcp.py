@@ -21,7 +21,8 @@ from pathlib import Path
 from typing import Any, Protocol, TextIO
 from urllib.parse import unquote, urlparse
 
-from f9_swarm.agents.tools import ToolsConfig
+from f9_swarm.agents.sandbox import RUN_VARIABLE
+from f9_swarm.agents.tools import Tools, ToolsConfig
 from f9_swarm.log import logger
 from f9_swarm.swarm.admin import AdminTools
 from f9_swarm.swarm.client import API_VARIABLE, HubClient, HubError, api_client
@@ -47,6 +48,33 @@ class ToolSet(Protocol):
     def call(self, name: str, arguments: str) -> str: ...
 
     def instructions(self) -> str: ...
+
+
+class Checking:
+    """A set of tools with run besides, for a Claude session in read or write mode: its commands check as a local
+    agent's do, in run's sandbox, from the session's working directory `workdir`, which they see read-only.
+    """
+
+    def __init__(self, tools: ToolSet, workdir: Path) -> None:
+        self.tools = tools
+        self.runner = Tools(workdir, "read", ToolsConfig())  # for its run alone
+        self.upfront = (*tools.upfront, "run")
+
+    def schemas(self) -> list[dict[str, Any]]:
+        run = [schema for schema in self.runner.schemas() if schema["function"]["name"] == "run"]
+        return [*self.tools.schemas(), *run]
+
+    def call(self, name: str, arguments: str) -> str:
+        return self.runner.call(name, arguments) if name == "run" else self.tools.call(name, arguments)
+
+    def instructions(self) -> str:
+        return self.tools.instructions()
+
+
+def checking(tools: ToolSet) -> ToolSet:
+    """Return `tools`, with run when the session's working directory is in RUN_VARIABLE: in read or write mode."""
+    folder = os.environ.get(RUN_VARIABLE)
+    return Checking(tools, Path(folder)) if folder else tools
 
 
 class Session:
@@ -229,11 +257,11 @@ def main(argv: list[str]) -> int:
     """
     if argv[:1] == ["sources"]:
         client = HubClient(0, os.environ["F9_SWARM_TOKEN"], base=os.environ[API_VARIABLE])
-        BoardServer(ResourceTools(Path.cwd(), "none", ToolsConfig(), client)).serve(sys.stdin, sys.stdout)
+        BoardServer(checking(ResourceTools(Path.cwd(), "none", ToolsConfig(), client))).serve(sys.stdin, sys.stdout)
         return 0
     directory = Path(argv[0])
     client = api_client(directory, os.environ["F9_SWARM_TOKEN"])
-    BoardServer(tools_of(directory, argv[1:], client)).serve(sys.stdin, sys.stdout)
+    BoardServer(checking(tools_of(directory, argv[1:], client))).serve(sys.stdin, sys.stdout)
     return 0
 
 
