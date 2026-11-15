@@ -93,7 +93,7 @@ NAMED_MOST = 8  # posts named in a post whose titles come with it
 
 
 OPEN_STATUSES = ("starting", "running", "paused")  # a swarm in one of these has its crew
-DONE_KINDS = ("work", "revise", "review", "decide")  # tasks of the work, which leave the goal open while they run
+DONE_GRACE = 180.0  # seconds without a change of the work before the Admin hears that none is left, without a check
 CREW_MODES = ("explicit", "quota")  # a crew picked agent by agent, or a quota the Admin hires within
 MAX_PICKED = 20  # agents of one line of a crew picked agent by agent
 # The events of a crew's history: its hires, its retirements, the changes of its crew and of its agents, and what
@@ -1700,8 +1700,10 @@ class Hub:
         self.board.set("time_told", told)
         if found["phase"] == "wrap":
             subject = (
-                f"{found['wrap_percent']:g}% of the time limit is used: {time_text(found)} Start no new part of the "
-                "work: finish what runs, have the areas rolled up, and have the final report drafted in time."
+                f"{found['wrap_percent']:g}% of the time limit is used: {found['left']:.0f} of {found['limit']:.0f} "
+                "minutes left. Wrap up now: start no new part of the work, as the hub plans none for idle agents; "
+                "finish what runs, have the areas rolled up, write the final report with write_report, and stop the "
+                "swarm as soon as it is written."
             )
         else:
             subject = f"The time is up: {time_text(found)}"
@@ -1729,24 +1731,42 @@ class Hub:
         )
 
     def check_done(self) -> None:
-        """Tell the Admin at once, once for each commit of the integration branch, when its check passes there and no
-        work is left, no task at work and no conclusion in review: the goal may be met, and the swarm only idles.
+        """Tell the Admin at once when no work is left, once some conclusion is accepted: no task of the work, its
+        plans and roll-ups, or the reviews and decisions of its results waits, runs or is in review. The goal may be
+        met, and the swarm only idles, however much of its time is left. With a check, when it passes on the
+        integration branch, once for each commit of it; without, once for each conclusion accepted since, after
+        DONE_GRACE without a change of the work, in which the planners plan for the agents idle by then.
         """
+        if self.board.get("status") != "running" or self.crew.work_left():
+            return
+        if any(item["kind"] == "done" for item in self.board.inbox("admin")):
+            return  # it says so already
+        accepted = self.board.event_time("accept")
+        if not accepted:
+            return  # nothing is established: the start, or a swarm that the check of its progress watches
         command = command_of(self.board, self.config)
-        if self.board.get("status") != "running" or not command:
-            return
-        base = current_base(self.board)
-        if base is None or self.board.get("done_told") == base or not self.checker.passes(base, command):
-            return
-        for task in self.board.tasks():
-            if task["kind"] in DONE_KINDS and task["status"] in ("open", "assigned", "working", "review"):
+        if command:
+            base = current_base(self.board)
+            if base is None or self.board.get("done_told") == base or not self.checker.passes(base, command):
                 return
-        self.board.set("done_told", base)
+            mark, found = base, f"The check `{command}` passes on the integration branch, and no work is left."
+        else:
+            mark = f"{accepted:.3f}"
+            if self.board.get("done_told") == mark or time.time() - self.crew.last_work() < DONE_GRACE:
+                return
+            found = "No work is left: every task of the work is over, and every conclusion decided."
+        self.board.set("done_told", mark)
+        timing = time_left(self.board, self.settings.max_hours)
+        left = (
+            f" ({timing['left']:.0f} of {timing['limit']:.0f} minutes now)"
+            if timing["phase"] in ("plan", "wrap")
+            else ""
+        )
         self.board.raise_item(
             "admin", "done",
-            f"The check `{command}` passes on the integration branch, and no work is left. If the goal is met, have "
-            "the final report drafted, sign it off, and stop the subforum; else add the tasks of what is left.",
-            stakes=3,
+            f"{found} If the goal is met, wrap up now, however much time is left{left}: write the final report with "
+            "write_report and stop the swarm. Else add the tasks of what is missing.",
+            stakes=URGENT,  # the swarm only idles until the Admin decides
         )  # fmt: skip
 
     def voting_round(self, actor: Actor) -> dict[str, Any]:

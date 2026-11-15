@@ -14,7 +14,7 @@ from f9_swarm.cli import main as cli
 from f9_swarm.config import load_config, parse_crew
 from f9_swarm.swarm import admin as admin_module
 from f9_swarm.swarm import executor as executor_module
-from f9_swarm.swarm import lifecycle
+from f9_swarm.swarm import forums, lifecycle
 from f9_swarm.swarm import wake as wake_module
 from f9_swarm.swarm.admin import SPECS, WAKE, AdminTools, briefing, order_file, write_private
 from f9_swarm.swarm.board import BoardError
@@ -146,7 +146,8 @@ def test_the_design_is_in_every_briefing_and_the_hub_says_when_most_of_the_crew_
 
 
 def test_the_admin_knows_its_time_left_and_wakes_to_wrap_up_and_when_the_time_is_up(hub, monkeypatch):
-    assert "\n- Time: " in briefing(hub.crew) and "No time limit: the subforum closes by itself after" in briefing(
+    assert "\n- Time: " in briefing(hub.crew)
+    assert "No time limit: wrap up as soon as the goal is met; the subforum closes by itself after" in briefing(
         hub.crew
     )
     hub.set_time("jang", 240, 80)
@@ -156,7 +157,8 @@ def test_the_admin_knows_its_time_left_and_wakes_to_wrap_up_and_when_the_time_is
         "plan", 132, 55, 84
     )  # fmt: skip
     assert lifecycle.time_text(found) == (
-        "132 of 240 minutes left (55% of the time limit). Wrap up from 80% of it used, in 84 minutes."
+        "132 of 240 minutes left (55% of the time limit), the most the swarm may take: wrap up as soon as the goal is "
+        "met, and at the latest from 80% of it used, in 84 minutes."
     )
     wrap = lifecycle.time_left(hub.board, 24, now=started + 210 * 60)
     assert (
@@ -164,10 +166,13 @@ def test_the_admin_knows_its_time_left_and_wakes_to_wrap_up_and_when_the_time_is
         == "30 of 240 minutes left (12% of the time limit). Wrap up now: 80% of the time limit is used."
     )
     over = lifecycle.time_text(lifecycle.time_left(hub.board, 24, now=started + 255 * 60))
-    assert over.startswith("the time limit of 240 minutes is over, by 15 minutes: have the final report drafted")
+    assert over.startswith("the time limit of 240 minutes is over, by 15 minutes: write the final report with write")
     hub.check_time()
     assert [item for item in hub.board.inbox("admin") if item["kind"] == "time"] == []  # in time: nothing to say
-    assert "\n- Time: 240 of 240 minutes left (100% of the time limit). Wrap up from 80%" in briefing(hub.crew)
+    assert (
+        "\n- Time: 240 of 240 minutes left (100% of the time limit), the most the swarm may take: wrap up as soon "
+        in (briefing(hub.crew))
+    )
     hub.board.set("created", str(time.time() - 200 * 60))  # 200 of 240 minutes are used
     monkeypatch.setattr(hub, "meter", lambda: None)
     hub.tick()  # each round of the hub checks the time
@@ -175,7 +180,8 @@ def test_the_admin_knows_its_time_left_and_wakes_to_wrap_up_and_when_the_time_is
     hub.check_time()
     [item] = [item for item in hub.board.inbox("admin") if item["kind"] == "time"]  # once
     assert item["stakes"] == 3 and item["subject"].startswith("80% of the time limit is used: 40 of 240 minutes left")
-    assert "Start no new part of the work" in item["subject"]
+    assert "Wrap up now: start no new part of the work" in item["subject"]
+    assert "write the final report with write_report, and stop the swarm as soon as it is written" in item["subject"]
     hub.board.set("created", str(time.time() - 250 * 60))
     hub.check_time()
     told = [item for item in hub.board.inbox("admin") if item["kind"] == "time"]
@@ -660,11 +666,17 @@ def test_the_manual_is_plain_and_starts_the_admin_on_a_wide_course():
     assert "in no subforum, each small, each with a name" in steps
     assert "Use hold only when nothing at all can be planned before a result is accepted." in steps
     assert "every wake gets them anew" in manual  # the dollars of a wake: no budget of the subforum
+    assert "a time limit: the most it may take, not a time to fill" in manual  # a ceiling, not a target
+    assert "Wrap up as soon as the goal is met, however much time is left" in manual
+    assert "Time, money or agents left over are no reason to go on" in manual
+    assert "and what done means: the results that meet the goal. When they are accepted, you wrap up." in steps
     later = manual[parts[2] : parts[3]]
     for kind in ("user", "conclusion, marked ready", "blocker, question, mention, message", "hire", "idle",
                  "failed, tools", "subforum", "check", "picked", "checkpoint", "time", "budget", "progress",
                  "done, report"):  # fmt: skip
         assert f"\n- {kind}: " in later  # what to do with each kind of item that waits
+    assert "Never make up work to keep agents busy, nor to fill the time." in later
+    assert "close it with close_subforum when its part of the goal is done" in later
     for tool in ("design", "notes", "files", "checks", "finding_checks", "add_task", "open_subforum", "hold", "post", "close_item",
                  "accept", "read_post", "message", "approve_checkpoint", "write_report", "stop_swarm", "roles", "skills",
                  "make_skill",
@@ -672,7 +684,8 @@ def test_the_manual_is_plain_and_starts_the_admin_on_a_wide_course():
         assert tool in SPECS and re.search(rf"\b{tool}\b", manual), tool  # it names the tools it has, and no other
 
 
-def test_every_admin_follows_the_one_manual_and_claude_sessions_outside_never_act_as_one(capsys):
+def test_every_admin_follows_the_one_manual_and_claude_sessions_outside_never_act_as_one(capsys, monkeypatch):
+    monkeypatch.setattr(forums, "current", lambda config: None)  # the swarm's manual, not that of your last subforum
     guide = (Path(__file__).resolve().parents[1] / "instructions" / "f9_swarm.md").read_text()
     assert "you never act as its Admin" in guide and "f9-swarm talk NAME" in guide and "f9-swarm hire" not in guide
     assert cli.main(["manual"]) == 0  # the manual every Admin follows, with its skills: no commands of an Admin

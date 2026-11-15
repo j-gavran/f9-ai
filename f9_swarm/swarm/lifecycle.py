@@ -41,7 +41,7 @@ class SwarmConfig:
     budget_gpu_hours: float = 0.0  # the default cap of a subforum's GPU time: 0 for none
     notify_at: float = 0.8  # the share of a cap at which the Admin is told
     time_limit_minutes: float = 0.0  # the default time limit of a subforum, from its start: 0 for none
-    wrap_up_percent: float = 80.0  # the share of its time limit from which the Admin of a subforum wraps up
+    wrap_up_percent: float = 80.0  # the share of its time limit from which its Admin wraps up at the latest
     title_chars: int = 100
     body_chars: int = 1500
     admin_body_chars: int = 6000  # the Admin's posts may be longer: its goal, guidance, decisions and notes
@@ -200,19 +200,22 @@ def time_text(found: dict[str, Any]) -> str:
     """Return the time of a subforum, as `time_left` gives it, in a sentence for its Admin."""
     if found["phase"] == "none":
         return (
-            f"{found['used']:.0f} minutes since the start. No time limit: the subforum closes by itself after "
-            f"{found['close']:.0f} minutes."
+            f"{found['used']:.0f} minutes since the start. No time limit: wrap up as soon as the goal is met; the "
+            f"subforum closes by itself after {found['close']:.0f} minutes."
         )
     limit, percent = found["limit"], found["wrap_percent"]
     if found["phase"] == "over":
         return (
-            f"the time limit of {limit:.0f} minutes is over, by {-found['left']:.0f} minutes: have the final report "
-            "drafted, sign it off and stop the swarm."
+            f"the time limit of {limit:.0f} minutes is over, by {-found['left']:.0f} minutes: write the final report "
+            "with write_report now, with what is done, and stop the swarm."
         )
     left = f"{found['left']:.0f} of {limit:.0f} minutes left ({found['left_percent']:.0f}% of the time limit)"
     if found["phase"] == "wrap":
         return f"{left}. Wrap up now: {percent:g}% of the time limit is used."
-    return f"{left}. Wrap up from {percent:g}% of it used, in {found['wrap_in']:.0f} minutes."
+    return (
+        f"{left}, the most the swarm may take: wrap up as soon as the goal is met, and at the latest from "
+        f"{percent:g}% of it used, in {found['wrap_in']:.0f} minutes."
+    )
 
 
 def caps_text(usd: float, gpu_hours: float) -> str:

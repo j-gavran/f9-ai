@@ -25,7 +25,7 @@ from f9_swarm.swarm.closures import table
 from f9_swarm.swarm.executor import Executor, LocalExecutor, task_key, task_of_key
 from f9_swarm.swarm.library import QUERY as LIBRARY_QUERY
 from f9_swarm.swarm.library import SKILL_QUERY, Library
-from f9_swarm.swarm.lifecycle import GONE, discard, scratch_of
+from f9_swarm.swarm.lifecycle import GONE, discard, scratch_of, time_left
 from f9_swarm.swarm.powers import Actor, Forbidden
 from f9_swarm.swarm.quota import LIMIT_EXIT
 from f9_swarm.swarm.reputation import Reputation
@@ -97,6 +97,10 @@ SPLIT_AFTER = 3  # turns of a task, to read it first, before its agent hears tha
 SPLIT_EVERY = 10  # turns between those reminders
 LOW_BUDGET = 0.8  # the share of its token budget at which an agent is told to wrap up
 PLANNING_KINDS = ("dispatch", "lead")  # tasks that are done by creating tasks
+# The tasks that leave the goal open while they wait, run or are in review: the work, its plans and roll-ups, and the
+# reviews and decisions of its results. Rounds, answers to messages, checks of findings and the scribe's texts do not.
+DONE_KINDS = ("work", "revise", "answer", "lead", "dispatch", "rollup", "review", "opinion", "decide")
+LEFT_STATES = ("open", "assigned", "working", "review")
 PLANNED_KINDS = ("work", "revise", "dispatch", "lead")  # the tasks a planner must not create again
 PLANNED_STATES = {"open": "waits", "assigned": "waits", "working": "under way", "review": "in review"}
 # Why an endorsed conclusion waits, rather than go to the Admin: its work was checked against an older integration
@@ -1233,6 +1237,7 @@ class Crew:
         """
         forums = self.subforums()
         changed = False
+        wrapping = self.wrapping()
         for name, forum in forums.items():
             if forum["state"] == "closed":
                 continue
@@ -1287,6 +1292,8 @@ class Crew:
                 forum.update(state="rolling up", rolled=sorted(concluded), asked=0, stuck=False)
                 changed = True
                 continue
+            if wrapping:
+                continue  # no new part of the work starts: the Admin closes the area as it wraps up
             # Nothing in progress, and nothing new to roll up: its lead plans once more, then the Admin decides.
             if not forum.get("asked"):
                 forum["asked"] = 1
@@ -1296,8 +1303,9 @@ class Crew:
                 forum["stuck"] = True
                 changed = True
                 subject = (
-                    f"Subforum {name} has no work and nothing to roll up, though its lead planned twice. Add tasks "
-                    f"with `f9-swarm task --subforum {name}`, or have it planned on a stronger model."
+                    f"Subforum {name} has no work and nothing to roll up, though its lead planned twice. Close it "
+                    "with close_subforum when its part of the goal is done; else add the tasks it lacks, in its "
+                    "subforum, or have it planned on a stronger model."
                 )
                 self.board.raise_item("admin", "subforum", subject, stakes=2, post=forum["post"])
         if changed:
@@ -1625,6 +1633,19 @@ class Crew:
                 return int(post["id"])
         return 0
 
+    def wrapping(self) -> bool:
+        """Return whether the subforum wraps up: the wrap-up share of its time limit is used, or the limit itself."""
+        return time_left(self.board, self.settings.max_hours)["phase"] in ("wrap", "over")
+
+    def work_left(self) -> bool:
+        """Return whether work keeps the goal open: a task of DONE_KINDS waits, runs or is in review."""
+        return any(task["kind"] in DONE_KINDS and task["status"] in LEFT_STATES for task in self.board.tasks())
+
+    def last_work(self) -> float:
+        """Return when a task of DONE_KINDS last changed, or a conclusion was last accepted; 0 for neither."""
+        changed = [float(task["updated"]) for task in self.board.tasks() if task["kind"] in DONE_KINDS]
+        return max([*changed, self.board.event_time("accept")])
+
     def keep_busy(self) -> None:
         """Keep the agents that do work busy. Those with nothing to take get tasks planned for them after
         PLAN_GRACE, so that the Admin's hires, subforums and tasks come first; again `dispatch_minutes` after the
@@ -1634,7 +1655,9 @@ class Crew:
         work waits for tasks under way: those of the Admin's hold, until their results are decided, or those
         that all the open work waits for, whose plan is laid: work made up to fill idle agents only costs its
         reviews. Agents idle for `idle_minutes` raise an item for the Admin, unless the work waits so: the
-        whole crew is hired at the start, and waits for its work. The narrow phase runs few tasks on purpose.
+        whole crew is hired at the start, and waits for its work; nor while the hub's item that no work is left
+        waits for it, which asks more. The narrow phase runs few tasks on purpose. From the wrap-up share of the
+        time limit nothing is planned, and no item raised: no new part of the work starts, and the Admin wraps up.
         """
         idle = self.unoccupied()
         now = time.time()
@@ -1666,9 +1689,11 @@ class Crew:
         wait = self.settings.dispatch_minutes * 60 * 2 ** min(plans, IDLE_BACKOFF)
         if self.news_mark() > int(self.board.get("plan_mark") or 0):
             wait = self.settings.dispatch_minutes * 60  # the board moved since the last plan: plan again soon
+        wrapping = self.wrapping()
         due = (
             now - since >= PLAN_GRACE
             and not waits
+            and not wrapping
             and not self.in_flight("dispatch")
             and not self.in_flight("lead")
             and now - float(self.board.get("last_dispatch", "0")) >= wait
@@ -1681,8 +1706,8 @@ class Crew:
                     f"These agents have nothing to do: {names}. Plan the next tasks of your sub-goal for them, where "
                     "it needs more: a part that no task covers yet, a part split off a big task, or what a finding of "
                     "your area calls for. Work that needs a result in progress waits for it: create it with after. "
-                    "When the work of your area only waits for reviews or results in progress, plan nothing, and say "
-                    "so: never make up work to fill an idle agent.",
+                    "When the work of your area only waits for reviews or results in progress, or your sub-goal is "
+                    "met, plan nothing, and say so: never make up work to fill an idle agent.",
                 )
             self.board.set("last_dispatch", str(now))
             self.board.set("plan_mark", str(self.news_mark()))
@@ -1697,23 +1722,26 @@ class Crew:
                 "reruns work that is done: the reviewers and the hub's check do that. Work that needs a result in "
                 "progress waits for it: create it with after. When all the work left for a role waits for reviews, "
                 "decisions or results in progress, plan nothing for it, and say so: never make up work to fill an "
-                "idle agent, which only costs its reviews."
-                + (" Put each task in the subforum of its area." if self.open_subforums() else ""),
+                "idle agent, which only costs its reviews. When the goal is met, plan nothing, and say so: the Admin "
+                "wraps up." + (" Put each task in the subforum of its area." if self.open_subforums() else ""),
             )
             if planned is not None:
                 self.board.set("idle_plans", str(plans + 1))
-        if self.settings.idle_minutes and now - since >= self.settings.idle_minutes * 60 and not waits:
-            open_items = [item for item in self.board.inbox("admin") if item["kind"] == "idle"]
+        if self.settings.idle_minutes and now - since >= self.settings.idle_minutes * 60 and not waits and not wrapping:
+            open_items = [item for item in self.board.inbox("admin") if item["kind"] in ("idle", "done")]
             if not open_items:
                 minutes = int((now - since) / 60)
                 self.board.raise_item(
                     "admin", "idle",
                     f"{len(idle)} agents have had nothing to do for {minutes} minutes: {names}; {self.open_work()}. "
                     + (
-                        "Add tasks, or have the big ones split: the owner picked the crew."
+                        "Add tasks only for a part of the goal that no task covers yet, or have the big ones split: "
+                        "the owner picked the crew."
                         if self.picked()
-                        else "Add tasks, have the big ones split, or retire the agents the work cannot use."
-                    ),
+                        else "Retire the agents the work cannot use, and add tasks only for a part of the goal that no "
+                        "task covers yet, or have the big ones split."
+                    )
+                    + " Never work made up to keep them busy: once the goal is met, wrap up.",
                     stakes=URGENT,  # the Admin wakes at once: every minute of an idle crew is lost
                 )  # fmt: skip
                 self.board.set("idle_since", str(now))  # the next item after as long again
@@ -2569,6 +2597,8 @@ class Crew:
         if not self.settings.round_posts or time.time() - self._round_checked < ROUND_CHECK_SECONDS:
             return
         self._round_checked = time.time()
+        if self.wrapping():
+            return  # the swarm wraps up: votes on its new posts only keep the board busy
         fresh = self.fresh_posts()
         if len(fresh) < self.settings.round_posts:
             return

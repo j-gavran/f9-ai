@@ -497,10 +497,11 @@ swarm-architect:
     - Available resources: the models of the quota, the repository, the knowledge base.
     - Required capabilities.
     - Time constraints: the time limit that the briefing shows, if any, and the share of it from which you wrap
-      up. Design for what can be done in it, the most important workstreams first.
+      up at the latest: the most the mission may take, not a time to fill. Design for what can be done in it, the
+      most important workstreams first.
     - Quality requirements.
     - Risk level.
-    - Completion conditions.
+    - Completion conditions: the results that meet the goal, never a time. When they hold, you wrap up.
 
     Identify missing information.
 
@@ -836,7 +837,8 @@ swarm-architect:
        models.
     5. Dependency graph: the named tasks, and what waits for what.
     6. Quality gates.
-    7. Completion conditions.
+    7. Completion conditions: the results that meet the goal. When they are accepted, you wrap up, however
+       much time is left.
     8. Validation report: what is checked, and what is still open.
 
     Then build the swarm from the blueprint, with your tools, as the first wake of your manual says:

@@ -37,7 +37,7 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
         action.add_argument("--reason", required=True, help=REASON)
     caps = actions.add_parser("caps", parents=[common], help="change the caps of a subforum's spend")
     caps.add_argument("forum")
-    caps.add_argument("--usd", type=float, help="the cap of its Claude and CERN spend, 0 for none")
+    caps.add_argument("--usd", type=float, help="the cap of its Claude spend, 0 for none")
     caps.add_argument("--gpu-hours", type=float, help="the cap of its GPU time, 0 for none")
     caps.add_argument("--hours", type=float, help="its time limit from its start, 0 for none")
     caps.add_argument(

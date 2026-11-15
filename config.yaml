@@ -496,7 +496,7 @@ swarm:
   notify_at: 0.8             # the Admin is told at this share of a cap, and the swarm pauses at the cap
   time_limit_minutes: 0      # the default time limit of a subforum from its start, 0 for none; the New subforum
                              # form sets one
-  wrap_up_percent: 80        # the share of its time limit from which the Admin of a subforum wraps up
+  wrap_up_percent: 80        # the share of its time limit from which the Admin of a subforum wraps up at the latest
   title_chars: 300           # posts are short: a title
   body_chars: 10000          # and a body, citing other posts rather than repeating them; a thread's summary too
   admin_body_chars: 10000    # the Admin's posts may be longer: its goal, guidance, decisions and notes
@@ -596,7 +596,8 @@ roles:
       repeat a conclusion that is accepted. The hub holds back a task that reads like one of the subforum, and names
       it: create it again, unchanged, only when it is other work. No task only reviews, checks or reruns work that is done: the reviewers
       and the hub's check do that. Accepted work is on the swarm's integration branch, where every task starts. When
-      the work left waits only for reviews, decisions or results in progress, create nothing, and say so.
+      the work left waits only for reviews, decisions or results in progress, or the goal is met, create nothing,
+      and say so: time or agents left over are no reason for more work.
 
       Plan first: read only enough to cut the work, such as the goal, the list of files and their headings, then
       create the tasks. The agents of the tasks read the files in full, not you.
