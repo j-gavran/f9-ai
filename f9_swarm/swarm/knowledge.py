@@ -88,7 +88,8 @@ NEIGHBOURS = 5  # at most, for each document: the graph lays the documents out b
 PARTS_KEPT = 64  # maps of a part of the base that it keeps, the latest asked for: see `part_places`
 PART_MOST = 2000  # documents of a part laid out alone, at most: a bigger part shows where it lies on the whole map
 HEAD_CHARS = 4000  # of the head of a document, which stands for it: the whole of it in 99 documents of 100
-HEAD_AUTHORS = 10  # authors in the head, then "et al.": a collaboration's thousands would fill it
+# What the index embeds, which the base indexes anew by when it changes: see head_of, without_names and embedded_text.
+EMBED_RULE = f"head: title, abstract, summary, {HEAD_CHARS}; names by words alone"
 RECORDS = 100  # arXiv records asked for at once, ahead of a list of papers
 TOPICS = 8  # of a document, at most: a review files a paper under one to seven of its sections
 MIN_TOPICS = 3  # that a summary files its document under, at least
@@ -692,15 +693,47 @@ def passages(text: str, tex: bool) -> list[tuple[str, str]]:
     return found[:CHUNKS]
 
 
-def head_of(doc: str, meta: dict[str, Any], summary: str) -> str:
-    """Return the head of document `doc` of `meta` and `summary`, the passage that stands for the whole of it, whose
-    vector finds the documents close in meaning: its title, its first HEAD_AUTHORS authors, its abstract and its
-    summary, at most HEAD_CHARS.
+def head_of(doc: str, meta: dict[str, Any], summary: str, text: str = "") -> str:
+    """Return the head of document `doc` of `meta`, `summary` and `text`, the passage that stands for the whole of
+    it, whose vector finds the documents close in meaning: its title, always, then its abstract and its summary, those
+    it has, at most HEAD_CHARS. With neither an abstract nor a summary, the beginning of its text after its title,
+    until the librarian summarizes it. Never its authors: names mean little to the model, and would draw the documents
+    of the same people together, whatever they are about. The index finds a name by its words, see names_of.
     """
-    names = [str(name) for name in meta.get("authors") or []]
-    authors = ", ".join(names[:HEAD_AUTHORS]) + (" et al." if len(names) > HEAD_AUTHORS else "")
-    parts = (str(meta.get("title") or doc), authors, str(meta.get("abstract") or ""), _strip_heading(summary))
+    abstract, summed = str(meta.get("abstract") or ""), _strip_heading(summary)
+    parts = [str(meta.get("title") or doc), abstract, summed]
+    if not abstract and not summed:
+        parts.append(_strip_heading(without_names(text, meta)))
     return "\n\n".join(part for part in parts if part)[:HEAD_CHARS]
+
+
+def names_of(meta: dict[str, Any]) -> str:
+    """Return the authors of a document of `meta`, every one, as the index finds them by their words: a passage of
+    its own, which is never embedded.
+    """
+    return ", ".join(str(name) for name in meta.get("authors") or [] if str(name).strip())
+
+
+def without_names(text: str, meta: dict[str, Any]) -> str:
+    """Return `text`, the text of a document of `meta`, without the line of its authors that document_text wrote at
+    its head, for its passages that are embedded: a collaboration's thousands of names would be passages of names.
+    """
+    names = names_of(meta)
+    paragraphs = text.split("\n\n")
+    for index, paragraph in enumerate(paragraphs[:3] if names else []):
+        if paragraph.strip() == names:
+            return "\n\n".join(paragraphs[:index] + paragraphs[index + 1 :])
+    return text
+
+
+def embedded_text(part: str, section: str, text: str, title: str) -> str:
+    """Return what the embedding model reads of a passage of a document of `title`: its head as it is, any other
+    passage with the title and its section before it.
+    """
+    if part == "head":
+        return text
+    context = f"{title}: {section}" if section else title
+    return f"{context}\n\n{text}"
 
 
 def arxiv_entries(feed: bytes) -> list[dict[str, Any]]:
@@ -861,6 +894,8 @@ class Knowledge:
             columns = {row[1] for row in self._db.execute("PRAGMA table_info(documents)")}
             if "user" not in columns:  # an index from before the users were kept: fill_users names them
                 self._db.execute("ALTER TABLE documents ADD COLUMN user TEXT NOT NULL DEFAULT ''")
+            if self._db.execute("SELECT 1 FROM documents LIMIT 1").fetchone() is None:  # a new base: of the rule of now
+                self._db.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('head_rule', ?)", (EMBED_RULE,))
         self.vectors = self._load_vectors()
 
     def _load_vectors(self) -> bool:
@@ -1893,8 +1928,11 @@ class Knowledge:
                 self._write_index()
         return changed
 
-    def _index(self, doc: str) -> None:
-        """Index document `doc` anew from its folder: its passages, its head, what it cites and its topics."""
+    def _index(self, doc: str, ids: list[int] | None = None) -> None:
+        """Index document `doc` anew from its folder: its passages, its head, its authors, what it cites and its
+        topics; `ids`, its passages in the index now, when known. A passage that the model reads the same as before
+        keeps its vector; the others embed again, and its authors never.
+        """
         folder = self.documents_dir / doc
         meta = self._meta(doc) or {}
         text = (folder / "text.md").read_text(errors="replace") if (folder / "text.md").is_file() else ""
@@ -1903,26 +1941,43 @@ class Knowledge:
         authors = ", ".join(meta.get("authors") or [])
         line = _first_sentence(_strip_heading(summary) or str(meta.get("abstract") or "") or _strip_heading(text))
         topics = clean_topics(meta.get("topics") or [])
-        head = head_of(doc, meta, summary)
+        head = head_of(doc, meta, summary, text)
+        names = names_of(meta)
         tex = any(str(name).startswith("source/") for name in meta.get("files") or [])
         user = self._user_of(meta)
         with self._lock:
-            self._drop(doc, keep_document=True)
+            ids = self._chunks_of(doc) if ids is None else ids
+            kept = self._vectors_of(ids, doc)  # by what the model read of each passage
+            self._drop(doc, keep_document=True, ids=ids)
             db = self._db
             db.execute("BEGIN")
+            reused: bytes | None = None  # the vector its head kept, if it did
             try:
                 head_id = db.execute(
                     "INSERT INTO chunks (doc, part, section, text) VALUES (?, 'head', ?, ?)", (doc, title, head)
                 ).lastrowid
-                rows = [(doc, "summary", "Summary", piece) for _, piece in passages(summary, False)]
-                rows += [(doc, "text", section, piece) for section, piece in passages(text, tex)]
-                for row in rows:
-                    db.execute("INSERT INTO chunks (doc, part, section, text) VALUES (?, ?, ?, ?)", row)
-                db.execute(
-                    "INSERT INTO pending (chunk) SELECT rowid FROM chunks WHERE doc = ? AND rowid NOT IN "
-                    "(SELECT chunk FROM pending)",
-                    (doc,),
-                )
+                if names:  # found by its words alone: never embedded
+                    db.execute(
+                        "INSERT INTO chunks (doc, part, section, text) VALUES (?, 'authors', 'Authors', ?)",
+                        (doc, names),
+                    )
+                rows = [("summary", "Summary", piece) for _, piece in passages(summary, False)]
+                rows += [("text", section, piece) for section, piece in passages(without_names(text, meta), tex)]
+                made = [(head_id, "head", title, head)]
+                for part, section, piece in rows:
+                    chunk = db.execute(
+                        "INSERT INTO chunks (doc, part, section, text) VALUES (?, ?, ?, ?)", (doc, part, section, piece)
+                    ).lastrowid
+                    made.append((chunk, part, section, piece))
+                for chunk, part, section, piece in made:
+                    vector = kept.get(embedded_text(part, section, piece, title))
+                    if vector is None:
+                        db.execute("INSERT OR IGNORE INTO pending (chunk) VALUES (?)", (chunk,))
+                        continue
+                    db.execute("INSERT INTO vec_chunks (rowid, embedding) VALUES (?, ?)", (chunk, vector))
+                    if part == "head":
+                        db.execute("INSERT INTO vec_heads (rowid, embedding) VALUES (?, ?)", (chunk, vector))
+                        reused = vector
                 cited = refs_of(text) | _source_refs(folder)
                 named = refs_of(summary)
                 for ref in cited - {f"doc:{doc}"}:
@@ -1943,55 +1998,90 @@ class Knowledge:
             except BaseException:
                 db.execute("ROLLBACK")
                 raise
+            if reused is not None:  # the documents close in meaning, which the drop forgot, by the head it kept
+                self._near(doc, reused)
             self.version += 1
 
-    def refresh_heads(self) -> int:
-        """Write the head of every document anew when the rule of heads changed since they were written, see
-        `head_of`, and return how many changed. Those heads embed again, the other passages stay as they are, and the
+    def _head(self, doc: str, meta: dict[str, Any]) -> str:
+        """Return the head of document `doc` of `meta`, by the rule of now, from its folder."""
+        folder = self.documents_dir / doc
+        summary = (folder / "summary.md").read_text(errors="replace") if (folder / "summary.md").is_file() else ""
+        text = ""
+        if not meta.get("abstract") and not summary.strip() and (folder / "text.md").is_file():
+            text = (folder / "text.md").read_text(errors="replace")[: HEAD_CHARS * 4]  # its beginning is all it takes
+        return head_of(doc, meta, summary, text)
+
+    def _chunks_of(self, doc: str) -> list[int]:
+        """Return the passages of document `doc` in the index, under the lock: a look over every passage."""
+        return [row[0] for row in self._db.execute("SELECT rowid FROM chunks WHERE doc = ?", (doc,))]
+
+    def _vectors_of(self, ids: list[int], doc: str) -> dict[str, bytes]:
+        """Return the vectors that passages `ids` of document `doc` have now, by what the model read of each, under
+        the lock: none while the index has no vectors.
+        """
+        if not ids or not self._has_vectors():
+            return {}
+        row = self._db.execute("SELECT title FROM documents WHERE id = ?", (doc,)).fetchone()
+        title = str(row[0]) if row is not None else ""
+        found = {}
+        marks = ",".join("?" * len(ids))
+        vectors = dict(self._db.execute(f"SELECT rowid, embedding FROM vec_chunks WHERE rowid IN ({marks})", ids))  # noqa: S608  marks only
+        for chunk, part, section, text in self._db.execute(
+            f"SELECT rowid, part, section, text FROM chunks WHERE rowid IN ({marks})",  # noqa: S608  marks only
+            ids,
+        ):
+            if chunk in vectors and part != "authors":
+                found[embedded_text(part, section, text, title)] = bytes(vectors[chunk])
+        return found
+
+    def refresh_embedded(self) -> int:
+        """Index anew, once, the documents whose embedded text the rule of now changes, see EMBED_RULE: those with
+        authors, whose texts began with them, and those whose head changes. Return how many. Their passages that read
+        the same keep their vectors, so their heads, and the passages that held their names, embed again alone; the
         documents close in meaning are found again once every head has its vector, see `renear`.
         """
-        rule = f"{HEAD_AUTHORS}:{HEAD_CHARS}"
         with self._lock:
             found = self._db.execute("SELECT value FROM meta WHERE key = 'head_rule'").fetchone()
-            if found is not None and found[0] == rule:
+            if found is not None and found[0] == EMBED_RULE:
                 return 0
             rows = self._db.execute(
-                "SELECT d.id, d.head, c.text FROM documents d JOIN chunks c ON c.rowid = d.head"
+                "SELECT d.id, d.authors, c.text FROM documents d JOIN chunks c ON c.rowid = d.head"
             ).fetchall()
-        heads = {}
-        for row in rows:  # the files, outside the lock: the base works on meanwhile
-            meta = self._meta(row["id"])
-            if meta is not None:
-                summary = self.documents_dir / row["id"] / "summary.md"
-                head = head_of(row["id"], meta, summary.read_text(errors="replace") if summary.is_file() else "")
-                if head != row["text"]:
-                    heads[int(row["head"])] = (row["text"], head)
+        stale = []
+        for doc, authors, head in rows:  # the files, outside the lock: the base works on meanwhile
+            meta = self._meta(str(doc))
+            if meta is not None and (authors or self._head(str(doc), meta) != head):
+                stale.append(str(doc))
+        chunks: dict[str, list[int]] = {}
+        if stale:
+            with self._lock:
+                for chunk, doc in self._db.execute("SELECT rowid, doc FROM chunks"):  # one look over every passage
+                    chunks.setdefault(str(doc), []).append(int(chunk))
+        done = 0
+        for doc in stale:
+            self._index(doc, chunks.get(doc, []))
+            done += 1
         with self._lock:
-            changed = 0
-            for chunk, (old, head) in heads.items():
-                now = self._db.execute("SELECT text FROM chunks WHERE rowid = ?", (chunk,)).fetchone()
-                if now is None or now[0] != old:
-                    continue  # its document was indexed anew meanwhile, by the rule of now
-                self._db.execute("UPDATE chunks SET text = ? WHERE rowid = ?", (head, chunk))
-                self._db.execute("INSERT OR IGNORE INTO pending (chunk) VALUES (?)", (chunk,))
-                changed += 1
-            self._db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('head_rule', ?)", (rule,))
-            if changed:
+            self._db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('head_rule', ?)", (EMBED_RULE,))
+            if done:
                 self._db.execute("DELETE FROM meta WHERE key = 'neighbours'")
-                self.version += 1
-        return changed
+        return done
 
-    def _drop(self, doc: str, keep_document: bool = False) -> None:
-        """Drop document `doc` from the index: its passages and their vectors, what it cites, and itself."""
+    def _drop(self, doc: str, keep_document: bool = False, ids: list[int] | None = None) -> None:
+        """Drop document `doc` from the index: its passages, `ids` when known, and their vectors, what it cites, and
+        itself.
+        """
         with self._lock:
-            ids = [row[0] for row in self._db.execute("SELECT rowid FROM chunks WHERE doc = ?", (doc,))]
+            ids = self._chunks_of(doc) if ids is None else ids
             vectors = self._has_vectors()
             for chunk in ids:
                 self._db.execute("DELETE FROM pending WHERE chunk = ?", (chunk,))
                 if vectors:
                     self._db.execute("DELETE FROM vec_chunks WHERE rowid = ?", (chunk,))
                     self._db.execute("DELETE FROM vec_heads WHERE rowid = ?", (chunk,))
-            self._db.execute("DELETE FROM chunks WHERE doc = ?", (doc,))
+            for start in range(0, len(ids), 500):  # by their ids: no look over every passage
+                batch = ids[start : start + 500]
+                self._db.execute(f"DELETE FROM chunks WHERE rowid IN ({','.join('?' * len(batch))})", batch)  # noqa: S608  marks only
             self._db.execute("DELETE FROM refs WHERE doc = ?", (doc,))
             self._db.execute("DELETE FROM similar WHERE a = ? OR b = ?", (doc, doc))
             if not keep_document:
@@ -2033,13 +2123,10 @@ class Knowledge:
                 "p.chunk LEFT JOIN documents d ON d.id = c.doc ORDER BY c.part != 'head', p.chunk LIMIT ?",
                 (limit,),
             ).fetchall()
-        found = []
-        for row in rows:
-            context = row["title"] or ""
-            if row["section"] and row["part"] != "head":
-                context = f"{context}: {row['section']}"
-            found.append((int(row["id"]), f"{context}\n\n{row['text']}" if row["part"] != "head" else row["text"]))
-        return found
+        return [
+            (int(row["id"]), embedded_text(row["part"], row["section"], row["text"], row["title"] or ""))
+            for row in rows
+        ]
 
     def store_vectors(self, rows: list[tuple[int, bytes]], model: str) -> None:
         """Keep the vectors of passages, given as (id, float32 bytes), that embedding model `model` made: those of
@@ -2179,7 +2266,7 @@ class Knowledge:
         self._db.execute("DROP TABLE IF EXISTS vec_heads")
         self._db.execute("DELETE FROM similar")
         self._db.execute("DELETE FROM meta WHERE key IN ('vector_model', 'vector_dims', 'neighbours')")
-        self._db.execute("INSERT OR IGNORE INTO pending (chunk) SELECT rowid FROM chunks")
+        self._db.execute("INSERT OR IGNORE INTO pending (chunk) SELECT rowid FROM chunks WHERE part != 'authors'")
         self.version += 1
 
     # Finding.
