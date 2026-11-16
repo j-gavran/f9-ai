@@ -1,4 +1,5 @@
 import json
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -151,6 +152,72 @@ def test_work_on_a_failed_cancelled_or_rejected_input_waits_and_is_planned_again
     team.crew.check_blocked()
     plans = [task for task in team.board.tasks() if task["kind"] in ("lead", "dispatch")]
     assert len(plans) == 2 and f"Task t{fit} (Fit) failed" in plans[1]["detail"]  # once for each failed task
+
+
+def test_blocked_work_whose_plan_ended_without_a_way_round_goes_to_the_admin(team):
+    plot = team.board.add_task("admin", "Plot", role="worker")
+    after = team.board.add_task("admin", "Write it up", role="worker", after=[plot])
+    team.crew.cancel(plot, "admin", "Not needed")
+    team.crew.check_blocked()
+    [plan] = [task for task in team.board.tasks() if task["kind"] == "dispatch"]  # a planner plans around it
+    assert team.crew.blocked_plans() == {plot: plan["id"]}
+    team.crew.check_blocked()
+    assert not [item for item in team.board.inbox("admin") if item["kind"] == "blocked"]  # its plan is on its way
+    team.crew.schedule()
+    finish(team, plan["id"], title="Nothing to plan")  # it created nothing: the work still waits for the plot
+    team.crew.check_blocked()
+    team.crew.check_blocked()
+    [item] = [item for item in team.board.inbox("admin") if item["kind"] == "blocked"]  # once
+    assert item["subject"].startswith(
+        f"Task t{plot} (Plot) cancelled, and the plan around it, task t{plan['id']}, ended done with the work still "
+        f"waiting for it: t{after} Write it up. Add the task again"
+    )
+    assert team.crew.blocked_plans() == {plot: 0}  # the Admin has it
+    assert len([task for task in team.board.tasks() if task["kind"] == "dispatch"]) == 1  # and no plan again
+    team.board.set("blocked_planned", json.dumps([plot]))  # as a board before these plans kept it
+    assert team.crew.blocked_plans() == {plot: 0}
+
+
+def test_the_idle_item_tells_blocked_work_from_work_that_waits_for_a_task_under_way(team):
+    fit = add_task(team, "Fit")
+    team.add_task(ADMIN, {"title": "Write it up", "role": "worker", "after": [fit]})
+    plot = add_task(team, "Plot")
+    team.add_task(ADMIN, {"title": "Caption it", "role": "worker", "after": [plot]})
+    team.crew.schedule()
+    team.crew.cancel(plot, "admin", "Not needed")
+    said = team.crew.open_work()
+    assert "1 waiting for other tasks to end" in said and "1 blocked by a failed or cancelled task" in said
+
+
+def test_the_costs_count_what_each_planning_task_created_and_what_started_on_a_failed_input(team):
+    board = team.board
+
+    def planned(title, kind="dispatch"):
+        task = board.add_task("hub", title, role="dispatcher", kind=kind)
+        board.update_task(task, status="working", assignee="dispatcher-1", started=time.time())
+        return task
+
+    busy = planned("Plan tasks for the idle agents")
+    made = [board.add_task("dispatcher-1", f"Part {number}", role="worker") for number in range(2)]  # while it plans
+    board.update_task(busy, status="done")
+    board.set(f"held:{busy}", "a1b2,c3d4")  # two that read like tasks of the subforum, held back
+    idle = planned("Plan subforum loss", kind="lead")
+    board.update_task(idle, status="done")  # it created nothing
+    board.add_task("hub", "Plan again", role="dispatcher", kind="dispatch")  # not over: not counted
+    board.add_task("admin", "The Admin's own", role="worker")
+    lost = board.add_task("hub", "Fit", role="worker")
+    board.update_task(lost, status="cancelled")
+    late = board.add_task("hub", "Write it up", role="worker", after=[lost])
+    board.update_task(late, status="working", assignee="worker-1", started=time.time())  # started on it, cancelled
+    earlier = board.add_task("hub", "Plot", role="worker")
+    before = board.add_task("hub", "Caption it", role="worker", after=[earlier])
+    board.update_task(before, status="working", assignee="worker-2", started=time.time())
+    board.update_task(earlier, status="failed")  # failed after the caption started: it did not start on a failure
+    assert board.planning() == {
+        "plans": 2, "empty": 1, "created": 2, "most": 2, "held": 2, "by_admin": 1, "by_planners": 2,
+        "on_failed_input": 1,
+    }  # fmt: skip
+    assert made and board.dashboard()["planning"] == board.planning()
 
 
 def test_without_a_planner_the_admin_hears_of_blocked_work(config_file, tmp_path, monkeypatch):

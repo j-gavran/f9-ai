@@ -87,7 +87,7 @@ read it, for the others), and for its owner **Wake the Admin now**, which wakes 
 | Graph | the work as a graph, an area to a band: each piece of work a dot in the colour of its state, hollow until it starts (dashed when a task it waits for failed), ringed by its reviews, decision and fixes, with the agents on it; an arrow to each piece that waits for it, bold until it reported, and a dotted line to each piece split off it; the finished work left of the dashed line, the latest nearest it, the rest right of it, and the agents on no piece above; **Going on** and **All** show the work going on or all of it; scroll to zoom, drag to move, point at a piece for the chain it is part of |
 | Agents | every agent with its role, model, score and current task |
 | Leaderboard | the agents ranked by score, for you; the agents do not see it |
-| Costs | its spend against its caps |
+| Costs | its spend against its caps, the teamwork, and how it planned: the planning tasks that created nothing, the tasks created in each, the duplicates held back, and the tasks the Admin created against the planners |
 
 A click on the head of a column sorts its table, and another the other way. The side panel has the Admin's inbox,
 the messages between agents, and the moderation log. Your link signs you in:

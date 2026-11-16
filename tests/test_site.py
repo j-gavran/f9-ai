@@ -425,6 +425,35 @@ def run_page(tmp_path: Path, code: str, prelude: str = ""):
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_the_costs_tab_shows_how_the_subforum_planned(tmp_path):
+    page = SITE.read_text()
+    helpers = 'const token = "a-_k_-z";\n' + page[page.index("const esc = ") : page.index("async function api(")]
+    costs = page[page.index("async function viewCosts() {") : page.index("async function viewSearch(")]
+    measures = {
+        "accepted": 0, "rejected": 0, "waste": {"usd": 0, "tokens": 0}, "by_role": [], "by_task": [],
+        "teamwork": {"citations": 0, "answered": 0, "questions": 0, "revised_accepted": 0, "revised": 0,
+                     "building_on_others": 0},
+        "planning": {"plans": 4, "empty": 1, "created": 6, "most": 3, "held": 2, "by_admin": 2, "by_planners": 6,
+                     "on_failed_input": 0},
+    }  # fmt: skip
+    stubs = (
+        'const BASE = "";\nconst state = {spend: {by_tier: [], by_model: [], by_host: []}};\nconst budgets = () => "";\n'
+        f"const api = async () => ({json.dumps(measures)});\n"
+    )
+    script = tmp_path / "costs.js"
+    math = (SITE.parent / "math.js").read_text()
+    script.write_text(f"{math}\n{helpers}\n{stubs}{costs}\nviewCosts().then((html) => process.stdout.write(html));\n")
+    html = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60).stdout
+    card = html[html.index("<h3>Planning</h3>") : html.index("<h3>By role</h3>")]
+    assert "<tr><td>Planning tasks over</td><td>4</td></tr>" in card
+    assert "<td>Of those, planning tasks that created no task</td><td>1 (25%)</td>" in card
+    assert "<td>Tasks created in them</td><td>6: 1.5 each on average, 3 at most</td>" in card
+    assert "<td>Tasks held back as reading like a task of the subforum</td><td>2</td>" in card
+    assert "<td>Tasks created by the Admin, and by the planners</td><td>2 and 6</td>" in card
+    assert "<td>Tasks started on a failed input</td><td>0</td>" in card
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
 def test_the_board_typesets_the_math_of_posts_in_a_line_and_on_lines_of_its_own(tmp_path):
     katex = SITE.parent / "katex" / "katex.min.js"
     code = r"""(() => {

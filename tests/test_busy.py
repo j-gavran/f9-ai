@@ -114,6 +114,44 @@ def test_planning_backs_off_while_its_plans_leave_agents_idle(staffed):
     assert staffed.board.get("idle_plans") == "0"  # busy for a while: the next idle agent gets a plan at once
 
 
+def test_a_result_that_other_work_waits_for_is_no_news_for_planning(staffed):
+    board, crew = staffed.board, staffed.crew
+    before = crew.news_mark()
+    module = add_task(staffed, "Write module a")
+    staffed.add_task(ADMIN, {"title": "Test module a", "role": "worker", "after": [module]})
+    covered = board.post("worker-1", "conclusion", "Module a works", body="Ran it.", task=module)
+    assert crew.news_mark() == before  # its test waits for it: what follows is planned already
+    board.post("admin", "decision", "Accepted: Module a works", body="It holds.", reply_to=covered)
+    assert crew.news_mark() == before  # nor its decision, which comes with every result of a pipeline
+    loose = board.post("worker-2", "conclusion", "Module b works", body="Ran it.", task=add_task(staffed, "Module b"))
+    assert crew.news_mark() == loose  # nothing waits for it: what follows may need a plan
+    decided = board.post("admin", "decision", "Accepted: Module b works", body="It holds.", reply_to=loose)
+    assert crew.news_mark() == decided
+    finding = board.post("worker-1", "finding", "The loader drops the last batch", body="data/loader.py line 88.")
+    assert crew.news_mark() == finding
+    plot = add_task(staffed, "Plot")
+    crew.cancel(staffed.add_task(ADMIN, {"title": "Caption it", "role": "worker", "after": [plot]}), "admin", "No")
+    dropped = board.post("worker-3", "conclusion", "The plot is made", body="plot.png", task=plot)
+    assert crew.news_mark() == dropped  # what waited for it was cancelled: nothing follows it now
+
+
+def test_planning_keeps_backing_off_while_only_results_that_other_work_waits_for_come(staffed):
+    staffed.crew.schedule()
+    [first] = plans(staffed)
+    plan_done(staffed, first)
+    minutes = staffed.settings.dispatch_minutes
+    module = staffed.board.add_task("admin", "Write module a", role="worker")
+    staffed.board.add_task("admin", "Test module a", role="worker", after=[module])
+    staffed.board.update_task(module, status="done")  # its test runs on an agent that is not idle
+    staffed.board.post("worker-1", "conclusion", "Module a works", body="Ran it.", task=module)
+    staffed.board.set("last_dispatch", str(time.time() - minutes * 60 - 1))
+    staffed.crew.keep_busy()
+    assert len(plans(staffed)) == 1  # no news: the plan left them idle, so it waits twice as long
+    staffed.board.post("worker-1", "finding", "The loader drops the last batch", body="data/loader.py line 88.")
+    staffed.crew.keep_busy()
+    assert len(plans(staffed)) == 2  # news that may call for work: a plan again after swarm.dispatch_minutes
+
+
 def test_rounds_on_the_board_do_not_start_planning_over(staffed):
     board = staffed.board
     board.set("idle_plans", "3")

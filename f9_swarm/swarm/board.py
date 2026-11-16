@@ -15,6 +15,7 @@ import secrets
 import sqlite3
 import threading
 import time
+from bisect import bisect_left, bisect_right
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -241,6 +242,17 @@ def teamwork_text(teamwork: dict[str, int]) -> str:
         f"{teamwork['questions']} questions answered by another agent; {teamwork['revised_accepted']} of "
         f"{teamwork['revised']} challenged conclusions fixed and accepted; {teamwork['building_on_others']} tasks "
         "built on the results of others."
+    )
+
+
+def planning_text(planning: dict[str, int]) -> str:
+    """Return the planning measures of `Board.planning` as a sentence."""
+    each = f", {planning['created'] / planning['plans']:.1f} each on average" if planning["plans"] else ""
+    return (
+        f"{planning['plans']} planning tasks, {planning['empty']} of which created no task; {planning['created']} "
+        f"tasks created in them{each}; {planning['held']} held back as reading like a task of the subforum; "
+        f"{planning['by_admin']} tasks created by the Admin and {planning['by_planners']} by the planners; "
+        f"{planning['on_failed_input']} tasks started on a failed input."
     )
 
 
@@ -2247,6 +2259,55 @@ class Board:
             "usd_per_accepted": round(spend["usd"] / accepted, 4) if accepted else None,
             "gpu_hours_per_accepted": round(spend["gpu_hours"] / accepted, 3) if accepted else None,
             "teamwork": self.teamwork(),
+            "planning": self.planning(),
+        }
+
+    def planning(self) -> dict[str, int]:
+        """Return how the subforum planned its work: its planning tasks that are over, the tasks created in them,
+        which are those their planner created while it worked on them, and how many created none, the most one
+        did; the tasks held back as reading like a task of the subforum; the tasks the Admin created and those the
+        planners did; and the tasks that started after a task they wait for had failed or was cancelled, which the
+        hub never starts.
+        """
+        tasks = self.tasks()
+        planning = [task for task in tasks if task["kind"] in ("dispatch", "lead")]
+        over = [
+            task for task in planning
+            if task["status"] in ("done", "failed", "cancelled") and task["assignee"] and task["started"]
+        ]  # fmt: skip
+        made: dict[str, list[float]] = {}  # when each actor created its tasks
+        for task in tasks:
+            made.setdefault(str(task["created_by"]), []).append(float(task["created"]))
+        for times in made.values():
+            times.sort()
+        created = []
+        for task in over:
+            times = made.get(str(task["assignee"]), [])
+            created.append(bisect_right(times, float(task["updated"])) - bisect_left(times, float(task["started"])))
+        held = self._all("SELECT value FROM meta WHERE forum = ? AND key LIKE 'held:%'", self.forum)
+        by_id = {task["id"]: task for task in tasks}
+        late = 0
+        for task in tasks:
+            if task["status"] == "open" or not task["started"]:
+                continue
+            inputs = [by_id.get(earlier) for earlier in task["after"]]
+            if any(
+                found is not None
+                and found["status"] in ("failed", "cancelled")
+                and float(found["updated"]) <= float(task["started"])
+                for found in inputs
+            ):
+                late += 1
+        planners = {str(task["assignee"]) for task in planning if task["assignee"]}
+        return {
+            "plans": len(over),
+            "empty": sum(1 for count in created if count == 0),
+            "created": sum(created),
+            "most": max(created, default=0),
+            "held": sum(len([said for said in str(row["value"]).split(",") if said]) for row in held),
+            "by_admin": sum(1 for task in tasks if task["created_by"] == "admin"),
+            "by_planners": sum(1 for task in tasks if task["created_by"] in planners),
+            "on_failed_input": late,
         }
 
     def teamwork(self) -> dict[str, int]:

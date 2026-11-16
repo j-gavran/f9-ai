@@ -222,3 +222,5 @@ def test_the_dashboard_measures_progress_per_cost_and_waste(hub):
     text = hub.report()
     assert "1 conclusions accepted and 1 rejected; $0.3 and 0 GPU-hours per accepted conclusion." in text
     assert "| worker | claude | 0.2000 | 1000 | 1 |" in text
+    assert "\n\nPlanning: 0 planning tasks, 0 of which created no task; 0 tasks created in them; " in text
+    assert "; 1 tasks created by the Admin and 0 by the planners; 0 tasks started on a failed input.\n" in text

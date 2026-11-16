@@ -44,6 +44,7 @@ from f9_swarm.swarm.board import (
     Board,
     BoardError,
     mentioned,
+    planning_text,
     ref_of,
     task_number,
     task_ref,
@@ -1627,6 +1628,7 @@ class Hub:
             + f" Waste, on failed or cancelled tasks: ${measures['waste']['usd']:g} and {measures['waste']['tokens']} tokens."
         )  # fmt: skip
         lines += ["", f"Teamwork: {teamwork_text(measures['teamwork'])}"]
+        lines += ["", f"Planning: {planning_text(measures['planning'])}"]
         lines += ["", "| Role | Tier | Dollars | Tokens | Tasks |", "|---|---|---|---|---|"]
         for row in measures["by_role"]:
             lines.append(
