@@ -6,6 +6,7 @@ each of them reported, waiting while one still runs, and blocked when one failed
 is not there to build on (a rejected result fails its task).
 """
 
+import json
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -196,8 +197,13 @@ class WorkGraph:
 
 
 def work_graph(board: Board, areas: dict[str, Any]) -> WorkGraph:
-    """Return the work graph of the subforum of `board`, whose areas are `areas`."""
-    tasks = board.tasks()
+    """Return the work graph of the subforum of `board`, whose areas are `areas`; a job's task with what the hub keeps
+    of it, as `job`.
+    """
+    tasks = [
+        {**task, "job": json.loads(board.get(f"job:{task['id']}") or "{}")} if task["kind"] == "job" else task
+        for task in board.tasks()
+    ]
     written = set()
     for task in tasks:
         if task["result"] is not None:

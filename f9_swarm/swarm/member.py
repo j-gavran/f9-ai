@@ -221,6 +221,8 @@ def task_text(client: HubClient, task: dict[str, Any]) -> str:
     if task["kind"] in ("answer", "revise"):
         about = client.get(f"/api/posts/{task['post']}")
         thread = "\n\n".join(render(post) for post in client.get(f"/api/threads/{about['thread']}"))
+        if task["kind"] == "answer" and about["author"] == "hub":  # how a job is doing, which it looks into
+            return f"Task {task_ref(task['id'])}: {task['title']}\n\n{task['detail']}\n\nIts thread:\n{thread}"
         if task["kind"] == "answer" and about["type"] == "blocker":
             return (
                 f"Task {task_ref(task['id'])}: {about['author']} is blocked, #{about['id']}, and no agent helped. Find or do what "

@@ -19,9 +19,13 @@ def team(config_file, tmp_path, monkeypatch):
     hub.board.close()
 
 
-def at_work(hub, title):
-    """Return a new work task, started, and the agent working on it."""
+def at_work(hub, title, built_on=True):
+    """Return a new work task, started, and the agent working on it; with a task that waits for it if `built_on`,
+    which makes its findings worth a check.
+    """
     task = hub.add_task(ADMIN, {"title": title, "role": "worker"})
+    if built_on:
+        hub.add_task(ADMIN, {"title": f"Build on: {title}", "role": "worker", "after": [task]})
     hub.crew.schedule()
     return task, Actor(hub.board.get_task(task)["assignee"], "member")
 
@@ -47,6 +51,30 @@ def test_a_new_finding_of_the_work_gets_one_check_by_another_agent(team):
     team.crew.schedule()  # its author is idle too, and takes none
     started = [found for found in checks(team) if found["status"] == "working"]
     assert len(started) == 2 and all(found["assignee"] != agent.name for found in started)
+
+
+def test_a_finding_gets_its_check_once_work_builds_on_it(team):
+    task, agent = at_work(team, "Find where the loss becomes NaN", built_on=False)
+    finding = team.post(agent, {"type": "finding", "title": "The focal term takes log(0)", "task": task})
+    team.crew.check_findings()
+    assert checks(team) == []  # nothing builds on it: the review of its task's conclusion is enough
+    team.add_task(ADMIN, {"title": "Clamp the loss", "role": "worker", "after": [task]})
+    team.crew.check_findings()
+    assert checks(team) == []  # the hub looks every half minute
+    team.crew._findings_checked = 0.0
+    team.tick()  # the hub's round looks
+    [check] = checks(team)
+    assert check["post"] == finding
+    team.crew._findings_checked = 0.0
+    team.crew.check_findings()
+    assert len(checks(team)) == 1  # one per finding
+    other, worker = at_work(team, "Find where the scale overflows", built_on=False)
+    team.post(worker, {"type": "finding", "title": "The scale overflows in float16", "task": other})
+    team.crew.report(worker, {"task": other, "outcome": "done", "title": "Scale at 2^10", "body": "x"}, team.post)
+    team.add_task(ADMIN, {"title": "Use the scale", "role": "worker", "after": [other]})
+    team.crew._findings_checked = 0.0
+    team.crew.check_findings()
+    assert [found["post"] for found in checks(team)] == [finding]  # its task concluded: its review checks it
 
 
 def test_a_check_that_waits_ends_when_the_findings_task_concludes(team):

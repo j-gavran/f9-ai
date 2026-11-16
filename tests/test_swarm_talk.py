@@ -219,6 +219,26 @@ def test_the_hub_calls_a_round_by_itself_once_enough_new_posts_of_others_came(cr
     assert crew.state()["round"] == 3
 
 
+def test_a_round_gives_a_post_to_a_few_agents_whose_last_round_is_oldest_first(crew, monkeypatch):
+    monkeypatch.setattr(crew.crew.settings, "round_voters", 2)
+    finding = crew.post(W1, {"type": "finding", "title": "The loss is NaN at epoch 3"})
+    question = crew.post(W1, {"type": "question", "title": "Which optimizer runs?"})
+    crew.vote(W2, question, 1)  # a vote counts as one of its voters
+    note = crew.board.post("hub", "question", "How is job t9 doing? Its log has not grown for 31 min")
+    crew.board.set("discussed:worker-2", "1")  # worker-2 had a round; worker-3 and reviewer-1 none yet
+
+    def handed():
+        return {task["assignee"]: task["detail"] for task in crew.board.tasks() if task["kind"] == "discuss"}
+
+    assert crew.crew.voting_round() == (1, ["worker-3", "reviewer-1"])
+    assert f"- #{finding} [finding]" in handed()["worker-3"] and f"- #{question} [question]" in handed()["worker-3"]
+    assert f"- #{finding} [finding]" in handed()["reviewer-1"] and f"#{question}" not in handed()["reviewer-1"]
+    assert not any(f"#{note}" in detail for detail in handed().values())  # the hub's notes are no one's to vote on
+    proposal = crew.post(W2, {"type": "proposal", "title": "Clamp p before the log"})
+    assert crew.crew.voting_round() == (2, ["worker-1"])  # the rounds under way have the finding twice
+    assert f"- #{proposal} [proposal]" in handed()["worker-1"] and f"#{finding}" not in handed()["worker-1"]
+
+
 def test_the_deputy_calls_a_round_with_its_tool(config_file, tmp_path, monkeypatch):
     hub = make_swarm(
         config_file, tmp_path, monkeypatch, {**ROLES, **DEPUTY}, {"worker": ("claude", 2), "deputy": ("small", 1)}

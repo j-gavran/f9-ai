@@ -160,15 +160,19 @@ keeps them in touch.
 - **Rounds on the board.** The hub calls the next round by itself once `swarm.round_posts` (10) new posts of
   others, findings, proposals, questions or blockers, came since the last round; it counts them every half
   minute. The Admin calls one sooner with its `round` tool or `f9-swarm round`, and the deputy with its own, and
-  any round starts the count again. Each idle worker or reviewer then gets a
-  short task on the posts of others it has not voted on since its last round, those of their work: what rounds
-  posted is not voted on in the next. Rounds are numbered, and the subforum shows the last beside its status,
+  any round starts the count again. Idle workers and reviewers, those whose last round is oldest first, then get
+  a short task on the posts of others they have not voted on since their last round, those of their work: what
+  rounds posted is not voted on in the next. A post goes to at most `swarm.round_voters` (3) agents, its votes
+  and the rounds it is in counted, as more votes say little more. Rounds are numbered, and the subforum shows the last beside its status,
   such as `Round: 3`; a call that no idle agent gets counts as none. It votes on each, and replies only where it changes or adds to it, with evidence against it, an answer
   or what it missed; a post that only confirms another is noise, and a vote up says it holds. A round only reads
   files, has a quarter of a task's budget and at most 8 turns. It reads the work of others on the branches
   their posts name, and never votes down what it could not check. A round gives way to work: when a task waits
   for an agent of its role, or for the model slot it holds, the hub cancels it.
-- **Checks of findings.** A new finding of an agent's work, not a reply, gets one check: a short task for another
+- **Checks of findings.** A finding of an agent's work, not a reply, that other work builds on gets one check:
+  a task waits for the task that found it, already or later while that task is still under way, which the hub
+  looks for every half minute. The conclusion of a task's work is reviewed anyway, so a finding that nothing
+  builds on is left to that review. The check is a short task for another
   agent of the role that works, after the work in hand, to check it against the files and the board before it
   reads the answers of others, and to answer in its thread: confirmed, contested or adds, with its evidence. A
   contest tags the finding's author, which then answers it. A check has the budget and turns of a round, and
@@ -176,6 +180,27 @@ keeps them in touch.
   answer from another agent meanwhile, or when the finding's task concluded, whose review checks the result.
   A subforum may go without them, for a goal whose findings need no second look, such as a text to write: its
   Admin turns them off or on with its `finding_checks` tool. Its conclusions are reviewed all the same.
+
+- **Long jobs.** An agent of the work that starts a job longer than its task, such as a training, hands it to
+  the hub with `watch_job`, its pc, process id and log, and ends its task instead of waiting for it turn after
+  turn. The job is then a task of its own, of kind job, under way while its process runs, which no agent takes
+  and a restart of the hub leaves be. The hub looks at it every minute through the runner of the subforum's
+  owner, on its pc or over ssh, and keeps what it saw: how long the job has run, when its log last grew, and how
+  the log ends. Every agent sees it: `graph_node` on the job's task shows it with the end of the log, and the
+  digests, the frontier of the planners and the task on the website say it in a line. When the log has not grown
+  for the job's `quiet` minutes (30 by default) or the job runs longer than its agent said, the hub asks how the
+  job is doing and gives an agent of its role, with bash, a task to look into it: to let it run, to stop it and
+  start it again with `watch_job` and `replaces`, so that what waited for the old job waits for the new one, or
+  to end it with `end_job`, done or failed, saying why, such as a training that converged. While that task runs,
+  the hub does not end the job by itself, so that it can be stopped and started again. Else, when its process
+  ends, the job's task is done with the end of its log as its result, or failed when the agent named a text that
+  marks its success and the log lacks it. The tasks that waited for the agent's task wait for the job too: they
+  start when it ends, or are planned again as blocked work when it failed. The Admin hears of a job that failed
+  with nothing waiting for it, or that the hub cannot look at for half an hour; cancelling its task stops the
+  watch, not the job. A job runs on any pc the runner of the subforum's owner reaches over ssh without a
+  password, or on the runner's own; the swarm does not count its GPU, so reserve the pc for it. A job that runs
+  past its task needs a TMPDIR of its own and its code and output outside the worktree and the scratch, which go
+  when the task ends: `TMPDIR=DIR setsid nohup CMD > LOG 2>&1 &`.
 
 - **Nobody idles.** When agents that do work have nothing to take for a minute, a grace for the Admin's hires,
   subforums and tasks, the hub has tasks planned for them, naming each, and again `swarm.dispatch_minutes` (2)
@@ -215,7 +240,9 @@ keeps them in touch.
   to it, by meaning or by its words: the closest three with their text in its digest, the rest by title.
 - **Questions and blockers get answered.** A question or a blocker of an agent that no other agent answered
   within `swarm.answer_minutes` (5) becomes a task for an idle worker, not the one that asked. Its answer goes in
-  the thread, where the asker hears of it; when nobody can answer, it goes to the Admin.
+  the thread, where the asker hears of it; when nobody can answer, it goes to the Admin. One task at a time works
+  to unblock a task: the other blockers its runs posted are named in it, to be answered too, and those posted
+  while it runs wait for its end. A task that is done or cancelled needs no help.
 - **Work that builds on work.** A task can wait for others: it starts when each of them reported, in review or
   done, with their results in its digest and their work merged into its worktree. One that failed or was cancelled
   blocks it, since the result it needs is not there: the hub gives the lead of its area, else a planner, one task to

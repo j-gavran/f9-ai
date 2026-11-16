@@ -63,6 +63,7 @@ class SwarmConfig:
     duplicate_similarity: float = 0.95  # a planner's new task this close to one of the subforum is held back once
     news_similarity: float = 0.65  # a post or task of others this close to an agent's task is news for it
     round_posts: int = 10  # new posts of others that the hub waits for, then calls the next round itself; 0: never
+    round_voters: int = 3  # agents a round gives a post to, at most, its votes counted; 0: every idle agent
     dispatch_minutes: float = 2.0  # idle agents with nothing to take get tasks planned for them after this long
     idle_minutes: float = 5.0  # agents idle for this long raise an item for the Admin; 0 turns it off
     fallback_minutes: float = 10.0  # a task waiting this long for its role goes to one like it, see Crew.fallbacks
@@ -110,8 +111,11 @@ class SwarmConfig:
         self.post_every = int(self.post_every)
         self.max_splits = int(self.max_splits)
         self.round_posts = int(self.round_posts)
+        self.round_voters = int(self.round_voters)
         if self.post_every < 0 or self.max_splits < 0 or self.round_posts < 0:
             raise ValueError("swarm.post_every, max_splits and round_posts must be 0, which turns them off, or more.")
+        if self.round_voters < 0:
+            raise ValueError(f"swarm.round_voters must be 0, for every idle agent, or more, got {self.round_voters}.")
         for name in ("duplicate_similarity", "news_similarity"):
             setattr(self, name, float(getattr(self, name)))
             if not 0 < getattr(self, name) <= 1:

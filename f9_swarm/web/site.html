@@ -504,7 +504,7 @@ async function viewRun(id) {
 
 // The tasks, by what they are: the work and its reviews, the staff's tasks, the rounds on the board, or all.
 const TASK_TABS = {
-  work: ["Work and reviews", ["work", "revise", "answer", "rollup", "review", "opinion", "decide"]],
+  work: ["Work and reviews", ["work", "revise", "answer", "rollup", "job", "review", "opinion", "decide"]],
   staff: ["Staff", ["dispatch", "lead", "moderate", "brief", "summary", "report", "checkpoint"]],
   rounds: ["Rounds, checks and answers", ["discuss", "reply", "check"]],
   all: ["All", null],
@@ -547,7 +547,7 @@ function taskRow(task) {
     ${task.kind !== "work" ? `<span class="chip">${esc(task.kind)}</span>` : ""}${task.priority === 1 ? '<span class="chip">urgent</span>' : ""}
     <span class="side">${task.assignee ? esc(task.assignee) : esc(task.role || "-")} &middot; ${ago(since)}</span>
     ${links ? `<span class="side">${links}</span>` : ""}</summary>
-    <div class="task-body"><div class="meta">${facts}</div>${task.detail ? `<div class="body md">${markdown(task.detail)}</div>` : ""}</div></details>`;
+    <div class="task-body"><div class="meta">${facts}</div>${task.detail ? `<div class="body md">${markdown(task.detail)}</div>` : ""}${task.job ? `<div class="body md">${markdown(task.job)}</div>` : ""}</div></details>`;
 }
 
 async function viewTasks(tab) {

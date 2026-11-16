@@ -2,11 +2,14 @@
 with everything it connects to. Compact lines with the numbers of tasks and posts, which the other tools take.
 """
 
+import json
 import re
+import time
 from typing import Any
 
 from f9_swarm.board_graph.graph import PLANNING_KINDS, Piece, WorkGraph
 from f9_swarm.swarm.board import Board, BoardError, task_ref
+from f9_swarm.swarm.jobs import state_line, state_text
 
 SHOWN = 12  # pieces of each kind an area's frontier names, besides how many there are
 LATEST = 5  # finished pieces it names: the latest
@@ -92,6 +95,8 @@ def area_frontier(graph: WorkGraph, name: str, loose: list[str], now: float, sho
             on = [f"t{number} {graph.tasks[number]['status']}" for number in task["after"] if number in graph.tasks
                   and graph.tasks[number]["status"] in ("open", "assigned", "working")]  # fmt: skip
             waiting.append(f"- {task_line(task)}: waits for {', '.join(on)}")
+        elif task["kind"] == "job" and task["status"] == "working":
+            going.append(f"- {task_line(task)}: a job the hub watches, {state_line(task.get('job') or {}, now)}")
         elif piece.state in ("starting", "working"):
             since = f", for {round((now - task['started']) / 60)} min" if task.get("started") else ""
             going.append(f"- {task_line(task)}: {piece.state}, {task['assignee'] or 'no agent'}{since}")
@@ -204,11 +209,15 @@ def node_text(graph: WorkGraph, board: Board, task: int | None = None, post: int
     where = f"in {root['subforum']}" if root["subforum"] else "across areas"
     lines = [f"Piece of work {task_line(root)} ({root['kind']}), {where}{lead}: {piece.phase}"
              + (f", {piece.state}" if piece.state != piece.phase else "") + "."]  # fmt: skip
+    if root["kind"] == "job":
+        record = json.loads(board.get(f"job:{root['id']}") or "{}")
+        lines.append(f"The job, as the hub last saw it: {state_text(record, time.time())}")
     lines.append("Its tasks, in order:")
     for other in [root, *piece.stages]:
         said = f"#{other['result']}" if other["result"] else "no result"
+        who = other["assignee"] or ("the hub watches it" if other["kind"] == "job" else "no agent")
         lines.append(f"- t{other['id']} {STAGE_NAMES.get(other['kind'], other['kind'])}, {other['status']}, "
-                     f"{other['assignee'] or 'no agent'}: {said}")  # fmt: skip
+                     f"{who}: {said}")  # fmt: skip
     if root["result"]:
         result = board.get_post(root["result"])
         if result is not None:

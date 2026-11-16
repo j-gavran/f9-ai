@@ -108,6 +108,7 @@ def test_a_worker_sends_its_report_again_once_its_title_names_a_post(served, mon
 def test_a_check_runs_in_the_loop_and_answers_in_the_findings_thread(served, monkeypatch):
     hub, port = served
     work_task = add_task(hub, "Find where the loss becomes NaN")
+    hub.board.add_task("admin", "Clamp the loss where it is NaN", role="worker", after=[work_task])  # builds on it
     author = started(hub, work_task)["assignee"]
     finding = hub.post(
         Actor(author, "member"), {"type": "finding", "title": "The focal term takes log(0)", "task": work_task}
