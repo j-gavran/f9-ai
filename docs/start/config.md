@@ -204,7 +204,7 @@ The defaults of `run`.
 | Key | Default | Meaning |
 |---|---|---|
 | `max_output_chars` | `30000` | tool output handed back to the model per call: of every tool, the files', the board's, the Admin's and the shared sources'. Claude Code refuses a much longer answer of an MCP server |
-| `max_bash_timeout` | `900` | seconds |
+| `max_bash_timeout` | `900` | the most seconds a call of `bash` or `run` takes: a command still running then is killed, with every process it started |
 | `guard` | `true` | block `git push`, `sudo`, `rm -rf /`, `find /`, `reboot` and similar in `bash`: a command where one stands, never a word of its arguments, such as `-halt-on-error` of pdflatex |
 | `search_timeout` | `15` | seconds before `glob` or `grep` stops and returns what it found |
 | `python` | `null` | the interpreter of `find_module`; `null` tries `$VIRTUAL_ENV`, then `.venv` in the working directory, then `python3` |

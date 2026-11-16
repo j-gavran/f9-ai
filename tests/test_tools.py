@@ -1,12 +1,17 @@
 import json
 import os
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
+from conftest import alive
 
-from f9_swarm.agents.tools import MODE_TOOLS, Tools, ToolsConfig, truncate
+from f9_swarm.agents.tools import MODE_TOOLS, TOOL_SPECS, Tools, ToolsConfig, truncate, wait_reading
+
+KILLED = "[timed out after 1s and was killed, with every process it started]"
 
 
 @pytest.fixture
@@ -138,10 +143,69 @@ def test_bash_runs_in_workdir(workdir):
     assert call(tools, "bash", command="pwd") == f"[exit code 0]\n{workdir}\n"
     assert call(tools, "bash", command=f"rm -rf {workdir}/sub && echo ok") == "[exit code 0]\nok\n"
     assert call(tools, "bash", command="exit 3") == "[exit code 3]"
-    assert call(tools, "bash", command="sleep 5", timeout=1) == "[timed out after 1s and was killed]"
+    assert call(tools, "bash", command="sleep 5", timeout=1) == KILLED
     assert (
         call(Tools(workdir, "full", ToolsConfig(guard=False)), "bash", command="echo sudo") == "[exit code 0]\nsudo\n"
     )
+
+
+def test_bash_returns_when_bash_ends_and_leaves_its_background_jobs_running(workdir):
+    tools = Tools(workdir, "full")
+    # `cd && nohup ... &` runs the job in a subshell that holds the output until the job ends: the call used to wait
+    # for it until its timeout, which then killed the job, as it did a training of the swarm
+    started = time.monotonic()
+    command = "cd . && nohup sleep 60 > job.log 2>&1 & echo $! > job.pid; echo started"
+    assert call(tools, "bash", command=command, timeout=30) == "[exit code 0]\nstarted\n"
+    assert time.monotonic() - started < 10
+    job = int((workdir / "job.pid").read_text())
+    try:
+        assert alive(job)
+    finally:
+        os.killpg(os.getpgid(job), signal.SIGKILL)
+    # what a job in the background writes after bash ended is not waited for
+    started = time.monotonic()
+    assert call(tools, "bash", command="(sleep 5; echo late) & echo now", timeout=30) == "[exit code 0]\nnow\n"
+    assert time.monotonic() - started < 4
+
+
+def test_bash_reads_a_long_output_whole_and_waits_for_a_command_that_closed_it(workdir):
+    tools = Tools(workdir, "full", ToolsConfig(max_output_chars=10**7))
+    out = call(tools, "bash", command="seq 1 200000; echo done", timeout=30)  # more than the pipe holds
+    assert out.startswith("[exit code 0]\n1\n2\n") and out.endswith("\n199999\n200000\ndone\n")
+    assert out.count("\n") == 200002
+    closed = "echo before; exec >&- 2>&-; sleep 1; exit 4"
+    assert call(tools, "bash", command=closed, timeout=30) == "[exit code 4]\nbefore\n"
+
+
+def test_what_a_command_wrote_before_it_ended_is_read_after(workdir):
+    process = subprocess.Popen(
+        ["bash", "-c", "echo done"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True
+    )
+    process.wait()  # it ended before a look at its output
+    assert wait_reading(process, 5) == (b"done\n", True)
+
+
+def test_a_timeout_kills_the_command_with_every_process_it_started(workdir):
+    tools = Tools(workdir, "full")
+    command = "nohup sleep 60 > job.log 2>&1 & echo $! > job.pid; echo waiting; sleep 60"
+    assert call(tools, "bash", command=command, timeout=1) == f"{KILLED}\nwaiting\n"
+    assert not alive(int((workdir / "job.pid").read_text()), wait=5)
+
+
+def test_the_way_to_leave_a_long_job_running_outlives_the_call_and_its_timeout(workdir):
+    assert "`setsid nohup CMD > LOG 2>&1 &`" in TOOL_SPECS["bash"][0]
+    # past the task too: its scratch, the TMPDIR of its commands, goes when the task ends
+    recipe = "TMPDIR=DIR setsid nohup CMD > LOG 2>&1 &"
+    assert f"`{recipe}`" in TOOL_SPECS["bash"][0]
+    (workdir / "own").mkdir()
+    job = recipe.replace("=DIR", f"={workdir / 'own'}").replace("CMD", "sleep 60").replace("LOG", "job.log")
+    assert call(Tools(workdir, "full"), "bash", command=f"{job} echo $! > job.pid; sleep 60", timeout=1) == KILLED
+    pid = int((workdir / "job.pid").read_text())
+    try:
+        assert alive(pid) and os.getsid(pid) == pid
+        assert f"TMPDIR={workdir / 'own'}".encode() in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+    finally:
+        os.kill(pid, signal.SIGKILL)
 
 
 def test_truncate():
@@ -154,7 +218,7 @@ def test_truncate():
 
 def test_config_limits_apply(workdir):
     tools = Tools(workdir, "full", ToolsConfig(max_output_chars=1000, max_bash_timeout=1, skip_dirs=["sub", ".git"]))
-    assert call(tools, "bash", command="sleep 3", timeout=60) == "[timed out after 1s and was killed]"
+    assert call(tools, "bash", command="sleep 3", timeout=60) == KILLED
     assert "chars omitted" in call(tools, "bash", command="seq 1 2000")
     assert call(tools, "glob", pattern="**/*.txt") == "no matches"
     with pytest.raises(ValueError, match=r"tools\.guard"):

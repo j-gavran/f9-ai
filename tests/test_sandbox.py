@@ -7,6 +7,7 @@ import json
 import shutil
 
 import pytest
+from conftest import alive
 
 from f9_swarm.agents import sandbox
 from f9_swarm.agents.sandbox import HIDE_VARIABLE, SANDBOX_VARIABLE, bubblewrap, claude_settings, hidden
@@ -75,6 +76,21 @@ def test_run_checks_the_work_in_a_sandbox_that_changes_nothing_but_its_scratch(t
     assert "run needs bubblewrap" in tools.call("run", json.dumps({"command": "true"}))
 
 
+@pytest.mark.skipif(shutil.which("bwrap") is None, reason="needs bubblewrap")
+@pytest.mark.parametrize("tool", ["bash", "run"])
+def test_a_timeout_in_the_sandbox_kills_every_process_the_command_started(tmp_path, monkeypatch, tool):
+    work, forum, scratch = tmp_path / "work", tmp_path / "forum", tmp_path / "scratch"
+    for folder in (work, forum, scratch):
+        folder.mkdir()
+    monkeypatch.setenv(SANDBOX_VARIABLE, str(forum))
+    monkeypatch.setenv("TMPDIR", str(scratch))
+    tools = Tools(work, "full" if tool == "bash" else "read", ToolsConfig())
+    command = "nohup sleep 60 > $TMPDIR/job.log 2>&1 & echo $! > $TMPDIR/job.pid; sleep 60"
+    answer = tools.call(tool, json.dumps({"command": command, "timeout": 1}))
+    assert answer == "[timed out after 1s and was killed, with every process it started]"
+    assert not alive(int((scratch / "job.pid").read_text()), wait=5)  # a session of the sandbox's own kept it alive
+
+
 def test_without_the_variable_a_command_runs_unconfined(tmp_path, monkeypatch):
     monkeypatch.delenv(SANDBOX_VARIABLE, raising=False)
     (tmp_path / "home").mkdir()
@@ -105,7 +121,8 @@ def test_the_sandbox_hides_what_is_the_users_own_and_binds_what_it_writes(tmp_pa
     assert argv[argv.index("--bind") : argv.index("--bind") + 3] == ["--bind", str(work), str(work)]
     assert "/does/not/exist" not in argv
     seen = bubblewrap(["true"], [str(tmp_path)], [str(work)])  # read-only inside what it writes: bound last
-    assert seen[-7:-4] == ["--ro-bind", str(work), str(work)] and seen.index("--bind") < len(seen) - 7
+    end = seen.index("--die-with-parent")
+    assert seen[end - 3 : end] == ["--ro-bind", str(work), str(work)] and seen.index("--bind") < end - 3
 
 
 def test_a_claude_session_is_confined_the_same_way(tmp_path, monkeypatch):

@@ -51,6 +51,9 @@ def bubblewrap(argv: list[str], writable: list[str], readable: list[str] | None 
     """Return `argv` run in bubblewrap: the system read-only, the home and AFS empty, `writable` as they are, and
     `readable` seen read-only, even inside a folder that is hidden or writable, such as a working directory in the
     home that a command only reads.
+
+    Start it in a session of its own, as the tools do, which cuts it off any terminal: the command stays in that
+    session's process group, so a timeout kills every process it started, as without the sandbox.
     """
     command = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"]  # noqa: S108  a /tmp of its own
     for path in hidden():
@@ -61,7 +64,7 @@ def bubblewrap(argv: list[str], writable: list[str], readable: list[str] | None 
     for path in readable or []:
         if Path(path).exists():
             command += ["--ro-bind", path, path]
-    return [*command, "--die-with-parent", "--new-session", "--", *argv]
+    return [*command, "--die-with-parent", "--", *argv]
 
 
 def run_env(workdir: Path | str, scratch: Path | str | None) -> dict[str, str]:

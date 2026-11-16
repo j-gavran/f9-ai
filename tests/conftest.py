@@ -43,6 +43,21 @@ BASE: dict[str, Any] = {
 REPOSITORY = Path(__file__).resolve().parents[1]
 
 
+def alive(pid: int, wait: float = 0.0) -> bool:
+    """Return whether process `pid` runs, a zombie not counted, after up to `wait` seconds for it to end."""
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+        except FileNotFoundError:
+            return False
+        if state == "Z":
+            return False
+        if time.monotonic() >= deadline:
+            return True
+        time.sleep(0.05)
+
+
 def swarm_refs() -> set[str]:
     """Return the swarm branches and refs of the repository the tests run from."""
     found = subprocess.run(

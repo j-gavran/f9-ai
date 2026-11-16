@@ -104,4 +104,10 @@ tools run here, on local files               binary and models read from /ceph
   runs. In the swarm, a task
   from another user's subforum runs its commands in a real sandbox, bubblewrap, which hides your home, AFS, your
   Claude login and your folders on local disk.
+- A call of `bash` or `run` returns when bash ends. A command still running at its timeout, `max_bash_timeout`
+  at most, is killed with every process it started, in the sandbox too. A long job, such as a training, outlives
+  its call when it starts in a session of its own with its output in a file, `setsid nohup CMD > LOG 2>&1 &`, as
+  the description of `bash` tells the agents; they read LOG in later calls. In the swarm, the scratch of a task,
+  its `$TMPDIR`, is deleted when the task ends, and so is its worktree: a job that runs past its task needs a
+  TMPDIR of its own and its code and output outside both, such as `TMPDIR=DIR setsid nohup CMD > LOG 2>&1 &`.
 - Check the agent's work: read the diff and rerun the tests.
