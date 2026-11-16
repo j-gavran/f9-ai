@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from f9_swarm.agents.claude import ClaudeModel
-from f9_swarm.agents.tools import MODE_TOOLS, ToolError, Tools, ToolsConfig
+from f9_swarm.agents.tools import MODE_TOOLS, ToolError, Tools, ToolsConfig, truncate
 from f9_swarm.atlas.search import AtlasTools, McpError
 from f9_swarm.cern.gateway import CernModel, ready
 from f9_swarm.compute.hosts import LocalModel
@@ -154,8 +154,8 @@ class ResourceTools(SourceTools, Tools):
             return f"Error: arguments are not valid JSON ({e}): {arguments[:500]}"
         if not isinstance(kwargs, dict):
             return "Error: arguments must be a JSON object."
-        try:
-            return str(getattr(self, f"_{name}")(**kwargs))
+        try:  # capped as the file tools are: Claude Code refuses a much longer answer
+            return truncate(str(getattr(self, f"_{name}")(**kwargs)), self.config.max_output_chars)
         except (HubError, ToolError) as e:
             return f"Error: {e}"
         except TypeError as e:

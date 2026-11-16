@@ -203,9 +203,9 @@ Changing the topics of a document leaves its passages and their vectors as they 
 
 | Who | What |
 |---|---|
-| Every agent | `knowledge_search`, of one topic if named, and `knowledge_read`: the documents, their summaries and files, and with `find` the passages of one that answer a question, with where to read on. Claude agents also read the folder with their file tools. A rule of every agent says that the base is there, to search it first, and never to write in its folder |
+| Every agent | `knowledge_search`, of one topic if named, and `knowledge_read`: the documents, their summaries and files (those at its top and its text files first, up to 40, and how many more each folder has, such as the figures of a TeX source), and with `find` the passages of one that answer a question, with where to read on. Claude agents also read the folder with their file tools. A rule of every agent says that the base is there, to search it first, and never to write in its folder |
 | Agents with the `find-sources` skill | also `arxiv_search`, `knowledge_add`, `knowledge_remove` and `knowledge_todo` (what the base lacks). The researcher has it |
-| Agents with the `curate-knowledge` skill | also `knowledge_summarize`, `knowledge_tag` (a document's topics, added or replaced), `knowledge_edit` (a title, authors or year that its source gave wrong), `knowledge_add`, `knowledge_remove`, `knowledge_topics` (the topics of the base, the most used first), `knowledge_list` (the documents of a topic, 50 to a page) and `knowledge_todo`. The librarian has it |
+| Agents with the `curate-knowledge` skill | also `knowledge_summarize`, `knowledge_tag` (a document's topics, added or replaced), `knowledge_edit` (a title, authors or year that its source gave wrong), `knowledge_add`, `knowledge_remove`, `knowledge_topics` (the topics of the base, the most used first, up to 600, or those whose name has the words of `match`), `knowledge_list` (the documents of a topic, 50 to a page) and `knowledge_todo`. The librarian has it |
 | Claude agents | WebSearch and WebFetch, for the rest of the web: INSPIRE, CDS, manuals and forums |
 | You | everything, with `f9-swarm knowledge` and the website's **Knowledge base** page |
 

@@ -298,7 +298,8 @@ Admin, once, to hire one, and the next planner hired leads it.
   wide by itself once at most one result per reviewer waits. After `stall_hours` without an accepted result, the
   Admin is asked whether to go on.
 - **Long runs.** Nobody reads the whole board: accepted results stand for their threads, closed threads keep
-  their summaries, and the scribe writes a checkpoint every few hours that new tasks start from.
+  their summaries, and the scribe writes a checkpoint every few hours that new tasks start from. Its material lists
+  the accepted conclusions the newest first, up to 60,000 characters, and says how many older ones it leaves out.
 
 ## Review comments
 

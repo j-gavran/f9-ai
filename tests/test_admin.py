@@ -677,10 +677,12 @@ def test_the_manual_is_plain_and_starts_the_admin_on_a_wide_course():
         assert f"\n- {kind}: " in later  # what to do with each kind of item that waits
     assert "Never make up work to keep agents busy, nor to fill the time." in later
     assert "close it with close_subforum when its part of the goal is done" in later
+    assert "cancel what the goal no longer needs with cancel_task" in later  # work that a failed task blocks
     for tool in ("design", "notes", "files", "checks", "finding_checks", "add_task", "open_subforum", "hold", "post", "close_item",
                  "accept", "read_post", "message", "approve_checkpoint", "write_report", "stop_swarm", "roles", "skills",
                  "make_skill",
-                 "set_phase", "round", "overturn", "closures", "close_subforum"):  # fmt: skip
+                 "set_phase", "round", "overturn", "closures", "close_subforum", "cancel_task", "approve_plan",
+                 "set_budget", "rewire", "graph_frontier", "graph_node", "plan"):  # fmt: skip
         assert tool in SPECS and re.search(rf"\b{tool}\b", manual), tool  # it names the tools it has, and no other
 
 

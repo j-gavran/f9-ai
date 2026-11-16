@@ -48,6 +48,12 @@ def test_a_task_goes_only_to_an_agent_with_the_tools_it_needs(hub):
     assert hub.board.get_task(named)["tools"] == ["knowledge_add"]  # named by its exact name: needed
     with pytest.raises(BoardError, match="dance: no tool a task may need"):
         hub.add_task(ADMIN, {"title": "Dance", "tools": ["dance"]})
+    read = hub.add_task(ADMIN, {"title": "Read its paper", "role": "worker", "tools": ["knowledge_read", "graph_node"]})
+    assert hub.board.get_task(read)["tools"] == []  # every agent has them: they go, and the task is made
+    both = hub.add_task(
+        ADMIN, {"title": "Add and read it", "role": "worker", "tools": ["knowledge_read", "knowledge_add"]}
+    )
+    assert hub.board.get_task(both)["tools"] == ["knowledge_add"]
 
 
 def test_an_agent_blocked_for_a_tool_it_lacks_hands_its_task_on(hub):

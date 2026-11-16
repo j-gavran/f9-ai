@@ -64,10 +64,12 @@ def preamble(
     atlas: list[str] | None = None,
     knowledge: bool = False,
     code: bool = False,
+    indico: list[str] | None = None,
 ) -> str:
     """Return who the agent is in the swarm, with its skills, the rules of the board, and the digest it starts from;
     and when it runs commands, its `scratch` directory; with a rule on the knowledge base when the swarm has one
-    (`knowledge`), on the code base when it has one (`code`), and on ATLAS Search when it has `atlas`, its tools.
+    (`knowledge`), on the code base when it has one (`code`), on ATLAS Search when it has `atlas`, its tools, and on
+    CERN's Indico when it has `indico`, its tools.
     """
     budget = budget or {"tokens": spec.task_tokens, "minutes": spec.task_minutes}
     purpose = f"\n\n{spec.prompt}" if spec.prompt else ""
@@ -103,6 +105,15 @@ def preamble(
             "conventions, software or meetings, search it before the web: aos_describe once to pick a scope, "
             "aos_search to find, aos_inspect to read a hit before you cite it. Cite a record by its id and URL. It is "
             "ATLAS-internal, and every user of the swarm reads your posts: quote only what your result needs."
+        )
+    if indico:
+        more.append(
+            f"You can read CERN's Indico with {', '.join(indico)}, as the owner of this subforum sees it, the protected "
+            "events too: meetings and workshops, their talks with speakers and files, timetables and minutes. For "
+            "what was shown or said at a meeting, search it there: indico_search by words, indico_event for an "
+            "event's talks or timetable, indico_read for a page or a file, such as slides, as text. Cite an event or "
+            "a talk by its URL. Protected events are for their members, and every user of the swarm reads your "
+            "posts: quote only what your result needs."
         )
     reads = "".join(f"\n{number}. {rule}" for number, rule in enumerate(more, 11))
     if skills:
@@ -527,9 +538,12 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
     # one: whatever runner runs this task.
     reads, indico = relayed(client)
     names = list(reads.specs) if reads is not None else []
+    meetings = list(indico.specs) if indico is not None else []
     knows = bool(config.swarm.knowledge_dir)
     code = bool(config.swarm.code_dir)
-    instructions = preamble(agent, spec, skills, digest, scratch, budget, names, knowledge=knows, code=code)
+    instructions = preamble(
+        agent, spec, skills, digest, scratch, budget, names, knowledge=knows, code=code, indico=meetings
+    )
     prompt = system_prompt(workdir, spec.mode, instructions, FINISHING)
     store = RunStore(directory / "runs")
     run = Run.new(f"{task_text(client, task)}\n\n{note}".strip(), spec.mode, workdir, prompt)

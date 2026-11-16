@@ -21,6 +21,11 @@ LIST_PER = 50  # documents on a page of knowledge_list
 ADD_SECONDS = 600.0  # an add of the knowledge base waits this long: a TeX source, Docling, the images, a file of CDS
 TAGS = 3  # topics that knowledge_search shows of each document
 LINKS_SHOWN = 12  # documents of each kind of connection that knowledge_read names, besides how many there are
+FILES_SHOWN = 40  # files of a document that knowledge_read names, its top ones and text files first: the rest counted
+TEXT_FILES = (".md", ".tex", ".txt", ".bib", ".json", ".py", ".yaml")  # the files of a document that an agent reads
+TOPICS_SHOWN = 600  # topics of the knowledge base that knowledge_topics names, the most used first
+ABSTRACT_CHARS = 1200  # of an abstract in arxiv_search, at most
+ARXIV_ROOM = 24000  # of the abstracts of one arxiv_search together: many papers get shorter ones
 LINK_ORDER = ("similar", "cited by", "named by", "cites", "links")  # the closest kinds first
 REPORTS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "work": (
@@ -443,8 +448,8 @@ SKILL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "arxiv_search": (
         "Search arXiv, in its query language: ti: for the title, abs: the abstract, au: an author, cat: a category "
         "such as hep-ex or hep-ph, joined with AND, OR and ANDNOT, such as ti:charm AND cat:hep-ex. Returns each "
-        "paper's id, year, title, authors and abstract, the most relevant first, and whether the knowledge base has "
-        "it already.",
+        "paper's id, year, title, authors and abstract, shorter when many come back, the most relevant first, and "
+        "whether the knowledge base has it already.",
         {
             "query": {"type": "string", "description": 'The search, such as abs:"charm Yukawa" AND cat:hep-ex'},
             "max": {"type": "integer", "description": "How many papers, 10 by default, at most 50"},
@@ -517,8 +522,9 @@ SKILL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     ),
     "knowledge_topics": (
         "List the topics of the knowledge base, the most used first, with how many documents each has: file what you "
-        "summarize under these where one fits, rather than new ones.",
-        {},
+        "summarize under these where one fits, rather than new ones. match lists those whose name has its words, "
+        "such as jet.",
+        {"match": {"type": "string", "description": "Words of a topic's name: only the topics that have them"}},
         [],
     ),
     "knowledge_list": (
@@ -708,6 +714,27 @@ CODE_GUIDE = (
 )
 
 
+def files_line(entries: list[dict[str, Any]]) -> str:
+    """Return what knowledge_read says of the files of a document, `entries` with the path and the bytes of each:
+    those at its top and its text files first, up to FILES_SHOWN, and how many more each folder has, such as the
+    hundreds of figures and sources of a paper's TeX.
+    """
+
+    def first(entry: dict[str, Any]) -> tuple[bool, bool, int, str]:
+        path = str(entry["path"])
+        return "/" in path, Path(path).suffix.lower() not in TEXT_FILES, path.count("/"), path
+
+    ordered = sorted(entries, key=first)
+    named = ", ".join(f"{entry['path']} ({entry['bytes']} bytes)" for entry in ordered[:FILES_SHOWN])
+    rest: dict[str, int] = {}
+    for entry in ordered[FILES_SHOWN:]:
+        path = str(entry["path"])
+        folder = f"{path.split('/', 1)[0]}/" if "/" in path else "its top"
+        rest[folder] = rest.get(folder, 0) + 1
+    more = "; and " + ", ".join(f"{count} more in {folder}" for folder, count in sorted(rest.items())) if rest else ""
+    return f"Files: {named}{more}"
+
+
 def connections_text(links: list[dict[str, Any]]) -> str:
     """Return the documents a document connects to, for knowledge_read: by kind, the closest kinds first, each with
     how many there are and the first LINKS_SHOWN of them, the most similar first; a paper that cites hundreds of
@@ -876,7 +903,7 @@ class SourceTools(CodeTools):
         if found.get("abstract"):
             lines.append(f"\nAbstract: {found['abstract']}")
         lines.append(f"\n{found['summary']}" if found.get("summary") else "\nNo summary yet.")
-        lines.append("\nFiles: " + ", ".join(f"{entry['path']} ({entry['bytes']} bytes)" for entry in found["files"]))
+        lines.append(f"\n{files_line(found['files'])}")
         images = found.get("images") or []
         if images:
             pages = sum(1 for name in images if name.startswith("pages/"))
@@ -888,20 +915,17 @@ class SourceTools(CodeTools):
             lines.append(connections_text(found["links"]))
         return "\n".join(lines)
 
-    def _code_read(self, project: str, path: str = "", offset: int = 0) -> str:
-        return truncate(super()._code_read(project, path, offset), self.config.max_output_chars)
-
-    def _code_tool(self, tool: str, arguments: dict[str, Any]) -> str:
-        return truncate(super()._code_tool(tool, arguments), self.config.max_output_chars)
-
     def _arxiv_search(self, query: str, max: int = 10) -> str:  # noqa: A002  the name the model sees
         lines = []
-        for paper in self.client.get("/api/knowledge/arxiv", q=query, max=int(max)):
+        papers = self.client.get("/api/knowledge/arxiv", q=query, max=int(max))
+        chars = min(ABSTRACT_CHARS, ARXIV_ROOM // (len(papers) or 1))  # of each abstract: max is the parameter
+        for paper in papers:
             have = " [in the knowledge base]" if paper.get("in_base") else ""
             authors = ", ".join(paper["authors"][:4]) + (" et al." if len(paper["authors"]) > 4 else "")
-            lines.append(
-                f"arXiv:{paper['id']} ({paper['year']}) {paper['title']}{have}; {authors}\n  {paper['abstract']}"
-            )
+            abstract = " ".join(str(paper["abstract"]).split())
+            if len(abstract) > chars:
+                abstract = abstract[: chars - 3] + "..."
+            lines.append(f"arXiv:{paper['id']} ({paper['year']}) {paper['title']}{have}; {authors}\n  {abstract}")
         return "\n".join(lines) or "arXiv has nothing for that search."
 
 
@@ -987,7 +1011,7 @@ class SwarmTools(SourceTools, Tools):
         if not isinstance(kwargs, dict):
             return "Error: arguments must be a JSON object."
         try:
-            return getattr(self, f"_{name}")(**kwargs)
+            return truncate(str(getattr(self, f"_{name}")(**kwargs)), self.config.max_output_chars)
         except (HubError, ToolError) as e:
             return f"Error: {e}"
         except TypeError as e:
@@ -1045,9 +1069,17 @@ class SwarmTools(SourceTools, Tools):
         by = f", by {', '.join(names[:3])}{' et al.' if len(names) > 3 else ''}" if names else ""
         return f"{found['id']} is now: {found.get('title', '')}{by}{', ' + found['year'] if found.get('year') else ''}."
 
-    def _knowledge_topics(self) -> str:
+    def _knowledge_topics(self, match: str = "") -> str:
         found = self.client.get("/api/knowledge/topics")
-        return ", ".join(f"{item['topic']} ({item['documents']})" for item in found) or "The base has no topics yet."
+        if match.strip():
+            found = [item for item in found if match.strip().lower() in str(item["topic"]).lower()]
+            if not found:
+                return f"No topic of the base has {match.strip()} in its name."
+        named = ", ".join(f"{item['topic']} ({item['documents']})" for item in found[:TOPICS_SHOWN])
+        more = len(found) - TOPICS_SHOWN
+        return (named + (f"; and {more} more, of fewer documents: match narrows them" if more > 0 else "")) or (
+            "The base has no topics yet."
+        )
 
     def _knowledge_list(self, topic: str = "", page: int = 1) -> str:
         found = self.client.get("/api/knowledge/documents", topic=topic, page=int(page), per=LIST_PER)
@@ -1080,11 +1112,11 @@ class SwarmTools(SourceTools, Tools):
         if task is None and post is None:
             raise ToolError("Name a task of the piece, as t12, or a post of it.")
         query = {"task": str(task)} if task is not None else {"post": int(post or 0)}
-        return truncate(str(self.client.get("/api/graph/node", **query)["text"]), self.config.max_output_chars)
+        return str(self.client.get("/api/graph/node", **query)["text"])
 
     def _graph_frontier(self, area: str | None = None) -> str:
         query = {"area": area} if area is not None else {}
-        return truncate(str(self.client.get("/api/graph/frontier", **query)["text"]), self.config.max_output_chars)
+        return str(self.client.get("/api/graph/frontier", **query)["text"])
 
     def _board_topics(self, everywhere: bool = False) -> str:
         found = self.client.get("/api/topics", **({"everywhere": 1} if everywhere else {}))

@@ -51,6 +51,16 @@ class ToolSet(Protocol):
     def instructions(self) -> str: ...
 
 
+# What a Claude session in read or write mode hears of its commands: its Bash is for read-only git alone, and a
+# command of any other shape is refused without a word of why, which it tried again and again.
+RUN_GUIDE = (
+    "Your Bash runs one read-only git command at a time, as it is, in your working directory, such as git log, git "
+    "diff or git show BRANCH:PATH: a command with git -C, a pipe, &&, ;, cd or a redirect is refused. For anything "
+    "else, such as such a pipe, a loop, a script, python or curl, use run: bash in a sandbox that sees your files "
+    "read-only."
+)
+
+
 class Checking:
     """A set of tools with run besides, for a Claude session in read or write mode: its commands check as a local
     agent's do, in run's sandbox, from the session's working directory `workdir`, which they see read-only.
@@ -69,7 +79,7 @@ class Checking:
         return self.runner.call(name, arguments) if name == "run" else self.tools.call(name, arguments)
 
     def instructions(self) -> str:
-        return self.tools.instructions()
+        return f"{self.tools.instructions()}\n\n{RUN_GUIDE}"
 
 
 def checking(tools: ToolSet) -> ToolSet:
