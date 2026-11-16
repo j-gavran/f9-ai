@@ -499,8 +499,6 @@ swarm:
   news_similarity: 0.65      # a post or task of others this close to an agent's task is news for it
   round_posts: 20            # new posts of others after which the hub calls the next round of votes itself; 0: only
                              # when the Admin or the deputy calls one
-  round_voters: 3            # the agents a round gives a post to, at most, its votes counted: more votes say little
-                             # more; 0: every idle agent
   dispatch_minutes: 2        # idle agents with nothing to take get tasks planned for them at once, then after this
                              # long once the board has news, such as a finding or a decision, and without news less
                              # often while the plans leave them idle
