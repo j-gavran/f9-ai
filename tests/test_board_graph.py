@@ -82,6 +82,7 @@ def test_the_website_gets_the_areas_in_order_the_pieces_and_what_each_agent_work
         task(11, kind="review", status="working", assignee="inspector-1", post=100, subforum=""),
         task(12, status="done", result=100, subforum="data"),
         task(13, status="open", subforum="gone", after=[12]),
+        task(14, kind="job", status="working", parent=10, job={"pid": 7, "host": "f9pc12", "looked": 1.0, "age": 60}),
         task(40, kind="discuss", status="working", assignee="worker-2"),
     ]
     actors = [
@@ -97,7 +98,8 @@ def test_the_website_gets_the_areas_in_order_the_pieces_and_what_each_agent_work
     found = WorkGraph(tasks, actors, areas, {}).to_json()
     assert [area["name"] for area in found["areas"]] == ["empty", "loss", "data", "gone"]  # no work across areas
     assert found["areas"][1] == {"name": "loss", "lead": "planner-1", "state": "open", "plans": 0}
-    assert [piece["id"] for piece in found["pieces"]] == [10, 12, 13]
+    assert [piece["id"] for piece in found["pieces"]] == [10, 12, 13, 14]
+    assert found["pieces"][0]["job"] is None and found["pieces"][3]["job"].startswith("process 7 on f9pc12, running ")
     data = found["pieces"][1]
     assert (data["state"], data["post"], data["stages"][0]["assignee"]) == (
         "in review",

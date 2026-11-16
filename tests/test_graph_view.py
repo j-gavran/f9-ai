@@ -19,7 +19,10 @@ def run_graph(tmp_path: Path, code: str):
     esc = next(line for line in site.splitlines() if line.startswith("const esc = "))
     initials = site[site.index("function initials(name)") : site.index("function hue(name)")]
     script = tmp_path / "graph.js"
-    script.write_text(f"{esc}\n{initials}\n{GRAPH.read_text()}\nprocess.stdout.write(JSON.stringify({code}));\n")
+    script.write_text(
+        f"{esc}\n{initials}\nlet mounts = [];\n{GRAPH.read_text()}\n"
+        f"Promise.resolve({code}).then((found) => process.stdout.write(JSON.stringify(found)));\n"
+    )
     done = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60)
     return json.loads(done.stdout)
 
@@ -27,7 +30,7 @@ def run_graph(tmp_path: Path, code: str):
 def piece(number: int, area: str = "loss", **fields):
     return {"id": number, "title": f"Piece {number}", "kind": "work", "role": "worker", "area": area, "assignee": None,
             "phase": "ready", "state": "ready", "post": None, "ended": None, "stages": [], "waits": [], "split": None,
-            **fields}  # fmt: skip
+            "job": None, **fields}  # fmt: skip
 
 
 def finished(number: int, ended: float, area: str = "loss", **fields):
@@ -49,7 +52,7 @@ def work() -> dict:
         piece(1, "", phase="under way", state="working", assignee="worker-1"),
         finished(2, 100.0),
         finished(3, 110.0, waits=[wait(2)]),
-        finished(4, 90.0, state="failed"),
+        finished(4, 90.0, state="failed", waits=[wait(3)]),
         piece(
             5,
             phase="under way",
@@ -68,9 +71,11 @@ def work() -> dict:
         *[piece(11 + n, "data", waits=[wait(10, "waiting")], phase="waiting", state="waiting") for n in range(20)],
         finished(60, 80.0),
         finished(61, 85.0, waits=[wait(60)]),
+        finished(62, 95.0, state="cancelled", waits=[wait(4, "blocked")]),  # after a failure, but over: no red
         finished(40, 50.0, "data", state="cancelled"),
         finished(45, 70.0, "old"),
         finished(46, 75.0, "old"),
+        piece(70, "loss", kind="job", phase="under way", state="working", job="process 7 on f9pc12, running 2 h"),
     ]
     agents = [
         {"name": "worker-1", "role": "worker", "status": "active", "task": 1, "kind": "work", "piece": 1},
@@ -81,61 +86,140 @@ def work() -> dict:
     return {"areas": AREAS, "pieces": pieces, "agents": agents}
 
 
-PLACES = "(data) => Object.fromEntries(graphLayout(data).nodes.map((node) => [node.key, [node.x, node.y]]))"
+BOXES = """(layout) => layout.bands.flatMap((band) => band.nodes.map((node) => ({band: band.area.name, key: node.key,
+  left: node.x - node.w / 2, right: node.x + node.w / 2, top: node.y, bottom: node.y + node.h})))"""
 
 
 @NODE
-def test_the_graph_view_lays_out_the_work_in_bands_with_no_two_nodes_on_each_other(tmp_path):
+def test_the_graph_view_puts_each_piece_below_what_it_waits_for_and_no_two_boxes_meet(tmp_path):
     data = work()
     code = f"""(() => {{
       const data = {json.dumps(data)};
-      const layout = graphLayout(data);
-      let closest = Infinity;
-      for (const a of layout.nodes) for (const b of layout.nodes) if (a !== b) closest = Math.min(closest, Math.hypot(a.x - b.x, a.y - b.y));
-      const places = {PLACES};
-      const shuffled = {{...data, pieces: [...data.pieces].reverse()}};
-      return {{closest, keys: layout.nodes.map((node) => node.key), places: places(data), again: places(shuffled),
-        sides: Object.fromEntries(layout.nodes.map((node) => [node.key, Math.sign(node.x)])),
-        bands: layout.bands.map((band) => [band.area.name, band.finished, band.counts, band.top]),
-        brackets: layout.brackets.map((bracket) => bracket.from.key), fanned: layout.links.filter((link) => link.fanned).length,
-        between: layout.links.filter((link) => link.from.key === "8" && link.to.key === "9").map((link) => link.kind),
-        dock: layout.dock.map((row) => [row.label, row.agents.map((agent) => agent.name)])}};
+      const boxes = {BOXES};
+      const layout = graphLayout(data, "all");
+      const found = boxes(layout);
+      let meet = 0;
+      for (const a of found) for (const b of found) {{
+        if (a !== b && a.band === b.band && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) meet += 1;
+      }}
+      const at = (band, key) => found.find((box) => box.band === band && box.key === key);
+      const below = layout.bands.flatMap((band) => band.links.map((link) => at(band.area.name, link.b).top > at(band.area.name, link.a).bottom));
+      const shuffled = graphLayout({{...data, pieces: [...data.pieces].reverse()}}, "all");
+      return {{meet, below, same: JSON.stringify(boxes(shuffled)) === JSON.stringify(found),
+        keys: Object.fromEntries(layout.bands.map((band) => [band.area.name, band.nodes.map((node) => node.key).sort()])),
+        fans: layout.bands.map((band) => band.fans.map((fan) => [fan.key, fan.members.length])),
+        tiles: [...new Set(found.filter((box) => box.band === "data" && Number(box.key) > 10 && Number(box.key) <= 30).map((box) => box.top))].length}};
     }})()"""
     found = run_graph(tmp_path, code)
-    assert found["closest"] >= 17  # rings never meet
-    assert found["places"] == found["again"]  # the same work drawn the same way, whatever the order it came in
-    sides = found["sides"]
-    assert sides["60"] == sides["61"] == sides["40"] == sides["45"] == -1  # finished work left of the line
-    assert sides["5"] == sides["6"] == sides["8"] == sides["11"] == 1  # the rest right of it
-    assert sides["2"] == sides["3"] == sides["4"] == 1  # finished, but what #5, #6 and #7 build on: with them
-    assert "g1:2" in found["keys"]  # #8 of data waits for #1, of across areas: a ghost of #1 in the band of data
-    assert found["brackets"] == ["10"] and found["fanned"] == 20  # 20 pieces after #10: one arrow, to a bracket
-    assert found["between"] == ["wait"]  # split off #8 and waiting for it: one edge
-    assert abs(found["places"]["45"][0] - found["places"]["46"][0]) == 36  # two lone pieces, closer than two parts
-    bands = found["bands"]
-    assert [band[0] for band in bands] == ["", "loss", "data", "old"] and bands[0][3] < bands[1][3] < bands[2][3]
-    assert bands[1][1] == 5 and bands[1][2] == [["in review", 1], ["waiting", 1], ["blocked", 1]]
-    assert bands[2][2] == [["working", 2], ["waiting", 21]]  # starting and working count as working
-    assert found["dock"] == [["planning", ["planner-1"]], ["idle", ["inspector-1"]]]
+    assert found["meet"] == 0 and found["below"] and all(found["below"])
+    assert found["same"]  # the same work drawn the same way, whatever the order it came in
+    keys = found["keys"]
+    assert keys["loss"] == sorted(["2", "3", "4", "5", "6", "7", "60", "61", "62", "70"])  # all of the work
+    assert "g2:" in keys["data"] and "40" in keys["data"]  # #8 waits for #1, across areas: a ghost of it in data
+    assert found["fans"][2] == [["f:10", 20]] and found["tiles"] == 4  # 20 pieces after #10 lead nowhere: 4 lines of 5
 
 
 @NODE
-def test_new_work_moves_little_of_the_graph(tmp_path):
+def test_going_on_shows_the_work_not_finished_with_what_it_waits_for_and_counts_the_rest(tmp_path):
+    data = work()
+    code = f"""(() => {{
+      const layout = graphLayout({json.dumps(data)});
+      return layout.bands.map((band) => [band.area.name, band.nodes.map((node) => node.key).sort(),
+        band.links.map((link) => `${{link.a}}>${{link.b}}`).sort(), band.counts, band.finished, band.hidden,
+        band.nodes.filter((node) => node.ghost).map((node) => node.text)]);
+    }})()"""
+    bands = {band[0]: band[1:] for band in run_graph(tmp_path, code)}
+    keys, links, counts, done, hidden, ghosts = bands["loss"]
+    assert keys == sorted(["3", "4", "5", "6", "7", "70"])  # #3 and #4: what work going on waits for; #2, #60, #61 not
+    assert links == sorted(["3>5", "4>7", "5>6"])  # none into finished work: #2>#3 and #3>#4 are not drawn
+    assert counts == [["working", 1], ["in review", 1], ["waiting", 1], ["blocked", 1]] and (done, hidden) == (6, 4)
+    keys, links, counts, done, hidden, ghosts = bands["data"]
+    assert "40" not in keys and ghosts == ["↗ across areas: t1"] and "g2:>8" in links and "8>9" in links
+    assert counts == [["working", 2], ["waiting", 21]]  # starting and working count as working
+    assert bands["old"][0] == [] and bands["old"][3:5] == [2, 2]  # nothing going on: a line of its own
+
+
+@NODE
+def test_the_rows_cross_few_arrows_and_a_long_arrow_bends_round_the_rows_it_passes(tmp_path):
+    pieces = [
+        piece(1, phase="under way", state="working"),
+        piece(2, phase="under way", state="working"),
+        piece(3, waits=[wait(2, "waiting")], phase="waiting", state="waiting"),
+        piece(4, waits=[wait(1, "waiting")], phase="waiting", state="waiting"),
+        piece(5, waits=[wait(1, "waiting"), wait(3, "waiting"), wait(6)], phase="waiting", state="waiting"),
+        finished(6, 10.0),  # waits for nothing: just above #5, which waits for it
+    ]
+    data = {"areas": AREAS[1:2], "pieces": pieces, "agents": []}
+    code = f"""(() => {{
+      const band = graphLayout({json.dumps(data)}).bands[0];
+      const x = Object.fromEntries(band.nodes.map((node) => [node.key, node.x]));
+      const long = band.edges.find((edge) => edge.link.a === "1" && edge.link.b === "5");
+      const bend = long.path[1];
+      const row = band.nodes.filter((node) => node.y === bend.top);
+      const y = Object.fromEntries(band.nodes.map((node) => [node.key, node.y]));
+      return {{x, y, path: long.path.length, clear: row.every((node) => Math.abs(node.x - bend.x) >= node.w / 2 + 2)}};
+    }})()"""
+    found = run_graph(tmp_path, code)
+    x = found["x"]
+    assert (x["1"] < x["2"]) == (x["4"] < x["3"])  # #1 to #4 and #2 to #3 do not cross
+    assert found["path"] == 3 and found["clear"]  # #1 to #5 passes the row of #3 and #4 by a bend, clear of both
+    y = found["y"]
+    assert y["1"] == y["2"] < y["3"] == y["4"] == y["6"] < y["5"]  # #6 sinks to the row above #5
+
+
+@NODE
+def test_the_graph_view_draws_boxes_of_their_state_with_titles_agents_ghosts_and_escapes(tmp_path):
     data = work()
     code = f"""(() => {{
       const data = {json.dumps(data)};
-      const places = {PLACES};
-      const before = places(data);
-      const live = places({{...data, pieces: [...data.pieces, {json.dumps(piece(41, "data"))}]}});
-      const done = places({{...data, pieces: [...data.pieces, {json.dumps(finished(42, 120.0, "loss"))}]}});
-      return {{before, live, done}};
+      return renderGraph(data, graphLayout(data, "all"));
     }})()"""
-    found = run_graph(tmp_path, code)
-    before = found["before"]
-    assert all(found["live"][key] == place for key, place in before.items())  # a new piece going on moves nothing
-    assert found["live"]["41"][0] > 0
-    moved = [key for key, place in before.items() if found["done"][key] != place]
-    assert found["done"]["42"][0] < 0 and all(before[key][0] < 0 for key in moved)  # new finished work: only those left
+    html = run_graph(tmp_path, code)
+    for state in ("working", "in-review", "waiting", "blocked", "done", "failed", "cancelled", "starting", "ghost"):
+        assert f'class="g-node g-{state}' in html
+    assert html.count('class="g-stage') == 2  # #5's review and fix, a bar at its foot
+    assert html.count('class="g-badge"') == 2 and html.count('class="g-chip"') == 2  # on their work, and in the dock
+    assert "Piece 5" in html and "Fix &lt;b&gt;x&lt;/b&gt;" in html and "<b>x" not in html
+    assert "↗ across areas: t1</text>" in html and "across areas: work here waits for" in html
+    assert "> job running</tspan>" in html and "the job: process 7 on f9pc12, running 2 h" in html
+    assert 'marker-end="url(#g-arrow)"' in html and 'class="g-fan"' in html and 'data-band="all:data"' in html
+    assert '<b><a href="#/graph/all/loss">loss</a></b>' in html and "nothing going on" not in html
+    going = run_graph(tmp_path, f"renderGraph({json.dumps(data)}, graphLayout({json.dumps(data)}))")
+    assert 'href="#/graph/all/loss">show all its work</a>' in going and "2 finished · nothing going on" in going
+    assert "g-lost" in going and 'marker-end="url(#g-arrow-lost)"' in going  # #7 waits for #4, which failed
+    assert html.count("g-lost") == 1  # the arrow into #7 alone: #62, cancelled after #4 failed, is over
+
+
+@NODE
+def test_the_view_has_the_modes_the_areas_the_zoom_and_the_legend(tmp_path):
+    data = work()
+    code = f"""(async () => {{
+      globalThis.api = async () => ({json.dumps(data)});
+      return [await viewGraph(), await viewGraph("all", "data"), await viewGraph("loss"), await viewGraph("on", "nowhere")];
+    }})()"""
+    going, data_all, loss, nowhere = run_graph(tmp_path, code)
+    assert (
+        'class="button quiet on" href="#/graph/on" title="The work not finished' in going
+        and 'href="#/graph/all" title="All the work' in going
+    )
+    assert "point at a piece" not in going  # no line of hints: the buttons say what they show
+    assert 'class="g-area on" href="#/graph/on">all areas' in going and 'href="#/graph/on/data">data' in going
+    assert (
+        'class="button quiet on" href="#/graph/all/data" title=' in data_all and data_all.count('class="g-band"') == 1
+    )
+    assert 'class="g-area on" href="#/graph/on/loss">loss' in loss  # #/graph/AREA: its work going on
+    assert "This subforum has no area nowhere." in nowhere
+    assert 'data-graph-zoom="fit"' in going and "waiting for its inputs" in going and "an agent on it" in going
+
+
+@NODE
+def test_a_line_of_a_box_breaks_between_words_and_ends_with_an_ellipsis(tmp_path):
+    found = run_graph(
+        tmp_path,
+        '[graphLines("Evaluate all ten 1L folds on their test split and tabulate", 25, 2), graphLines("short", 25, 2), graphLines("a ".repeat(40) + "verylongword".repeat(4), 12, 1)]',
+    )
+    assert found[0] == ["Evaluate all ten 1L folds", "on their test split and…"]
+    assert found[1] == ["short"] and found[2] == ["a a a a a a…"]
 
 
 @NODE
@@ -146,56 +230,21 @@ def test_the_graph_view_lays_out_two_thousand_pieces_quickly(tmp_path):
         const done = n < 1600;
         pieces.push({id: n, title: `Piece ${n}`, kind: "work", role: "worker", area: `area-${n % 6}`, assignee: null,
           phase: done ? "finished" : "ready", state: done ? "done" : "ready", post: null, ended: done ? n : null,
-          stages: [], waits: n > 6 && n % 3 ? [{on: n - 6, state: "met"}] : [], split: null});
+          stages: [], waits: n > 12 && n % 3 ? [{on: n - 6 * (1 + (n % 2)), state: "met"}] : [], split: null, job: null});
       }
       const data = {areas: [0, 1, 2, 3, 4, 5].map((n) => ({name: `area-${n}`, lead: null, state: "open", plans: 0})), pieces, agents: []};
-      graphLayout(data);
+      graphLayout(data, "all");
       const started = performance.now();
-      const layout = graphLayout(data);
+      const layout = graphLayout(data, "all");
       const ms = performance.now() - started;
-      return {ms, nodes: layout.nodes.length};
+      return {ms, nodes: layout.bands.reduce((sum, band) => sum + band.nodes.length, 0)};
     })()"""
     found = run_graph(tmp_path, code)
-    assert found["nodes"] == 2000 and found["ms"] < 150
+    assert found["nodes"] == 2000 and found["ms"] < 500
 
 
-@NODE
-def test_the_graph_view_draws_states_rings_agents_and_escapes_the_titles(tmp_path):
-    data = work()
-    code = f"""(() => {{
-      const data = {json.dumps(data)};
-      return renderGraph(data, graphLayout(data));
-    }})()"""
-    svg = run_graph(tmp_path, code)
-    for state in ("working", "in-review", "waiting", "blocked", "done", "failed", "cancelled", "starting", "ghost"):
-        assert f'class="g-node g-{state}' in svg
-    assert svg.count('class="g-arc') == 2  # #5's review and fix, round its dot
-    ring = run_graph(tmp_path, "graphArc(10, 20, 0, 1)")  # one stage: the whole ring, never an arc whose ends meet
-    assert ring == "M10.0,11.5 A8.5,8.5 0 1,1 10.0,28.5 A8.5,8.5 0 1,1 10.0,11.5"
-    assert svg.count('class="g-badge"') == 4  # two on their work, two in the dock
-    assert "Fix &lt;b&gt;x&lt;/b&gt;" in svg and "<b>x" not in svg
-    assert ">#1 ↗</text>" in svg and "across areas: work here waits for it</title>" in svg  # the ghost of #1
-    assert "loss<tspan" in svg and "5 finished" in svg and 'old<tspan class="g-counts"> · nothing going on' in svg
-    assert 'marker-end="url(#g-arrow)"' in svg and 'class="g-now"' in svg and 'class="g-bracket"' in svg
-    assert 'data-fit="' in svg and 'data-live="' in svg and 'href="#/u/planner-1"' in svg
-    live = svg.split('data-live="')[1].split('"')[0].split()
-    assert f'style="aspect-ratio:{live[2]}/{live[3]}"' in svg  # as tall as the view it opens on needs, no empty band
-
-
-def test_every_page_has_the_graph_tab_script_and_styles():
+def test_every_page_has_the_graph_tab_script_and_styles_and_the_graph_takes_the_page_s_width():
     html = page("site.html", refresh="5", base="")
-    assert "async function viewGraph()" in html and ".g-now {" in html
-    assert 'if (parts[0] === "graph") return viewGraph();' in html  # #/graph/all of before too
-
-
-@NODE
-def test_a_small_graph_is_not_blown_up_and_its_view_keeps_the_counts_of_the_finished_work(tmp_path):
-    data = {"areas": AREAS[:2], "pieces": [finished(1, 10.0), piece(2)], "agents": []}
-    code = f"""(() => {{
-      const layout = graphLayout({json.dumps(data)});
-      return {{live: layout.live, box: layout.box, named: layout.named}};
-    }})()"""
-    found = run_graph(tmp_path, code)
-    assert found["live"][2] >= 720 and found["box"][2] >= 720  # a view as wide as a card, at least
-    label = len("1 finished") * found["named"] * 0.56  # right-aligned just left of the now line
-    assert found["live"][0] <= -18 - label
+    assert "async function viewGraph(how" in html and ".g-box {" in html and "main.wide {" in html
+    assert 'return viewGraph(parts[1] || "", decodeURIComponent(parts[2] || ""));' in html
+    assert 'classList.toggle("wide", parts[0] === "graph")' in html
