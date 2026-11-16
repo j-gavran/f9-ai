@@ -442,7 +442,7 @@ def test_failed_and_blocked_tasks(swarm):
     assert swarm.board.actor("worker-2")["task"] is None
     assert swarm.board.inbox("admin") == []  # the crew helps first
     blocker = task["result"]
-    swarm.crew.cancel(blocked, "admin", "It waits for the disk.")
+    swarm.board.set_after(blocked, [failing])  # it runs again only once planned anew
     swarm.crew.settings.answer_minutes = 0  # no agent answered in its thread
     swarm.crew.check_questions()
     [helping] = [found for found in swarm.board.tasks() if found["kind"] == "answer"]
@@ -453,6 +453,48 @@ def test_failed_and_blocked_tasks(swarm):
     [item] = swarm.board.inbox("admin")  # nobody could help: the Admin, at once
     assert (item["kind"], item["stakes"], item["post"]) == ("blocker", 3, blocker)
     assert item["subject"] == f"Nobody could unblock #{blocker}; worker-1 tried: No copy of the data anywhere"
+
+
+def answers_of(hub):
+    return [found for found in hub.board.tasks() if found["kind"] == "answer"]
+
+
+def test_one_task_at_a_time_unblocks_a_task_and_answers_its_other_blockers(swarm):
+    blocked = add_task(swarm, "Needs data")
+    swarm.crew.schedule()
+    swarm.crew.settings.answer_minutes = 0  # no agent answered in their threads
+
+    def blocked_again(title):
+        finish(swarm, blocked, "blocked", title=title)  # it goes back to open, and runs again
+        swarm.crew.schedule()
+        return swarm.board.get_task(blocked)["result"]
+
+    blockers = [blocked_again("The data is on a dead disk"), blocked_again("Still no copy of the data")]
+    swarm.crew.check_questions()
+    [helping] = answers_of(swarm)
+    assert helping["post"] == blockers[1]  # the newest, which says what is needed now
+    assert f"Task t{blocked} posted these blockers too: #{blockers[0]}. Answer each in its thread" in helping["detail"]
+    meanwhile = blocked_again("The disk is still dead")
+    swarm.crew.check_questions()
+    assert [found["id"] for found in answers_of(swarm)] == [helping["id"]]  # one at a time: the one that came
+    # meanwhile waits for its end
+    swarm.board.update_task(helping["id"], status="done")
+    swarm.post(Actor("reviewer-1", "member"), {"type": "finding", "title": "A copy is on tape", "reply_to": meanwhile})
+    swarm.crew.check_questions()
+    assert [found["id"] for found in answers_of(swarm)] == [helping["id"]]  # the first blocker was its to answer
+    recurring = blocked_again("No disk at all")
+    swarm.crew.check_questions()
+    assert [found["post"] for found in answers_of(swarm)] == [blockers[1], recurring]  # the need came back
+
+
+def test_the_blockers_of_a_task_that_is_over_need_no_help(swarm):
+    blocked = add_task(swarm, "Needs data")
+    swarm.crew.schedule()
+    swarm.crew.settings.answer_minutes = 0
+    finish(swarm, blocked, "blocked", title="The data is on a dead disk")
+    swarm.crew.cancel(blocked, "admin", "The goal no longer needs the data.")
+    swarm.crew.check_questions()
+    assert answers_of(swarm) == []
 
 
 def test_only_the_assignee_reports_and_beats(swarm):

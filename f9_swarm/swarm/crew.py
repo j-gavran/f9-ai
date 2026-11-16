@@ -61,7 +61,10 @@ NEWS_NEAR = 100  # the posts, and the tasks, closest in meaning to an agent's ta
 TALKING_KINDS = ("work", "revise", "answer")  # tasks whose agent is told to share what it found as it goes
 DISCUSSED_TYPES = ("finding", "proposal", "question", "blocker")  # posts an idle agent votes on and answers
 ROUND_POSTS = 5  # posts in one round on the board
+ROUND_LINE = re.compile(r"^- #(\d+) \[", re.MULTILINE)  # a post that a round hands out, in its task's detail
 ROUND_CHECK_SECONDS = 30.0  # how often the hub counts the new posts, to call a round itself
+FINDINGS_SECONDS = 30.0  # how often the hub looks for findings that work came to build on, to have them checked
+FINDINGS_SCAN = 100  # the latest findings it looks at
 COMMON = frozenset(
     "about after also been before both check could does done each find from have into just make more most must "
     "need only other over same should some such than that their them then there these they this those through "
@@ -104,9 +107,10 @@ SPLIT_AFTER = 3  # turns of a task, to read it first, before its agent hears tha
 SPLIT_EVERY = 10  # turns between those reminders
 LOW_BUDGET = 0.8  # the share of its token budget at which an agent is told to wrap up
 PLANNING_KINDS = ("dispatch", "lead")  # tasks that are done by creating tasks
-# The tasks that leave the goal open while they wait, run or are in review: the work, its plans and roll-ups, and the
-# reviews and decisions of its results. Rounds, answers to messages, checks of findings and the scribe's texts do not.
-DONE_KINDS = ("work", "revise", "answer", "lead", "dispatch", "rollup", "review", "opinion", "decide")
+# The tasks that leave the goal open while they wait, run or are in review: the work, its plans and roll-ups, the
+# reviews and decisions of its results, and the jobs the hub watches. Rounds, answers to messages, checks of findings
+# and the scribe's texts do not.
+DONE_KINDS = ("work", "revise", "answer", "lead", "dispatch", "rollup", "review", "opinion", "decide", "job")
 LEFT_STATES = ("open", "assigned", "working", "review")
 PLANNED_KINDS = ("work", "revise", "dispatch", "lead")  # the tasks a planner must not create again
 # Why an endorsed conclusion waits, rather than go to the Admin: its work was checked against an older integration
@@ -281,6 +285,7 @@ class Crew:
         self._last: dict[tuple[int, int], tuple[int, int, int, float, int, float]] = {}
         self._tools: dict[tuple[int, int], dict[str, int]] = {}  # each attempt's tool calls, as it last told
         self._round_checked = 0.0  # when the hub last counted the new posts for a round of its own
+        self._findings_checked = 0.0  # when the hub last looked for findings that work came to build on
         self._graph: tuple[int, WorkGraph] | None = None  # the work graph, and the board's version it is of
         (directory / "logs").mkdir(exist_ok=True)
         taken = {name: self.skill_of(name, skill) for name, skill in self.taken_skills().items()}
@@ -830,10 +835,11 @@ class Crew:
 
     def recover(self) -> None:
         """Reopen the tasks a previous hub left working, since their processes are gone: no fault of theirs, so the
-        run does not count as a failed one.
+        run does not count as a failed one. A job goes on: its process is not the hub's, and the hub watches it again.
         """
         for task in self.board.tasks("working"):
-            self._release(task, "the hub restarted", failed=False)
+            if task["kind"] != "job":
+                self._release(task, "the hub restarted", failed=False)
 
     # Assignment.
 
@@ -1405,30 +1411,59 @@ class Crew:
         if changed:
             self.board.set("subforums", json.dumps(forums))
 
-    def ask_check(self, post: dict[str, Any]) -> None:
-        """Have another agent check `post`, a new finding of the work: confirm it, contest it or add to it, with its
-        evidence, in the finding's thread, after the work in hand. One check per finding, and at most one waiting or
-        under way per agent that does work.
+    def waited_for(self) -> set[int]:
+        """Return the tasks that other work builds on: those a task that was not cancelled waits for."""
+        return {earlier for task in self.board.tasks() if task["status"] != "cancelled" for earlier in task["after"]}
+
+    def ask_check(self, post: dict[str, Any], waited: set[int] | None = None) -> bool:
+        """Have another agent check `post`, a finding of the work that other work builds on, as a task waits for the
+        task that found it: confirm it, contest it or add to it, with its evidence, in the finding's thread, after the
+        work in hand. One check per finding, and at most one waiting or under way per agent that does work. Return
+        whether it asked one. A finding that nothing builds on yet gets one once a task comes to wait for its task,
+        from `check_findings`; `waited` are the tasks waited for, when the caller has them.
         """
         if post["type"] != "finding" or post["parent"] is not None or post["task"] is None:
-            return
+            return False
         if self.board.get("finding_checks") == "off":
-            return  # the subforum goes without them: its conclusions are reviewed all the same
+            return False  # the subforum goes without them: its conclusions are reviewed all the same
         source = self.board.get_task(int(post["task"]))
         role = self.role_of_kind("work")
         if source is None or source["kind"] not in ("work", "revise", "answer") or role is None:
-            return
+            return False
+        if source["id"] not in (self.waited_for() if waited is None else waited):
+            return False  # nothing builds on it: its task's conclusion is reviewed, and that is enough
         workers = 0
         for actor in self.agents():
             base = self.base(str(actor["role"]))
             if actor["status"] == "active" and base is not None and "work" in base.kinds:
                 workers += 1
         if workers < 2 or len(self.in_flight("check")) >= workers:
-            return  # nobody else to check it, or the checks would crowd out the work
+            return False  # nobody else to check it, or the checks would crowd out the work
         title = f"Check #{post['id']}: {post['title']}"[: self.settings.title_chars]
         self.board.add_task(
             "hub", title, role=role, priority=3, kind="check", post=post["id"], subforum=post["subforum"]
         )  # fmt: skip
+        return True
+
+    def check_findings(self) -> None:
+        """Ask the checks of the findings that other work came to build on after they were posted: a task now waits
+        for the task that found them, which is still under way. Every FINDINGS_SECONDS, over the latest
+        FINDINGS_SCAN findings.
+        """
+        if self.board.get("status") != "running" or self.board.get("finding_checks") == "off":
+            return
+        if time.time() - self._findings_checked < FINDINGS_SECONDS:
+            return
+        self._findings_checked = time.time()
+        checked = {task["post"] for task in self.board.tasks() if task["kind"] == "check"}
+        waited = self.waited_for()
+        for post in self.board.latest_posts("finding", limit=FINDINGS_SCAN):
+            if post["id"] in checked or post["state"] != "visible" or post["task"] not in waited:
+                continue
+            source = self.board.get_task(int(post["task"]))
+            if source is None or source["status"] not in ("assigned", "working"):
+                continue  # its task concluded: the review of its conclusion checks what it found
+            self.ask_check(post, waited)
 
     def checks_of(self, finding: int) -> list[dict[str, Any]]:
         """Return the checks of finding `finding` that found it held: confirmed, or added to."""
@@ -1454,17 +1489,32 @@ class Crew:
 
     def check_questions(self) -> None:
         """Give a question or a blocker of an agent that no other agent answered within `answer_minutes` to an idle
-        worker, as a task to answer it or to do what it needs.
+        worker, as a task to answer it or to do what it needs. One task at a time unblocks a task: the blockers its
+        runs post meanwhile wait for it, and it answers those it is told of too.
         """
         role = self.role_of_kind("work")
         if role is None or self.board.get("status") != "running":
             return
+        blockers = self.board.latest_posts("blocker", limit=100)
+        blocked_by = {post["id"]: int(post["task"]) for post in blockers if post["task"] is not None}
         asked = set()
+        unblocking: dict[int, list[dict[str, Any]]] = {}  # a blocked task, and the tasks that were to unblock it
         for task in self.board.tasks():
             if task["kind"] == "answer":
                 asked.add(task["post"])
-        needs = self.board.latest_posts("question", limit=100) + self.board.latest_posts("blocker", limit=100)
-        for question in needs:
+                if task["post"] in blocked_by:
+                    unblocking.setdefault(blocked_by[task["post"]], []).append(task)
+        replied: dict[int, bool] = {}
+
+        def answered(post: dict[str, Any]) -> bool:
+            if post["id"] not in replied:
+                replied[post["id"]] = any(
+                    reply["parent"] == post["id"] and reply["author"] != post["author"]
+                    for reply in self.board.thread(post["thread"])
+                )
+            return replied[post["id"]]
+
+        for question in self.board.latest_posts("question", limit=100) + blockers:
             if question["id"] in asked or question["state"] != "visible":
                 continue
             if time.time() - question["created"] < self.settings.answer_minutes * 60:
@@ -1472,17 +1522,36 @@ class Crew:
             author = self.board.actor(question["author"])
             if author is None or not author["spec"]:
                 continue  # the Admin asks with tasks, and the user's questions are in the Admin's inbox
-            answered = False
-            for reply in self.board.thread(question["thread"]):
-                if reply["parent"] == question["id"] and reply["author"] != question["author"]:
-                    answered = True
-            if answered:
+            if answered(question):
                 continue
+            blocked = blocked_by.get(question["id"]) if question["type"] == "blocker" else None
+            if blocked is not None:
+                tried = unblocking.get(blocked, [])
+                if any(task["status"] in ("open", "assigned", "working") for task in tried):
+                    continue  # one task unblocks it at a time, and the blockers it was not told of wait for its end
+                if any(task["status"] != "cancelled" and task["created"] > question["created"] for task in tried):
+                    continue  # a task made after it was to unblock the same task, and was told of it
+                over = self.board.get_task(blocked)
+                if over is not None and over["status"] in ("done", "cancelled"):
+                    continue  # the task it blocked is over
             if question["type"] == "blocker":
                 detail = (
                     f"{question['author']} is blocked, #{question['id']}, and no agent helped. Find or do what it "
                     "needs: read the board, the code and the data, and run what you need. Then answer in its thread."
                 )
+                others = [
+                    f"#{post['id']}"
+                    for post in blockers
+                    if blocked is not None and post["id"] != question["id"] and blocked_by.get(post["id"]) == blocked
+                    and post["state"] == "visible" and not answered(post)
+                ]  # fmt: skip
+                if others:
+                    detail += (
+                        f" Task {task_ref(blocked)} posted these blockers too: {', '.join(others)}. Answer each in its "
+                        "thread with what you found, as they say the same need or what changed since."
+                    )
+                if blocked is not None:
+                    unblocking.setdefault(blocked, []).append({"status": "open", "created": time.time()})
                 title = f"Unblock #{question['id']}: {question['title']}"[: self.settings.title_chars]
             else:
                 detail = (
@@ -2134,6 +2203,8 @@ class Crew:
             if task["kind"] == "work":
                 working += 1
         for task in self.board.tasks("open") + self.board.tasks("assigned"):
+            if task["kind"] == "job":
+                continue  # the hub watches a job: no agent takes it
             if not self.ready(task):
                 continue  # it starts with the results of the tasks it waits for
             if self.still_running(task):
@@ -2831,41 +2902,64 @@ class Crew:
 
     def voting_round(self) -> tuple[int, list[str]]:
         """Call the next round on the board, as the hub does after `round_posts` new posts, or the Admin or the deputy
-        asks: each idle agent of the work or the reviews gets the posts of others since its last round that it has
-        not voted on, to vote on and to answer where it adds something. Return the number of the board's last round
-        and the agents that got this one; a round that no agent gets does not count.
+        asks: idle agents of the work or the reviews get the posts of others since their last round that they have not
+        voted on, to vote on and to answer where they add something, those whose last round is oldest first. A post
+        goes to at most `round_voters` agents, its votes and the rounds it is in counted, as more votes say little
+        more. Return the number of the board's last round and the agents that got this one; a round that no agent
+        gets does not count.
         """
         number = int(self.board.get("round") or 0)
         if self.board.get("status") != "running":
             return number, []
         now = time.time()
+        cap = self.settings.round_voters
         waiting = set()
         rounds = set()  # the tasks of rounds and answers: what they post is no reason for another round
+        handed: dict[int, int] = {}  # a post, and the rounds under way that have it
         for task in self.board.tasks():
             if task["kind"] in ("discuss", "reply"):
                 rounds.add(task["id"])
             if task["kind"] == "discuss" and task["status"] in ("open", "assigned", "working"):
                 waiting.add(task["assignee"])
+                for found in ROUND_LINE.findall(task["detail"] or ""):
+                    handed[int(found)] = handed.get(int(found), 0) + 1
+        seats: dict[int, int] = {}  # a post, and the voters it may still get
+
+        def free(post: dict[str, Any]) -> int:
+            if post["id"] not in seats:
+                votes = self.board.votes_on(post["id"])
+                seats[post["id"]] = cap - votes["up"] - votes["down"] - handed.get(post["id"], 0)
+            return seats[post["id"]]
+
         recent = []
         for post in self.board.latest_posts(limit=200):
             if post["type"] in DISCUSSED_TYPES and post["state"] == "visible" and post["task"] not in rounds:
                 recent.append(post)
-        given: list[str] = []
+        voters = []
         for actor in self.agents():
-            name = actor["name"]
             base = self.config.roles.get(actor["spec"])
             if base is None or not {"work", "review"} & set(base.kinds) or actor["task"] or actor["status"] != "active":
                 continue
-            last = float(self.board.get(f"discussed:{name}") or 0)
-            if name in waiting:
-                continue
+            if actor["name"] not in waiting:
+                voters.append((float(self.board.get(f"discussed:{actor['name']}") or 0), actor))
+        given: list[str] = []
+        for last, actor in sorted(voters, key=lambda pair: pair[0]):
+            name = actor["name"]
             voted = self.board.voted_on(name)
-            lines = []
+            chosen: list[dict[str, Any]] = []
             for post in recent:
-                if post["author"] != name and post["id"] not in voted and post["created"] > last:
-                    lines.append(f"- #{post['id']} [{post['type']}] {post['title']} (by {post['author']})")
-            if not lines:
+                if len(chosen) == ROUND_POSTS:
+                    break
+                if post["author"] == name or post["id"] in voted or post["created"] <= last:
+                    continue
+                if cap and free(post) <= 0:
+                    continue  # it has its voters
+                chosen.append(post)
+            if not chosen:
                 continue
+            for post in chosen:
+                seats[post["id"]] = seats.get(post["id"], 0) - 1
+            lines = [f"- #{post['id']} [{post['type']}] {post['title']} (by {post['author']})" for post in chosen]
             detail = (
                 "These posts of other agents are new since your last round. Read each with board_read, and vote on "
                 "it: up when it helps the goal, down when it is noise. Reply in its thread, with reply_to, only where "
@@ -2875,7 +2969,7 @@ class Crew:
                 "Your working directory has the accepted work of the swarm; the work in progress of others is on "
                 "the git branches their posts name: read it with `git show BRANCH:PATH` before you judge it. You "
                 "cannot run code in a round, so judge a post by its evidence and the files it names, and never vote "
-                "down what you could not check.\n\n" + "\n".join(lines[:ROUND_POSTS])
+                "down what you could not check.\n\n" + "\n".join(lines)
             )
             self.board.set(f"discussed:{name}", str(now))
             self.board.add_task(

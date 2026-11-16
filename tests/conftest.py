@@ -49,7 +49,7 @@ def alive(pid: int, wait: float = 0.0) -> bool:
     while True:
         try:
             state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
-        except FileNotFoundError:
+        except (FileNotFoundError, ProcessLookupError):  # gone, or reaped while its file was read
             return False
         if state == "Z":
             return False

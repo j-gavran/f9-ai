@@ -67,6 +67,7 @@ from f9_swarm.swarm.closures import labels_of, register, status, table
 from f9_swarm.swarm.crew import PLANNING_KINDS, TASK_TOOLS, Crew, efforts_of
 from f9_swarm.swarm.executor import Executor
 from f9_swarm.swarm.indico import IndicoError, indico_tools
+from f9_swarm.swarm.jobs import JOB_KINDS, Jobs
 from f9_swarm.swarm.library import Library
 from f9_swarm.swarm.lifecycle import check_time, discard, files_of, time_left, time_text
 from f9_swarm.swarm.powers import Actor, Forbidden, PowersConfig
@@ -343,6 +344,7 @@ class Hub:
         self._config_mtime = self._mtime()
         self.desk = AdminDesk(config, self.board, directory, self.crew)
         self.checker = Checker(config, self.board, directory, self.crew)
+        self.jobs = Jobs(config, self.board, directory, self.crew)
         stored = self.board.get("crew")
         if stored or self.crew.executor.shared:
             # On the swarm, a subforum's crew is the one its owner picked on its website, and none until they do. A
@@ -856,6 +858,17 @@ class Hub:
             except BoardError as e:
                 held.append({"name": node["name"], "why": str(e)})
         return {"created": created, "held": held}
+
+    def watch_job(self, actor: Actor, data: dict[str, Any]) -> dict[str, Any]:
+        """Watch the long job that agent `actor` started in the task it works on, `data["task"]`, as `data` says, so
+        that it ends its task instead of waiting for the job; return the job's task and the tasks that wait for it.
+        """
+        task = self.board.get_task(_int(data.get("task"), "task"))
+        if task is None or task["assignee"] != actor.name or task["status"] != "working":
+            raise BoardError("Hand over a job of the task you work on.")
+        if task["kind"] not in JOB_KINDS:
+            raise BoardError(f"A task of {task['kind']} starts no jobs: the work does.")
+        return self.jobs.add(actor.name, task, data)
 
     def rewire(self, actor: Actor, task_id: int, data: dict[str, Any]) -> list[int]:
         """Change what task `task_id` waits for, for `actor`, a planner or the Admin: add the tasks of `data["add"]`, by
@@ -1980,6 +1993,7 @@ class Hub:
         self.crew.check_subforums()
         self.crew.check_blocked()
         self.crew.check_questions()
+        self.crew.check_findings()
         self.crew.check_replies()
         self.crew.check()
         self.crew.auto_round()
@@ -2010,6 +2024,7 @@ class Hub:
         self.crew.stop_all()
         self.desk.join(WAKE_TIMEOUT)  # their usage goes on the board before the board closes
         self.checker.stop(WAKE_TIMEOUT)
+        self.jobs.stop(WAKE_TIMEOUT)
         if self.board.get("workdir"):
             remove_worktrees(Path(self.board.get("workdir")), self.directory)  # the work stays on its branches
         scratch = self.directory / "scratch"
@@ -2039,6 +2054,7 @@ class Hub:
         self.start_integration()
         self.crew.recover()
         self.checker.start()
+        self.jobs.start()
 
     def first_meter(self) -> None:
         """Probe the hosts for the free slots of the pcs, before the first task is given out."""
@@ -2175,6 +2191,7 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
             return {
                 **task, "budget": hub.crew.budget(task["assignee"], task["kind"]), "role_kinds": role_kinds,
                 "skill_tools": hub.crew.skill_tools(task["assignee"]),
+                "hosts": {host.name: host.ssh for host in hub.config.hosts},  # the pcs its jobs may run on
             }  # fmt: skip
         if parts == ["me"]:
             return board.actor(actor.name) or {}
@@ -2280,6 +2297,8 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
             return {"id": hub.add_task(actor, data)}
         if parts == ["plan"]:  # tasks that wait for each other, laid out in one call
             return hub.plan(actor, data)
+        if parts == ["jobs"]:  # a long job an agent started, for the hub to watch
+            return hub.watch_job(actor, data)
         if len(parts) == 3 and parts[0] == "tasks" and parts[2] == "after":  # what a task waits for, rewired
             return {"after": hub.rewire(actor, _int(parts[1], "task"), data)}
         if parts == ["decide"]:
