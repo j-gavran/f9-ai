@@ -806,8 +806,7 @@ checked.
   \toprule
   The swarm's pc & Runs \emph{the swarm} all the time: the board, the website and the decisions of who does what.
          It can be a GPU pc too. \\
-  GPU pcs of 24\,GB & Run the local models for the agents, one model at a time each; one with the RAM for it also
-         runs the largest model (GLM-5.3-Flash in Project Maya). \\
+  GPU pcs of 24\,GB & Run the local models for the agents, one model at a time each. \\
   GPU pcs of 8\,GB & Run the embedding model of the board (Section~\ref{sec:meaning}), each a share of its work,
          and the model that reads PDFs. \\
   Your machine & Runs your \emph{runner}: the agents it starts run there, as you, and talk to the models over
@@ -870,10 +869,6 @@ They are free, private, and run on the GPU pcs. Each has a short name that you s
   glm-4.7-flash & GLM-4.7-Flash: fast, with long contexts. & 99k per agent, two at once & 180 tokens/s \\
   nemotron-3.5-bolt-\newline 74b-a9b & NVIDIA's Nemotron 3.5 Bolt, 74 billion parameters, 9 billion active, squeezed to
     fit one GPU. & 256k, one agent & 116 tokens/s \\
-  glm-5.3-flash-\newline maya-xs & GLM-5.3-Flash, the largest: 321 billion parameters, 18 billion active, on one GPU
-    and the pc's RAM (Project Maya). & 128k, one agent & 34 tokens/s \\
-  glm-5.3-flash-\newline maya-s24 & The same model in a bigger build, closer to the original and slower. & 128k, one
-    agent & 14--18 tokens/s \\
   qwen3-embedding-\newline 0.6b & Not for agents: it turns posts into lists of numbers for the board, on each
     small GPU (Section~\ref{sec:meaning}). & & a post in a fraction of a second \\
   \bottomrule

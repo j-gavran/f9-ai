@@ -166,19 +166,23 @@ def test_a_gpu_that_loads_one_model_is_not_started_on_for_another():
 
 
 def test_a_server_of_its_own_kind_starts_its_program_and_needs_the_pcs_ram():
-    maya = LocalModel(
-        name="maya", family="glm", file="/ceph/maya.gguf", port=8090, hosts=["a"], args=["{port}"], vram_mib=0,
-        binary="/ceph/maya-serve.sh", gpu_process="/ceph/maya/build/maya", ram_mib=48000,
+    engine = LocalModel(
+        name="engine", family="big", file="/ceph/big.gguf", port=8090, hosts=["a"], args=["{port}"], vram_mib=0,
+        binary="/ceph/engine-serve.sh", gpu_process="/ceph/engine/build/engine", ram_mib=48000,
     )  # fmt: skip
-    assert maya.command("/opt/llama-server") == ["/ceph/maya-serve.sh", "8090"]  # its launcher, not llama.cpp
-    roomy = state(servers={"maya": ServerState()}, ram_available_mib=56000)
-    assert roomy.rank(maya, 1000) == STARTABLE
-    busy = state(servers={"maya": ServerState()}, ram_available_mib=30000)  # someone's job holds the RAM
-    assert busy.rank(maya, 1000) is None and busy.why_not(maya, 1000) == "30 GB of RAM available, maya needs 48 GB"
-    assert state(servers={"maya": ServerState()}).rank(maya, 1000) is None  # a probe that cannot tell starts nothing
+    assert engine.command("/opt/llama-server") == ["/ceph/engine-serve.sh", "8090"]  # its launcher, not llama.cpp
+    roomy = state(servers={"engine": ServerState()}, ram_available_mib=56000)
+    assert roomy.rank(engine, 1000) == STARTABLE
+    busy = state(servers={"engine": ServerState()}, ram_available_mib=30000)  # someone's job holds the RAM
+    assert (
+        busy.rank(engine, 1000) is None and busy.why_not(engine, 1000) == "30 GB of RAM available, engine needs 48 GB"
+    )
+    assert (
+        state(servers={"engine": ServerState()}).rank(engine, 1000) is None
+    )  # a probe that cannot tell starts nothing
     assert state(ram_available_mib=10).rank(MODEL, 1000) == STARTABLE  # a model that sets no ram_mib takes no look
-    engine = remote.parse_processes("4242, 23000, /ceph/maya/build/maya\n", [BINARY, "/ceph/maya/build/maya"])
-    assert engine[0]["swarm"] is True  # its engine on the GPU is a server of the swarm, not someone else's job
+    found = remote.parse_processes("4242, 23000, /ceph/engine/build/engine\n", [BINARY, "/ceph/engine/build/engine"])
+    assert found[0]["swarm"] is True  # its engine on the GPU is a server of the swarm, not someone else's job
     with pytest.raises(ValueError, match="ram_mib must not be negative"):
         LocalModel(name="x", family="f", file="/x", port=1, hosts=[], args=[], ram_mib=-1)
 
@@ -192,11 +196,11 @@ def test_a_pc_may_set_the_ram_of_the_prompt_caches_of_its_servers():
     assert model.command("/opt/llama-server", 0)[5:7] == ["--cache-ram", "0"]  # the pc's, in its place
     bare = LocalModel(name="b", family="f", file="/b.gguf", port=8081, hosts=["a"], args=["--port", "{port}"])
     assert bare.command("/opt/llama-server", 2048)[-2:] == ["--cache-ram", "2048"]  # added where the model sets none
-    maya = LocalModel(
-        name="maya", family="glm", file="/ceph/maya.gguf", port=8090, hosts=["a"], args=["{port}"], vram_mib=0,
-        binary="/ceph/maya-serve.sh",
+    engine = LocalModel(
+        name="engine", family="big", file="/ceph/big.gguf", port=8090, hosts=["a"], args=["{port}"], vram_mib=0,
+        binary="/ceph/engine-serve.sh",
     )  # fmt: skip
-    assert maya.command("/opt/llama-server", 0) == ["/ceph/maya-serve.sh", "8090"]  # not for a program of its own
+    assert engine.command("/opt/llama-server", 0) == ["/ceph/engine-serve.sh", "8090"]  # not for a program of its own
     with pytest.raises(ValueError, match="cache_ram_mib must be 0"):
         ServerConfig(binary="/opt/llama-server", cache_ram_mib=-1)
 

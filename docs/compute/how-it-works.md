@@ -47,9 +47,10 @@ tools run here, on local files               binary and models read from /ceph
   starts on a GPU with less free, with a smaller context. A model with `vram_mib: 0` needs the GPU to itself.
   No server starts on a GPU where a server of another model of yours still loads, or where a run of yours is
   about to start one: the memory it will take is not all in use yet.
-- **Servers of their own kind.** A model may start another program than llama-server (`binary`), such as the
-  launcher of [Project Maya](maya.md), with the program its server then runs on the GPU (`gpu_process`), which the
-  swarm takes for one of its servers. It may need RAM available on the pc too (`ram_mib`).
+- **Servers of their own kind.** A model may start another program than llama-server (`binary`), such as a
+  launcher of another engine, with the program its server then runs on the GPU (`gpu_process`), which the swarm
+  takes for one of its servers. It may need RAM available on the pc too (`ram_mib`). No model of the shipped config
+  does: GLM-5.3-Flash in Project Maya, which did, is no longer supported.
 - **Stopping.** A supervisor stops its server after `idle_timeout` seconds without a connected client, or
   when the jobs of others on the GPU grow past `others_max_mib` while the server is idle. Any process of
   the configured llama-server binary is one of the swarm's servers, whoever started it, so the servers on
