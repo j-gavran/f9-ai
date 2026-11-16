@@ -1,10 +1,12 @@
 """Tools the model can call. They run on the local machine, against the local filesystem."""
 
 import ast
+import contextlib
 import fnmatch
 import json
 import os
 import re
+import select
 import shlex
 import shutil
 import signal
@@ -19,6 +21,8 @@ from f9_swarm.agents.sandbox import bubblewrap, sandbox_dirs
 
 MAX_READ_LINES = 5000
 COMMAND_TIMEOUT = 60  # seconds for a git or find_module call
+SHELL_LOOK = 0.05  # seconds between looks at whether a command's bash ended, while its output is quiet
+SHELL_READ = 1 << 20  # bytes of a command's output read at one look, so a flood cannot hold a call past its timeout
 GIT_COMMANDS = {
     "status", "diff", "log", "show", "blame", "grep", "ls-files", "ls-tree", "rev-parse", "merge-base", "shortlog",
     "branch", "for-each-ref",
@@ -149,7 +153,7 @@ TOOL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         "sum or recompute a claim's numbers, run a script or the tests on the files as they are, or fetch a URL, "
         "such as `python3 -c '...'` or `curl -sI URL`. It cannot change the work: a command that writes elsewhere "
         "fails. Starts in the working directory, without stdin, stdout and stderr combined; each call is a fresh "
-        "shell.",
+        "shell. A command still running at the timeout is killed, with every process it started.",
         {
             "command": {"type": "string"},
             "timeout": {"type": "integer", "description": "Seconds, default 120, capped by the harness"},
@@ -158,7 +162,11 @@ TOOL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     ),
     "bash": (
         "Run a bash command in the working directory, without stdin, stdout and stderr combined. Use it to run "
-        "tests, builds, git status or git diff. Each call is a fresh shell.",
+        "tests, builds, git status or git diff. Each call is a fresh shell and returns when bash ends; a command "
+        "still running at the timeout is killed, with every process it started. To leave a long job running, such "
+        "as a training, start it in a session of its own with its output in a file: `setsid nohup CMD > LOG 2>&1 &`. "
+        "The call returns at once, the job goes on after the call and its timeout, and later calls read LOG and "
+        "find the job with ps.",
         {
             "command": {"type": "string"},
             "timeout": {"type": "integer", "description": "Seconds, default 120, capped by the harness"},
@@ -284,6 +292,56 @@ def truncate(text: str, limit: int) -> str:
         return text
     head, tail = text[: limit * 2 // 3], text[-(limit // 3) :]
     return f"{head}\n\n[... {len(text) - len(head) - len(tail)} chars omitted ...]\n\n{tail}"
+
+
+def pipe_read(pipe: int, most: int = SHELL_READ) -> tuple[bytes, bool]:
+    """Read what non-blocking pipe `pipe` holds now, up to `most` bytes, without waiting for more, and return it and
+    whether the pipe is still open: whether a process still holds its other end.
+    """
+    chunks: list[bytes] = []
+    size = 0
+    while size < most:
+        try:
+            data = os.read(pipe, min(1 << 16, most - size))
+        except BlockingIOError:
+            break
+        if not data:
+            return b"".join(chunks), False
+        chunks.append(data)
+        size += len(data)
+    return b"".join(chunks), True
+
+
+def wait_reading(process: subprocess.Popen[bytes], timeout: float) -> tuple[bytes, bool]:
+    """Read the output of `process`, a bash in a session of its own, until it ends or `timeout` seconds pass, and
+    return the output and whether it ended in time; at the timeout, kill it with every process it started.
+
+    A job that bash left running in the background may hold the pipe for hours: once bash ends, what the pipe holds
+    is read without waiting for the job, and the pipe is closed.
+    """
+    stdout = process.stdout
+    if stdout is None:
+        raise ValueError("A command's output is read from its pipe, which this process lacks.")
+    pipe = stdout.fileno()
+    os.set_blocking(pipe, False)
+    output = bytearray()
+    deadline = time.monotonic() + timeout
+    held = True  # whether a process holds the pipe's other end
+    with stdout:
+        while process.poll() is None and (left := deadline - time.monotonic()) > 0:
+            if not held:  # bash runs with its output closed or sent elsewhere
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    process.wait(left)
+            elif select.select([pipe], [], [], min(left, SHELL_LOOK))[0]:
+                data, held = pipe_read(pipe)
+                output += data
+        ended = process.poll() is not None
+        if not ended:
+            with contextlib.suppress(ProcessLookupError):  # its last process ended just now
+                os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+        output += pipe_read(pipe)[0]  # what it wrote last
+    return bytes(output), ended
 
 
 class Tools:
@@ -635,6 +693,10 @@ class Tools:
     def _shell(self, argv: list[str], command: str, timeout: int) -> str:
         """Run `argv`, which runs bash command `command`, in the working directory for at most `timeout` seconds, and
         return its exit code and output.
+
+        It returns when bash ends: a job the command left running in the background goes on, and what the job writes
+        after that is lost. At the timeout, bash is killed with every process it started, but one that started a
+        session of its own, as `setsid` does.
         """
         timeout = max(1, min(int(timeout), self.config.max_bash_timeout))
         if self.config.guard:
@@ -660,12 +722,10 @@ class Tools:
             env=env,
             start_new_session=True,
         )
-        try:
-            output, _ = process.communicate(timeout=timeout)
+        output, ended = wait_reading(process, timeout)
+        if ended:
             status = f"[exit code {process.returncode}]"
-        except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGKILL)
-            output, _ = process.communicate()
-            status = f"[timed out after {timeout}s and was killed]"
+        else:
+            status = f"[timed out after {timeout}s and was killed, with every process it started]"
         text = output.decode("utf-8", "replace")
         return f"{status}\n{text}" if text else status

@@ -103,4 +103,8 @@ tools run here, on local files               binary and models read from /ceph
   runs. In the swarm, a task
   from another user's subforum runs its commands in a real sandbox, bubblewrap, which hides your home, AFS, your
   Claude login and your folders on local disk.
+- A call of `bash` or `run` returns when bash ends. A command still running at its timeout, `max_bash_timeout`
+  at most, is killed with every process it started, in the sandbox too. A long job, such as a training, outlives
+  its call when it starts in a session of its own with its output in a file, `setsid nohup CMD > LOG 2>&1 &`, as
+  the description of `bash` tells the agents; they read LOG in later calls.
 - Check the agent's work: read the diff and rerun the tests.
