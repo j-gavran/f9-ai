@@ -193,13 +193,17 @@ def test_a_timeout_kills_the_command_with_every_process_it_started(workdir):
 
 
 def test_the_way_to_leave_a_long_job_running_outlives_the_call_and_its_timeout(workdir):
-    recipe = "setsid nohup CMD > LOG 2>&1 &"
-    assert recipe in TOOL_SPECS["bash"][0]
-    job = recipe.replace("CMD", "sleep 60").replace("LOG", "job.log")
+    assert "`setsid nohup CMD > LOG 2>&1 &`" in TOOL_SPECS["bash"][0]
+    # past the task too: its scratch, the TMPDIR of its commands, goes when the task ends
+    recipe = "TMPDIR=DIR setsid nohup CMD > LOG 2>&1 &"
+    assert f"`{recipe}`" in TOOL_SPECS["bash"][0]
+    (workdir / "own").mkdir()
+    job = recipe.replace("=DIR", f"={workdir / 'own'}").replace("CMD", "sleep 60").replace("LOG", "job.log")
     assert call(Tools(workdir, "full"), "bash", command=f"{job} echo $! > job.pid; sleep 60", timeout=1) == KILLED
     pid = int((workdir / "job.pid").read_text())
     try:
         assert alive(pid) and os.getsid(pid) == pid
+        assert f"TMPDIR={workdir / 'own'}".encode() in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
     finally:
         os.kill(pid, signal.SIGKILL)
 

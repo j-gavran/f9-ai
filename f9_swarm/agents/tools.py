@@ -166,7 +166,9 @@ TOOL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         "still running at the timeout is killed, with every process it started. To leave a long job running, such "
         "as a training, start it in a session of its own with its output in a file: `setsid nohup CMD > LOG 2>&1 &`. "
         "The call returns at once, the job goes on after the call and its timeout, and later calls read LOG and "
-        "find the job with ps.",
+        "find the job with ps. When your task ends, its scratch $TMPDIR is deleted, and its worktree if it has one: "
+        "a job that runs past the task needs a TMPDIR of its own and its code and output outside both, such as "
+        "`TMPDIR=DIR setsid nohup CMD > LOG 2>&1 &`.",
         {
             "command": {"type": "string"},
             "timeout": {"type": "integer", "description": "Seconds, default 120, capped by the harness"},
