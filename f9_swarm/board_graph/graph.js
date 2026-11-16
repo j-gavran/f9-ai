@@ -605,7 +605,7 @@ function graphBadge(agent, x, y, r) {
 // The box of piece `node` at its place, with the agents in `working` on it.
 function graphBox(node, working) {
   const piece = node.piece, left = node.x - node.w / 2, top = node.y;
-  const href = piece.post ? `#/p/${piece.post}` : "#/tasks/all";
+  const href = piece.post ? `#/p/${piece.post}` : `#/tasks/all/${piece.id}`;  // its thread, or its task until it has one
   const state = piece.state.replace(" ", "-");
   const word = piece.kind === "job" ? `job ${piece.state === "working" ? "running" : piece.state}` : piece.state;
   const agents = working.get(piece.id) || [];

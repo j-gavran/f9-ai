@@ -425,6 +425,33 @@ def run_page(tmp_path: Path, code: str, prelude: str = ""):
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_a_link_to_a_task_opens_it_among_the_tasks_however_old(tmp_path):
+    page = SITE.read_text()
+    helpers = 'const token = "a-_k_-z";\n' + page[page.index("const esc = ") : page.index("async function api(")]
+    views = page[page.index("const TASK_TABS = {") : page.index("async function viewLog(")]
+    helpers += "\n" + next(line for line in page.splitlines() if line.startswith("const plain = "))
+    fields = {"kind": "work", "assignee": None, "role": "worker", "started": None, "priority": 2, "after": [], "parent": None,
+              "subforum": "", "result": None, "post": None, "detail": "", "run": None, "model": None, "turns": 0}  # fmt: skip
+    tasks = [
+        {**fields, "id": n, "title": f"Task {n}", "status": "done", "created": n, "updated": n} for n in range(1, 81)
+    ]
+    stubs = f'const api = async () => ({json.dumps(tasks)});\nconst who = (name) => name;\nconst ago = () => "now";\n'
+    script = tmp_path / "tasks.js"
+    math = (SITE.parent / "math.js").read_text()
+    code = '(async () => [await viewTasks("all"), await viewTasks("all", 3)])()'
+    script.write_text(
+        f"{math}\n{helpers}\n{stubs}{views}\n{code}.then((found) => process.stdout.write(JSON.stringify(found)));\n"
+    )
+    before, named = json.loads(
+        subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60).stdout
+    )
+    assert 'data-task="3"' not in before and 'data-keep="closed">' in before  # the latest 60 closed, closed away
+    assert 'data-task="3" open' in named and 'data-keep="closed" open' in named  # t3, older than those: open, in view
+    assert 'return viewTasks(parts[1] || "work", Number(parts[2]) || 0);' in page
+    assert 'if (named && force) named.scrollIntoView({block: "center"});' in page  # once, as the link is followed
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
 def test_the_costs_tab_shows_how_the_subforum_planned(tmp_path):
     page = SITE.read_text()
     helpers = 'const token = "a-_k_-z";\n' + page[page.index("const esc = ") : page.index("async function api(")]

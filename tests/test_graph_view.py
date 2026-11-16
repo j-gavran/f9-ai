@@ -57,6 +57,7 @@ def work() -> dict:
             5,
             phase="under way",
             state="in review",
+            post=500,
             waits=[wait(3)],
             stages=[
                 {"id": 50, "kind": "review", "status": "done", "assignee": "inspector-1"},
@@ -180,6 +181,7 @@ def test_the_graph_view_draws_boxes_of_their_state_with_titles_agents_ghosts_and
     assert html.count('class="g-stage') == 2  # #5's review and fix, a bar at its foot
     assert html.count('class="g-badge"') == 2 and html.count('class="g-chip"') == 2  # on their work, and in the dock
     assert "Piece 5" in html and "Fix &lt;b&gt;x&lt;/b&gt;" in html and "<b>x" not in html
+    assert 'href="#/p/500"' in html and 'href="#/tasks/all/6"' in html  # its thread, or its task until it has one
     assert "↗ across areas: t1</text>" in html and "across areas: work here waits for" in html
     assert "> job running</tspan>" in html and "the job: process 7 on f9pc12, running 2 h" in html
     assert 'marker-end="url(#g-arrow)"' in html and 'class="g-fan"' in html and 'data-band="all:data"' in html
