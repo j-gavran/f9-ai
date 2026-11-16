@@ -121,7 +121,7 @@ class LocalModel:
     # Smaller contexts, each with the GPU memory it takes, for a GPU with less free than vram_mib, such as one
     # shared with a desktop or a small job: [{context: 131072, vram_mib: 22900}, ...].
     fallbacks: list[Any] = field(default_factory=list)
-    # A server of its own kind, such as Project Maya's: the program that starts it, instead of the server section's
+    # A server of its own kind, such as another engine's: the program that starts it, instead of the server section's
     # binary, and the program its server then runs on the GPU, when that is another one.
     binary: str | None = None
     gpu_process: str | None = None
@@ -421,7 +421,7 @@ class HostState:
         if self.gpu_error is not None or self.crowded:
             return False
         if model.ram_mib and (self.ram_available_mib or 0) < model.ram_mib:
-            return False  # a server that holds the pc's RAM too, such as Maya's, leaves a pc others use alone
+            return False  # a server that holds the pc's RAM too leaves a pc others use alone
         if model.vram_mib == 0:
             return self.gpu_used_mib <= max_used_mib
         return self.gpu_total_mib - self.gpu_used_mib >= model.least_vram_mib  # at a smaller context, if need be
@@ -655,8 +655,8 @@ class Server:
         return min(idle, YIELD_IDLE) if self.yields() else idle
 
     def yields(self) -> bool:
-        """Return whether the server holds another model's only pc, such as a Maya model's, while its own model may run
-        on other pcs: it gives the pc up soon when idle, or that model would wait as long as it is used now and then.
+        """Return whether the server holds another model's only pc while its own model may run on other pcs: it gives
+        the pc up soon when idle, or that model would wait as long as it is used now and then.
         """
         return len(self.model.hosts) > 1 and any(
             other.hosts == [self.host.name] for other in self.host.models if other.name != self.model.name
@@ -841,8 +841,8 @@ def choose_server(
                     continue
                 if host.name == preferred and rank < BUSY:
                     rank = -1
-                # A server to start goes to a pc that is no other model's only one, such as a Maya model's, when one
-                # has room: else that model would wait there until this server goes idle.
+                # A server to start goes to a pc that is no other model's only one, when one has room: else that
+                # model would wait there until this server goes idle.
                 confined = rank == STARTABLE and any(
                     other.hosts == [host.name] for other in host.models if other.name != model.name
                 )

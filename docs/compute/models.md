@@ -1,8 +1,7 @@
 # Local Models
 
-Eight models for the agents are configured, in GGUF builds of 1.6 to 4 bits, served by the [portable llama.cpp
-build](llama.md) on ceph, and GLM-5.3-Flash in two quants by [Project Maya](maya.md); an embedding model, for
-the board's [search by meaning](../swarm/members.md#the-board-by-meaning); and a vision model that reads the
+The models for the agents are GGUF builds of 1.6 to 4 bits, served by the [portable llama.cpp build](llama.md) on
+ceph; with them, an embedding model, for the board's [search by meaning](../swarm/members.md#the-board-by-meaning); and a vision model that reads the
 knowledge base's PDFs and images for [Docling](../swarm/knowledge.md#markdown-with-docling). The big models take a GPU of 24 GB
 each, one at a time, as each takes most of it; the embedding model and the vision model share the GPUs of 8 GB,
 which serve nothing else.
@@ -22,8 +21,6 @@ a pc that loads one model is not started on for another. The context of each is 
 | `nanbeige4.3-33b` | Nanbeige4.3-33B | bartowski IQ4_XS, 18.6 GB | 24 GB | for crews that pick it |
 | `glm-4.7-flash` | GLM-4.7-Flash | Unsloth UD-Q4_K_XL, 17.5 GB | 24 GB | for crews that pick it: fast, long contexts |
 | `nemotron-3.5-bolt-74b-a9b` | Nemotron-3.5-Bolt-74B-A9B | NVIDIA's 24 GB build, IQ2_XXS experts, 22.0 GB, with NVIDIA's LiLiCorr draft, 1 GB | 24 GB | for crews that pick it |
-| `glm-5.3-flash-maya-xs` | GLM-5.3-Flash, 321B with 18B active | Maya-XS, 73.4 GB, in [Project Maya](maya.md) on the GPU and the RAM | 24 GB, and 48 GB of RAM | off: commented out in `config.yaml` |
-| `glm-5.3-flash-maya-s24` | GLM-5.3-Flash, 321B with 18B active | Maya-S24, 94.7 GB, in [Project Maya](maya.md) on the GPU and the RAM | 24 GB, and 48 GB of RAM | off: commented out in `config.yaml` |
 | `qwen3-embedding-0.6b` | Qwen3-Embedding-0.6B | Q8_0, 0.6 GB | 8 GB | no agent: the board's posts and tasks by meaning |
 | `granite-docling-258m` | Granite-Docling-258M | ggml-org F16, 0.5 GB with its vision encoder | 8 GB | no agent: the pages of the knowledge base's PDFs without a TeX source |
 
@@ -67,8 +64,6 @@ Measured on the pcs' GPUs, of 24 GB unless noted, with 400-token answers.
 | `nanbeige4.3-33b` | 54k, one slot | 23.9 GB | 45 tok/s, 28 at 48k of context |
 | `glm-4.7-flash` | 198k, shared by two slots | 23.3 GB | 180 tok/s |
 | `nemotron-3.5-bolt-74b-a9b` | 256k, one slot; LiLiCorr drafts two tokens at a time | 24.0 GB | 162 to 175 tok/s with a 37k-token transcript, 72-80% of the drafts accepted; 102 without the draft |
-| `glm-5.3-flash-maya-xs` | 128k, one slot | 23.7 GB, and 45.7 GB of RAM | 34 tok/s |
-| `glm-5.3-flash-maya-s24` | 128k, one slot | 23.7 GB, and 46 GB of RAM | 14 to 18 tok/s |
 | `qwen3-embedding-0.6b` (8 GB) | one slot of 8192, batches as large, flash attention | 2.2 GB (4.9 GB with four slots and no flash attention) | four whole posts of 3,200 tokens and a search in 0.8 s |
 | `granite-docling-258m` (8 GB) | four slots of 6144: four pages at once | 1.0 GB | four dense pages in 15 s; a paper of 6 pages in 20 s on two GPUs, their start included |
 

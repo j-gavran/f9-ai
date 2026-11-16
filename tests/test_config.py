@@ -1,4 +1,3 @@
-import os
 from pathlib import Path
 
 import pytest
@@ -46,9 +45,7 @@ def test_repo_config_loads():
     assert len(set(firsts)) == len(big)  # models starting together load on different pcs: but pc17, whose owner
     assert "pc17" not in firsts  # uses it
     assert all(config.models[name].hosts[-2:] == ["pc17", "pc12"] for name in big[1:])  # pc17 late, its owner's too
-    launcher = Path(__file__).resolve().parents[1] / "f9_swarm/compute/maya-serve.sh"
-    assert os.access(launcher, os.X_OK)
-    assert not any("maya" in name for name in config.models)  # Project Maya's models are commented out, for now
+    assert not any("maya" in name for name in config.models)  # Project Maya is no longer supported
     assert list(config.roles) == ["planner", "inspector", "deputy", "scribe", "worker"]
     kinds = {name: role.kinds for name, role in config.roles.items()}
     assert kinds == {

@@ -37,7 +37,6 @@ nav = [
     { "How It Works" = "compute/how-it-works.md" },
     { "Local Models" = "compute/models.md" },
     { "Building llama.cpp" = "compute/llama.md" },
-    { "GLM-5.3-Flash in Maya" = "compute/maya.md" },
     { "Claude Models" = "compute/claude.md" },
     { "CERN AI Gateway" = "compute/cern.md" },
   ] },

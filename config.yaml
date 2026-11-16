@@ -28,9 +28,7 @@ ssh:
 # server needs the GPU to itself. `fallbacks` are smaller contexts, each with the memory it needs: a server starts
 # with the largest the free memory holds, and its supervisor tries the next when it runs out of memory loading.
 # The 24 GB pcs serve qwen3.8-27b-dynamic-v31, gemma-4-31b, gemma-4-26b-a4b, glm-4.7-flash and
-# nemotron-3.5-bolt-74b-a9b (qwen3.8-27b, nanbeige4.3-33b and Project Maya's two glm-5.3-flash, which pc12 served
-# too, are commented out below); of
-# the 8 GB cards, pc02, pc10 and pc11 serve the embedding model and granite-docling-258m, which reads PDFs, alone
+# nemotron-3.5-bolt-74b-a9b (qwen3.8-27b and nanbeige4.3-33b are commented out below); of the 8 GB cards, pc02, pc10 and pc11 serve the embedding model and granite-docling-258m, which reads PDFs, alone
 # (qwen3.5-9b, which pc02 and pc10 served, is commented out below): a pc serves the model a run asks for, and
 # another once that server has stopped, idle for `idle_timeout`. Each model lists the pcs in another order, so runs
 # of different models starting together load on different pcs, and a pc that loads one model is not started on for
@@ -188,39 +186,6 @@ models:
            --temp, "1.0", --top-p, "0.95"]
     template_kwargs: {enable_thinking: true, truncate_history_thinking: false}
     effort: null             # thinking on; its chat template's medium_effort is not used
-  # Project Maya's two models, commented out 2026-11-11: pc12 serves the llama.cpp models alone. Uncomment both
-  # blocks to serve them again, with the hosts and their test in tests/test_config.py (docs/compute/maya.md).
-  # glm-5.3-flash-maya-xs:
-  #   family: glm
-  #   file: /data0/jang/models/Maya-XS-IQ1_S/GLM-5.3-Flash-Maya-XS-IQ1_S-00001-of-00002.gguf
-  #   port: 8090
-  #   hosts: [pc12]
-  #   # Not llama.cpp: Project Maya runs GLM-5.3-Flash (321B parameters, 18B active), its Maya-XS quant of 73 GB, on
-  #   # one 24 GB GPU and the pc's RAM (docs/compute/maya.md). Maya's code is on ceph, the weights on pc12's own disk:
-  #   # it reads the experts that fit in neither as it goes, too slowly from ceph over a 1 Gb/s link. The launcher
-  #   # starts Maya's server on the port, under the model's name, and that its engine, which holds the GPU and pins
-  #   # the experts that do not fit there in RAM.
-  #   binary: /ceph/grid/home/atlas/jang/local_llm/f9-swarm/f9_swarm/compute/maya-serve.sh
-  #   gpu_process: /ceph/grid/home/atlas/jang/local_llm/maya/project-maya/build/maya
-  #   args: ["{port}", "{name}", maya-maya-xs-iq1_s.json]
-  #   vram_mib: 0                # the GPU to itself: measured 23.6 GB, with 128k of context
-  #   ram_mib: 48000             # it pins the pc's free RAM but 8 GB, so it starts only when 48 GB are free
-  #   template_kwargs: {reasoning_effort: high}  # its template takes low or high; any other effort is its max
-  #   effort: null
-  # glm-5.3-flash-maya-s24:
-  #   family: glm
-  #   file: /data0/jang/models/Maya-S24/GLM-5.3-Flash-Maya-S24-IQ2_XXS_S-00001-of-00003.gguf
-  #   port: 8091
-  #   hosts: [pc12]
-  #   # GLM-5.3-Flash in Maya's S24 quant, 94.7 GB, as glm-5.3-flash-maya-xs: closer to the full model than Maya-XS,
-  #   # but more of it is read from the disk as it goes, so it runs at about half its speed.
-  #   binary: /ceph/grid/home/atlas/jang/local_llm/f9-swarm/f9_swarm/compute/maya-serve.sh
-  #   gpu_process: /ceph/grid/home/atlas/jang/local_llm/maya/project-maya/build/maya
-  #   args: ["{port}", "{name}", maya-maya-s24.json]
-  #   vram_mib: 0                # the GPU to itself: measured 23.7 GB, with 128k of context
-  #   ram_mib: 48000
-  #   template_kwargs: {reasoning_effort: high}
-  #   effort: null
   # qwen3.5-9b is out: the 8 GB cards serve the embedding model and the model that reads PDFs alone.
   # qwen3.5-9b:
   #   family: qwen

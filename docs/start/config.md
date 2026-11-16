@@ -40,8 +40,7 @@ One entry per model, by name. The name is what `--model` and the rest of the con
 
 ### Local models
 
-A local model runs in llama.cpp on the pcs it lists, or in a server of its own kind, such as
-[Project Maya](../compute/maya.md).
+A local model runs in llama.cpp on the pcs it lists, or in a server of its own kind, which its `binary` starts.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -56,7 +55,7 @@ A local model runs in llama.cpp on the pcs it lists, or in a server of its own k
 | `fallbacks` | `[]` | smaller contexts, each `{context, vram_mib}`, for a GPU with less free, such as one shared with a desktop or a small job: a server starts with the largest context the free memory holds, and its supervisor tries the next when it runs out of memory while loading. Needs `-c` in `args` |
 | `template_kwargs` | `{}` | sent to the chat template with every request, with `{effort}` filled in, such as `reasoning_effort` for Qwen3.8 or `enable_thinking` for Qwen3.5 |
 | `effort` | `null` | the model's reasoning effort, `low`, `medium` or `high`, for a template that reads one; the shipped config sets it for every model, `null` for those that have none, such as Qwen3.5, whose template only switches thinking on or off |
-| `binary` | the server section's | the program that starts its server, instead of llama.cpp's, such as Project Maya's launcher; `args` follow it |
+| `binary` | the server section's | the program that starts its server, instead of llama.cpp's, such as the launcher of another engine; `args` follow it |
 | `gpu_process` | none | the program its server runs on the GPU, when `binary` starts another one, so that the swarm takes that process for one of its servers |
 | `ram_mib` | `0` | the RAM a pc must have available for its server to start there, for a server that keeps much of the model in RAM; `0` for no check |
 | `idle_timeout` | the server section's | seconds without a client before its server stops; `0` for never, for a server every user needs at once, such as the board's embedder, which still gives the GPU up to the jobs of others |
