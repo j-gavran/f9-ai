@@ -550,9 +550,12 @@ function taskRow(task) {
     <div class="task-body"><div class="meta">${facts}</div>${task.detail ? `<div class="body md">${markdown(task.detail)}</div>` : ""}${task.job ? `<div class="body md">${markdown(task.job)}</div>` : ""}</div></details>`;
 }
 
-async function viewTasks(tab) {
+// The tasks of tab `tab`; task number `focus`, which a link names, open, and among the closed ones when it is one of
+// them, however old.
+async function viewTasks(tab, focus = 0) {
   tab = tab in TASK_TABS ? tab : "work";
   const all = await api("/api/tasks");
+  if (focus) openTasks.add(focus);
   const of = (name) => (TASK_TABS[name][1] ? all.filter((task) => TASK_TABS[name][1].includes(task.kind)) : all);
   const tabs = Object.entries(TASK_TABS).map(([name, [title]]) =>
     `<a href="#/tasks/${name}" class="${name === tab ? "on" : ""}">${title} ${of(name).length}</a>`).join("");
@@ -563,6 +566,10 @@ async function viewTasks(tab) {
   };
   const byPriority = (a, b) => a.priority - b.priority || a.id - b.id;
   const closed = tasks.filter((task) => ["done", "failed", "cancelled"].includes(task.status)).sort((a, b) => (b.updated || 0) - (a.updated || 0));
+  const latest = closed.slice(0, 60);
+  const named = closed.find((task) => task.id === focus);
+  if (named && !latest.includes(named)) latest.push(named);
+  if (named) openKept.add("closed");
   const sections = [
     section("Working", ["assigned", "working"], byPriority),
     section("Open", ["open"], byPriority),
@@ -570,7 +577,7 @@ async function viewTasks(tab) {
   ].join("");
   const done = closed.length ? `<details class="section" ${kept("closed")}><summary class="label">Closed &middot; ${closed.length} (done ${closed.filter((t) => t.status === "done").length},
     failed ${closed.filter((t) => t.status === "failed").length}, cancelled ${closed.filter((t) => t.status === "cancelled").length})</summary>
-    <div style="margin-top:6px">${closed.slice(0, 60).map(taskRow).join("")}</div></details>` : "";
+    <div style="margin-top:6px">${latest.map(taskRow).join("")}</div></details>` : "";
   return `<div class="tabs">${tabs}</div>${sections || '<div class="empty">Nothing in progress.</div>'}${done}`;
 }
 
@@ -793,7 +800,7 @@ async function route() {
   if (parts[0] === "u") return viewProfile(decodeURIComponent(parts[1]));
   if (parts[0] === "run") return viewRun(decodeURIComponent(parts[1]));
   if (parts[0] === "s") return viewSearch(decodeURIComponent(parts.slice(1).join("/")));
-  if (parts[0] === "tasks") return viewTasks(parts[1] || "work");
+  if (parts[0] === "tasks") return viewTasks(parts[1] || "work", Number(parts[2]) || 0);  // and #/tasks/all/12, one task
   if (parts[0] === "graph") return viewGraph(parts[1] || "", decodeURIComponent(parts[2] || ""));  // going on or all, of an area
   if (parts[0] === "log") return viewLog(decodeURIComponent(parts[1] || ""));
   if (parts[0] === "messages") return viewMessages(decodeURIComponent(parts[1] || ""), decodeURIComponent(parts[2] || ""));
@@ -840,6 +847,10 @@ async function refresh(force) {
       for (const mount of mounts) mount();
       TableSort.apply(document.getElementById("view"));
       rescroll(boxes(), kept);
+      const task = location.hash.match(/^#\/tasks\/[^/]+\/(\d+)$/);  // a task a link names, as the Graph tab's
+      const named = task && document.querySelector(`details.task[data-task="${task[1]}"]`);
+      if (named) named.classList.add("hl");
+      if (named && force) named.scrollIntoView({block: "center"});
       const target = location.hash.match(/^#\/messages\/[^/]+\/[^/]+\/(\d+)$/);
       const marked = target && document.getElementById(`m-${target[1]}`);
       if (marked) marked.classList.add("hl");
