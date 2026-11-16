@@ -1,51 +1,163 @@
-// The Graph tab: the work of the subforum as a graph, from the hub's work graph (/api/graph). A piece of work, a task
-// of work with its reviews, decision, fixes and answers, is a dot, ringed by what followed it; an arrow joins it to
-// each piece that waits for it, a dotted line to each piece split off it. Each area is a band. A dashed line, now,
-// splits the bands: on its left the finished work, the latest nearest the line; on its right the work going on.
-// In a band, the pieces that waits and splits join form a part, which hangs down from the pieces it starts from: a
-// piece sits a step below the input it waited for longest, and the pieces that follow one piece side by side, so
-// that no two nodes meet. The parts fill shelves outward from the line. The layout is a function of the work alone:
-// the same work is drawn the same way.
-const GRAPH_STEP = 40;  // px down from a piece to those that follow it
-const GRAPH_ACROSS = 24;  // px between two pieces side by side
-const GRAPH_TILE = 20;  // px between two lines of a fan
-const GRAPH_FAN = 12;  // a piece followed by more pieces than this has them on lines of this many, behind a bracket
-const GRAPH_GAP = 36;  // px between two parts, and from the now line
-const GRAPH_SHELF = 22;  // px between two shelves of parts
-const GRAPH_ASPECT = 1.8;  // how much wider than tall the graph is laid out
-const GRAPH_VIEW = 720;  // px a view is wide at least, so that a small graph is not blown up to fill the card
-const GRAPH_DOT = 5.5;
-const GRAPH_RING = 8.5;  // the ring of a piece's reviews, opinions, decision, fixes and answers
-const GRAPH_BADGE = 4.5;  // an agent on the piece it works on
+// The Graph tab: the work of the subforum from the top down, from the hub's work graph (/api/graph). A piece of work,
+// a task of work with its reviews, decision, fixes and answers, is a box with its number, how far it is, its title
+// and the agents on it, and a bar of its reviews, decision and fixes. A piece sits below the pieces it waits for,
+// with an arrow from each, and below the piece it was split off, with a dotted line. Each area is a band of its own.
+// Going on shows the work not finished, with the pieces it waits for or was split off; All work shows all of it.
+// In a band, the pieces that arrows join make a part, laid out in rows: the rows are ordered to cross few arrows, a
+// long arrow bends round the rows it passes, and more than GRAPH_FAN pieces that follow one piece and lead nowhere
+// are tiles under it. The parts with work going on come first. The layout is a function of the work alone: the same
+// work is drawn the same way.
+const GRAPH_W = 164;  // px a piece's box is wide
+const GRAPH_H = 56;  // and tall: its number and state, two lines of its title, the bar of its reviews
+const GRAPH_CHARS = 25;  // characters a line of a box holds
+const GRAPH_GHOST_H = 26;  // the box of the pieces of another area that work of the band waits for
+const GRAPH_GAP = 18;  // px between two boxes side by side
+const GRAPH_ROW = 44;  // px between two rows, where the arrows run
+const GRAPH_TILE = 10;  // px between two lines of tiles
+const GRAPH_FAN = 6;  // more pieces than this that follow one piece and lead nowhere are tiles under it
+const GRAPH_TILES = 5;  // tiles on a line
+const GRAPH_BEND = 6;  // px a long arrow takes in a row it passes
+const GRAPH_PORT = 12;  // px between two arrows that meet a box
+const GRAPH_PART = 40;  // px between two parts
+const GRAPH_PAD = 14;  // px round a band's drawing
+const GRAPH_SWEEPS = 12;  // passes that order the rows to cross fewer arrows
+const GRAPH_SPREADS = 10;  // passes that set the boxes over and under what they join
+const GRAPH_WIDE = 1400;  // px the parts of a band fill side by side, at least, before the next shelf
 const GRAPH_STAGES = {review: "review", opinion: "second opinion", decide: "decision", revise: "fix", answer: "answer"};
 const GRAPH_COUNTS = [["working", ["starting", "working"]], ["in review", ["in review"]], ["ready", ["ready"]],
   ["waiting", ["waiting"]], ["blocked", ["blocked"]]];  // what a band's header counts of its work going on
 const GRAPH_DOCK = [["planning", ["lead", "dispatch"]], ["on the board", ["discuss", "reply", "check", "brief", "summary"]],
   ["idle", [null]]];  // the agents on no piece of work, by what they do
-let graphBox = null;  // the part of the graph in view, as panned and zoomed: null for the work going on
+const GRAPH_WORSE = ["met", "waiting", "blocked"];  // how an input stands, from best to worst
+let graphScale = 1;  // the zoom of the drawing, which stays through refreshes
+const graphScrolled = new Map();  // where the drawing of each band was scrolled across, by mode and area
 let graphChains = {up: new Map(), down: new Map(), same: new Map()};  // of the graph drawn last: a pointer lights a chain
 
-// The parts of the band of area number `band`, from its pieces `own`: the pieces joined by waits and splits, with a
-// ghost for each piece of another area that one of them waits for or was split off.
-function graphParts(own, byId, band) {
-  const nodes = new Map();
-  for (const piece of own) nodes.set(String(piece.id), {key: String(piece.id), id: piece.id, piece, ghost: false});
-  const links = [];
-  const seen = new Set();
-  for (const piece of own) {
+// A heap of numbers, the least on top.
+function graphHeap() {
+  const items = [];
+  return {
+    get size() { return items.length; },
+    push(value) {
+      let at = items.push(value) - 1;
+      while (at > 0 && items[(at - 1) >> 1] > value) {
+        items[at] = items[(at - 1) >> 1];
+        at = (at - 1) >> 1;
+      }
+      items[at] = value;
+    },
+    pop() {
+      const top = items[0], last = items.pop();
+      if (items.length) {
+        let at = 0;
+        for (;;) {
+          let child = 2 * at + 1;
+          if (child >= items.length) break;
+          if (child + 1 < items.length && items[child + 1] < items[child]) child += 1;
+          if (items[child] >= last) break;
+          items[at] = items[child];
+          at = child;
+        }
+        items[at] = last;
+      }
+      return top;
+    },
+  };
+}
+
+// The lines of `text` in a box: at most `count` of `size` characters, broken between words, the last cut with an
+// ellipsis when the text goes on.
+function graphLines(text, size, count) {
+  const words = String(text ?? "").replace(/\s+/g, " ").trim().split(" ").filter(Boolean)
+    .map((word) => (word.length > size ? `${word.slice(0, size - 1)}…` : word));
+  const lines = [];
+  let line = "";
+  for (const word of words) {
+    const next = line ? `${line} ${word}` : word;
+    if (next.length <= size) {
+      line = next;
+      continue;
+    }
+    lines.push(line);
+    line = word;
+    if (lines.length === count) {
+      const last = lines[count - 1];
+      lines[count - 1] = `${last.length >= size ? last.slice(0, size - 1) : last}…`;
+      return lines;
+    }
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+// The band of area `area`, number `index`: its pieces of work shown, all of them or, going on, those not finished
+// with the pieces they wait for; a ghost for each other area that one of them waits for, with those pieces of it;
+// the arrows between them, going on those into the work not finished alone; and its counts.
+function graphBand(area, index, pieces, byId, mode) {
+  const own = pieces.filter((piece) => piece.area === area.name);
+  const going = own.filter((piece) => piece.phase !== "finished");
+  let shown = own;
+  if (mode !== "all") {
+    const kept = new Set(going.map((piece) => piece.id));
+    for (const piece of going) for (const wait of piece.waits) kept.add(wait.on);
+    shown = own.filter((piece) => kept.has(piece.id));
+  }
+  const nodes = new Map(), ghosts = new Map(), links = new Map();
+  for (const piece of shown) nodes.set(String(piece.id), {key: String(piece.id), piece, w: GRAPH_W, h: GRAPH_H, index: piece.id});
+  for (const piece of mode === "all" ? shown : going) {  // going on, the arrows into the work going on alone
     const inputs = piece.waits.map((wait) => ({on: wait.on, kind: "wait", state: wait.state}));
     if (piece.split !== null) inputs.push({on: piece.split, kind: "split", state: "met"});
     for (const input of inputs) {
       const other = byId.get(input.on);
       if (!other || other.id === piece.id) continue;
-      const from = other.area === piece.area ? String(other.id) : `g${other.id}:${band}`;
-      if (seen.has(`${from}>${piece.id}`)) continue;  // split off the piece it waits for: the wait says it
-      seen.add(`${from}>${piece.id}`);
-      if (!nodes.has(from)) nodes.set(from, {key: from, id: other.id, piece: other, ghost: true});
-      links.push({a: from, b: String(piece.id), kind: input.kind, state: input.state});
+      let from = String(other.id);
+      if (other.area !== piece.area) {
+        from = `g${index}:${other.area}`;
+        if (!ghosts.has(from)) ghosts.set(from, {key: from, ghost: true, area: other.area, members: [], w: 0, h: GRAPH_GHOST_H});
+        const ghost = ghosts.get(from);
+        if (!ghost.members.includes(other)) ghost.members.push(other);
+      } else if (!nodes.has(from)) {
+        continue;
+      }
+      const key = `${from}>${piece.id}`;
+      const found = links.get(key);
+      if (found) {  // split off a piece it waits for, or more pieces of one other area: one arrow, the worst
+        found.state = GRAPH_WORSE[Math.max(GRAPH_WORSE.indexOf(found.state), GRAPH_WORSE.indexOf(input.state))];
+        continue;
+      }
+      links.set(key, {a: from, b: String(piece.id), kind: input.kind, state: input.state});
     }
   }
-  const top = new Map([...nodes.keys()].map((key) => [key, key]));
+  for (const ghost of ghosts.values()) {
+    ghost.members.sort((a, b) => a.id - b.id);
+    ghost.text = graphGhostText(ghost);
+    ghost.w = Math.min(2 * GRAPH_W + GRAPH_GAP, Math.max(96, ghost.text.length * 6.1 + 20));
+  }
+  const counts = {};
+  for (const piece of own) counts[piece.state] = (counts[piece.state] || 0) + 1;
+  const order = [...ghosts.values()].sort((a, b) => a.key.localeCompare(b.key));
+  return {
+    area, nodes: [...order, ...nodes.values()], links: [...links.values()],
+    counts: GRAPH_COUNTS.map(([name, states]) => [name, states.reduce((sum, state) => sum + (counts[state] || 0), 0)]).filter(([, count]) => count),
+    finished: own.length - going.length, hidden: own.length - shown.length, total: own.length,
+  };
+}
+
+// What the box of a ghost says: the area and the pieces of it that work here waits for, as many as fit.
+function graphGhostText(ghost) {
+  const head = `↗ ${ghost.area || "across areas"}:`;
+  const ids = ghost.members.map((piece) => `t${piece.id}`);
+  let text = `${head} ${ids.join(" ")}`;
+  for (let shown = ids.length - 1; text.length > 52 && shown > 0; shown -= 1) {
+    text = `${head} ${ids.slice(0, shown).join(" ")} +${ids.length - shown}`;
+  }
+  return text;
+}
+
+// The parts of a band, from its nodes and links: the nodes joined by links, each laid out in rows, and its nodes
+// alone, as tiles.
+function graphParts(nodes, links) {
+  const top = new Map(nodes.map((node) => [node.key, node.key]));
   const find = (key) => {
     while (top.get(key) !== key) {
       top.set(key, top.get(top.get(key)));
@@ -54,318 +166,518 @@ function graphParts(own, byId, band) {
     return key;
   };
   for (const link of links) top.set(find(link.a), find(link.b));
-  const parts = new Map();
-  for (const node of nodes.values()) {
-    const key = find(node.key);
-    if (!parts.has(key)) parts.set(key, {nodes: [], links: []});
-    parts.get(key).nodes.push(node);
-  }
-  for (const link of links) parts.get(find(link.a)).links.push(link);
-  return [...parts.values()].map(graphPlace);
-}
-
-// Places for the nodes of `part`, from 0, 0: the rank of a node is the longest path to it, so that it sits a step
-// below its parent, the input of highest rank; the pieces that follow a parent sit side by side under it, each with
-// the width of its own subtree, so that no two nodes meet. More than GRAPH_FAN of them fill lines behind a bracket,
-// which one arrow joins the parent to.
-function graphPlace(part) {
-  const nodes = [...part.nodes].sort((a, b) => a.id - b.id || Number(b.ghost) - Number(a.ghost));
-  const byKey = new Map(nodes.map((node) => [node.key, node]));
-  const inputs = new Map(nodes.map((node) => [node.key, []]));
-  for (const link of part.links) inputs.get(link.b).push(byKey.get(link.a));
-  const children = new Map(nodes.map((node) => [node.key, []]));
-  const ranked = new Set();
-  const roots = [];
+  const groups = new Map();
   for (const node of nodes) {
-    let parent = null;
-    for (const input of inputs.get(node.key)) {
-      if (!ranked.has(input.key)) continue;  // a later piece: rewired, it gives no rank
-      if (!parent || input.rank > parent.rank || (input.rank === parent.rank && input.id < parent.id)) parent = input;
-    }
-    node.rank = parent ? parent.rank + 1 : 0;
-    if (parent) children.get(parent.key).push(node);
-    else roots.push(node);
-    ranked.add(node.key);
+    const key = find(node.key);
+    if (!groups.has(key)) groups.set(key, {nodes: [], links: []});
+    groups.get(key).nodes.push(node);
   }
-  // The block of the subtree of `node`: the places of its nodes and brackets, across (in pieces) and down (in px)
-  // from the node, how many pieces wide it is and how far down it reaches.
-  const block = (node) => {
-    const kids = children.get(node.key);
-    const found = {places: [[node, 0, 0]], brackets: [], wide: 1, deep: 0};
-    if (!kids.length) return found;
-    const blocks = kids.map(block);
-    const put = (inner, across, down) => {
-      for (const [other, x, y] of inner.places) found.places.push([other, x + across, y + down]);
-      for (const bracket of inner.brackets) {
-        found.brackets.push({...bracket, left: bracket.left + across, right: bracket.right + across, y: bracket.y + down});
-      }
-    };
-    if (kids.length <= GRAPH_FAN) {
-      let across = 0;
-      for (const inner of blocks) {
-        put(inner, across, GRAPH_STEP);
-        across += inner.wide;
-        found.deep = Math.max(found.deep, inner.deep + GRAPH_STEP);
-      }
-      found.wide = across;
-      return found;
-    }
-    const most = Math.max(GRAPH_FAN, ...blocks.map((inner) => inner.wide));
-    let down = GRAPH_STEP, used = 0, deep = 0;
-    for (const inner of blocks) {
-      if (used && used + inner.wide > most) {
-        down += deep + GRAPH_TILE;
-        used = deep = 0;
-      }
-      put(inner, used, down);
-      inner.places[0][0].fan = node.key;
-      for (const [other] of inner.places) if (!children.get(other.key).length) other.tight = true;  // no room for its id
-      used += inner.wide;
-      deep = Math.max(deep, inner.deep);
-      found.wide = Math.max(found.wide, used);
-    }
-    found.deep = down + deep;
-    found.brackets.push({from: node.key, left: 0, right: found.wide - 1, y: GRAPH_STEP - 13});
-    return found;
-  };
-  part.brackets = [];
-  let across = 0, deep = 0;
-  for (const root of roots) {
-    const found = block(root);
-    const down = root.rank * GRAPH_STEP;
-    for (const [node, x, y] of found.places) {
-      node.x = (across + x + 0.5) * GRAPH_ACROSS;
-      node.y = down + y + GRAPH_RING + GRAPH_BADGE;  // with room above for its agents
-    }
-    for (const bracket of found.brackets) {
-      part.brackets.push({...bracket, left: (across + bracket.left + 0.5) * GRAPH_ACROSS,
-        right: (across + bracket.right + 0.5) * GRAPH_ACROSS, y: down + bracket.y + GRAPH_RING + GRAPH_BADGE});
-    }
-    across += found.wide;
-    deep = Math.max(deep, down + found.deep);
+  for (const link of links) groups.get(find(link.a)).links.push(link);
+  const parts = [], alone = [];
+  for (const group of groups.values()) {
+    if (group.links.length) parts.push(graphRows(group.nodes, group.links));
+    else alone.push(group.nodes[0]);
   }
-  const own = nodes.filter((node) => !node.ghost);
-  part.nodes = nodes;
-  part.width = across * GRAPH_ACROSS;
-  part.height = deep + 2 * (GRAPH_RING + GRAPH_BADGE) + 8;  // and room below for its ids
-  part.finished = own.every((node) => node.piece.phase === "finished");
-  part.ended = Math.max(...own.map((node) => node.piece.ended || 0));
-  part.first = Math.min(...own.map((node) => node.id));
-  return part;
+  const done = (node) => Number(Boolean(node.piece && node.piece.phase === "finished"));
+  alone.sort((a, b) => Number(Boolean(b.ghost)) - Number(Boolean(a.ghost)) || done(a) - done(b) || a.index - b.index);
+  if (alone.length) parts.push(graphTiles(alone));
+  return parts;
 }
 
-// The parts of one side of a band on shelves up to `wide` px wide, from the now line outward: to the right with
-// `side` 1, to the left with -1; two lone pieces side by side closer than two parts. Each part gets its place;
-// return how wide and tall the side is.
-function graphShelves(parts, wide, side) {
-  const shelves = [];
-  let shelf = null;
-  for (const part of parts) {
-    const last = shelf && shelf.parts[shelf.parts.length - 1];
-    const gap = last && last.nodes.length === 1 && part.nodes.length === 1 ? GRAPH_ACROSS / 2 : GRAPH_GAP;
-    if (!shelf || (shelf.used && shelf.used + gap + part.width > wide)) {
-      shelf = {parts: [], used: 0, height: 0};
-      shelves.push(shelf);
-    }
-    const out = shelf.used ? shelf.used + gap : 0;
-    part.left = side > 0 ? GRAPH_GAP + out : -GRAPH_GAP - out - part.width;
-    shelf.used = out + part.width;
-    shelf.height = Math.max(shelf.height, part.height);
-    shelf.parts.push(part);
-  }
-  let y = 0;
-  for (const found of shelves) {
-    for (const part of found.parts) part.top = y;
-    y += found.height + GRAPH_SHELF;
-  }
-  return {width: shelves.length ? GRAPH_GAP + Math.max(...shelves.map((found) => found.used)) : 0, height: Math.max(0, y - GRAPH_SHELF)};
-}
-
-// The layout of the work graph `data` of /api/graph: the bands of its areas, the places of its pieces of work, their
-// edges, and the agents on no piece in a dock above the bands; the box of it all, that of the work going on, and the
-// size of the headers, which grows with the graph, so that they stay legible when it all fits. The graph is about
-// GRAPH_ASPECT times as wide as tall, each side of the line as wide as its share of the work, in steps that change
-// only now and then, so that the parts keep their places as the work goes on.
-function graphLayout(data) {
-  const byId = new Map(data.pieces.map((piece) => [piece.id, piece]));
-  const bands = data.areas.map((area, index) => {
-    const own = data.pieces.filter((piece) => piece.area === area.name);
-    const parts = graphParts(own, byId, index);
-    const counts = {};
-    for (const piece of own) counts[piece.state] = (counts[piece.state] || 0) + 1;
-    return {area, parts, done: parts.filter((part) => part.finished).sort((a, b) => b.ended - a.ended || a.first - b.first),
-      going: parts.filter((part) => !part.finished).sort((a, b) => a.first - b.first),
-      finished: own.filter((piece) => piece.phase === "finished").length,
-      counts: GRAPH_COUNTS.map(([name, states]) => [name, states.reduce((sum, state) => sum + (counts[state] || 0), 0)]).filter(([, count]) => count)};
+// A part of nodes that no link joins: tiles, GRAPH_TILES to a line.
+function graphTiles(nodes) {
+  const count = Math.min(nodes.length, GRAPH_TILES);
+  const places = nodes.map((node, at) => {
+    node.x = (at % count) * (GRAPH_W + GRAPH_GAP) + node.w / 2;
+    node.y = Math.floor(at / count) * (GRAPH_H + GRAPH_TILE);
+    return node;
   });
-  const area = (parts) => parts.reduce((sum, part) => sum + (part.width + GRAPH_GAP) * (part.height + GRAPH_SHELF), 0);
-  const left = bands.reduce((sum, band) => sum + area(band.done), 0), right = bands.reduce((sum, band) => sum + area(band.going), 0);
-  const wide = Math.max(720, 240 * Math.ceil(Math.sqrt((left + right) * GRAPH_ASPECT) / 240));
-  const share = right ? Math.min(7, Math.max(1, Math.round((8 * right) / (left + right)))) / 8 : 0;  // the right side's
-  for (const band of bands) {
-    const done = graphShelves(band.done, Math.max(wide * (1 - share), ...band.done.map((part) => part.width)), -1);
-    const going = graphShelves(band.going, Math.max(wide * share, ...band.going.map((part) => part.width)), 1);
-    band.left = done.width;
-    band.right = going.width;
-    band.height = Math.max(GRAPH_SHELF, done.height, going.height);
+  const lines = Math.ceil(nodes.length / count);
+  return {nodes: places, edges: [], fans: [], width: count * (GRAPH_W + GRAPH_GAP) - GRAPH_GAP,
+    height: lines * (GRAPH_H + GRAPH_TILE) - GRAPH_TILE, tiles: true};
+}
+
+// A part laid out in rows, from the top down. The rank of a node is the longest path to it, and a node nothing
+// links to sinks to just above the first it links to; more than GRAPH_FAN nodes that follow one node and lead
+// nowhere make a fan of tiles under it; a link that passes rows bends in each. The rows are ordered by the mean place
+// of what each node joins, down and up by turns, keeping the order that crosses the fewest links; then each node
+// goes as near the middle of what it joins as the room in its row allows.
+function graphRows(list, links) {
+  const nodes = list.map((node, index) => Object.assign(node, {index, ups: [], downs: []}));
+  const byKey = new Map(nodes.map((node) => [node.key, node]));
+  const into = new Map(nodes.map((node) => [node.key, []])), out = new Map(nodes.map((node) => [node.key, []]));
+  for (const link of links) {
+    out.get(link.a).push(link);
+    into.get(link.b).push(link);
   }
-  const tall = bands.reduce((sum, band) => sum + band.height + 3 * GRAPH_SHELF, 0);
-  const named = Math.max(12, Math.min(48, Math.round(Math.max(wide, tall) / 70)));
-  const docked = data.agents.filter((agent) => agent.piece === null);
-  const dock = [];
+  // The fans: the nodes that follow one node alone and lead nowhere, more than GRAPH_FAN of them, as one node.
+  const fans = [];
+  for (const node of nodes) {
+    const leaves = out.get(node.key).map((link) => byKey.get(link.b))
+      .filter((other) => !other.ghost && into.get(other.key).length === 1 && !out.get(other.key).length);
+    if (leaves.length <= GRAPH_FAN) continue;
+    const count = Math.min(leaves.length, GRAPH_TILES), lines = Math.ceil(leaves.length / count);
+    const fan = {key: `f:${node.key}`, fan: true, members: leaves, w: count * (GRAPH_W + GRAPH_GAP) - GRAPH_GAP + 2 * GRAPH_TILE,
+      h: lines * (GRAPH_H + GRAPH_TILE) + GRAPH_TILE, ups: [], downs: []};
+    const ways = out.get(node.key).filter((link) => leaves.includes(byKey.get(link.b)));
+    const state = GRAPH_WORSE[Math.max(...ways.map((link) => GRAPH_WORSE.indexOf(link.state)))];
+    fans.push({fan, from: node, link: {a: node.key, b: fan.key, kind: ways.some((link) => link.kind === "wait") ? "wait" : "split", state, fan}});
+  }
+  const fanned = new Set(fans.flatMap((found) => found.fan.members.map((leaf) => leaf.key)));
+  const kept = nodes.filter((node) => !fanned.has(node.key));
+  const keptLinks = links.filter((link) => !fanned.has(link.b));
+  for (const found of fans) {
+    found.fan.index = found.from.index + 0.5;
+    kept.push(found.fan);
+    keptLinks.push(found.link);
+  }
+  kept.sort((a, b) => a.index - b.index);
+  kept.forEach((node, index) => { node.index = index; });
+  const keyed = new Map(kept.map((node) => [node.key, node]));
+  const intoKept = new Map(kept.map((node) => [node.key, []])), outKept = new Map(kept.map((node) => [node.key, []]));
+  for (const link of keptLinks) {
+    outKept.get(link.a).push(link);
+    intoKept.get(link.b).push(link);
+  }
+  // A topological order, the earliest node first of those whose inputs are placed; in a loop, which the hub never
+  // makes, the earliest node left goes next, and the links into it from nodes not placed give no rank.
+  const left = new Map(kept.map((node) => [node.key, intoKept.get(node.key).length]));
+  const heap = graphHeap();
+  for (const node of kept) if (!left.get(node.key)) heap.push(node.index);
+  const placed = new Map(), order = [];
+  let next = 0;
+  while (order.length < kept.length) {
+    let index;
+    if (heap.size) {
+      index = heap.pop();
+    } else {
+      while (placed.has(kept[next].key)) next += 1;
+      index = next;
+    }
+    const node = kept[index];
+    if (placed.has(node.key)) continue;
+    placed.set(node.key, order.length);
+    order.push(node);
+    for (const link of outKept.get(node.key)) {
+      left.set(link.b, left.get(link.b) - 1);
+      if (!left.get(link.b)) heap.push(keyed.get(link.b).index);
+    }
+  }
+  const before = (link) => placed.get(link.a) < placed.get(link.b);
+  for (const node of order) {
+    node.rank = 0;
+    for (const link of intoKept.get(node.key)) if (before(link)) node.rank = Math.max(node.rank, keyed.get(link.a).rank + 1);
+  }
+  for (let at = order.length - 1; at >= 0; at -= 1) {  // what nothing links to sinks to just above what it links to
+    const node = order[at];
+    const below = outKept.get(node.key).filter(before).map((link) => keyed.get(link.b).rank);
+    if (below.length && !intoKept.get(node.key).some(before)) node.rank = Math.min(...below) - 1;
+  }
+  const ranks = [...new Set(order.map((node) => node.rank))].sort((a, b) => a - b);
+  const renumber = new Map(ranks.map((rank, at) => [rank, at]));
+  for (const node of kept) node.rank = renumber.get(node.rank);
+  const rows = ranks.map(() => []);
+  for (const node of kept) rows[node.rank].push(node);
+  const edges = [];
+  for (const link of keptLinks) {
+    const a = keyed.get(link.a), b = keyed.get(link.b);
+    const path = [a];
+    if (b.rank > a.rank) {
+      for (let rank = a.rank + 1; rank < b.rank; rank += 1) {
+        const bend = {key: `${link.a}>${link.b}:${rank}`, bend: true, rank, w: GRAPH_BEND, h: 0, ups: [], downs: [], index: a.index + 0.5};
+        rows[rank].push(bend);
+        path.push(bend);
+      }
+    }
+    path.push(b);
+    if (b.rank > a.rank) {
+      for (let at = 1; at < path.length; at += 1) {
+        path[at - 1].downs.push(path[at]);
+        path[at].ups.push(path[at - 1]);
+      }
+    }
+    edges.push({link, path});
+  }
+  for (const row of rows) row.sort((p, q) => p.index - q.index);  // a long link's bends first by the node it leaves
+  graphOrder(rows);
+  graphSpreadRows(rows);
+  // From the top: each row as tall as its tallest node, the rows GRAPH_ROW apart; the part from 0 across.
   let y = 0;
-  for (const [label, kinds] of GRAPH_DOCK) {
-    const agents = docked.filter((agent) => kinds.includes(agent.kind) || (kinds.includes(null) && !GRAPH_DOCK.some(([, others]) => others.includes(agent.kind))));
-    if (!agents.length) continue;
-    dock.push({label, agents, y: y + named / 2});
-    y += named * 1.4;
+  for (const row of rows) {
+    const tall = Math.max(0, ...row.map((node) => node.h));
+    for (const node of row) {
+      node.y = y;
+      node.top = y;
+      node.bottom = y + tall;
+    }
+    y += tall + GRAPH_ROW;
   }
-  if (dock.length) y += named / 2;
-  const nodes = [], links = [], brackets = [];
-  for (const band of bands) {
-    band.top = y;
-    const body = y + named * 1.6;
-    for (const part of [...band.done, ...band.going]) {
+  const lowest = Math.min(...kept.map((node) => node.x - node.w / 2), ...edges.flatMap((edge) => edge.path.map((node) => node.x)));
+  const highest = Math.max(...kept.map((node) => node.x + node.w / 2), ...edges.flatMap((edge) => edge.path.map((node) => node.x)));
+  for (const row of rows) for (const node of row) node.x -= lowest;
+  const shown = [];
+  const fanBoxes = [];
+  for (const node of kept) {
+    if (!node.fan) {
+      shown.push(node);
+      continue;
+    }
+    const count = Math.min(node.members.length, GRAPH_TILES);
+    node.members.forEach((leaf, at) => {
+      leaf.x = node.x - node.w / 2 + GRAPH_TILE + (at % count) * (GRAPH_W + GRAPH_GAP) + GRAPH_W / 2;
+      leaf.y = node.y + GRAPH_TILE + Math.floor(at / count) * (GRAPH_H + GRAPH_TILE);
+      leaf.tile = true;
+      shown.push(leaf);
+    });
+    fanBoxes.push(node);
+  }
+  return {nodes: shown, edges, fans: fanBoxes, width: highest - lowest, height: y - GRAPH_ROW, rows: rows.length};
+}
+
+// The crossings of the links between each row and the next, counted with a Fenwick tree.
+function graphCrossings(rows) {
+  let total = 0;
+  for (let rank = 0; rank + 1 < rows.length; rank += 1) {
+    const pairs = [];
+    for (const node of rows[rank]) for (const other of node.downs) pairs.push([node.pos, other.pos]);
+    pairs.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const size = rows[rank + 1].length, tree = new Array(size + 1).fill(0);
+    pairs.forEach(([, at], seen) => {
+      let below = 0;
+      for (let i = at + 1; i > 0; i -= i & -i) below += tree[i];
+      total += seen - below;
+      for (let i = at + 1; i <= size; i += i & -i) tree[i] += 1;
+    });
+  }
+  return total;
+}
+
+// The crossings of the links of `a` and `b`, side by side in a row with `a` on the left, with the rows over and under.
+function graphPairCrossings(a, b) {
+  let count = 0;
+  for (const way of ["ups", "downs"]) for (const p of a[way]) for (const q of b[way]) if (p.pos > q.pos) count += 1;
+  return count;
+}
+
+// Swap two nodes side by side while that crosses fewer links.
+function graphTranspose(rows) {
+  for (let round = 0, better = true; better && round < 8; round += 1) {
+    better = false;
+    for (const row of rows) {
+      for (let at = 0; at + 1 < row.length; at += 1) {
+        const a = row[at], b = row[at + 1];
+        if (graphPairCrossings(b, a) >= graphPairCrossings(a, b)) continue;
+        row[at] = b;
+        row[at + 1] = a;
+        b.pos = at;
+        a.pos = at + 1;
+        better = true;
+      }
+    }
+  }
+}
+
+// Order the rows to cross few links: each row by the mean place of what its nodes join in the row before, down and
+// up by turns, a node that joins nothing there keeping its place, then two side by side swapped while that crosses
+// fewer; the order that crosses the fewest is kept.
+function graphOrder(rows) {
+  const number = () => rows.forEach((row) => row.forEach((node, at) => { node.pos = at; }));
+  number();
+  let best = rows.map((row) => [...row]), fewest = graphCrossings(rows);
+  for (let sweep = 0; sweep < GRAPH_SWEEPS && fewest; sweep += 1) {
+    const down = sweep % 2 === 0;
+    const ranks = rows.map((_, rank) => rank);
+    if (!down) ranks.reverse();
+    for (const rank of ranks.slice(1)) {
+      const row = rows[rank];
+      const joined = (node) => (down ? node.ups : node.downs);
+      const moving = row.filter((node) => joined(node).length);
+      for (const node of moving) node.mean = joined(node).reduce((sum, other) => sum + other.pos, 0) / joined(node).length;
+      moving.sort((a, b) => a.mean - b.mean || a.pos - b.pos);
+      let at = 0;
+      rows[rank] = row.map((node) => (joined(node).length ? moving[at++] : node));
+      rows[rank].forEach((node, place) => { node.pos = place; });
+    }
+    graphTranspose(rows);
+    const crossings = graphCrossings(rows);
+    if (crossings < fewest) {
+      fewest = crossings;
+      best = rows.map((row) => [...row]);
+    }
+  }
+  best.forEach((row, rank) => { rows[rank] = row; });
+  number();
+}
+
+// Set where across each node of the rows goes: as near the weighted middle of what it joins, up and down, as the
+// room it and its neighbours in its row need allows; a long link's bends weigh most, so that it runs straight.
+function graphSpreadRows(rows) {
+  const gap = (a, b) => (a.bend && b.bend ? 4 : a.bend || b.bend ? GRAPH_GAP / 2 : GRAPH_GAP);
+  const weight = (a, b) => (a.bend && b.bend ? 8 : a.bend || b.bend ? 2 : 1);
+  for (const row of rows) {
+    let x = 0;
+    row.forEach((node, at) => {
+      if (at) x += (row[at - 1].w + node.w) / 2 + gap(row[at - 1], node);
+      node.x = x;
+    });
+  }
+  const widest = Math.max(...rows.map((row) => row[row.length - 1].x));
+  for (const row of rows) {
+    const shift = (widest - row[row.length - 1].x) / 2;
+    for (const node of row) node.x += shift;
+  }
+  for (let pass = 0; pass < GRAPH_SPREADS; pass += 1) {
+    const ranks = rows.map((_, rank) => rank);
+    if (pass % 2) ranks.reverse();
+    for (const rank of ranks) {
+      const row = rows[rank];
+      const wishes = row.map((node) => {
+        let sum = 0, total = 0;
+        for (const other of [...node.ups, ...node.downs]) {
+          const weighs = weight(node, other);
+          sum += weighs * other.x;
+          total += weighs;
+        }
+        return total ? sum / total : node.x;
+      });
+      graphSpread(row, wishes, gap);
+    }
+  }
+}
+
+// Places across for the nodes of `row`, in its order, each as near its wish as the room it and its neighbours need
+// allows: the least squares with the order kept, by pooling the neighbours that would cross.
+function graphSpread(row, wishes, gap) {
+  const offsets = [0];
+  for (let at = 1; at < row.length; at += 1) offsets.push(offsets[at - 1] + (row[at - 1].w + row[at].w) / 2 + gap(row[at - 1], row[at]));
+  const blocks = [];
+  row.forEach((node, at) => {
+    let block = {sum: wishes[at] - offsets[at], count: 1, start: at};
+    while (blocks.length && blocks[blocks.length - 1].sum / blocks[blocks.length - 1].count > block.sum / block.count) {
+      const last = blocks.pop();
+      block = {sum: last.sum + block.sum, count: last.count + block.count, start: last.start};
+    }
+    blocks.push(block);
+  });
+  for (const block of blocks) {
+    for (let at = block.start; at < block.start + block.count; at += 1) row[at].x = block.sum / block.count + offsets[at];
+  }
+}
+
+// The parts of a band on shelves `wide` px wide at most, the parts with work going on first, then by size; each part
+// gets its place, and the band its size.
+function graphShelves(parts, wide) {
+  const going = (part) => part.nodes.some((node) => node.piece && node.piece.phase !== "finished");
+  const first = (part) => Math.min(...part.nodes.map((node) => (node.piece ? node.piece.id : Infinity)));
+  parts.sort((a, b) => Number(going(b)) - Number(going(a)) || Number(Boolean(a.tiles)) - Number(Boolean(b.tiles))
+    || b.nodes.length - a.nodes.length || first(a) - first(b));
+  let x = 0, y = 0, tall = 0, width = 0;
+  for (const part of parts) {
+    if (x && x + part.width > wide) {
+      y += tall + GRAPH_PART;
+      x = tall = 0;
+    }
+    part.left = x;
+    part.top = y;
+    x += part.width + GRAPH_PART;
+    tall = Math.max(tall, part.height);
+    width = Math.max(width, part.left + part.width);
+  }
+  return {width, height: parts.length ? y + tall : 0};
+}
+
+// The layout of the work graph `data` of /api/graph: a band for each area, or area `only`, with its pieces of work
+// shown by `mode` (going on, or all), in parts on shelves `wide` px wide; and the agents on no piece, by what they
+// do.
+function graphLayout(data, mode = "on", only = "", wide = GRAPH_WIDE) {
+  const pieces = [...data.pieces].sort((a, b) => a.id - b.id);
+  const byId = new Map(pieces.map((piece) => [piece.id, piece]));
+  const bands = [];
+  data.areas.forEach((area, index) => {
+    if (only && area.name !== only) return;
+    const band = graphBand(area, index, pieces, byId, mode);
+    const parts = graphParts(band.nodes, band.links);
+    const size = graphShelves(parts, Math.max(wide, ...parts.map((part) => part.width)));
+    band.nodes = [];
+    band.edges = [];
+    band.fans = [];
+    for (const part of parts) {
       for (const node of part.nodes) {
         node.x += part.left;
-        node.y += body + part.top;
-        nodes.push(node);
+        node.y += part.top;
+        if (node.top !== undefined) {
+          node.top += part.top;
+          node.bottom += part.top;
+        }
+        band.nodes.push(node);
       }
-      const byKey = new Map(part.nodes.map((node) => [node.key, node]));
-      for (const link of part.links) {
-        const b = byKey.get(link.b);
-        links.push({...link, from: byKey.get(link.a), to: b, fanned: b.fan === link.a});
+      for (const edge of part.edges) {
+        for (const node of edge.path) {
+          if (node.bend) {
+            node.x += part.left;
+            node.y += part.top;
+            node.top += part.top;
+            node.bottom += part.top;
+          }
+        }
+        band.edges.push(edge);
       }
-      for (const bracket of part.brackets) {
-        brackets.push({...bracket, from: byKey.get(bracket.from), left: bracket.left + part.left, right: bracket.right + part.left, y: bracket.y + body + part.top});
+      for (const fan of part.fans) {
+        fan.x += part.left;
+        fan.y += part.top;
+        band.fans.push(fan);
       }
     }
-    y = body + band.height + named;
+    band.width = size.width;
+    band.height = size.height;
+    bands.push(band);
+  });
+  const docked = data.agents.filter((agent) => agent.piece === null);
+  const dock = [];
+  for (const [label, kinds] of GRAPH_DOCK) {
+    const agents = docked.filter((agent) => kinds.includes(agent.kind) || (kinds.includes(null) && !GRAPH_DOCK.some(([, others]) => others.includes(agent.kind))));
+    if (agents.length) dock.push({label, agents});
   }
-  const said = (band) => (band.area.name || "across areas").length + band.counts.reduce((sum, [name, count]) => sum + name.length + String(count).length + 4, 0);
-  const leftmost = Math.max(...bands.map((band) => Math.max(band.left, band.finished ? (String(band.finished).length + 11) * named * 0.56 : 0)), named * 4);
-  const rightmost = Math.max(...bands.map((band) => Math.max(band.right, said(band) * named * 0.56 + GRAPH_GAP)), named * 18,
-    ...dock.map((row) => (row.label.length + 2 + row.agents.length * 1.2) * named));
-  const height = Math.max(y, 120) + 12;
-  const span = leftmost + rightmost + 24;  // all of it, around its middle when it is narrower than a view
-  const box = [-leftmost - 12 - Math.max(0, GRAPH_VIEW - span) / 2, -12, Math.max(span, GRAPH_VIEW), height];
-  const finished = Math.max(0, ...bands.map((band) => (band.finished ? (String(band.finished).length + 9) * named * 0.56 : 0)));
-  const from = -finished - GRAPH_GAP / 2 - 6;  // the work going on, with the counts of the finished work left of the line
-  const live = bands.some((band) => band.going.length) ? [from, -12, Math.max(rightmost + GRAPH_GAP + 12 - from, GRAPH_VIEW), height] : box;
-  return {bands, nodes, links, brackets, dock, named, box, live, bottom: y};
+  return {bands, dock, mode, only};
 }
 
-// An arc of the ring round a dot at `x`, `y`: part `index` of `count`, with a gap between two parts; the whole ring,
-// as two halves, for one part alone: an arc whose ends meet draws nothing, or a dot.
-function graphArc(x, y, index, count) {
-  const point = (angle) => `${(x + GRAPH_RING * Math.cos(angle)).toFixed(1)},${(y + GRAPH_RING * Math.sin(angle)).toFixed(1)}`;
-  if (count === 1) return `M${point(-Math.PI / 2)} A${GRAPH_RING},${GRAPH_RING} 0 1,1 ${point(Math.PI / 2)} A${GRAPH_RING},${GRAPH_RING} 0 1,1 ${point(-Math.PI / 2)}`;
-  const start = -Math.PI / 2 + (index * 2 * Math.PI) / count + 0.25;
-  const end = -Math.PI / 2 + ((index + 1) * 2 * Math.PI) / count - 0.25;
-  return `M${point(start)} A${GRAPH_RING},${GRAPH_RING} 0 ${end - start > Math.PI ? 1 : 0},1 ${point(end)}`;
+// The points an edge runs through: from a port on the bottom of the node it leaves, through each bend, to a port on
+// the top of the node it reaches, the ports of a node spread in the order of where their edges come from or go.
+function graphPorts(edges) {
+  const ins = new Map(), outs = new Map();
+  for (const edge of edges) {
+    const path = edge.path, a = path[0], b = path[path.length - 1];
+    if (!outs.has(a)) outs.set(a, []);
+    if (!ins.has(b)) ins.set(b, []);
+    outs.get(a).push(edge);
+    ins.get(b).push(edge);
+  }
+  const spread = (node, list, toward, places) => {
+    list.sort((p, q) => toward(p) - toward(q));
+    const step = list.length > 1 ? Math.min(GRAPH_PORT, (node.w - 24) / (list.length - 1)) : 0;
+    list.forEach((edge, at) => places.set(edge, node.x + (at - (list.length - 1) / 2) * step));
+  };
+  const start = new Map(), end = new Map();
+  for (const [node, list] of outs) spread(node, list, (edge) => edge.path[1].x, start);
+  for (const [node, list] of ins) spread(node, list, (edge) => edge.path[edge.path.length - 2].x, end);
+  for (const edge of edges) {
+    const path = edge.path, a = path[0], b = path[path.length - 1];
+    const points = [[start.get(edge), a.y + a.h]];
+    for (const bend of path.slice(1, -1)) points.push([bend.x, bend.top], [bend.x, bend.bottom]);
+    points.push([end.get(edge), b.y - 2]);
+    edge.points = points;
+  }
+}
+
+// An edge through `points`: down from a node, through the bends of the rows it passes, into a node, each step between
+// two rows a curve that leaves and arrives upright.
+function graphCurve(points) {
+  const fixed = (value) => value.toFixed(1);
+  let d = `M${fixed(points[0][0])},${fixed(points[0][1])}`;
+  for (let at = 1; at < points.length; at += 1) {
+    const [x1, y1] = points[at - 1], [x2, y2] = points[at];
+    if (Math.abs(x1 - x2) < 0.5) {
+      d += ` L${fixed(x2)},${fixed(y2)}`;
+      continue;
+    }
+    const bend = Math.max(8, Math.abs(y2 - y1) / 2) * Math.sign(y2 - y1 || 1);
+    d += ` C${fixed(x1)},${fixed(y1 + bend)} ${fixed(x2)},${fixed(y2 - bend)} ${fixed(x2)},${fixed(y2)}`;
+  }
+  return d;
 }
 
 // What a pointer at piece `piece` reads: its title, what it is and how far, what it waits for, and what followed it.
 function graphTitle(piece) {
-  const said = [`#${piece.id} ${piece.title}`, `${piece.kind}${piece.role ? ` for the ${piece.role}` : ""}, ${piece.state}${piece.assignee ? `, ${piece.assignee}` : ""}`];
-  if (piece.waits.length) said.push(`waits for ${piece.waits.map((wait) => `#${wait.on} (${wait.state})`).join(", ")}`);
-  if (piece.split !== null) said.push(`split off #${piece.split}`);
-  for (const stage of piece.stages) said.push(`${GRAPH_STAGES[stage.kind] || stage.kind} #${stage.id}${stage.assignee ? ` by ${stage.assignee}` : ""}: ${stage.status}`);
+  const said = [`t${piece.id} ${piece.title}`, `${piece.kind}${piece.role ? ` for the ${piece.role}` : ""}, ${piece.state}${piece.assignee ? `, ${piece.assignee}` : ""}`];
+  if (piece.job) said.push(`the job: ${piece.job}`);
+  if (piece.waits.length) said.push(`waits for ${piece.waits.map((wait) => `t${wait.on} (${wait.state})`).join(", ")}`);
+  if (piece.split !== null) said.push(`split off t${piece.split}`);
+  for (const stage of piece.stages) said.push(`${GRAPH_STAGES[stage.kind] || stage.kind} t${stage.id}${stage.assignee ? ` by ${stage.assignee}` : ""}: ${stage.status}`);
   return esc(said.join("\n"));
 }
 
 // An agent's badge: its initials in a small disc, at `x`, `y`.
 function graphBadge(agent, x, y, r) {
   return `<g class="g-badge"><title>${esc(agent.name)} (${esc(agent.role || "agent")})</title><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r}"/>`
-    + `<text x="${x.toFixed(1)}" y="${(y + r * 0.42).toFixed(1)}" style="font-size:${(r * 1.15).toFixed(1)}px">${esc(initials(agent.name))}</text></g>`;
+    + `<text x="${x.toFixed(1)}" y="${(y + r * 0.38).toFixed(1)}" style="font-size:${(r * 1.05).toFixed(1)}px">${esc(initials(agent.name))}</text></g>`;
 }
 
-function renderGraph(data, layout) {
-  const named = layout.named;
-  const areaName = (name) => name || "across areas";
-  const working = new Map();  // a piece to the agents that work on it
-  for (const agent of data.agents) {
-    if (agent.piece === null) continue;
-    if (!working.has(agent.piece)) working.set(agent.piece, []);
-    working.get(agent.piece).push(agent);
-  }
-  const bands = layout.bands.map((band, index) => {
-    const lead = band.area.lead ? `, led by ${band.area.lead}` : "";
-    const plans = band.area.plans ? `, planned ${band.area.plans} times` : "";
-    const counts = band.counts.map(([name, count]) => `${count} ${name}`).join(" · ") || "nothing going on";
-    const y = band.top + named;
-    return `${index ? `<line class="g-rule" x1="${layout.box[0]}" x2="${layout.box[0] + layout.box[2]}" y1="${band.top - named / 2}" y2="${band.top - named / 2}"/>` : ""}
-      <text class="g-area" x="${GRAPH_GAP / 2}" y="${y}" style="font-size:${named}px"><title>${esc(areaName(band.area.name))}${esc(lead)}${esc(plans)}</title>${esc(areaName(band.area.name))}<tspan class="g-counts"> · ${esc(counts)}</tspan></text>
-      ${band.finished ? `<text class="g-counts" x="${-GRAPH_GAP / 2}" y="${y}" text-anchor="end" style="font-size:${named}px">${band.finished} finished</text>` : ""}`;
+// The box of piece `node` at its place, with the agents in `working` on it.
+function graphBox(node, working) {
+  const piece = node.piece, left = node.x - node.w / 2, top = node.y;
+  const href = piece.post ? `#/p/${piece.post}` : "#/tasks/all";
+  const state = piece.state.replace(" ", "-");
+  const word = piece.kind === "job" ? `job ${piece.state === "working" ? "running" : piece.state}` : piece.state;
+  const agents = working.get(piece.id) || [];
+  const shown = agents.slice(0, agents.length > 3 ? 2 : 3);
+  const badges = shown.map((agent, at) => graphBadge(agent, left + node.w - 11 - at * 17, top + 11, 7.5)).join("")
+    + (agents.length > 3 ? `<text class="g-more" x="${(left + node.w - 11 - 2 * 17).toFixed(1)}" y="${(top + 14).toFixed(1)}" text-anchor="middle">+${agents.length - 2}</text>` : "");
+  const room = GRAPH_CHARS - Math.min(GRAPH_CHARS - 8, Math.max(0, shown.length + (agents.length > 3 ? 1 : 0)) * 3);
+  const head = graphLines(`t${piece.id} ${word}`, room, 1)[0] || "";
+  const name = head.slice(0, String(piece.id).length + 1);
+  const lines = graphLines(piece.title, GRAPH_CHARS, 2).map((line, at) =>
+    `<text class="g-title" x="${(left + 8).toFixed(1)}" y="${(top + 31 + at * 13).toFixed(1)}">${esc(line)}</text>`).join("");
+  const bar = piece.stages.map((stage, at) => {
+    const wide = Math.min(16, (node.w - 16 - 3 * (piece.stages.length - 1)) / piece.stages.length);
+    return `<rect class="g-stage g-a-${esc(stage.status)}" x="${(left + 8 + at * (wide + 3)).toFixed(1)}" y="${(top + node.h - 7).toFixed(1)}" width="${wide.toFixed(1)}" height="3" rx="1.5"/>`;
   }).join("");
-  const top = layout.dock.length ? layout.dock[layout.dock.length - 1].y + named / 2 : -6;
-  const now = `<line class="g-now" x1="0" x2="0" y1="${top}" y2="${layout.bottom}"/>`;
-  const curve = (x1, y1, x2, y2) => {
-    const bend = Math.max(8, (y2 - y1) / 2);
-    return `M${x1.toFixed(1)},${y1.toFixed(1)} C${x1.toFixed(1)},${(y1 + bend).toFixed(1)} ${x2.toFixed(1)},${(y2 - bend).toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)}`;
+  return `<a class="g-node g-${esc(state)}${piece.phase === "finished" ? " g-finished" : ""}" href="${href}" data-key="${esc(node.key)}"><title>${graphTitle(piece)}</title>`
+    + `<rect class="g-box" x="${left.toFixed(1)}" y="${top.toFixed(1)}" width="${node.w}" height="${node.h}" rx="7"/>`
+    + `<text class="g-head" x="${(left + 8).toFixed(1)}" y="${(top + 15).toFixed(1)}"><tspan class="g-id">${esc(name)}</tspan><tspan class="g-state">${esc(head.slice(name.length))}</tspan></text>`
+    + `${lines}${bar}${badges}</a>`;
+}
+
+// The drawing of band `band`, at zoom `scale`.
+function graphDrawing(band, working, scale) {
+  graphPorts(band.edges);
+  const byKey = new Map(band.nodes.map((node) => [node.key, node]));
+  const open = (key) => {
+    const node = byKey.get(key);
+    return Boolean(node && node.piece && node.piece.phase !== "finished");
   };
-  const edges = layout.links.filter((link) => !link.fanned).map((link) => {
-    const a = link.from, b = link.to;
-    const holds = link.kind === "wait" && link.state !== "met";
-    return `<path class="g-edge g-${link.kind}${holds ? " g-holds" : ""}${link.state === "blocked" ? " g-lost" : ""}" data-a="${esc(a.key)}" data-b="${esc(b.key)}"`
-      + ` d="${curve(a.x, a.y + GRAPH_DOT, b.x, b.y - GRAPH_DOT - 2)}"${link.kind === "wait" ? ' marker-end="url(#g-arrow)"' : ""}/>`;
+  const fans = band.fans.map((fan) => `<rect class="g-fan" x="${(fan.x - fan.w / 2).toFixed(1)}" y="${fan.y.toFixed(1)}" width="${fan.w.toFixed(1)}" height="${fan.h.toFixed(1)}" rx="10"/>`).join("");
+  const edges = band.edges.map((edge) => {
+    const link = edge.link;
+    const ends = link.fan ? link.fan.members.map((leaf) => leaf.key) : [link.b];
+    const going = ends.some(open);  // into work not finished: bold while its input runs, red when that failed
+    const holds = going && link.kind === "wait" && link.state === "waiting";
+    const lost = going && link.state === "blocked";
+    return `<path class="g-edge g-${link.kind}${holds ? " g-holds" : ""}${lost ? " g-lost" : ""}" data-a="${esc(link.a)}" data-b="${esc(ends.join(" "))}"`
+      + ` d="${graphCurve(edge.points)}"${link.kind === "wait" ? ` marker-end="url(#${lost ? "g-arrow-lost" : "g-arrow"})"` : ""}/>`;
   }).join("");
-  const brackets = layout.brackets.map((bracket) => {
-    const a = bracket.from, y = bracket.y, middle = (bracket.left + bracket.right) / 2;
-    return `<path class="g-bracket" data-a="${esc(a.key)}" d="M${bracket.left - 9},${y + 5} V${y} H${bracket.right + 9} V${y + 5}"/>`
-      + `<path class="g-edge g-wait g-fan" data-a="${esc(a.key)}" data-b="${esc(a.key)}" d="${curve(a.x, a.y + GRAPH_DOT, middle, y - 2)}" marker-end="url(#g-arrow)"/>`;
+  const boxes = band.nodes.map((node) => {
+    if (!node.ghost) return graphBox(node, working);
+    const left = node.x - node.w / 2;
+    const said = node.members.map((piece) => `t${piece.id} ${piece.title} (${piece.state})`).join("\n");
+    return `<a class="g-node g-ghost" href="#/graph/on/${encodeURIComponent(node.area)}" data-key="${esc(node.key)}"><title>${esc(node.area || "across areas")}: work here waits for\n${esc(said)}</title>`
+      + `<rect class="g-box" x="${left.toFixed(1)}" y="${node.y.toFixed(1)}" width="${node.w.toFixed(1)}" height="${node.h}" rx="13"/>`
+      + `<text class="g-ghost-text" x="${(left + 10).toFixed(1)}" y="${(node.y + 17).toFixed(1)}">${esc(node.text)}</text></a>`;
   }).join("");
-  const corners = [[1, -1], [-1, -1], [1, 1], [-1, 1]];  // above first: below are the ids
-  const far = (GRAPH_RING + GRAPH_BADGE - 1) / Math.SQRT2;
-  const nodes = layout.nodes.map((node) => {
-    const piece = node.piece, x = node.x, y = node.y;
-    const href = piece.post ? `#/p/${piece.post}` : "#/tasks/all";
-    const at = `cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${GRAPH_DOT}"`;
-    const label = (text) => `<text class="g-label" x="${x.toFixed(1)}" y="${(y + GRAPH_RING + 8).toFixed(1)}" text-anchor="middle">${text}</text>`;
-    if (node.ghost) {
-      return `<a class="g-node g-ghost" href="${href}" data-key="${esc(node.key)}"><title>${graphTitle(piece)}\n${piece.area ? `in ${esc(piece.area)}` : "across areas"}: work here waits for it</title>`
-        + `<circle class="g-dot" ${at}/>${label(`#${piece.id} ↗`)}</a>`;
-    }
-    const d = GRAPH_DOT * 0.55;
-    const mark = piece.state === "failed" ? `<path class="g-mark" d="M${(x - d).toFixed(1)},${(y - d).toFixed(1)} L${(x + d).toFixed(1)},${(y + d).toFixed(1)} M${(x - d).toFixed(1)},${(y + d).toFixed(1)} L${(x + d).toFixed(1)},${(y - d).toFixed(1)}"/>`
-      : piece.state === "cancelled" ? `<path class="g-mark" d="M${(x - d).toFixed(1)},${(y + d).toFixed(1)} L${(x + d).toFixed(1)},${(y - d).toFixed(1)}"/>` : "";
-    const ring = piece.stages.map((stage, index) => `<path class="g-arc g-a-${esc(stage.status)}" d="${graphArc(x, y, index, piece.stages.length)}"/>`).join("");
-    const agents = working.get(piece.id) || [];
-    const shown = agents.slice(0, agents.length > 4 ? 3 : 4);
-    const badges = shown.map((agent, index) => graphBadge(agent, x + corners[index][0] * far, y + corners[index][1] * far, GRAPH_BADGE)).join("")
-      + (agents.length > 4 ? `<text class="g-more" x="${(x - far).toFixed(1)}" y="${(y + far + 2).toFixed(1)}" text-anchor="middle">+${agents.length - 3}</text>` : "");
-    const state = piece.state.replace(" ", "-");
-    return `<a class="g-node g-${esc(state)}${piece.phase === "finished" ? " g-finished" : ""}" href="${href}" data-key="${esc(node.key)}"><title>${graphTitle(piece)}</title>`
-      + `${ring}<circle class="g-dot" ${at}/>${mark}${node.tight ? "" : label(`#${piece.id}`)}${badges}</a>`;
-  }).join("");
-  const r = Math.round(named * 0.45);
-  const dock = layout.dock.map((row) => {
-    const label = `<text class="g-counts" x="${GRAPH_GAP / 2}" y="${(row.y + named * 0.35).toFixed(1)}" style="font-size:${named}px">${esc(row.label)}</text>`;
-    const start = GRAPH_GAP / 2 + named * (row.label.length * 0.56 + 1);
-    return label + row.agents.map((agent, index) => `<a href="#/u/${encodeURIComponent(agent.name)}">${graphBadge(agent, start + index * named * 1.15, row.y, r)}</a>`).join("");
-  }).join("");
-  graphChains = graphChainsOf(layout);
-  const box = graphBox || layout.live;
-  const [, , wide, tall] = layout.live;  // the shape of the view it opens on, which the svg takes, within its limits
-  const defs = '<defs><marker id="g-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 z"/></marker></defs>';
-  return `<svg class="task-graph" id="task-graph" style="aspect-ratio:${Math.round(wide)}/${Math.round(tall)}" viewBox="${box.map((value) => Math.round(value)).join(" ")}" data-fit="${layout.box.map((value) => Math.round(value)).join(" ")}" data-live="${layout.live.map((value) => Math.round(value)).join(" ")}" role="img" aria-label="The work of the subforum">${defs}${bands}${now}${edges}${brackets}${nodes}<g class="g-dock">${dock}</g></svg>`;
+  const width = Math.ceil(band.width + 2 * GRAPH_PAD), height = Math.ceil(band.height + 2 * GRAPH_PAD);
+  return `<svg class="g-svg" width="${Math.round(width * scale)}" height="${Math.round(height * scale)}" viewBox="${-GRAPH_PAD} ${-GRAPH_PAD} ${width} ${height}"`
+    + ` data-width="${width}" data-height="${height}" role="img" aria-label="The work of ${esc(band.area.name || "across areas")}">${fans}${edges}${boxes}</svg>`;
 }
 
-// The links up and down from each node of `layout`, and the nodes that stand for the same piece, a ghost and the piece.
+// The links up and down from each node of `layout`, and the nodes that stand for the same piece: a ghost and the
+// pieces it stands for.
 function graphChainsOf(layout) {
   const chains = {up: new Map(), down: new Map(), same: new Map()};
   const add = (map, key, value) => {
     if (!map.has(key)) map.set(key, []);
     map.get(key).push(value);
   };
-  for (const link of layout.links) {
-    add(chains.down, link.from.key, link.to.key);
-    add(chains.up, link.to.key, link.from.key);
-  }
-  for (const node of layout.nodes) {
-    if (!node.ghost) continue;
-    add(chains.same, node.key, String(node.id));
-    add(chains.same, String(node.id), node.key);
+  for (const band of layout.bands) {
+    for (const link of band.links) {
+      add(chains.down, link.a, link.b);
+      add(chains.up, link.b, link.a);
+    }
+    for (const node of band.nodes) {
+      if (!node.ghost) continue;
+      for (const piece of node.members) {
+        add(chains.same, node.key, String(piece.id));
+        add(chains.same, String(piece.id), node.key);
+      }
+    }
   }
   return chains;
 }
@@ -389,82 +701,133 @@ function graphChain(key) {
   return found;
 }
 
-// Zooming with the wheel around the pointer, moving by dragging, All for it all and Going on for the work going on:
-// the part in view stays through refreshes. A pointer at a piece lights its chain up and down; zoomed in, the ids show.
-function mountGraph() {
-  const svg = document.getElementById("task-graph");
-  if (!svg) return;
-  const box = () => svg.getAttribute("viewBox").split(" ").map(Number);
-  const near = () => {  // the scale it is drawn at: the box fits the svg, its shape kept
-    const rect = svg.getBoundingClientRect(), [, , w, h] = box();
-    svg.classList.toggle("g-near", Math.min(rect.width / w, rect.height / h) >= 1.1);
-  };
-  const set = (value) => {
-    graphBox = value;
-    svg.setAttribute("viewBox", value.map((part) => Math.round(part * 10) / 10).join(" "));
-    near();
-  };
-  svg.addEventListener("wheel", (event) => {
-    event.preventDefault();
-    const [x, y, w, h] = box(), rect = svg.getBoundingClientRect();
-    const scale = event.deltaY > 0 ? 1.15 : 1 / 1.15;
-    const px = x + ((event.clientX - rect.left) / rect.width) * w, py = y + ((event.clientY - rect.top) / rect.height) * h;
-    set([px - (px - x) * scale, py - (py - y) * scale, w * scale, h * scale]);
-  }, {passive: false});
-  let drag = null;
-  svg.addEventListener("pointerdown", (event) => {
-    if (event.target.closest(".g-node, .g-dock a")) return;
-    drag = {x: event.clientX, y: event.clientY, box: box()};
-    svg.setPointerCapture(event.pointerId);
-  });
-  svg.addEventListener("pointermove", (event) => {
-    if (!drag) return;
-    const rect = svg.getBoundingClientRect(), [x, y, w, h] = drag.box;
-    set([x - ((event.clientX - drag.x) / rect.width) * w, y - ((event.clientY - drag.y) / rect.height) * h, w, h]);
-  });
-  svg.addEventListener("pointerup", () => { drag = null; });
-  for (const name of ["fit", "live"]) {
-    document.querySelector(`[data-graph-${name}]`)?.addEventListener("click", () => set(svg.dataset[name].split(" ").map(Number)));
+// The bands of `layout`, each with its header, its drawing and a link to the rest of its work.
+function renderGraph(data, layout) {
+  const working = new Map();  // a piece to the agents that work on it
+  for (const agent of data.agents) {
+    if (agent.piece === null) continue;
+    if (!working.has(agent.piece)) working.set(agent.piece, []);
+    working.get(agent.piece).push(agent);
   }
-  svg.addEventListener("mouseover", (event) => {
-    for (const element of svg.querySelectorAll(".g-hl")) element.classList.remove("g-hl");
+  graphChains = graphChainsOf(layout);
+  const bands = layout.bands.map((band) => {
+    const name = band.area.name;
+    const lead = band.area.lead ? ` · led by ${esc(band.area.lead)}` : "";
+    const counts = band.counts.map(([said, count]) => `${count} ${said}`);
+    if (band.finished) counts.push(`${band.finished} finished`);
+    if (!band.total) counts.push("no work yet");
+    else if (!band.nodes.length) counts.push("nothing going on");
+    const more = layout.mode !== "all" && band.hidden ? ` · <a href="#/graph/all/${encodeURIComponent(name)}">show all its work</a>` : "";
+    const title = name ? `<a href="#/graph/${layout.mode}/${encodeURIComponent(name)}">${esc(name)}</a>` : "across areas";
+    const head = `<div class="g-band-head"><b>${title}</b><span class="meta">${lead} · ${esc(counts.join(" · "))}${more}</span></div>`;
+    const drawing = band.nodes.length ? `<div class="g-scroll" data-band="${esc(`${layout.mode}:${name}`)}">${graphDrawing(band, working, graphScale)}</div>` : "";
+    return `<section class="g-band">${head}${drawing}</section>`;
+  }).join("");
+  const dock = layout.dock.map((row) => `<span class="g-dock-row">${esc(row.label)}: ${row.agents.map((agent) =>
+    `<a class="g-chip" href="#/u/${encodeURIComponent(agent.name)}" title="${esc(agent.name)} (${esc(agent.role || "agent")})">${esc(initials(agent.name))}</a>`).join("")}</span>`).join("");
+  const defs = '<svg class="g-defs" aria-hidden="true"><defs>'
+    + '<marker id="g-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 z"/></marker>'
+    + '<marker id="g-arrow-lost" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 z"/></marker></defs></svg>';
+  return `<div class="g-graph" id="task-graph">${defs}${dock ? `<div class="g-dock meta">${dock}</div>` : ""}${bands}</div>`;
+}
+
+// Pointing at a piece lights its chain up and down; dragging moves a band's drawing across, which stays where it was
+// moved through refreshes and first shows the work going on; the zoom buttons scale every drawing, and the zoom
+// stays through refreshes too.
+function mountGraph() {
+  const graph = document.getElementById("task-graph");
+  if (!graph) return;
+  graph.addEventListener("mouseover", (event) => {
+    for (const element of graph.querySelectorAll(".g-hl")) element.classList.remove("g-hl");
     const node = event.target.closest(".g-node");
-    svg.classList.toggle("g-focus", Boolean(node));
+    graph.classList.toggle("g-focus", Boolean(node));
     if (!node) return;
     const chain = graphChain(node.dataset.key);
-    for (const key of chain) svg.querySelector(`.g-node[data-key="${CSS.escape(key)}"]`)?.classList.add("g-hl");
-    for (const edge of svg.querySelectorAll(".g-edge, .g-bracket")) {
-      if (chain.has(edge.dataset.a) && chain.has(edge.dataset.b || edge.dataset.a)) edge.classList.add("g-hl");
+    for (const key of chain) for (const found of graph.querySelectorAll(`.g-node[data-key="${CSS.escape(key)}"]`)) found.classList.add("g-hl");
+    for (const edge of graph.querySelectorAll(".g-edge")) {
+      if (chain.has(edge.dataset.a) && edge.dataset.b.split(" ").some((key) => chain.has(key))) edge.classList.add("g-hl");
     }
   });
-  svg.addEventListener("mouseleave", () => svg.classList.remove("g-focus"));
-  near();
+  graph.addEventListener("mouseleave", () => graph.classList.remove("g-focus"));
+  for (const box of graph.querySelectorAll(".g-scroll")) {
+    const kept = graphScrolled.get(box.dataset.band);
+    if (kept !== undefined) {
+      box.scrollLeft = kept;
+    } else {  // first, the work going on in view, when it is not
+      const outer = box.getBoundingClientRect();
+      const going = [...box.querySelectorAll(".g-node:not(.g-finished):not(.g-ghost) .g-box")].map((found) => found.getBoundingClientRect());
+      if (going.length && Math.max(...going.map((rect) => rect.right)) > outer.right) {
+        box.scrollLeft = Math.max(0, Math.min(...going.map((rect) => rect.left)) - outer.left - 40);
+      }
+    }
+    box.addEventListener("scroll", () => graphScrolled.set(box.dataset.band, box.scrollLeft));
+    let drag = null;
+    box.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0 || event.target.closest(".g-node, a")) return;
+      drag = {x: event.clientX, left: box.scrollLeft};
+      box.setPointerCapture(event.pointerId);
+    });
+    box.addEventListener("pointermove", (event) => {
+      if (drag) box.scrollLeft = drag.left - (event.clientX - drag.x);
+    });
+    box.addEventListener("pointerup", () => { drag = null; });
+  }
+  for (const button of document.querySelectorAll("[data-graph-zoom]")) {
+    button.addEventListener("click", () => {
+      const drawings = [...graph.querySelectorAll(".g-svg")];
+      const how = button.dataset.graphZoom;
+      if (how === "fit") {
+        const room = Math.min(...[...graph.querySelectorAll(".g-scroll")].map((box) => box.clientWidth));
+        const widest = Math.max(...drawings.map((svg) => Number(svg.dataset.width)));
+        graphScale = Math.min(1, room / widest);
+      } else {
+        graphScale = Math.min(2, Math.max(0.2, graphScale * (how === "in" ? 1.25 : 0.8)));
+      }
+      for (const svg of drawings) {
+        svg.setAttribute("width", Math.round(Number(svg.dataset.width) * graphScale));
+        svg.setAttribute("height", Math.round(Number(svg.dataset.height) * graphScale));
+      }
+    });
+  }
 }
 
-// A swatch of the legend: a small drawing of `inner`, 24 by 16 px.
+// A swatch of the legend: a small drawing of `inner`, 26 by 16 px.
 function graphSwatch(inner) {
-  return `<svg class="g-swatch" width="24" height="16" viewBox="-12 -8 24 16" aria-hidden="true">${inner}</svg>`;
+  return `<svg class="g-swatch" width="26" height="16" viewBox="-13 -8 26 16" aria-hidden="true">${inner}</svg>`;
 }
 
-async function viewGraph() {
+// The Graph tab, going on (`how` "on", the default) or all of the work ("all"), of every area or area `area` alone.
+async function viewGraph(how = "", area = "") {
   const data = await api("/api/graph");
-  const layout = graphLayout(data);
+  if (how && how !== "on" && how !== "all" && !area) [how, area] = ["on", how];  // #/graph/AREA, going on
+  const mode = how === "all" ? "all" : "on";
+  const room = (typeof document === "undefined" ? 0 : document.getElementById("view")?.clientWidth) || GRAPH_WIDE;
+  const layout = graphLayout(data, mode, area, Math.max(GRAPH_WIDE, room - 60));
   mounts.push(mountGraph);
-  const dot = (state, extra = "") => graphSwatch(`<g class="g-node g-${state}"><circle class="g-dot" r="${GRAPH_DOT}"/>${extra}</g>`);
+  const box = (state) => graphSwatch(`<g class="g-node g-${state}"><rect class="g-box" x="-11" y="-6" width="22" height="12" rx="3"/></g>`);
   const chips = [
-    [dot("working"), "working"], [dot("in-review"), "in review"], [dot("done"), "done"],
-    [dot("failed", '<path class="g-mark" d="M-3,-3 L3,3 M-3,3 L3,-3"/>'), "failed"], [dot("cancelled", '<path class="g-mark" d="M-3,3 L3,-3"/>'), "cancelled"],
-    [dot("ready"), "ready to start"], [dot("waiting"), "waiting for its inputs"], [dot("blocked"), "blocked: an input failed"],
-    [graphSwatch(`<g class="g-node g-working"><path class="g-arc g-a-done" d="${graphArc(0, 0, 0, 2)}"/><path class="g-arc g-a-working" d="${graphArc(0, 0, 1, 2)}"/><circle class="g-dot" r="${GRAPH_DOT}"/></g>`), "its reviews, decision and fixes"],
-    [graphSwatch(graphBadge({name: "worker-1", role: ""}, 0, 0, 6)), "an agent on it"],
-    [graphSwatch('<g class="g-node g-ghost"><circle class="g-dot" r="5.5"/></g>'), "from another area"],
-    [graphSwatch('<path class="g-edge g-wait g-holds" d="M-11,0 H8" marker-end="url(#g-arrow)"/>'), "waits for: bold until it reported"],
-    [graphSwatch('<path class="g-edge g-split" d="M-11,0 H10"/>'), "split off"],
+    [box("working"), "working"], [box("in-review"), "in review"], [box("ready"), "ready to start"],
+    [box("waiting"), "waiting for its inputs"], [box("blocked"), "blocked: an input failed"], [box("done"), "done"],
+    [box("failed"), "failed"], [box("cancelled"), "cancelled"],
+    [graphSwatch('<g class="g-node g-ghost"><rect class="g-box" x="-11" y="-6" width="22" height="12" rx="6"/></g>'), "in another area"],
+    [graphSwatch('<path class="g-edge g-wait g-holds" d="M-12,0 H9" marker-end="url(#g-arrow)"/>'), "waits for: bold while it runs"],
+    [graphSwatch('<path class="g-edge g-wait g-lost" d="M-12,0 H9" marker-end="url(#g-arrow-lost)"/>'), "it failed"],
+    [graphSwatch('<path class="g-edge g-split" d="M-12,0 H10"/>'), "split off"],
+    [graphSwatch('<rect class="g-stage g-a-done" x="-11" y="-1.5" width="9" height="3" rx="1.5"/><rect class="g-stage g-a-review" x="1" y="-1.5" width="9" height="3" rx="1.5"/>'), "its reviews, decision and fixes"],
+    [graphSwatch(graphBadge({name: "worker-1", role: ""}, 0, 0, 7)), "an agent on it"],
   ];
   const legend = chips.map(([swatch, label]) => `<span>${swatch}${esc(label)}</span>`).join("");
-  const empty = data.pieces.length ? "" : '<p class="empty">No work yet: the Admin plans it as the subforum starts.</p>';
-  return `<div class="card"><h3>The work</h3><div class="legend g-legend">${legend}</div>
-    <div class="g-tools"><button type="button" class="quiet" data-graph-live>Going on</button><button type="button" class="quiet" data-graph-fit>All</button>
-    <span class="meta">finished work left of the dashed line, the latest nearest it; scroll to zoom, drag to move; point at a piece for its chain, click it for its thread</span></div>
+  const at = (name) => (name ? `/${encodeURIComponent(name)}` : "");
+  const modes = [["on", "Going on", "The work not finished, with the finished work it waits for"], ["all", "All work", "All the work, the parts going on first"]]
+    .map(([key, label, said]) => `<a class="button quiet${key === mode ? " on" : ""}" href="#/graph/${key}${at(area)}" title="${said}">${label}</a>`).join("");
+  const going = (name) => data.pieces.filter((piece) => piece.area === name && piece.phase !== "finished").length;
+  const areas = data.areas.filter((found) => found.name).map((found) =>
+    `<a class="g-area${found.name === area ? " on" : ""}" href="#/graph/${mode}${at(found.name)}">${esc(found.name)}<span class="meta"> ${going(found.name) || ""}</span></a>`).join("");
+  const empty = !data.pieces.length ? '<p class="empty">No work yet: the Admin plans it as the subforum starts.</p>'
+    : area && !layout.bands.length ? `<p class="empty">This subforum has no area ${esc(area)}.</p>` : "";
+  return `<div class="card g-card"><h3>The work</h3><div class="legend g-legend">${legend}</div>
+    <div class="g-tools"><span class="g-modes">${modes}</span>
+      <span class="g-areas"><a class="g-area${area ? "" : " on"}" href="#/graph/${mode}">all areas</a>${areas}</span>
+      <span class="g-zoom"><button type="button" class="quiet" data-graph-zoom="out" title="Zoom out">−</button><button type="button" class="quiet" data-graph-zoom="in" title="Zoom in">+</button><button type="button" class="quiet" data-graph-zoom="fit" title="Fit the widest drawing">Fit</button></span></div>
     ${empty}${renderGraph(data, layout)}</div>`;
 }

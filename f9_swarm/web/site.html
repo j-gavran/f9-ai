@@ -774,6 +774,7 @@ function renderSide() {
 async function route() {
   const hash = location.hash.slice(1) || "/";
   const parts = hash.split("/").filter(Boolean);
+  document.querySelector("main").classList.toggle("wide", parts[0] === "graph");  // the graph takes the page's width
   for (const link of document.querySelectorAll("#tabs a")) {
     const target = link.getAttribute("href").slice(1);
     const forum = target === "/forums" && parts[0] === "f";  // an area's board is under Areas
@@ -793,7 +794,7 @@ async function route() {
   if (parts[0] === "run") return viewRun(decodeURIComponent(parts[1]));
   if (parts[0] === "s") return viewSearch(decodeURIComponent(parts.slice(1).join("/")));
   if (parts[0] === "tasks") return viewTasks(parts[1] || "work");
-  if (parts[0] === "graph") return viewGraph();  // and #/graph/all, of before
+  if (parts[0] === "graph") return viewGraph(parts[1] || "", decodeURIComponent(parts[2] || ""));  // going on or all, of an area
   if (parts[0] === "log") return viewLog(decodeURIComponent(parts[1] || ""));
   if (parts[0] === "messages") return viewMessages(decodeURIComponent(parts[1] || ""), decodeURIComponent(parts[2] || ""));
   const views = {forums: viewForums, graph: viewGraph, agents: viewAgents, crew: viewCrew, leaders: viewLeaders, inbox: viewInbox, compute: viewCompute, costs: viewCosts,

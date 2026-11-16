@@ -7,10 +7,12 @@ is not there to build on (a rejected result fails its task).
 """
 
 import json
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
 from f9_swarm.swarm.board import Board
+from f9_swarm.swarm.jobs import state_line
 
 HIDDEN_KINDS = ("discuss", "reply", "check", "brief", "summary")  # rounds, answers to messages, checks, the scribe's
 PLANNING_KINDS = ("lead", "dispatch")  # a planner's tasks: they make pieces of work, and are none
@@ -159,9 +161,10 @@ class WorkGraph:
         return [self.pieces[number] for number in sorted(self.pieces) if self.pieces[number].task["subforum"] == name]
 
     def to_json(self) -> dict[str, Any]:
-        """Return the graph for the website: its areas in order, across areas first; its pieces of work by id; and its
-        agents, each with the piece it works on.
+        """Return the graph for the website: its areas in order, across areas first; its pieces of work by id, a job
+        with how it stands as the hub last saw it; and its agents, each with the piece it works on.
         """
+        seen = time.time()  # for how long a job has run
         areas = []
         for name in self.area_names():
             area = self.areas.get(name) or {}
@@ -180,7 +183,7 @@ class WorkGraph:
                 "area": task["subforum"], "assignee": task["assignee"], "phase": piece.phase, "state": piece.state,
                 "post": task["result"] or task["post"], "ended": piece.ended, "stages": stages,
                 "waits": [{"on": number, "state": state} for number, state in sorted(piece.waits.items())],
-                "split": piece.split,
+                "split": piece.split, "job": state_line(task["job"], seen) if task["kind"] == "job" and task.get("job") else None,
             })  # fmt: skip
         doing = self.doing()
         agents = []
