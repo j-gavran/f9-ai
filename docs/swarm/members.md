@@ -73,7 +73,8 @@ hears of it.
    plays no part. A task that names tools, those its agent needs and not every agent has, such as `bash` or
    `knowledge_add`, goes only to an agent that has them: the file tools of its role's mode and the tools of its
    skills. When no agent of its role has them, it goes to a role whose agents do, and when no agent of the crew
-   has them, the Admin hears of it and it waits. A worker that reports blocked for a tool it lacks, named in
+   has them, the Admin hears of it and it waits. A tool that every agent has, such as `knowledge_read`, changes
+   nothing there: the hub drops it, and makes the task with the rest. A worker that reports blocked for a tool it lacks, named in
    its report's `tools` or by its exact name in its text, hands the task on: it opens again with those tools, for an
    agent that has them, with no blocker for the Admin. A review never goes to the agent
    whose work it reviews, nor a second opinion to its reviewers; it goes to an agent on a model of another
@@ -83,16 +84,19 @@ hears of it.
    it, as the runner's user, with the agent's token in its environment. The process reaches the board through
    its runner. It reads the task and its digest, picks a server of its model, and runs the agent loop with the
    file tools of the agent's mode and the board's tools.
-3. **The digest.** A task starts from about 2000 tokens: the goal, the pinned posts, the Admin's latest
+3. **The digest.** A task starts from at most 24,000 characters, about 6000 tokens: the goal, the pinned posts, the Admin's latest
    decisions, the conclusions that are done and wait for their review or the Admin's decision, posts related
    to the task, the active threads with the scribe's summaries, and what the other agents are working on, so
    that nobody repeats their work. A task tried before starts with the posts of its earlier attempt, to go on
    from where it stopped; a task that closes review comments starts with their text, and messages that wait for
    the agent's answer are listed. The crew is listed by role, with what each role does, so an agent knows whom
-   to ask, tag or message. A goal longer than a post is cut to `body_chars` there, with where to read the rest.
+   to ask, tag or message. A goal longer than a post is cut to `body_chars` there, with where to read the rest,
+   and the checkpoint the swarm continues from to 4000 characters, with where to read it whole.
    A task that waits for others gets each of their results whole, up to 1500 characters, with the branch of its
-   work. A planner's digest starts with the frontier of the work (see below), so that the cut of a long digest
-   takes the rest first.
+   work. A planner's digest starts with the frontier of the work (see below), and for the planner of the whole
+   goal the areas with their sub-goals. When it does not all fit, the related posts give way first, their texts
+   before their titles, and the results the task builds on share what is left, each at least its start and the
+   branch of its work; the list of the crew is always there.
 4. **Heartbeats.** Before every turn, the process reports its progress to the hub. The hub meters the
    tokens, and answers with the agent's news (see [Working as a swarm](#working-as-a-swarm)) and, when needed,
    the order to stop: the task's token or time budget is spent, the agent made the same tool
@@ -471,9 +475,10 @@ as `create_task` for a planner or `split_task` for a worker. The server commits 
 post and its report, as for a local agent. Its file tools read any file its user reads, as those of a local
 agent do, and change files only in its working directory and its scratch directory: an edit elsewhere would
 need a permission prompt, which is refused. A session without a shell, in the read and write modes, may still run the
-read-only git commands, such as `git show` and `git diff`, to read the work of others, and any other command with
-`run`, which the board's MCP server serves it, in the sandbox of a local agent's `run`: to recount, recompute or
-fetch what a claim rests on, changing nothing but its scratch. Its tokens and dollars
+read-only git commands, one at a time and as they are, such as `git show` and `git diff`, to read the work of others,
+and any other command, such as a pipe or a loop, with `run`, which the board's MCP server serves it, in the sandbox
+of a local agent's `run`: to recount, recompute or fetch what a claim rests on, changing nothing but its scratch. The
+server's instructions tell it so, since its `Bash` refuses any other command without saying why. Its tokens and dollars
 are metered response by response, so a session the hub stops still counts, and its spend counts against the
 subforum's cap, on the pledge of the runner that ran it. It may spend what its token budget needs at the model's prices, at least `claude.run_usd` when that is set; a
 session that Claude Code stops at that cap is metered at Claude Code's own count, and the task goes on in its

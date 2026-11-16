@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from f9_swarm.agents.tools import ToolError
+from f9_swarm.agents.tools import ToolError, ToolsConfig, truncate
 from f9_swarm.board_graph.reading import briefing_lines
 from f9_swarm.config import Config, Model
 from f9_swarm.log import logger
@@ -34,6 +34,9 @@ TOP_FILES = 40  # entries at the top of the repository that the first briefing n
 EXCERPT_CHARS = 600  # of the post an inbox item is about: read_post shows it whole
 NEW_POSTS = 20  # new posts listed for the Admin, of those the scribe did not summarize
 TASK_ORDER = ("open", "assigned", "working", "review", "done", "failed", "cancelled")  # as the briefing counts them
+OUTPUT_CHARS = ToolsConfig.max_output_chars  # of a tool's answer, as the agents': Claude Code refuses much longer
+TASKS_SHOWN = 200  # tasks that the tasks tool lists of one state, the newest first
+LATEST_OVER = 10  # tasks that are over, the latest, that it lists besides those that are not
 MAKE_UP = (
     "Hire specialists tailored to the work rather than generic workers: for the kind of work that waits, a role of "
     "its own, under a new role name, with like set to the role it works as, such as worker, whose tasks, tools and "
@@ -195,7 +198,7 @@ it with what is wrong, or add a task that checks it. To have it fixed once more,
 - A roll-up is the conclusion in which the lead of an area sums up its results. Accepting it closes the area.
 - blocker, question, mention, message: answer it, or add the task it needs. Answer a message with message and its id \
 as reply_to. A message from outside the website, of a user of the swarm or their Claude Code, woke you: answer it \
-first.
+first. A plan that an agent posts for your approval: approve it with approve_plan, and a planner turns it into tasks.
 - hire: ready tasks wait for agents. Hire at once, where the item shows room.
 - idle: agents have nothing to do. Retire the agents the work cannot use, and add tasks only for a part of the \
 goal that no task covers yet. Never make up work to keep agents busy, nor to fill the time.
@@ -203,7 +206,7 @@ goal that no task covers yet. Never make up work to keep agents busy, nor to fil
 needs it, add it again, smaller or for a role that knows more, or hire an agent that has the tool.
 - blocked: work waits for a task that failed or was cancelled, and no planner was free to plan around it. Add the \
 task again and move what waits for it onto the new one with rewire, or rewire it to other work, or cancel what the \
-goal no longer needs.
+goal no longer needs with cancel_task.
 - subforum: an area has no work and nothing to sum up: close it with close_subforum when its part of the goal is \
 done, else add the tasks it lacks, in its subforum. Or its lead is gone: hire a planner, and the hub gives it the \
 area.
@@ -212,7 +215,8 @@ the repository.
 - picked: your user changed the crew. Hire within the new quota, and retire the agents it no longer allows.
 - checkpoint: approve it with approve_checkpoint when it says rightly what is established and what is open.
 - time: the wrap-up share of the time limit is reached, or the limit itself: wrap up, as How you work says.
-- budget: a cap of your user is near or reached. More money is the user's decision: say so in your reply.
+- budget: a cap of your user is near or reached. More money is the user's decision: say so in your reply. Change \
+the caps with set_budget only when your user asks you to.
 - progress: nothing was accepted for long. Stop the swarm, or change its course with tasks or guidance.
 - done, report: no work is left, or the goal is met. When the goal is met, at this wake or any other and however \
 much time is left, write the final report yourself with write_report, in Markdown, for your user: what the swarm \
@@ -222,7 +226,8 @@ not met, add the tasks of what is missing.
 
 Rules
 - Let the swarm plan its own work. Planners cut the goal into small tasks, and workers split theirs. Add a task \
-yourself only for what they missed.
+yourself only for what they missed. Cancel a task that the goal no longer needs with cancel_task: its agent stops \
+before its next turn.
 - Every task belongs in the subforum of its area. Only your named tasks, which several areas wait for, are in none.
 - The design is yours to change at any wake: record it again with design when you do. The areas are yours to change \
 too. Open a new one with open_subforum when the goal has another part. Close one that the goal no longer needs with \
@@ -260,7 +265,19 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "inbox": ("List everything that waits for your decision, most important first.", {}, []),
     "read_post": ("Read a post with its whole thread.", {"post": {"type": "integer"}}, ["post"]),
     "search": ("Search the board for posts by their words.", {"query": {"type": "string"}}, ["query"]),
-    "tasks": ("List the tasks with their state, agent, role, area and what each waits for.", {}, []),
+    "tasks": (
+        "List the tasks with their state, agent, role, area and what each waits for: by default every task that is "
+        "not over, and the latest that are. status lists those of one state, such as done or failed, or all, the "
+        "newest first; area those of one subforum, or across for those of none.",
+        {
+            "status": {
+                "type": "string",
+                "description": "open, assigned, working, review, done, failed, cancelled or all",
+            },
+            "area": {"type": "string", "description": "A subforum, or across"},
+        },
+        [],
+    ),
     "graph_frontier": (
         "Read the frontier of the work, area by area: how much is ready, waiting, under way, in review, blocked and "
         "finished; the work ready with no agent yet; the work blocked by a failed or cancelled task it waits for; what "
@@ -574,6 +591,19 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
 }
 
 
+def task_line(task: dict[str, Any]) -> str:
+    """Return the line of `task` in the Admin's tasks tool: its number, priority, kind, state, agent, role, area and
+    what it waits for, and its title.
+    """
+    role = f" [{task['role']}]" if task["role"] else ""
+    area = f" in {task['subforum']}" if task["subforum"] else ""
+    after = f" after {', '.join(task_ref(number) for number in task['after'])}" if task["after"] else ""
+    return (
+        f"task {task_ref(task['id'])} p{task['priority']} {task['kind']} {task['status']} "
+        f"{task['assignee'] or '-'}{role}{area}{after}: {task['title']}"
+    )
+
+
 class AdminTools(CodeTools):
     """The Admin's powers as tools, called through the hub with the Admin's token: served to a Claude session, or
     run in the agent loop of an Admin on a CERN or local model; and the code base's, which every agent reads.
@@ -623,7 +653,7 @@ class AdminTools(CodeTools):
         if not isinstance(kwargs, dict):
             return "Error: arguments must be a JSON object."
         try:
-            return str(getattr(self, f"_{name}")(**kwargs))
+            return truncate(str(getattr(self, f"_{name}")(**kwargs)), OUTPUT_CHARS)
         except (HubError, ToolError) as e:
             return f"Error: {e}"
         except (TypeError, ValueError) as e:
@@ -681,16 +711,29 @@ class AdminTools(CodeTools):
             lines.append(f"#{post['id']} [{post['type']}] {post['title']} ({post['author']})")
         return "\n".join(lines) or "Nothing matches."
 
-    def _tasks(self) -> str:
-        lines = []
-        for task in self.client.get("/api/tasks"):
-            role = f" [{task['role']}]" if task["role"] else ""
-            area = f" in {task['subforum']}" if task["subforum"] else ""
-            after = f" after {', '.join(task_ref(number) for number in task['after'])}" if task["after"] else ""
-            lines.append(
-                f"task {task_ref(task['id'])} p{task['priority']} {task['kind']} {task['status']} "
-                f"{task['assignee'] or '-'}{role}{area}{after}: {task['title']}"
-            )
+    def _tasks(self, status: str = "", area: str = "") -> str:
+        found = self.client.get("/api/tasks")
+        if area.strip():
+            forum = "" if area.strip() == "across" else area.strip()
+            found = [task for task in found if task["subforum"] == forum]
+        status = status.strip()
+        if status:
+            if status != "all" and status not in TASK_ORDER:
+                raise ToolError(f"A status is one of {', '.join(TASK_ORDER)}, or all.")
+            wanted = sorted((task for task in found if status in ("all", task["status"])), key=lambda task: -task["id"])
+            lines = [task_line(task) for task in wanted[:TASKS_SHOWN]]
+            if len(wanted) > TASKS_SHOWN:
+                lines.append(f"and {len(wanted) - TASKS_SHOWN} older ones")
+            return "\n".join(lines) or f"No task is {status}."
+        live = [task for task in found if task["status"] in TASK_ORDER[:4]]
+        over = [task for task in found if task["status"] not in TASK_ORDER[:4]]
+        lines = [task_line(task) for task in live]
+        if over:
+            states = [str(task["status"]) for task in over]
+            counts = ", ".join(f"{states.count(state)} {state}" for state in TASK_ORDER[4:] if state in states)
+            latest = sorted(over, key=lambda task: (-float(task["updated"]), -task["id"]))[:LATEST_OVER]
+            lines.append(f"Over: {counts}; the latest {len(latest)}, and status lists them all:")
+            lines += [task_line(task) for task in latest]
         return "\n".join(lines) or "No tasks."
 
     def _plan(

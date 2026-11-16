@@ -71,6 +71,7 @@ from f9_swarm.swarm.lifecycle import check_time, discard, files_of, time_left, t
 from f9_swarm.swarm.powers import Actor, Forbidden, PowersConfig
 from f9_swarm.swarm.reputation import Reputation
 from f9_swarm.swarm.roles import NAME, RESERVED, SKILL_TOOLS, CrewFile, slots, spec_of
+from f9_swarm.swarm.tools import SPECS as EVERY_AGENTS
 from f9_swarm.web import page
 
 LOGO = Path(__file__).resolve().parents[2] / "docs" / "images" / "f9swarm_emblem.png"
@@ -788,7 +789,8 @@ class Hub:
             role = str(parent["role"])  # the role of the work it fixes
         base = self.crew.base(role) if role else None
         planning = "dispatch" if base is not None and "dispatch" in base.kinds else "work"
-        tools = [str(tool) for tool in data.get("tools") or []]
+        # A tool every agent has, such as knowledge_read, changes nothing: it goes, and the task with the rest.
+        tools = [str(tool) for tool in data.get("tools") or [] if str(tool) not in EVERY_AGENTS]
         unknown = [tool for tool in tools if tool not in TASK_TOOLS]
         if unknown:
             raise BoardError(f"{', '.join(unknown)}: no tool a task may need; name tools of {', '.join(TASK_TOOLS)}.")

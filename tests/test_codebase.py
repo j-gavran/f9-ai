@@ -743,10 +743,10 @@ def test_the_agents_tools_list_read_and_ask_codebase_memory_mcp_through_the_daem
         "SeeSawML (main at aaaaaaaa: First; 3 nodes) from https://x/SeeSawML, in /ceph/code/SeeSawML\n"
         "tool (default branch; index not made, failed) from git@x:tool.git, in /ceph/code/tool"
     )
-    assert "chars omitted" in tools._code_read("SeeSawML", "src", 7)  # cut to max_output_chars
+    assert tools._code_read("SeeSawML", "src", 7) == "x" * 50  # whole: the call of a tool cuts it, as any other
     assert asked_of[-1] == ("GET", "/api/code/read", {"repo": "SeeSawML", "file": "src", "offset": 7})
-    for name, tool in TOOLS.items():  # each of codebase-memory-mcp's, through the daemon, cut too
-        assert "chars omitted" in getattr(tools, f"_{name}")(project=" atlas/athena ", limit=3)
+    for name, tool in TOOLS.items():  # each of codebase-memory-mcp's, through the daemon
+        assert getattr(tools, f"_{name}")(project=" atlas/athena ", limit=3) == "y" * 50
         assert asked_of[-1] == (
             "POST",
             "/api/code/tool",

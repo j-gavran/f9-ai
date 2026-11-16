@@ -16,6 +16,7 @@ from f9_swarm.compute import hosts
 from f9_swarm.config import load_config
 from f9_swarm.swarm import member
 from f9_swarm.swarm.branches import branch_of, commit, merge, tree_of, worktree
+from f9_swarm.swarm.indico import SPECS as INDICO_SPECS
 from f9_swarm.swarm.powers import Actor
 from f9_swarm.swarm.quota import EXTRA_VARIABLE
 from f9_swarm.swarm.tools import SwarmTools
@@ -136,9 +137,12 @@ def test_an_agent_hears_of_the_scratch_directory_its_runner_gave_it(team, monkey
     preamble = member.preamble
     monkeypatch.setattr(member, "preamble", lambda *args, **kw: heard.append((args[4], kw)) or preamble(*args, **kw))
     monkeypatch.setattr(team.config.swarm, "knowledge_dir", str(tmp_path))  # a swarm with a knowledge base
+    indico = SimpleNamespace(specs=INDICO_SPECS)  # the owner of the subforum added an Indico token
+    monkeypatch.setattr(member, "relayed", lambda client: (None, indico))
     task = add_task(team, "Make x two")
     work(team, monkeypatch, task, call("report", outcome="done", title="x is two", body="Nothing changed."))
-    assert heard == [(local, {"knowledge": True, "code": False})]  # and that it has one: a rule says so
+    said = {"knowledge": True, "code": False, "indico": list(INDICO_SPECS)}
+    assert heard == [(local, said)]  # and that it has a knowledge base and Indico: a rule says so of each
 
 
 def test_a_review_reads_the_work_in_a_checkout_of_its_own(team, monkeypatch):

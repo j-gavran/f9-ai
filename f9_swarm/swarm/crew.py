@@ -49,9 +49,12 @@ LOOP_STOP = 5  # and this many ends the task
 SUMMARY_EVERY = 3  # new posts in a thread before the scribe summarizes it again
 ABOUT_CHARS = 160  # of what a role does, in the list of the crew in a digest
 SUMMARY_MIN = 6  # posts a thread has before it gets a summary: a shorter one is quicker to read than to summarize
-DIGEST_CHARS = 8000  # about 2000 tokens
+DIGEST_CHARS = 24000  # about 6000 tokens: the crew, the results a task builds on and the related posts fit
 DIGEST_SHOWN = 6  # pieces of each kind of the frontier a planner's digest names, besides how many there are
-INPUT_CHARS = 1500  # of each result a task builds on, in its digest
+INPUT_CHARS = 1500  # of each result a task builds on, in its digest, when they all fit
+INPUT_MIN = 300  # of each such result at least, when many share the digest: its start and where its work is
+CHECKPOINT_CHARS = 4000  # of the checkpoint the swarm continues from, in a digest: board_read gives the rest
+AREA_GOAL_CHARS = 600  # of the sub-goal of an area, in a planner's digest
 WORD = re.compile(r"[A-Za-z0-9_]{4,}")
 NEWS_RELATED = 3  # posts and tasks of others on its topic that a working agent hears of per turn
 NEWS_NEAR = 100  # the posts, and the tasks, closest in meaning to an agent's task, among which its news are
@@ -93,7 +96,7 @@ REPORTED = ("conclusion", "finding", "blocker")  # the posts a work task's repor
 TAKEN_SKILLS = "library_skills"  # the skills of the skill library that a subforum took, in its settings
 ONE_ROLE = 6  # agents that do work, from which the hub says so when most of them share one role
 SHORT_KINDS = ("discuss", "reply", "check")  # a round, answers to messages, a check: a quarter of the budget
-MATERIAL_CHARS = 12000
+MATERIAL_CHARS = 60000  # of the scribe's material for a checkpoint or a draft of the final report
 IDLE_BACKOFF = 4  # the wait for planning doubles this many times at most, while agents stay idle after it
 NEWS_TYPES = ("finding", "conclusion", "decision", "question", "blocker", "proposal")  # what may call for new work
 PLAN_GRACE = 60.0  # seconds agents are idle before their tasks are planned: the Admin's setup comes first
@@ -150,6 +153,64 @@ def waiting_lines(waiting: list[dict[str, Any]]) -> list[str]:
     for message in waiting:
         lines.append(f"- #{message['id']} from {message['sender']}: {' '.join(message['body'].split())[:200]}")
     return lines
+
+
+def clipped(text: str, chars: int) -> str:
+    """Return `text` on one line: whole up to `chars` characters, else cut with an ellipsis."""
+    said = " ".join(text.split())
+    return said if len(said) <= chars else said[: chars - 3] + "..."
+
+
+def inputs_section(inputs: list[tuple[str, str]], room: int) -> str:
+    """Return the section of a digest on the results its task builds on, `inputs` as the line and the result of
+    each ("" for none), in about `room` characters: each result whole up to INPUT_CHARS when they all fit, else an
+    equal share of the room, at least INPUT_MIN, which keeps its start and the line that says where its work is.
+    """
+    if not inputs:
+        return ""
+    results = sum(1 for _, body in inputs if body)
+    share = INPUT_CHARS
+    lines = sum(len(line) + 2 for line, _ in inputs) + 200  # with the section's first line
+    if results and lines + share * results > room:
+        share = max(INPUT_MIN, (room - lines) // results)
+    parts = [f"{line}\n{result_text(body, share)}" if body else line for line, body in inputs]
+    return (
+        f"Your task builds on the results of these tasks, each whole up to {share} characters; read the rest with "
+        "board_read, and what else they connect to with graph_node:\n" + "\n".join(parts)
+    )
+
+
+def related_section(posts: list[tuple[str, str]], room: int) -> str:
+    """Return the section of a digest on the posts related to its task, `posts` as the line and the text of each,
+    which the closest carry, in `room` characters: when they do not fit, the texts give way, the furthest first,
+    then the furthest posts; "" when none fits.
+    """
+    first = "Related posts on the board, the closest with their text; build on them instead of repeating work:"
+    lines = [f"{line}: {text}" if text else line for line, text in posts]
+    texts = [index for index, (_, text) in enumerate(posts) if text]
+    while lines and len(first) + sum(len(line) + 1 for line in lines) > room:
+        if texts:
+            index = texts.pop()
+            lines[index] = posts[index][0]
+        else:
+            lines.pop()
+    return "\n".join([first, *lines]) if lines else ""
+
+
+def listed(title: str, lines: list[str], room: int, left: str) -> str:
+    """Return list `title` with as many of `lines` as fit in `room` characters, the first first, and a last line
+    that says how many more there are, which `left` names; "- none" for no lines.
+    """
+    kept: list[str] = []
+    used = len(title) + 100  # the line of those left out
+    for line in lines:
+        if used + len(line) + 1 > room:
+            break
+        kept.append(line)
+        used += len(line) + 1
+    if len(kept) < len(lines):
+        kept.append(f"- and {len(lines) - len(kept)} {left}, not shown here: board_search finds them")
+    return "\n".join([title, *(kept or ["- none"])])
 
 
 def topic(text: str) -> set[str]:
@@ -1524,7 +1585,10 @@ class Crew:
         self.board.log("cancel", by, task["assignee"] or "hub", reason or f"Task {task_ref(task_id)} cancelled")
 
     def draft(self, kind: str, guidance: str = "") -> int | None:
-        """Queue the scribe's draft of the final report or of a checkpoint, and return it; one at a time."""
+        """Queue the scribe's draft of the final report or of a checkpoint, and return it; one at a time. Its
+        material lists the conclusions the newest first, so that what does not fit in MATERIAL_CHARS is the oldest,
+        and says how many it leaves out.
+        """
         scribe = self.role_of_kind("summary")
         if scribe is None:
             return None
@@ -1533,7 +1597,7 @@ class Crew:
         board = self.board
         accepted = []
         rejected = []
-        for post in reversed(board.latest_posts("conclusion", limit=500)):
+        for post in board.latest_posts("conclusion", limit=500):  # the newest first
             if post["verdict"] == "accepted":
                 accepted.append(
                     f"- #{post['id']} {post['title']} ({post['author']}): {' '.join(post['body'].split())[:400]}"
@@ -1562,23 +1626,23 @@ class Crew:
             ask += " Include the closure table of the review comments below as it is, one row per comment."
         if guidance.strip():
             ask += f"\nThe Admin asks: {guidance.strip()}"
-        material = [f"The goal: {board.get('goal')}", ""]
+        material = [f"The goal: {board.get('goal')}"]
         if closed:
-            material += ["The review comments, and how each was closed, from the hub's ledger:", closed, ""]
-        material += [
-            "Accepted conclusions, the knowledge base:",
-            *(accepted or ["- none"]),
-        ]
-        material += [
-            "",
-            "Rejected conclusions:",
-            *(rejected or ["- none"]),
-            "",
-            "Work still open:",
-            *(open_tasks or ["- none"]),
-        ]
-        detail = f"{ask}\n\n" + "\n".join(material)
-        return board.add_task("hub", title, detail[:MATERIAL_CHARS], role=scribe, priority=1, kind=kind)
+            material += ["", "The review comments, and how each was closed, from the hub's ledger:", closed]
+        head = f"{ask}\n\n" + "\n".join(material)
+        room = MATERIAL_CHARS - len(head)  # the short lists first, so that the conclusions take the rest
+        still = listed("Work still open:", open_tasks, room // 6, "more open tasks")
+        lost = listed("Rejected conclusions:", rejected, room // 6, "older rejected conclusions")
+        kept = listed(
+            "Accepted conclusions, the knowledge base, the newest first:",
+            accepted,
+            room - len(still) - len(lost) - 6,
+            "older accepted conclusions",
+        )
+        detail = f"{head}\n\n{kept}\n\n{lost}\n\n{still}"
+        if len(detail) > MATERIAL_CHARS:  # the goal and the comments alone are longer
+            detail = detail[: MATERIAL_CHARS - 40] + "\n[material cut short]"
+        return board.add_task("hub", title, detail, role=scribe, priority=1, kind=kind)
 
     def unoccupied(self) -> list[dict[str, Any]]:
         """Return the idle agents that do work and have nothing to take: their model could start a task now, and
@@ -3166,7 +3230,7 @@ class Crew:
             f"graph_frontier gives it all, and graph_node a piece of work in full.\n{self.frontier(area, DIGEST_SHOWN)}"
         ]
         forums = [
-            f"- {name} (lead {forum['lead']}): {' '.join(forum['goal'].split())[:ABOUT_CHARS]}"
+            f"- {name} (lead {forum['lead']}): {clipped(forum['goal'], AREA_GOAL_CHARS)}"
             for name, forum in self.subforums().items()
             if forum["state"] == "open"
         ]
@@ -3184,70 +3248,71 @@ class Crew:
         return sections
 
     def digest(self, actor: Actor, task_id: Any) -> str:
-        """Return what `actor` needs to know to start its task, in about 2000 tokens: goal, guidance, related posts."""
+        """Return what `actor` needs to know to start its task, in at most DIGEST_CHARS: the goal, where the swarm
+        stands, what its task builds on, the related posts and the crew. When they do not all fit, the related posts
+        give way first, and the results the task builds on share what is left; the crew is always there.
+        """
         task = self.own_task(actor, task_id)
         board = self.board
-        sections = []
+        head = []  # what the digest always holds, before the results the task builds on
         goal = board.get("goal")
         if len(goal) > self.settings.body_chars:  # the Admin's goal may be long: the digest keeps room for the rest
             goal = f"{goal[: self.settings.body_chars]} ... (the whole goal: board_read #{board.get('goal_post')})"
         if goal:
-            sections.append(f"Goal of the swarm: {goal}")
-        sections.append(f"Where the swarm stands, kept by the hub:\n{self.ledger()}")
+            head.append(f"Goal of the swarm: {goal}")
+        head.append(f"Where the swarm stands, kept by the hub:\n{self.ledger()}")
         if task["kind"] in PLANNING_KINDS:  # first, so that the cut of a long digest spares what a planner plans from
-            sections += self.planning_sections(task)
+            head += self.planning_sections(task)
         agent = board.actor(actor.name)
         if task["role"] and agent is not None and task["role"] != agent["role"]:
             meant = task["role"]
             job = self.config.specialists[meant].description if meant in self.config.specialists else ""
             job = job or self.made_roles().get(meant, ("", ""))[1]
-            sections.append(
+            head.append(
                 f"This task was meant for a {meant}, and none was free, so it is yours: work as one would. "
                 f"{job}".strip()
             )
         if task["closes"]:
             texts = {comment["label"]: comment["text"] for comment in board.comments()}
             closes = [f"- {label}: {texts.get(label) or '(no text registered)'}" for label in task["closes"]]
-            sections.append(
+            head.append(
                 "Your task closes these review comments: say in your report how, with the change or the evidence.\n"
                 + "\n".join(closes)
             )
         waiting = self.unanswered(actor.name)
         if waiting:
-            sections.append(
+            head.append(
                 "Messages that wait for your answer: answer each with message, to its sender, with reply_to its "
                 "id, before you report.\n" + "\n".join(waiting_lines(waiting))
             )
         checkpoint = board.get_post(int(board.get("checkpoint_post") or 0))
         if checkpoint is not None:
-            sections.append(
-                f"The checkpoint #{checkpoint['id']} the swarm continues from:\n{checkpoint['body'][:1500]}"
-            )
-        built_on = []
+            body = checkpoint["body"].strip()
+            if len(body) > CHECKPOINT_CHARS:
+                body = f"{body[:CHECKPOINT_CHARS]} ... (read the rest with board_read #{checkpoint['id']})"
+            head.append(f"The checkpoint #{checkpoint['id']} the swarm continues from:\n{body}")
+        inputs: list[tuple[str, str]] = []  # the line of each task the task builds on, and its result
         for earlier in task["after"]:
             found = board.get_task(earlier)
             result = board.get_post(found["result"]) if found is not None and found["result"] else None
             if found is None:
                 continue
             if result is None:
-                built_on.append(f"- task {task_ref(found['id'])} {found['status']}, no result: {found['title']}")
+                inputs.append((f"- task {task_ref(found['id'])} {found['status']}, no result: {found['title']}", ""))
                 continue
             verdict = f", {result['verdict']}" if result["verdict"] else ""
-            built_on.append(
-                f"- task {task_ref(found['id'])} {found['status']}: #{result['id']} [{result['type']}{verdict}] {result['title']} "
-                f"(by {result['author']}):\n{result_text(result['body'], INPUT_CHARS)}"
-            )
-        if built_on:
-            sections.append(
-                f"Your task builds on the results of these tasks, each whole up to {INPUT_CHARS} characters; read the "
-                "rest with board_read, and what else they connect to with graph_node:\n" + "\n".join(built_on)
-            )
+            inputs.append((
+                f"- task {task_ref(found['id'])} {found['status']}: #{result['id']} [{result['type']}{verdict}] "
+                f"{result['title']} (by {result['author']}):",
+                result["body"],
+            ))  # fmt: skip
+        tail = []  # what the digest always holds, after them
         earlier = []  # the posts of the attempts before this one: the agent goes on from where they stopped
         for post in board.posts_of_task(task["id"], limit=8):
             if post["state"] == "visible":
                 earlier.append(f"- #{post['id']} [{post['type']}] {post['title']} (by {post['author']})")
         if earlier:
-            sections.append(
+            tail.append(
                 "An earlier attempt at your task posted these; read them with board_read, and go on from where it "
                 "stopped instead of starting over:\n" + "\n".join(earlier)
             )
@@ -3256,28 +3321,39 @@ class Crew:
             if post["pinned"] and post["type"] not in ("goal", "checkpoint", "report") and post["state"] == "visible":
                 pinned.append(f"- #{post['id']} [{post['type']}] {post['title']} (by {post['author']})")
         if pinned:
-            sections.append("Pinned:\n" + "\n".join(pinned[:5]))
+            tail.append("Pinned:\n" + "\n".join(pinned[:5]))
         words = WORD.findall(f"{task['title']} {task['detail']}")
         rejected = [post for post in board.latest_posts("conclusion", limit=300) if post["verdict"] == "rejected"]
         if rejected:
             lines = [f"- #{post['id']} {post['title']}" for post in rejected[:3]]
-            sections.append("Rejected by the Admin; do not repeat it:\n" + "\n".join(lines))
-        related: list[str] = []
+            tail.append("Rejected by the Admin; do not repeat it:\n" + "\n".join(lines))
+        related: list[tuple[str, str]] = []  # the line of each related post, and its text for the closest
         for post in self.related(task, words):
             verdict = f" [{post['verdict']}]" if post["verdict"] else ""
             line = f"- #{post['id']} [{post['type']}]{verdict} {post['title']} (by {post['author']})"
-            said = " ".join(post["body"].split())
-            if len(related) < RELATED_FULL and said:
-                line += f": {said[:RELATED_CHARS]}{'...' if len(said) > RELATED_CHARS else ''}"
-            related.append(line)
-        if related:
-            sections.append(
-                "Related posts on the board, the closest with their text; build on them instead of repeating "
-                "work:\n" + "\n".join(related)
-            )
-        by_role: dict[str, list[str]] = {}  # who is who, by role, the agent's own included
+            said = clipped(post["body"], RELATED_CHARS) if len(related) < RELATED_FULL else ""
+            related.append((line, said))
+        crew = self.crew_section()
+        always = "\n\n".join(part for part in [*head, *tail, crew] if part)
+        room = DIGEST_CHARS - len(always) - 4  # for the results the task builds on, then for the related posts
+        built = inputs_section(inputs, room)
+        near = related_section(related, room - len(built) - 2)
+        sections = [part for part in [*head, built, *tail, near] if part]
+        text = "\n\n".join([*sections, crew] if crew else sections)
+        if len(text) <= DIGEST_CHARS:
+            return text
+        # What it always holds is longer than the digest: the cut falls before the crew, which it keeps.
+        cut = "\n[digest cut short]"
+        kept = "\n\n".join(sections)[: max(0, DIGEST_CHARS - len(crew) - len(cut) - 2)]
+        return f"{kept}{cut}\n\n{crew}" if crew else kept[: DIGEST_CHARS - len(cut)] + cut
+
+    def crew_section(self) -> str:
+        """Return the section of a digest on the crew, by role, the agent's own included: who is who, and what the
+        agents of each role may do, their files and their skills' tools; "" without agents.
+        """
+        by_role: dict[str, list[str]] = {}
         abouts: dict[str, str] = {}
-        kits: dict[str, list[str]] = {}  # what the agents of a role may do: their files, and their skills' tools
+        kits: dict[str, list[str]] = {}
         for agent in self.agents():
             by_role.setdefault(str(agent["role"]), []).append(str(agent["name"]))
             abouts.setdefault(str(agent["role"]), self.about(agent))
@@ -3285,14 +3361,13 @@ class Crew:
             for tool in self.skill_tools(str(agent["name"])):
                 if tool not in kit:
                     kit.append(tool)
-        if by_role:
-            crew = []
-            for role, names in by_role.items():
-                said = abouts[role] if len(abouts[role]) <= ABOUT_CHARS else abouts[role][: ABOUT_CHARS - 3] + "..."
-                crew.append(f"- {role} ({', '.join(names)}; {', '.join(kits[role])}): {said}")
-            sections.append(
-                "The crew, by role; read a profile with the profiles tool, and tag an agent with @name or message "
-                "it when it should know or can help:\n" + "\n".join(crew)
-            )
-        text = "\n\n".join(sections)
-        return text if len(text) <= DIGEST_CHARS else text[: DIGEST_CHARS - 20] + "\n[digest cut short]"
+        if not by_role:
+            return ""
+        crew = []
+        for role, names in by_role.items():
+            said = abouts[role] if len(abouts[role]) <= ABOUT_CHARS else abouts[role][: ABOUT_CHARS - 3] + "..."
+            crew.append(f"- {role} ({', '.join(names)}; {', '.join(kits[role])}): {said}")
+        return (
+            "The crew, by role; read a profile with the profiles tool, and tag an agent with @name or message it "
+            "when it should know or can help:\n" + "\n".join(crew)
+        )
