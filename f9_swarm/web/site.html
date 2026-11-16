@@ -655,6 +655,7 @@ async function viewCosts() {
   const spend = state.spend;
   const measures = await api("/api/dashboard");
   const team = measures.teamwork;
+  const plan = measures.planning;
   const roles = measures.by_role.map((row) => `<tr><td>${esc(row.role)}</td><td>${esc(row.tier)}</td><td>$${(row.usd || 0).toFixed(3)}</td><td>${row.tokens || 0}</td><td>${row.tasks}</td></tr>`).join("");
   const heavy = measures.by_task.map((row) => `<tr><td>#${row.task}</td><td>${esc(row.kind)}</td><td>${esc(row.status)}</td><td>${esc(row.title)}</td><td>$${(row.usd || 0).toFixed(3)}</td><td>${row.tokens || 0}</td></tr>`).join("");
   const progress = measures.accepted
@@ -674,6 +675,14 @@ async function viewCosts() {
       <tr><td>Questions answered by another agent</td><td>${team.answered} of ${team.questions}</td></tr>
       <tr><td>Challenged conclusions fixed and accepted</td><td>${team.revised_accepted} of ${team.revised}</td></tr>
       <tr><td>Tasks built on the results of others</td><td>${team.building_on_others}</td></tr></table></div>
+    <div class="card"><h3>Planning</h3><table>
+      <tr><td>Planning tasks over</td><td>${plan.plans}</td></tr>
+      <tr><td>Of those, planning tasks that created no task</td><td>${plan.empty}${plan.plans ? ` (${Math.round(100 * plan.empty / plan.plans)}%)` : ""}</td></tr>
+      <tr><td>Tasks created in them</td><td>${plan.created}${plan.plans ? `: ${(plan.created / plan.plans).toFixed(1)} each on average, ${plan.most} at most` : ""}</td></tr>
+      <tr><td>Tasks held back as reading like a task of the subforum</td><td>${plan.held}</td></tr>
+      <tr><td>Tasks created by the Admin, and by the planners</td><td>${plan.by_admin} and ${plan.by_planners}</td></tr>
+      <tr><td>Tasks started on a failed input</td><td>${plan.on_failed_input}</td></tr></table>
+      <div class="meta" style="margin-top:6px">A planning task's tasks are those its planner created while it worked on it. The hub starts no task whose input failed or was cancelled.</div></div>
     <div class="card"><h3>By role</h3>${roles ? `<table><tr><th>Role</th><th>Tier</th><th>Dollars</th><th>Tokens</th><th>Tasks</th></tr>${roles}</table>` : '<div class="empty">No calls yet.</div>'}</div>
     <div class="card"><h3>The heaviest tasks</h3>${heavy ? `<table><tr><th>Task</th><th>Kind</th><th>State</th><th>Title</th><th>Dollars</th><th>Tokens</th></tr>${heavy}</table>` : '<div class="empty">No tasks yet.</div>'}</div>
     <div class="card"><h3>By tier</h3>${tiers ? `<table><tr><th>Tier</th><th>Dollars</th><th>Input</th><th>Cached</th><th>Output</th><th>Calls</th></tr>${tiers}</table>` : '<div class="empty">No calls yet.</div>'}</div>

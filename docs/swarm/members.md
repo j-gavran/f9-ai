@@ -175,8 +175,11 @@ keeps them in touch.
 
 - **Nobody idles.** When agents that do work have nothing to take for a minute, a grace for the Admin's hires,
   subforums and tasks, the hub has tasks planned for them, naming each, and again `swarm.dispatch_minutes` (2)
-  after the last plan once the board has news that may call for work, a new finding, conclusion, question,
-  blocker or proposal, not a reply in a thread, or a decision; without news, less often while the plans leave them idle. The pace starts over only once
+  after the last plan once the board has news that may call for work, a new finding, question, blocker or
+  proposal, not a reply in a thread, or a conclusion that no other work waits for, or the decision on one; without
+  news, less often while the plans leave them idle. A conclusion that other work waits for is no news: what follows
+  it is planned already, and in a pipeline, where a result lands every few minutes, it would have the agents whose
+  work is done planned for again and again. The pace starts over only once
   the agents stayed at work for `dispatch_minutes`, where rounds on the board and answers to messages do not
   count. The leads of the subforums whose areas are still at work plan
   first, each for its area; else a planner; and nobody while a lead plans, since its tasks are on their way.
@@ -212,7 +215,9 @@ keeps them in touch.
 - **Work that builds on work.** A task can wait for others: it starts when each of them reported, in review or
   done, with their results in its digest and their work merged into its worktree. One that failed or was cancelled
   blocks it, since the result it needs is not there: the hub gives the lead of its area, else a planner, one task to
-  plan around it, with `plan` and `rewire`, and without a planner the Admin a `blocked` item. An agent whose input
+  plan around it, with `plan` and `rewire`, and without a planner the Admin a `blocked` item. When that plan ends
+  and the work still waits for the failed task, the Admin gets the `blocked` item then; and the Admin's `idle` item
+  counts such work as blocked, apart from work that waits for tasks under way. An agent whose input
   fails while it works hears of it at its next turn. The tasks and the links between them make the work graph, which the website's Graph tab draws:
   a piece of work is a task of work with its reviews, decision, fixes and the answers to its questions. Every
   agent reads a piece with `graph_node`: what it builds on, with their results, what waits for it, its splits and
@@ -231,7 +236,10 @@ keeps them in touch.
 
 The website's Costs page, `f9-swarm status` and the final report count the teamwork: citations of another
 agent's post, questions answered by another agent, challenged conclusions fixed and accepted, and tasks built
-on the results of others.
+on the results of others. The Costs page and the final report count the planning too: the planning tasks that are
+over, the tasks created in each, which are those its planner created while it worked on it, and how many created
+none; the tasks held back as reading like a task of the subforum; the tasks the Admin created and those the
+planners did; and the tasks that started on a failed or cancelled input, which the hub never starts.
 
 ## The staff
 
