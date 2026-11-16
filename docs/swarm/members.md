@@ -185,13 +185,22 @@ keeps them in touch.
   the hub with `watch_job`, its pc, process id and log, and ends its task instead of waiting for it turn after
   turn. The job is then a task of its own, of kind job, under way while its process runs, which no agent takes
   and a restart of the hub leaves be. The hub looks at it every minute through the runner of the subforum's
-  owner, on its pc or over ssh, and when its process ends, the job's task is done with the end of its log as its
-  result, or failed when the agent named a text that marks its success and the log lacks it. The tasks that
-  waited for the agent's task wait for the job too: they start when it ends, or are planned again as blocked
-  work when it failed. The Admin hears of a job that failed with nothing waiting for it, that runs longer than its
-  agent said, or that the hub cannot look at for half an hour; cancelling its task stops the watch, not the
-  job. A job that runs past its task needs a TMPDIR of its own and its code and output outside the worktree
-  and the scratch, which go when the task ends: `TMPDIR=DIR setsid nohup CMD > LOG 2>&1 &`.
+  owner, on its pc or over ssh, and keeps what it saw: how long the job has run, when its log last grew, and how
+  the log ends. Every agent sees it: `graph_node` on the job's task shows it with the end of the log, and the
+  digests, the frontier of the planners and the task on the website say it in a line. When the log has not grown
+  for the job's `quiet` minutes (30 by default) or the job runs longer than its agent said, the hub asks how the
+  job is doing and gives an agent of its role, with bash, a task to look into it: to let it run, to stop it and
+  start it again with `watch_job` and `replaces`, so that what waited for the old job waits for the new one, or
+  to end it with `end_job`, done or failed, saying why, such as a training that converged. While that task runs,
+  the hub does not end the job by itself, so that it can be stopped and started again. Else, when its process
+  ends, the job's task is done with the end of its log as its result, or failed when the agent named a text that
+  marks its success and the log lacks it. The tasks that waited for the agent's task wait for the job too: they
+  start when it ends, or are planned again as blocked work when it failed. The Admin hears of a job that failed
+  with nothing waiting for it, or that the hub cannot look at for half an hour; cancelling its task stops the
+  watch, not the job. A job runs on any pc the runner of the subforum's owner reaches over ssh without a
+  password, or on the runner's own; the swarm does not count its GPU, so reserve the pc for it. A job that runs
+  past its task needs a TMPDIR of its own and its code and output outside the worktree and the scratch, which go
+  when the task ends: `TMPDIR=DIR setsid nohup CMD > LOG 2>&1 &`.
 
 - **Nobody idles.** When agents that do work have nothing to take for a minute, a grace for the Admin's hires,
   subforums and tasks, the hub has tasks planned for them, naming each, and again `swarm.dispatch_minutes` (2)

@@ -14,7 +14,7 @@ from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.codebase import PROJECT, TOOLS, tool_specs
 from f9_swarm.swarm.indico import GUIDE as INDICO_GUIDE
 from f9_swarm.swarm.indico import IndicoError
-from f9_swarm.swarm.jobs import JOB_KINDS, PROBE_SECONDS, parse_probe, probe_command, ssh_name
+from f9_swarm.swarm.jobs import JOB_KINDS, PROBE_SECONDS, QUIET_MINUTES, parse_probe, probe_command, ssh_name
 from f9_swarm.swarm.knowledge import TOPICS, added_by, import_said
 from f9_swarm.swarm.services import Service
 
@@ -677,10 +677,13 @@ WATCH_JOB: tuple[str, dict[str, Any], list[str]] = (
     "Hand a long job you started, such as a training, to the hub to watch, and end your task instead of waiting for "
     "it. Start the job so that it outlives your task: in a session of its own, with a TMPDIR of its own and its code "
     "and output outside your worktree and scratch, which go when your task ends, as in `TMPDIR=DIR setsid nohup CMD > "
-    "LOG 2>&1 &`; then give its pc, its process id and its log. The hub looks at it every minute; when its process "
-    "ends, the job's task is done with the end of its log as its result, or failed when you give done and the log "
-    "lacks it. The tasks that wait for your task wait for the job too; make tasks that need its results wait for the "
-    "job's task.",
+    "LOG 2>&1 &`; then give its pc, its process id and its log. The hub looks at it every minute, and graph_node on its "
+    "task shows how it is doing: how long it has run, when its log last grew, and how its log ends. When its log stays "
+    "quiet, or it runs longer than you said, an agent is asked to look into it. When its process ends, the job's task "
+    "is done with the end of its log as its result, or failed when you give done and the log lacks it. The tasks that "
+    "wait for your task wait for the job too; make tasks that need its results wait for the job's task. To start a "
+    "stuck or broken job again, stop it, start it anew and give the old job's task as replaces: what waited for it "
+    "waits for the new one.",
     {
         "title": {"type": "string", "description": "What the job does, at most 100 characters"},
         "host": {"type": "string", "description": "The pc it runs on, such as pc18"},
@@ -691,12 +694,32 @@ WATCH_JOB: tuple[str, dict[str, Any], list[str]] = (
             "description": "A text its log holds once it succeeded, such as all folds done; without it, its end is its "
             "success",
         },
-        "hours": {"type": "number", "description": "The hours it should take at most: past them the Admin hears of it"},
+        "hours": {
+            "type": "number",
+            "description": "The hours it should take at most: past them an agent looks into it",
+        },
+        "quiet": {
+            "type": "number",
+            "description": f"The minutes its log may stay quiet before an agent looks into it, {QUIET_MINUTES:g} by "
+            "default; 0 for never",
+        },
+        "replaces": {"type": "string", "description": "The job it starts again, as t12, which ends with it"},
     },
     ["title", "host", "pid", "log"],
 )
+END_JOB: tuple[str, dict[str, Any], list[str]] = (
+    "End the task of a job the hub watches, as t12: done when it did what it was for, such as a training that "
+    "converged, or failed when it cannot work, with why. Stop its process first if it must not run on: the hub only "
+    "stops watching it. The tasks that wait for it start, or are planned again when it failed.",
+    {
+        "job": {"type": "string", "description": "The job's task, as t12"},
+        "outcome": {"type": "string", "enum": ["done", "failed"]},
+        "why": {"type": "string", "description": "Why it ends, with what you saw in its log"},
+    },
+    ["job", "outcome", "why"],
+)
 for kind in JOB_KINDS:
-    STAFF.setdefault(kind, {})["watch_job"] = WATCH_JOB
+    STAFF.setdefault(kind, {}).update({"watch_job": WATCH_JOB, "end_job": END_JOB})
 REPORTS["rollup"] = REPORTS["work"]  # a lead's rolled-up conclusion, reviewed like any other
 
 
@@ -1003,7 +1026,7 @@ class SwarmTools(SourceTools, Tools):
         """Return whether tool `name` may run when the final report is due: the report, the tasks a planner
         creates or a worker splits off, which are what it delivers, and the answers to messages, which come first.
         """
-        return name in ("report", "create_task", "plan", "rewire", "split_task", "message", "watch_job")
+        return name in ("report", "create_task", "plan", "rewire", "split_task", "message", "watch_job", "end_job")
 
     def schemas(self) -> list[dict[str, Any]]:
         """Return the OpenAI tool definitions of the file tools, the board tools and the report."""
@@ -1244,7 +1267,17 @@ class SwarmTools(SourceTools, Tools):
             )
         return "\n".join(lines) or "The leaderboard is empty."
 
-    def _watch_job(self, title: str, host: str, pid: int, log: str, done: str = "", hours: float = 0) -> str:
+    def _watch_job(
+        self,
+        title: str,
+        host: str,
+        pid: int,
+        log: str,
+        done: str = "",
+        hours: float = 0,
+        quiet: float | None = None,
+        replaces: str = "",
+    ) -> str:
         ssh = ssh_name(self.hosts, host)
         try:  # from here, as the hub does from the runner of the subforum's owner
             looked = subprocess.run(
@@ -1261,20 +1294,30 @@ class SwarmTools(SourceTools, Tools):
             )
         data = {
             "task": self.task["id"], "title": title, "host": host, "pid": pid, "log": log, "done": done,
-            "hours": hours, "started": None if found is None or found.age is None else time.time() - found.age,
+            "hours": hours, "quiet": quiet, "replaces": replaces,
+            "started": None if found is None or found.age is None else time.time() - found.age,
         }  # fmt: skip
         answer = self.client.post("/api/jobs", data)
         job = task_ref(answer["id"])
         waits = [task_ref(number) for number in answer.get("rewired") or []]
+        instead = [task_ref(number) for number in answer.get("moved") or []]
         return (
             f"The hub watches the job as task {job}: process {pid} on {answer['host']}, its log {log}. It looks every "
             f"minute; when the process ends, {job} is done with the end of the log"
             + (f", or failed if the log lacks {done!r}" if done else "")
             + ", and the tasks that wait for it start."
             + (f" {', '.join(waits)} wait for it too." if waits else "")
+            + (f" {', '.join(instead)} wait for it instead of {replaces}." if instead else "")
             + ("" if found is not None else " It could not be seen from here: the hub looks at it within a minute.")
             + f" Make tasks that need its results wait for {job}, then report your task: do not wait for the job."
         )
+
+    def _end_job(self, job: str, outcome: str, why: str) -> str:
+        number = task_number(job)
+        if number is None:
+            raise ToolError(f"{job} is no task: name the job as t12.")
+        post = self.client.post(f"/api/jobs/{number}/end", {"outcome": outcome, "why": why})["post"]
+        return f"Job {task_ref(number)} is {outcome}, with your reason and the end of its log in #{post}."
 
     def _split_task(
         self,

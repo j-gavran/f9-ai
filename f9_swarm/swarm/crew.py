@@ -25,6 +25,7 @@ from f9_swarm.swarm.checks import endorsed as endorsed_post
 from f9_swarm.swarm.checks import facts, hold
 from f9_swarm.swarm.closures import table
 from f9_swarm.swarm.executor import Executor, LocalExecutor, task_key, task_of_key
+from f9_swarm.swarm.jobs import state_line
 from f9_swarm.swarm.library import QUERY as LIBRARY_QUERY
 from f9_swarm.swarm.library import SKILL_QUERY, Library
 from f9_swarm.swarm.lifecycle import GONE, discard, scratch_of, time_left
@@ -2880,6 +2881,8 @@ class Crew:
         found = []
         for post in self.board.latest_posts(limit=200, since=int(self.board.get("round_post") or 0)):
             if post["type"] in DISCUSSED_TYPES and post["state"] == "visible" and post["task"] not in rounds:
+                if post["author"] == "hub":
+                    continue  # its notes, such as how a job is doing, are no agent's to vote on
                 found.append(post)
         return found
 
@@ -2934,6 +2937,8 @@ class Crew:
         recent = []
         for post in self.board.latest_posts(limit=200):
             if post["type"] in DISCUSSED_TYPES and post["state"] == "visible" and post["task"] not in rounds:
+                if post["author"] == "hub":
+                    continue  # its notes, such as how a job is doing, are no agent's to vote on
                 recent.append(post)
         voters = []
         for actor in self.agents():
@@ -3325,8 +3330,13 @@ class Crew:
         lines += more(waiting)
         working = [task for task in board.tasks("working") if task["kind"] not in SHORT_KINDS]
         lines.append(f"Under way ({len(working)}):")
+        now = time.time()
         for task in working[: 2 * LEDGER_LINES]:
-            lines.append(f"- {task['assignee']}: task {task_ref(task['id'])} {short(task)}")
+            if task["kind"] == "job":
+                record = json.loads(board.get(f"job:{task['id']}") or "{}")
+                lines.append(f"- the hub watches job {task_ref(task['id'])} {short(task)}: {state_line(record, now)}")
+            else:
+                lines.append(f"- {task['assignee']}: task {task_ref(task['id'])} {short(task)}")
         lines += more(working, 2 * LEDGER_LINES)
         queued = []
         for task in board.tasks("open") + board.tasks("assigned"):

@@ -208,8 +208,8 @@ needs it, add it again, smaller or for a role that knows more, or hire an agent 
 task again and move what waits for it onto the new one with rewire, or rewire it to other work, or cancel what the \
 goal no longer needs with cancel_task.
 - job: a long job that an agent started, such as a training, which the hub watches as a task of kind job, failed \
-or runs longer than its agent said, or the hub cannot look at it. Plan again what it was for, or let it run. Cancelling \
-its task stops the watch, not the job.
+with no task waiting for it, or the hub cannot look at it. graph_node on its task shows how it is doing. Plan again \
+what it was for, or let it run. Cancelling its task stops the watch, not the job.
 - subforum: an area has no work and nothing to sum up: close it with close_subforum when its part of the goal is \
 done, else add the tasks it lacks, in its subforum. Or its lead is gone: hire a planner, and the hub gives it the \
 area.

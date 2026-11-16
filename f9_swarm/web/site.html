@@ -547,7 +547,7 @@ function taskRow(task) {
     ${task.kind !== "work" ? `<span class="chip">${esc(task.kind)}</span>` : ""}${task.priority === 1 ? '<span class="chip">urgent</span>' : ""}
     <span class="side">${task.assignee ? esc(task.assignee) : esc(task.role || "-")} &middot; ${ago(since)}</span>
     ${links ? `<span class="side">${links}</span>` : ""}</summary>
-    <div class="task-body"><div class="meta">${facts}</div>${task.detail ? `<div class="body md">${markdown(task.detail)}</div>` : ""}</div></details>`;
+    <div class="task-body"><div class="meta">${facts}</div>${task.detail ? `<div class="body md">${markdown(task.detail)}</div>` : ""}${task.job ? `<div class="body md">${markdown(task.job)}</div>` : ""}</div></details>`;
 }
 
 async function viewTasks(tab) {

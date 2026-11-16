@@ -3,9 +3,12 @@
 An agent starts a job so that it outlives its task, hands its pc, process id and log to the hub with `watch_job`, and
 ends its task instead of waiting for the job turn after turn. The job is then a task of its own, of kind job, under
 way from its start, which no agent takes: its process is not the hub's, so a restart of the hub leaves it be. The hub
-looks at it every JOB_SECONDS through the runner of the subforum's owner, on its pc or over ssh, and ends its task
-when the process ends: done, with the end of its log as its result, or failed when the text that marks its success
-is missing from the log. The tasks that wait for the job start then, or are planned again as blocked.
+looks at it every JOB_SECONDS through the runner of the subforum's owner, on its pc or over ssh, and keeps what it saw
+for the agents: how long it has run, when its log last grew, and how its log ends. When the log stays quiet for the
+job's `quiet` minutes, or the job runs longer than its agent said, an agent of its role is asked to look into it: to
+let it run, start it again in its place, or end it. Else the hub ends its task when the process ends: done, with the
+end of its log as its result, or failed when the text that marks its success is missing from the log. The tasks
+that wait for the job start then, or are planned again as blocked.
 """
 
 import json
@@ -17,7 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from f9_swarm.config import Config
-from f9_swarm.swarm.board import Board, BoardError, task_ref
+from f9_swarm.swarm.board import Board, BoardError, task_number, task_ref
 
 if TYPE_CHECKING:
     from f9_swarm.swarm.crew import Crew
@@ -28,10 +31,13 @@ JOB_KINDS = ("work", "revise", "answer")  # the tasks whose agents start jobs: t
 JOB_SECONDS = 60.0  # how often the hub looks at each job
 PROBE_SECONDS = 60.0  # how long one look may take, over ssh
 TAIL_BYTES = 3000  # the end of a job's log that its task's result shows
+TAIL_KEPT = 1500  # the end of its log that the hub keeps from its latest look, for the agents to read
+QUIET_MINUTES = 30.0  # how long a job's log may stay quiet, by default, before an agent looks into it
 BLIND_MINUTES = 30.0  # how long the hub fails to look at a job before the Admin hears of it
 SAME_START = 10.0  # seconds within which a process started when the job's did: else another process took its id
 DONE_CHARS = 200  # the text that marks a job's success, at most
 SEPARATOR = "@@f9-swarm-log@@"  # between the age of a job's process and the end of its log, in a look's output
+LIVE = ("open", "assigned", "working")
 
 
 def ssh_name(hosts: dict[str, str], host: str) -> str:
@@ -49,23 +55,25 @@ def ssh_name(hosts: dict[str, str], host: str) -> str:
 
 class Look(NamedTuple):
     """How a job stood at a look: the seconds its process had run, None once it ended; whether its log holds the text
-    that marks its success, once it ended and has one; and the end of its log.
+    that marks its success, once it ended and has one; the end of its log; and the size of its log, None without one.
     """
 
     age: float | None
     marked: bool
     log: str
+    size: int | None = None
 
 
 def probe_command(ssh: str, pid: int, log: str, done: str = "") -> str:
     """Return the shell command that tells how job `pid` on pc `ssh` stands, for `parse_probe`: the seconds its
-    process has run, or, once it ended, how often its log holds `done`; then SEPARATOR and the end of its log. It runs
-    on that pc when it is the one it runs on, else over ssh.
+    process has run, or, once it ended, how often its log holds `done`; the size of its log; then SEPARATOR and the
+    end of its log. It runs on that pc when it is the one it runs on, else over ssh.
     """
     marked = f"grep -c -F -e {shlex.quote(done)} {shlex.quote(log)} 2>/dev/null" if done else "echo 0"
+    file = shlex.quote(log)
     look = (
-        f"age=$(ps -o etimes= -p {int(pid)} | tr -d ' '); echo PS:$age; "
-        f'[ -n "$age" ] || echo DONE:$({marked}); echo {SEPARATOR}; tail -c {TAIL_BYTES} {shlex.quote(log)} 2>&1'
+        f"age=$(ps -o etimes= -p {int(pid)} | tr -d ' '); echo PS:$age; [ -n \"$age\" ] || echo DONE:$({marked}); "
+        f"echo SIZE:$(stat -c %s {file} 2>/dev/null); echo {SEPARATOR}; tail -c {TAIL_BYTES} {file} 2>&1"
     )
     short = ssh.split("@")[-1].split(".")[0]
     over = (
@@ -82,17 +90,55 @@ def parse_probe(output: str) -> Look | None:
     if not found:
         return None
     age: float | None = None
+    size: int | None = None
     marked = False
     seen = False
     for line in head.splitlines():
+        value = line.partition(":")[2].strip()
         if line.startswith("PS:"):
             seen = True
-            value = line[3:].strip()
             age = float(value) if value.isdigit() else None
         elif line.startswith("DONE:"):
-            value = line[5:].strip()
             marked = value.isdigit() and int(value) > 0
-    return Look(age, marked, log.strip("\n")) if seen else None
+        elif line.startswith("SIZE:"):
+            size = int(value) if value.isdigit() else None
+    return Look(age, marked, log.strip("\n"), size) if seen else None
+
+
+def duration(seconds: float) -> str:
+    """Return `seconds` in words: 40 s, 12 min or 2.3 h."""
+    if seconds < 90:
+        return f"{max(seconds, 0):.0f} s"
+    if seconds < 90 * 60:
+        return f"{seconds / 60:.0f} min"
+    return f"{seconds / 3600:.1f} h"
+
+
+def state_line(record: dict[str, Any], now: float) -> str:
+    """Return how a job stands, in a line, as the hub saw it at its latest look."""
+    parts = [f"process {record.get('pid')} on {record.get('host')}"]
+    looked = record.get("looked")
+    if not looked:
+        return f"{parts[0]}, not looked at yet"
+    if record.get("gone"):
+        parts.append("its process ended while an agent looks into it")
+    elif record.get("age") is not None:
+        parts.append(f"running {duration(float(record['age']) + now - float(looked))}")
+    if record.get("grew"):
+        size = record.get("size")
+        bytes_said = f" ({size / 1e6:.1f} MB)" if isinstance(size, int) and size >= 1e5 else ""
+        parts.append(f"its log last grew {duration(now - float(record['grew']))} ago{bytes_said}")
+    parts.append(f"looked at {duration(now - float(looked))} ago")
+    if record.get("blind"):
+        parts.append(f"not seen for {duration(now - float(record['blind']))}, as the hub cannot look at it")
+    return ", ".join(parts)
+
+
+def state_text(record: dict[str, Any], now: float) -> str:
+    """Return how a job stands, with how its log ended at the hub's latest look."""
+    line = f"{state_line(record, now)}. Its log is {record.get('log')}"
+    tail = str(record.get("tail") or "")
+    return f"{line}, which ended so then:\n```\n{tail}\n```" if tail else f"{line}."
 
 
 class Jobs:
@@ -134,11 +180,17 @@ class Jobs:
             if task["kind"] == "job" and not self._stopping.is_set():
                 self.look(task)
 
+    def record(self, job: int) -> dict[str, Any]:
+        """Return what the hub keeps of job `job`: where it runs, and what it saw at its latest look."""
+        found = json.loads(self.board.get(f"job:{job}") or "{}")
+        return found if isinstance(found, dict) else {}
+
     def add(self, agent: str, task: dict[str, Any], data: dict[str, Any]) -> dict[str, Any]:
         """Watch the job that `agent` started in its task `task`, as `data` says: `title`, the pc as `host`, `pid`, the
         `log` file, and optionally the text `done` that its log holds once it succeeded, the `hours` it should take
-        at most, and when its process `started`, as the agent's tool saw it. The tasks that wait for `task` and have
-        not started wait for the job too. Return the job's task, and those tasks.
+        at most, the minutes its log may stay `quiet`, when its process `started`, as the agent's tool saw it, and the
+        job it `replaces`, which it starts again. The tasks that wait for `task` and have not started wait for the job
+        too, and those that waited for the job it replaces wait for it instead. Return the job's task, and those tasks.
         """
         title = " ".join(str(data.get("title") or "").split())
         host = str(data.get("host") or "").strip()
@@ -147,23 +199,34 @@ class Jobs:
         try:
             pid = int(data.get("pid") or 0)
             hours = float(data.get("hours") or 0)
+            quiet = float(QUIET_MINUTES if data.get("quiet") is None else data["quiet"])
             started = float(data["started"]) if data.get("started") else None
         except (TypeError, ValueError):
-            raise BoardError("pid is a number, hours and started numbers too.") from None
+            raise BoardError("pid is a number; hours, quiet and started numbers too.") from None
         if not title or not host:
             raise BoardError("A job needs a title, and the pc it runs on as host.")
         if pid <= 0:
             raise BoardError(f"{pid} is no process id: give $! of the command that started the job.")
         if not log.startswith("/"):
             raise BoardError("Give the log of the job by its whole path, on the pc it runs on.")
-        if len(done) > DONE_CHARS or hours < 0:
-            raise BoardError(f"done is a text of at most {DONE_CHARS} characters, and hours 0 or more.")
+        if len(done) > DONE_CHARS or hours < 0 or quiet < 0:
+            raise BoardError(f"done is a text of at most {DONE_CHARS} characters, and hours and quiet 0 or more.")
+        old = None
+        if data.get("replaces") not in (None, "", 0):
+            number = task_number(data["replaces"])
+            old = self.board.get_task(number) if number is not None else None
+            if old is None or old["kind"] != "job":
+                raise BoardError(f"{data['replaces']} is no job of this subforum: name the job it replaces as t12.")
+            if old["status"] not in ("working", "failed"):
+                raise BoardError(
+                    f"Job {task_ref(old['id'])} is {old['status']}: a job replaces one that runs or failed."
+                )
         ssh = ssh_name(self.hosts, host)
         detail = (
             f"A job that {agent} started in task {task_ref(task['id'])}, which the hub watches: process {pid} on {ssh}, "
             f"its log {log}. It ends when its process ends"
             + (f", and succeeded when its log then holds: {done}." if done else ".")
-            + " Its result is the end of its log; read the whole log on that pc."
+            + " Its result is the end of its log; graph_node shows how it is doing."
         )
         job = self.board.add_task(
             agent, title[: self.config.swarm.title_chars], detail, role=task["role"], priority=task["priority"],
@@ -171,21 +234,42 @@ class Jobs:
         )  # fmt: skip
         now = time.time()
         self.board.update_task(job, status="working", started=now, heartbeat=now)
-        record = {"host": ssh, "pid": pid, "log": log, "done": done, "hours": hours, "started": started, "told": []}
+        record = {
+            "host": ssh, "pid": pid, "log": log, "done": done, "hours": hours, "quiet": quiet, "started": started,
+            "told": [],
+        }  # fmt: skip
         self.board.set(f"job:{job}", json.dumps(record))
         rewired = []
         for other in self.board.tasks():
             if other["status"] in ("open", "assigned") and task["id"] in other["after"] and other["id"] != job:
                 self.board.set_after(other["id"], [*other["after"], job])
                 rewired.append(other["id"])
+        moved = []
+        if old is not None:
+            for other in self.board.tasks():
+                if other["status"] in ("open", "assigned") and old["id"] in other["after"]:
+                    self.board.set_after(
+                        other["id"], [job if number == old["id"] else number for number in other["after"]]
+                    )
+                    moved.append(other["id"])
+            self.board.set(f"job:{old['id']}", json.dumps({**self.record(old["id"]), "replaced_by": job}))
+            if old["status"] == "working":
+                self.crew.cancel(
+                    old["id"],
+                    agent,
+                    f"Job {task_ref(old['id'])} is replaced by job {task_ref(job)}: {agent} started it again.",
+                )
         waits = f"; {', '.join(task_ref(number) for number in rewired)} wait for it too" if rewired else ""
-        self.board.log("job", agent, task_ref(job), f"Job {pid} on {ssh} of {task_ref(task['id'])}{waits}.")
-        return {"id": job, "host": ssh, "rewired": rewired}
+        instead = f"; {', '.join(task_ref(number) for number in moved)} wait for it instead" if moved else ""
+        self.board.log("job", agent, task_ref(job), f"Job {pid} on {ssh} of {task_ref(task['id'])}{waits}{instead}.")
+        return {"id": job, "host": ssh, "rewired": rewired, "moved": moved}
 
     def look(self, task: dict[str, Any]) -> None:
-        """Look at the job of task `task` once: note that it runs, or end its task once its process ended."""
+        """Look at the job of task `task` once: keep what it saw, have an agent look into it when its log stays quiet
+        or it runs too long, and end its task once its process ended, unless an agent looks into it then.
+        """
         key = f"job:{task['id']}"
-        record = json.loads(self.board.get(key) or "{}")
+        record = self.record(task["id"])
         if not record:
             return  # a job of no record has nothing to look at
         record.setdefault("told", [])
@@ -216,49 +300,132 @@ class Jobs:
                 record["started"] = began
             elif abs(began - float(record["started"])) > SAME_START:
                 age = None  # another process took its id: the job's ended
+        record["looked"] = now
+        record["tail"] = found.log[-TAIL_KEPT:]
+        if found.size is not None and found.size != record.get("size"):
+            record["size"] = found.size
+            record["grew"] = now
+        record.setdefault("grew", now)  # counted from the first look
         if age is not None:
-            hours = float(record.get("hours") or 0)
-            if hours and age > hours * 3600 and "long" not in record["told"]:
-                record["told"].append("long")
-                self.board.raise_item(
-                    "admin",
-                    "job",
-                    f"Job {task_ref(task['id'])} ({task['title']}) on {record['host']} has run {age / 3600:.1f} hours, "
-                    f"longer than the {hours:g} its agent said: let it run, or cancel its task, which stops the watch "
-                    "and not the job.",
-                    stakes=1,
-                )
+            record["age"] = age
+            self.tend(task, record, age, now)
             self.board.set(key, json.dumps(record))
             return
+        record["age"] = None
+        if self.tended(record):  # an agent looks into it, and may start it again in its place, or end it
+            record["gone"] = record.get("gone") or now
+            self.board.set(key, json.dumps(record))
+            return
+        self.board.set(key, json.dumps(record))
         self.end(task, record, found)
 
-    def end(self, task: dict[str, Any], record: dict[str, Any], found: Look) -> None:
-        """End the task of a job whose process ended: done with the end of its log, or failed when its log lacks the
-        text that marks its success. The Admin hears of a failed job that no task waits for, as nothing else would
-        take it up.
+    def tended(self, record: dict[str, Any]) -> bool:
+        """Return whether an agent looks into the job of `record` now."""
+        number = record.get("tended")
+        found = self.board.get_task(int(number)) if number else None
+        return found is not None and found["status"] in LIVE
+
+    def tend(self, task: dict[str, Any], record: dict[str, Any], age: float, now: float) -> None:
+        """Have an agent look into job `task`, which runs, when its log has not grown for its `quiet` minutes, once
+        for each quiet spell, or when it runs longer than its agent said, once; one look at a time.
+        """
+        if self.tended(record):
+            return
+        reason = None
+        quiet = float(record.get("quiet", QUIET_MINUTES) or 0)
+        grew = float(record.get("grew") or now)
+        if quiet and now - grew >= quiet * 60 and record.get("quiet_told") != grew:
+            record["quiet_told"] = grew
+            reason = f"its log has not grown for {duration(now - grew)}"
+        hours = float(record.get("hours") or 0)
+        if reason is None and hours and age > hours * 3600 and "long" not in record["told"]:
+            record["told"].append("long")
+            reason = f"it has run {duration(age)}, longer than the {hours:g} h its agent said"
+        if reason is not None:
+            record["tended"] = self.ask_look(task, record, reason, now)
+
+    def ask_look(self, task: dict[str, Any], record: dict[str, Any], reason: str, now: float) -> int:
+        """Ask how job `task` is doing, for `reason`, and give an agent of its role, with bash, the task to look into
+        it; return that task. The hub does not end the job while it runs.
+        """
+        ref = task_ref(task["id"])
+        chars = self.config.swarm.title_chars
+        question = self.board.post(
+            "hub", "question", f"How is job {ref} doing? {reason[0].upper()}{reason[1:]}"[:chars],
+            f"Job {ref} ({task['title']}): {state_text(record, now)}", task=task["id"], subforum=task["subforum"],
+            whole=True,
+        )  # fmt: skip
+        detail = (
+            f"The hub watches job {ref}, {task['title']}, and {reason}. Find out how it is doing: read its log, and "
+            "look at its process on its pc, such as with ps and nvidia-smi. Then act:\n"
+            "- it works, only slowly: report answered, saying so, and it runs on;\n"
+            "- it is stuck or broken: stop it, start it again so that it outlives your task, and hand the new one to "
+            f"the hub with watch_job, with replaces {ref}, so that what waits for {ref} waits for it;\n"
+            "- it did what it was for, such as a training that converged, or it cannot work: stop it if it still "
+            f"runs, and end it with end_job, done or failed, saying why.\n"
+            f"While this task runs, the hub does not end {ref} by itself. Report answered with what you found and did, "
+            "or unknown with what you checked.\n\n"
+            f"How it stood at the hub's latest look: {state_text(record, now)}"
+        )
+        look = self.board.add_task(
+            "hub", f"Look into job {ref}: {reason}"[:chars], detail, role=task["role"], priority=1, parent=task["id"],
+            subforum=task["subforum"], kind="answer", post=question, tools=["bash"],
+        )  # fmt: skip
+        self.board.log("job", "hub", ref, f"Job {ref}: {reason}; {task_ref(look)} looks into it.")
+        return look
+
+    def end_by(self, agent: str, number: int, outcome: str, why: str) -> int:
+        """End job `number` as agent `agent` says, `outcome` done or failed for `why`, such as after it stopped a
+        training that converged; return its result.
+        """
+        task = self.board.get_task(number)
+        if task is None or task["kind"] != "job":
+            raise BoardError(f"{task_ref(number)} is no job of this subforum.")
+        if task["status"] != "working":
+            raise BoardError(f"Job {task_ref(number)} is {task['status']} already.")
+        if outcome not in ("done", "failed"):
+            raise BoardError(f"A job ends done or failed, not {outcome}.")
+        if not why.strip():
+            raise BoardError("Say why you end it.")
+        record = self.record(number)
+        post = self.end(task, record, Look(None, False, str(record.get("tail") or "")), outcome, why, agent)
+        if post is None:
+            raise BoardError(f"Job {task_ref(number)} ended meanwhile.")
+        return post
+
+    def end(
+        self, task: dict[str, Any], record: dict[str, Any], found: Look, outcome: str = "", why: str = "", by: str = ""
+    ) -> int | None:
+        """End the task of a job: done with the end of its log, or failed when its log lacks the text that marks its
+        success, once its process ended; or as agent `by` says, `outcome` for `why`. Return its result, None when it
+        was over already. The Admin hears of a failed job that no task waits for, as nothing else would take it up.
         """
         current = self.board.get_task(task["id"])
         if current is None or current["status"] != "working":
-            return  # cancelled meanwhile
+            return None  # cancelled meanwhile
         done = str(record.get("done") or "")
-        failed = bool(done) and not found.marked and done not in found.log
+        if outcome:
+            failed = outcome == "failed"
+            said = f"{by} ended it: {why.strip()}"
+        else:
+            failed = bool(done) and not found.marked and done not in found.log
+            lacks = f" Its log lacks `{done}`, the text that marks its success." if failed else ""
+            said = f"Process {record['pid']} on {record['host']} ended.{lacks}"
         head = "Job failed" if failed else "Job ended"
         title = f"{head}: {task['title']}"[: self.config.swarm.title_chars]
-        why = f"Its log lacks `{done}`, the text that marks its success." if failed else ""
-        body = (
-            f"Process {record['pid']} on {record['host']} ended. {why} The end of its log, {record['log']}:\n\n"
-            f"```\n{found.log[-TAIL_BYTES:]}\n```"
-        )
+        log = found.log[-TAIL_BYTES:]
+        body = f"{said} The end of its log, {record['log']}:\n\n```\n{log}\n```" if log else said
         post = self.board.post("hub", "finding", title, body, task=task["id"], subforum=task["subforum"], whole=True)
         self.board.update_task(task["id"], status="failed" if failed else "done", result=post)
-        self.board.log("job", "hub", task_ref(task["id"]), f"{head}: process {record['pid']} on {record['host']}.")
+        self.board.log("job", by or "hub", task_ref(task["id"]), f"{head}: {said}")
         waited = any(task["id"] in other["after"] and other["status"] != "cancelled" for other in self.board.tasks())
         if failed and not waited:
             self.board.raise_item(
                 "admin",
                 "job",
-                f"Job {task_ref(task['id'])} ({task['title']}) failed: its log lacks `{done}`. See #{post}; no task "
-                "waits for it, so plan what it was for again, or let it be.",
+                f"Job {task_ref(task['id'])} ({task['title']}) failed: {said} See #{post}; no task waits for it, so "
+                "plan what it was for again, or let it be."[:600],
                 stakes=2,
                 post=post,
             )
+        return post

@@ -67,7 +67,7 @@ from f9_swarm.swarm.closures import labels_of, register, status, table
 from f9_swarm.swarm.crew import PLANNING_KINDS, TASK_TOOLS, Crew, efforts_of
 from f9_swarm.swarm.executor import Executor
 from f9_swarm.swarm.indico import IndicoError, indico_tools
-from f9_swarm.swarm.jobs import JOB_KINDS, Jobs
+from f9_swarm.swarm.jobs import JOB_KINDS, Jobs, state_text
 from f9_swarm.swarm.library import Library
 from f9_swarm.swarm.lifecycle import check_time, discard, files_of, time_left, time_text
 from f9_swarm.swarm.powers import Actor, Forbidden, PowersConfig
@@ -869,6 +869,17 @@ class Hub:
         if task["kind"] not in JOB_KINDS:
             raise BoardError(f"A task of {task['kind']} starts no jobs: the work does.")
         return self.jobs.add(actor.name, task, data)
+
+    def end_job(self, actor: Actor, number: int, data: dict[str, Any]) -> dict[str, Any]:
+        """End job `number` as agent `actor` says, from a task of the work it works on: `data["outcome"]` done or
+        failed, for `data["why"]`, such as a training it stopped as it converged; return the job's result.
+        """
+        found = self.board.actor(actor.name)
+        working = self.board.get_task(int(found["task"])) if found is not None and found["task"] else None
+        if working is None or working["kind"] not in JOB_KINDS:
+            raise BoardError("End a job from a task of the work that you work on.")
+        outcome, why = str(data.get("outcome") or ""), str(data.get("why") or "")
+        return {"post": self.jobs.end_by(actor.name, number, outcome, why)}
 
     def rewire(self, actor: Actor, task_id: int, data: dict[str, Any]) -> list[int]:
         """Change what task `task_id` waits for, for `actor`, a planner or the Admin: add the tasks of `data["add"]`, by
@@ -2169,8 +2180,12 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
             if skill is None:
                 raise NotFound(f"The subforum has no skill {parts[1]}.")
             return dataclasses.asdict(skill)
-        if parts == ["tasks"]:
-            return board.tasks(query.get("status"))
+        if parts == ["tasks"]:  # a job's with how it stands, as the hub last saw it
+            now = time.time()
+            return [
+                {**task, "job": state_text(hub.jobs.record(task["id"]), now)} if task["kind"] == "job" else task
+                for task in board.tasks(query.get("status"))
+            ]
         if parts == ["graph"]:  # the work as a graph, which the Graph tab draws
             return hub.crew.graph().to_json()
         if parts == ["graph", "frontier"]:  # what is ready, blocked, waiting, under way and finished, by area
@@ -2299,6 +2314,8 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
             return hub.plan(actor, data)
         if parts == ["jobs"]:  # a long job an agent started, for the hub to watch
             return hub.watch_job(actor, data)
+        if len(parts) == 3 and parts[0] == "jobs" and parts[2] == "end":  # a job an agent ends, as it says
+            return hub.end_job(actor, _int(parts[1], "job"), data)
         if len(parts) == 3 and parts[0] == "tasks" and parts[2] == "after":  # what a task waits for, rewired
             return {"after": hub.rewire(actor, _int(parts[1], "task"), data)}
         if parts == ["decide"]:
