@@ -220,6 +220,12 @@ def test_the_user_comments_on_posts_from_a_private_url(running, tmp_path):
         with pytest.raises(HubError, match=message):
             user.post(path, data)
     assert user.post("/api/budget", {"budget_usd": 2})["budget_usd"] == 2.0  # its caps are its owner's, and stopping
+    assert user.post("/api/budget", {"time_limit_minutes": 1800})["time_limit_minutes"] == 1800.0  # its time limit too
+    with pytest.raises(HubError, match="Only its owner, or a master, changes the time limit"):
+        admin.post("/api/budget", {"time_limit_minutes": 60})  # never its Admin
+    with pytest.raises(HubError, match="must not be negative"):
+        user.post("/api/budget", {"time_limit_minutes": -60})
+    assert admin.get("/api/state")["time_limit_minutes"] == 1800.0
     assert user.get("/api/inbox")  # the user reads what the viewer reads
     assert admin.get("/api/state")["agents"] == 0  # the user is no agent of the crew
     page = httpx.get(f"{admin.base}/", params={"token": token.read_text()}, timeout=5).text

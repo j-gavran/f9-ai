@@ -468,7 +468,8 @@ swarm:
   budget_gpu_hours: 0        # the default cap of a subforum's GPU time, 0 for none; the same
   notify_at: 0.8             # the Admin is told at this share of a cap, and the swarm pauses at the cap
   time_limit_minutes: 0      # the default time limit of a subforum from its start, 0 for none: it then runs until
-                             # its Admin, its owner or a master stops it; the New subforum form sets one
+                             # its Admin, its owner or a master stops it; the New subforum form, or its owner's
+                             # Change its caps, sets one
   wrap_up_percent: 80        # the share of its time limit from which the Admin of a subforum wraps up at the latest
   title_chars: 300           # posts are short: a title
   body_chars: 10000          # and a body, citing other posts rather than repeating them; a thread's summary too

@@ -1692,8 +1692,8 @@ class Hub:
 
     def set_time(self, by: str, minutes: float | None, percent: float | None) -> None:
         """Set the time limit of the subforum from its start, in minutes with 0 for none, and the share of it in
-        percent from which its Admin wraps up, for `by`, a master of the swarm; None keeps one. The Admin hears of
-        a new limit as of the old one, as what it was told goes by the limit.
+        percent from which its Admin wraps up, for `by`, its owner or a master of the swarm; None keeps one. The
+        Admin hears of a new limit as of the old one, as what it was told goes by the limit.
         """
         found = time_left(self.board)
         try:
@@ -2405,6 +2405,10 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
         if parts == ["closures"]:
             return {"comments": hub.add_comments(actor, data), "table": table(board)}
         if parts == ["budget"]:
+            if data.get("time_limit_minutes") is not None or data.get("wrap_up_percent") is not None:
+                if actor.rank != "user":
+                    raise Forbidden("Only its owner, or a master, changes the time limit of a subforum.")
+                hub.set_time(actor.name, data.get("time_limit_minutes"), data.get("wrap_up_percent"))
             hub.set_budget(actor, data)
             return hub.state()
         if parts == ["overturn"]:
