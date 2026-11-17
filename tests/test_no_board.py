@@ -47,7 +47,7 @@ from f9_swarm.swarm.quota import EXTRA_VARIABLE, LIMIT_EXIT
 from f9_swarm.swarm.relays import Relays
 from f9_swarm.swarm.resources import AGENTS_GUIDE, ATLAS_GUIDE, AssistantTools, ResourceTools, user_client
 from f9_swarm.swarm.subagents import KEEP_SECONDS, Subagents
-from f9_swarm.swarm.tools import CODE_GUIDE, KNOWLEDGE_GUIDE
+from f9_swarm.swarm.tools import CODE_GUIDE, KNOWLEDGE_GUIDE, arxiv_query
 from f9_swarm.swarm.translate import called_tools
 
 GLM = {"backend": "cern", "family": "glm", "id": "glm-x", "context": 8192, "max_tokens": 4096}
@@ -328,6 +328,30 @@ def test_an_agent_reads_the_shared_sources_when_you_are_logged_in(config, tmp_pa
     assert tools.call("knowledge_search", json.dumps({"query": "charm"})).startswith("arxiv-1 [paper] Charm #charm")
 
 
+def test_plain_words_find_the_arxiv_papers_that_have_them_all(config, tmp_path):
+    assert arxiv_query("ttH H->cc to charm") == "all:ttH AND all:H AND all:cc AND all:charm"  # arXiv ORs plain words
+    assert arxiv_query("flow-matching anomaly detection 13.6") == (
+        "all:flow-matching AND all:anomaly AND all:detection AND all:13.6"
+    )
+    for query in ("ti:charm AND cat:hep-ex", 'abs:"charm Yukawa"', "charm OR bottom", "(charm)"):
+        assert arxiv_query(query) == query  # in arXiv's query language: as it is
+    assert arxiv_query("the of") == "the of"  # nothing but the words arXiv leaves out
+    searched = []
+
+    class Client:
+        def get(self, path: str, **params: Any) -> Any:
+            searched.append(params["q"])
+            return []
+
+    tools = ResourceTools(tmp_path, "read", config.tools, Client())
+    assert tools.call("arxiv_search", json.dumps({"query": "ttH charm"})) == (
+        "No paper on arXiv has all of these words, searched as all:ttH AND all:charm: leave some out, or join them "
+        "with OR in arXiv's query language."
+    )
+    assert tools.call("arxiv_search", json.dumps({"query": "ti:ttH"})) == "arXiv has nothing for that search."
+    assert searched == ["all:ttH AND all:charm", "ti:ttH"]
+
+
 def test_your_claude_starts_agents_from_the_swarms_pledge_and_waits_for_their_reports(config, tmp_path):
     started: list[dict[str, Any]] = []
     agents: dict[str, dict[str, Any]] = {}
@@ -340,7 +364,10 @@ def test_your_claude_starts_agents_from_the_swarms_pledge_and_waits_for_their_re
             if path == "/api/subagents":
                 started.append(data)
                 name = f"a{len(started)}"
-                agents[name] = {**data, "id": name, "status": "waiting", "runner": "", "started": 0, "result": {}}
+                agents[name] = {
+                    **data, "id": name, "status": "waiting", "runner": "", "started": 0, "result": {},
+                    "created": len(started),
+                }  # fmt: skip
                 return agents[name]
             assert path == "/api/subagents/a1/stop"
             agents["a1"]["status"] = "stopped"
@@ -383,6 +410,10 @@ def test_your_claude_starts_agents_from_the_swarms_pledge_and_waits_for_their_re
     patch = config.state_dir / "subagents" / "a2.patch"  # yours, kept beside your runs
     assert f"Its changes, to a.py: the patch {patch}. Review it, and apply it in {proj}" in report
     assert patch.is_file() and (proj / "a.py").read_text() == "x = 1\n"  # your folder stays as it is, till you apply
+    assert tools.call("agent_status", "{}") == (
+        "- a2 done, on claude, mode write, with a patch: Fix a.py\n- a1 done, on glm, mode none: Find the charm paper.\n"
+        "agent_status with ids gives their reports."
+    )  # without ids, a line each, the newest first, and no reports
     assert (
         tools.call("stop_agent", json.dumps({"id": "a1"})) == "Agent a1 is stopped: its transcript stays where it ran."
     )

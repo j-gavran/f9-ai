@@ -94,12 +94,12 @@ Your Claude Code then has the tools of server `f9-swarm`:
 | Tool | What it does |
 |---|---|
 | `knowledge_search`, `knowledge_read` | the group's knowledge base: search it by meaning and words, and read a document, its summary or a passage |
-| `arxiv_search` | arXiv, in its query language |
+| `arxiv_search` | arXiv, in its query language; plain words find the papers that have them all |
 | `code_list_projects`, `code_read` and the other `code_` tools | the group's [code base](../swarm/code-base.md): its repositories, their files, and every tool of codebase-memory-mcp that reads their indexes, such as `code_search_graph`, `code_trace_path` and `code_get_architecture` |
 | ATLAS Search's tools | when you added your ATLAS token, see [ATLAS Search](../swarm/atlas.md) |
 | `models` | the swarm's models: where each runs, and what it costs |
 | `start_agent` | an agent of the swarm on a task, in the background: on a model of the swarm, with the tools of its mode on a copy of a folder, and the shared sources; from the whole pledge, in your fair share. Start several to work side by side |
-| `agent_status` | the agents you started: waiting for their turn, running, or their reports, with the patch of what each changed; it waits for them, up to 10 minutes |
+| `agent_status` | the agents you started, a line each; with their ids, each one waiting for its turn, running, or its report, with the patch of what it changed; it waits for them, up to 10 minutes |
 | `stop_agent` | stops one |
 | `reserve_pc` | keeps the swarm off the GPU of a pc you need: from now for 30 minutes, as `f9-swarm complain` does, or as long as you ask, up to a week; or from a time to come until another, such as for a night. Its servers there stop as it begins |
 | `release_pc` | gives a pc you reserved back to the swarm before then, or cancels your next reservation of it |

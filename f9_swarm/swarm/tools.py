@@ -1,6 +1,7 @@
 """The tools of a swarm's agent besides its file tools: the board, direct messages and the report of its task."""
 
 import json
+import re
 import subprocess
 import time
 from collections.abc import Callable
@@ -8,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from f9_swarm.agents.tools import ToolError, Tools, ToolsConfig, truncate
-from f9_swarm.atlas.search import McpError
+from f9_swarm.atlas.search import McpError, compact
 from f9_swarm.swarm.board import MEMBER_TYPES, VOTED_TYPES, ref_of, task_number, task_ref
 from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.codebase import PROJECT, TOOLS, tool_specs
@@ -29,6 +30,15 @@ TEXT_FILES = (".md", ".tex", ".txt", ".bib", ".json", ".py", ".yaml")  # the fil
 TOPICS_SHOWN = 600  # topics of the knowledge base that knowledge_topics names, the most used first
 ABSTRACT_CHARS = 1200  # of an abstract in arxiv_search, at most
 ARXIV_ROOM = 24000  # of the abstracts of one arxiv_search together: many papers get shorter ones
+# A search in arXiv's query language: a field, a boolean operator, a group or a phrase.
+ARXIV_LANGUAGE = re.compile(r"\b(?:ti|au|abs|co|jr|cat|rn|id|all):|\b(?:AND|OR|ANDNOT)\b|[()\"]")
+ARXIV_WORD = re.compile(r"[^\W_]+(?:[-.][^\W_]+)*")  # such as ttH, flow-matching or 13.6: H->cc is H and cc
+# The words arXiv leaves out of its index: a search that must have one finds nothing.
+ARXIV_STOP = frozenset(
+    "a an and are as at be but by for if in into is it no not of on or such that the their then there these they "
+    "this to was will with".split()
+)
+ATLAS_RETRY = 2.0  # seconds before the one retry of a call that ATLAS Search's server did not route to its tool
 LINK_ORDER = ("similar", "cited by", "named by", "cites", "links")  # the closest kinds first
 REPORTS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "work": (
@@ -450,7 +460,8 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
 SKILL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "arxiv_search": (
         "Search arXiv, in its query language: ti: for the title, abs: the abstract, au: an author, cat: a category "
-        "such as hep-ex or hep-ph, joined with AND, OR and ANDNOT, such as ti:charm AND cat:hep-ex. Returns each "
+        "such as hep-ex or hep-ph, joined with AND, OR and ANDNOT, such as ti:charm AND cat:hep-ex. Plain words "
+        "find the papers that have all of them, in any field. Returns each "
         "paper's id, year, title, authors and abstract, shorter when many come back, the most relevant first, and "
         "whether the knowledge base has it already.",
         {
@@ -914,9 +925,16 @@ class SourceTools(CodeTools):
         if not isinstance(kwargs, dict) or self.atlas is None:
             return "Error: arguments must be a JSON object."
         try:
-            return truncate(self.atlas.call(name, kwargs), self.config.max_output_chars)
+            text = self.atlas.call(name, kwargs)
         except McpError as e:
-            return f"Error: {e}"
+            if "Unknown tool" not in str(e):
+                return f"Error: {e}"
+            time.sleep(ATLAS_RETRY)  # its server lost the tool for a moment, as it does now and then
+            try:
+                text = self.atlas.call(name, kwargs)
+            except McpError as again:
+                return f"Error: {again}"
+        return truncate(compact(name, text), self.config.max_output_chars)
 
     def _knowledge_search(self, query: str, k: int = 8, topic: str = "") -> str:
         if not query.strip():
@@ -968,7 +986,8 @@ class SourceTools(CodeTools):
 
     def _arxiv_search(self, query: str, max: int = 10) -> str:  # noqa: A002  the name the model sees
         lines = []
-        papers = self.client.get("/api/knowledge/arxiv", q=query, max=int(max))
+        searched = arxiv_query(query)
+        papers = self.client.get("/api/knowledge/arxiv", q=searched, max=int(max))
         chars = min(ABSTRACT_CHARS, ARXIV_ROOM // (len(papers) or 1))  # of each abstract: max is the parameter
         for paper in papers:
             have = " [in the knowledge base]" if paper.get("in_base") else ""
@@ -977,7 +996,22 @@ class SourceTools(CodeTools):
             if len(abstract) > chars:
                 abstract = abstract[: chars - 3] + "..."
             lines.append(f"arXiv:{paper['id']} ({paper['year']}) {paper['title']}{have}; {authors}\n  {abstract}")
-        return "\n".join(lines) or "arXiv has nothing for that search."
+        if lines or searched == query:
+            return "\n".join(lines) or "arXiv has nothing for that search."
+        return (
+            f"No paper on arXiv has all of these words, searched as {searched}: leave some out, or join them with OR "
+            "in arXiv's query language."
+        )
+
+
+def arxiv_query(text: str) -> str:
+    """Return search `text` in arXiv's query language: as it is when it uses that language, else its words joined
+    with AND, as arXiv joins plain words with OR and so finds the papers that have any one of them.
+    """
+    if ARXIV_LANGUAGE.search(text):
+        return text
+    words = [word for word in ARXIV_WORD.findall(text) if word.lower() not in ARXIV_STOP]
+    return " AND ".join(f"all:{word}" for word in words) or text
 
 
 class SwarmTools(SourceTools, Tools):

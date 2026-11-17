@@ -59,6 +59,7 @@ AGENTS_GUIDE = (
 )
 AGENT_STATES = ("running", "done", "failed", "stopped")
 WAIT_MAX = 600.0  # seconds that agent_status waits at most for agents to end
+TASK_CHARS = 160  # of an agent's task in the list of agent_status
 POLL = 2.0  # seconds between looks at the agents it waits for
 
 
@@ -200,11 +201,12 @@ ASSISTANT_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         ["task"],
     ),
     "agent_status": (
-        "Show the agents you started: each one running, or its report once it is over, with its status, its cost "
-        "and the patch of what it changed, a file of yours to review and apply with git apply. With wait, it waits "
-        "up to that many seconds, at most 600, until those of ids are all over.",
+        "Show the agents you started. Without ids, a line for each, the newest first: its state, model, cost and "
+        "task. With ids, those agents: each one running, or its report once it is over, with its cost and the patch "
+        "of what it changed, a file of yours to review and apply with git apply. With wait, it waits up to that "
+        "many seconds, at most 600, until those of ids, or all of yours without ids, are over.",
         {
-            "ids": {"type": "array", "items": {"type": "string"}, "description": "The agents; empty for all"},
+            "ids": {"type": "array", "items": {"type": "string"}, "description": "The agents whose reports you want"},
             "wait": {"type": "number", "description": "Seconds to wait for them to end, 0 by default"},
         },
         [],
@@ -305,8 +307,8 @@ class AssistantTools(ResourceTools):
             return f"Error: arguments are not valid JSON ({e}): {arguments[:500]}"
         if not isinstance(kwargs, dict):
             return "Error: arguments must be a JSON object."
-        try:
-            return str(getattr(self, f"_{name}")(**kwargs))
+        try:  # capped as the other tools are: Claude Code refuses a much longer answer
+            return truncate(str(getattr(self, f"_{name}")(**kwargs)), self.config.max_output_chars)
         except (ToolError, ValueError, OSError) as e:
             return f"Error: {e}"
         except TypeError as e:
@@ -338,6 +340,12 @@ class AssistantTools(ResourceTools):
             if not any(agent["status"] in ("waiting", "running") for agent in agents) or time.time() >= deadline:
                 break
             time.sleep(POLL)
+        if not wanted:
+            newest = sorted(agents, key=lambda agent: -float(agent.get("created") or 0))
+            lines = [summary(agent) for agent in newest]
+            return (
+                "\n".join([*lines, "agent_status with ids gives their reports."]) if lines else "You started no agent."
+            )
         missing = [agent for agent in wanted if agent not in {found["id"] for found in agents}]
         lines = [describe(agent, fetch_patch(self.swarm, agent)) for agent in agents]
         lines += [f"Agent {agent}: no agent of yours, or over for long." for agent in missing]
@@ -422,6 +430,21 @@ def fetch_patch(config: Config, agent: dict[str, Any]) -> Path | None:
             logger.warning(f"The patch of agent {agent['id']} is out of reach: {e}")
             return None
     return mine
+
+
+def summary(agent: dict[str, Any]) -> str:
+    """Return a subagent in a line, as agent_status lists them: its id, state, model, cost and the start of its task."""
+    found = agent.get("result") or {}
+    state = str(agent["status"])
+    if state == "running":
+        state += f" for {(time.time() - float(agent['started'])) / 60:.0f} min"
+    elif agent.get("ended"):
+        state += f" {(time.time() - float(agent['ended'])) / 60:.0f} min ago"
+    cost = f", ${float(found['cost_usd']):.3f}" if found.get("cost_usd") else ""
+    patch = ", with a patch" if found.get("patch") else ""
+    task = " ".join(str(agent["task"]).split())
+    task = f"{task[: TASK_CHARS - 3]}..." if len(task) > TASK_CHARS else task
+    return f"- {agent['id']} {state}, on {agent['model']}, mode {agent['mode']}{cost}{patch}: {task}"
 
 
 def describe(agent: dict[str, Any], patch: Path | None = None) -> str:
