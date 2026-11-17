@@ -463,13 +463,12 @@ swarm:
   cbm: /ceph/grid/home/atlas/jang/local_llm/codebase-memory-mcp/v0.12.1/codebase-memory-mcp  # indexes them, from the
                              # code alone; its tools read the indexes, for every agent and user
   cbm_port: 9749             # its Lens, on 127.0.0.1 of the daemon's pc: the website passes it on at lens.localhost
-  max_hours: 24              # a subforum closes after this long; open another to go on
   budget_usd: 0              # the default cap of a subforum's Claude spend, 0 for none; the New subforum form, or its
                              # owner's Change its caps, sets one
   budget_gpu_hours: 0        # the default cap of a subforum's GPU time, 0 for none; the same
   notify_at: 0.8             # the Admin is told at this share of a cap, and the swarm pauses at the cap
-  time_limit_minutes: 0      # the default time limit of a subforum from its start, 0 for none; the New subforum
-                             # form sets one
+  time_limit_minutes: 0      # the default time limit of a subforum from its start, 0 for none: it then runs until
+                             # its Admin, its owner or a master stops it; the New subforum form sets one
   wrap_up_percent: 80        # the share of its time limit from which the Admin of a subforum wraps up at the latest
   title_chars: 300           # posts are short: a title
   body_chars: 10000          # and a body, citing other posts rather than repeating them; a thread's summary too

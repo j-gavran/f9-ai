@@ -640,7 +640,7 @@ class Swarm:
                 "agents": sum(1 for actor in board.actors() if actor["spec"] and actor["status"] != "retired"),
                 "usd": spend["usd"], "gpu_hours": spend["gpu_hours"], "run_on": board.get("run_on") or "any",
                 "crew": bool(board.get("crew")), "closed": float(board.get("closed") or 0),
-                "time": time_left(board, self.config.swarm.max_hours),
+                "time": time_left(board),
             })  # fmt: skip
         return sorted(found, key=lambda item: -item["created"])
 
