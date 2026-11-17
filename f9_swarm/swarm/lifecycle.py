@@ -36,7 +36,6 @@ class SwarmConfig:
     code_dir: str = ""  # the code base: the repositories the users add, which their runners clone; empty: none
     cbm: str = ""  # codebase-memory-mcp, which indexes the code base's repositories on the daemon's pc; empty: none
     cbm_port: int = 9749  # its Lens's port on 127.0.0.1 of the daemon's pc, which the website passes on
-    max_hours: float = 8.0  # a swarm stops after this long, below the lifetime of a Kerberos ticket
     budget_usd: float = 0.0  # the default cap of a subforum's Claude spend: 0 for none
     budget_gpu_hours: float = 0.0  # the default cap of a subforum's GPU time: 0 for none
     notify_at: float = 0.8  # the share of a cap at which the Admin is told
@@ -135,7 +134,7 @@ class SwarmConfig:
             raise ValueError("swarm.admin_wakes_per_hour must be positive, admin_wait_minutes not negative.")
         self.dir = str(self.dir)
         self.skip_hosts = [str(host) for host in self.skip_hosts]
-        positive = ("max_hours", "notify_at", "refresh", "meter_every")
+        positive = ("notify_at", "refresh", "meter_every")
         for name in positive:
             setattr(self, name, float(getattr(self, name)))
             if getattr(self, name) <= 0:
@@ -181,17 +180,20 @@ def check_time(minutes: Any, percent: Any) -> tuple[float, float]:
     return minutes, percent
 
 
-def time_left(board: Board, max_hours: float, now: float | None = None) -> dict[str, Any]:
+OVER_GRACE = 30.0  # minutes past its time limit after which the hub closes a subforum its Admin did not stop
+
+
+def time_left(board: Board, now: float | None = None) -> dict[str, Any]:
     """Return the time of subforum `board` since its start: the minutes used, its time limit and wrap-up share if
     it has a limit, the minutes and the percent of the limit left, the minutes until it wraps up, and its phase:
-    plan before the wrap-up share, wrap from it, over past the limit; none without a limit. A subforum closes by
-    itself after `max_hours` all the same.
+    plan before the wrap-up share, wrap from it, over past the limit; none without a limit, when nothing but its
+    Admin, its owner or a master closes it. The hub closes one OVER_GRACE minutes past its limit.
     """
     now = time.time() if now is None else now
     used = max(0.0, (now - float(board.get("created") or now)) / 60)
     limit = float(board.get("time_limit_minutes") or 0)
     percent = float(board.get("wrap_up_percent") or 0) or 100.0
-    found: dict[str, Any] = {"used": used, "limit": limit, "wrap_percent": percent, "close": max_hours * 60}
+    found: dict[str, Any] = {"used": used, "limit": limit, "wrap_percent": percent}
     if limit <= 0:
         return {**found, "phase": "none", "left": None, "left_percent": None, "wrap_in": None}
     left = limit - used
@@ -204,14 +206,15 @@ def time_text(found: dict[str, Any]) -> str:
     """Return the time of a subforum, as `time_left` gives it, in a sentence for its Admin."""
     if found["phase"] == "none":
         return (
-            f"{found['used']:.0f} minutes since the start. No time limit: wrap up as soon as the goal is met; the "
-            f"subforum closes by itself after {found['close']:.0f} minutes."
+            f"{found['used']:.0f} minutes since the start. No time limit: wrap up as soon as the goal is met, and "
+            "stop the swarm once the final report is written, as nothing else closes it."
         )
     limit, percent = found["limit"], found["wrap_percent"]
     if found["phase"] == "over":
         return (
             f"the time limit of {limit:.0f} minutes is over, by {-found['left']:.0f} minutes: write the final report "
-            "with write_report now, with what is done, and stop the swarm."
+            f"with write_report now, with what is done, and stop the swarm; the hub closes it {OVER_GRACE:g} minutes "
+            "past the limit."
         )
     left = f"{found['left']:.0f} of {limit:.0f} minutes left ({found['left_percent']:.0f}% of the time limit)"
     if found["phase"] == "wrap":

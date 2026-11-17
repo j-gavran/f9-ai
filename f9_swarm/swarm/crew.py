@@ -1824,7 +1824,7 @@ class Crew:
 
     def wrapping(self) -> bool:
         """Return whether the subforum wraps up: the wrap-up share of its time limit is used, or the limit itself."""
-        return time_left(self.board, self.settings.max_hours)["phase"] in ("wrap", "over")
+        return time_left(self.board)["phase"] in ("wrap", "over")
 
     def work_left(self) -> bool:
         """Return whether work keeps the goal open: a task of DONE_KINDS waits, runs or is in review."""

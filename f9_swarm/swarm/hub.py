@@ -69,7 +69,7 @@ from f9_swarm.swarm.executor import Executor
 from f9_swarm.swarm.indico import IndicoError, indico_tools
 from f9_swarm.swarm.jobs import JOB_KINDS, Jobs, state_text
 from f9_swarm.swarm.library import Library
-from f9_swarm.swarm.lifecycle import check_time, discard, files_of, time_left, time_text
+from f9_swarm.swarm.lifecycle import OVER_GRACE, check_time, discard, files_of, time_left, time_text
 from f9_swarm.swarm.powers import Actor, Forbidden, PowersConfig
 from f9_swarm.swarm.reputation import Reputation
 from f9_swarm.swarm.roles import NAME, RESERVED, SKILL_TOOLS, CrewFile, slots, spec_of
@@ -1692,10 +1692,10 @@ class Hub:
 
     def set_time(self, by: str, minutes: float | None, percent: float | None) -> None:
         """Set the time limit of the subforum from its start, in minutes with 0 for none, and the share of it in
-        percent from which its Admin wraps up, for `by`, a master of the swarm; None keeps one. The Admin hears of
-        a new limit as of the old one, as what it was told goes by the limit.
+        percent from which its Admin wraps up, for `by`, its owner or a master of the swarm; None keeps one. The
+        Admin hears of a new limit as of the old one, as what it was told goes by the limit.
         """
-        found = time_left(self.board, self.settings.max_hours)
+        found = time_left(self.board)
         try:
             minutes, percent = check_time(
                 found["limit"] if minutes is None else minutes, found["wrap_percent"] if percent is None else percent
@@ -1779,11 +1779,12 @@ class Hub:
 
     def check_time(self) -> None:
         """Wake the Admin once when the subforum reaches the wrap-up share of its time limit, and once when the limit
-        is over: it plans for the time, and the hub stops nothing for it.
+        is over: it plans for the time. The hub closes the subforum OVER_GRACE minutes past its limit, if its Admin
+        did not; one without a limit runs until its Admin, its owner or a master stops it.
         """
         if self.board.get("status") != "running":
             return
-        found = time_left(self.board, self.settings.max_hours)
+        found = time_left(self.board)
         if found["phase"] not in ("wrap", "over"):
             return
         told = f"{found['phase']} {found['limit']:g}"
@@ -1800,6 +1801,15 @@ class Hub:
         else:
             subject = f"The time is up: {time_text(found)}"
         self.board.raise_item("admin", "time", subject, stakes=3)
+
+    def check_limit(self) -> None:
+        """Close the subforum OVER_GRACE minutes past its time limit, paused too, if its Admin did not stop it."""
+        found = time_left(self.board)
+        if found["phase"] == "over" and -found["left"] >= OVER_GRACE and not self.stopping:
+            self.board.log(
+                "stop", "hub", "swarm", f"{OVER_GRACE:g} minutes past its time limit of {found['limit']:g} minutes"
+            )
+            self.stop()
 
     def check_progress(self) -> None:
         """Ask the Admin to stop or continue when no conclusion was accepted for `stall_hours`."""
@@ -1848,7 +1858,7 @@ class Hub:
                 return
             found = "No work is left: every task of the work is over, and every conclusion decided."
         self.board.set("done_told", mark)
-        timing = time_left(self.board, self.settings.max_hours)
+        timing = time_left(self.board)
         left = (
             f" ({timing['left']:.0f} of {timing['limit']:.0f} minutes now)"
             if timing["phase"] in ("plan", "wrap")
@@ -1988,7 +1998,7 @@ class Hub:
         self.board.log("config", "hub", "swarm", "The config changed: the roles, their budgets and prompts, hold now.")
 
     def tick(self) -> None:
-        """Do one round of the hub: meter, check the caps and the age, and run the crew."""
+        """Do one round of the hub: meter, check the caps and the time, and run the crew."""
         self.reload_roles()
         if self.shared or time.time() - self._last_meter >= self.settings.meter_every:  # the pool probes for it
             self.meter()
@@ -2010,10 +2020,7 @@ class Hub:
         self.crew.auto_round()
         self.crew.schedule()
         self.desk.tick()
-        age_hours = (time.time() - float(self.board.get("created", str(time.time())))) / 3600
-        if age_hours >= self.settings.max_hours:
-            self.board.log("stop", "hub", "swarm", f"the swarm ran for its {self.settings.max_hours:g} hours")
-            self.stop()
+        self.check_limit()
 
     # Lifecycle.
 
@@ -2398,6 +2405,10 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
         if parts == ["closures"]:
             return {"comments": hub.add_comments(actor, data), "table": table(board)}
         if parts == ["budget"]:
+            if data.get("time_limit_minutes") is not None or data.get("wrap_up_percent") is not None:
+                if actor.rank != "user":
+                    raise Forbidden("Only its owner, or a master, changes the time limit of a subforum.")
+                hub.set_time(actor.name, data.get("time_limit_minutes"), data.get("wrap_up_percent"))
             hub.set_budget(actor, data)
             return hub.state()
         if parts == ["overturn"]:

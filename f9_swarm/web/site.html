@@ -942,13 +942,16 @@ document.addEventListener("click", (event) => {
     send("/api/crew/retire", {agent: retire.dataset.retire}).then(() => refresh(true), (error) => alert(error.message));
     return;
   }
-  if (event.target.closest("#forum-caps")) {  // its owner's: more money, or none, is theirs to decide
+  if (event.target.closest("#forum-caps")) {  // its owner's: more money or time, or none, is theirs to decide
     event.preventDefault();
     const usd = prompt(`The cap of the Claude spend of ${state.swarm}, in dollars, 0 for none: it spent $${state.spend.usd.toFixed(2)}.`, String(state.budget_usd || 0));
     if (usd === null) return;
     const gpu = prompt(`The cap of its GPU time, in GPU-hours, 0 for none: it used ${state.spend.gpu_hours.toFixed(2)}.`, String(state.budget_gpu_hours || 0));
     if (gpu === null) return;
-    send("/api/budget", {budget_usd: Number(usd), budget_gpu_hours: Number(gpu)}).then(() => refresh(true), (error) => alert(error.message));
+    const ran = (Date.now() / 1000 - state.created) / 3600;
+    const hours = prompt(`Its time limit from its start, in hours, 0 for none: it has run ${ran.toFixed(1)} hours.`, String((state.time_limit_minutes || 0) / 60));
+    if (hours === null) return;
+    send("/api/budget", {budget_usd: Number(usd), budget_gpu_hours: Number(gpu), time_limit_minutes: Math.round(60 * Number(hours))}).then(() => refresh(true), (error) => alert(error.message));
     return;
   }
   if (event.target.closest("#stop-forum")) {

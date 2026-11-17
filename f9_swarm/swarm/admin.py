@@ -1166,7 +1166,7 @@ def state_lines(crew: Crew) -> list[str]:
     lines = [
         f"- Status: {board.get('status')}, {board.get('phase') or 'wide'}, round {board.get('round') or '0'}.",
         f"- Spend: {spend_text(spend['usd'], spend['gpu_hours'], *caps)}.",
-        f"- Time: {time_text(time_left(board, crew.settings.max_hours))}",
+        f"- Time: {time_text(time_left(board))}",
         f"- Tasks: {tasks}.",
         f"- Established: {established(board)} conclusions accepted; epoch {board.get('epoch') or '0'}.",
     ]

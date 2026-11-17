@@ -145,14 +145,31 @@ def test_the_design_is_in_every_briefing_and_the_hub_says_when_most_of_the_crew_
     assert "# Your design of the swarm" in briefing(hub.crew)  # a design that is there shows, also for a picked crew
 
 
+def test_a_subforum_without_a_time_limit_never_closes_by_itself_and_one_with_closes_past_its_limit(hub, monkeypatch):
+    started = float(hub.board.get("created"))
+    monkeypatch.setattr(lifecycle.time, "time", lambda: started + 30 * 24 * 3600)  # a month on, without a limit
+    hub.check_limit()
+    assert not hub.stopping
+    hub.set_time("jang", 240, 80)
+    monkeypatch.setattr(lifecycle.time, "time", lambda: started + (240 + lifecycle.OVER_GRACE - 1) * 60)
+    hub.check_limit()
+    assert not hub.stopping  # the Admin has OVER_GRACE minutes past the limit to write its report and stop
+    hub.board.set("status", "paused")
+    monkeypatch.setattr(lifecycle.time, "time", lambda: started + (240 + lifecycle.OVER_GRACE) * 60)
+    hub.check_limit()
+    assert hub.stopping  # paused or not
+    assert any("past its time limit of 240 minutes" in event["reason"] for event in hub.board.events())
+
+
 def test_the_admin_knows_its_time_left_and_wakes_to_wrap_up_and_when_the_time_is_up(hub, monkeypatch):
     assert "\n- Time: " in briefing(hub.crew)
-    assert "No time limit: wrap up as soon as the goal is met; the subforum closes by itself after" in briefing(
-        hub.crew
+    assert (
+        "No time limit: wrap up as soon as the goal is met, and stop the swarm once the final report is written, as "
+        "nothing else closes it." in briefing(hub.crew)
     )
     hub.set_time("jang", 240, 80)
     started = float(hub.board.get("created"))
-    found = lifecycle.time_left(hub.board, 24, now=started + 108 * 60)
+    found = lifecycle.time_left(hub.board, now=started + 108 * 60)
     assert (found["phase"], round(found["left"]), round(found["left_percent"]), round(found["wrap_in"])) == (
         "plan", 132, 55, 84
     )  # fmt: skip
@@ -160,12 +177,12 @@ def test_the_admin_knows_its_time_left_and_wakes_to_wrap_up_and_when_the_time_is
         "132 of 240 minutes left (55% of the time limit), the most the swarm may take: wrap up as soon as the goal is "
         "met, and at the latest from 80% of it used, in 84 minutes."
     )
-    wrap = lifecycle.time_left(hub.board, 24, now=started + 210 * 60)
+    wrap = lifecycle.time_left(hub.board, now=started + 210 * 60)
     assert (
         lifecycle.time_text(wrap)
         == "30 of 240 minutes left (12% of the time limit). Wrap up now: 80% of the time limit is used."
     )
-    over = lifecycle.time_text(lifecycle.time_left(hub.board, 24, now=started + 255 * 60))
+    over = lifecycle.time_text(lifecycle.time_left(hub.board, now=started + 255 * 60))
     assert over.startswith("the time limit of 240 minutes is over, by 15 minutes: write the final report with write")
     hub.check_time()
     assert [item for item in hub.board.inbox("admin") if item["kind"] == "time"] == []  # in time: nothing to say
