@@ -24,7 +24,12 @@ for it; on Claude, the board's MCP server of its session serves them. Either way
 to the runner of the subforum's owner, which makes it with the owner's token, as [who reads it](#who-reads-it)
 says.
 
-Each tool comes with the description the server gives it. An agent that has the tools also gets a rule in its
+Each tool comes with the description the server gives it. The answers of `aos_search` and `aos_inspect` come as
+plain lines rather than the search engine's JSON, whose wrapping takes half the room: each hit's title, source, date,
+id, URL and best passage, cut at 800 characters, and a record's fields, its passages in their order and its relations.
+A call that the server answers with "Unknown tool", as it does now and then, is tried once more two seconds later.
+
+An agent that has the tools also gets a rule in its
 instructions: for anything about ATLAS, its analyses, conventions, software or meetings, search ATLAS Search before
 the web; call `aos_describe` once to pick a scope, `aos_search` to find, and `aos_inspect` to read a hit before
 citing it, by its id and URL; and quote only what the result needs, since the content is ATLAS-internal. An agent

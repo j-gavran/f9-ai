@@ -12,12 +12,13 @@ from test_teamwork import Direct
 
 from f9_swarm.agents.runs import Run
 from f9_swarm.agents.tools import ToolsConfig
-from f9_swarm.atlas.search import AtlasConfig, AtlasTools, McpClient, McpError
+from f9_swarm.atlas.search import AtlasConfig, AtlasTools, McpClient, McpError, compact
 from f9_swarm.cli import daemon as daemon_cli
 from f9_swarm.config import load_config
 from f9_swarm.swarm import mcp as mcp_module
 from f9_swarm.swarm import member, runner
 from f9_swarm.swarm import subagent as subagent_module
+from f9_swarm.swarm import tools as tools_module
 from f9_swarm.swarm.admin import briefing
 from f9_swarm.swarm.board import BoardError
 from f9_swarm.swarm.client import HubError
@@ -84,6 +85,84 @@ def test_an_agent_gets_the_read_only_tools_of_atlas_search_alone(server, tmp_pat
     assert tools.call("aos_describe", json.dumps({"scope": "nowhere"})) == "Error: No such scope."
     assert tools.call("rucio_submit", "{}").startswith("Error: tool 'rucio_submit' is unknown")
     assert tools.call("aos_search", "not json").startswith("Error: arguments are not valid JSON")
+
+
+def chunk(offset: int, text: str) -> dict[str, Any]:
+    """Return a passage of a record, as the search engine of ATLAS Search gives it."""
+    return {
+        "_index": "i",
+        "_id": "x",
+        "_nested": {"field": "chunks", "offset": offset},
+        "_score": 1.0,
+        "_source": {"text": text},
+    }
+
+
+def test_atlas_answers_come_as_plain_lines_without_the_search_engines_wrapping():
+    hit = {
+        "_index": "atlas-web_v4", "_id": "web_1", "_score": 58.4,
+        "_source": {"date": "2026-08-14", "source": "cern_mkdocs", "title": "Systematic variation", "url": "https://a/b"},
+        "inner_hits": {"matched_chunk": {"hits": {"hits": [chunk(4, "hdamp  =\n258.75 " + "x" * 900)], "total": {"value": 3}}}},
+    }  # fmt: skip
+    note = {"_id": "ANA-TOPQ-2017-17-INT1#tab:samples", "_source": {"source": "po_notes", "title": "Samples", "url": "https://c", "ref_code": "ANA-TOPQ-2017-17-INT1"}}  # fmt: skip
+    found = json.dumps({"hits": [hit, note], "total": {"value": 46681, "relation": "eq"}, "max_score": 58.4})
+    lines = compact("aos_search", found).splitlines()
+    assert lines[:3] == [
+        "2 of 46681 records:",
+        "1. Systematic variation [2026-08-14, cern_mkdocs] id: web_1",
+        "   https://a/b",
+    ]
+    assert lines[3].startswith("   hdamp = 258.75 xxx") and lines[3].endswith("...") and len(lines[3]) == 3 + 800
+    assert lines[4:] == [
+        "2. Samples [po_notes, ANA-TOPQ-2017-17-INT1] id: ANA-TOPQ-2017-17-INT1#tab:samples",
+        "   https://c",
+    ]
+    assert len(compact("aos_search", found)) < len(found) / 2 + 400
+    record = {
+        "_id": "atlas_talk_25553",
+        "_source": {"title": "Top radiation", "url": "https://t/25553", "author": ["A. B"], "tags": "", "meta": {"k": [1]}},
+        "inner_hits": {"passages": {"hits": {"hits": [chunk(1, "second"), chunk(0, "first")], "total": {"value": 5}}}},
+    }  # fmt: skip
+    edges = {"_source": {"rel_type": "IN_GROUP", "dst_id": "TOPQ", "weight": 1.0}}
+    wrapped = [
+        {"_shards": {}, "hits": {"hits": [record]}},
+        {"_shards": {}, "hits": {"hits": [edges]}, "aggregations": {}},
+    ]
+    assert compact("aos_inspect", json.dumps(wrapped)) == (
+        'Top radiation\nid: atlas_talk_25553\nurl: https://t/25553\nauthor: ["A. B"]\nmeta: {"k":[1]}\n'
+        "Passages 2 of 5:\nfirst\nsecond\nRelations:\n- IN_GROUP TOPQ (weight 1.0)"
+    )  # the passages in their order in the record
+    assert compact("aos_describe", '{"guidance": "Five tools"}') == '{"guidance": "Five tools"}'  # as it came
+    assert compact("aos_search", '{"took": 3}') == '{"took": 3}'  # a shape it did not have before
+    assert compact("aos_inspect", "[]") == "[]"
+    assert compact("aos_search", "not json") == "not json"
+
+
+def test_a_call_that_atlas_search_did_not_route_to_its_tool_is_tried_once_more(tmp_path, monkeypatch):
+    monkeypatch.setattr(tools_module, "ATLAS_RETRY", 0)
+    said: list[str] = []
+
+    class Flaky:
+        def __init__(self) -> None:
+            self.specs = {"aos_search": ("Finds ATLAS records.", {"type": "object", "properties": {}})}
+
+        def call(self, name: str, arguments: dict[str, Any]) -> str:
+            said.append(arguments["query"])
+            if arguments["query"] == "lost" or len(said) == 1:
+                raise McpError("Unknown tool: 'aos_search'")
+            if arguments["query"] == "bad":
+                raise McpError("no such index [atlas-kb-nowhere]")
+            if arguments["query"] == "none":
+                return json.dumps({"hits": [], "total": {"value": 0, "relation": "eq"}, "max_score": None})
+            return "8 records"
+
+    tools = SwarmTools(tmp_path, "read", ToolsConfig(), SimpleNamespace(), {"id": 1, "kind": "work"}, atlas=Flaky())
+    assert tools.call("aos_search", json.dumps({"query": "ttH"})) == "8 records" and said == ["ttH", "ttH"]
+    assert tools.call("aos_search", json.dumps({"query": "lost"})) == "Error: Unknown tool: 'aos_search'"
+    assert said[2:] == ["lost", "lost"]  # once more, no more
+    assert tools.call("aos_search", json.dumps({"query": "bad"})) == "Error: no such index [atlas-kb-nowhere]"
+    assert said[4:] == ["bad"]  # any other error at once
+    assert tools.call("aos_search", json.dumps({"query": "none"})) == "0 of 0 records:"  # in plain lines
 
 
 def test_a_claude_agent_gets_atlas_search_from_its_boards_server_and_no_token(config, tmp_path, monkeypatch):

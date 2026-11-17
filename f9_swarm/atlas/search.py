@@ -18,6 +18,7 @@ CLIENT = {"name": "f9-swarm", "version": "1"}
 TOOLS = ["aos_describe", "aos_search", "aos_inspect", "aos_aggregate"]  # read-only, with no side effects
 SERVER = "atlas"  # the name of the server in a Claude session: its tools are mcp__atlas__<tool>
 OPEN_SECONDS = 15.0  # how long a task waits for the server at its start, before it goes on without it
+PASSAGE_CHARS = 800  # of the best passage of a hit of aos_search: aos_inspect reads the whole record
 
 
 class McpError(RuntimeError):
@@ -185,3 +186,85 @@ class AtlasTools:
         if name not in self.specs:
             raise McpError(f"{name} is no tool of ATLAS Search here.")
         return self.client.call(name, arguments)
+
+
+def compact(name: str, text: str) -> str:
+    """Return the answer `text` of tool `name` of ATLAS Search in plain lines, without the wrapping of its search
+    engine, which takes over half of it: the hits of aos_search, and the record of aos_inspect. Any other answer, and
+    one of a shape the server did not use before, comes as it is.
+    """
+    try:
+        found = json.loads(text)
+    except json.JSONDecodeError:
+        return text
+    try:
+        if name == "aos_search":
+            return hits_text(found)
+        if name == "aos_inspect":
+            return record_text(found)
+    except (KeyError, IndexError, TypeError, AttributeError, ValueError):
+        pass  # a new shape: the answer as it came is still right
+    return text
+
+
+def hits_text(found: dict[str, Any]) -> str:
+    """Return the hits of aos_search, each with its title, where it is from, its id and url, and its best passage."""
+    hits = found["hits"]
+    total = found.get("total") or {}
+    count = f"{'over ' if total.get('relation') == 'gte' else ''}{total['value']}" if "value" in total else "?"
+    lines = [f"{len(hits)} of {count} records:"]
+    for number, hit in enumerate(hits, 1):
+        fields = dict(hit["_source"])
+        title, url = fields.pop("title", ""), fields.pop("url", "")
+        about = ", ".join(
+            str(value) for value in fields.values() if isinstance(value, str | int | float) and value != ""
+        )
+        lines.append(f"{number}. {title} [{about}] id: {hit['_id']}")
+        if url:
+            lines.append(f"   {url}")
+        passages = passages_of(hit)
+        if passages:
+            passage = passages[0][1]  # the best: the engine gives them by how well they match
+            lines.append(f"   {passage[: PASSAGE_CHARS - 3]}..." if len(passage) > PASSAGE_CHARS else f"   {passage}")
+    return "\n".join(lines)
+
+
+def record_text(found: list[dict[str, Any]]) -> str:
+    """Return the record of aos_inspect: its fields, its passages in their order, and its relations to others."""
+    hit = found[0]["hits"]["hits"][0]
+    fields = dict(hit["_source"])
+    lines = [str(fields.pop("title", "")), f"id: {hit['_id']}"]
+    for key, value in fields.items():
+        if value in ("", None, [], {}):
+            continue
+        shown = value if isinstance(value, str | int | float) else json.dumps(value, separators=(",", ":"))
+        lines.append(f"{key}: {shown}")
+    passages = sorted(passages_of(hit))  # in their order in the record
+    total = len(passages)  # of the record's: the engine gives a few
+    for inner in (hit.get("inner_hits") or {}).values():
+        total = max(total, int(((inner.get("hits") or {}).get("total") or {}).get("value") or 0))
+    if passages:
+        lines.append(f"Passages {len(passages)} of {total}:")
+        lines.extend(text for _, text in passages)
+    relations = found[1]["hits"]["hits"] if len(found) > 1 else []
+    if relations:
+        lines.append("Relations:")
+    for relation in relations:
+        about = dict(relation["_source"])
+        kind, target = about.pop("rel_type", "related"), about.pop("dst_id", "")
+        rest = ", ".join(f"{key} {value}" for key, value in about.items())
+        lines.append(f"- {kind} {target}" + (f" ({rest})" if rest else ""))
+    return "\n".join(lines)
+
+
+def passages_of(hit: dict[str, Any]) -> list[tuple[int, str]]:
+    """Return the passages of `hit` that the search engine gave, as it gave them, each with its place in the record
+    and on one line.
+    """
+    found = []
+    for inner in (hit.get("inner_hits") or {}).values():
+        for passage in (inner.get("hits") or {}).get("hits") or []:
+            text = " ".join(str(passage["_source"].get("text") or "").split())
+            if text:
+                found.append((int((passage.get("_nested") or {}).get("offset", 0)), text))
+    return found
