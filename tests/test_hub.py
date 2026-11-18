@@ -232,6 +232,28 @@ def test_the_user_comments_on_posts_from_a_private_url(running, tmp_path):
     assert "reply-link" in page and "openReply" in page
 
 
+def test_the_owner_changes_the_goal_which_the_admin_reads_at_its_next_wake(running):
+    hub, admin, directory = running
+    user = HubClient(admin.port, (directory / "user.token").read_text())
+    first = int(hub.board.get("goal_post"))
+    text = "Find the NaN in the loss, then the inf in the gradient."
+    goal = user.post("/api/goal", {"title": "Find the NaN, then the inf", "text": text})["id"]
+    shown = admin.get("/api/state")["goal"]
+    assert (shown["id"], shown["author"], shown["body"], shown["pinned"]) == (goal, getpass.getuser(), text, 1)
+    assert hub.board.get_post(first)["pinned"] == 0  # the old goal stays, as it was
+    assert hub.board.get("goal") == f"Find the NaN, then the inf\n\n{text}"  # the briefing's and the digests'
+    items = [item for item in admin.get("/api/inbox", tier="admin") if item["kind"] == "goal"]
+    assert [(item["stakes"], item["post"]) for item in items] == [(2, goal)]  # at its next wake, not at once
+    long = "x" * (hub.board.admin_body_chars + 1)  # an owner's goal is as long as the New subforum form takes
+    for data, message in [({"text": " "}, "Describe the goal"), ({"text": long}, "the limit is")]:
+        with pytest.raises(HubError, match=message):
+            user.post("/api/goal", data)
+    assert int(hub.board.get("goal_post")) == goal
+    assert user.post("/api/goal", {"text": long[1:]})["id"]  # longer than a post of theirs may be
+    page = httpx.get(f"{admin.base}/", params={"token": (directory / "user.token").read_text()}, timeout=5).text
+    assert 'id="edit-goal"' in page and "function editGoal" in page
+
+
 def test_the_user_keeps_their_name_from_the_agents_the_admin_hires(config_file, tmp_path, monkeypatch):
     path = config_file(roles={"worker": {}}, swarm={"dir": str(tmp_path / "swarms")})
     config = load_config(path)

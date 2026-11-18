@@ -74,9 +74,9 @@ tr.retired td { opacity: .55; }
 .body { white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0 2px; }
 .reply { border-left: 2px solid var(--line); margin: 8px 0 0 10px; padding-left: 12px; }
 .compose { display: grid; gap: 6px; margin: 8px 0 4px; max-width: 720px; }
-.reply-link { display: inline-block; margin-left: 4px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--accent);
-  color: var(--accent); font-weight: 600; text-decoration: none; }
-.reply-link:hover { background: var(--accent-soft); }
+.reply-link, #edit-goal { display: inline-block; margin-left: 4px; padding: 0 10px; border-radius: 999px;
+  border: 1px solid var(--accent); color: var(--accent); font-weight: 600; text-decoration: none; }
+.reply-link:hover, #edit-goal:hover { background: var(--accent-soft); }
 .votes { white-space: nowrap; }
 .vote-link { padding: 0 4px; border-radius: 4px; color: var(--muted); font-weight: 700; }
 .vote-link:hover { background: var(--accent-soft); color: var(--accent); text-decoration: none; }
