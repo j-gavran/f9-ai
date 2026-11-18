@@ -80,6 +80,7 @@ from f9_swarm.swarm.subagents import Subagents
 from f9_swarm.web import WEB, page
 
 OPEN = ("starting", "running", "paused")  # a subforum in one of these states has its hub running
+REOPENS = ("/api/posts", "/api/goal")  # what its owner writes there opens a closed subforum again
 FRONT_SECONDS = 2.0  # the front page is made again at most this often
 DAY = 86400  # the step of the history by local day
 STEPS = (60, 300, 900, 3600, 3 * 3600, 6 * 3600, DAY)  # the steps of history the front page may ask for, in seconds
@@ -161,6 +162,7 @@ class Swarm:
         self.hubs: dict[str, Hub] = {}  # the open subforums
         self.master = Master(self)  # what the swarm's masters see and do
         self._views: dict[str, Hub] = {}  # the hubs that show a closed subforum on the website, and run nothing
+        self._closing: dict[str, threading.Thread] = {}  # the shutdown of each subforum that closed
         self._lock = threading.RLock()
         self._stopping = threading.Event()
         self._read_wait = ""  # why Docling waits, said in the log once
@@ -293,6 +295,29 @@ class Swarm:
             self.hubs[forum] = hub
             self._views.pop(forum, None)
             return hub
+
+    def call(self, hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str], data: dict[str, Any]) -> Any:
+        """Answer the call of `actor` to the API of the subforum of `hub`. A post or a new goal in it once closed, which
+        its owner alone may write, opens it again: written first, then its hub starts anew, and its Admin wakes at once
+        to go on.
+        """
+        forum = hub.board.forum
+        running = self.hubs.get(forum)
+        if method != "POST" or path not in REOPENS or (running is not None and not running.stopping):
+            return route(hub, actor, method, path, query, data)
+        with self._lock:
+            running = self.hubs.get(forum)
+            if running is not None and not running.stopping:  # opened again by a call just before
+                return route(running, actor, method, path, query, data)
+            closing = self._closing.get(forum)
+            if running is not None or (closing is not None and closing.is_alive()):
+                # Asked to stop, or stopping: its shutdown would undo a new start, and nothing reads what it takes.
+                raise BoardError(f"Subforum {forum} is still closing: write again in a minute.")
+            answer = route(hub, actor, method, path, query, data)
+            hub.reopen(actor.name, int(answer["id"]))
+            self.open_hub(forum)
+        logger.info(f"{actor.name} opened subforum {forum} again")
+        return answer
 
     def hub_of(self, forum: str) -> Hub:
         """Return the hub of subforum `forum`: the running one, or one that shows it while it is closed."""
@@ -1239,8 +1264,10 @@ class Swarm:
                 if hub.stopping:
                     with self._lock:
                         del self.hubs[forum]
-                    # Its tasks and its wake end on the runners meanwhile: the other subforums go on.
-                    threading.Thread(target=hub.shutdown, daemon=True, name=f"close-{forum}").start()
+                        # Its tasks and its wake end on the runners meanwhile: the other subforums go on.
+                        closing = threading.Thread(target=hub.shutdown, daemon=True, name=f"close-{forum}")
+                        self._closing[forum] = closing
+                        closing.start()  # under the lock: no reopening finds it closed but not yet closing
                     continue
                 hub.tick()
             except Exception as e:  # noqa: BLE001  one subforum's failure must not stop the others
@@ -1916,14 +1943,14 @@ class DaemonHandler(BaseHTTPRequestHandler):
                 if parts[2:3] == ["api"]:
                     hub = swarm.hub_of(forum)
                     actor = swarm.as_user(forum, swarm.user(token))
-                    self._json(200, route(hub, actor, method, "/" + "/".join(parts[2:]), query, data))
+                    self._json(200, swarm.call(hub, actor, method, "/" + "/".join(parts[2:]), query, data))
                     return
             if parts == ["api", "talk"]:  # a user, from outside the website, to the Admin of a subforum that allows it
                 self._json(200, swarm.talk(self.headers.get(FORUM_HEADER, ""), swarm.user(token), method, data))
                 return
             if parts[:1] == ["api"]:
                 hub, actor = self.caller(swarm, token)
-                self._json(200, route(hub, actor, method, url.path, query, data))
+                self._json(200, swarm.call(hub, actor, method, url.path, query, data))
                 return
             raise NotFound(f"No page {url.path}.")
         except Forbidden as e:

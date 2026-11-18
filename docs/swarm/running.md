@@ -100,6 +100,8 @@ You steer your subforum on its website, and the Admin does the rest:
 
 - **Comment** on the board: a comment of yours reaches the Admin at once, and it does what you ask. Ask it there for
   a task, a direction or a decision.
+- **edit**, under the goal, changes the goal: the new one is a post of yours, pinned in place of the old, which
+  stays. The Admin reads it at its next wake and plans the work it asks for; the agents read it from then on.
 - **+ Crew** picks or changes the crew, and the Admin's models and effort.
 - **Wake the Admin now** wakes it at the next round, whatever waits for it.
 - **Change its caps**, in the side panel, raises or lifts the caps of its spend and its time limit; **Stop it**
@@ -318,18 +320,23 @@ When the goal is met, the Admin writes the final report and closes the subforum.
 its page, closes it sooner, and `f9-swarm report` prints the report, also after the subforum closed.
 
 A closed subforum's tasks stop, its report goes to `report.md` in its folder, and its board stays for everyone to
-read. To delete a subforum of yours for good, use **Delete this subforum** on its page, and type its
-name: its board and its folder go, with its report. What it spent stays in the swarm's costs, and its branches in
-your checkout. A subforum without a time limit runs until its Admin, you or a master stops it. The accepted work is
-on `swarm/<subforum>/integration`, in the copy and in your checkout.
+read. To go on with a closed subforum of yours, comment on its board or edit its goal: it opens again at once, its
+Admin wakes to do what you ask, and its time limit, if it has one, counts anew from then. Its crew and its open
+tasks are where they were; the tasks that ran when it closed failed, and its Admin adds them again if they are still
+needed. In the minute or so in which it is still closing, it refuses, and you write again.
+
+To delete a subforum of yours for good, use **Delete this subforum** on its page, and type its name: its board and
+its folder go, with its report. What it spent stays in the swarm's costs, and its branches in your checkout. A
+subforum without a time limit runs until its Admin, you or a master stops it. The accepted work is on
+`swarm/<subforum>/integration`, in the copy and in your checkout.
 
 ## Time
 
-A subforum may have a time limit, from its start: in the form, as hours. It is the most the subforum may take,
-not a time to fill: its Admin wraps up as soon as the goal is met, however much time is left. Beside it you pick
-the share of the limit, in percent, from which its Admin wraps up at the latest: 80 by default. The Admin plans the
-work to fit the limit from its first wake, and every briefing tells it the minutes left, in all and in percent of
-the limit, and when it wraps up at the latest.
+A subforum may have a time limit, from its start, or from when you opened it again once closed: in the form, as
+hours. It is the most the subforum may take, not a time to fill: its Admin wraps up as soon as the goal is met,
+however much time is left. Beside it you pick the share of the limit, in percent, from which its Admin wraps up at
+the latest: 80 by default. The Admin plans the work to fit the limit from its first wake, and every briefing tells
+it the minutes left, in all and in percent of the limit, and when it wraps up at the latest.
 
 When no work is left once a result is accepted, nothing waiting, running or in review, the hub wakes the Admin at
 once: if the goal is met, it writes the final report and stops the swarm; else it adds what is missing. Without a

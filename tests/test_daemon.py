@@ -29,9 +29,10 @@ from f9_swarm.swarm import daemon as daemon_module
 from f9_swarm.swarm import executor as executor_module
 from f9_swarm.swarm import forums
 from f9_swarm.swarm import runner as runner_module
-from f9_swarm.swarm.board import BoardError
+from f9_swarm.swarm.board import URGENT, BoardError
 from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.daemon import Swarm
+from f9_swarm.swarm.lifecycle import time_left
 from f9_swarm.swarm.link import FORUM_HEADER, DaemonConfig, DaemonLink, ask
 from f9_swarm.swarm.mcp import Session
 from f9_swarm.swarm.pool import GONE, MAX_PLEDGE, Pool, check_pledge, state_to_json
@@ -484,6 +485,61 @@ def test_a_closed_subforum_keeps_its_board(swarm, runner, tmp_path):
     wait_for(lambda: (daemon.forums / forum / "report.md").is_file())
     assert forum not in daemon.hubs and owner.get("/api/state")["status"] == "stopped"
     assert httpx.get(f"{url}/f/{forum}/api/threads", params={"token": runner.token}).status_code == 200
+
+
+def test_its_owners_reply_or_new_goal_opens_a_closed_subforum_again(swarm, runner, tmp_path, monkeypatch):
+    daemon, config, url = swarm
+    forum = join(daemon, config, runner.token, repository(tmp_path / "proj"), time_limit_minutes=60)
+    board = daemon.board.scope(forum)
+    goal = int(board.get("goal_post"))
+    owner = HubClient(0, runner.token, base=url, headers={FORUM_HEADER: forum})
+    hub = daemon.hubs[forum]
+    release = threading.Event()
+    shutdown = hub.shutdown
+    monkeypatch.setattr(hub, "shutdown", lambda: (release.wait(10), shutdown()))
+    rounds = threading.Event()  # the daemon's rounds, which take a stopping hub off and close it, wait meanwhile
+    tick = daemon.tick
+    monkeypatch.setattr(daemon, "tick", lambda: tick() if rounds.is_set() else None)
+    owner.post("/api/stop", {"reason": "done"})
+    assert hub.stopping and forum in daemon.hubs
+    for _ in range(2):  # asked to stop, then stopping: its shutdown would undo a new start
+        with pytest.raises(HubError, match="still closing"):
+            owner.post("/api/posts", {"type": "guidance", "title": "Go on", "reply_to": goal})
+        rounds.set()
+        wait_for(lambda: forum not in daemon.hubs)
+    assert len(board.thread(goal)) == 1  # nothing written
+    release.set()
+    wait_for(lambda: not daemon._closing[forum].is_alive())
+    assert board.get("status") == "stopped"
+    board.set("created", str(time.time() - 3 * 3600))  # its hour from its start ran out long ago
+    board.set("time_told", "over 60")  # and its Admin heard so
+    bob = daemon.board.user_token("bob")  # another user reads it, and opens nothing
+    for path, data in [("posts", {"type": "question", "title": "Hi"}), ("goal", {"text": "Mine now"})]:
+        assert httpx.post(f"{url}/f/{forum}/api/{path}", params={"token": bob}, json=data).status_code == 403
+    assert forum not in daemon.hubs
+    # Its owner's reply on its website opens it again, with its time limit from now and its Admin woken at once.
+    answer = httpx.post(
+        f"{url}/f/{forum}/api/posts", params={"token": runner.token},
+        json={"type": "guidance", "title": "Go on with the 1L channel", "reply_to": goal},
+    )  # fmt: skip
+    assert answer.status_code == 200, answer.text
+    reply = answer.json()["id"]
+    assert forum in daemon.hubs and board.get("status") == "running" and board.get("closed") == ""
+    found = time_left(board)
+    assert found["used"] < 1 and found["phase"] == "plan" and board.get("time_told") == ""  # told again in time
+    items = {item["kind"]: item for item in board.inbox("admin")}
+    assert (items["reopened"]["stakes"], items["reopened"]["post"]) == (URGENT, reply)
+    assert items["user"]["post"] == reply
+    assert any(event["kind"] == "reopen" for event in board.events("swarm"))
+    time.sleep(0.5)  # rounds of its hub: the old time would have closed it
+    state = httpx.get(f"{url}/f/{forum}/api/state", params={"token": bob}).json()
+    assert forum in daemon.hubs and abs(state["started"] - time.time()) < 60  # what its page counts the time from
+    # Closed again, its owner's new goal opens it again too, from a terminal as on the website.
+    owner.post("/api/stop", {"reason": "done again"})
+    wait_for(lambda: forum not in daemon.hubs and not daemon._closing[forum].is_alive())
+    new = owner.post("/api/goal", {"text": "Find the NaN and the inf"})["id"]
+    assert forum in daemon.hubs and int(board.get("goal_post")) == new
+    assert [item["post"] for item in board.inbox("admin") if item["kind"] == "reopened"] == [reply, new]
 
 
 def test_a_subforum_has_no_caps_unless_it_is_given_some(swarm, tmp_path):

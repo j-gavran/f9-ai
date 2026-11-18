@@ -34,8 +34,8 @@ ADMIN_ONLY = {
     "stop",
 }
 RANKS = ("member", "staff", "lead")  # the Admin, the viewer and the user are fixed ranks
-# The owner of a subforum, on its website: comments, messages and votes, its caps, and stopping it.
-USER_POWERS = {"post", "message", "vote", "caps", "stop"}
+# The owner of a subforum, on its website: comments, messages and votes, its goal, its caps, and stopping it.
+USER_POWERS = {"post", "message", "vote", "goal", "caps", "stop"}
 DEFAULT_POWERS = {
     "member": ["post", "message", "report", "vote", "create_task"],
     "staff": [

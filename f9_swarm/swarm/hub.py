@@ -403,6 +403,7 @@ class Hub:
             "status": board.get("status"),
             "paused_by": board.get("paused_by"),  # a master who paused it, and why
             "created": float(board.get("created", "0")),
+            "started": float(board.get("started") or board.get("created", "0")),  # its time limit counts from it
             "workdir": board.get("workdir"),
             "goal": board.get_post(int(goal)) if goal else None,
             "budget_usd": float(board.get("budget_usd", "0")),
@@ -508,18 +509,31 @@ class Hub:
         return post_id
 
     def set_goal(self, actor: Actor, text: str, title: str = "") -> int:
-        """Pin `text` as the goal of the swarm, under `title` if given, and return the post."""
+        """Pin `text` as the goal of the swarm, under `title` if given, and return the post: the Admin's at the start,
+        or its owner's new goal, which the Admin reads at its next wake.
+        """
         self.powers.check(actor, "goal")
+        if not text.strip():
+            raise BoardError("Describe the goal: what the subforum should achieve, and what done means.")
+        if len(text) > self.board.admin_body_chars:  # as long as the New subforum form takes it
+            raise BoardError(f"The goal has {len(text)} characters, the limit is {self.board.admin_body_chars}.")
         title = " ".join(title.split())
         if len(title) > self.settings.title_chars:
             raise BoardError(f"The title has {len(title)} characters, the limit is {self.settings.title_chars}.")
         old = self.board.get("goal_post")
-        post_id = self.board.post(actor.name, "goal", title or text[: self.settings.title_chars], body=text)
+        post_id = self.board.post(actor.name, "goal", title or text[: self.settings.title_chars], body=text, whole=True)
         self.board.update_post(post_id, pinned=1)
         if old:
             self.board.update_post(int(old), pinned=0)
         self.board.set("goal_post", str(post_id))
         self.board.set("goal", f"{title}\n\n{text}" if title else text)
+        if actor.rank == "user":
+            self.board.raise_item(
+                "admin", "goal",
+                f"{actor.name}, the user, changed the goal in #{post_id}: your briefing's Goal is the new one. Plan "
+                "the work it asks for that is not on the board yet, and cancel what it no longer needs.",
+                stakes=2, post=post_id,
+            )  # fmt: skip
         self.ask_for_crew()
         return post_id
 
@@ -2065,6 +2079,22 @@ class Hub:
         if current.is_symlink() and current.resolve() == self.directory.resolve():
             current.unlink()
         logger.info(f"Stopped, the board is archived in {archive / self.swarm}.db")
+
+    def reopen(self, by: str, post: int) -> None:
+        """Make the closed subforum ready to run again, for its owner `by`, who wrote post `post` in it: its time limit
+        counts from now, and its Admin wakes at once to go on with what they ask.
+        """
+        self.board.set("started", str(time.time()))
+        self.board.set("closed", "")
+        self.board.set("time_told", "")  # the wrap-up and the end of the new time are told again
+        self.board.log("reopen", by, "swarm", f"{by} wrote #{post} in the closed subforum", post=post)
+        self.board.raise_item(
+            "admin", "reopened",
+            f"{by}, the user, opened the subforum again with #{post}: it runs again, and its time limit, if it has "
+            "one, counts from now. Do what they ask with your crew, then write a new final report with write_report "
+            "and stop the swarm again.",
+            stakes=URGENT, post=post,
+        )  # fmt: skip
 
     def begin(self) -> None:
         """Set the swarm running: its integration branch, the tasks an earlier hub left working, and its checks."""

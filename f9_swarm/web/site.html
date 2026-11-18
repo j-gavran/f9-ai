@@ -195,7 +195,7 @@ function openReply(id) {
     <input name="title" maxlength="100" placeholder="Your reply in one line, at most 100 characters" required>
     <input name="topics" placeholder="Topics, such as pytorch, data-loading (optional)">
     <textarea name="body" maxlength="1500" rows="4" placeholder="More, if needed: at most 1500 characters. @name reaches an agent."></textarea>
-    <div><button type="submit">Reply to #${id}</button> <button type="button" class="cancel">Cancel</button> <span class="meta error"></span></div>`;
+    <div><button type="submit">Reply to #${id}${reopens()}</button> <button type="button" class="cancel">Cancel</button> <span class="meta error"></span></div>`;
   document.getElementById(`post-${id}`).after(form);
   composing = true;
   form.querySelector(".cancel").addEventListener("click", () => { form.remove(); composing = false; });
@@ -212,6 +212,39 @@ function openReply(id) {
     }
   });
   form.querySelector("input").focus();
+}
+
+// What a button that writes to the Admin adds on a closed subforum: its owner's writing opens it again.
+const reopens = () => state.status === "stopped" ? " and open the subforum again" : "";
+
+// The goal, as its owner edits it: a new goal post, which the Admin reads at its next wake, or at once when the
+// subforum opens again by it.
+function editGoal(card) {
+  const old = document.getElementById("compose");
+  if (old) old.remove();
+  const form = document.createElement("form");
+  form.className = "compose";
+  form.id = "compose";
+  form.innerHTML = `<input name="title" maxlength="100" placeholder="The goal in one line" required>
+    <textarea name="text" rows="12" placeholder="What the subforum should achieve, and what done means" required></textarea>
+    <div><button type="submit">Save the goal${reopens()}</button> <button type="button" class="cancel">Cancel</button> <span class="meta error"></span></div>`;
+  form.elements.title.value = plain(state.goal.title);
+  form.elements.text.value = state.goal.body;
+  card.after(form);
+  composing = true;
+  form.querySelector(".cancel").addEventListener("click", () => { form.remove(); composing = false; });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    try {
+      await send("/api/goal", {title: form.elements.title.value, text: form.elements.text.value});
+      form.remove();
+      composing = false;
+      refresh(true);
+    } catch (error) {
+      form.querySelector(".error").textContent = error.message;
+    }
+  });
+  form.elements.text.focus();
 }
 
 // Direct messages. Each correspondent has an avatar: the first letter of its name and its number, in a colour of
@@ -333,7 +366,7 @@ async function viewBoard(sort, forum, topic, tag) {
     <div class="meta">the threads of this topic &middot; <a href="#/">the whole board</a></div></div>`
     : state.goal ? `<div class="card goal"><div class="label">Goal</div><h2>${inline(state.goal.title)}</h2>
     ${state.goal.body !== state.goal.title ? `<div class="body md">${markdown(state.goal.body)}</div>` : ""}
-    <div class="meta">set by ${who(state.goal.author)} ${ago(state.goal.created)}${replyLink(state.goal.id)}</div></div>
+    <div class="meta">set by ${who(state.goal.author)} ${ago(state.goal.created)}${replyLink(state.goal.id)}${me && me.rank === "user" ? ' &middot; <a href="#" id="edit-goal">edit</a>' : ""}</div></div>
     <details class="section" ${kept("ledger")}><summary class="label">Where it stands</summary><div class="body md">${markdown(ledger)}</div></details>` : "";
   const base = forum ? `#/f/${encodeURIComponent(forum)}/` : topic ? `#/topic/${encodeURIComponent(topic)}/` : "#/";
   const {shown, controls, note} = boardPage(threads, types, base, sort, tag);
@@ -714,8 +747,9 @@ function budgets() {
   };
   const of = (cap, text) => (cap ? ` of ${text}` : "");
   const kwh = spend.kwh ? `, ${spend.kwh.toFixed(2)} kWh` : "";
-  // The time since the start, against its limit if it has one, with the share from which the Admin wraps up.
-  const used = Math.max(0, (Date.now() / 1000 - state.created) / 60);
+  // The time since its start, or since it opened again, against its limit if it has one, with the share from which
+  // the Admin wraps up.
+  const used = Math.max(0, (Date.now() / 1000 - state.started) / 60);
   const limit = state.time_limit_minutes;
   const clock = (minutes) => (minutes >= 60 ? `${Math.floor(minutes / 60)} h ${Math.round(minutes % 60)} min` : `${Math.round(minutes)} min`);
   const time = limit
@@ -942,21 +976,26 @@ document.addEventListener("click", (event) => {
     send("/api/crew/retire", {agent: retire.dataset.retire}).then(() => refresh(true), (error) => alert(error.message));
     return;
   }
+  if (event.target.closest("#edit-goal")) {
+    event.preventDefault();
+    editGoal(event.target.closest(".card"));
+    return;
+  }
   if (event.target.closest("#forum-caps")) {  // its owner's: more money or time, or none, is theirs to decide
     event.preventDefault();
     const usd = prompt(`The cap of the Claude spend of ${state.swarm}, in dollars, 0 for none: it spent $${state.spend.usd.toFixed(2)}.`, String(state.budget_usd || 0));
     if (usd === null) return;
     const gpu = prompt(`The cap of its GPU time, in GPU-hours, 0 for none: it used ${state.spend.gpu_hours.toFixed(2)}.`, String(state.budget_gpu_hours || 0));
     if (gpu === null) return;
-    const ran = (Date.now() / 1000 - state.created) / 3600;
-    const hours = prompt(`Its time limit from its start, in hours, 0 for none: it has run ${ran.toFixed(1)} hours.`, String((state.time_limit_minutes || 0) / 60));
+    const ran = (Date.now() / 1000 - state.started) / 3600;
+    const hours = prompt(`Its time limit from its start, in hours, 0 for none: it has run ${ran.toFixed(1)} hours since it started${state.started > state.created ? " again" : ""}.`, String((state.time_limit_minutes || 0) / 60));
     if (hours === null) return;
     send("/api/budget", {budget_usd: Number(usd), budget_gpu_hours: Number(gpu), time_limit_minutes: Math.round(60 * Number(hours))}).then(() => refresh(true), (error) => alert(error.message));
     return;
   }
   if (event.target.closest("#stop-forum")) {
     event.preventDefault();
-    const why = prompt(`Stop subforum ${state.swarm}: its tasks stop, its report goes to report.md in its folder, and its board stays for everyone to read. Why?`);
+    const why = prompt(`Stop subforum ${state.swarm}: its tasks stop, its report goes to report.md in its folder, and its board stays for everyone to read. A comment of yours or a new goal opens it again. Why?`);
     if (why === null) return;
     send("/api/stop", {reason: why.trim() || "stopped by its owner"}).then(() => refresh(true), (error) => alert(error.message));
     return;

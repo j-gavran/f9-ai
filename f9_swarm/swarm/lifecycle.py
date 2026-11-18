@@ -184,13 +184,14 @@ OVER_GRACE = 30.0  # minutes past its time limit after which the hub closes a su
 
 
 def time_left(board: Board, now: float | None = None) -> dict[str, Any]:
-    """Return the time of subforum `board` since its start: the minutes used, its time limit and wrap-up share if
-    it has a limit, the minutes and the percent of the limit left, the minutes until it wraps up, and its phase:
-    plan before the wrap-up share, wrap from it, over past the limit; none without a limit, when nothing but its
-    Admin, its owner or a master closes it. The hub closes one OVER_GRACE minutes past its limit.
+    """Return the time of subforum `board` since its start, or since its owner opened it again once closed: the
+    minutes used, its time limit and wrap-up share if it has a limit, the minutes and the percent of the limit left,
+    the minutes until it wraps up, and its phase: plan before the wrap-up share, wrap from it, over past the limit;
+    none without a limit, when nothing but its Admin, its owner or a master closes it. The hub closes one OVER_GRACE
+    minutes past its limit.
     """
     now = time.time() if now is None else now
-    used = max(0.0, (now - float(board.get("created") or now)) / 60)
+    used = max(0.0, (now - float(board.get("started") or board.get("created") or now)) / 60)
     limit = float(board.get("time_limit_minutes") or 0)
     percent = float(board.get("wrap_up_percent") or 0) or 100.0
     found: dict[str, Any] = {"used": used, "limit": limit, "wrap_percent": percent}
