@@ -302,6 +302,15 @@ models:
     effort: medium
     request: {reasoning_effort: "{effort}"}
     template_kwargs: {enable_thinking: true}
+  cern-qwen3.8-flash-next:
+    backend: cern
+    family: qwen
+    id: qwen3.8-flash-next-int4
+    context: 229376          # with max_tokens, the gateway's 262144 of one request
+    max_tokens: 32768
+    efforts: [none, low, medium, xhigh]   # it thinks at xhigh unless told
+    effort: medium
+    request: {reasoning_effort: "{effort}"}
   cern-gemma-4-12b:
     backend: cern
     family: gemma

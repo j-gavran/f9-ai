@@ -89,6 +89,7 @@ The shipped config has these:
 |---|---|---|---|---|
 | `cern-glm-5.3-flash` | `glm-5.3-flash-int4` | 262144 of 917504 | high; none, low, max | the largest context |
 | `cern-qwen3.8-27b` | `qwen3.8-27b-fp16` | 98304 | medium; low, xhigh | the model of `qwen3.8-27b`, at full precision |
+| `cern-qwen3.8-flash-next` | `qwen3.8-flash-next-int4` | 229376 | medium; none, low, xhigh | |
 | `cern-gemma-4-12b` | `gemma-4-12b-it-qat-w4a16-ct` | 98304 | none: it thinks or not | |
 
 An agent keeps to the context of the config, compacting its transcript before it fills: a request of nearly a
