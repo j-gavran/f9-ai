@@ -41,7 +41,7 @@ from f9_swarm.swarm.board import Board, BoardError, client_name
 from f9_swarm.swarm.endpoint import Endpoint, endpoint_of, open_endpoint
 from f9_swarm.swarm.hub import NotFound
 from f9_swarm.swarm.mcp import BoardServer, Session
-from f9_swarm.swarm.pool import ROUTE_WAIT, Pool
+from f9_swarm.swarm.pool import LOCAL, ROUTE_WAIT, Pool
 from f9_swarm.swarm.powers import Forbidden
 from f9_swarm.swarm.quota import EXTRA_VARIABLE, LIMIT_EXIT
 from f9_swarm.swarm.relays import Relays
@@ -418,6 +418,9 @@ def test_your_claude_starts_agents_from_the_swarms_pledge_and_waits_for_their_re
             return agents["a1"]
 
         def get(self, path: str, **params: Any) -> Any:
+            if path == "/api/front":  # what the pool runs now, for models
+                stopped = {"agents": 0, "free": 0, "why": "the masters' budget gives it no agent"}
+                return {"supply": {"m": {"agents": 2, "free": 1, "why": None}, "glm": stopped}}
             assert path == "/api/subagents"
             for found in agents.values():
                 if found["status"] != "waiting":
@@ -435,8 +438,10 @@ def test_your_claude_starts_agents_from_the_swarms_pledge_and_waits_for_their_re
     names = [schema["function"]["name"] for schema in tools.schemas()]
     assert {"models", "start_agent", "agent_status", "stop_agent", "knowledge_search"} <= set(names)
     listed = tools.call("models", "{}")
-    assert "- m (local, free, family f)" in listed and "- glm (CERN AI Gateway, free" in listed
-    assert "- claude (Claude, $1 and $5 per million tokens" in listed and "default of an agent: m" in listed
+    assert "- m (local, free, family f): 1 of its 2 agents free now" in listed  # as the daemon says
+    assert "- glm (CERN AI Gateway, free, family glm, unusable now: the masters' budget gives it no agent)" in listed
+    assert "- claude (Claude, $1 and $5 per million tokens" in listed
+    assert "An agent without a model gets the first of m the pool runs now, else a local one." in listed
     said = tools.call("start_agent", json.dumps({"task": "Find the charm paper.", "model": "glm", "mode": "none"}))
     assert said == "Started agent a1 on glm, mode none, with no files: waiting. agent_status shows it."
     assert started[0] == {
@@ -1197,6 +1202,20 @@ def test_the_daemon_leases_slots_and_runs_your_subagents_through_its_api(swarm, 
     bobs = {"task": "Fix a.py", "model": "claude", "mode": "write", "workdir": "/data0/bob/proj", "copy": str(copy)}
     assert daemon.subagents.start("bob", bobs)["runner"] == ME  # bob's agent, on your pledge of Claude
     wait_for(lambda: any(found.env.get("F9_SWARM_SANDBOX") == str(copy) for found in FakeProcess.started))
+
+
+def test_an_agent_never_lands_on_a_model_the_pool_cannot_run(swarm, runner):  # noqa: F811
+    daemon, _, _ = swarm
+    for found in daemon.pool.runners.values():
+        found.ready[LOCAL] = None  # your runner reaches the GPU pcs
+    daemon.pool.set_budget({"claude": 2, "m": 0})  # the masters keep agents off m
+    with pytest.raises(BoardError) as refused:
+        daemon.subagents.start(ME, {"task": "Read.", "model": "m", "mode": "none"})  # it would wait for good
+    said = str(refused.value)
+    assert (
+        said == "No agent runs on m: the masters' budget gives it no agent. Pick one the pool runs now: small, claude."
+    )
+    assert daemon.subagents.start(ME, {"task": "Read.", "mode": "none"})["model"] == "small"  # none named: one it runs
 
 
 def test_a_run_uses_the_swarms_models_through_your_runner_once_you_are_logged_in(

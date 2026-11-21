@@ -125,7 +125,7 @@ def crew_options(config: Config, supply: dict[str, dict[str, Any]] | None) -> di
         specialists.append({"name": name, "description": found.description, "models": found.models})
     return {
         "roles": roles, "specialists": specialists, "models": models, "supply": supply,
-        "suggested": suggested_crew(config.models), "max_picked": MAX_PICKED,
+        "suggested": suggested_crew(config.models, supply), "max_picked": MAX_PICKED,
     }  # fmt: skip
 
 
@@ -176,6 +176,27 @@ def check_crew(data: dict[str, Any], config: Config) -> tuple[dict[str, Any], Cr
     return settings, crew
 
 
+def stopped(name: str, supply: dict[str, dict[str, Any]] | None) -> str | None:
+    """Return why no agent runs on model `name` until the swarm's masters or users change something, as the pool's
+    `supply` says, None when agents may: the masters' budget gives it none, nobody pledges it, or no pc serves it.
+    Without `supply`, on a swarm of your own, your accounts give every model.
+    """
+    found = (supply or {}).get(name)
+    if found is None or (found.get("agents") and found.get("users")):
+        return None
+    return str(found.get("why") or ("nobody pledges it" if not found.get("users") else "no pc serves it"))
+
+
+def check_running(settings: dict[str, Any], supply: dict[str, dict[str, Any]] | None) -> None:
+    """Refuse the crew `settings` when it picks agents on a model no agent runs on, as the pool's `supply` says, since
+    they would wait for good. A quota may name one: its Admin hires only on the models that run, as they change.
+    """
+    for name in [str(agent["model"]) for agent in settings["agents"]]:
+        why = stopped(name, supply)
+        if why is not None:
+            raise BoardError(f"No agent runs on {name}: {why}. Pick models the pool runs now, as the crew page shows.")
+
+
 def crew_text(settings: dict[str, Any]) -> str:
     """Return the crew of `settings` in a line."""
     if settings["mode"] == "explicit":
@@ -190,15 +211,16 @@ def crew_text(settings: dict[str, Any]) -> str:
     return "a quota for the Admin to hire within: " + ", ".join(entries)
 
 
-def suggested_crew(models: dict[str, Any]) -> dict[str, Any]:
+def suggested_crew(models: dict[str, Any], supply: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
     """Return the crew the website offers a subforum that has none yet: a quota of the local models and two agents
-    on the cheapest Claude model, for an Admin on the two dearest ones, which takes the high-stakes wakes on the
-    dearer.
+    on the cheapest Claude model that agents run on, as the pool's `supply` says, for an Admin on the two dearest
+    ones, which takes the high-stakes wakes on the dearer.
     """
     claude = sorted((model for model in models.values() if isinstance(model, ClaudeModel)), key=lambda m: m.input_usd)
     quota: list[Any] = ["local"]
-    if claude:
-        quota.append({"model": claude[0].name, "agents": 2})
+    runs = [model for model in claude if stopped(model.name, supply) is None]
+    if runs:
+        quota.append({"model": runs[0].name, "agents": 2})
     admin = {"models": [model.name for model in claude[-2:]], "effort": None} if claude else None
     return {"mode": "quota", "admin": admin, "agents": [], "models": quota}
 
@@ -596,6 +618,7 @@ class Hub:
         if actor.rank != "user":
             raise Forbidden("Only the owner of the subforum sets its crew, on its website.")
         settings, crew = check_crew(data, self.config)
+        check_running(settings, self.crew.executor.supply())
         self.board.set("crew", json.dumps(settings))
         self.crew.set_crew(crew)
         self.staff()

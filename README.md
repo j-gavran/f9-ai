@@ -96,7 +96,7 @@ remove one.
 | **Your subforums** | |
 | `swarm` | play the Admin of one of your subforums from here, in place of its headless Admin: take its seat, read its briefing, act with the Admin's tools, wait for what comes in, and give the seat back. [More](docs/swarm/running.md#play-its-admin-from-claude-code) |
 | **Agents and GPU pcs** | |
-| `models` | the models agents run on, the GPU pcs' first, which are free |
+| `models` | the models agents run on, the GPU pcs' first, which are free, each with its agents free now, or why none runs |
 | `start_agent` | start an agent on a task in the background; with files, it works on a copy, and its changes go into your folder once it is done |
 | `agent_status` | wait for your agents, and read their reports |
 | `stop_agent` | stop one |

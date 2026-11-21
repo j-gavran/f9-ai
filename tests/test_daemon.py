@@ -1071,6 +1071,27 @@ def test_a_runner_gives_its_cern_models_only_while_the_gateway_answers(tmp_path,
     assert runner_module.readiness(config)[runner_module.TUNNEL].startswith("The eduVPN session is over")
 
 
+def test_no_agent_is_picked_on_a_model_the_pool_cannot_run(swarm, tmp_path):
+    daemon, config, url = swarm
+    token = sign_in(daemon)
+    forum = join(daemon, config, token, repository(tmp_path / "proj"), crew=None)
+    daemon.pool.set_budget({"m": 0, "claude": 2})  # the masters keep agents off m; nobody pledges Claude
+    settings = f"{url}/f/{forum}/api/crew/settings"
+    for model, why in (("m", "the masters' budget gives it no agent"), ("claude", "nobody pledges it")):
+        picked = {"mode": "explicit", "agents": [{"role": "worker", "model": model}], "admin": {"models": ["claude"]}}
+        refused = httpx.post(settings, params={"token": token}, json=picked)
+        assert refused.status_code == 400 and refused.json()["error"].startswith(f"No agent runs on {model}: {why}.")
+    quota = {
+        "mode": "quota",
+        "models": ["local", "m", {"model": "claude", "agents": 2}],
+        "admin": {"models": ["claude"]},
+    }
+    assert httpx.post(settings, params={"token": token}, json=quota).status_code == 200  # its Admin hires on what runs
+    picked = {"mode": "explicit", "agents": [{"role": "worker", "model": "m"}], "admin": {"models": ["claude"]}}
+    with pytest.raises(BoardError, match="No agent runs on m: the masters' budget gives it no agent"):
+        daemon.open_forum(ME, {"title": "Fix it", "description": "Fix it.", "crew": picked})  # before its folder
+
+
 def test_a_subforum_has_no_crew_until_its_owner_picks_one_on_its_website(swarm, tmp_path):
     daemon, config, url = swarm
     token = sign_in(daemon)
@@ -1079,6 +1100,10 @@ def test_a_subforum_has_no_crew_until_its_owner_picks_one_on_its_website(swarm, 
     settings = f"{url}/f/{forum}/api/crew/settings"
     shown = httpx.get(settings, params={"token": token}).json()
     assert shown["settings"] is None and shown["editable"] and shown["offers"] == [] and shown["admin"] is None
+    assert shown["suggested"]["models"] == ["local"]  # no agent runs on Claude: nobody pledges it, nor a budget
+    daemon.board.set_pledge(ME, 50.0, False)
+    daemon.pool.set_budget({"claude": 2})
+    shown = httpx.get(settings, params={"token": token}).json()
     assert shown["suggested"]["models"] == ["local", {"model": "claude", "agents": 2}]
     assert [model["name"] for model in shown["models"]] == ["m", "small", "claude"]
     assert shown["models"][2]["efforts"] == ["low", "medium", "high", "xhigh", "max"] and shown["supply"]["m"][
