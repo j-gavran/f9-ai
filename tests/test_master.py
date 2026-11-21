@@ -295,19 +295,20 @@ def test_a_master_sets_the_swarms_budget_of_agents_by_claude_and_cern_model(mast
     overview = call(master, master.mine, "/api/master").json()
     assert overview["budget"] == {} and overview["max_budget"] == MAX_BUDGET  # none at first: no pledge made one
     assert [(model["name"], model["backend"], model["users"]) for model in overview["models"]] == [
-        ("claude", "claude", [])
-    ]  # the GPU pcs need no budget
+        ("m", "local", ["F9"]), ("small", "local", ["F9"]), ("claude", "claude", []),
+    ]  # fmt: skip
     path = "/api/master/budget"
     assert call(master, master.bob, path, {"reason": "mine", "budget": {"claude": 9}}).status_code == 403
-    refused = call(master, master.mine, path, {"reason": "more", "budget": {"m": 2}})
-    assert refused.status_code == 400 and "the GPU pcs need no budget" in refused.json()["error"]
+    refused = call(master, master.mine, path, {"reason": "more", "budget": {"nope": 2}})
+    assert refused.status_code == 400 and "no model of the swarm that agents run on" in refused.json()["error"]
     assert call(master, master.mine, path, {"budget": {"claude": 4}}).status_code == 400  # without a reason
     done = call(master, master.mine, path, {"reason": "a busy week", "budget": {"claude": 4}}).json()
     assert done == {"budget": {"claude": 4}} and daemon.pool.budget == {"claude": 4}
     assert json.loads(daemon.board.swarm_setting("budget")) == {"claude": 4}  # kept for the daemon's next start
     assert logged(daemon.board)[0] == f"The swarm's master {ME} set the swarm's budget to claude x4: a busy week"
     daemon.board.set_pledge("bob", 30.0, False)
-    assert call(master, master.mine, "/api/master").json()["models"][0]["users"] == ["bob"]
+    claude = [model for model in call(master, master.mine, "/api/master").json()["models"] if model["name"] == "claude"]
+    assert claude[0]["users"] == ["bob"]  # who pledges what it runs on
     link = DaemonLink(master.config.daemon, [], master.config.state_dir, base=master.url)
     more = argparse.Namespace(master_command="budget", agents=["claude=6"], reason="more")  # the command line
     assert master_commands._act(more, link, master.mine) == 0 and daemon.pool.budget == {"claude": 6}
@@ -317,6 +318,15 @@ def test_a_master_sets_the_swarms_budget_of_agents_by_claude_and_cern_model(mast
     assert "Give each model as MODEL=N, such as claude-opus=4, not claude." in capsys.readouterr().err
     assert master_commands._act(argparse.Namespace(master_command="status"), link, master.mine) == 0
     assert "\nBudget: claude x6\n" in capsys.readouterr().out
+    local = argparse.Namespace(master_command="budget", agents=["m=0", "small=2"], reason="only small")
+    assert master_commands._act(local, link, master.mine) == 0 and daemon.pool.budget == {
+        "claude": 6,
+        "m": 0,
+        "small": 2,
+    }
+    again = argparse.Namespace(master_command="budget", agents=["m=slots"], reason="m back")  # as many as its slots
+    assert master_commands._act(again, link, master.mine) == 0 and daemon.pool.budget == {"claude": 6, "small": 2}
+    capsys.readouterr()
 
 
 def test_a_master_resets_every_cost_of_the_swarm_to_zero_once_reset_is_typed(master, capsys):

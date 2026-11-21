@@ -122,10 +122,13 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     budget = actions.add_parser(
         "budget",
         parents=[common],
-        help="set the swarm's budget: how many agents of each Claude and CERN model run at once, on all pledges",
+        help="set the swarm's budget: how many agents of each model run at once, on all pledges",
     )
     budget.add_argument(
-        "agents", nargs="+", metavar="MODEL=N", help="a Claude or CERN model and its agents at once, 0 for none"
+        "agents",
+        nargs="+",
+        metavar="MODEL=N",
+        help="a model and its agents at once, 0 for none; a local model =slots for as many as its servers' slots",
     )
     budget.add_argument("--reason", required=True, help=REASON)
     corpus = actions.add_parser(
@@ -227,11 +230,14 @@ def _act(args: argparse.Namespace, link: DaemonLink, token: str) -> int:
         budget = dict(link.call("GET", "/api/master", token)["budget"])  # the models not given keep theirs
         for pair in args.agents:
             name, _, count = pair.partition("=")
+            if count.strip() == "slots":  # a local model: as many as its servers' slots, no cap
+                budget.pop(name.strip(), None)
+                continue
             if not count.strip().isdigit():
                 sys.stderr.write(f"Give each model as MODEL=N, such as claude-opus=4, not {pair}.\n")
                 return 2
             budget[name.strip()] = int(count)
-        data["budget"] = {name: count for name, count in budget.items() if count}
+        data["budget"] = budget  # a Claude or CERN model at 0 runs none, as one left out; a local one too
         answer = link.call("POST", "/api/master/budget", token, data)
         _print(f"The swarm's budget now: {budget_text(answer['budget'])}.")
     elif action == "reset-costs":
@@ -247,7 +253,7 @@ def _act(args: argparse.Namespace, link: DaemonLink, token: str) -> int:
 
 
 def budget_text(budget: dict[str, int]) -> str:
-    """Return the masters' `budget`, agents at once by Claude and CERN model, in a line."""
+    """Return the masters' `budget`, agents at once by model, in a line."""
     return ", ".join(f"{name} x{count}" for name, count in budget.items()) or "no Claude or CERN agent"
 
 

@@ -78,7 +78,7 @@ change.
 
 Your name, at the right of the bar, opens a menu: **Your pledge**, and for the swarm's [masters](master.md) alone
 **Swarm master**, where they steer every subforum, process, model server, runner and user, and **Swarm budget**,
-where they set the agents at once of each Claude and CERN model. The side of the front pages lists the open
+where they set the agents at once of each model, and which local models the Admins may hire on. The side of the front pages lists the open
 subforums, the runners, and the users whose Claude Code or VS Code called the tools of `f9-swarm mcp` in the last 24
 hours, a line each with their calls. **+ New subforum** starts a new goal. Inside a subforum, a second bar has its
 name and state, with a blue **+ Crew** button beside them for its owner to pick or change the crew (**Crew**, to

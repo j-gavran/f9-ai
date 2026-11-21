@@ -1291,6 +1291,10 @@ def test_the_final_report_shows_the_report_alone_and_the_masters_have_prompt_opt
     assert 'getElementById("budget-link").hidden = !answer.master' in page
     budget = front[front.index("async function viewBudget(") : front.index("// The crew of a subforum, for a master")]
     assert 'api("/api/master/budget", {budget, reason})' in budget and 'max="${data.max_budget}"' in budget
+    assert 'data-local placeholder="all slots"' in budget and 'local ? input.value !== ""' in budget  # empty: all slots
+    master = front[front.index("async function viewMaster(") : front.index("// The allocations' form of the Master")]
+    assert '<details id="masters-log"${logOpen ? " open" : ""}>' in master  # folded, and open as it was on a redraw
+    assert 'details.addEventListener("toggle", () => { logOpen = details.open; });' in master
     assert 'if (parts[0] === "budget") return viewBudget();' in front
 
 
