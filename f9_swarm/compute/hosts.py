@@ -16,6 +16,7 @@ from typing import Any, Self
 
 from f9_swarm.agents.runs import Run, RunStore
 from f9_swarm.compute import remote
+from f9_swarm.compute.speeds import since_start
 from f9_swarm.compute.tunnel import Tunnel
 from f9_swarm.log import logger
 
@@ -121,8 +122,8 @@ class LocalModel:
     # Smaller contexts, each with the GPU memory it takes, for a GPU with less free than vram_mib, such as one
     # shared with a desktop or a small job: [{context: 131072, vram_mib: 22900}, ...].
     fallbacks: list[Any] = field(default_factory=list)
-    # A server of its own kind, such as another engine's: the program that starts it, instead of the server section's
-    # binary, and the program its server then runs on the GPU, when that is another one.
+    # A server of its own kind, such as another engine's or another build of llama.cpp: the program that starts it,
+    # instead of the server section's binary, and the program its server then runs on the GPU, when that is another one.
     binary: str | None = None
     gpu_process: str | None = None
     ram_mib: int = 0  # RAM the pc must have available for its server to start, 0 for no check
@@ -203,15 +204,15 @@ class LocalModel:
     def command(self, binary: str, cache_ram_mib: int | None = None) -> list[str]:
         """Return the server command line: its own binary, else `binary`, with `{model}`, `{port}` and `{name}` filled
         in; with `cache_ram_mib` of prompt caches in RAM instead of its own --cache-ram, when given, for llama.cpp's
-        server, not a program of its own kind.
+        server: the server section's, or a build of its own whose args take --cache-ram, not another program.
         """
         command = [self.binary or binary]
         for arg in self.args:
             # str.replace, not str.format: arguments may contain JSON braces.
             arg = arg.replace("{model}", self.file).replace("{port}", str(self.port))
             command.append(arg.replace("{name}", self.name))
-        if cache_ram_mib is not None and not self.binary:
-            flags = [index for index, arg in enumerate(command) if arg in ("--cache-ram", "-cram")]
+        flags = [index for index, arg in enumerate(command) if arg in ("--cache-ram", "-cram")]
+        if cache_ram_mib is not None and (flags or not self.binary):
             if flags and flags[-1] + 1 < len(command):
                 command[flags[-1] + 1] = str(cache_ram_mib)
             else:
@@ -292,6 +293,12 @@ class ServerState:
     missing: list[str] = field(default_factory=list)  # server files that do not exist on the host
     slots: list[SlotState] | None = None  # None when the server is down or has no /slots endpoint
     log: list[str] = field(default_factory=list)  # end of your server log, from `Host.probe(with_log=True)`
+    # Its counters since it started, from llama.cpp's /metrics, with the `time` they were read; None without
+    # --metrics in its args.
+    metrics: dict[str, float] | None = None
+    # How fast it worked between two probes, the latest two in which it did, by `speeds.speed_between`: the daemon's
+    # alone, as it keeps the probes before.
+    speed: dict[str, float | None] | None = None
 
     @classmethod
     def from_probe(cls, data: dict[str, Any]) -> Self:
@@ -311,6 +318,7 @@ class ServerState:
             missing=data["missing"],
             slots=slots,
             log=data.get("log", []),  # only `inspect` returns it
+            metrics=data.get("metrics"),  # not from a remote.py before it read them
         )
 
     @property
@@ -527,6 +535,8 @@ class HostState:
                 lines.append(f"  clients      {', '.join(counts)}")
             for slot in server.slots or []:
                 lines.append(f"  slot {slot.id}       {slot.describe()}")
+            if server.healthy and server.metrics:
+                lines.append(f"  speed        {since_start(server.metrics)}")
             if server.missing:
                 lines.append(f"  missing      {', '.join(server.missing)}")
         if self.gpu_error is not None:

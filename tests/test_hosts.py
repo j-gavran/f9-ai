@@ -201,6 +201,11 @@ def test_a_pc_may_set_the_ram_of_the_prompt_caches_of_its_servers():
         binary="/ceph/engine-serve.sh",
     )  # fmt: skip
     assert engine.command("/opt/llama-server", 0) == ["/ceph/engine-serve.sh", "8090"]  # not for a program of its own
+    build = LocalModel(
+        name="build", family="f", file="/b.gguf", port=8091, hosts=["a"], args=["--cache-ram", "16384"],
+        binary="/ceph/other-llama/llama-server",
+    )  # fmt: skip
+    assert build.command("/opt/llama-server", 0) == ["/ceph/other-llama/llama-server", "--cache-ram", "0"]  # its args
     with pytest.raises(ValueError, match="cache_ram_mib must be 0"):
         ServerConfig(binary="/opt/llama-server", cache_ram_mib=-1)
 

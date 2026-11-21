@@ -1,10 +1,13 @@
+import contextlib
 import fcntl
 import json
-import os
 import signal
 import socket
+import subprocess
+import sys
 import tempfile
 import time
+from collections.abc import Iterator
 
 import pytest
 
@@ -58,14 +61,47 @@ def test_a_lock_is_waited_for_no_longer_than_it_should_be_held(local):
                 pass
 
 
+@contextlib.contextmanager
+def forward(server: socket.socket, remote_port: int) -> Iterator[subprocess.Popen[bytes]]:
+    """Listen on `server` and run a stand-in for the ssh process of a forward from its port to `remote_port`, by its
+    command line.
+    """
+    server.bind(("127.0.0.1", 0))
+    server.listen()
+    spec = f"127.0.0.1:{server.getsockname()[1]}:127.0.0.1:{remote_port}"
+    process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "-L", spec])
+    try:
+        yield process
+    finally:
+        process.kill()
+        process.wait()
+
+
+def test_a_tunnel_is_its_ssh_process_not_another_that_took_its_pid_after_a_restart(tmp_path):
+    state = tmp_path / "state"
+    state.mkdir()
+    tunnel = Tunnel("pc12.example", [], 8090, state, "pc12-8090")
+    with socket.socket() as server, forward(server, 8090) as ssh:
+        port = server.getsockname()[1]
+        tunnel.state_file.write_text(json.dumps({"pid": ssh.pid, "port": port}))
+        assert tunnel.running() == (ssh.pid, port)
+        other = Tunnel("pc12.example", [], 8089, state, "pc12-8089")  # the same forward's pid, another server's port
+        other.state_file.write_text(json.dumps({"pid": ssh.pid, "port": port}))
+        assert other.running() is None
+    with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"]) as stranger:
+        tunnel.state_file.write_text(json.dumps({"pid": stranger.pid, "port": port}))  # its pid, another's now
+        assert tunnel.running() is None and tunnel.close() is None
+        assert stranger.poll() is None  # left alone
+        stranger.kill()
+    assert not tunnel.state_file.exists()  # and the stale state gone
+
+
 def test_a_tunnel_is_opened_under_a_lock_on_the_local_disk_and_gives_up_on_a_stuck_one(local, tmp_path, monkeypatch):
     state = tmp_path / "state"  # the home, on AFS: no lock goes there any more
     tunnel = Tunnel("pc11.example", [], 8087, state, "pc11-8087")
-    with socket.socket() as server:
-        server.bind(("127.0.0.1", 0))
-        server.listen()
+    with socket.socket() as server, forward(server, 8087) as ssh:
         state.mkdir()
-        tunnel.state_file.write_text(json.dumps({"pid": os.getpid(), "port": server.getsockname()[1]}))
+        tunnel.state_file.write_text(json.dumps({"pid": ssh.pid, "port": server.getsockname()[1]}))
         tunnel.open()  # its forward runs: nothing to start
         assert not list(state.glob("*.lock")) and (local / tunnel.lock_name).exists()
         monkeypatch.setattr(tunnel_module, "LOCK_TIMEOUT", 0.5)

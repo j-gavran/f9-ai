@@ -1343,6 +1343,37 @@ function gpuLines(host) {
   }).join("");
 }
 
+// How fast a model's server works, from the counters llama.cpp keeps with --metrics in its args: the tokens a second
+// of each request, in the latest interval between two probes in which it worked, by the daemon. A request counts
+// once it ends, so a long one shows in the minute it ends; its speed is on the pc's line while it is this recent.
+const SPEED_RECENT = 300;  // seconds
+
+function speedNow(server) {
+  const speed = server.speed;
+  const recent = server.healthy && speed && speed.generation && Date.now() / 1000 - speed.until < SPEED_RECENT;
+  return recent ? `, ${Math.round(speed.generation)} tok/s` : "";
+}
+
+// What a server did in the latest interval it worked, and since it started, with how fast: what llama.cpp reports.
+function speedLines(server) {
+  const counters = server.metrics;
+  if (!server.healthy || !counters) return "";
+  const per = (count, seconds) => seconds > 0 ? count / seconds : 0;
+  const did = (generated, generation, read, reading, cached, drafted, accepted) => [
+    generated ? `generated ${compact(generated)} tokens${generation ? ` at ${Math.round(generation)} tok/s a request` : ""}` : "",
+    read || cached ? `read ${compact(read)} prompt tokens${reading ? ` at ${compact(reading)} tok/s` : ""}${cached ? ` and took ${compact(cached)} from its cache` : ""}` : "",
+    drafted ? `${Math.round(100 * accepted / drafted)} % of its drafted tokens accepted` : "",
+  ].filter(Boolean).join("; ");
+  const speed = server.speed;
+  const latest = speed ? `<div class="meta">${clockText(speed.since)} to ${clockText(speed.until)}: ${did(speed.generated, speed.generation, speed.read, speed.reading, speed.cached, speed.drafted, speed.accepted)}</div>` : "";
+  const total = did(counters.tokens_predicted_total, per(counters.tokens_predicted_total, counters.tokens_predicted_seconds_total),
+    counters.prompt_tokens_total, per(counters.prompt_tokens_total, counters.prompt_seconds_total), counters.prompt_tokens_cached_total,
+    counters.spec_decode_num_draft_tokens_total, counters.spec_decode_num_accepted_tokens_total);
+  const longest = counters.n_tokens_max ? `; its longest request ${compact(counters.n_tokens_max)} tokens` : "";
+  const waiting = counters.requests_deferred ? `; ${counters.requests_deferred} request(s) waiting for a slot` : "";
+  return `${latest}<div class="meta">since it started: ${total || "no request yet"}${longest}${waiting}</div>`;
+}
+
 function hostDetails(host) {
   if (host.error) return `<div class="meta">${esc(host.ssh)} &middot; ${esc(host.status)}</div>`;
   const jobs = host.processes.length
@@ -1358,7 +1389,7 @@ function hostDetails(host) {
     const clients = (server.clients || []).length ? `<div class="meta">connected: ${esc(server.clients.join(", "))}</div>` : "";
     const missing = (server.missing || []).length ? `<div class="meta error">missing on the pc: ${esc(server.missing.join(", "))}</div>` : "";
     return `<div class="host-server"><b>${esc(server.name)}</b> <span class="meta">${esc(server.kind)} model, port ${server.port}
-      &middot; ${serverState(server)}${server.usable ? "" : " &middot; no room for another run"}</span>${clients}${slots}${missing}</div>`;
+      &middot; ${serverState(server)}${server.usable ? "" : " &middot; no room for another run"}</span>${clients}${slots}${speedLines(server)}${missing}</div>`;
   }).join("");
   return `<div class="meta">${esc(host.ssh)} &middot; ${esc(host.status)}</div>
     <div class="section"><h3>GPU</h3>${gpuLines(host)}${jobs}<div class="meta">logged in: ${esc(host.logged_in.join(", ") || "nobody")}${host.ram_available_mib == null ? "" : ` &middot; ${Math.round(host.ram_available_mib / 1000)} GB of RAM available`}</div>
@@ -1382,7 +1413,7 @@ async function viewCompute() {
     const running = host.servers.filter((server) => server.healthy || server.supervised);
     const holders = held.length ? `reserved by ${esc(held.map((found) => found.user).join(", "))} until ${untilText(held.at(-1).until)}` : "";
     const what = host.error ? esc(host.status) : [holders, running.length
-      ? running.map((server) => `${esc(server.name)} ${server.healthy ? `${server.in_use} of ${server.capacity} slot(s)` : "starting"}`).join(", ")
+      ? running.map((server) => `${esc(server.name)} ${server.healthy ? `${server.in_use} of ${server.capacity} slot(s)${speedNow(server)}` : "starting"}`).join(", ")
       : holders ? "" : "idle"].filter(Boolean).join(" &middot; ");
     let bar = "";
     if (gpu && !host.error) {
@@ -1395,7 +1426,7 @@ async function viewCompute() {
       <div class="task-body">${hostDetails(host)}</div></details>`;
   }).join("");
   return `<div class="card goal"><div class="label">Compute</div><h2>The GPU pcs</h2>
-    <div class="meta">As the runners saw them at their last probe, once a minute. F9 pledges their models, and the users share them fairly. The bar is how much of each GPU's memory is taken, which a model's server holds while it runs. Click a pc for its GPU, processes, the models it may serve and their slots.</div></div>
+    <div class="meta">As the runners saw them at their last probe, once a minute. F9 pledges their models, and the users share them fairly. The bar is how much of each GPU's memory is taken, which a model's server holds while it runs. A server that worked in the last minutes shows how fast: the tokens a second each request got. Click a pc for its GPU, processes, the models it may serve, their slots and what each did, how fast.</div></div>
     ${reserveCard(hosts)}
     ${rows || '<div class="card empty">No runner has probed the GPU pcs yet: they show once a runner runs.</div>'}`;
 }

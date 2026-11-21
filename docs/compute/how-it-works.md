@@ -47,13 +47,13 @@ tools run here, on local files               binary and models read from /ceph
   starts on a GPU with less free, with a smaller context. A model with `vram_mib: 0` needs the GPU to itself.
   No server starts on a GPU where a server of another model of yours still loads, or where a run of yours is
   about to start one: the memory it will take is not all in use yet.
-- **Servers of their own kind.** A model may start another program than llama-server (`binary`), such as a
-  launcher of another engine, with the program its server then runs on the GPU (`gpu_process`), which the swarm
-  takes for one of its servers. It may need RAM available on the pc too (`ram_mib`). No model of the shipped config
-  does: GLM-5.3-Flash in Project Maya, which did, is no longer supported.
+- **Servers of their own kind.** A model may start another program than the configured llama-server (`binary`):
+  another build of llama.cpp, as `inkling-2-mini` runs on Unsloth's, or a launcher of another engine, with the
+  program its server then runs on the GPU (`gpu_process`), which the swarm takes for one of its servers. It may
+  need RAM available on the pc too (`ram_mib`).
 - **Stopping.** A supervisor stops its server after `idle_timeout` seconds without a connected client, or
   when the jobs of others on the GPU grow past `others_max_mib` while the server is idle. Any process of
-  the configured llama-server binary is one of the swarm's servers, whoever started it, so the servers on
+  a configured server binary is one of the swarm's servers, whoever started it, so the servers on
   one GPU do not push each other off.
 - **Reserved pcs.** A user who needs the GPU of a pc reserves it: on the Compute page of the website, from now or
   from a day and hour of its calendar up to 30 days ahead, until another, such as from 23:00 today until 08:00
@@ -68,6 +68,14 @@ tools run here, on local files               binary and models read from /ceph
   `--alias {name}`, or a model file of the same name. This also covers servers started by hand, which
   report their file.
 - **Hand-started servers.** A server started by hand, such as a review bot's, is used but never stopped.
+- **Speed.** A server with `--metrics` in its args, as every model of the shipped config has, keeps llama.cpp's
+  counters: the tokens it generated and read and the time each took, the prompt tokens it took from its cache, the
+  tokens its draft model proposed and those accepted, and the requests waiting for a slot. The probes read them
+  once a minute, and the daemon works out what each server did between two of them. The Compute page shows, on a
+  pc's line, the tokens a second that each request got, while the server worked in the last five minutes; and, in
+  the pc's details, what each server did in the latest interval it worked, and since it started: how much, how
+  fast, and how many drafted tokens were accepted. A request counts once it ends, so a long one shows in the
+  minute it ends. `f9-swarm check` shows each server's part since it started.
 
 ## The agent loop
 
