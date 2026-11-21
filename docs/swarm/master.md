@@ -67,7 +67,9 @@ now; a master changes the numbers and saves them with a reason. Or with `f9-swar
 `f9-swarm master budget claude-sonnet-5.5=4 cern-glm-5.3-flash=2 --reason R`, which changes the models it names and
 keeps the others.
 
-- **0 runs no agent** of a model: its agents wait, and the Admin reads it as unusable now.
+- **0 runs no agent** of a model: the Admin reads it as unusable now and hires none on it, agents picked one by
+  one on it are refused, on the website and by the swarm tool, and so is an agent of `start_agent` that names it;
+  one that names no model gets a model the pool runs now.
 - **A smaller budget** starts no more agents; those that run finish their tasks.
 - **Where an agent runs:** a Claude agent goes to the pledge with the most of its share of the week left, and a CERN
   agent to a pledge whose way to CERN answers, the owner's own first.

@@ -101,7 +101,7 @@ Your Claude Code then has the tools of server `f9-swarm`:
 | `knowledge_search`, `knowledge_read` | the group's knowledge base: search it by meaning and words, and read a document, its summary or a passage |
 | `code_list_projects`, `code_read` and the other `code_` tools | the group's [code base](../swarm/code-base.md): its repositories, their files, and every tool of codebase-memory-mcp that reads their indexes, such as `code_search_graph`, `code_trace_path` and `code_get_architecture` |
 | ATLAS Search's tools | when you added your ATLAS token, see [ATLAS Search](../swarm/atlas.md) |
-| `models` | the swarm's models: where each runs, and what it costs |
+| `models` | the swarm's models: where each runs, what it costs, and as the daemon says, how many of its agents are free now, or why none runs on it, such as the masters' budget; an agent without a model gets the first of `agent.models` the pool runs now, else a local one, and one on a model that no agent runs on is refused |
 | `start_agent` | an agent of the swarm on a task, in the background: on a model of the swarm, with the tools of its mode on a copy of a folder, and the shared sources; from the whole pledge, in your fair share. Start several to work side by side |
 | `agent_status` | the agents you started, a line each; with their ids, each one waiting for its turn, running, or its report, with the patch of what it changed; it waits for them, up to 10 minutes |
 | `stop_agent` | stops one |

@@ -102,11 +102,11 @@ class Subagents:
         self._lock = threading.Lock()
         self._swept = time.time()
 
-    def unusable(self, model: str) -> str | None:
+    def unusable(self, model: str, supply: dict[str, dict[str, Any]] | None = None) -> str | None:
         """Return why no runner takes an agent on `model` now, as the pool sees it, None when one does: nobody pledges
         it, no pc serves it, or no runner of those who give it runs now and why.
         """
-        found = self.pool.supply().get(model)
+        found = (self.pool.supply() if supply is None else supply).get(model)
         if found is None:
             return "no agent runs on it"
         if "hosts" in found:
@@ -128,10 +128,26 @@ class Subagents:
         task = str(data.get("task") or "").strip()
         if not task or len(task) > TASK_CHARS:
             raise BoardError(f"A subagent needs its task, of at most {TASK_CHARS} characters.")
-        name = str(data.get("model") or "") or (self.config.agent.models[0] if self.config.agent.models else "")
+        supply = self.pool.supply()
+        chat = [
+            found.name
+            for found in self.config.models.values()
+            if not isinstance(found, LocalModel) or found.kind == "chat"
+        ]
+        runs = [found for found in chat if self.unusable(found, supply) is None]  # what the pool runs now
+        name = str(data.get("model") or "")
+        if not name:  # the first of the agent's models the pool runs now, else of the local ones
+            local = [found for found in runs if isinstance(self.config.models[found], LocalModel)]
+            given = [found for found in self.config.agent.models if found in runs] + local
+            name = given[0] if given else (self.config.agent.models[0] if self.config.agent.models else "")
         model = self.config.models.get(name)
         if model is None or (isinstance(model, LocalModel) and model.kind != "chat"):
             raise BoardError(f"There is no chat model {name or '(none given)'} in the swarm.")
+        why = self.unusable(name, supply)
+        if why in LASTING:  # it would wait for good
+            raise BoardError(
+                f"No agent runs on {name}: {why}. Pick one the pool runs now: {', '.join(runs) or 'none'}."
+            )
         mode = str(data.get("mode") or "read")
         if mode not in MODE_TOOLS:
             raise BoardError(f"The mode is one of {', '.join(MODE_TOOLS)}, not {mode}.")

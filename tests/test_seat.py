@@ -165,7 +165,10 @@ def test_your_claude_code_opens_a_subforum_once_you_confirm_it_and_picks_and_cha
     tools.ask = answering({"action": "decline"})
     assert swarm_tool("open", **settings) == "The user did not confirm: no subforum was opened."
     [(message, schema)] = asked
-    assert schema == CONFIRM and schema["required"] == ["confirm"]
+    assert (
+        schema == CONFIRM and schema["required"] == ["confirm"] and schema["properties"]["confirm"]["default"] is True
+    )
+    assert message.endswith("Accept to open it.")  # its box ticked from the start: Accept alone opens it
     for line in (
         "Title: Fix the NaN", "Name: nan-hunt", f"Folder: {settings['workdir']}",
         "Crew: a quota for the Admin to hire within: the local models, claude x2",  # the swarm's suggested crew
@@ -173,11 +176,11 @@ def test_your_claude_code_opens_a_subforum_once_you_confirm_it_and_picks_and_cha
         "Goal: Find why the loss is NaN; done when a test shows it fixed.",
     ):  # fmt: skip
         assert f"\n{line}\n" in f"\n{message}\n", line
-    tools.ask = answering({"action": "accept", "content": {"confirm": False}})  # accepted, but not ticked
+    tools.ask = answering({"action": "accept", "content": {"confirm": False}})  # accepted, the box unticked
     assert swarm_tool("open", **settings) == "The user did not confirm: no subforum was opened."
     assert "nan-hunt" not in daemon.board.forums()
     asked.clear()
-    tools.ask = answering({"action": "accept", "content": {"confirm": True}})
+    tools.ask = answering({"action": "accept"})  # Accept, the box as it was: a client may send no content
     wrong = {"mode": "explicit", "agents": [{"role": "worker", "model": "nope"}], "admin": {"models": ["claude"]}}
     refused = swarm_tool("open", **settings, crew=wrong)
     assert "nope is no model agents run on" in refused and '{"mode": "quota"' in refused and asked == []  # not asked

@@ -63,7 +63,7 @@ from f9_swarm.swarm.client import HubError
 from f9_swarm.swarm.codebase import CodeBase, CodeError, Memory, Missing
 from f9_swarm.swarm.crew import capacity_of
 from f9_swarm.swarm.executor import task_key
-from f9_swarm.swarm.hub import LOGO, Hub, NotFound, check_crew, crew_options, route
+from f9_swarm.swarm.hub import LOGO, Hub, NotFound, check_crew, check_running, crew_options, route
 from f9_swarm.swarm.indico import SPECS as INDICO_SPECS
 from f9_swarm.swarm.knowledge import FETCH_SECONDS, FIND, MAX_BYTES, Knowledge, KnowledgeError, Page
 from f9_swarm.swarm.lens import COOKIE, HOP, HOST, HOURS, Lens
@@ -598,6 +598,7 @@ class Swarm:
         if workdir and not workdir.startswith(("/", "~")):
             raise BoardError("Give the folder as a full path on the machine of your runner, such as ~/project.")
         settings, _ = check_crew(data.get("crew") or {}, self.config)
+        check_running(settings, self.pool.supply())  # before its folder: no agent of it waits for good
         try:
             forum = folders.check_name(str(data.get("name") or ""), self.taken_names())
         except ValueError as e:

@@ -87,15 +87,16 @@ SEATED = (
 )
 SWARM_ACTIONS = ("subforums", "open", "take", "briefing", "wait", "pick_crew", "release", "manual", "tools")
 SWARM_OUTPUT_CHARS = 90_000  # of an answer of the swarm tool: the manual and a briefing are never cut, as a wake's
-# What the user confirms, in their client's dialog, before the swarm tool opens a subforum for them: the box ticked.
+# What the user confirms, in their client's dialog, before the swarm tool opens a subforum for them: Accept, with the
+# box ticked from the start, as an Accept alone is what people press; unticked, or Decline, it opens none.
 CONFIRM = {
     "type": "object",
     "properties": {
         "confirm": {
             "type": "boolean",
             "title": "Open it",
-            "description": "Open this subforum as above",
-            "default": False,
+            "description": "Open this subforum as above; untick it to open none",
+            "default": True,
         },
     },
     "required": ["confirm"],
@@ -371,7 +372,7 @@ def open_text(data: dict[str, Any]) -> str:
         f"Admin: {admin}",
         f"Caps: {', '.join(caps) or 'none'}. Time limit: {limit}.",
         f"Goal: {goal}",
-        "Its agents run on the swarm's models; those on Claude spend from the pledges. Tick the box to open it.",
+        "Its agents run on the swarm's models; those on Claude spend from the pledges. Accept to open it.",
     ])  # fmt: skip
 
 
@@ -584,7 +585,7 @@ class AssistantTools(ResourceTools):
                 "Your client cannot ask you to confirm, by MCP's elicitation, so the swarm tool opens no subforum: open "
                 "it on the swarm's website."
             )
-        if answer.get("action") != "accept" or (answer.get("content") or {}).get("confirm") is not True:
+        if answer.get("action") != "accept" or (answer.get("content") or {}).get("confirm") is False:
             return "The user did not confirm: no subforum was opened."
         forum = str(client.post("/api/forums", data, timeout=OPEN_SECONDS)["forum"])
         opened = f"Opened subforum {forum}, at /f/{forum}/ on the swarm's website."
@@ -627,7 +628,11 @@ class AssistantTools(ResourceTools):
         return f"New for the Admin of {forum}:\n" + "\n".join(lines) + "\nRead the briefing for all of it."
 
     def _models(self) -> str:
-        return models_text(self.swarm)
+        try:  # what the pool runs now, as the daemon says: the masters' budget may give a model no agent
+            supply = self.client.get("/api/front").get("supply") if self.client is not None else None
+        except HubError:
+            supply = None
+        return models_text(self.swarm, supply)
 
     def _start_agent(self, task: str, model: str = "", mode: str = "read", workdir: str = "", effort: str = "") -> str:
         if self.client is None:
@@ -796,20 +801,32 @@ def describe(agent: dict[str, Any], patch: Path | None = None, given: tuple[bool
     return f"{text}\n{final}" if final else text
 
 
-def models_text(config: Config) -> str:
-    """Return the models of the swarm, a line each: where each runs, and what it costs."""
+def models_text(config: Config, supply: dict[str, Any] | None = None) -> str:
+    """Return the models of the swarm, a line each: where each runs, what it costs, and, as the daemon's `supply` says,
+    how many of its agents are free now, or why none runs on it, such as the masters' budget giving it none.
+    """
     lines = []
     for model in config.models.values():
+        have = (supply or {}).get(model.name) or {}
+        state = f"unusable now: {have['why']}" if have.get("why") else ""
+        if not state and "free" in have:
+            state = f"{have['free']} of its {have['agents']} agents free now"
         if isinstance(model, LocalModel) and model.kind == "chat":
             hosts = ", ".join(model.hosts)
-            lines.append(f"- {model.name} (local, free, family {model.family}): starts on a free GPU of {hosts}")
+            where = state or f"starts on a free GPU of {hosts}"
+            lines.append(f"- {model.name} (local, free, family {model.family}): {where}")
         elif isinstance(model, CernModel):
-            why = ready(config.cern, model)
-            state = f", unusable now: {why}" if why else ""
-            lines.append(f"- {model.name} (CERN AI Gateway, free, family {model.family}{state})")
+            why = ready(config.cern, model) if supply is None else None  # your own key, without the daemon's word
+            state = state or (f"unusable now: {why}" if why else "")
+            lines.append(
+                f"- {model.name} (CERN AI Gateway, free, family {model.family}{f', {state}' if state else ''})"
+            )
         elif isinstance(model, ClaudeModel):
             lines.append(
-                f"- {model.name} (Claude, ${model.input_usd:g} and ${model.output_usd:g} per million tokens in and out)"
+                f"- {model.name} (Claude, ${model.input_usd:g} and ${model.output_usd:g} per million tokens in and out"
+                f"{f', {state}' if state else ''})"
             )
-    default = config.agent.models[0] if config.agent.models else "none"
-    return "\n".join([*lines, f"The default of an agent: {default}."])
+    agents = ", ".join(config.agent.models) or "none"
+    return "\n".join(
+        [*lines, f"An agent without a model gets the first of {agents} the pool runs now, else a local one."]
+    )
