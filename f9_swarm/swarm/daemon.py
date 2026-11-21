@@ -195,7 +195,8 @@ class Swarm:
         # board, and their Lens for the users.
         code, cbm = config.swarm.code_dir, config.swarm.cbm
         memory = Memory(cbm, self.directory / "cbm", Path(code), config.swarm.cbm_port) if code and cbm else None
-        self.code = CodeBase(Path(code), self.board, self.pool, memory) if code else None
+        minutes = self.config.swarm.code_update_minutes
+        self.code = CodeBase(Path(code), self.board, self.pool, memory, 60 * minutes) if code else None
         self.lens = Lens(config.swarm.cbm_port) if memory is not None else None
         # The role library: every subforum's specialists and the roles their Admins made, beside the board.
         self.library = Library(self.directory / "library.db")
@@ -1609,7 +1610,15 @@ class Swarm:
             # part of the path.
             action = "/".join(parts)
             if method == "GET" and action == "read":
-                return code.read(query.get("repo", ""), query.get("file", ""), int(query.get("offset") or 0))
+                return code.read(
+                    query.get("repo", ""), query.get("file", ""), int(query.get("offset") or 0), query.get("branch", "")
+                )
+            if method == "GET" and action == "grep":
+                return code.grep(
+                    query.get("repo", ""), query.get("pattern", ""), query.get("branch", ""), query.get("path", "")
+                )
+            if method == "GET" and action == "branches":
+                return code.branches(query.get("repo", ""))
             if method == "POST" and action == "tool":  # a tool of codebase-memory-mcp, which everyone reads with
                 arguments = data.get("arguments")
                 return code.tool(str(data.get("tool") or ""), arguments if isinstance(arguments, dict) else {})
