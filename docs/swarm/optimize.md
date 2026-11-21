@@ -83,7 +83,7 @@ the versions, beside the role and the skill libraries.
 
 ## Versions at work
 
-On the website's **+ New subforum**, **Use optimized prompts** gives the new subforum the active version. The box
+On the website's **+ New swarm**, **Use optimized prompts** gives the new subforum the active version. The box
 is off when no version is active. The daemon writes the
 version's prompts into the subforum's folder, `prompts.yaml`, beside its crew, specialists and skills files: the
 subforum keeps that version while it runs, whatever version the masters make active later. Its prompts stand for
