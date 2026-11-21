@@ -109,7 +109,7 @@ def test_each_version_is_measured_on_live_work_by_its_own_tasks(tmp_path):
 def test_the_new_subforum_form_offers_the_optimized_prompts_and_the_page_shows_each_version():
     page = FRONT.read_text()
     form = page[
-        page.index("async function viewNew(") : page.index("// The GPU pcs, as the runners' last probe saw them")
+        page.index("// The form of a swarm:") : page.index("// The GPU pcs, as the runners' last probe saw them")
     ]
     assert 'name="prompts"' in form and 'prompts: field("prompts").checked' in form
     assert 'options.prompts === "config" ? " disabled" : ""' in form  # none active: nothing to tick
